@@ -321,12 +321,12 @@ const CommunicationComposerModal = ({
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm">
-      <div className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-200">
+      <div className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden bg-white shadow-2xl border border-slate-200">
 
         {/* ── HEADER ── */}
-        <div className="relative flex items-center gap-4 border-b border-[#0B3B2E]/20 bg-gradient-to-r from-[#0B3B2E] via-[#0e4a39] to-[#155e4a] px-6 py-4">
+        <div className="relative flex items-center gap-4 border-b border-[#0B3B2E]/20 bg-[#0B3B2E] px-6 py-4">
           {/* icon + title */}
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center bg-white/10 text-white">
             <ChIcon className="text-[18px]" />
           </div>
           <div className="min-w-0 flex-1">
@@ -337,18 +337,18 @@ const CommunicationComposerModal = ({
           </div>
 
           {/* recipients badge */}
-          <div className="hidden sm:flex flex-col items-center rounded-xl bg-white/10 px-4 py-2 text-center">
+          <div className="hidden sm:flex flex-col items-center bg-white/10 px-4 py-2 text-center">
             <span className="text-2xl font-black text-white leading-none">{normalizedIds.length}</span>
             <span className="text-[10px] text-emerald-300 font-semibold mt-0.5">Recipients</span>
           </div>
 
           {/* tab pills */}
-          <div className="flex items-center gap-1 rounded-xl bg-white/10 p-1">
+          <div className="flex items-center gap-1 bg-white/10 p-1">
             {['compose', 'history'].map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold transition ${
                   activeTab === tab ? 'bg-white text-[#0B3B2E]' : 'text-white/70 hover:text-white'
                 }`}
               >
@@ -362,7 +362,7 @@ const CommunicationComposerModal = ({
           <button
             onClick={onClose}
             disabled={sending}
-            className="ml-2 flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/25 disabled:opacity-50"
+            className="ml-2 flex h-8 w-8 items-center justify-center bg-white/10 text-white transition hover:bg-white/25 disabled:opacity-50"
           >
             <FaTimes className="text-[13px]" />
           </button>
@@ -375,54 +375,57 @@ const CommunicationComposerModal = ({
             {/* ── LEFT PANEL ── */}
             <div className="flex flex-col overflow-y-auto border-r border-slate-200 bg-[#fafbfc]">
 
-              {/* channel selector */}
-              <div className="border-b border-slate-200 bg-white px-4 py-3">
-                <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Channel</p>
-                <div className="flex gap-2">
-                  {allowedChannels.filter((c) => ['sms', 'email'].includes(c)).map((ch) => {
-                    const meta = channelMeta[ch];
-                    const Icon = meta?.Icon;
-                    const hasTemplates = (channels?.[ch]?.templates || []).length > 0;
-                    const active = activeChannel === ch;
-                    return (
-                      <button
-                        key={ch}
-                        onClick={() => { setActiveChannel(ch); setPreview(null); prevPreviewKey.current = ''; }}
-                        disabled={!hasTemplates}
-                        className={`flex flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-[12px] font-bold transition ${
-                          active
-                            ? 'border-[#0B3B2E] bg-[#0B3B2E] text-white shadow-sm'
-                            : hasTemplates
-                            ? 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
-                            : 'cursor-not-allowed border-slate-100 bg-slate-50 text-slate-300'
-                        }`}
-                      >
-                        <Icon className="text-[13px]" />
-                        {meta?.label || ch}
-                      </button>
-                    );
-                  })}
+              {/* channel selector — only when there's an actual choice to make; most pages pass a
+                  single allowed channel, where this was a full-width button that did nothing */}
+              {allowedChannels.filter((c) => ['sms', 'email'].includes(c)).length > 1 && (
+                <div className="border-b border-slate-200 bg-white px-4 py-3">
+                  <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Channel</p>
+                  <div className="flex gap-2">
+                    {allowedChannels.filter((c) => ['sms', 'email'].includes(c)).map((ch) => {
+                      const meta = channelMeta[ch];
+                      const Icon = meta?.Icon;
+                      const hasTemplates = (channels?.[ch]?.templates || []).length > 0;
+                      const active = activeChannel === ch;
+                      return (
+                        <button
+                          key={ch}
+                          onClick={() => { setActiveChannel(ch); setPreview(null); prevPreviewKey.current = ''; }}
+                          disabled={!hasTemplates}
+                          className={`flex flex-1 items-center justify-center gap-2 border px-3 py-2.5 text-[12px] font-bold transition ${
+                            active
+                              ? 'border-[#0B3B2E] bg-[#0B3B2E] text-white shadow-sm'
+                              : hasTemplates
+                              ? 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
+                              : 'cursor-not-allowed border-slate-100 bg-slate-50 text-slate-300'
+                          }`}
+                        >
+                          <Icon className="text-[13px]" />
+                          {meta?.label || ch}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* template list */}
               <div className="border-b border-slate-200 bg-white px-4 py-3">
                 <div className="mb-2 flex items-center justify-between">
                   <p className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Template</p>
                   {templatesForChannel.length > 0 && (
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">
+                    <span className="bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">
                       {templatesForChannel.length}
                     </span>
                   )}
                 </div>
 
                 {loadingTemplates && (
-                  <div className="flex items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 py-6 text-[11px] text-slate-400">
+                  <div className="flex items-center justify-center border border-dashed border-slate-200 bg-slate-50 py-6 text-[11px] text-slate-400">
                     <FaSyncAlt className="mr-2 animate-spin text-[10px]" /> Loading templates…
                   </div>
                 )}
                 {!loadingTemplates && !templatesForChannel.length && (
-                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-4 text-center text-[11px] text-slate-400">
+                  <div className="border border-dashed border-slate-200 bg-slate-50 px-3 py-4 text-center text-[11px] text-slate-400">
                     No templates available for this context.
                   </div>
                 )}
@@ -434,14 +437,14 @@ const CommunicationComposerModal = ({
                         <button
                           key={t.key}
                           onClick={() => { setSelectedTemplateKey(t.key); setPreview(null); prevPreviewKey.current = ''; }}
-                          className={`group w-full rounded-xl border px-3 py-2.5 text-left transition ${
+                          className={`group w-full border px-3 py-2.5 text-left transition ${
                             isSelected
                               ? 'border-[#0B3B2E]/30 bg-[#0B3B2E]/5 shadow-sm'
                               : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
                           }`}
                         >
                           <div className="flex items-center gap-2">
-                            <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${isSelected ? 'bg-[#0B3B2E] text-white' : 'bg-slate-100 text-slate-500'}`}>
+                            <div className={`flex h-6 w-6 shrink-0 items-center justify-center ${isSelected ? 'bg-[#0B3B2E] text-white' : 'bg-slate-100 text-slate-500'}`}>
                               <ChIcon className="text-[10px]" />
                             </div>
                             <span className={`min-w-0 flex-1 truncate text-[11px] font-bold ${isSelected ? 'text-[#0B3B2E]' : 'text-slate-800'}`}>
@@ -449,7 +452,7 @@ const CommunicationComposerModal = ({
                             </span>
                             <div className="flex shrink-0 items-center gap-1">
                               {t.sendMode && (
-                                <span className={`rounded-full px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wide ${isSelected ? 'bg-[#0B3B2E]/10 text-[#0B3B2E]' : 'bg-slate-100 text-slate-400'}`}>
+                                <span className={`px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wide ${isSelected ? 'bg-[#0B3B2E]/10 text-[#0B3B2E]' : 'bg-slate-100 text-slate-400'}`}>
                                   {t.sendMode}
                                 </span>
                               )}
@@ -487,7 +490,7 @@ const CommunicationComposerModal = ({
                       ? 'Type your message… {tenantName}, {amount} etc. are resolved per recipient.'
                       : 'Type your email body…'
                   }
-                  className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E]/40 focus:bg-white focus:ring-2 focus:ring-[#0B3B2E]/10"
+                  className="w-full resize-none border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E]/40 focus:bg-white focus:ring-2 focus:ring-[#0B3B2E]/10"
                 />
                 {activeChannel === 'sms' && customBody && (
                   <div className="mt-2 space-y-1.5">
@@ -495,9 +498,9 @@ const CommunicationComposerModal = ({
                       <span>{smsInfo.encoding}</span>
                       <span>{smsInfo.remaining} chars remaining</span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div className="h-1.5 w-full overflow-hidden bg-slate-200">
                       <div
-                        className={`h-1.5 rounded-full transition-all duration-300 ${
+                        className={`h-1.5 transition-all duration-300 ${
                           smsInfo.segments > 2 ? 'bg-red-500' : smsInfo.segments > 1 ? 'bg-amber-400' : 'bg-emerald-500'
                         }`}
                         style={{ width: `${smsSegmentProgress(smsInfo)}%` }}
@@ -512,7 +515,7 @@ const CommunicationComposerModal = ({
                 <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Sender Profile</p>
                 {profileStatus ? (
                   <div className="flex items-center gap-2">
-                    <span className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold ${
+                    <span className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-[11px] font-bold ${
                       profileStatus.code === 'active'      ? 'border-emerald-200 bg-emerald-50 text-emerald-700' :
                       profileStatus.code === 'configured'  ? 'border-blue-200   bg-blue-50   text-blue-700'    :
                                                              'border-amber-200   bg-amber-50   text-amber-700'
@@ -553,19 +556,19 @@ const CommunicationComposerModal = ({
                         placeholder="+254712345678"
                         value={testPhone}
                         onChange={(e) => setTestPhone(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] outline-none focus:border-[#0B3B2E]/40 focus:ring-1 focus:ring-[#0B3B2E]/10"
+                        className="w-full border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] outline-none focus:border-[#0B3B2E]/40 focus:ring-1 focus:ring-[#0B3B2E]/10"
                       />
                       <textarea
                         rows={2}
                         placeholder="Custom test message (optional)"
                         value={testMessage}
                         onChange={(e) => setTestMessage(e.target.value)}
-                        className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] outline-none focus:border-[#0B3B2E]/40 focus:ring-1 focus:ring-[#0B3B2E]/10"
+                        className="w-full resize-none border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] outline-none focus:border-[#0B3B2E]/40 focus:ring-1 focus:ring-[#0B3B2E]/10"
                       />
                       <button
                         onClick={handleTestSms}
                         disabled={testSending || !testPhone.trim()}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-[11px] font-bold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="flex w-full items-center justify-center gap-1.5 bg-amber-500 px-3 py-2 text-[11px] font-bold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <FaVial className="text-[10px]" />
                         {testSending ? 'Sending test…' : 'Send Test SMS'}
@@ -584,7 +587,7 @@ const CommunicationComposerModal = ({
                   <button
                     onClick={handlePreview}
                     disabled={previewLoading || loadingTemplates || !selectedTemplateKey}
-                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12px] font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="flex flex-1 items-center justify-center gap-1.5 border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12px] font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <FaSyncAlt className={`text-[11px] ${previewLoading ? 'animate-spin' : ''}`} />
                     Refresh Preview
@@ -592,7 +595,7 @@ const CommunicationComposerModal = ({
                   <button
                     onClick={handleSend}
                     disabled={sending || previewLoading || !preview || sendableCount === 0}
-                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0B3B2E] px-3 py-2.5 text-[12px] font-bold text-white transition hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="flex flex-1 items-center justify-center gap-1.5 bg-[#0B3B2E] px-3 py-2.5 text-[12px] font-bold text-white transition hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <FaPaperPlane className="text-[11px]" />
                     {sending ? 'Sending…' : `Send${sendableCount > 0 ? ` (${sendableCount})` : ''}`}
@@ -653,7 +656,7 @@ const CommunicationComposerModal = ({
               <div className="min-h-0 flex-1 overflow-y-auto">
                 {!preview && !previewLoading && (
                   <div className="flex flex-col items-center justify-center py-20 text-center">
-                    <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+                    <div className="mb-3 flex h-14 w-14 items-center justify-center bg-slate-100 text-slate-400">
                       <ChIcon className="text-[22px]" />
                     </div>
                     <p className="text-[13px] font-semibold text-slate-500">No preview yet</p>
@@ -725,7 +728,7 @@ const CommunicationComposerModal = ({
                 <button
                   key={f}
                   onClick={() => setHistoryFilter(f)}
-                  className={`rounded-xl border px-3 py-1.5 text-[11px] font-bold transition ${
+                  className={`border px-3 py-1.5 text-[11px] font-bold transition ${
                     historyFilter === f
                       ? 'border-[#0B3B2E] bg-[#0B3B2E] text-white'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -737,7 +740,7 @@ const CommunicationComposerModal = ({
               <button
                 onClick={loadHistory}
                 disabled={historyLoading}
-                className="ml-auto flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                className="ml-auto flex items-center gap-1.5 border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
               >
                 <FaSyncAlt className={`text-[10px] ${historyLoading ? 'animate-spin' : ''}`} />
                 Refresh
@@ -770,7 +773,7 @@ const CommunicationComposerModal = ({
                       <tr key={log._id} className="hover:bg-slate-50">
                         <td className="whitespace-nowrap px-4 py-2.5 text-slate-500">{fmtDateTime(log.sentAt || log.createdAt)}</td>
                         <td className="px-4 py-2.5">
-                          <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
+                          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${
                             log.channel === 'sms' ? 'border-teal-200 bg-teal-50 text-teal-700' : 'border-indigo-200 bg-indigo-50 text-indigo-700'
                           }`}>
                             {log.channel === 'sms' ? <FaSms className="text-[9px]" /> : <FaEnvelope className="text-[9px]" />}
@@ -846,19 +849,19 @@ const SampleMessagePanel = ({ item, index, total, onPrev, onNext }) => {
         {hasNav && (
           <div className="flex items-center gap-1">
             <button onClick={onPrev} disabled={index === 0}
-              className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-white text-slate-400 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-30">
+              className="flex h-6 w-6 items-center justify-center border border-slate-200 bg-white text-slate-400 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-30">
               <FaChevronLeft size={8} />
             </button>
             <span className="min-w-[44px] text-center text-[11px] font-bold tabular-nums text-slate-600">
               {index + 1} / {total}
             </span>
             <button onClick={onNext} disabled={index === total - 1}
-              className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-white text-slate-400 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-30">
+              className="flex h-6 w-6 items-center justify-center border border-slate-200 bg-white text-slate-400 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-30">
               <FaChevronRight size={8} />
             </button>
           </div>
         )}
-        <span className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[10px] font-bold ${
+        <span className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-[10px] font-bold ${
           item?.canSend
             ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
             : 'border-red-200 bg-red-50 text-red-700'
@@ -870,7 +873,7 @@ const SampleMessagePanel = ({ item, index, total, onPrev, onNext }) => {
 
       {/* ── recipient strip ── */}
       <div className="flex items-center gap-3 border-b border-slate-100 bg-slate-50 px-5 py-3">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-[#0B3B2E] text-[11px] font-black text-white">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-[#0B3B2E] text-[11px] font-black text-white">
           {initials || '?'}
         </div>
         <div className="min-w-0 flex-1">
@@ -881,7 +884,7 @@ const SampleMessagePanel = ({ item, index, total, onPrev, onNext }) => {
           }
         </div>
         {/* sms tech specs */}
-        <div className="flex shrink-0 items-center divide-x divide-slate-200 rounded border border-slate-200 bg-white text-[10px]">
+        <div className="flex shrink-0 items-center divide-x divide-slate-200 border border-slate-200 bg-white text-[10px]">
           <span className={`px-2.5 py-1.5 font-bold ${info.segments > 1 ? 'text-amber-700' : 'text-slate-600'}`}>
             {info.segments} part{info.segments !== 1 ? 's' : ''}
           </span>
@@ -892,16 +895,16 @@ const SampleMessagePanel = ({ item, index, total, onPrev, onNext }) => {
 
       {/* ── message body ── */}
       <div className="px-5 py-4">
-        <div className="relative rounded-lg border-l-4 border-[#0B3B2E] bg-slate-50 px-4 py-3.5 text-[12px] leading-[1.7] text-slate-800 whitespace-pre-wrap">
+        <div className="relative border-l-4 border-[#0B3B2E] bg-slate-50 px-4 py-3.5 text-[12px] leading-[1.7] text-slate-800 whitespace-pre-wrap">
           {item?.body || '—'}
         </div>
 
         {/* char progress bar */}
         {info.chars > 0 && (
           <div className="mt-2.5 flex items-center gap-2">
-            <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-200">
+            <div className="h-1 flex-1 overflow-hidden bg-slate-200">
               <div
-                className={`h-full rounded-full transition-all ${
+                className={`h-full transition-all ${
                   info.segments > 2 ? 'bg-red-500' : info.segments > 1 ? 'bg-amber-400' : 'bg-emerald-500'
                 }`}
                 style={{ width: `${Math.min(100, smsSegmentProgress(info))}%` }}
@@ -917,7 +920,7 @@ const SampleMessagePanel = ({ item, index, total, onPrev, onNext }) => {
 
         {/* warnings */}
         {item?.missingPlaceholders?.length > 0 && (
-          <div className="mt-3 flex items-start gap-2 rounded border border-red-200 bg-red-50 px-3 py-2.5">
+          <div className="mt-3 flex items-start gap-2 border border-red-200 bg-red-50 px-3 py-2.5">
             <FaExclamationTriangle size={10} className="mt-0.5 shrink-0 text-red-500" />
             <div>
               <p className="text-[11px] font-bold text-red-800">Missing placeholder data</p>
@@ -926,7 +929,7 @@ const SampleMessagePanel = ({ item, index, total, onPrev, onNext }) => {
           </div>
         )}
         {!item?.canSend && item?.reason && !item?.missingPlaceholders?.length && (
-          <div className="mt-3 flex items-start gap-2 rounded border border-red-200 bg-red-50 px-3 py-2.5">
+          <div className="mt-3 flex items-start gap-2 border border-red-200 bg-red-50 px-3 py-2.5">
             <FaLock size={9} className="mt-0.5 shrink-0 text-red-500" />
             <p className="text-[11px] font-semibold text-red-700">{item.reason}</p>
           </div>
@@ -973,7 +976,7 @@ const RecipientRow = ({ item, result, channel, expanded, onToggle }) => {
 
         {/* status */}
         <div className="flex items-center gap-1.5">
-          <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${statusClass}`}>
+          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${statusClass}`}>
             {(hasSent || (item.canSend && !hasFailed)) ? (
               <FaCheckCircle className="text-[9px]" />
             ) : (
@@ -988,15 +991,15 @@ const RecipientRow = ({ item, result, channel, expanded, onToggle }) => {
       {expanded && (
         <div className="border-t border-slate-100 bg-slate-50 px-5 py-3 space-y-2.5">
           {item.subject && (
-            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+            <div className="border border-slate-200 bg-white px-3 py-2">
               <span className="text-[10px] font-bold text-slate-400">SUBJECT  </span>
               <span className="text-[12px] font-semibold text-slate-800">{item.subject}</span>
             </div>
           )}
           {channel === 'sms' ? (
-            <div className="rounded-xl bg-[#f0f0f5] p-3">
+            <div className="bg-[#f0f0f5] p-3">
               <div className="flex justify-start">
-                <div className="max-w-[85%] rounded-2xl rounded-tl-none bg-white px-3 py-2.5 text-[12px] leading-relaxed text-slate-800 shadow-sm whitespace-pre-wrap">
+                <div className="max-w-[85%] bg-white px-3 py-2.5 text-[12px] leading-relaxed text-slate-800 shadow-sm whitespace-pre-wrap">
                   {item.body || 'No message body.'}
                 </div>
               </div>
@@ -1010,7 +1013,7 @@ const RecipientRow = ({ item, result, channel, expanded, onToggle }) => {
               })()}
             </div>
           ) : (
-            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[12px] leading-relaxed text-slate-800 whitespace-pre-wrap">
+            <div className="border border-slate-200 bg-white px-3 py-2.5 text-[12px] leading-relaxed text-slate-800 whitespace-pre-wrap">
               {item.body || 'No message body.'}
             </div>
           )}
@@ -1047,7 +1050,7 @@ const StatusBadge = ({ status }) => {
     pending: 'border-amber-200  bg-amber-50  text-amber-700',
   };
   return (
-    <span className={`inline-flex rounded-lg border px-2 py-0.5 text-[10px] font-bold ${map[status] || map.pending}`}>
+    <span className={`inline-flex border px-2 py-0.5 text-[10px] font-bold ${map[status] || map.pending}`}>
       {String(status || 'pending').toUpperCase()}
     </span>
   );
