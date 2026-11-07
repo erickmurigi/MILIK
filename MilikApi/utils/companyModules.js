@@ -416,8 +416,8 @@ export const SMS_TEMPLATE_DEFINITIONS = [
     sendMode: 'manual',
     enabled: false,
     messageBody:
-      'Dear {tenantName}, we have received {amount} for {propertyName} Unit {unitNumber} via {paymentMethod}. Receipt: {receiptNumber} ({paymentDate}). Ref: {referenceNumber}. - {companyName}',
-    placeholders: ['tenantName', 'tenantCode', 'amount', 'propertyName', 'unitNumber', 'receiptNumber', 'paymentDate', 'paymentMethod', 'paymentType', 'referenceNumber', 'dueDate', 'bankingDate', 'description', 'companyName', 'companyPhone'],
+      'Dear {tenantName}, we have received {amount} for {propertyName} Unit {unitNumber} via {paymentMethod}. Receipt: {receiptNumber} ({paymentDate}). {balanceLine} - {companyName}',
+    placeholders: ['tenantName', 'tenantCode', 'amount', 'propertyName', 'unitNumber', 'receiptNumber', 'paymentDate', 'paymentMethod', 'paymentType', 'referenceNumber', 'dueDate', 'bankingDate', 'description', 'balance', 'balanceLine', 'companyName', 'companyPhone'],
   },
   {
     key: 'invoice_sms_tenant',

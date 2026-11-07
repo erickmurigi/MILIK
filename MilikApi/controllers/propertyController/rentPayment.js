@@ -1418,6 +1418,41 @@ const buildManualReceiptAllocationData = async ({ payment, requestedAllocations 
 const recomputeTenantBalance = async (tenantId, businessId) =>
   recomputeTenantFinancialState({ businessId, tenantId });
 
+// Core logic for the "receipt_sms_tenant" auto-send, gated on CompanySettings.autoReceiptSms.enabled
+// (Operational Settings > Auto Receipt SMS). Deliberately excludes paidDirectToLandlord/deposit-
+// applied settlements — no new money actually arrived from the tenant in that case, so "we have
+// received your payment" would be false. Exported (and fully awaitable) so tests can verify the
+// gating/exclusion logic deterministically; production call sites use the fire-and-forget wrapper
+// below instead, since this must never slow down or fail the receipt response.
+export const sendReceiptConfirmationSmsIfEnabled = async (payment) => {
+  if (!payment || payment.paidDirectToLandlord) return null;
+  const receiptId = String(payment._id || "");
+  const businessId = payment.business;
+  if (!receiptId || !businessId) return null;
+
+  const settings = await CompanySettings.findOne({ company: businessId })
+    .select("autoReceiptSms")
+    .lean();
+  if (!settings?.autoReceiptSms?.enabled) return null;
+
+  const { sendCommunication } = await import("../../services/communicationService.js");
+  return sendCommunication({
+    businessId: String(businessId),
+    contextType: "receipt",
+    channel: "sms",
+    templateKey: "receipt_sms_tenant",
+    recordIds: [receiptId],
+  });
+};
+
+// Must be called strictly AFTER the triggering receipt's recomputeTenantBalance has resolved, so
+// the balance figure the SMS quotes is never stale.
+const maybeSendReceiptConfirmationSms = (payment) => {
+  sendReceiptConfirmationSmsIfEnabled(payment).catch((err) => {
+    console.error("[maybeSendReceiptConfirmationSms] failed receipt=%s: %s", payment?._id, err?.message);
+  });
+};
+
 const confirmNonCashDirectToLandlordReceipt = async (payment, actorId) => {
   const amount = Math.abs(Number(payment.amount || 0));
   if (amount <= 0) {
@@ -2772,6 +2807,8 @@ export const createPayment = async (req, res, next) => {
           ? aggregateChartOfAccountBalances(savedPayment.business, posting.entries.map((e) => e.accountId))
           : Promise.resolve(),
       ]).catch((err) => console.error("[createPayment] Balance recompute failed after posting:", err));
+
+      maybeSendReceiptConfirmationSms(savedPayment);
     }
 
     emitToCompany(businessId, "payment:new", savedPayment);
@@ -2911,6 +2948,7 @@ export const batchCreatePayments = async (req, res, next) => {
     const tenantDeltas      = new Map(); // tenantId → cumulative negative delta
     const affectedAccountIds = new Set();
     const capturedCollections = [];    // { collectionId, receiptId, tenantId }
+    const smsEligibleReceiptIds = [];  // confirmed, non-direct-to-landlord receipts only
 
     for (let i = 0; i < items.length; i++) {
       const item          = items[i];
@@ -3046,6 +3084,7 @@ export const batchCreatePayments = async (req, res, next) => {
           (posting.entries || []).forEach((e) => {
             if (e?.accountId) affectedAccountIds.add(String(e.accountId));
           });
+          if (!itemPaidDirectToLandlord) smsEligibleReceiptIds.push(String(savedPayment._id));
         }
 
         // Accumulate per-tenant balance delta (deferred to batch end)
@@ -3106,6 +3145,10 @@ export const batchCreatePayments = async (req, res, next) => {
           ).catch((err) => console.error("[batchReceipts] MpesaCollection bulkWrite failed:", err))
         : Promise.resolve(),
     ]);
+
+    smsEligibleReceiptIds.forEach((receiptId) =>
+      maybeSendReceiptConfirmationSms({ _id: receiptId, business: businessId, paidDirectToLandlord: false })
+    );
 
     if (succeeded.length > 0) {
       emitToCompany(businessId, "receipts:batch_posted", {
@@ -3353,7 +3396,11 @@ export const getPayments = async (req, res, next) => {
     const query = RentPayment.find(filter).sort({ paymentDate: -1, createdAt: -1 });
 
     if (!wantsPagedResponse) {
-      const payments = await populateReceiptListQuery(query.limit(2000));
+      // Used by callers that need the raw list rather than a paginated page (AddReceipt/
+      // BatchReceipts/TenantPrepayments pickers) — the main Receipts.jsx list always uses the
+      // paginated branch below. Cap raised for safety margin against silent truncation as
+      // receipt volume grows; these callers would need real pagination support to go further.
+      const payments = await populateReceiptListQuery(query.limit(5000));
       return res.status(200).json(payments);
     }
 
@@ -4107,6 +4154,8 @@ export const confirmPayment = async (req, res, next) => {
         : Promise.resolve(),
     ]).catch((err) => console.error("[confirmPayment] Balance recompute failed after posting:", err));
 
+    maybeSendReceiptConfirmationSms(existingPayment);
+
     const populated = await populateReceiptQuery(RentPayment.findById(existingPayment._id));
     await logAuditEvent({
       req,
@@ -4769,6 +4818,8 @@ export const createAutoReceipt = async ({
       recomputeTenantBalance(saved.tenant, saved.business),
       accountIds.length ? aggregateChartOfAccountBalances(saved.business, accountIds) : Promise.resolve(),
     ]);
+
+    maybeSendReceiptConfirmationSms(saved);
   } catch (postErr) {
     console.error("[AutoReceipt] GL posting failed ref=%s tenant=%s: %s", referenceNumber, tenantId, postErr.message);
     await rollbackFailedReceiptPosting({

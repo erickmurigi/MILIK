@@ -1417,6 +1417,36 @@ export const updateIncomeRules = async (req, res, next) => {
   }
 };
 
+export const updateAutoReceiptSms = async (req, res, next) => {
+  try {
+    const businessId = resolveAuthorizedBusinessId(req);
+    let settings = await findCompanySettings(businessId);
+    if (!settings) {
+      settings = await createSettingsIfMissing(businessId);
+    }
+
+    const { enabled } = req.body || {};
+    const current = settings.autoReceiptSms?.toObject?.() || settings.autoReceiptSms || {};
+    const merged = {
+      ...current,
+      ...(enabled !== undefined ? { enabled: Boolean(enabled) } : {}),
+    };
+
+    settings.set("autoReceiptSms", merged);
+    settings.markModified("autoReceiptSms");
+    await settings.save();
+
+    invalidateSettingsCache(String(businessId));
+
+    res.status(200).json({
+      message: "Auto receipt SMS setting updated",
+      autoReceiptSms: settings.autoReceiptSms,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const updateAutoInvoicing = async (req, res, next) => {
   try {
     const businessId = resolveAuthorizedBusinessId(req);

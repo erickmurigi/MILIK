@@ -31,6 +31,7 @@ import {
   updateInventoryAccountingDefaults,
   updateTaxConfiguration,
   updateAutoInvoicing,
+  updateAutoReceiptSms,
   updateIncomeRules,
   updateExpenseApprovalSettings,
   updateTerminology,
@@ -115,6 +116,7 @@ router.patch("/:businessId/terminology", verifySetupAccess, updateTerminology);
 
 // Auto Invoicing — setup/admin only
 router.put("/:businessId/auto-invoicing", verifySetupAccess, updateAutoInvoicing);
+router.put("/:businessId/auto-receipt-sms", verifySetupAccess, updateAutoReceiptSms);
 router.post("/:businessId/auto-invoicing/trigger", verifySetupAccess, async (req, res) => {
   try {
     const businessId = req.params.businessId;

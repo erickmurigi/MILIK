@@ -137,6 +137,11 @@ const TAB_CONFIG = {
     icon: FaCalendarAlt,
     requiredModules: ["propertyManagement"],
   },
+  autoReceiptSms: {
+    label: "Receipt SMS",
+    icon: FaSms,
+    requiredModules: ["propertyManagement"],
+  },
   incomeRules: {
     label: "Income Rules",
     icon: FaBalanceScale,
@@ -223,7 +228,7 @@ const SIDEBAR_GROUPS = [
   { label: "Property Setup",           items: ["unitTypes", "deposits", "periods"] },
   { label: "Utilities & Maintenance",  items: ["utilities", "maintenanceCategories"] },
   { label: "Financial & Accounting",   items: ["tax", "accounting", "incomeRules", "expenseCategories", "expenses"] },
-  { label: "Billing Rules",            items: ["penaltyRules", "autoInvoicing"] },
+  { label: "Billing Rules",            items: ["penaltyRules", "autoInvoicing", "autoReceiptSms"] },
   { label: "Property Sales",           items: ["saleStages", "saleSources", "salePropertyTypes", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule"] },
   { label: "Inventory & POS",          items: ["invPOSSettings"] },
   { label: "Car Wash",                 items: ["cwOperations", "cwSMS"] },
@@ -1238,6 +1243,8 @@ const CompanySettings = () => {
   });
   const [savingAutoInvoicing, setSavingAutoInvoicing] = useState(false);
   const [triggeringAutoInvoicing, setTriggeringAutoInvoicing] = useState(false);
+  const [autoReceiptSms, setAutoReceiptSms] = useState({ enabled: false });
+  const [savingAutoReceiptSms, setSavingAutoReceiptSms] = useState(false);
   const [incomeRules, setIncomeRules] = useState({ latePenaltyBeneficiary: "manager", leaseFeeBeneficiary: "manager", manualReceiptConfirmation: "on_review" });
   const [savingIncomeRules, setSavingIncomeRules] = useState(false);
   const [expenseApprovalThreshold, setExpenseApprovalThreshold] = useState("");
@@ -1311,6 +1318,8 @@ const CompanySettings = () => {
         lastRunSummary: ai.lastRunSummary || null,
         runHistory: Array.isArray(ai.runHistory) ? ai.runHistory : [],
       });
+      const ars = response.data?.autoReceiptSms || {};
+      setAutoReceiptSms({ enabled: Boolean(ars.enabled) });
       const ir = response.data?.incomeRules || {};
       setIncomeRules({
         latePenaltyBeneficiary: ir.latePenaltyBeneficiary || "manager",
@@ -2302,6 +2311,51 @@ const CompanySettings = () => {
       setTriggeringAutoInvoicing(false);
     }
   };
+
+  const saveAutoReceiptSms = async () => {
+    if (!currentCompany?._id) return;
+    setSavingAutoReceiptSms(true);
+    try {
+      const res = await adminRequests.put(`/company-settings/${currentCompany._id}/auto-receipt-sms`, {
+        enabled: autoReceiptSms.enabled,
+      });
+      const ars = res?.data?.autoReceiptSms || {};
+      setAutoReceiptSms({ enabled: Boolean(ars.enabled) });
+      toast.success("Auto receipt SMS setting saved.");
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setSavingAutoReceiptSms(false);
+    }
+  };
+
+  const renderAutoReceiptSmsTab = () => (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 border border-slate-200 bg-slate-50 px-3 py-2">
+        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${autoReceiptSms.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-500"}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${autoReceiptSms.enabled ? "bg-emerald-500" : "bg-slate-400"}`} />
+          {autoReceiptSms.enabled ? "Enabled" : "Disabled"}
+        </span>
+      </div>
+
+      <Card
+        title="Automatic Receipt SMS"
+        subtitle="Text a tenant their receipt confirmation — amount, receipt number and current balance — the moment a genuine payment is confirmed. Uses the Receipt SMS template under SMS Templates; wording there can still be customized."
+        action={
+          <ActionButton variant="primary" onClick={saveAutoReceiptSms} disabled={savingAutoReceiptSms}>
+            {savingAutoReceiptSms ? <Spinner size="sm" /> : <FaSave />} Save Settings
+          </ActionButton>
+        }
+      >
+        <ToggleRow
+          checked={autoReceiptSms.enabled}
+          onChange={(e) => setAutoReceiptSms({ enabled: e.target.checked })}
+          title="Enable automatic receipt SMS"
+          description="Sends automatically for cash, bank, M-Pesa and other genuine incoming payments. Deposit-settlement payments (charges settled from a landlord-held deposit, not new tenant money) are never auto-texted."
+        />
+      </Card>
+    </div>
+  );
 
   const autoInvoicingNextTrigger = useMemo(() => {
     if (!autoInvoicing.enabled) return null;
@@ -3897,7 +3951,7 @@ const CompanySettings = () => {
                         >
                           <Icon size={10} className="shrink-0" />
                           <span className="flex-1 truncate">{tab.label}</span>
-                          {!["tax", "accounting", "autoInvoicing", "incomeRules", "penaltyRules", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule", "invPOSSettings", "cwOperations", "cwSMS"].includes(key) && (
+                          {!["tax", "accounting", "autoInvoicing", "autoReceiptSms", "incomeRules", "penaltyRules", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule", "invPOSSettings", "cwOperations", "cwSMS"].includes(key) && (
                             <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${isActive ? "bg-white/20 text-white" : "bg-slate-200 text-slate-500"}`}>
                               {activeCounts[key] ?? 0}
                             </span>
@@ -3905,6 +3959,11 @@ const CompanySettings = () => {
                           {key === "autoInvoicing" && (
                             <span className={`px-1.5 py-0.5 text-[9px] font-bold ${autoInvoicing.enabled ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
                               {autoInvoicing.enabled ? "ON" : "OFF"}
+                            </span>
+                          )}
+                          {key === "autoReceiptSms" && (
+                            <span className={`px-1.5 py-0.5 text-[9px] font-bold ${autoReceiptSms.enabled ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
+                              {autoReceiptSms.enabled ? "ON" : "OFF"}
                             </span>
                           )}
                         </button>
@@ -3927,6 +3986,8 @@ const CompanySettings = () => {
                 <div className="flex-1 overflow-auto px-4 py-4">{renderTaxTab()}</div>
               ) : activeTab === "autoInvoicing" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">{renderAutoInvoicingTab()}</div>
+              ) : activeTab === "autoReceiptSms" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderAutoReceiptSmsTab()}</div>
               ) : activeTab === "incomeRules" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">{renderIncomeRulesTab()}</div>
               ) : activeTab === "penaltyRules" ? (

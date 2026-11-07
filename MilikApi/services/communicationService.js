@@ -81,7 +81,12 @@ const escapeHtml = (value = '') =>
 
 const SMS_ALLOWED_TEMPLATE_KEYS = {
   landlord_bulk: ['landlord_notice_sms', 'landlord_statement_ready', 'landlord_payment_sms'],
-  tenant_bulk: ['tenant_notice_sms', 'overdue_reminder_tenant', 'receipt_sms_tenant', 'invoice_sms_tenant', 'penalty_notice_sms', 'meter_usage_notification_sms'],
+  // receipt_sms_tenant/invoice_sms_tenant/penalty_notice_sms/meter_usage_notification_sms each
+  // need a specific record's data (amount, receiptNumber, etc.) that a bare tenant pick here can
+  // never supply — they belong only to their own per-record contexts below ('receipt', 'invoice',
+  // 'penalty_invoice', 'meter_reading'). Listing them here produced a broken, all-placeholders-
+  // missing preview whenever someone picked one from the generic tenant bulk-SMS screen.
+  tenant_bulk: ['tenant_notice_sms', 'overdue_reminder_tenant'],
   carwash_customer_bulk: ['carwash_notice_sms'],
   hr_employee_bulk:      ['hr_employee_notice_sms'],
   sale_buyer_bulk:       ['sale_buyer_notice_sms'],
@@ -347,25 +352,37 @@ const buildProcessedStatementPayload = ({ statement, company, channel }) => ({
   netAfterExpenses: formatCurrency(statement?.netAfterExpenses || 0, company?.baseCurrency || 'KES'),
 });
 
-const buildReceiptPayload = ({ receipt, tenant, property, unit, company, channel }) => ({
-  ...buildCommonPayload({ company, channel }),
-  recipientName: getTenantDisplayName(tenant),
-  tenantName: getTenantDisplayName(tenant),
-  tenantCode: tenant?.tenantCode || '',
-  propertyName: getPropertyName(property),
-  unitNumber: getUnitNumber(unit),
-  amount: formatCurrency(receipt?.amount || 0, company?.baseCurrency || 'KES'),
-  receiptNumber: receipt?.receiptNumber || '',
-  paymentDate: formatDate(receipt?.paymentDate || receipt?.createdAt),
-  paymentMethod: humanizeSnake(receipt?.paymentMethod || receipt?.method || ''),
-  paymentType: formatPaymentType(receipt?.paymentType || ''),
-  dueDate: formatDate(receipt?.dueDate),
-  bankingDate: formatDate(receipt?.bankingDate),
-  referenceNumber: receipt?.referenceNumber || receipt?.reference || receipt?.transactionId || receipt?.mpesaReceiptNumber || '',
-  description: normalizeText(receipt?.description || ''),
-  email: tenant?.email || '',
-  phoneNumber: tenant?.phone || '',
-});
+const buildReceiptPayload = ({ receipt, tenant, property, unit, company, channel }) => {
+  const currency = company?.baseCurrency || 'KES';
+  const bal = Number(tenant?.balance || 0);
+  return {
+    ...buildCommonPayload({ company, channel }),
+    recipientName: getTenantDisplayName(tenant),
+    tenantName: getTenantDisplayName(tenant),
+    tenantCode: tenant?.tenantCode || '',
+    propertyName: getPropertyName(property),
+    unitNumber: getUnitNumber(unit),
+    amount: formatCurrency(receipt?.amount || 0, currency),
+    receiptNumber: receipt?.receiptNumber || '',
+    paymentDate: formatDate(receipt?.paymentDate || receipt?.createdAt),
+    paymentMethod: humanizeSnake(receipt?.paymentMethod || receipt?.method || ''),
+    paymentType: formatPaymentType(receipt?.paymentType || ''),
+    dueDate: formatDate(receipt?.dueDate),
+    bankingDate: formatDate(receipt?.bankingDate),
+    referenceNumber: receipt?.referenceNumber || receipt?.reference || receipt?.transactionId || receipt?.mpesaReceiptNumber || '',
+    description: normalizeText(receipt?.description || ''),
+    // Raw magnitude (for templates that just want the number) plus a ready-to-drop-in clause that
+    // correctly distinguishes still-owing from in-credit/fully-paid — a bare {balance} number
+    // would be ambiguous/misleading for the latter two cases in an automatic payment-confirmation SMS.
+    balance: formatCurrency(Math.abs(bal), currency),
+    balanceLine:
+      bal > 0 ? `Balance due: ${formatCurrency(bal, currency)}.`
+      : bal < 0 ? `You are in credit: ${formatCurrency(Math.abs(bal), currency)}.`
+      : `Balance: ${formatCurrency(0, currency)} (fully paid).`,
+    email: tenant?.email || '',
+    phoneNumber: tenant?.phone || '',
+  };
+};
 
 const buildInvoicePayload = ({ invoice, tenant, property, unit, company, channel }) => ({
   ...buildCommonPayload({ company, channel }),
@@ -677,7 +694,7 @@ const loadProcessedStatementRecords = async (ids = [], businessId) => {
 
 const loadReceiptRecords = async (ids = [], businessId) => {
   const rows = await RentPayment.find({ _id: { $in: ids }, business: businessId })
-    .populate('tenant', 'name email phone tenantCode')
+    .populate('tenant', 'name email phone tenantCode balance')
     .populate({ path: 'unit', select: 'unitNumber property', populate: { path: 'property', select: 'propertyName propertyCode smsExemptions emailExemptions' } })
     .lean();
 

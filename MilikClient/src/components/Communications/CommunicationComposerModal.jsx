@@ -173,6 +173,27 @@ const CommunicationComposerModal = ({
 
   const smsInfo = useMemo(() => countSmsInfo(customBody), [customBody]);
 
+  // The real reason recipients are blocked varies by context (missing contact detail vs. a
+  // template needing per-record data this context can't supply, e.g. receipt placeholders with
+  // no receipt) — computed from the actual preview instead of a one-size-fits-all guess, so this
+  // never tells someone "missing phone number" when every listed recipient has a valid phone.
+  const blockedSummary = useMemo(() => {
+    const blocked = (preview?.previews || []).filter((p) => !p.canSend);
+    if (!blocked.length) return '';
+    const missingContact = blocked.filter((p) => !(activeChannel === 'sms' ? p.recipientPhone : p.recipientEmail)).length;
+    const missingPlaceholder = blocked.filter((p) => p.missingPlaceholders?.length > 0).length;
+    const otherReasons = new Set(
+      blocked
+        .filter((p) => (activeChannel === 'sms' ? p.recipientPhone : p.recipientEmail) && !(p.missingPlaceholders?.length > 0) && p.reason)
+        .map((p) => p.reason)
+    );
+    const parts = [];
+    if (missingContact > 0) parts.push(`${missingContact} missing ${activeChannel === 'sms' ? 'phone number' : 'email address'}`);
+    if (missingPlaceholder > 0) parts.push(`${missingPlaceholder} missing data this template needs`);
+    parts.push(...otherReasons);
+    return parts.length ? `${parts.join(' · ')}.` : 'See recipient details below for why.';
+  }, [preview, activeChannel]);
+
   useEffect(() => {
     if (!open || !selectedTemplateKey) return;
     const key = `${activeChannel}::${selectedTemplateKey}::${normalizedIds.join(',')}`;
@@ -623,11 +644,7 @@ const CommunicationComposerModal = ({
                     <p className="text-[12px] font-bold text-amber-800">
                       {blockedCount} recipient{blockedCount !== 1 ? 's' : ''} cannot receive this message
                     </p>
-                    <p className="text-[11px] text-amber-600">
-                      {activeChannel === 'sms'
-                        ? 'Missing or invalid phone number. Update tenant contact details to include them.'
-                        : 'Missing or invalid email address. Update contact details to include them.'}
-                    </p>
+                    <p className="text-[11px] text-amber-600">{blockedSummary}</p>
                   </div>
                 </div>
               )}

@@ -395,6 +395,16 @@ const CompanySettingsSchema = new mongoose.Schema(
       }, { _id: false }),
       default: () => ({}),
     },
+    // Global switch: auto-text a tenant their receipt confirmation (incl. current balance) the
+    // moment a genuine incoming payment is confirmed. Deliberately just one boolean — the
+    // template's own content/wording lives in Company.communication.smsTemplates, this only
+    // decides whether the existing "receipt_sms_tenant" template fires automatically.
+    autoReceiptSms: {
+      type: new mongoose.Schema({
+        enabled: { type: Boolean, default: false },
+      }, { _id: false }),
+      default: () => ({}),
+    },
     incomeRules: {
       type: incomeRulesSchema,
       default: () => ({}),
