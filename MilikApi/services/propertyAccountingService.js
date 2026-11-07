@@ -56,6 +56,14 @@ const getCachedSystemAccount = async (businessId, code) => {
   return id;
 };
 
+// Short-TTL cache for the whole resolved context, keyed by the raw inputs. Callers that bill/
+// post many items for the same property in one request (e.g. meter-reading batch billing) used
+// to re-run the Property + Landlord lookups once per item; within this window they now share one
+// resolution. Kept short (not the 5-min system-account TTL above) because a stale hit here could
+// misroute a posting to the wrong landlord if the property/landlord link changes mid-window.
+const contextCache = new Map();
+const CONTEXT_CACHE_TTL = 10 * 1000;
+
 export const resolvePropertyAccountingContext = async ({
   propertyId,
   landlordId = null,
@@ -63,6 +71,12 @@ export const resolvePropertyAccountingContext = async ({
 } = {}) => {
   if (!propertyId || !isValidObjectId(propertyId)) {
     throw new Error("A valid propertyId is required to resolve property accounting context.");
+  }
+
+  const cacheKey = `${String(propertyId)}|${String(landlordId || "")}|${String(businessId || "")}`;
+  const cached = contextCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CONTEXT_CACHE_TTL) {
+    return { ...cached.value };
   }
 
   const property = await Property.findOne({
@@ -143,7 +157,7 @@ export const resolvePropertyAccountingContext = async ({
     getCachedSystemAccount(resolvedBusinessId, "4103"),
   ]);
 
-  return {
+  const result = {
     property,
     propertyId: property._id,
     businessId: resolvedBusinessId,
@@ -161,6 +175,9 @@ export const resolvePropertyAccountingContext = async ({
     utilityRechargeAccountId,
     penaltyIncomeAccountId,
   };
+
+  contextCache.set(cacheKey, { value: result, at: Date.now() });
+  return result;
 };
 
 /**

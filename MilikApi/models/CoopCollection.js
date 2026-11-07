@@ -34,6 +34,11 @@ coopCollectionSchema.index({ business: 1, transactionReferenceCode: 1 }, { uniqu
 coopCollectionSchema.index({ business: 1, matchingStatus: 1 });
 coopCollectionSchema.index({ business: 1, createdAt: -1 });
 coopCollectionSchema.index({ business: 1, tenantCode: 1 });
+// listCoopCollections sorts by transactionDate (falling back to createdAt) — nothing above
+// covers transactionDate at all, so this list has never been index-backed for its sort,
+// with or without a status filter.
+coopCollectionSchema.index({ business: 1, matchingStatus: 1, transactionDate: -1 });
+coopCollectionSchema.index({ business: 1, transactionDate: -1 });
 
 const CoopCollection = mongoose.model("CoopCollection", coopCollectionSchema);
 export default CoopCollection;

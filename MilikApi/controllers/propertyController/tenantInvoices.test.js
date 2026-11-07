@@ -14,6 +14,7 @@ import TenantInvoiceNote from "../../models/TenantInvoiceNote.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import Unit from "../../models/Unit.js";
+import Tenant from "../../models/Tenant.js";
 import {
   createTestChartOfAccounts,
   createTestCompanySettings,
@@ -73,6 +74,42 @@ describe("createTenantInvoiceRecord — idempotency", () => {
     }).lean();
     expect(invoices).toHaveLength(1);
     expect(invoices[0].amount).toBe(15000);
+  });
+
+  // Regression test: createTenantInvoicesBatch calls createTenantInvoiceRecord with
+  // options.deferPostProcessing=true (to skip the per-invoice full recompute at scale) and relies
+  // on a background job to run recomputeTenantFinancialState afterwards. A prior version of the
+  // deferred-return branches skipped applyIncrementalBalanceDelta entirely, so a tenant's balance
+  // was not "approximately correct" as the caller's comment claimed — it was untouched until that
+  // background job ran. This checks the deferred path directly (no background job involved at
+  // all here, since that's createTenantInvoicesBatch's responsibility, not this function's) so the
+  // fast delta's effect can be verified without racing a setImmediate callback.
+  it("applies the fast balance delta immediately even when post-processing is deferred", async () => {
+    const { tenant, unit, property, company, landlord } = await createTestLease({});
+    await createTestChartOfAccounts(company._id);
+    const user = await createTestUser({ company });
+
+    const before = await Tenant.findById(tenant._id).lean();
+    expect(before.balance || 0).toBe(0);
+
+    const req = { user, body: {} };
+    const payload = {
+      business: String(company._id),
+      property: String(property._id),
+      landlord: String(landlord._id),
+      tenant: String(tenant._id),
+      unit: String(unit._id),
+      category: "RENT_CHARGE",
+      amount: 12000,
+      description: "Rent charge",
+      invoiceDate: new Date(),
+      dueDate: new Date(),
+    };
+
+    await createTenantInvoiceRecord({ req, payload, options: { deferPostProcessing: true } });
+
+    const after = await Tenant.findById(tenant._id).lean();
+    expect(after.balance).toBe(12000);
   });
 
   // Regression test for a real production bug found live in GLR: a batch booking run produced

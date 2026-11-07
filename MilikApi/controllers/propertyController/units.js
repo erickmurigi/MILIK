@@ -581,6 +581,17 @@ export const createUnit = async (req, res, next) => {
   }
 };
 
+// Phase 1 below (sort-by-property-name stub fetch) scales with total matching units, not
+// page size, and re-runs on every page-flip/filter-unchanged request — the dominant cost once
+// a company has thousands of units (backs both Units and Vacants pages). Same fix as
+// getTenants' identical pattern in tenants.js: cache the sorted-id computation briefly per
+// business+filter-inputs instead of changing the sort itself. Cache key is built from the raw
+// query inputs, not the derived Mongo `filter` object — JSON.stringify collapses a RegExp
+// (from unitNumber/tenantName) to "{}", which would otherwise collide different filters onto
+// one cache entry.
+const UNIT_SORT_CACHE_TTL_MS = 10_000;
+const _unitSortCache = new Map();
+
 // GET ALL UNITS
 export const getUnits = async (req, res, next) => {
   try {
@@ -648,25 +659,45 @@ export const getUnits = async (req, res, next) => {
     // Phase 1: lightweight query to get all matching IDs + property refs for sort-by-name.
     // Sorting by property ObjectId groups same-ObjectId units but can split two properties
     // that share a name (e.g. duplicate property records). Sorting by name fixes this.
-    // Cap at 10 000 stubs to prevent OOM on very large datasets.
-    const allStubs = await Unit.find(filter).select("_id property unitNumber").limit(10000).lean();
+    // Cap at 10 000 stubs to prevent OOM on very large datasets. Cached briefly (see
+    // _unitSortCache above) since this cost scales with total matching units, not page size.
+    const unitSortCacheKey = JSON.stringify([
+      String(businessId), property || "", status || "", unitType || "", unitNumber || "", tenantName || "",
+      foPropertyIds === null ? null : foPropertyIds.map(String).sort(),
+    ]);
+    const cachedUnitSort = _unitSortCache.get(unitSortCacheKey);
+    let sortedStubIds;
+    if (cachedUnitSort && Date.now() - cachedUnitSort.ts < UNIT_SORT_CACHE_TTL_MS) {
+      sortedStubIds = cachedUnitSort.sortedIds;
+    } else {
+      const allStubs = await Unit.find(filter).select("_id property unitNumber").limit(10000).lean();
 
-    const stubPropIds = [...new Set(allStubs.map((u) => String(u.property)))];
-    const stubProps = stubPropIds.length
-      ? await Property.find({ _id: { $in: stubPropIds } }).select("propertyName").lean()
-      : [];
-    const stubPropNameMap = new Map(stubProps.map((p) => [String(p._id), String(p.propertyName || "")]));
+      const stubPropIds = [...new Set(allStubs.map((u) => String(u.property)))];
+      const stubProps = stubPropIds.length
+        ? await Property.find({ _id: { $in: stubPropIds } }).select("propertyName").lean()
+        : [];
+      const stubPropNameMap = new Map(stubProps.map((p) => [String(p._id), String(p.propertyName || "")]));
 
-    allStubs.sort((a, b) => {
-      const nameA = stubPropNameMap.get(String(a.property)) || "";
-      const nameB = stubPropNameMap.get(String(b.property)) || "";
-      const nameCmp = nameA.localeCompare(nameB, undefined, { sensitivity: "base" });
-      if (nameCmp !== 0) return nameCmp;
-      return String(a.unitNumber || "").localeCompare(String(b.unitNumber || ""), undefined, { numeric: true, sensitivity: "base" });
-    });
+      allStubs.sort((a, b) => {
+        const nameA = stubPropNameMap.get(String(a.property)) || "";
+        const nameB = stubPropNameMap.get(String(b.property)) || "";
+        const nameCmp = nameA.localeCompare(nameB, undefined, { sensitivity: "base" });
+        if (nameCmp !== 0) return nameCmp;
+        return String(a.unitNumber || "").localeCompare(String(b.unitNumber || ""), undefined, { numeric: true, sensitivity: "base" });
+      });
 
-    const total = allStubs.length;
-    const pagedIds = allStubs.slice((pageNum - 1) * limitNum, pageNum * limitNum).map((u) => u._id);
+      sortedStubIds = allStubs.map((u) => u._id);
+      _unitSortCache.set(unitSortCacheKey, { sortedIds: sortedStubIds, ts: Date.now() });
+      if (_unitSortCache.size > 500) {
+        const cutoff = Date.now() - UNIT_SORT_CACHE_TTL_MS;
+        for (const [key, value] of _unitSortCache) {
+          if (value.ts < cutoff) _unitSortCache.delete(key);
+        }
+      }
+    }
+
+    const total = sortedStubIds.length;
+    const pagedIds = sortedStubIds.slice((pageNum - 1) * limitNum, pageNum * limitNum);
 
     // Phase 2: fetch full data for this page's IDs, then restore sort order.
     const rawUnits = pagedIds.length

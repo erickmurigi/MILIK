@@ -782,6 +782,12 @@ export const getRentalCollectionReport = async (req, res, next) => {
 
     // RentPayment doesn't reliably carry a direct property field — resolve via unit.
     // unitId is more specific and takes precedence; propertyId resolves to its unit IDs.
+    // landlordId is NOT resolved this way deliberately: a property's "landlord" for this
+    // report is specifically its PRIMARY (or first) entry in `landlords[]`
+    // (pickPrimaryLandlord below) — a property-level `{"landlords.landlordId": id}` match
+    // would also catch properties where that landlord is a non-primary co-owner, silently
+    // widening which rows a landlord-filtered report includes. Kept as a post-fetch JS
+    // filter below instead, same semantics as before, just over a higher-capped fetch.
     if (req.query.unitId) {
       paymentQuery.unit = toObjectId(req.query.unitId);
     } else if (req.query.propertyId) {
@@ -816,7 +822,18 @@ export const getRentalCollectionReport = async (req, res, next) => {
     if (req.query.landlordId) invoiceQuery.landlord = toObjectId(req.query.landlordId);
 
     // Run payment fetch and invoice aggregate in parallel — they are independent queries.
-    const [receipts, periodInvoiced] = await Promise.all([
+    // The receipt fetch below feeds the detail `rows`/`byProperty` breakdown and the
+    // allocation-category totals (rentApplied/utilityApplied/...) — those need the actual
+    // populated documents, so they stay capped (raised for safety margin: this report is
+    // already date-range scoped, unlike the company-wide unbounded fetches found elsewhere).
+    // The headline totalCollected/operationalCollected/depositCollected figures are computed
+    // SEPARATELY below via a real aggregation over the FULL (uncapped) matching set, so the
+    // one number a landlord/manager looks at first can never be silently wrong even if the
+    // detail rows are capped — unless a landlordId filter is active, which can't be pushed to
+    // this collection (no stored landlord field; it's derived per-property from
+    // `property.landlords[]`, same reason it's filtered in JS below), so that case keeps the
+    // previous row-derived totals.
+    const [receipts, periodInvoiced, headlineTotalsAgg] = await Promise.all([
       RentPayment.find(paymentQuery)
         .populate("tenant", "name tenantName")
         .populate({
@@ -825,12 +842,28 @@ export const getRentalCollectionReport = async (req, res, next) => {
           populate: { path: "property", select: "propertyName name landlords" },
         })
         .sort({ paymentDate: -1, createdAt: -1 })
-        .limit(5000)
+        .limit(20000)
         .lean(),
       TenantInvoice.aggregate([
         { $match: invoiceQuery },
         { $group: { _id: null, total: { $sum: "$amount" } } },
       ]).allowDiskUse(true),
+      req.query.landlordId
+        ? null
+        : RentPayment.aggregate([
+            { $match: paymentQuery },
+            {
+              $group: {
+                _id: null,
+                totalCollected: { $sum: { $abs: "$amount" } },
+                depositCollected: {
+                  $sum: { $cond: [{ $eq: ["$paymentType", "deposit"] }, { $abs: "$amount" }, 0] },
+                },
+                totalPayments: { $sum: 1 },
+                tenantIds: { $addToSet: "$tenant" },
+              },
+            },
+          ]).allowDiskUse(true),
     ]);
 
     const filteredRows = receipts
@@ -924,6 +957,22 @@ export const getRentalCollectionReport = async (req, res, next) => {
     summary.propertyCount = propertySet.size;
     summary.tenantCount = tenantSet.size;
     summary.periodInvoiced = round2(periodInvoiced?.[0]?.total || 0);
+
+    // Override the headline cash-collection figures with the real, uncapped aggregation
+    // (not available when landlordId is filtered — see the query above) so these specific
+    // numbers are correct regardless of how many receipts matched, even past the detail-row
+    // cap. Allocation-category breakdowns (rentApplied/etc.) and byProperty/rows stay
+    // row-derived — only these headline totals get the guarantee.
+    const headline = headlineTotalsAgg?.[0];
+    if (headline) {
+      summary.totalCollected = round2(headline.totalCollected || 0);
+      summary.depositCollected = round2(headline.depositCollected || 0);
+      summary.operationalCollected = round2(summary.totalCollected - summary.depositCollected);
+      summary.totalPayments = headline.totalPayments || 0;
+      summary.tenantCount = Array.isArray(headline.tenantIds)
+        ? new Set(headline.tenantIds.filter(Boolean).map(String)).size
+        : summary.tenantCount;
+    }
 
     // Collection rate = operational cash collected / operational invoices raised.
     // Deposits are excluded from both sides: they are not billed as invoices and are
@@ -1920,6 +1969,14 @@ export const getARAgingReport = async (req, res, next) => {
     asOf.setHours(23, 59, 59, 999);
 
     // Fetch outstanding invoices AND debit notes in parallel — both are receivable documents.
+    // The per-document "outstanding" figure below comes from computeTenantInvoiceSnapshotsBatch
+    // (the same allocation-replay engine used across the app, batched by tenant — handles legacy
+    // receipts with no stored allocations), not a stored field, so this can't be collapsed into a
+    // Mongo $group the way a simple sum could be. The status+dueDate filter here already scopes
+    // this to genuinely outstanding-as-of-today documents (not "every invoice ever raised" — that
+    // was getTakeOnBalances' bug, not this one), so the real fix is a realistic ceiling instead of
+    // an arbitrary low one: 5000 open invoices/notes company-wide is a plausible count for a large,
+    // successful portfolio and WAS silently truncating real receivables past it.
     const [invoices, debitNotes] = await Promise.all([
       TenantInvoice.find({
         business: businessId,
@@ -1929,7 +1986,7 @@ export const getARAgingReport = async (req, res, next) => {
         .populate("tenant", "tenantName name email phone")
         .populate("property", "propertyName name")
         .populate("unit", "unitNumber name")
-        .limit(5000)
+        .limit(50000)
         .lean(),
       TenantInvoiceNote.find({
         business: businessId,
@@ -1940,7 +1997,7 @@ export const getARAgingReport = async (req, res, next) => {
         .populate("tenant", "tenantName name email phone")
         .populate("property", "propertyName name")
         .populate("unit", "unitNumber name")
-        .limit(5000)
+        .limit(50000)
         .lean(),
     ]);
 
@@ -2904,6 +2961,14 @@ export const getTenantSummaryReport = async (req, res, next) => {
 
     const tenantIds = tenants.map((t) => t._id);
 
+    // `summary` below previously summed only the display `rows` (capped at 500 tenants) — past
+    // that cap, totalTenants/totalInvoiced/totalPaid/totalBalance all silently understated the
+    // real company-wide figures. Fetched separately, lightweight (`_id`+`balance` only, no
+    // populate), so it stays cheap even for a company with thousands of tenants — this is what
+    // feeds the headline summary now; `rows`/the detail table below are still the capped set.
+    const allMatchingTenants = await Tenant.find(tenantQuery).select("_id balance").lean();
+    const allTenantIds = allMatchingTenants.map((t) => t._id);
+
     // Step 3+4: Fetch units, properties, and invoice aggregates all in parallel.
     const unitIds = [...new Set(tenants.map((t) => String(t.unit)).filter(Boolean))]
       .map((id) => toObjectId(id))
@@ -2932,6 +2997,21 @@ export const getTenantSummaryReport = async (req, res, next) => {
         },
       ]).allowDiskUse(true),
     ]);
+
+    // Same invoice aggregation as above, scoped to the FULL matching tenant set — feeds the
+    // headline summary so it's correct regardless of the 500-row display cap.
+    const fullInvoiceAgg = await TenantInvoice.aggregate([
+      {
+        $match: {
+          business: new mongoose.Types.ObjectId(String(businessId)),
+          tenant: { $in: allTenantIds },
+          status: { $nin: ["cancelled", "reversed"] },
+          postingStatus: { $nin: ["failed", "reversed"] },
+        },
+      },
+      { $group: { _id: "$tenant", totalInvoiced: { $sum: "$amount" } } },
+    ]).allowDiskUse(true);
+    const fullInvoiceMap = new Map(fullInvoiceAgg.map((a) => [String(a._id), round2(Number(a.totalInvoiced) || 0)]));
 
     const unitMap = new Map(units.map((u) => [String(u._id), u]));
     const propMap = new Map(properties.map((p) => [String(p._id), p]));
@@ -2965,15 +3045,21 @@ export const getTenantSummaryReport = async (req, res, next) => {
       };
     });
 
-    // Step 6: Compute aggregate summary totals
-    const summary = rows.reduce(
-      (acc, r) => {
-        acc.totalInvoiced = round2(acc.totalInvoiced + r.totalInvoiced);
-        acc.totalPaid = round2(acc.totalPaid + r.totalPaid);
-        acc.totalBalance = round2(acc.totalBalance + r.balance);
+    // Step 6: Compute aggregate summary totals over the FULL matching tenant set (not just the
+    // capped `rows` used for display) — same per-tenant clamp (totalPaid can't go negative for
+    // a single tenant even if they're in credit) applied before summing, just over every
+    // matching tenant instead of only the first 500.
+    const summary = allMatchingTenants.reduce(
+      (acc, t) => {
+        const totalInvoiced = fullInvoiceMap.get(String(t._id)) || 0;
+        const balance = round2(Number(t.balance) || 0);
+        const totalPaid = round2(Math.max(0, totalInvoiced - balance));
+        acc.totalInvoiced = round2(acc.totalInvoiced + totalInvoiced);
+        acc.totalPaid = round2(acc.totalPaid + totalPaid);
+        acc.totalBalance = round2(acc.totalBalance + balance);
         return acc;
       },
-      { totalTenants: rows.length, totalInvoiced: 0, totalPaid: 0, totalBalance: 0 }
+      { totalTenants: allMatchingTenants.length, totalInvoiced: 0, totalPaid: 0, totalBalance: 0 }
     );
 
     return res.json({ rows, summary });

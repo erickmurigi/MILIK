@@ -1302,17 +1302,38 @@ export const getLandlordAdvancements = async (req, res, next) => {
       ];
     }
 
-    const rows = await populateQuery(LandlordAdvancement.find(filter).sort({ createdAt: -1 })).lean();
-    let serialized = serializeRows(rows);
-
-    if (req.query?.status && req.query.status !== "all") {
-      const requested = normalizeRequestedStatus(req.query.status);
-      serialized = serialized.filter((row) => row.status === requested || String(row.legacyStatus || "").toLowerCase() === requested);
-    }
-
     const { page: pageNum, limit: limitNum } = parsePagination(req, { defaultLimit: 50, maxLimit: 200 });
-    const total = serialized.length;
-    const data = serialized.slice((pageNum - 1) * limitNum, pageNum * limitNum);
+    const hasStatusFilter = Boolean(req.query?.status && req.query.status !== "all");
+
+    let data;
+    let total;
+    if (hasStatusFilter) {
+      // `status` on the list response is a COMPUTED lifecycle value (resolveLifecycleStatus),
+      // not the raw stored field, so it can't be pushed into the Mongo query without
+      // reimplementing that logic there — risk of silently changing which rows match a status
+      // filter in a financial area. Falls back to the previous fetch-all-then-filter-in-JS
+      // behaviour only when a status filter is actually requested (the less common case); the
+      // default "view all" load below is now fully DB-paginated.
+      const rows = await populateQuery(LandlordAdvancement.find(filter).sort({ createdAt: -1 })).lean();
+      const requested = normalizeRequestedStatus(req.query.status);
+      const serialized = serializeRows(rows).filter(
+        (row) => row.status === requested || String(row.legacyStatus || "").toLowerCase() === requested
+      );
+      total = serialized.length;
+      data = serialized.slice((pageNum - 1) * limitNum, pageNum * limitNum);
+    } else {
+      const [rows, count] = await Promise.all([
+        populateQuery(
+          LandlordAdvancement.find(filter)
+            .sort({ createdAt: -1 })
+            .skip((pageNum - 1) * limitNum)
+            .limit(limitNum)
+        ).lean(),
+        LandlordAdvancement.countDocuments(filter),
+      ]);
+      total = count;
+      data = serializeRows(rows);
+    }
 
     res.status(200).json({ data, total, page: pageNum, pages: Math.ceil(total / limitNum) });
   } catch (error) {

@@ -362,6 +362,11 @@ LandlordAdvancementSchema.index({ business: 1, landlord: 1, status: 1, createdAt
 LandlordAdvancementSchema.index({ business: 1, property: 1, status: 1, createdAt: -1 });
 LandlordAdvancementSchema.index({ business: 1, landlord: 1, property: 1, advanceType: 1, createdAt: -1 });
 LandlordAdvancementSchema.index({ business: 1, landlord: 1, property: 1, "recoveryHistory.periodKey": 1 });
+// The default list view (getLandlordAdvancements, no status filter — status there is a
+// computed lifecycle value, not this field, so it's never part of the query) filters only
+// business+landlord/property and sorts by createdAt. None of the indexes above cover that
+// shape without `status` sitting in the key ahead of createdAt.
+LandlordAdvancementSchema.index({ business: 1, createdAt: -1 });
 
 const LandlordAdvancement =
   mongoose.models.LandlordAdvancement ||

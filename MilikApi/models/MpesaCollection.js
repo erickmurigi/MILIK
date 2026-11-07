@@ -177,5 +177,9 @@ MpesaCollectionSchema.index({ business: 1, tenant: 1, transactionDate: -1 });
 MpesaCollectionSchema.index({ business: 1, matchedReceipt: 1, transactionDate: -1 });
 // listMpesaCollections: shortCode-filtered queries with date range + sort
 MpesaCollectionSchema.index({ business: 1, shortCode: 1, transactionDate: -1 });
+// The default poll view (no matchingStatus filter — the most common case) sorts by
+// transactionDate with no covering index: matchingStatus sits unfiltered between business
+// and transactionDate in the index above, which blocks using it for an unfiltered sort.
+MpesaCollectionSchema.index({ business: 1, transactionDate: -1 });
 
 export default mongoose.model("MpesaCollection", MpesaCollectionSchema);

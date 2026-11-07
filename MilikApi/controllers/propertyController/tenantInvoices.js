@@ -1300,6 +1300,26 @@ const isTakeOnBalanceInvoice = (invoice = {}) => {
   return /\bopening\b|take\s*-?\s*on/.test(description);
 };
 
+// Mongo-side equivalent of isTakeOnBalanceInvoice's predicate, for use directly in a query
+// filter — getTakeOnBalances used to fetch every invoice for the business (capped at 5000)
+// and run isTakeOnBalanceInvoice in JS afterward, which both wasted a full table fetch/
+// populate on every load AND silently dropped real take-on-balance rows once a company's
+// TOTAL invoice count (not just take-on ones) passed 5000. isTakeOnBalanceInvoice is kept
+// as a defensive re-check after this (cheap now that the candidate set is already small),
+// in case the two predicates ever drift.
+const TAKE_ON_SOURCE_TYPES = ["tenant_take_on_balance", "tenant_opening_balance", "opening_balance"];
+const buildTakeOnBalanceInvoiceMongoFilter = () => ({
+  $or: [
+    { "metadata.isTakeOnBalance": true },
+    { "metadata.takeOnBalance": true },
+    { "metadata.openingBalance": true },
+    { "metadata.sourceTransactionType": { $in: TAKE_ON_SOURCE_TYPES } },
+    { "metadata.source": { $in: TAKE_ON_SOURCE_TYPES } },
+    { "metadata.entryType": { $in: TAKE_ON_SOURCE_TYPES } },
+    { description: { $regex: /\bopening\b|take\s*-?\s*on/i } },
+  ],
+});
+
 const getTakeOnBillItemInfo = (invoice = {}) => {
   const metadata = invoice?.metadata || {};
   const explicitLabel = String(metadata?.billItemLabel || "").trim();
@@ -2206,9 +2226,14 @@ export const getTenantInvoiceNotes = async (req, res, next) => {
       query.status = { $nin: ["cancelled", "reversed"] };
     }
 
+    // No pagination support on this endpoint yet — InvoiceNotes.jsx/LeaseFeeInvoices.jsx both
+    // fetch the whole list and paginate client-side. Notes are a low-volume adjustment type
+    // (debit/credit notes, lease fees), not core transactional volume, so a generous cap here
+    // removes the near-term silent-truncation risk; true server pagination is a lower-priority
+    // follow-up if note volume ever approaches this (see project_full_scale_optimization_nov2026).
     const notes = await TenantInvoiceNote.find(query)
       .sort({ noteDate: 1, createdAt: 1 })
-      .limit(500)
+      .limit(5000)
       .populate("tenant", "name tenantName firstName lastName")
       .populate("unit", "unitNumber name unitName")
       .populate("property", "propertyName name")
@@ -2287,7 +2312,7 @@ export const getTakeOnBalances = async (req, res, next) => {
     const businessId = ensureBusinessAccess(req, resolveAuthorizedBusinessId(req));
     const tenantId = req.query?.tenant ? String(req.query.tenant) : "";
 
-    const invoiceQuery = { business: businessId };
+    const invoiceQuery = { business: businessId, ...buildTakeOnBalanceInvoiceMongoFilter() };
     const receiptQuery = {
       business: businessId,
       ledgerType: "receipts",
@@ -2665,7 +2690,11 @@ export const getTenantInvoicesList = async (req, res, next) => {
     if (paginate) {
       invoiceQuery.skip(skip).limit(limit);
     } else {
-      invoiceQuery.limit(5000);
+      // Used by TenantDeposits.jsx (fetches the whole DEPOSIT_CHARGE set, paginates
+      // client-side) — cap raised for safety margin since deposit-charge count scales
+      // roughly 1:1 with historical tenancy count, the most likely of these capped/
+      // non-paginated lookups to actually approach its limit over time.
+      invoiceQuery.limit(10000);
     }
 
     const [invoices, totalItems] = await Promise.all([
@@ -4059,6 +4088,11 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
       await invoice.save();
 
       if (deferPostProcessing) {
+        // Apply the fast optimistic delta now so balance isn't literally untouched while the
+        // full recompute (notes/prepayments/rounding) runs in the caller's background job —
+        // without this, a tenant read between "batch responded" and "background job finished"
+        // sees a balance that doesn't yet include this invoice at all, not an approximation.
+        await applyIncrementalBalanceDelta({ tenantId: invoice.tenant, businessId: invoice.business, delta: Math.abs(Number(invoice.amount || 0)) });
         return {
           invoice,
           touchedAccountIds: [],
@@ -4106,6 +4140,8 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
     const touchedAccountIds = posting.entries.map((entry) => String(entry.accountId)).filter(Boolean);
 
     if (deferPostProcessing) {
+      // Same fast optimistic delta as the off-ledger branch above — see its comment.
+      await applyIncrementalBalanceDelta({ tenantId: invoice.tenant, businessId: invoice.business, delta: Math.abs(Number(invoice.amount || 0)) });
       return {
         invoice,
         touchedAccountIds,

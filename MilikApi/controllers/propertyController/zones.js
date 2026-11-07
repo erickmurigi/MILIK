@@ -266,17 +266,19 @@ export const getZoneCollectionReport = async (req, res, next) => {
     const start = parseReportDate(req.query.startDate || new Date(new Date().getFullYear(), new Date().getMonth(), 1));
     const end   = parseReportDate(req.query.endDate, true);
 
-    const [zones, properties, units] = await Promise.all([
+    // Previously loaded EVERY Unit and EVERY RentPayment in the date range into Node memory
+    // (no `.limit()` at all) just to join payment->unit->property in JS. Both are now real
+    // Mongo aggregations — the RentPayment side does its own `$lookup` to Unit instead of
+    // needing the full Unit collection fetched up front at all.
+    const [zones, properties] = await Promise.all([
       Zone.find({ company: toId(companyId), isActive: true }).sort({ name: 1 }).lean(),
       Property.find({ business: toId(companyId) }, { _id: 1, zoneRegion: 1, propertyName: 1 }).lean(),
-      Unit.find({ business: toId(companyId) }, { _id: 1, property: 1 }).lean(),
     ]);
 
     const propById     = Object.fromEntries(properties.map((p) => [String(p._id), p]));
-    const unitPropMap  = Object.fromEntries(units.map((u) => [String(u._id), String(u.property)]));
     const zoneKeyMap   = Object.fromEntries(zones.map((z) => [z.name.toLowerCase(), z]));
 
-    const [invoiceAgg, payments] = await Promise.all([
+    const [invoiceAgg, collectedAgg] = await Promise.all([
       TenantInvoice.aggregate([
         {
           $match: {
@@ -290,19 +292,17 @@ export const getZoneCollectionReport = async (req, res, next) => {
           },
         },
         { $group: { _id: '$property', expected: { $sum: '$amount' } } },
-      ]),
-      RentPayment.find(
-        { business: toId(companyId), paymentDate: { $gte: start, $lte: end } },
-        { amount: 1, unit: 1 }
-      ).lean(),
+      ]).allowDiskUse(true),
+      RentPayment.aggregate([
+        { $match: { business: toId(companyId), paymentDate: { $gte: start, $lte: end } } },
+        { $lookup: { from: 'units', localField: 'unit', foreignField: '_id', as: 'unitDoc' } },
+        { $unwind: { path: '$unitDoc', preserveNullAndEmptyArrays: false } },
+        { $group: { _id: '$unitDoc.property', collected: { $sum: '$amount' } } },
+      ]).allowDiskUse(true),
     ]);
 
     const expectedByProp  = Object.fromEntries(invoiceAgg.map((r) => [String(r._id), Number(r.expected) || 0]));
-    const collectedByProp = {};
-    payments.forEach((p) => {
-      const pid = unitPropMap[String(p.unit)];
-      if (pid) collectedByProp[pid] = (collectedByProp[pid] || 0) + (Number(p.amount) || 0);
-    });
+    const collectedByProp = Object.fromEntries(collectedAgg.map((r) => [String(r._id), Number(r.collected) || 0]));
 
     const zoneData = Object.fromEntries(zones.map((z) => [String(z._id), { zone: z, expected: 0, collected: 0, propertyCount: 0 }]));
 

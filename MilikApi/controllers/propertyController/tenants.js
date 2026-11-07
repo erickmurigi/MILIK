@@ -1077,6 +1077,19 @@ export const createTenant = async (req, res, next) => {
   }
 };
 
+// Phase 1 of getTenants below (full sorted id order for the current filter) scales with
+// TOTAL matching tenants, not page size, and re-runs on every single page-flip — the
+// dominant cost once a company has thousands of tenants. The sort itself (property name,
+// then natural unit-number order, then tenant name) must stay exactly as-is (it replaced an
+// earlier createdAt-based pagination that made page order look "random" to users — see the
+// comment below), so this caches that sorted-id computation for a few seconds per
+// business+filter instead of changing how/what gets sorted. Short TTL, no explicit
+// invalidation plumbing needed: a tenant create/update is never visible more than ~10s late,
+// which is a non-issue for a list page, while rapid page-flips (1→2→3) within that window
+// skip straight to the cheap "fetch this page's docs" step.
+const TENANT_SORT_CACHE_TTL_MS = 10_000;
+const _tenantSortCache = new Map();
+
 // Get all tenants
 export const getTenants = async (req, res, next) => {
   try {
@@ -1175,29 +1188,56 @@ export const getTenants = async (req, res, next) => {
     // display — so different page sizes landed on different, non-overlapping
     // "most recently created" windows that didn't correspond to the unit order the
     // user saw, making pagination look inconsistent/random between page sizes.
-    const sortableTenants = await Tenant.find(filter)
-      .select({ name: 1, unit: 1 })
-      .populate({ path: "unit", select: "unitNumber property", populate: { path: "property", select: "propertyName name" } })
-      .limit(20000)
-      .lean();
+    // Built from the raw inputs that determine `filter`, not `filter` itself — `filter` can
+    // embed RegExp objects (from `search`/`tenantName`/`tenantCode`), and JSON.stringify
+    // collapses every RegExp to "{}", which would collide different search terms onto the
+    // same cache entry and return the wrong page/total to whichever request lost the race.
+    const sortCacheKey = JSON.stringify([
+      String(businessId), status || "", unit || "", propertyId || "",
+      search, tenantName, tenantCode,
+      foPropertyIds === null ? null : foPropertyIds.map(String).sort(),
+    ]);
+    const cached = _tenantSortCache.get(sortCacheKey);
+    let sortedIds;
+    if (cached && Date.now() - cached.ts < TENANT_SORT_CACHE_TTL_MS) {
+      sortedIds = cached.sortedIds;
+    } else {
+      const sortableTenants = await Tenant.find(filter)
+        .select({ name: 1, unit: 1 })
+        .populate({ path: "unit", select: "unitNumber property", populate: { path: "property", select: "propertyName name" } })
+        .limit(20000)
+        .lean();
 
-    const sortKey = (t) => ({
-      property: String(t?.unit?.property?.propertyName || t?.unit?.property?.name || "").toLowerCase(),
-      unit: String(t?.unit?.unitNumber || ""),
-      name: String(t?.name || ""),
-    });
+      const sortKey = (t) => ({
+        property: String(t?.unit?.property?.propertyName || t?.unit?.property?.name || "").toLowerCase(),
+        unit: String(t?.unit?.unitNumber || ""),
+        name: String(t?.name || ""),
+      });
 
-    sortableTenants.sort((a, b) => {
-      const ka = sortKey(a);
-      const kb = sortKey(b);
-      if (ka.property !== kb.property) return ka.property.localeCompare(kb.property);
-      const unitCmp = ka.unit.localeCompare(kb.unit, undefined, { numeric: true, sensitivity: "base" });
-      if (unitCmp !== 0) return unitCmp;
-      return ka.name.localeCompare(kb.name);
-    });
+      sortableTenants.sort((a, b) => {
+        const ka = sortKey(a);
+        const kb = sortKey(b);
+        if (ka.property !== kb.property) return ka.property.localeCompare(kb.property);
+        const unitCmp = ka.unit.localeCompare(kb.unit, undefined, { numeric: true, sensitivity: "base" });
+        if (unitCmp !== 0) return unitCmp;
+        return ka.name.localeCompare(kb.name);
+      });
 
-    const total = sortableTenants.length;
-    const sortedPageIds = sortableTenants.slice(skip, skip + limit).map((t) => t._id);
+      sortedIds = sortableTenants.map((t) => t._id);
+      _tenantSortCache.set(sortCacheKey, { sortedIds, ts: Date.now() });
+      // Unbounded growth guard — this cache is keyed per distinct filter shape (status/
+      // unit/property/search combinations), so a very active multi-user company could
+      // otherwise accumulate entries forever. Cheap sweep, not on the hot path's return.
+      if (_tenantSortCache.size > 500) {
+        const cutoff = Date.now() - TENANT_SORT_CACHE_TTL_MS;
+        for (const [key, value] of _tenantSortCache) {
+          if (value.ts < cutoff) _tenantSortCache.delete(key);
+        }
+      }
+    }
+
+    const total = sortedIds.length;
+    const sortedPageIds = sortedIds.slice(skip, skip + limit);
     const pageOrder = new Map(sortedPageIds.map((id, index) => [String(id), index]));
 
     const tenants = sortedPageIds.length

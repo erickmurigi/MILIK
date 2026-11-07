@@ -74,11 +74,15 @@ export const getExpenses = async (req, res, next) => {
     const dateFilter = buildDateFilter(startDate, endDate);
     if (dateFilter) filter.date = dateFilter;
 
+    // No pagination support on this endpoint yet (PropertyExpenses.jsx fetches the whole list
+    // and paginates client-side) — cap raised for safety margin; true server pagination is a
+    // lower-priority follow-up if expense volume ever approaches this (see
+    // project_full_scale_optimization_nov2026).
     const expenses = await ExpenseProperty.find(filter)
       .populate("property", "name address")
       .populate("unit", "unitNumber")
       .sort({ date: -1, createdAt: -1 })
-      .limit(1000)
+      .limit(5000)
       .lean();
 
     return res.status(200).json(expenses);
@@ -251,7 +255,7 @@ export const getPropertyExpenses = async (req, res, next) => {
       .populate("property", "name address")
       .populate("unit", "unitNumber")
       .sort({ date: -1, createdAt: -1 })
-      .limit(1000)
+      .limit(5000)
       .lean();
 
     const summary = await ExpenseProperty.aggregate([

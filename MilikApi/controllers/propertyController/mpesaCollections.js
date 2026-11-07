@@ -291,6 +291,139 @@ const findReceiptMatch = async ({ businessId, transactionCode = "", amount = 0 }
     .lean();
 };
 
+// Batched counterpart to findTenantMatch: resolves tenants for MANY rows in one query instead
+// of one findTenantMatch() round trip per row. Returns a resolver function mirroring
+// findTenantMatch's exact precedence (exact tenantCode match wins, else phone match).
+const batchFindTenantMatches = async ({ businessId, rows }) => {
+  const codeSet = new Set();
+  const phoneSet = new Set();
+  for (const row of rows) {
+    const code = normalizeUpper(row.accountReference);
+    if (code) codeSet.add(code);
+    const phone = normalizeKenyanPhone(row.msisdn);
+    if (phone) {
+      phoneSet.add(phone);
+      if (phone.startsWith("254") && phone.length === 12) phoneSet.add(`0${phone.slice(3)}`);
+    }
+  }
+
+  const orClauses = [];
+  if (codeSet.size) {
+    orClauses.push({ tenantCode: { $in: [...codeSet].map((code) => new RegExp(`^${escapeRegExp(code)}$`, "i")) } });
+  }
+  if (phoneSet.size) {
+    orClauses.push({ phone: { $in: [...phoneSet] } });
+  }
+
+  const byCode = new Map();
+  const byPhone = new Map();
+  if (orClauses.length) {
+    const candidates = await Tenant.find({ business: businessId, $or: orClauses })
+      .select("name tenantCode phone unit business")
+      .populate({ path: "unit", select: "unitNumber property", populate: { path: "property", select: "propertyName" } })
+      .lean();
+    for (const tenant of candidates) {
+      const code = normalizeUpper(tenant.tenantCode);
+      if (code && !byCode.has(code)) byCode.set(code, tenant);
+      const phone = String(tenant.phone || "").trim();
+      if (phone && !byPhone.has(phone)) byPhone.set(phone, tenant);
+    }
+  }
+
+  return (row) => {
+    const code = normalizeUpper(row.accountReference);
+    if (code && byCode.has(code)) return byCode.get(code);
+    const phone = normalizeKenyanPhone(row.msisdn);
+    if (!phone) return null;
+    if (byPhone.has(phone)) return byPhone.get(phone);
+    if (phone.startsWith("254") && phone.length === 12) {
+      const alt = `0${phone.slice(3)}`;
+      if (byPhone.has(alt)) return byPhone.get(alt);
+    }
+    return null;
+  };
+};
+
+// Batched counterpart to findReceiptMatch: resolves receipts for MANY rows in one query via an
+// OR-of-ANDs across every distinct (transactionCode, amount) pair, instead of one findOne per
+// row. Rows missing BOTH signals (practically never happens for real M-Pesa data) fall back to
+// the original per-row lookup rather than risk changing that edge case's behavior.
+const batchFindReceiptMatches = async ({ businessId, rows }) => {
+  const uniquePairs = new Map(); // "CODE|amount" -> { code, amount }
+  const fallbackRows = [];
+  for (const row of rows) {
+    const code = normalizeUpper(row.transactionCode);
+    const amount = Number(row.amount || 0) > 0 ? round2(row.amount) : 0;
+    if (!code && !amount) {
+      fallbackRows.push(row);
+      continue;
+    }
+    uniquePairs.set(`${code}|${amount}`, { code, amount });
+  }
+
+  const resultsByKey = new Map();
+  if (uniquePairs.size) {
+    const subClauses = [...uniquePairs.values()].map(({ code, amount }) => {
+      const andParts = [];
+      if (code) {
+        const codeRegex = new RegExp(escapeRegExp(code), "i");
+        andParts.push({
+          $or: [
+            { referenceNumber: codeRegex },
+            { receiptNumber: codeRegex },
+            { "metadata.mpesa.transactionCode": codeRegex },
+          ],
+        });
+      }
+      if (amount > 0) {
+        andParts.push({ amount: { $gte: amount - 0.01, $lte: amount + 0.01 } });
+      }
+      return andParts.length > 1 ? { $and: andParts } : andParts[0];
+    });
+
+    const candidates = await RentPayment.find({
+      $and: [
+        { business: businessId },
+        { ledgerType: "receipts" },
+        { isCancelled: { $ne: true } },
+        { isReversed: { $ne: true } },
+        { reversalOf: null },
+        { $or: subClauses },
+      ],
+    })
+      .select("receiptNumber referenceNumber amount paymentDate isConfirmed postingStatus tenant metadata.mpesa.transactionCode")
+      .lean();
+
+    for (const { code, amount } of uniquePairs.values()) {
+      const match = candidates.find((receipt) => {
+        const codeOk = !code || (
+          new RegExp(escapeRegExp(code), "i").test(String(receipt.referenceNumber || "")) ||
+          new RegExp(escapeRegExp(code), "i").test(String(receipt.receiptNumber || "")) ||
+          new RegExp(escapeRegExp(code), "i").test(String(receipt.metadata?.mpesa?.transactionCode || ""))
+        );
+        const amountOk = !(amount > 0) || (receipt.amount >= amount - 0.01 && receipt.amount <= amount + 0.01);
+        return codeOk && amountOk;
+      });
+      if (match) {
+        const { metadata, ...rest } = match;
+        resultsByKey.set(`${code}|${amount}`, rest);
+      }
+    }
+  }
+
+  const fallbackByRow = new Map();
+  for (const row of fallbackRows) {
+    fallbackByRow.set(row, await findReceiptMatch({ businessId, transactionCode: row.transactionCode, amount: row.amount }));
+  }
+
+  return (row) => {
+    if (fallbackByRow.has(row)) return fallbackByRow.get(row);
+    const code = normalizeUpper(row.transactionCode);
+    const amount = Number(row.amount || 0) > 0 ? round2(row.amount) : 0;
+    return resultsByKey.get(`${code}|${amount}`) || null;
+  };
+};
+
 const deriveMatchingStatus = ({ tenant = null, matchedReceipt = null }) => {
   if (matchedReceipt) return "captured";
   return "unmatched"; // tenant known but no receipt yet stays unmatched — auto-receipt handles capture
@@ -651,6 +784,26 @@ export const listMpesaCollections = async (req, res, next) => {
     const tenantById = new Map(batchedTenants.map((t) => [String(t._id), t]));
     const receiptById = new Map(batchedReceipts.map((r) => [String(r._id), r]));
 
+    // Rows with no known reference yet need a fresh search match. Resolve ALL of them in two
+    // batched queries (one for tenants, one for receipts) instead of up to 2×needsSync.length
+    // individual findTenantMatch/findReceiptMatch round trips.
+    const rowsNeedingTenantMatch = needsSync.filter((row) => {
+      const existingTenantId = String(row.tenant?._id || row.tenant || "");
+      return !(existingTenantId && tenantById.has(existingTenantId));
+    });
+    const rowsNeedingReceiptMatch = needsSync.filter((row) => {
+      const existingReceiptId = String(row.matchedReceipt?._id || row.matchedReceipt || "");
+      return !(existingReceiptId && receiptById.has(existingReceiptId));
+    });
+    const [resolveTenantForRow, resolveReceiptForRow] = await Promise.all([
+      rowsNeedingTenantMatch.length
+        ? batchFindTenantMatches({ businessId, rows: rowsNeedingTenantMatch })
+        : () => null,
+      rowsNeedingReceiptMatch.length
+        ? batchFindReceiptMatches({ businessId, rows: rowsNeedingReceiptMatch })
+        : () => null,
+    ]);
+
     // Process each row that needs sync, using pre-fetched data where possible.
     const bulkOps = [];
     const syncedRows = await Promise.all(
@@ -658,14 +811,12 @@ export const listMpesaCollections = async (req, res, next) => {
         const existingTenantId = String(row.tenant?._id || row.tenant || "");
         const existingReceiptId = String(row.matchedReceipt?._id || row.matchedReceipt || "");
 
-        const [tenant, matchedReceipt] = await Promise.all([
-          existingTenantId && tenantById.has(existingTenantId)
-            ? tenantById.get(existingTenantId)
-            : findTenantMatch({ businessId, accountReference: row.accountReference, msisdn: row.msisdn }),
-          existingReceiptId && receiptById.has(existingReceiptId)
-            ? receiptById.get(existingReceiptId)
-            : findReceiptMatch({ businessId, transactionCode: row.transactionCode, amount: row.amount }),
-        ]);
+        const tenant = existingTenantId && tenantById.has(existingTenantId)
+          ? tenantById.get(existingTenantId)
+          : resolveTenantForRow(row);
+        const matchedReceipt = existingReceiptId && receiptById.has(existingReceiptId)
+          ? receiptById.get(existingReceiptId)
+          : resolveReceiptForRow(row);
 
         const tenantId = tenant?._id ? String(tenant._id) : "";
         const matchedReceiptId = matchedReceipt?._id ? String(matchedReceipt._id) : "";
