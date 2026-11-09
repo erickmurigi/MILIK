@@ -28,7 +28,7 @@ const CAT_COLORS = {
   Customer:    'bg-cyan-50 text-cyan-700 border-cyan-200',
   Other:       'bg-slate-50 text-slate-600 border-slate-200',
 };
-const DEFAULT_PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 50;
 const EMPTY = { name: '', description: '', category: 'Performance', unit: 'Score', maxScore: 100, isActive: true };
 // base field style — no w-full so explicit widths always win
 const F  = 'h-7 rounded border border-slate-200 bg-white px-2.5 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]';

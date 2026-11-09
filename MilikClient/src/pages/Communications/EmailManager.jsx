@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
-import { useDispatch, useSelector } from "react-redux";
+import { useSelector } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   FaEnvelope, FaSearch, FaSyncAlt, FaPaperPlane,
-  FaTimesCircle, FaPlus, FaTimes, FaUsers, FaCheckCircle,
+  FaTimesCircle, FaPlus, FaTimes, FaCheckCircle,
   FaChevronDown, FaChevronRight, FaExclamationTriangle, FaInbox,
   FaTrash, FaAt, FaSms,
 } from "react-icons/fa";
@@ -13,11 +13,14 @@ import Spinner from "../../components/common/Spinner";
 import { toast } from "react-toastify";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { adminRequests } from "../../utils/requestMethods";
+import { hasCompanyModule } from "../../utils/companyModules";
+import { saleApi } from "../../services/propertySaleApi";
+import { inventoryApi } from "../../services/inventoryApi";
+import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
 import ListToolbar from "../../components/common/ListToolbar";
 import { useConfirm } from "../../context/ConfirmContext";
-import { getTenants } from "../../redux/tenantsRedux";
 import { fmtDateTime } from "../../utils/dates";
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -53,33 +56,161 @@ const fmtRel = (v) => {
 };
 
 
+// Registry of all selectable contact types — built per-company based on enabled modules.
+// Car Wash Customers are deliberately excluded: CarWashCustomer has no email field to send to.
+const buildContactTypes = ({ hasPM, hasHR, hasPropertySale, hasInventory }) => {
+  const types = [];
+  if (hasPM) {
+    types.push({ key: "tenants",   label: "Tenants",        singular: "Tenant",   contextType: "tenant_bulk",     templateKey: "tenant_notice_email",     emailKey: "email", nameKey: "name" });
+    types.push({ key: "landlords", label: "Landlords",      singular: "Landlord", contextType: "landlord_bulk",   templateKey: "landlord_notice_email",   emailKey: "email", nameKey: "landlordName" });
+  }
+  if (hasHR) types.push({ key: "employees", label: "Employees", singular: "Employee", contextType: "hr_employee_bulk", templateKey: "hr_employee_notice_email", emailKey: "email", nameKey: "_fullName" });
+  if (hasPropertySale) {
+    types.push({ key: "buyers", label: "Property Buyers", singular: "Buyer", contextType: "sale_buyer_bulk", templateKey: "sale_buyer_notice_email", emailKey: "email", nameKey: "fullName" });
+    types.push({ key: "agents", label: "Sales Agents",    singular: "Agent", contextType: "sale_agent_bulk", templateKey: "sale_agent_notice_email", emailKey: "email", nameKey: "fullName" });
+  }
+  if (hasInventory) types.push({ key: "suppliers", label: "Suppliers", singular: "Supplier", contextType: "inv_supplier_bulk", templateKey: "inv_supplier_notice_email", emailKey: "email", nameKey: "name" });
+  return types;
+};
+
+// Server-side search for each contact type (100 results per request)
+const fetchContacts = async (key, businessId, search = "") => {
+  const p = { limit: 100, ...(search ? { search } : {}) };
+  switch (key) {
+    case "tenants": {
+      const res = await adminRequests.get("/tenants", { params: { business: businessId, ...p } });
+      return Array.isArray(res?.data?.tenants) ? res.data.tenants : Array.isArray(res?.data) ? res.data : [];
+    }
+    case "landlords": {
+      const res = await adminRequests.get("/landlords", { params: { business: businessId, ...p } });
+      return Array.isArray(res?.data?.landlords) ? res.data.landlords : Array.isArray(res?.data) ? res.data : [];
+    }
+    case "employees": {
+      const res = await adminRequests.get("/hr/employees", { params: p });
+      const list = Array.isArray(res?.data?.employees) ? res.data.employees : Array.isArray(res?.data) ? res.data : [];
+      return list.map(e => ({ ...e, _fullName: [e.name, e.surname].filter(Boolean).join(" ") }));
+    }
+    case "buyers": {
+      const res = await saleApi.listBuyers(p);
+      return Array.isArray(res?.data) ? res.data : [];
+    }
+    case "agents": {
+      const res = await saleApi.listAgents(p);
+      return Array.isArray(res?.data) ? res.data : [];
+    }
+    case "suppliers": {
+      const res = await inventoryApi.listSuppliers(p);
+      return Array.isArray(res) ? res : [];
+    }
+    default: return [];
+  }
+};
+
 // ── Compose slide panel ────────────────────────────────────────────────────────
-const ComposePanel = ({ open, onClose, businessId, tenants, onSent }) => {
-  const [recipientMode, setRecipientMode] = useState("select");
-  const [selectedIds, setSelectedIds]     = useState([]);
-  const [manualEmail, setManualEmail]     = useState("");
-  const [subject, setSubject]             = useState("");
-  const [body, setBody]                   = useState("");
-  const [sending, setSending]             = useState(false);
-  const [tenantSearch, setTenantSearch]   = useState("");
+const ComposePanel = ({ open, onClose, businessId, hasPM, hasHR, hasPropertySale, hasInventory, onSent }) => {
+  const contactTypes = useMemo(
+    () => buildContactTypes({ hasPM, hasHR, hasPropertySale, hasInventory }),
+    [hasPM, hasHR, hasPropertySale, hasInventory]
+  );
 
-  const filteredTenants = useMemo(() => {
-    const t = tenantSearch.trim().toLowerCase();
-    return t ? tenants.filter(tn => (tn.name || "").toLowerCase().includes(t) || (tn.email || "").toLowerCase().includes(t)) : tenants;
-  }, [tenants, tenantSearch]);
+  const [selectedType,    setSelectedType]    = useTabState("/communications/email:selectedType", "manual");
+  const [selectedIds,     setSelectedIds]     = useState([]);
+  const [manualEmail,     setManualEmail]     = useState("");
+  const [subject,         setSubject]         = useState("");
+  const [body,            setBody]            = useState("");
+  const [sending,         setSending]         = useState(false);
+  const [contactSearch,   setContactSearch]   = useState("");
+  const [contacts,        setContacts]        = useState([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
 
-  const toggleTenant = (id) => setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
-  const reset = () => { setSelectedIds([]); setManualEmail(""); setSubject(""); setBody(""); setTenantSearch(""); setSending(false); };
+  // Session-level cache: avoids re-fetching the same contact list if user switches type and back
+  const cache = React.useRef(new Map());
+
+  // Reset on panel open; clear cache so data is fresh each time panel opens
+  useEffect(() => {
+    if (open) {
+      cache.current.clear();
+      const first = contactTypes.length > 0 ? contactTypes[0].key : "manual";
+      setSelectedType(first);
+      setSelectedIds([]);
+      setContactSearch("");
+      setContacts([]);
+    }
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Load initial list when type changes (uses cache to avoid duplicate requests)
+  useEffect(() => {
+    if (!open || selectedType === "manual" || !businessId) return;
+    setContactSearch("");
+    setSelectedIds([]);
+
+    const cached = cache.current.get(selectedType);
+    if (cached) { setContacts(cached); return; }
+
+    let mounted = true;
+    setContactsLoading(true);
+    setContacts([]);
+    fetchContacts(selectedType, businessId)
+      .then(list => {
+        if (!mounted) return;
+        cache.current.set(selectedType, list);
+        setContacts(list);
+      })
+      .catch(() => { if (mounted) setContacts([]); })
+      .finally(() => { if (mounted) setContactsLoading(false); });
+    return () => { mounted = false; };
+  }, [open, selectedType, businessId]);
+
+  // Debounced server-side search — runs on every search keystroke after 300ms
+  useEffect(() => {
+    if (selectedType === "manual" || !businessId) return;
+    const q = contactSearch.trim();
+
+    if (!q) {
+      const cached = cache.current.get(selectedType);
+      if (cached) setContacts(cached);
+      return;
+    }
+
+    let mounted = true;
+    const timer = setTimeout(() => {
+      setContactsLoading(true);
+      fetchContacts(selectedType, businessId, q)
+        .then(list => { if (mounted) setContacts(list); })
+        .catch(() => { if (mounted) setContacts([]); })
+        .finally(() => { if (mounted) setContactsLoading(false); });
+    }, 300);
+    return () => { mounted = false; clearTimeout(timer); };
+  }, [contactSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeTypeDef = contactTypes.find(t => t.key === selectedType);
+  const nameKey       = activeTypeDef?.nameKey  || "name";
+  const emailKey      = activeTypeDef?.emailKey || "email";
+  const singular      = activeTypeDef?.singular || "Contact";
+
+  const allIds       = contacts.map(c => c._id);
+  const allSelected  = allIds.length > 0 && allIds.every(id => selectedIds.includes(id));
+  const someSelected = allIds.some(id => selectedIds.includes(id));
+  const toggleAll    = () => {
+    if (allSelected) setSelectedIds(prev => prev.filter(id => !allIds.includes(id)));
+    else             setSelectedIds(prev => [...new Set([...prev, ...allIds])]);
+  };
+
+  const toggle = (id) => setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+
+  const reset = () => { setSelectedIds([]); setManualEmail(""); setSubject(""); setBody(""); setContactSearch(""); setSending(false); };
   const handleClose = () => { reset(); onClose(); };
+
+  const noEmailCount = selectedIds.filter(id => { const c = contacts.find(x => x._id === id); return c && !String(c[emailKey] || "").trim(); }).length;
 
   const handleSend = async () => {
     if (!subject.trim()) { toast.error("Subject is required."); return; }
     if (!body.trim()) { toast.error("Message body is required."); return; }
-    if (recipientMode === "select" && selectedIds.length === 0) { toast.error("Select at least one recipient."); return; }
-    if (recipientMode === "manual" && !manualEmail.trim()) { toast.error("Enter an email address."); return; }
+    if (selectedType === "manual" && !manualEmail.trim()) { toast.error("Enter an email address."); return; }
+    if (selectedType !== "manual" && selectedIds.length === 0) { toast.error(`Select at least one ${singular.toLowerCase()}.`); return; }
     setSending(true);
     try {
-      if (recipientMode === "manual") {
+      if (selectedType === "manual") {
         await adminRequests.post("/communications/test-email", {
           business: businessId,
           email: manualEmail.trim(),
@@ -89,9 +220,9 @@ const ComposePanel = ({ open, onClose, businessId, tenants, onSent }) => {
       } else {
         await adminRequests.post("/communications/send", {
           business: businessId,
-          contextType: "tenant_bulk",
+          contextType: activeTypeDef.contextType,
           channel: "email",
-          templateKey: "tenant_notice_email",
+          templateKey: activeTypeDef.templateKey,
           recordIds: selectedIds,
           customSubject: subject.trim(),
           customBody: body.trim(),
@@ -124,25 +255,16 @@ const ComposePanel = ({ open, onClose, businessId, tenants, onSent }) => {
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          <div>
-            <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">Recipients</label>
-            <div className="flex border border-slate-300 text-xs font-bold overflow-hidden">
-              <button
-                onClick={() => setRecipientMode("select")}
-                className={`flex-1 py-2 transition ${recipientMode === "select" ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
-              >
-                <FaUsers className="inline mr-1.5" size={10} /> Select Tenants
-              </button>
-              <button
-                onClick={() => setRecipientMode("manual")}
-                className={`flex-1 py-2 transition border-l border-slate-300 ${recipientMode === "manual" ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
-              >
-                <FaAt className="inline mr-1.5" size={10} /> Manual Email
-              </button>
-            </div>
-          </div>
+          {/* Send To dropdown — scales to any number of modules */}
+          <AppSelect
+            label="Send To"
+            value={selectedType}
+            onChange={(v) => setSelectedType(v ?? "manual")}
+            options={[...contactTypes.map((t) => ({ value: t.key, label: t.label })), { value: "manual", label: "Manual Email Address" }]}
+            size="md"
+          />
 
-          {recipientMode === "manual" ? (
+          {selectedType === "manual" ? (
             <div>
               <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">Email Address</label>
               <input
@@ -156,41 +278,77 @@ const ComposePanel = ({ open, onClose, businessId, tenants, onSent }) => {
           ) : (
             <div>
               <div className="flex items-center gap-2 mb-1.5">
-                <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Select Tenants</label>
+                <button
+                  onClick={toggleAll}
+                  disabled={contacts.length === 0 || contactsLoading}
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center border-2 transition disabled:opacity-30 ${
+                    allSelected ? "border-[#0B3B2E] bg-[#0B3B2E]" : someSelected ? "border-[#0B3B2E] bg-[#0B3B2E]/20" : "border-slate-300"
+                  }`}
+                  title={allSelected ? "Deselect all" : "Select all"}
+                >
+                  {allSelected && <FaCheckCircle size={9} className="text-white" />}
+                </button>
+                <label className="text-[10px] font-extrabold uppercase tracking-widest text-slate-500 cursor-pointer" onClick={toggleAll}>{singular}s</label>
                 {selectedIds.length > 0 && (
-                  <span className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-700">
-                    {selectedIds.length} selected
-                  </span>
-                )}
-                {selectedIds.length > 0 && (
-                  <button onClick={() => setSelectedIds([])} className="ml-auto text-[10px] font-bold text-rose-500 hover:text-rose-700">Clear</button>
+                  <>
+                    <span className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-700">
+                      {selectedIds.length} selected
+                    </span>
+                    <button onClick={() => setSelectedIds([])} className="ml-auto text-[10px] font-bold text-rose-500 hover:text-rose-700">Clear</button>
+                  </>
                 )}
               </div>
+
               <div className="mb-2 flex items-center gap-2 border border-slate-300 px-3 py-2">
                 <FaSearch size={10} className="text-slate-400 shrink-0" />
-                <input value={tenantSearch} onChange={e => setTenantSearch(e.target.value)} placeholder="Search tenants…"
-                  className="flex-1 bg-transparent text-xs outline-none text-slate-700 placeholder-slate-400" />
+                <input
+                  value={contactSearch}
+                  onChange={e => setContactSearch(e.target.value)}
+                  placeholder={`Search ${singular.toLowerCase()}s…`}
+                  className="flex-1 bg-transparent text-xs outline-none text-slate-700 placeholder-slate-400"
+                />
+                {contactSearch && (
+                  <button onClick={() => setContactSearch("")} className="text-slate-400 hover:text-slate-600">
+                    <FaTimesCircle size={10} />
+                  </button>
+                )}
+                {contactsLoading && <Spinner size="sm" />}
               </div>
+
               <div className="max-h-[180px] overflow-y-auto border border-slate-200 divide-y divide-slate-100">
-                {filteredTenants.length === 0 ? (
-                  <div className="py-5 text-center text-xs text-slate-400">No tenants found</div>
-                ) : filteredTenants.map(tn => {
-                  const sel = selectedIds.includes(tn._id);
+                {!contactsLoading && contacts.length === 0 ? (
+                  <div className="py-5 text-center text-xs text-slate-400">
+                    {contactSearch ? `No ${singular.toLowerCase()}s matching "${contactSearch}"` : `No ${singular.toLowerCase()}s found`}
+                  </div>
+                ) : contacts.map(c => {
+                  const id    = c._id;
+                  const name  = String(c[nameKey] || singular);
+                  const email = String(c[emailKey] || "").trim();
+                  const sel   = selectedIds.includes(id);
                   return (
-                    <button key={tn._id} onClick={() => toggleTenant(tn._id)}
+                    <button key={id} onClick={() => toggle(id)}
                       className={`w-full flex items-center gap-3 px-3 py-2 text-left transition ${sel ? "bg-[#EDF5F1]" : "hover:bg-slate-50"}`}
                     >
                       <div className={`flex h-5 w-5 shrink-0 items-center justify-center border-2 transition ${sel ? "border-[#0B3B2E] bg-[#0B3B2E]" : "border-slate-300"}`}>
                         {sel && <FaCheckCircle size={9} className="text-white" />}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className={`truncate text-[11px] font-bold ${sel ? "text-[#0B3B2E]" : "text-slate-800"}`}>{tn.name || "Tenant"}</div>
-                        <div className="truncate text-[10px] text-slate-400">{tn.email || "No email"}</div>
+                        <div className={`truncate text-[11px] font-bold ${sel ? "text-[#0B3B2E]" : "text-slate-800"}`}>{name}</div>
+                        {email
+                          ? <div className="truncate text-[10px] text-slate-400">{email}</div>
+                          : <div className="text-[10px] font-semibold text-amber-600">No email — will be blocked</div>
+                        }
                       </div>
                     </button>
                   );
                 })}
               </div>
+
+              {noEmailCount > 0 && (
+                <p className="mt-1.5 text-[10px] font-semibold text-amber-600">
+                  {noEmailCount} selected {noEmailCount === 1 ? "contact has" : "contacts have"} no email and will be skipped.
+                </p>
+              )}
             </div>
           )}
 
@@ -221,7 +379,7 @@ const ComposePanel = ({ open, onClose, businessId, tenants, onSent }) => {
           <button onClick={handleSend} disabled={sending || !subject.trim() || !body.trim()}
             className="inline-flex items-center gap-2 bg-[#FF8C00] px-5 py-2 text-[11px] font-bold text-white transition hover:bg-[#E67E00] disabled:opacity-40">
             {sending ? <Spinner size="sm" /> : <FaPaperPlane size={11} />}
-            {sending ? "Sending…" : recipientMode === "select" && selectedIds.length > 0 ? `Send to ${selectedIds.length}` : "Send Email"}
+            {sending ? "Sending…" : selectedIds.length > 0 ? `Send to ${selectedIds.length}` : "Send Email"}
           </button>
         </div>
       </div>
@@ -231,22 +389,20 @@ const ComposePanel = ({ open, onClose, businessId, tenants, onSent }) => {
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 const EmailManager = () => {
-  const dispatch = useDispatch();
   const navigate = useNavigate();
   const confirm  = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const { currentUser }    = useSelector(s => s.auth || {});
   const { currentCompany } = useSelector(s => s.company || {});
-  const rawTenants = useSelector(s => s.tenant?.tenants);
 
   const businessId = currentCompany?._id ||
     (typeof currentUser?.company === "string" ? currentUser.company : currentUser?.company?._id) || "";
 
-  const tenants = useMemo(() => {
-    const arr = Array.isArray(rawTenants) ? rawTenants : rawTenants?.data || rawTenants?.tenants || [];
-    return Array.isArray(arr) ? arr : [];
-  }, [rawTenants]);
+  const hasPM           = hasCompanyModule(currentCompany, "propertyManagement");
+  const hasHR            = hasCompanyModule(currentCompany, "hr");
+  const hasPropertySale = hasCompanyModule(currentCompany, "propertySale");
+  const hasInventory    = hasCompanyModule(currentCompany, "inventory");
 
   const activeStatus = searchParams.get("status") || "";
   const urlPage      = Math.max(Number(searchParams.get("page") || 1), 1);
@@ -297,7 +453,6 @@ const EmailManager = () => {
     }
   }, [businessId, urlPage, activeStatus, debouncedSearch, pageSize]);
 
-  useEffect(() => { if (businessId) dispatch(getTenants({ business: businessId })); }, [businessId, dispatch]);
   useEffect(() => { fetchLogs(); }, [fetchLogs]);
 
   const handleDeleteLog = async (logId) => {
@@ -488,7 +643,10 @@ const EmailManager = () => {
         open={compose}
         onClose={() => setCompose(false)}
         businessId={businessId}
-        tenants={tenants}
+        hasPM={hasPM}
+        hasHR={hasHR}
+        hasPropertySale={hasPropertySale}
+        hasInventory={hasInventory}
         onSent={fetchLogs}
       />
     </DashboardLayout>

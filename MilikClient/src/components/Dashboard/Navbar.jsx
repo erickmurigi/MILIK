@@ -12,7 +12,8 @@ import { clearAuth } from "../../redux/authSlice";
 import { logoutUser } from "../../redux/apiCalls";
 import { clearCompanyState } from "../../redux/companiesRedux";
 import { clearClientSessionStorage } from "../../utils/sessionCleanup";
-import { selectCurrentUser, selectCurrentCompany } from "../../redux/selectors";
+import { selectCurrentUser } from "../../redux/selectors";
+import CompanySwitcher from "../common/CompanySwitcher";
 
 const POST_LOGOUT_LANDING_KEY = "milik_post_logout_landing";
 
@@ -55,14 +56,7 @@ const Navbar = React.memo(({ setSidebarOpen, darkMode, setDarkMode }) => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const currentUser = useSelector(selectCurrentUser);
-  const currentCompany = useSelector(selectCurrentCompany);
 
-  const isSystemAdmin = Boolean(currentUser?.isSystemAdmin || currentUser?.superAdminAccess);
-
-  const companyName =
-    currentCompany?.companyName ||
-    currentUser?.company?.companyName ||
-    (isSystemAdmin ? "Select company" : "No active company");
   const userName = currentUser
     ? `${currentUser.surname || ""} ${currentUser.otherNames || ""}`.trim()
     : "User";
@@ -106,12 +100,7 @@ const Navbar = React.memo(({ setSidebarOpen, darkMode, setDarkMode }) => {
 
             <div className="flex min-w-0 items-center">
               <div className="min-w-0 leading-tight">
-                <h1
-                  className="truncate text-[12px] font-bold leading-none tracking-tight text-white sm:text-[13px]"
-                  title={companyName}
-                >
-                  {companyName}
-                </h1>
+                <CompanySwitcher variant="navbar" />
               </div>
             </div>
           </div>

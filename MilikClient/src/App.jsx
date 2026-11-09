@@ -40,15 +40,12 @@ const PageLoader = () => (
 // ─── Lazy page imports ────────────────────────────────────────────────────────
 // Public / auth
 const NotFound          = lazy(() => import("./pages/NotFound/NotFound"));
-const Home              = lazy(() => import("./pages/Home/Home"));
+const Home              = lazy(() => import("./marketing/pages/Home"));
 const RentalListings    = lazy(() => import("./pages/Listings/RentalListings"));
 const PrivacyPolicy     = lazy(() => import("./pages/Public/PrivacyPolicy"));
 // Module landing pages (public, SEO-indexed)
-const PropertyPage      = lazy(() => import("./pages/Modules/PropertyPage"));
-const CarWashPage       = lazy(() => import("./pages/Modules/CarWashPage"));
-const HRPage            = lazy(() => import("./pages/Modules/HRPage"));
-const InventoryPage     = lazy(() => import("./pages/Modules/InventoryPage"));
-const PropertySalesPage = lazy(() => import("./pages/Modules/PropertySalesPage"));
+const ProductPage       = lazy(() => import("./marketing/pages/ProductPage"));
+const SolutionPage      = lazy(() => import("./marketing/pages/SolutionPage"));
 const Login             = lazy(() => import("./pages/Login/Login"));
 const FirstTimePassword = lazy(() => import("./pages/Login/FirstTimePassword"));
 
@@ -129,6 +126,8 @@ const TakeOnBalances      = lazy(() => import("./pages/Tenants/TakeOnBalances"))
 const TenantAgreements    = lazy(() => import("./pages/Tenants/TenantAgreements"));
 const PmsMpesaNotifications   = lazy(() => import("./pages/Tenants/PmsMpesaNotifications"));
 const CoopCollections         = lazy(() => import("./pages/Tenants/CoopCollections"));
+const KcbCollections          = lazy(() => import("./pages/Tenants/KcbCollections"));
+const EquityPaymentLinks      = lazy(() => import("./pages/Tenants/EquityPaymentLinks"));
 
 // Lease / Vacants / Ops
 const UnitTypesPage  = lazy(() => import("./pages/Lease/Lease"));
@@ -730,11 +729,14 @@ function App() {
             {/* ── Public ────────────────────────────────────────────────── */}
             <Route path="/" element={<PublicEntryRoute />} />
             <Route path="/home" element={<Navigate to="/" replace />} />
-            <Route path="/property-management" element={<PropertyPage />} />
-            <Route path="/car-wash" element={<CarWashPage />} />
-            <Route path="/human-resources" element={<HRPage />} />
-            <Route path="/inventory-pos" element={<InventoryPage />} />
-            <Route path="/property-sales" element={<PropertySalesPage />} />
+            <Route path="/products/:slug" element={<ProductPage />} />
+            <Route path="/solutions/:slug" element={<SolutionPage />} />
+            {/* Old module URLs — kept as redirects so nothing already indexed/linked 404s. */}
+            <Route path="/property-management" element={<Navigate to="/products/property-management" replace />} />
+            <Route path="/car-wash" element={<Navigate to="/products/car-wash-management" replace />} />
+            <Route path="/human-resources" element={<Navigate to="/products/hr-payroll" replace />} />
+            <Route path="/inventory-pos" element={<Navigate to="/products/inventory-pos" replace />} />
+            <Route path="/property-sales" element={<Navigate to="/products/property-land-sales" replace />} />
             <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
             {/* Backend super-admin creation route (/auth/super-admin) was disabled — always 410s now.
                 Super admin access is via the embedded Milik admin credentials at /login instead. */}
@@ -1021,6 +1023,8 @@ function App() {
             <Route path="/receipts/prepayments"     element={<Guard resource="prepayments" moduleKey="propertyManagement"><TenantPrepayments /></Guard>} />
             <Route path="/receipts/mpesa-collections"   element={<Guard resource="receipts" action="view"   moduleKey="propertyManagement"><PmsMpesaNotifications /></Guard>} />
             <Route path="/receipts/coop-collections"    element={<Guard resource="receipts" action="view"   moduleKey="propertyManagement"><CoopCollections /></Guard>} />
+            <Route path="/receipts/kcb-collections"     element={<Guard resource="receipts" action="view"   moduleKey="propertyManagement"><KcbCollections /></Guard>} />
+            <Route path="/receipts/equity-payment-links" element={<Guard resource="receipts" action="view"  moduleKey="propertyManagement"><EquityPaymentLinks /></Guard>} />
             <Route path="/receipts/landlord"        element={<Guard companyMode={{ allowLandlord: false }} resource="landlordReceipts" moduleKey="accounts"><LandlordReceipts /></Guard>} />
             <Route path="/receipts/:id"             element={<Guard resource="receipts" moduleKey="propertyManagement"><Receipts /></Guard>} />
 
@@ -1062,7 +1066,12 @@ function App() {
             <Route path="/reports/tax-reports"             element={<Guard resource="financialReports" moduleKey="accounts"><TaxReports /></Guard>} />
 
             {/* ── Company & settings ────────────────────────────────────── */}
-            <Route path="/company-setup" element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+            <Route path="/company-setup"             element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+            <Route path="/company-setup/structure"   element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+            <Route path="/company-setup/payments"    element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+            <Route path="/company-setup/email"       element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+            <Route path="/company-setup/sms"         element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+            <Route path="/company-setup/activities"  element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
             <Route path="/settings"      element={<Guard resource="companySettings" action="update"><CompanySettings /></Guard>} />
             <Route path="/portal-users/:portalKey" element={<Guard resource="companySettings" action="update"><PortalUsersPage /></Guard>} />
 

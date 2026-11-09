@@ -155,6 +155,33 @@ const buildDerivedCriticalEvents = async ({ companyId, category, severity, limit
   return events;
 };
 
+// Shared by both the list and export routes — builds the Mongo query + resolves the actor/date
+// filters the frontend's Activities tab exposes (category, severity, actor, from/to).
+const buildLogQuery = (req, companyId) => {
+  const category = String(req.query.category || "all");
+  const severity = String(req.query.severity || "all");
+  const actor = String(req.query.actor || "").trim();
+  const from = req.query.from ? new Date(String(req.query.from)) : null;
+  const to = req.query.to ? new Date(String(req.query.to)) : null;
+
+  const query = { company: companyId };
+  if (category !== "all") query.category = category;
+  if (severity !== "all") query.severity = severity;
+  if (actor) {
+    if (/^[a-f\d]{24}$/i.test(actor)) query.actor = actor;
+    else {
+      const re = new RegExp(actor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      query.$or = [{ actorName: re }, { actorEmail: re }];
+    }
+  }
+  if (from || to) {
+    query.createdAt = {};
+    if (from && !Number.isNaN(from.getTime())) query.createdAt.$gte = from;
+    if (to && !Number.isNaN(to.getTime())) query.createdAt.$lte = new Date(to.setHours(23, 59, 59, 999));
+  }
+  return { query, category, severity };
+};
+
 router.get("/", verifyUser, async (req, res, next) => {
   try {
     const companyId = String(req.query.companyId || req.user?.company?._id || req.user?.company || "");
@@ -163,18 +190,18 @@ router.get("/", verifyUser, async (req, res, next) => {
     }
 
     const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 300);
-    const category = String(req.query.category || "all");
-    const severity = String(req.query.severity || "all");
-    const query = { company: companyId };
-    if (category !== "all") query.category = category;
-    if (severity !== "all") query.severity = severity;
+    const { query, category, severity } = buildLogQuery(req, companyId);
 
     const logs = await AuditLog.find(query)
       .sort({ createdAt: -1 })
       .limit(limit)
       .lean();
 
-    const derivedEvents = await buildDerivedCriticalEvents({ companyId, category, severity, limit });
+    // Derived events aren't stored rows, so they can't match an actor/date-range query the same
+    // way — only fold them in on an unfiltered-by-actor-or-date request.
+    const derivedEvents = (!req.query.actor && !req.query.from && !req.query.to)
+      ? await buildDerivedCriticalEvents({ companyId, category, severity, limit })
+      : [];
     const explicitEventKeys = new Set(
       logs.map((log) => `${log.action}:${String(log.targetId || "")}`)
     );
@@ -187,6 +214,45 @@ router.get("/", verifyUser, async (req, res, next) => {
       .slice(0, limit);
 
     res.json({ logs: mergedLogs });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// CSV export — same filters as the list view, capped higher since it's a one-off download rather
+// than a page render. Streams as an attachment so large exports don't have to buffer in the browser.
+router.get("/export", verifyUser, async (req, res, next) => {
+  try {
+    const companyId = String(req.query.companyId || req.user?.company?._id || req.user?.company || "");
+    if (!canViewCompanyAudit(req.user, companyId)) {
+      return res.status(403).json({ message: "You are not allowed to export this company activity log" });
+    }
+
+    const { query } = buildLogQuery(req, companyId);
+    const logs = await AuditLog.find(query).sort({ createdAt: -1 }).limit(5000).lean();
+
+    const esc = (value) => {
+      const s = value == null ? "" : String(value);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = ["Date", "Actor", "Actor Email", "Action", "Category", "Severity", "Message", "Target Type", "Target Name", "Changes"];
+    const rows = logs.map((log) => [
+      new Date(log.createdAt).toISOString(),
+      log.actorName || "System",
+      log.actorEmail || "",
+      log.action,
+      log.category,
+      log.severity,
+      log.message,
+      log.targetType || "",
+      log.targetName || "",
+      (log.changes || []).map((c) => `${c.field}: ${c.from ?? "—"} -> ${c.to ?? "—"}`).join("; "),
+    ]);
+    const csv = [header, ...rows].map((row) => row.map(esc).join(",")).join("\r\n");
+
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="activity-log-${Date.now()}.csv"`);
+    res.send(csv);
   } catch (error) {
     next(error);
   }

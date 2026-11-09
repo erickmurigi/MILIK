@@ -25,6 +25,7 @@ import SaleSettings from "../models/SaleSettings.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { advocateDealScopeFilter } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 // The advocate this deal belongs to — explicit SaleDeal.advocate override, else (for a listing that
 // belongs to a project) the project's assignedAdvocate, else the listing's own assignedAdvocate (for a
@@ -440,6 +441,31 @@ export const updateCommissionStatus = async (req, res, next) => {
         );
       }
     }
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: `commissions.${status}`,
+      category: "propertySale",
+      severity: status === "pending" ? "important" : "critical",
+      targetType: "SaleCommission",
+      targetId: commission._id,
+      targetName: commission.commissionNumber || String(commission._id),
+      message: status === "paid"
+        ? `Paid out KES ${Number(payoutEntry?.amount || 0).toLocaleString()} on commission ${commission.commissionNumber}${source === "advocate_trust" ? " from advocate trust" : ""}`
+        : status === "reversed"
+        ? `Reversed payout on commission ${commission.commissionNumber}`
+        : status === "cancelled"
+        ? `Cancelled commission ${commission.commissionNumber}`
+        : `Marked commission ${commission.commissionNumber} as ${status}`,
+      metadata: {
+        amount: payoutEntry?.amount || null,
+        source: payoutEntry?.source || null,
+        reference: payoutReference || "",
+        deal: String(oldCommission.deal || ""),
+        agent: String(oldCommission.agent || ""),
+        fromStatus: oldCommission.status,
+      },
+    });
 
     res.status(200).json(commission);
   } catch (err) {

@@ -42,6 +42,7 @@ import { assertVoucherReferenceUnused } from "../../services/voucherReference.js
 import { cleanVoucherReference, voucherReferenceKey } from "../../utils/voucherReference.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { resolveBusinessId as resolveActiveBusinessId } from "../../utils/requestContext.js";
+import { logAuditEvent } from "../../utils/auditLogger.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -2133,6 +2134,22 @@ const updatePaymentVoucherStatusHandler = async (req, res, next) => {
       status,
     });
 
+    if (status === "paid" || status === "reversed") {
+      logAuditEvent({
+        req, company: business, actor: { id: actorUserId },
+        action: `finance.payment_voucher.${status}`,
+        category: "finance",
+        severity: "critical",
+        targetType: "PaymentVoucher",
+        targetId: voucher._id,
+        targetName: voucher.voucherNo,
+        message: status === "paid"
+          ? `Marked payment voucher ${voucher.voucherNo} as paid — KES ${Number(voucher.amount || 0).toLocaleString()}`
+          : `Reversed payment voucher ${voucher.voucherNo}${reason ? `: ${reason}` : ""}`,
+        metadata: { amount: voucher.amount, reason: reason || "" },
+      });
+    }
+
     res.status(200).json(updated);
   } catch (err) {
     next(err);
@@ -2186,6 +2203,18 @@ const deletePaymentVoucherHandler = async (req, res, next) => {
       if (row.tenant) await syncTenantDepositRefundState(row.tenant, business);
 
       emitToCompany(row.business, "voucher:reversed", { voucherId: row._id });
+
+      logAuditEvent({
+        req, company: business, actor: { id: actorUserId },
+        action: "finance.payment_voucher.reverse",
+        category: "finance",
+        severity: "critical",
+        targetType: "PaymentVoucher",
+        targetId: row._id,
+        targetName: row.voucherNo,
+        message: `Reversed payment voucher ${row.voucherNo} via delete (removed from active list)`,
+        metadata: { amount: row.amount },
+      });
 
       return res.status(200).json({
         success: true,

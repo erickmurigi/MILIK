@@ -824,9 +824,9 @@ const StatBox = ({ label, value, icon, color }) => {
   };
   const c = colors[color] || colors.slate;
   return (
-    <div className={`flex flex-col gap-1 border-r border-slate-200 last:border-r-0 px-5 py-4 ${c.bg}`}>
+    <div className={`flex items-center gap-2 border-r border-slate-200 last:border-r-0 px-3 py-2 ${c.bg}`}>
       <div className={`text-[11px] ${c.icon}`}>{icon}</div>
-      <div className={`text-2xl font-black tabular-nums leading-none ${c.text}`}>{value}</div>
+      <div className={`text-sm font-black tabular-nums leading-none ${c.text}`}>{value}</div>
       <div className={`text-[10px] font-semibold ${c.sub}`}>{label}</div>
     </div>
   );

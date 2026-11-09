@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { decryptStoredSecret } from './smtpMailer.js';
 
 // Company logos are uploaded as raw data URIs with only a 1MB client-side size cap — unresized
 // phone-camera-resolution images land straight in Mongo and get re-fetched/re-rasterized by
@@ -361,6 +362,20 @@ const resolveMpesaConfigName = (config = {}, index = 0) => {
   return `Paybill Configuration ${index + 1}`;
 };
 
+// Stored at rest via encryptStoredSecret (buildMpesaConfigRecord in controllers/company.js);
+// decrypted here, once, for every consumer — Safaricom-calling controllers, the client-facing
+// masker, and the passkey-clash check all go through this one accessor and never see ciphertext.
+// decryptStoredSecret is a no-op passthrough for any legacy plaintext value already in the DB.
+const MPESA_SECRET_FIELDS = ['consumerKey', 'consumerSecret', 'passkey', 'initiatorPassword', 'securityCredential'];
+
+const decryptMpesaConfigSecrets = (config) => {
+  const next = { ...config };
+  MPESA_SECRET_FIELDS.forEach((field) => {
+    if (next[field]) next[field] = decryptStoredSecret(next[field]);
+  });
+  return next;
+};
+
 export const getRawMpesaPaybillConfigs = (paymentIntegration = {}) => {
   const integration = toPlainObject(paymentIntegration);
   const explicitArray = Array.isArray(integration?.mpesaPaybills)
@@ -370,18 +385,63 @@ export const getRawMpesaPaybillConfigs = (paymentIntegration = {}) => {
   const legacy = toPlainObject(integration?.mpesaPaybill || {});
   const hasLegacy = hasMpesaConfigMeaningfulValues(legacy);
 
+  let result;
   if (explicitArray.length > 0) {
     // Merge legacy into the array only if it carries a shortCode not already present
     if (hasLegacy && normalizeText(legacy.shortCode)) {
       const alreadyPresent = explicitArray.some(
         (c) => normalizeText(c.shortCode) === normalizeText(legacy.shortCode)
       );
-      if (!alreadyPresent) return [legacy, ...explicitArray];
+      result = alreadyPresent ? explicitArray : [legacy, ...explicitArray];
+    } else {
+      result = explicitArray;
     }
-    return explicitArray;
+  } else {
+    result = hasLegacy ? [legacy] : [];
   }
 
-  return hasLegacy ? [legacy] : [];
+  return result.map(decryptMpesaConfigSecrets);
+};
+
+// Same encrypt-at-rest/decrypt-on-read chokepoint pattern as M-Pesa above, for KCB Buni's OAuth
+// consumerKey/consumerSecret (encrypted in controllers/company.js's applyKcbB2BMutation).
+const KCB_SECRET_FIELDS = ['consumerKey', 'consumerSecret'];
+
+const decryptKcbConfigSecrets = (config) => {
+  const next = { ...config };
+  KCB_SECRET_FIELDS.forEach((field) => {
+    if (next[field]) next[field] = decryptStoredSecret(next[field]);
+  });
+  return next;
+};
+
+export const getRawKcbB2BConfigs = (paymentIntegration = {}) => {
+  const integration = toPlainObject(paymentIntegration);
+  const explicitArray = Array.isArray(integration?.kcbB2BConfigs)
+    ? integration.kcbB2BConfigs.map((item) => toPlainObject(item)).filter((item) => item && typeof item === 'object')
+    : [];
+  return explicitArray.map(decryptKcbConfigSecrets);
+};
+
+// Same chokepoint pattern again for Equity's Jenga API: apiKey/consumerSecret authenticate the
+// outbound create-payment-link call, privateKeyPem signs it, ipnPassword is checked against the
+// inbound IPN's Basic Auth header (encrypted in controllers/company.js's applyEquityB2BMutation).
+const EQUITY_SECRET_FIELDS = ['apiKey', 'consumerSecret', 'privateKeyPem', 'ipnPassword'];
+
+const decryptEquityConfigSecrets = (config) => {
+  const next = { ...config };
+  EQUITY_SECRET_FIELDS.forEach((field) => {
+    if (next[field]) next[field] = decryptStoredSecret(next[field]);
+  });
+  return next;
+};
+
+export const getRawEquityB2BConfigs = (paymentIntegration = {}) => {
+  const integration = toPlainObject(paymentIntegration);
+  const explicitArray = Array.isArray(integration?.equityB2BConfigs)
+    ? integration.equityB2BConfigs.map((item) => toPlainObject(item)).filter((item) => item && typeof item === 'object')
+    : [];
+  return explicitArray.map(decryptEquityConfigSecrets);
 };
 
 export const getPrimaryMpesaPaybillConfig = (configs = []) => {
@@ -550,6 +610,101 @@ export const SMS_TEMPLATE_DEFINITIONS = [
     messageBody: 'Hello {customerName}, {companyName} has a message for you.',
     placeholders: ['customerName', 'companyName', 'companyPhone'],
   },
+  // CarWash's automatic lifecycle SMS — moved here from the formerly-separate
+  // carwashSettings.smsTemplates store (now unified with every other module's templates).
+  // Keep in sync with CW_SMS_TEMPLATE_DEFAULTS in modules/carwash/services/carwashSmsService.js
+  // (that file keeps the richer per-placeholder hint text for the CarWash Settings page UI;
+  // this is the source of truth for enabled/messageBody persistence going forward).
+  {
+    key: 'carwash_payment_confirmed',
+    name: 'CarWash: Payment Confirmed',
+    recipientType: 'carwash_customer',
+    description: 'Sent automatically when a payment is received for a car wash job.',
+    sendMode: 'automatic',
+    enabled: true,
+    messageBody: 'Hi {customerName}, KES {amount} received for {plate}. {balanceLine} Thank you.',
+    placeholders: ['customerName', 'plate', 'amount', 'balanceLine'],
+  },
+  {
+    key: 'carwash_stamp_earned',
+    name: 'CarWash: Loyalty Stamp Earned',
+    recipientType: 'carwash_customer',
+    description: 'Sent automatically each time a loyalty stamp is added (combined with a payment).',
+    sendMode: 'automatic',
+    enabled: true,
+    messageBody: 'Hi {customerName}, stamp {currentStamps}/{stampsRequired} earned for {plate}. {remaining} more {washesWord} to your reward. Thank you.',
+    placeholders: ['customerName', 'plate', 'currentStamps', 'stampsRequired', 'remaining', 'washesWord'],
+  },
+  {
+    key: 'carwash_stamp_earned_standalone',
+    name: 'CarWash: Loyalty Stamp Earned (No Payment)',
+    recipientType: 'carwash_customer',
+    description: 'Sent when a job is manually marked done without recording a payment.',
+    sendMode: 'automatic',
+    enabled: true,
+    messageBody: 'Hi {customerName}, stamp earned for {plate}. {currentStamps}/{stampsRequired} — {remaining} more {washesWord} to your reward. Thank you.',
+    placeholders: ['customerName', 'plate', 'currentStamps', 'stampsRequired', 'remaining', 'washesWord'],
+  },
+  {
+    key: 'carwash_reward_ready',
+    name: 'CarWash: Reward Earned',
+    recipientType: 'carwash_customer',
+    description: 'Sent automatically when a customer completes a stamp card and earns a reward.',
+    sendMode: 'automatic',
+    enabled: true,
+    messageBody: 'Hi {customerName}, you have earned {rewardDesc} for {plate}. Redeem on your next visit. Thank you.',
+    placeholders: ['customerName', 'plate', 'rewardDesc'],
+  },
+  {
+    key: 'carwash_statement',
+    name: 'CarWash: Account Statement',
+    recipientType: 'carwash_customer',
+    description: 'Sent when a credit/monthly account statement is generated or auto-billed.',
+    sendMode: 'automatic',
+    enabled: true,
+    messageBody: 'Hi {customerName}, your car wash statement for {period} is KES {outstanding} for {totalJobs} wash(es). Ref: {statementNumber}. Thank you!',
+    placeholders: ['customerName', 'period', 'outstanding', 'totalJobs', 'statementNumber'],
+  },
+  {
+    key: 'carwash_payment_unmatched',
+    name: 'CarWash: Unmatched Payment Acknowledgement',
+    recipientType: 'carwash_customer',
+    description: 'Sent when an M-Pesa payment arrives but no open job is found for the plate/reference.',
+    sendMode: 'automatic',
+    enabled: true,
+    messageBody: 'Hi {payerName}, KES {amount} received at {businessName}. Your payment has been noted and will be applied to your job. Thank you.',
+    placeholders: ['payerName', 'amount', 'businessName'],
+  },
+  {
+    key: 'carwash_credit_created',
+    name: 'CarWash: Customer Credit Created',
+    recipientType: 'carwash_customer',
+    description: 'Sent when a customer overpays and a credit balance is added to their account.',
+    sendMode: 'automatic',
+    enabled: true,
+    messageBody: 'Hi {customerName}, KES {creditAmount} credit has been added to your account for {plate}. It will be applied on your next visit or you can request a refund. Thank you.',
+    placeholders: ['customerName', 'plate', 'creditAmount'],
+  },
+  {
+    key: 'carwash_voucher_completed',
+    name: 'CarWash: Voucher Job Completed',
+    recipientType: 'carwash_customer',
+    description: 'Sent to the customer when a voucher job is marked done. No payment is collected.',
+    sendMode: 'automatic',
+    enabled: true,
+    messageBody: 'Hi {customerName}, your {plate} has been washed. Compliments of {voucherCompanyName}. Thank you!',
+    placeholders: ['customerName', 'plate', 'voucherCompanyName'],
+  },
+  {
+    key: 'carwash_topup_confirmed',
+    name: 'CarWash: Prepaid Wallet Top-Up Confirmation',
+    recipientType: 'carwash_customer',
+    description: 'Sent when an M-Pesa payment is automatically credited to a prepaid wallet.',
+    sendMode: 'automatic',
+    enabled: true,
+    messageBody: 'Hi {payerName}, KES {amount} has been added to your {businessName} prepaid wallet. New balance: KES {balance}. Thank you!',
+    placeholders: ['payerName', 'amount', 'balance', 'businessName'],
+  },
   {
     key: 'hr_employee_notice_sms',
     name: 'Employee Notice SMS',
@@ -617,6 +772,176 @@ export const normalizePhoneCountryCode = (value = '') => {
 };
 
 export const getDefaultSmsTemplates = () => SMS_TEMPLATE_DEFINITIONS.map((definition) => ({ ...definition }));
+
+// Email counterpart of SMS_TEMPLATE_DEFINITIONS — same per-company customize/enable/reset system,
+// via communication.emailTemplates + mergeEmailTemplatesWithDefaults (mirrors mergeSmsTemplatesWithDefaults).
+// carwash_customer_bulk has no email equivalent: CarWashCustomer has no email field to send to.
+export const EMAIL_TEMPLATE_DEFINITIONS = [
+  {
+    key: 'receipt_email_tenant',
+    name: 'Receipt Email',
+    recipientType: 'tenant',
+    description: 'Sent to tenants after a receipt is posted successfully.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Receipt {receiptNumber} – {propertyName} Unit {unitNumber}',
+    messageBody:
+      'Hello {tenantName},\n\nWe have received your payment for {propertyName} Unit {unitNumber}. Please find the details below.\n\nReceipt Number: {receiptNumber}\nPayment Date: {paymentDate}\nAmount Received: {amount}\nPayment Type: {paymentType}\nPayment Method: {paymentMethod}\nReference Number: {referenceNumber}\n\nKindly retain this confirmation as proof of payment. If you have any questions, please do not hesitate to contact us.\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['tenantName', 'tenantCode', 'amount', 'propertyName', 'unitNumber', 'receiptNumber', 'paymentDate', 'paymentMethod', 'paymentType', 'referenceNumber', 'dueDate', 'bankingDate', 'description', 'balance', 'balanceLine', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'invoice_email_tenant',
+    name: 'Invoice Email',
+    recipientType: 'tenant',
+    description: 'Sent to tenants when a rental invoice is prepared.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Invoice {invoiceNumber} – {category} for {propertyName} Unit {unitNumber}',
+    messageBody:
+      'Hello {tenantName} ({tenantCode}),\n\nPlease find below your invoice details for {propertyName} Unit {unitNumber}.\n\nInvoice Number: {invoiceNumber}\nInvoice Type: {category}\nInvoice Date: {invoiceDate}\nDue Date: {dueDate}\nAmount Due: {amountDue}\nParticulars: {particulars}\nStatus: {invoiceStatus}\n\nPlease ensure payment is made by {dueDate} to avoid late penalties.\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['tenantName', 'tenantCode', 'invoiceNumber', 'category', 'propertyName', 'unitNumber', 'amountDue', 'dueDate', 'invoiceDate', 'invoiceStatus', 'particulars', 'rentAmount', 'description', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'overdue_reminder_email',
+    name: 'Overdue Reminder Email',
+    recipientType: 'tenant',
+    description: 'Sent to tenants once a balance has genuinely moved into overdue state.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Overdue Balance Notice – {propertyName} Unit {unitNumber}',
+    messageBody:
+      'Dear {tenantName},\n\nYour overdue balance for {propertyName} Unit {unitNumber} is {overdueAmount}. Monthly rent: {rent}.\n\nPlease clear this balance immediately to avoid penalties.\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['tenantName', 'tenantCode', 'propertyName', 'unitNumber', 'overdueAmount', 'balance', 'rent', 'moveInDate', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'landlord_statement_ready_email',
+    name: 'Landlord Statement Ready Email',
+    recipientType: 'landlord',
+    description: 'Notify the landlord that a processed statement is ready.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: '{statementType} Statement – {propertyName} ({statementPeriod})',
+    messageBody:
+      'Hello {landlordName} ({landlordCode}),\n\nYour {statementType} statement for {propertyName} covering {statementPeriod} is ready for review.\n\nStatement Reference: {statementNumber}\nStatement Date: {statementDate}\n\nFinancial Summary:\nTotal Rent Invoiced: {totalRentInvoiced}\nTotal Rent Received: {totalRentReceived}\nManagement Commission ({commissionPercentage}): {commissionAmount}{commissionVatLine}{totalExpensesLine}\nManager will transfer to you: {netAmountDue}\n\nPlease review and contact us if you have any questions.\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['landlordName', 'landlordCode', 'propertyName', 'statementPeriod', 'statementDate', 'statementNumber', 'statementType', 'netAmountDue', 'totalRentInvoiced', 'totalRentReceived', 'commissionAmount', 'commissionPercentage', 'commissionVatLine', 'totalExpenses', 'totalExpensesLine', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'landlord_payment_email',
+    name: 'Landlord Payment Email',
+    recipientType: 'landlord',
+    description: 'Confirm a landlord payment by email.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Payment Confirmation – {propertyName} ({paymentDate})',
+    messageBody:
+      'Hello {landlordName} ({landlordCode}),\n\nA payment has been processed for your account. Please find the details below.\n\nProperty: {propertyName}\nStatement Period: {statementPeriod}\nStatement Reference: {statementNumber}\nAmount Paid: {amount}\nPayment Date: {paymentDate}\nPayment Reference: {referenceNumber}\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['landlordName', 'landlordCode', 'propertyName', 'statementPeriod', 'statementNumber', 'amount', 'paymentDate', 'referenceNumber', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'management_fee_invoice_email',
+    name: 'Management Fee Invoice Email',
+    recipientType: 'landlord',
+    description: 'Send a management fee invoice to the landlord with the PDF attached.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Management Fee Invoice {invoiceNumber} – {propertyName} ({billingPeriod})',
+    messageBody:
+      'Hello {landlordName},\n\nPlease find attached your management fee invoice for {propertyName} covering {billingPeriod}.\n\nInvoice Number: {invoiceNumber}\nStatement Reference: {statementNumber}\nManagement Fee: {commissionAmount}\n{vatLine}Total Due: {totalDue}\n\nThis fee has been deducted from your landlord disbursement for the above period. No separate payment is required.\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['landlordName', 'landlordCode', 'propertyName', 'billingPeriod', 'invoiceNumber', 'statementNumber', 'commissionAmount', 'vatLine', 'totalDue', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'tenant_notice_email',
+    name: 'Tenant Notice Email',
+    recipientType: 'tenant',
+    description: 'General-purpose email notice to a tenant.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Notice from {companyName}',
+    messageBody: 'Hello {tenantName},\n\n{customBody}\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['tenantName', 'customBody', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'landlord_notice_email',
+    name: 'Landlord Notice Email',
+    recipientType: 'landlord',
+    description: 'General-purpose email notice to a landlord.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Notice from {companyName}',
+    messageBody: 'Hello {landlordName},\n\n{customBody}\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['landlordName', 'customBody', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'penalty_notice_email',
+    name: 'Penalty Notice Email',
+    recipientType: 'tenant',
+    description: 'Send a late penalty invoice notice to the tenant.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Late Penalty Notice – Invoice {invoiceNumber}',
+    messageBody:
+      'Hello {tenantName} ({tenantCode}),\n\nA late payment penalty has been raised on your account for {propertyName} Unit {unitNumber}.\n\nPenalty Invoice Number: {invoiceNumber}\nAmount Due: {amountDue}\nDue Date: {dueDate}\nOriginal Invoice: {sourceInvoiceNumber}\n\nPlease settle this outstanding amount by {dueDate} to prevent further penalties.\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['tenantName', 'tenantCode', 'invoiceNumber', 'amountDue', 'propertyName', 'unitNumber', 'dueDate', 'invoiceDate', 'sourceInvoiceNumber', 'description', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'meter_usage_notification_email',
+    name: 'Meter / Usage Notification Email',
+    recipientType: 'tenant',
+    description: 'Send a utility usage notification to the affected tenant.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: '{utilityType} Reading – {propertyName} Unit {unitNumber} ({billingPeriod})',
+    messageBody:
+      'Hello {tenantName} ({tenantCode}),\n\nYour {utilityType} meter reading for {propertyName} Unit {unitNumber} has been recorded for {billingPeriod}.\n\nMeter Number: {meterNumber}\nReading Date: {readingDate}\nPrevious Reading: {previousReading}\nCurrent Reading: {currentReading}\nUnits Consumed: {unitsConsumed}\nRate per Unit: {rate}\nCharge Amount: {amount}\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['tenantName', 'tenantCode', 'utilityType', 'meterNumber', 'propertyName', 'unitNumber', 'billingPeriod', 'readingDate', 'previousReading', 'currentReading', 'unitsConsumed', 'rate', 'amount', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'hr_employee_notice_email',
+    name: 'Employee Notice Email',
+    recipientType: 'employee',
+    description: 'General-purpose email notice to an employee.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Notice from {companyName}',
+    messageBody: 'Hello {employeeName},\n\n{customBody}\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['employeeName', 'customBody', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'sale_buyer_notice_email',
+    name: 'Buyer Notice Email',
+    recipientType: 'sale_buyer',
+    description: 'General-purpose email notice to a property buyer.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Notice from {companyName}',
+    messageBody: 'Hello {buyerName},\n\n{customBody}\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['buyerName', 'customBody', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'sale_agent_notice_email',
+    name: 'Agent Notice Email',
+    recipientType: 'sale_agent',
+    description: 'General-purpose email notice to a sales agent.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Notice from {companyName}',
+    messageBody: 'Hello {agentName},\n\n{customBody}\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['agentName', 'customBody', 'companyName', 'companyPhone'],
+  },
+  {
+    key: 'inv_supplier_notice_email',
+    name: 'Supplier Notice Email',
+    recipientType: 'supplier',
+    description: 'General-purpose email notice to an inventory supplier.',
+    sendMode: 'manual',
+    enabled: false,
+    subject: 'Notice from {companyName}',
+    messageBody: 'Hello {supplierName},\n\n{customBody}\n\nRegards,\n{companyName}\n{companyPhone}',
+    placeholders: ['supplierName', 'customBody', 'companyName', 'companyPhone'],
+  },
+];
+
+export const getDefaultEmailTemplates = () => EMAIL_TEMPLATE_DEFINITIONS.map((definition) => ({ ...definition }));
 
 const hasSmsProfileMeaningfulValues = (profile = {}) => {
   const raw = toPlainObject(profile);
@@ -738,6 +1063,8 @@ export const buildSmsProfileStatus = (profile = {}) => {
   };
 };
 
+const SMS_TEMPLATE_RECIPIENT_TYPES = ['tenant', 'landlord', 'carwash_customer', 'employee', 'sale_buyer', 'sale_agent', 'supplier', 'internal'];
+
 export const mergeSmsTemplatesWithDefaults = (templates = [], smsProfiles = []) => {
   const safeTemplates = Array.isArray(templates) ? templates.map((item) => toPlainObject(item)) : [];
   const profiles = Array.isArray(smsProfiles) ? smsProfiles.map((item) => toPlainObject(item)) : [];
@@ -780,7 +1107,7 @@ export const mergeSmsTemplatesWithDefaults = (templates = [], smsProfiles = []) 
       key: normalizeText(template?.key) || `sms-template-extra-${index + 1}`,
       name: normalizeText(template?.name) || `SMS Template ${index + 1}`,
       description: normalizeText(template?.description),
-      recipientType: ['tenant', 'landlord', 'internal'].includes(normalizeText(template?.recipientType).toLowerCase())
+      recipientType: SMS_TEMPLATE_RECIPIENT_TYPES.includes(normalizeText(template?.recipientType).toLowerCase())
         ? normalizeText(template?.recipientType).toLowerCase()
         : 'tenant',
       enabled: Boolean(template?.enabled),
@@ -788,6 +1115,70 @@ export const mergeSmsTemplatesWithDefaults = (templates = [], smsProfiles = []) 
         ? normalizeText(template?.sendMode).toLowerCase()
         : 'manual',
       profileId: validProfileIds.has(normalizeText(template?.profileId)) ? normalizeText(template?.profileId) : null,
+      messageBody: normalizeText(template?.messageBody),
+      placeholders: Array.isArray(template?.placeholders) ? template.placeholders.map((item) => normalizeText(item)).filter(Boolean) : [],
+      sortOrder: merged.length + index + 1,
+      lastUpdatedAt: template?.lastUpdatedAt || null,
+      lastUpdatedBy: normalizeText(template?.lastUpdatedBy),
+    }));
+
+  return [...merged, ...extras];
+};
+
+const EMAIL_TEMPLATE_RECIPIENT_TYPES = ['tenant', 'landlord', 'employee', 'sale_buyer', 'sale_agent', 'supplier', 'internal'];
+
+export const mergeEmailTemplatesWithDefaults = (templates = [], emailProfiles = []) => {
+  const safeTemplates = Array.isArray(templates) ? templates.map((item) => toPlainObject(item)) : [];
+  const profiles = Array.isArray(emailProfiles) ? emailProfiles.map((item) => toPlainObject(item)) : [];
+  const validProfileIds = new Set(profiles.map((profile) => String(profile?._id || '')).filter(Boolean));
+
+  const byKey = new Map(
+    safeTemplates
+      .map((template) => [normalizeText(template?.key), template])
+      .filter(([key]) => Boolean(key))
+  );
+
+  const merged = EMAIL_TEMPLATE_DEFINITIONS.map((definition, index) => {
+    const existing = byKey.get(definition.key) || {};
+    const selectedProfileId = normalizeText(existing?.profileId);
+
+    return {
+      _id: existing?._id ? String(existing._id) : `email-template-${definition.key}`,
+      key: definition.key,
+      name: normalizeText(existing?.name) || definition.name,
+      description: normalizeText(existing?.description) || definition.description,
+      recipientType: definition.recipientType,
+      enabled: existing?.enabled === undefined ? Boolean(definition.enabled) : Boolean(existing.enabled),
+      sendMode: ['manual', 'automatic'].includes(normalizeText(existing?.sendMode).toLowerCase())
+        ? normalizeText(existing?.sendMode).toLowerCase()
+        : definition.sendMode,
+      profileId: selectedProfileId && validProfileIds.has(selectedProfileId) ? selectedProfileId : null,
+      subject: normalizeText(existing?.subject) || definition.subject,
+      messageBody: normalizeText(existing?.messageBody) || definition.messageBody,
+      placeholders: Array.isArray(definition.placeholders) ? [...definition.placeholders] : [],
+      sortOrder: index + 1,
+      lastUpdatedAt: existing?.lastUpdatedAt || null,
+      lastUpdatedBy: normalizeText(existing?.lastUpdatedBy),
+    };
+  });
+
+  const defaultKeys = new Set(EMAIL_TEMPLATE_DEFINITIONS.map((definition) => definition.key));
+  const extras = safeTemplates
+    .filter((template) => !defaultKeys.has(normalizeText(template?.key)))
+    .map((template, index) => ({
+      _id: template?._id ? String(template._id) : `email-template-extra-${index + 1}`,
+      key: normalizeText(template?.key) || `email-template-extra-${index + 1}`,
+      name: normalizeText(template?.name) || `Email Template ${index + 1}`,
+      description: normalizeText(template?.description),
+      recipientType: EMAIL_TEMPLATE_RECIPIENT_TYPES.includes(normalizeText(template?.recipientType).toLowerCase())
+        ? normalizeText(template?.recipientType).toLowerCase()
+        : 'tenant',
+      enabled: Boolean(template?.enabled),
+      sendMode: ['manual', 'automatic'].includes(normalizeText(template?.sendMode).toLowerCase())
+        ? normalizeText(template?.sendMode).toLowerCase()
+        : 'manual',
+      profileId: validProfileIds.has(normalizeText(template?.profileId)) ? normalizeText(template?.profileId) : null,
+      subject: normalizeText(template?.subject),
       messageBody: normalizeText(template?.messageBody),
       placeholders: Array.isArray(template?.placeholders) ? template.placeholders.map((item) => normalizeText(item)).filter(Boolean) : [],
       sortOrder: merged.length + index + 1,
@@ -1003,6 +1394,13 @@ export const sanitizeCommunicationForClient = (communication = {}) => {
       : '',
     usesDefaultProfile: !template.profileId,
   }));
+  const sanitizedEmailTemplates = mergeEmailTemplatesWithDefaults(rawCommunication?.emailTemplates, sanitizedProfiles).map((template) => ({
+    ...template,
+    profileName: template.profileId
+      ? sanitizedProfiles.find((profile) => String(profile._id) === String(template.profileId))?.name || ''
+      : '',
+    usesDefaultProfile: !template.profileId,
+  }));
 
   return {
     emailEnabled: rawCommunication?.emailEnabled !== false,
@@ -1067,6 +1465,7 @@ export const sanitizeCommunicationForClient = (communication = {}) => {
           isConfigured: false,
         },
     smsTemplates: sanitizedSmsTemplates,
+    emailTemplates: sanitizedEmailTemplates,
   };
 };
 
@@ -1245,6 +1644,48 @@ export const sanitizePaymentIntegrationForClient = (paymentIntegration = {}) => 
     };
   });
 
+  const kcbB2BConfigs = getRawKcbB2BConfigs(paymentIntegration).map((c, index) => {
+    const id = c._id ? String(c._id) : `kcb-config-${index + 1}`;
+    return {
+      _id:                      id,
+      name:                     String(c.name || `KCB Bank ${index + 1}`).trim(),
+      enabled:                  Boolean(c.enabled),
+      tillNumber:               String(c.tillNumber || '').trim(),
+      organizationShortCode:    String(c.organizationShortCode || '').trim(),
+      hasConsumerKey:           Boolean(String(c.consumerKey || '').trim()),
+      hasConsumerSecret:        Boolean(String(c.consumerSecret || '').trim()),
+      consumerKeyMasked:        maskSecret(c.consumerKey),
+      consumerSecretMasked:     maskSecret(c.consumerSecret),
+      defaultCashbookAccountId:   c.defaultCashbookAccountId ? String(c.defaultCashbookAccountId) : '',
+      defaultCashbookAccountName: String(c.defaultCashbookAccountName || '').trim(),
+      postingMode:              c.postingMode === 'auto_post_matched' ? 'auto_post_matched' : 'manual_review',
+      lastConfiguredAt:         c.lastConfiguredAt || null,
+    };
+  });
+
+  const equityB2BConfigs = getRawEquityB2BConfigs(paymentIntegration).map((c, index) => {
+    const id = c._id ? String(c._id) : `equity-config-${index + 1}`;
+    return {
+      _id:                      id,
+      name:                     String(c.name || `Equity Bank ${index + 1}`).trim(),
+      enabled:                  Boolean(c.enabled),
+      merchantCode:             String(c.merchantCode || '').trim(),
+      hasApiKey:                Boolean(String(c.apiKey || '').trim()),
+      hasConsumerSecret:        Boolean(String(c.consumerSecret || '').trim()),
+      hasPrivateKey:            Boolean(String(c.privateKeyPem || '').trim()),
+      hasIpnUsername:           Boolean(String(c.ipnUsername || '').trim()),
+      hasIpnPassword:           Boolean(String(c.ipnPassword || '').trim()),
+      ipnUsername:              String(c.ipnUsername || '').trim(),
+      apiKeyMasked:             maskSecret(c.apiKey),
+      consumerSecretMasked:     maskSecret(c.consumerSecret),
+      ipnPasswordMasked:        maskSecret(c.ipnPassword),
+      defaultCashbookAccountId:   c.defaultCashbookAccountId ? String(c.defaultCashbookAccountId) : '',
+      defaultCashbookAccountName: String(c.defaultCashbookAccountName || '').trim(),
+      postingMode:              c.postingMode === 'auto_post_matched' ? 'auto_post_matched' : 'manual_review',
+      lastConfiguredAt:         c.lastConfiguredAt || null,
+    };
+  });
+
   return {
     mpesaPaybills,
     mpesaPaybill: primary
@@ -1276,6 +1717,8 @@ export const sanitizePaymentIntegrationForClient = (paymentIntegration = {}) => 
           isConfigured: false,
         },
     coopB2BConfigs,
+    kcbB2BConfigs,
+    equityB2BConfigs,
   };
 };
 

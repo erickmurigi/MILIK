@@ -569,6 +569,7 @@ export default function AddUserPage() {
                             value={form[field]}
                             onChange={(e) => updateForm(field, e.target.value)}
                             placeholder={placeholder}
+                            autoComplete="off"
                             className={`h-8 w-full border px-3 text-xs outline-none focus:ring-1 ${
                               error
                                 ? 'border-red-300 focus:border-red-400 focus:ring-red-200'
@@ -613,6 +614,7 @@ export default function AddUserPage() {
                                 type={showPw ? 'text' : 'password'}
                                 value={form.password}
                                 onChange={(e) => updateForm('password', e.target.value)}
+                                autoComplete="new-password"
                                 className={`h-8 w-full border px-3 pr-8 text-xs outline-none focus:ring-1 ${
                                   passwordTooShort
                                     ? 'border-red-300 focus:border-red-400 focus:ring-red-200'
@@ -636,6 +638,7 @@ export default function AddUserPage() {
                                 type={showCpw ? 'text' : 'password'}
                                 value={form.confirmPassword}
                                 onChange={(e) => updateForm('confirmPassword', e.target.value)}
+                                autoComplete="new-password"
                                 className={`h-8 w-full border px-3 pr-8 text-xs outline-none focus:ring-1 ${
                                   passwordMismatch
                                     ? 'border-red-300 focus:border-red-400 focus:ring-red-200'

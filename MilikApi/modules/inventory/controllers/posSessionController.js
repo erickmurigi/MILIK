@@ -9,6 +9,7 @@ import {
   currentUserId,
 } from "../services/inventoryScope.js";
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 export const listSessions = async (req, res, next) => {
   try {
@@ -236,6 +237,20 @@ export const closeSession = async (req, res, next) => {
       .populate("openedBy", "name username")
       .populate("closedBy", "name username")
       .lean();
+
+    if (Math.abs(cashVariance) > 0.01) {
+      logAuditEvent({
+        req, company: business, actor: { id: userId },
+        action: "inventory.pos.session_variance",
+        category: "inventory",
+        severity: "critical",
+        targetType: "POSSession",
+        targetId: session._id,
+        targetName: String(session._id),
+        message: `Till ${cashVariance < 0 ? "shortage" : "overage"} of KES ${Math.abs(cashVariance).toLocaleString()} on session close`,
+        metadata: { expectedCash, closingFloat, cashVariance },
+      });
+    }
 
     res.json({ success: true, data: populated });
   } catch (err) { next(err); }

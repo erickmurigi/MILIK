@@ -13,6 +13,7 @@ import SalePayment from "../models/SalePayment.js";
 import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
 import SaleProject from "../models/SaleProject.js";
 import { escapeRegex, resolveActiveBusinessId } from "../services/businessScope.js";
+import { phoneSearchRegex } from "../../../utils/listSearch.js";
 import { advocateProjectFilter } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
 import { createError } from "../../../utils/error.js";
@@ -282,8 +283,11 @@ export const getSalesRegister = async (req, res, next) => {
     const search = String(req.query.search || "").trim();
     if (search) {
       const rx = new RegExp(escapeRegex(search), "i");
+      // Only match phone when the term is phone-like (6+ digits) — otherwise a short numeric search
+      // becomes a substring match against every buyer's raw phone digits.
+      const phone = phoneSearchRegex(search);
       const [buyers, listings] = await Promise.all([
-        SaleBuyer.distinct("_id", { business, $or: [{ fullName: rx }, { phone: rx }, { buyerNumber: rx }] }),
+        SaleBuyer.distinct("_id", { business, $or: [{ fullName: rx }, { buyerNumber: rx }, ...(phone ? [{ phone }] : [])] }),
         SaleListing.distinct("_id", { business, $or: [{ title: rx }, { unitNumber: rx }, { listingNumber: rx }] }),
       ]);
       filter.$or = [{ dealNumber: rx }, { buyer: { $in: buyers } }, { listing: { $in: listings } }];

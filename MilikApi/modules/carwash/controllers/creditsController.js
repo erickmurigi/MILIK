@@ -16,6 +16,8 @@ import {
   postCarWashCustomerCreditCreationLedger,
 } from '../services/carwashAccountingService.js';
 import { getRawMpesaPaybillConfigs, getPrimaryMpesaPaybillConfig } from '../../../utils/companyModules.js';
+import { phoneSearchRegex } from '../../../utils/listSearch.js';
+import { logAuditEvent } from '../../../utils/auditLogger.js';
 
 
 // ─── List active customer credits (with optional dormancy filter) ─────────────
@@ -38,8 +40,11 @@ export const listCredits = async (req, res, next) => {
     // Pre-query matching customer IDs when searching by name / phone / plate
     if (search) {
       const rx = new RegExp(escapeRegex(search), 'i');
+      // Only match phone when the term is phone-like (6+ digits) — otherwise a short numeric search
+      // becomes a substring match against every customer's raw phone digits.
+      const phone = phoneSearchRegex(search);
       const matchingCustomers = await CarWashCustomer.find(
-        { business, $or: [{ name: rx }, { phone: rx }, { plates: rx }] },
+        { business, $or: [{ name: rx }, { plates: rx }, ...(phone ? [{ phone }] : [])] },
         { _id: 1 }
       ).lean();
       filter.customer = { $in: matchingCustomers.map((c) => c._id) };
@@ -171,6 +176,18 @@ export const writeOffCredit = async (req, res, next) => {
 
     if (!succeeded.length) return next(createError(500, 'All write-offs failed — check server logs'));
 
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "carwash.credits.write_off",
+      category: "carwash",
+      severity: "critical",
+      targetType: "CarWashCustomerCredit",
+      targetId: succeeded[0],
+      targetName: `${succeeded.length} credit(s)`,
+      message: `Wrote off ${succeeded.length} customer credit(s) to Other Income`,
+      metadata: { creditIds: succeeded.map(String), failedIds: failed.map(String) },
+    });
+
     res.json({
       success: true,
       writtenOff: succeeded.length,
@@ -201,6 +218,18 @@ export const undoWriteOff = async (req, res, next) => {
     credit.writtenOffBy          = undefined;
     credit.updatedBy             = userId;
     await credit.save();
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "carwash.credits.undo_write_off",
+      category: "carwash",
+      severity: "important",
+      targetType: "CarWashCustomerCredit",
+      targetId: credit._id,
+      targetName: String(credit._id),
+      message: `Reversed write-off on customer credit (KES ${round2(credit.amount || 0).toLocaleString()})`,
+      metadata: { amount: credit.amount },
+    });
 
     res.json({ success: true, data: credit, message: 'Write-off reversed — credit is active again' });
   } catch (err) {
@@ -235,6 +264,18 @@ export const refundCredit = async (req, res, next) => {
     credit.refundNote = String(req.body.note || '').trim();
     credit.updatedBy  = userId;
     await credit.save();
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "carwash.credits.refund",
+      category: "carwash",
+      severity: "critical",
+      targetType: "CarWashCustomerCredit",
+      targetId: credit._id,
+      targetName: String(credit._id),
+      message: `Refunded KES ${round2(credit.amount || 0).toLocaleString()} customer credit as cash`,
+      metadata: { amount: credit.amount, cashbook: String(cashbook._id) },
+    });
 
     res.json({ success: true, data: credit, message: `KES ${credit.amount.toLocaleString()} credit refunded` });
   } catch (err) {

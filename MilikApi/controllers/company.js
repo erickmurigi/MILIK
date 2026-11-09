@@ -21,8 +21,11 @@ import {
   getPrimarySmsProfile,
   getRawEmailProfiles,
   getRawMpesaPaybillConfigs,
+  getRawKcbB2BConfigs,
+  getRawEquityB2BConfigs,
   getRawSmsProfiles,
   mergeSmsTemplatesWithDefaults,
+  mergeEmailTemplatesWithDefaults,
   normalizeCompanyModules,
   normalizeCompanyOperatingMode,
   normalizeCompanyIdentityFields,
@@ -37,13 +40,14 @@ import { ensureSystemChartOfAccounts } from "../services/chartOfAccountsService.
 import {
   buildCompanyInternalCopyRecipients,
   buildCompanySmtpTransporter,
+  decryptStoredSecret,
   encryptStoredSecret,
   isEmailEnabled,
   resolveCompanyMailSender,
 } from "../utils/smtpMailer.js";
 
 const companySummarySelect =
-  "companyName companyCode baseCurrency country town email phoneNo slogan logo unitTypes isActive accountStatus locked companyMode modules fiscalStartMonth fiscalStartYear operationPeriodType paymentIntegration.mpesaPaybills paymentIntegration.mpesaPaybill communication.emailEnabled communication.emailProfiles communication.defaultEmailProfileId communication.smsProfiles communication.defaultSmsProfileId communication.smsTemplates";
+  "companyName companyCode baseCurrency country town email phoneNo slogan logo unitTypes isActive accountStatus locked companyMode modules fiscalStartMonth fiscalStartYear operationPeriodType paymentIntegration.mpesaPaybills paymentIntegration.mpesaPaybill communication.emailEnabled communication.emailProfiles communication.defaultEmailProfileId communication.smsProfiles communication.defaultSmsProfileId communication.smsTemplates communication.emailTemplates";
 
 const buildCompanyCode = (companyName = "") =>
   String(companyName)
@@ -162,6 +166,149 @@ const applyCoopB2BMutation = ({ company, payload, actorUserId }) => {
     lastConfiguredBy:         normalizeText(actorUserId),
   };
   setCompanyCoopConfigs(company, existing.map((c, i) => (i === idx ? updated : c)));
+};
+
+const getCompanyKcbConfigs = (company) => getRawKcbB2BConfigs(company?.paymentIntegration || {});
+
+const setCompanyKcbConfigs = (company, configs = []) => {
+  const cur = company.paymentIntegration?.toObject
+    ? company.paymentIntegration.toObject()
+    : company.paymentIntegration || {};
+  company.paymentIntegration = { ...cur, kcbB2BConfigs: configs };
+};
+
+// Mirrors applyCoopB2BMutation exactly, except consumerKey/consumerSecret are OAuth
+// credentials (same sensitivity as M-Pesa's) so they're encrypted here before storage —
+// getRawKcbB2BConfigs decrypts on the way back out, same chokepoint pattern as M-Pesa.
+const applyKcbB2BMutation = ({ company, payload, actorUserId }) => {
+  const action   = normalizeText(payload?.action).toLowerCase();
+  const configId = normalizeText(payload?.configId);
+  const cfg      = payload?.config || {};
+
+  if (!["create", "update", "delete"].includes(action)) {
+    throw createError(400, "Invalid KCB Bank configuration action.");
+  }
+
+  const existing = getCompanyKcbConfigs(company);
+
+  if (action === "create") {
+    const newConfig = {
+      name:                     normalizeText(cfg.name) || `KCB Bank ${existing.length + 1}`,
+      enabled:                  Boolean(cfg.enabled),
+      tillNumber:               normalizeText(cfg.tillNumber),
+      organizationShortCode:    normalizeText(cfg.organizationShortCode),
+      consumerKey:              normalizeText(cfg.consumerKey) ? encryptStoredSecret(normalizeText(cfg.consumerKey)) : "",
+      consumerSecret:           normalizeText(cfg.consumerSecret) ? encryptStoredSecret(normalizeText(cfg.consumerSecret)) : "",
+      defaultCashbookAccountId: cfg.defaultCashbookAccountId || null,
+      defaultCashbookAccountName: normalizeText(cfg.defaultCashbookAccountName),
+      postingMode:              cfg.postingMode === "auto_post_matched" ? "auto_post_matched" : "manual_review",
+      lastConfiguredAt:         new Date(),
+      lastConfiguredBy:         normalizeText(actorUserId),
+    };
+    setCompanyKcbConfigs(company, [...existing, newConfig]);
+    return;
+  }
+
+  if (!configId) throw createError(400, "KCB Bank configuration id is required.");
+
+  const idx = existing.findIndex((c) => String(c?._id || "") === configId);
+  if (idx === -1) throw createError(404, "KCB Bank configuration not found.");
+
+  if (action === "delete") {
+    setCompanyKcbConfigs(company, existing.filter((_, i) => i !== idx));
+    return;
+  }
+
+  const prev = existing[idx];
+  const updated = {
+    ...prev,
+    name:                     normalizeText(cfg.name)             || prev.name,
+    enabled:                  cfg.enabled !== undefined ? Boolean(cfg.enabled) : prev.enabled,
+    tillNumber:               cfg.tillNumber !== undefined            ? normalizeText(cfg.tillNumber)            : prev.tillNumber,
+    organizationShortCode:    cfg.organizationShortCode !== undefined ? normalizeText(cfg.organizationShortCode) : prev.organizationShortCode,
+    consumerKey:              normalizeText(cfg.consumerKey)    ? encryptStoredSecret(normalizeText(cfg.consumerKey))    : prev.consumerKey,
+    consumerSecret:           normalizeText(cfg.consumerSecret) ? encryptStoredSecret(normalizeText(cfg.consumerSecret)) : prev.consumerSecret,
+    defaultCashbookAccountId: cfg.defaultCashbookAccountId !== undefined ? (cfg.defaultCashbookAccountId || null) : prev.defaultCashbookAccountId,
+    defaultCashbookAccountName: cfg.defaultCashbookAccountName !== undefined ? normalizeText(cfg.defaultCashbookAccountName) : prev.defaultCashbookAccountName,
+    postingMode:              cfg.postingMode === "auto_post_matched" ? "auto_post_matched" : (prev.postingMode || "manual_review"),
+    lastConfiguredAt:         new Date(),
+    lastConfiguredBy:         normalizeText(actorUserId),
+  };
+  setCompanyKcbConfigs(company, existing.map((c, i) => (i === idx ? updated : c)));
+};
+
+const getCompanyEquityConfigs = (company) => getRawEquityB2BConfigs(company?.paymentIntegration || {});
+
+const setCompanyEquityConfigs = (company, configs = []) => {
+  const cur = company.paymentIntegration?.toObject
+    ? company.paymentIntegration.toObject()
+    : company.paymentIntegration || {};
+  company.paymentIntegration = { ...cur, equityB2BConfigs: configs };
+};
+
+// Mirrors applyKcbB2BMutation, with four secrets instead of two — apiKey, consumerSecret and
+// privateKeyPem authenticate/sign the outbound create-payment-link call to Jenga; ipnPassword is
+// what we check the inbound IPN's Basic Auth header against. getRawEquityB2BConfigs decrypts all
+// four on the way back out.
+const applyEquityB2BMutation = ({ company, payload, actorUserId }) => {
+  const action   = normalizeText(payload?.action).toLowerCase();
+  const configId = normalizeText(payload?.configId);
+  const cfg      = payload?.config || {};
+
+  if (!["create", "update", "delete"].includes(action)) {
+    throw createError(400, "Invalid Equity Bank configuration action.");
+  }
+
+  const existing = getCompanyEquityConfigs(company);
+
+  if (action === "create") {
+    const newConfig = {
+      name:                     normalizeText(cfg.name) || `Equity Bank ${existing.length + 1}`,
+      enabled:                  Boolean(cfg.enabled),
+      merchantCode:             normalizeText(cfg.merchantCode),
+      apiKey:                   normalizeText(cfg.apiKey)         ? encryptStoredSecret(normalizeText(cfg.apiKey))         : "",
+      consumerSecret:           normalizeText(cfg.consumerSecret) ? encryptStoredSecret(normalizeText(cfg.consumerSecret)) : "",
+      privateKeyPem:            normalizeText(cfg.privateKeyPem)  ? encryptStoredSecret(normalizeText(cfg.privateKeyPem))  : "",
+      ipnUsername:              normalizeText(cfg.ipnUsername),
+      ipnPassword:              normalizeText(cfg.ipnPassword)    ? encryptStoredSecret(normalizeText(cfg.ipnPassword))    : "",
+      defaultCashbookAccountId: cfg.defaultCashbookAccountId || null,
+      defaultCashbookAccountName: normalizeText(cfg.defaultCashbookAccountName),
+      postingMode:              cfg.postingMode === "auto_post_matched" ? "auto_post_matched" : "manual_review",
+      lastConfiguredAt:         new Date(),
+      lastConfiguredBy:         normalizeText(actorUserId),
+    };
+    setCompanyEquityConfigs(company, [...existing, newConfig]);
+    return;
+  }
+
+  if (!configId) throw createError(400, "Equity Bank configuration id is required.");
+
+  const idx = existing.findIndex((c) => String(c?._id || "") === configId);
+  if (idx === -1) throw createError(404, "Equity Bank configuration not found.");
+
+  if (action === "delete") {
+    setCompanyEquityConfigs(company, existing.filter((_, i) => i !== idx));
+    return;
+  }
+
+  const prev = existing[idx];
+  const updated = {
+    ...prev,
+    name:                     normalizeText(cfg.name)         || prev.name,
+    enabled:                  cfg.enabled !== undefined ? Boolean(cfg.enabled) : prev.enabled,
+    merchantCode:             cfg.merchantCode !== undefined ? normalizeText(cfg.merchantCode) : prev.merchantCode,
+    apiKey:                   normalizeText(cfg.apiKey)         ? encryptStoredSecret(normalizeText(cfg.apiKey))         : prev.apiKey,
+    consumerSecret:           normalizeText(cfg.consumerSecret) ? encryptStoredSecret(normalizeText(cfg.consumerSecret)) : prev.consumerSecret,
+    privateKeyPem:            normalizeText(cfg.privateKeyPem)  ? encryptStoredSecret(normalizeText(cfg.privateKeyPem))  : prev.privateKeyPem,
+    ipnUsername:              cfg.ipnUsername !== undefined ? normalizeText(cfg.ipnUsername) : prev.ipnUsername,
+    ipnPassword:              normalizeText(cfg.ipnPassword)    ? encryptStoredSecret(normalizeText(cfg.ipnPassword))    : prev.ipnPassword,
+    defaultCashbookAccountId: cfg.defaultCashbookAccountId !== undefined ? (cfg.defaultCashbookAccountId || null) : prev.defaultCashbookAccountId,
+    defaultCashbookAccountName: cfg.defaultCashbookAccountName !== undefined ? normalizeText(cfg.defaultCashbookAccountName) : prev.defaultCashbookAccountName,
+    postingMode:              cfg.postingMode === "auto_post_matched" ? "auto_post_matched" : (prev.postingMode || "manual_review"),
+    lastConfiguredAt:         new Date(),
+    lastConfiguredBy:         normalizeText(actorUserId),
+  };
+  setCompanyEquityConfigs(company, existing.map((c, i) => (i === idx ? updated : c)));
 };
 
 
@@ -855,6 +1002,89 @@ const applySmsTemplateMutation = ({ company, payload, actorUserId }) => {
   setCompanySmsTemplates(company, nextTemplates);
 };
 
+const getCompanyEmailTemplates = (company) => mergeEmailTemplatesWithDefaults(
+  company?.communication?.emailTemplates || [],
+  getCompanyEmailProfiles(company)
+);
+
+const setCompanyEmailTemplates = (company, templates = []) => {
+  const currentCommunication = company.communication?.toObject
+    ? company.communication.toObject()
+    : company.communication || {};
+  const emailProfiles = getCompanyEmailProfiles(company);
+  const merged = mergeEmailTemplatesWithDefaults(templates, emailProfiles);
+  // Strip synthetic/fake IDs (non-ObjectId strings) so Mongoose auto-assigns real ObjectIds on save
+  const toSave = merged.map((template) => {
+    const { _id, ...rest } = template;
+    return /^[a-f0-9]{24}$/i.test(String(_id || '')) ? { _id, ...rest } : rest;
+  });
+  company.communication = { ...currentCommunication, emailTemplates: toSave };
+};
+
+const applyEmailTemplateMutation = ({ company, payload, actorUserId }) => {
+  const action = normalizeText(payload?.action).toLowerCase();
+  const templateId = normalizeText(payload?.templateId);
+  const templateKey = normalizeText(payload?.templateKey);
+  const templatePayload = payload?.template || {};
+  const currentTemplates = getCompanyEmailTemplates(company);
+
+  if (action === "reset_defaults") {
+    setCompanyEmailTemplates(company, []);
+    return;
+  }
+
+  if (action !== "update") {
+    throw createError(400, "Invalid email template action.");
+  }
+
+  const targetIndex = currentTemplates.findIndex(
+    (template) =>
+      String(template?._id || "") === templateId ||
+      normalizeText(template?.key) === templateKey
+  );
+
+  if (targetIndex === -1) {
+    throw createError(404, "Email template not found for this company.");
+  }
+
+  const emailProfiles = getCompanyEmailProfiles(company);
+  const validProfileIds = new Set(emailProfiles.map((profile) => String(profile?._id || "")).filter(Boolean));
+  const existingTemplate = currentTemplates[targetIndex];
+  const nextTemplate = {
+    ...existingTemplate,
+    enabled: templatePayload.enabled === undefined ? Boolean(existingTemplate.enabled) : Boolean(templatePayload.enabled),
+    sendMode: ["manual", "automatic"].includes(normalizeText(templatePayload.sendMode).toLowerCase())
+      ? normalizeText(templatePayload.sendMode).toLowerCase()
+      : existingTemplate.sendMode,
+    profileId:
+      templatePayload.profileId === undefined
+        ? existingTemplate.profileId || ''
+        : validProfileIds.has(normalizeText(templatePayload.profileId))
+          ? normalizeText(templatePayload.profileId)
+          : '',
+    subject:
+      templatePayload.subject === undefined
+        ? existingTemplate.subject
+        : normalizeText(templatePayload.subject),
+    messageBody:
+      templatePayload.messageBody === undefined
+        ? existingTemplate.messageBody
+        : normalizeText(templatePayload.messageBody),
+    lastUpdatedAt: new Date(),
+    lastUpdatedBy: actorUserId ? String(actorUserId) : normalizeText(existingTemplate?.lastUpdatedBy),
+  };
+
+  if (!nextTemplate.subject) {
+    throw createError(400, "Enter the email subject before saving.");
+  }
+  if (!nextTemplate.messageBody) {
+    throw createError(400, "Enter the email template message before saving.");
+  }
+
+  const nextTemplates = currentTemplates.map((template, index) => (index == targetIndex ? nextTemplate : template));
+  setCompanyEmailTemplates(company, nextTemplates);
+};
+
 const validatePaybillNumber = (shortCode = "") => {
   if (shortCode && !/^\d{5,7}$/.test(shortCode)) {
     throw createError(400, "Paybill number must contain 5 to 7 digits.");
@@ -987,12 +1217,16 @@ const buildMpesaConfigRecord = async ({
     }
   }
 
+  // Encrypted at rest (AES-256-GCM, same scheme already used for email/SMS credentials)
+  // — getRawMpesaPaybillConfigs decrypts on the way back out, so nextConfig/existingConfig
+  // above were already plaintext and this is the only place ciphertext is written.
   ["consumerKey", "consumerSecret", "passkey", "initiatorPassword", "securityCredential"].forEach((field) => {
     if (payload[field] === undefined) return;
     const secretValue = normalizeText(payload[field]);
     if (!secretValue) return;
-    if (nextConfig[field] !== secretValue) {
-      nextConfig[field] = secretValue;
+    const encryptedValue = encryptStoredSecret(secretValue);
+    if (nextConfig[field] !== encryptedValue) {
+      nextConfig[field] = encryptedValue;
       hasChanges = true;
     }
   });
@@ -1059,10 +1293,13 @@ const buildMpesaConfigRecord = async ({
   // other's credentials, and M-Pesa then refuses every STK push for it with "Wrong credentials" (no prompt reaches the phone).
   // Checked only when the passkey or Paybill number is being changed, so other edits to an old setup are not blocked.
   if (nextConfig.passkey && (isCreate || normalizeText(payload.passkey) || payload.shortCode !== undefined)) {
+    // nextConfig.passkey is already ciphertext (encrypted above) — decrypt for the comparison,
+    // since every other config's passkey coming through `configs` is plaintext.
+    const nextPlaintextPasskey = decryptStoredSecret(nextConfig.passkey);
     const clash = (configs || []).find(
       (other) =>
         String(other?._id || "") !== String(nextConfig._id) &&
-        normalizeText(other?.passkey) === nextConfig.passkey &&
+        normalizeText(other?.passkey) === nextPlaintextPasskey &&
         normalizeText(other?.shortCode) !== nextConfig.shortCode
     );
     if (clash) {
@@ -1450,7 +1687,23 @@ export const updateCompany = async (req, res, next) => {
     });
 
     if (req.body.modules !== undefined) {
-      company.modules = normalizeCompanyModules(req.body.modules);
+      const requestedModules = normalizeCompanyModules(req.body.modules);
+      const currentModules = normalizeCompanyModules(company.modules);
+      const modulesChanged = Object.keys(requestedModules).some(
+        (key) => Boolean(requestedModules[key]) !== Boolean(currentModules[key])
+      );
+
+      // Module access reflects the client's contracted MILIK plan — only MILIK staff (system
+      // admins) may change it. A company-side user with plain company-setup access must not be
+      // able to self-grant modules outside their contract via this endpoint. An unchanged
+      // resend (the client always includes the current modules in its save payload) is a no-op
+      // and must not block an otherwise-allowed save of the rest of the form.
+      if (modulesChanged && !isSystemAdminUser(req.user)) {
+        return next(createError(403, "Only MILIK administrators can change enabled modules"));
+      }
+      if (modulesChanged) {
+        company.modules = requestedModules;
+      }
     }
 
     if (req.body.companyMode !== undefined) {
@@ -1493,6 +1746,22 @@ export const updateCompany = async (req, res, next) => {
       });
     }
 
+    if (req.body.paymentIntegration?.kcbB2BConfigs) {
+      applyKcbB2BMutation({
+        company,
+        payload: req.body.paymentIntegration.kcbB2BConfigs,
+        actorUserId: req.user?.id || req.user?._id,
+      });
+    }
+
+    if (req.body.paymentIntegration?.equityB2BConfigs) {
+      applyEquityB2BMutation({
+        company,
+        payload: req.body.paymentIntegration.equityB2BConfigs,
+        actorUserId: req.user?.id || req.user?._id,
+      });
+    }
+
     if (req.body.communication?.emailEnabled !== undefined) {
       if (!company.communication) company.communication = {};
       company.communication.emailEnabled = Boolean(req.body.communication.emailEnabled);
@@ -1522,6 +1791,14 @@ export const updateCompany = async (req, res, next) => {
       });
     }
 
+    if (req.body.communication?.emailTemplates) {
+      applyEmailTemplateMutation({
+        company,
+        payload: req.body.communication.emailTemplates,
+        actorUserId: req.user?.id || req.user?._id,
+      });
+    }
+
     if (req.body.companyName !== undefined && !req.body.companyCode) {
       company.companyCode = buildCompanyCode(req.body.companyName);
     }
@@ -1531,6 +1808,7 @@ export const updateCompany = async (req, res, next) => {
       req.body.communication?.emailProfiles ? "email profiles" : null,
       req.body.communication?.smsProfiles ? "SMS profiles" : null,
       req.body.communication?.smsTemplates ? "SMS templates" : null,
+      req.body.communication?.emailTemplates ? "email templates" : null,
       req.body.modules ? "modules" : null,
       req.body.companyMode ? "operating mode" : null,
     ].filter(Boolean);

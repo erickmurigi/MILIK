@@ -21,6 +21,7 @@ import {
 import { populateCommission } from "../controllers/commissionsController.js";
 import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
 import { escapeRegex } from "../services/businessScope.js";
+import { phoneSearchRegex } from "../../../utils/listSearch.js";
 import mongoose from "mongoose";
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
@@ -127,8 +128,11 @@ const registerReport = async (business, req) => {
   const search = String(req.query.search || "").trim();
   if (search) {
     const rx = new RegExp(escapeRegex(search), "i");
+    // Only match phone when the term is phone-like (6+ digits) — otherwise a short numeric search
+    // becomes a substring match against every buyer's raw phone digits.
+    const phone = phoneSearchRegex(search);
     const [buyers, listings] = await Promise.all([
-      SaleBuyer.distinct("_id", { business, $or: [{ fullName: rx }, { phone: rx }, { buyerNumber: rx }] }),
+      SaleBuyer.distinct("_id", { business, $or: [{ fullName: rx }, { buyerNumber: rx }, ...(phone ? [{ phone }] : [])] }),
       SaleListing.distinct("_id", { business, $or: [{ title: rx }, { unitNumber: rx }, { listingNumber: rx }] }),
     ]);
     filter.$or = [{ dealNumber: rx }, { buyer: { $in: buyers } }, { listing: { $in: listings } }];

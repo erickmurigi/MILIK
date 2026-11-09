@@ -180,6 +180,20 @@ export const MODULE_LABELS = {
 
 export const COMPANY_MODULE_KEYS = Object.keys(MODULE_LABELS);
 
+// Modules with real, live functionality behind them today — keep this in sync with
+// moduleRegistry's "active" entries in StartMenu.jsx. Everything else in MODULE_LABELS is a
+// forward-looking schema placeholder with no app surface yet, and should not be offered as a
+// toggle to company-side users.
+export const LIVE_MODULE_KEYS = [
+  'propertyManagement',
+  'accounts',
+  'inventory',
+  'propertySale',
+  'carwash',
+  'hr',
+  'clients',
+];
+
 export const normalizeCompanyModules = (companyOrModules = {}) => {
   const source = companyOrModules?.modules || companyOrModules || {};
   const normalized = {};

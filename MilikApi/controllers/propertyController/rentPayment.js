@@ -11,6 +11,7 @@ import CompanySettings from "../../models/CompanySettings.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import MpesaCollection from "../../models/MpesaCollection.js";
+import CoopCollection from "../../models/CoopCollection.js";
 import { emitToCompany } from "../../utils/socketManager.js";
 import { postEntry, postReversal } from "../../services/ledgerPostingService.js";
 import {
@@ -2813,15 +2814,28 @@ export const createPayment = async (req, res, next) => {
 
     emitToCompany(businessId, "payment:new", savedPayment);
 
-    // Link MpesaCollection when receipt is created manually from the notifications page
+    // Link the source collection row when a receipt is created manually from the M-Pesa
+    // Collections or Co-op Collections page's "Record" button. The id could belong to either
+    // model — try MpesaCollection first (the common case), and only touch CoopCollection when
+    // that found nothing, so this never does a redundant second write on the M-Pesa path.
     const collectionId = req.body?.collectionId;
     if (collectionId && isValidObjectId(collectionId)) {
-      await MpesaCollection.findOneAndUpdate(
+      const linkedMpesaCollection = await MpesaCollection.findOneAndUpdate(
         { _id: collectionId, business: businessId },
         { $set: { matchingStatus: "captured", matchedReceipt: savedPayment._id } }
-      ).catch((err) =>
-        console.error("[createPayment] MpesaCollection link failed id=%s: %s", collectionId, err.message)
-      );
+      ).catch((err) => {
+        console.error("[createPayment] MpesaCollection link failed id=%s: %s", collectionId, err.message);
+        return null;
+      });
+
+      if (!linkedMpesaCollection) {
+        await CoopCollection.findOneAndUpdate(
+          { _id: collectionId, business: businessId },
+          { $set: { matchingStatus: "captured", matchedReceipt: savedPayment._id } }
+        ).catch((err) =>
+          console.error("[createPayment] CoopCollection link failed id=%s: %s", collectionId, err.message)
+        );
+      }
     }
 
     const populated = await populateReceiptQuery(RentPayment.findById(savedPayment._id));

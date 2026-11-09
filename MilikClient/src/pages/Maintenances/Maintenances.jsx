@@ -36,7 +36,7 @@ import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import printTabularList from '../../utils/printList';
 
-const DEFAULT_PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 50;
 
 const STATUS_OPTIONS = [
   { value: "pending", label: "Pending" },

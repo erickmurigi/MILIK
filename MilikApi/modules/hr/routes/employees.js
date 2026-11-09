@@ -14,6 +14,7 @@ import { employeeSearchFilter } from '../services/hrSearch.js';
 import Company from '../../../models/Company.js';
 import { buildSmtpTransporter, hasSmtpConfig, resolveMailSender } from '../../../utils/smtpMailer.js';
 import { buildESSInviteEmail } from '../utils/hrEmailTemplates.js';
+import { logAuditEvent, diffFields } from '../../../utils/auditLogger.js';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -240,6 +241,18 @@ router.post('/', verifyUser, async (req, res) => {
     await emp.save();
     await emp.populate(POPULATE_OPTS);
 
+    logAuditEvent({
+      req, company: companyId,
+      action: 'hr.employees.create',
+      category: 'hr',
+      severity: 'important',
+      targetType: 'HREmployee',
+      targetId: emp._id,
+      targetName: `${emp.surname} ${emp.otherNames}`.trim(),
+      message: `Added employee ${emp.surname} ${emp.otherNames}`,
+      metadata: { employmentType: emp.employmentType },
+    });
+
     res.status(201).json(emp);
   } catch (err) {
     if (err.code === 11000) return res.status(400).json({ message: 'An employee with this number already exists' });
@@ -259,11 +272,30 @@ router.put('/:id', verifyUser, async (req, res) => {
     const updates = Object.fromEntries(
       Object.entries(req.body).filter(([k]) => !forbidden.includes(k))
     );
+    const before = emp.toObject();
     Object.assign(emp, updates);
     emp.updatedBy = currentUserId(req);
 
     await emp.save();
     await emp.populate(POPULATE_OPTS);
+
+    // Only the fields that actually move the needle for an audit trail — salary and bank details,
+    // the two things a malicious or mistaken edit here would do the most damage with.
+    const sensitiveChanges = diffFields(before, emp.toObject(), ['basicSalary', 'bankName', 'bankAccountNumber', 'kraPin']);
+    if (sensitiveChanges.length > 0) {
+      logAuditEvent({
+        req, company: companyId,
+        action: 'hr.employees.update_sensitive',
+        category: 'hr',
+        severity: 'critical',
+        targetType: 'HREmployee',
+        targetId: emp._id,
+        targetName: `${emp.surname} ${emp.otherNames}`.trim(),
+        message: `Changed salary/bank details for ${emp.surname} ${emp.otherNames}`,
+        changes: sensitiveChanges,
+      });
+    }
+
     res.json(emp);
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message });
@@ -283,6 +315,19 @@ router.patch('/:id/terminate', verifyUser, async (req, res) => {
     emp.terminationReason = String(req.body.terminationReason || '').trim();
     emp.updatedBy = currentUserId(req);
     await emp.save();
+
+    logAuditEvent({
+      req, company: companyId,
+      action: 'hr.employees.terminate',
+      category: 'hr',
+      severity: 'critical',
+      targetType: 'HREmployee',
+      targetId: emp._id,
+      targetName: `${emp.surname} ${emp.otherNames}`.trim(),
+      message: `Terminated employee ${emp.surname} ${emp.otherNames}${emp.terminationReason ? `: ${emp.terminationReason}` : ''}`,
+      metadata: { terminationDate: emp.terminationDate },
+    });
+
     res.json({ message: 'Employee terminated', employee: emp });
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message });
@@ -301,6 +346,19 @@ router.patch('/:id/reinstate', verifyUser, async (req, res) => {
     emp.terminationReason = '';
     emp.updatedBy = currentUserId(req);
     await emp.save();
+
+    logAuditEvent({
+      req, company: companyId,
+      action: 'hr.employees.reinstate',
+      category: 'hr',
+      severity: 'important',
+      targetType: 'HREmployee',
+      targetId: emp._id,
+      targetName: `${emp.surname} ${emp.otherNames}`.trim(),
+      message: `Reinstated employee ${emp.surname} ${emp.otherNames}`,
+      metadata: {},
+    });
+
     res.json({ message: 'Employee reinstated', employee: emp });
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message });
@@ -314,6 +372,19 @@ router.delete('/:id', verifyUser, async (req, res) => {
     const emp = await HREmployee.findOne({ _id: req.params.id, company: companyId });
     if (!emp) return res.status(404).json({ message: 'Employee not found' });
     await emp.deleteOne();
+
+    logAuditEvent({
+      req, company: companyId,
+      action: 'hr.employees.delete',
+      category: 'hr',
+      severity: 'critical',
+      targetType: 'HREmployee',
+      targetId: emp._id,
+      targetName: `${emp.surname} ${emp.otherNames}`.trim(),
+      message: `Deleted employee record ${emp.surname} ${emp.otherNames}`,
+      metadata: {},
+    });
+
     res.json({ message: 'Employee record deleted' });
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message });

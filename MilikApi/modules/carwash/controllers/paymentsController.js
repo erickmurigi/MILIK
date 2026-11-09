@@ -22,6 +22,7 @@ import { resolveCarWashSmsBody } from "../services/carwashSmsService.js";
 import { recomputeCustomerStats } from "../services/customerStatsService.js";
 import { describeStkOutcome } from "../services/stkOutcome.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 export const AMOUNT_TOLERANCE = 0.01; // KES 0.01 tolerance for all amount comparisons
 const PAYMENT_METHODS = new Set(["cash", "mpesa", "bank", "card", "other"]);
@@ -396,6 +397,19 @@ export const deletePayment = async (req, res, next) => {
     const { job } = await refreshJobPaymentStatus(business, payment.job);
     await handleJobPaymentStatusAfterPaymentChange({ business, job });
     if (jobBeforeDelete.plateNumber) recomputeCustomerStats(business, jobBeforeDelete.plateNumber).catch(() => {});
+
+    logAuditEvent({
+      req, company: business,
+      action: "carwash.payments.delete",
+      category: "carwash",
+      severity: "critical",
+      targetType: "CarWashPayment",
+      targetId: deletedPaymentId,
+      targetName: jobBeforeDelete.plateNumber || deletedPaymentRef || String(deletedPaymentId),
+      message: `Deleted/reversed Car Wash payment on job ${jobBeforeDelete.plateNumber || jobBeforeDelete._id} (KES ${round2(effectiveThisPayment).toLocaleString()})`,
+      metadata: { amount: effectiveThisPayment, method: deletedPaymentMethod, reference: deletedPaymentRef || "", job: String(jobBeforeDelete._id) },
+    });
+
     res.status(200).json({ success: true, job, message: "Car Wash payment deleted" });
   } catch (error) {
     next(error);

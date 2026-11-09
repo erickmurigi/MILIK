@@ -5,6 +5,7 @@ import CarWashStaffDamage from "../models/CarWashStaffDamage.js";
 import CarWashStaff from "../models/CarWashStaff.js";
 import { currentUserId, resolveActiveBusinessId, resolveActiveBranchId } from "../services/businessScope.js";
 import { computeDamageInstallment } from "../services/damagesService.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 
 const ensureStaff = async (business, staffId) => {
@@ -104,6 +105,18 @@ export const createDamage = async (req, res, next) => {
       .populate("staff", "name phone role")
       .lean();
 
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "carwash.damages.create",
+      category: "carwash",
+      severity: "important",
+      targetType: "CarWashStaffDamage",
+      targetId: damage._id,
+      targetName: staff.name,
+      message: `Recorded KES ${amount.toLocaleString()} damage against ${staff.name}: ${description}`,
+      metadata: { amount, staff: String(staff._id), deductionMode, deductionValue },
+    });
+
     res.status(201).json({ success: true, data: populated, damage: populated, message: "Damage record created" });
   } catch (error) {
     next(error);
@@ -125,6 +138,18 @@ export const waiveDamage = async (req, res, next) => {
     damage.notes    = [damage.notes, String(req.body.notes || "").trim()].filter(Boolean).join(" | ");
     await damage.save();
 
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "carwash.damages.waive",
+      category: "carwash",
+      severity: "important",
+      targetType: "CarWashStaffDamage",
+      targetId: damage._id,
+      targetName: String(damage._id),
+      message: `Waived KES ${round2(damage.amount || 0).toLocaleString()} damage deduction`,
+      metadata: { amount: damage.amount, staff: String(damage.staff) },
+    });
+
     res.json({ success: true, data: damage, message: "Damage waived — will not be deducted from payouts" });
   } catch (error) {
     next(error);
@@ -134,11 +159,25 @@ export const waiveDamage = async (req, res, next) => {
 export const deleteDamage = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
+    const userId   = currentUserId(req);
     const damage   = await CarWashStaffDamage.findOne({ _id: req.params.id, business });
     if (!damage) return next(createError(404, "Damage record not found"));
     if (damage.status === "deducted") return next(createError(400, "Cannot delete a damage that has already been deducted from a payout"));
 
     await CarWashStaffDamage.deleteOne({ _id: damage._id });
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "carwash.damages.delete",
+      category: "carwash",
+      severity: "important",
+      targetType: "CarWashStaffDamage",
+      targetId: damage._id,
+      targetName: String(damage._id),
+      message: `Deleted KES ${round2(damage.amount || 0).toLocaleString()} damage record`,
+      metadata: { amount: damage.amount, staff: String(damage.staff) },
+    });
+
     res.json({ success: true, message: "Damage record deleted" });
   } catch (error) {
     next(error);

@@ -11,6 +11,7 @@ import {
 import { andInto, movementSearchFilter } from "../services/inventorySearch.js";
 import { postStockEntry, getStockBalance as computeBalance } from "../services/stockLedger.js";
 import { postStockAdjustmentLedger } from "../services/inventoryAccountingService.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const MANUAL_TYPES = new Set(["adjustment", "writeoff", "opening", "return"]);
 
@@ -130,6 +131,20 @@ export const createManualEntry = async (req, res, next) => {
     }
 
     const newBalance = await computeBalance(business, String(location), String(product));
+
+    if (type === "writeoff" || type === "adjustment") {
+      logAuditEvent({
+        req, company: business, actor: { id: userId },
+        action: `inventory.stock.${type}`,
+        category: "inventory",
+        severity: type === "writeoff" ? "critical" : "important",
+        targetType: "InvProduct",
+        targetId: product,
+        targetName: invProduct.name || String(product),
+        message: `${type === "writeoff" ? "Wrote off" : "Adjusted"} ${Math.abs(Number(qty))} unit(s) of ${invProduct.name}${notes ? `: ${notes}` : ""}`,
+        metadata: { qty: Number(qty), unitCost: Number(unitCost || invProduct.costPrice || 0), location: String(location) },
+      });
+    }
 
     res.status(201).json({ success: true, data: entry, newBalance });
   } catch (err) {

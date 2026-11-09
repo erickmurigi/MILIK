@@ -15,7 +15,9 @@ import { nextSequenceNumber } from "../../../utils/sequenceService.js";
 import { postPosSaleLedger, reversePosSaleLedger } from "../services/inventoryAccountingService.js";
 import InvPaymentMethod from "../models/InvPaymentMethod.js";
 import { andInto, saleSearchFilter } from "../services/inventorySearch.js";
+import { phoneSearchRegex } from "../../../utils/listSearch.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const BUILT_IN_PAYMENT_CODES = new Set(["cash", "mpesa", "card", "credit"]);
 
@@ -46,8 +48,12 @@ export const listSales = async (req, res, next) => {
       filter.receiptNumber = new RegExp(escapeRegex(String(req.query.receiptNumber).trim()), "i");
     }
     if (req.query.customer) {
-      const rx = new RegExp(escapeRegex(String(req.query.customer).trim()), "i");
-      filter.$or = [{ customerName: rx }, { customerPhone: rx }];
+      const term = String(req.query.customer).trim();
+      const rx = new RegExp(escapeRegex(term), "i");
+      // Only match customerPhone when the term is phone-like (6+ digits) — otherwise a short numeric
+      // term becomes a substring match against every customer's raw phone digits.
+      const phone = phoneSearchRegex(term);
+      filter.$or = [{ customerName: rx }, ...(phone ? [{ customerPhone: phone }] : [])];
     }
     // free-text search: receipt number, customer name / phone, notes
     andInto(filter, saleSearchFilter(req.query.search));
@@ -332,6 +338,18 @@ export const voidSale = async (req, res, next) => {
     } catch (err) {
       console.error("[INV GL] reversePosSaleLedger failed:", err);
     }
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "inventory.pos.void_sale",
+      category: "inventory",
+      severity: "critical",
+      targetType: "POSSale",
+      targetId: sale._id,
+      targetName: sale.receiptNumber,
+      message: `Voided POS sale ${sale.receiptNumber}: ${sale.voidReason}`,
+      metadata: { amount: sale.total, reason: sale.voidReason },
+    });
 
     res.json({ success: true, data: sale });
   } catch (err) {

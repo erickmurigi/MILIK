@@ -8,6 +8,7 @@ import { computeStatutory, cfgFromDoc } from '../services/hrStatutory.js';
 import HRStatutoryConfig from '../models/HRStatutoryConfig.js';
 import { postPayrollGLJournals, resolvePayrollAccounts, reversePayrollGLJournals } from '../services/hrPayrollGLService.js';
 import { isSystemAdminUser } from '../../../utils/permissionControl.js';
+import { logAuditEvent } from '../../../utils/auditLogger.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
@@ -250,6 +251,19 @@ router.patch('/periods/:id/approve', verifyUser, async (req, res) => {
       const msg = alreadyPosted
         ? `Payroll period approved (GL was already posted — ${entryCount} entries)`
         : `Payroll period approved and ${entryCount} GL entries posted`;
+
+      logAuditEvent({
+        req, company: companyId, actor: { id: userId },
+        action: 'hr.payroll.approve',
+        category: 'hr',
+        severity: 'critical',
+        targetType: 'HRPayrollPeriod',
+        targetId: period._id,
+        targetName: period.label || String(period._id),
+        message: `Approved payroll period ${period.label || period._id} — KES ${Number(period.totalNet || 0).toLocaleString()} net pay`,
+        metadata: { employeeCount: period.employeeCount, totalNet: period.totalNet, totalGross: period.totalGross },
+      });
+
       return res.json({ message: msg, period });
     } catch (glErr) {
       period.glPosted = false;
@@ -312,6 +326,18 @@ router.patch('/periods/:id/mark-paid', verifyUser, async (req, res) => {
 
     await HRPayslip.updateMany({ payrollPeriod: period._id, status: 'Approved' }, { $set: { status: 'Paid', updatedBy: userId } });
 
+    logAuditEvent({
+      req, company: companyId, actor: { id: userId },
+      action: 'hr.payroll.mark_paid',
+      category: 'hr',
+      severity: 'critical',
+      targetType: 'HRPayrollPeriod',
+      targetId: period._id,
+      targetName: period.label || String(period._id),
+      message: `Marked payroll period ${period.label || period._id} as paid — KES ${Number(period.totalNet || 0).toLocaleString()}`,
+      metadata: { employeeCount: period.employeeCount, totalNet: period.totalNet },
+    });
+
     res.json({ message: 'Payroll marked as paid', period });
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message });
@@ -358,6 +384,18 @@ router.patch('/periods/:id/reverse', verifyUser, async (req, res) => {
     period.reversalReason = reason || '';
     period.updatedBy      = userId;
     await period.save();
+
+    logAuditEvent({
+      req, company: companyId, actor: { id: userId },
+      action: 'hr.payroll.reverse',
+      category: 'hr',
+      severity: 'critical',
+      targetType: 'HRPayrollPeriod',
+      targetId: period._id,
+      targetName: period.label || String(period._id),
+      message: `Reversed payroll period ${period.label || period._id}${reason ? `: ${reason}` : ''}`,
+      metadata: { reversedGlEntries: glReversalResult.reversedCount, reason: reason || '' },
+    });
 
     res.json({
       message: `Payroll period reversed. ${glReversalResult.reversedCount} GL entries reversed.`,

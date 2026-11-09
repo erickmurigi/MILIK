@@ -48,7 +48,7 @@ export default function Employees() {
   const [statusFilter, setStatusFilter] = useTabState('/hr/employees:statusFilter', '');
   const [typeFilter, setTypeFilter] = useTabState('/hr/employees:typeFilter', '');
   const [page, setPage] = useTabState('/hr/employees:page', 1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(50);
   const [confirm, setConfirm] = useState({ isOpen: false });
   const debouncedSearch = useDebounce(search, 350);
 

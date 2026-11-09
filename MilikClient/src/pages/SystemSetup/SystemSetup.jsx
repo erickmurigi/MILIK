@@ -56,7 +56,7 @@ import StatusBadge from "../../components/common/StatusBadge";
 import { fmtDate } from "../../utils/dates";
 import PaginationBar from "../../components/PaginationBar";
 
-const DEFAULT_PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 50;
 const SECTION_ALIASES = { rights: "users", database: "overview", sessions: "trials" };
 const VALID_SECTIONS = ["overview", "companies", "users", "trials", "audit"];
 

@@ -49,7 +49,7 @@ export default function CompanyUsers() {
   const [search,       setSearch]       = useTabState("/users:search",       "");
   const [statusFilter, setStatusFilter] = useTabState("/users:statusFilter", "All");
   const [page,         setPage]         = useTabState("/users:page",         1);
-  const [pageSize,     setPageSize]     = useState(25);
+  const [pageSize,     setPageSize]     = useState(50);
   const [actionMenuId, setActionMenuId] = useState(null);
   const [togglingId,   setTogglingId]   = useState(null);
 

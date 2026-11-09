@@ -60,6 +60,8 @@ const MENU_PERMISSION_MAP = {
   "rental-receipts": { resource: "receipts", action: "view", moduleKey: "propertyManagement" },
   "mpesa-collections":   { resource: "receipts", action: "view",   moduleKey: "propertyManagement" },
   "coop-collections":    { resource: "receipts", action: "view",   moduleKey: "propertyManagement" },
+  "kcb-collections":     { resource: "receipts", action: "view",   moduleKey: "propertyManagement" },
+  "equity-payment-links":{ resource: "receipts", action: "view",   moduleKey: "propertyManagement" },
   "tenant-prepayments": { resource: "receipts", action: "view", moduleKey: "propertyManagement" },
   "landlord-receipt": { resource: "receipts", action: "view", moduleKey: "propertyManagement" },
   "payment-vouchers": { resource: "paymentVouchers", action: "view", moduleKey: "accounts" },
@@ -665,10 +667,24 @@ const TopToolbar = ({
     if (isCompanySetupWorkspace) {
       return {
         "company-setup-home": "/company-setup",
+        "company-structure": "/company-setup/structure",
+        "company-payments": "/company-setup/payments",
+        "company-payments-coop": "/company-setup/payments?paymentSubTab=banks",
+        "company-payments-equity": "/company-setup/payments?paymentSubTab=equity",
+        "company-payments-kcb": "/company-setup/payments?paymentSubTab=kcb",
+        "company-payments-ncba": "coming-soon:NCBA Bank integration",
+        "company-payments-absa": "coming-soon:Absa Bank integration",
+        "company-payments-family": "coming-soon:Family Bank integration",
+        "company-payments-im": "coming-soon:I&M Bank integration",
+        "company-email": "/company-setup/email",
+        "company-email-sent": "/company-setup/email?emailSubTab=sent",
+        "company-sms": "/company-setup/sms",
+        "company-sms-sent": "/company-setup/sms?smsTab=sent",
+        "company-activities": "/company-setup/activities",
+        "company-sessions": "/company-setup/activities?activityView=sessions",
         "system-admin-workspace": "/system-setup/overview",
         "property-workspace": "/dashboard",
         settings: "/settings",
-        activities: "/company-setup?tab=activities",
         "portal-advocates": "/portal-users/advocates",
         "portal-tenants": "/portal-users/tenants",
         "portal-landlords": "/portal-users/landlords",
@@ -927,6 +943,8 @@ const TopToolbar = ({
       "rental-receipts": "/receipts",
       "mpesa-collections":  "/receipts/mpesa-collections",
       "coop-collections":   "/receipts/coop-collections",
+      "kcb-collections":    "/receipts/kcb-collections",
+      "equity-payment-links": "/receipts/equity-payment-links",
       "tenant-prepayments": "/receipts/prepayments",
       "landlord-receipt": "/receipts/landlord",
       "landlord-standing-orders": "/landlords/standing-orders",
@@ -987,15 +1005,66 @@ const TopToolbar = ({
     }
 
     if (isCompanySetupWorkspace) {
+      const csHasPM = hasCompanyModule(activeCompanyContext, "propertyManagement");
+      const csCanAccessCredentials = Boolean(currentUser?.adminAccess || currentUser?.isSystemAdmin || currentUser?.superAdminAccess || currentUser?.companySetupAccess);
       return [
         {
           id: "company",
           label: "Company",
           icon: FaBuilding,
           submenu: [
-            { id: "company-setup-home", label: "Company Setup", icon: FaBuilding },
-            { id: "settings", label: "Settings", icon: FaCog },
-            { id: "activities", label: "Activities", icon: FaClipboard },
+            { id: "company-setup-home", label: "Profile", icon: FaBuilding },
+            ...(csHasPM ? [{ id: "company-structure", label: "Structure", icon: FaLayerGroup }] : []),
+          ],
+        },
+        ...(csCanAccessCredentials ? [{
+          id: "company-payments-menu",
+          label: "Payments",
+          icon: FaMoneyCheckAlt,
+          submenu: [
+            { id: "company-payments", label: "M-Pesa Paybill", icon: FaMoneyCheckAlt },
+            { id: "company-payments-coop", label: "Co-operative Bank", icon: FaUniversity },
+            { id: "company-payments-equity", label: "Equity Bank", icon: FaUniversity },
+            { id: "company-payments-kcb", label: "KCB Bank", icon: FaUniversity },
+            { id: "company-payments-ncba", label: "NCBA Bank", icon: FaUniversity },
+            { id: "company-payments-absa", label: "Absa Bank", icon: FaUniversity },
+            { id: "company-payments-family", label: "Family Bank", icon: FaUniversity },
+            { id: "company-payments-im", label: "I&M Bank", icon: FaUniversity },
+          ],
+        }] : []),
+        ...(csCanAccessCredentials ? [{
+          id: "company-email-menu",
+          label: "Email",
+          icon: FaEnvelope,
+          submenu: [
+            { id: "company-email", label: "Email Configuration", icon: FaEnvelope },
+            { id: "company-email-sent", label: "Sent Emails", icon: FaArchive },
+          ],
+        }] : []),
+        ...(csCanAccessCredentials ? [{
+          id: "company-sms-menu",
+          label: "SMS",
+          icon: FaSms,
+          submenu: [
+            { id: "company-sms", label: "SMS Configuration", icon: FaSms },
+            { id: "company-sms-sent", label: "Sent SMS", icon: FaArchive },
+          ],
+        }] : []),
+        {
+          id: "company-activities-menu",
+          label: "Activities",
+          icon: FaClipboard,
+          submenu: [
+            { id: "company-activities", label: "Activities", icon: FaClipboard },
+            { id: "company-sessions", label: "Sessions", icon: FaUserClock },
+          ],
+        },
+        {
+          id: "company-settings-menu",
+          label: "Settings",
+          icon: FaCog,
+          submenu: [
+            { id: "settings", label: "Operational Settings", icon: FaCog },
           ],
         },
         {
@@ -1761,6 +1830,8 @@ const TopToolbar = ({
         { id: "rental-receipts", label: `${termRent} Receipts`, icon: FaReceipt },
         { id: "mpesa-collections", label: "M-Pesa Collections",  icon: FaPhone },
         { id: "coop-collections",  label: "Co-op Collections",   icon: FaPhone },
+        { id: "kcb-collections",   label: "KCB Collections",     icon: FaPhone },
+        { id: "equity-payment-links", label: "Equity Payment Links", icon: FaPhone },
         { id: "tenant-prepayments", label: `${termTenant} Prepayments`, icon: FaCoins },
         { id: "landlord-receipt", label: `${termLandlord} Receipts`, icon: FaReceipt },
       ],

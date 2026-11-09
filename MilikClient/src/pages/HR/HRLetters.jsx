@@ -240,7 +240,7 @@ function ComposeModal({ employees, letterMeta, onClose, onCreate }) {
   );
 }
 
-const DEFAULT_LIMIT = 25;
+const DEFAULT_LIMIT = 50;
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function HRLetters() {

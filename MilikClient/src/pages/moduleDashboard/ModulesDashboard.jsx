@@ -14,13 +14,11 @@ import {
   FaUsers,
   FaWarehouse,
 } from "react-icons/fa";
-import {
-  getCompanyOperatingModeLabel,
-  isSelfManagingLandlordCompany,
-} from "../../utils/companyModules";
+import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { isModuleVisibleToUser } from "../../utils/moduleVisibility";
 import StartMenu from "../../components/StartMenu/StartMenu";
-import { useTermPresetLabel, useTerm } from "../../hooks/useTerm";
+import CompanySwitcher from "../../components/common/CompanySwitcher";
+import { useTerm } from "../../hooks/useTerm";
 
 // Accounting is shared by every other module, so it is the one orange tile and always comes last
 const SHARED_MODULE_ID = "accounts";
@@ -92,9 +90,6 @@ const ModulesDashboard = () => {
 
   const activeCompanyContext = currentCompany || currentUser?.company || null;
   const isLandlordMode = isSelfManagingLandlordCompany(activeCompanyContext);
-  const operatingModeLabel = getCompanyOperatingModeLabel(activeCompanyContext?.companyMode);
-  const presetLabel = useTermPresetLabel();
-  const companySubtitle = presetLabel || operatingModeLabel;
   const termLandlord = useTerm("landlord");
   const saleModuleName = useTerm("saleModule");
 
@@ -135,8 +130,7 @@ const ModulesDashboard = () => {
             className="h-8 w-8 flex-shrink-0 bg-white object-contain p-0.5"
           />
           <div className="flex min-w-0 flex-col leading-tight">
-            <span className="truncate text-sm font-black uppercase tracking-wide">{activeCompanyContext?.companyName || "Milik"}</span>
-            {companySubtitle && <span className="truncate text-[11px] font-bold uppercase tracking-wider text-emerald-200">{companySubtitle}</span>}
+            <CompanySwitcher variant="corner" />
           </div>
         </div>
       </header>

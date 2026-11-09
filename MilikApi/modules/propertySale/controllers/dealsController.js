@@ -36,6 +36,7 @@ import { advocateProjectFilter } from "../middleware/advocateScope.js";
 import { andInto, searchWords, wordsSearchFilter } from "../services/saleSearch.js";
 import { round2 } from "../../../utils/math.js";
 import { tiersProblem } from "./settingsController.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const fillPlaceholders = (text, vars) =>
   String(text || "").replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => vars[k] ?? `{${k}}`);
@@ -589,6 +590,18 @@ export const closeDeal = async (req, res, next) => {
         .catch(() => {});
     }
 
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "deals.close",
+      category: "propertySale",
+      severity: "important",
+      targetType: "SaleDeal",
+      targetId: deal._id,
+      targetName: deal.dealNumber,
+      message: `Closed deal ${deal.dealNumber} at KES ${round2(deal.agreedPrice).toLocaleString()}`,
+      metadata: { agreedPrice: deal.agreedPrice, stampDutyAmount: deal.stampDutyAmount || 0 },
+    });
+
     res.status(200).json({ ...deal.toObject(), totalPaid, balance: 0 });
   } catch (err) {
     next(err);
@@ -711,6 +724,18 @@ export const cancelDeal = async (req, res, next) => {
       }
     }
 
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "deals.cancel",
+      category: "propertySale",
+      severity: "critical",
+      targetType: "SaleDeal",
+      targetId: deal._id,
+      targetName: deal.dealNumber,
+      message: `Cancelled deal ${deal.dealNumber}${req.body.cancellationReason ? `: ${req.body.cancellationReason}` : ""}`,
+      metadata: { depositAction, cancellationReason: req.body.cancellationReason || "" },
+    });
+
     res.status(200).json(deal);
   } catch (err) {
     next(err);
@@ -720,6 +745,7 @@ export const cancelDeal = async (req, res, next) => {
 export const deleteDeal = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
     const deleteAdvocateScope = req.saleAdvocateId ? await advocateProjectFilter(req, business, "listing") : {};
     const deal = await SaleDeal.findOne({ _id: req.params.id, business, ...agentFilter(req), ...deleteAdvocateScope }).lean();
     if (!deal) return next(createError(404, "Deal not found"));
@@ -736,6 +762,18 @@ export const deleteDeal = async (req, res, next) => {
     ]);
     // Remove the deal's uploaded files from disk so they aren't orphaned
     (deal.documents || []).forEach((d) => d?.filename && deleteDocumentFile(d.filename));
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "deals.delete",
+      category: "propertySale",
+      severity: "critical",
+      targetType: "SaleDeal",
+      targetId: deal._id,
+      targetName: deal.dealNumber,
+      message: `Deleted cancelled deal ${deal.dealNumber}`,
+      metadata: {},
+    });
 
     res.status(200).json({ message: "Deal deleted" });
   } catch (err) {

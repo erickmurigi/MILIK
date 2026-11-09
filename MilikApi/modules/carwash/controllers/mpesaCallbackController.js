@@ -1072,10 +1072,12 @@ export const listMpesaNotifications = async (req, res, next) => {
       const re = searchRegex(req.query.search);
       const plate = normalizePlate(String(req.query.search));
       const phone = phoneSearchRegex(req.query.search);
+      // Only match msisdn when the term is phone-like (6+ digits) — otherwise a short numeric term
+      // becomes a substring match against every raw msisdn and pulls in unrelated rows.
       filter.$or = [
         { transactionCode: re }, { senderName: re }, { billRefNumber: re },
         ...(plate ? [{ plate: new RegExp(escapeRegex(plate)) }] : []),
-        ...(phone ? [{ msisdn: phone }] : [{ msisdn: re }]),
+        ...(phone ? [{ msisdn: phone }] : []),
       ];
     }
     if (req.query.date) {

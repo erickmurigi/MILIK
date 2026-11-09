@@ -14,6 +14,7 @@ import { dealAdvocateTrustBalance } from "../services/dealProgress.js";
 import { generateOwnerStatementData } from "../services/ownerStatementService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { ownAdvocateDealIds, ownAdvocateOwnerIds } from "../middleware/advocateScope.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const resolveCashbook = async (businessId, cashbookId) => {
   if (!cashbookId || !mongoose.isValidObjectId(String(cashbookId))) return null;
@@ -316,6 +317,19 @@ export const createOwnerPayout = async (req, res, next) => {
     }
 
     const populated = await populatePayout(SaleOwnerPayout.findById(payout._id)).lean();
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "owner_payouts.create",
+      category: "propertySale",
+      severity: "critical",
+      targetType: "SaleOwnerPayout",
+      targetId: payout._id,
+      targetName: payout.payoutNumber,
+      message: `Paid out KES ${totalClaim.toLocaleString()} to owner (${payout.payoutNumber})${source === "advocate_trust" ? " from advocate trust" : ""}`,
+      metadata: { amount, cgtAmount, source, reference, owner: String(owner._id), deal: dealDoc?._id ? String(dealDoc._id) : null },
+    });
+
     res.status(201).json(populated);
   } catch (err) {
     next(err);
@@ -356,6 +370,19 @@ export const voidOwnerPayout = async (req, res, next) => {
     await releasePaymentReference({ business, reference: payout.cgtReference, sourceModel: "SaleOwnerPayout", sourceId: payout._id }).catch(() => {});
 
     const populated = await populatePayout(SaleOwnerPayout.findById(payout._id)).lean();
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "owner_payouts.void",
+      category: "propertySale",
+      severity: "critical",
+      targetType: "SaleOwnerPayout",
+      targetId: payout._id,
+      targetName: payout.payoutNumber,
+      message: `Voided owner payout ${payout.payoutNumber}`,
+      metadata: { amount: payout.amount, reference: payout.reference, reason: req.body.reason || "" },
+    });
+
     res.status(200).json(populated);
   } catch (err) {
     next(err);

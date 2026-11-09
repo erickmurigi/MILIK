@@ -48,6 +48,8 @@ const PRELOAD_ENTRIES = [
   ['/receipts/prepayments',               () => import('../pages/Tenants/TenantPrepayments')],
   ['/receipts/mpesa-collections',         () => import('../pages/Tenants/PmsMpesaNotifications')],
   ['/receipts/coop-collections',          () => import('../pages/Tenants/CoopCollections')],
+  ['/receipts/kcb-collections',           () => import('../pages/Tenants/KcbCollections')],
+  ['/receipts/equity-payment-links',      () => import('../pages/Tenants/EquityPaymentLinks')],
 
   // Operations
   ['/vacants',                            () => import('../pages/Vacants/Vacants')],

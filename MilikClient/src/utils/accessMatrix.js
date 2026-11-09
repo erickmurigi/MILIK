@@ -237,6 +237,12 @@ export const ACCESS_SECTIONS = [
       { resource: 'coopCollections',   action: 'view',    label: 'View Co-op collections',           moduleKey: 'propertyManagement' },
       { resource: 'coopCollections',   action: 'create',  label: 'Assign Co-op collections',         moduleKey: 'propertyManagement' },
       { resource: 'coopCollections',   action: 'delete',  label: 'Delete Co-op collections',         moduleKey: 'propertyManagement' },
+      { resource: 'kcbCollections',    action: 'view',    label: 'View KCB collections',              moduleKey: 'propertyManagement' },
+      { resource: 'kcbCollections',    action: 'create',  label: 'Assign KCB collections',            moduleKey: 'propertyManagement' },
+      { resource: 'kcbCollections',    action: 'delete',  label: 'Delete KCB collections',            moduleKey: 'propertyManagement' },
+      { resource: 'equityPaymentLinks', action: 'view',    label: 'View Equity payment links',        moduleKey: 'propertyManagement' },
+      { resource: 'equityPaymentLinks', action: 'create',  label: 'Send Equity payment links',        moduleKey: 'propertyManagement' },
+      { resource: 'equityPaymentLinks', action: 'delete',  label: 'Delete Equity payment links',      moduleKey: 'propertyManagement' },
     ],
   },
 

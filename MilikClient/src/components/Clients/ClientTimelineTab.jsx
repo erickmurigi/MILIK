@@ -223,7 +223,7 @@ const CommunicationsTab = ({ clientId, clientPhone }) => {
   const [pagination, setPagination]     = useState({ total: 0, page: 1, pages: 1 });
   const [loading, setLoading]           = useState(true);
   const [page, setPage]                 = useState(1);
-  const [limit, setLimit]               = useState(25);
+  const [limit, setLimit]               = useState(50);
   const [expanded, setExpanded]         = useState({});
   const [showLog, setShowLog]           = useState(null);
   const [showSms, setShowSms]           = useState(false);

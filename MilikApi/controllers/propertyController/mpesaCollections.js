@@ -714,12 +714,15 @@ export const listMpesaCollections = async (req, res, next) => {
       const regex = new RegExp(escapeRegExp(search), "i");
       // a notification is also found by the tenant it was assigned to, and a phone number in any format
       const tenantIds = await matchTenantIds(businessId, search);
+      // Only match msisdn when the term is actually phone-like (6+ digits) — otherwise a short numeric
+      // term becomes a substring match against every raw msisdn and pulls in unrelated rows.
+      const phoneMatch = phoneSearchRegex(search);
       filters.$or = [
         { transactionCode: regex },
         { accountReference: regex },
         { billRefNumber: regex },
         { payerName: regex },
-        { msisdn: phoneSearchRegex(search) || regex },
+        ...(phoneMatch ? [{ msisdn: phoneMatch }] : []),
         { rawLine: regex },
         ...(tenantIds.length ? [{ tenant: { $in: tenantIds } }] : []),
       ];

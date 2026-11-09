@@ -1150,9 +1150,13 @@ export const getTenants = async (req, res, next) => {
       const re = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
       // also find a tenant by the unit they live in or its property, and by a phone number typed in any format
       const searchUnitIds = await matchUnitIds(businessId, search);
+      // Only match the phone field when the term actually looks phone-like (phoneSearchRegex requires
+      // 6+ digits) — otherwise a short numeric search (e.g. a receipt/unit fragment like "1105") becomes
+      // a substring match against every tenant's raw phone digits and pulls in unrelated tenants.
+      const phoneMatch = phoneSearchRegex(search);
       filter.$or = [
         { name: re },
-        { phone: phoneSearchRegex(search) || re },
+        ...(phoneMatch ? [{ phone: phoneMatch }] : []),
         { email: re },
         { tenantCode: re },
         { idNumber: re },

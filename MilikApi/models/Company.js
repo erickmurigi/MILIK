@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { COMPANY_OPERATING_MODES, getCompanyModuleDefaults, getDefaultSmsTemplates, normalizeCompanyOperatingMode, normalizeCompanyUnitTypes, normalizePhoneCountryCode, normalizeSmsProvider } from '../utils/companyModules.js';
+import { COMPANY_OPERATING_MODES, getCompanyModuleDefaults, getDefaultEmailTemplates, getDefaultSmsTemplates, normalizeCompanyOperatingMode, normalizeCompanyUnitTypes, normalizePhoneCountryCode, normalizeSmsProvider } from '../utils/companyModules.js';
 
 const companyModuleDefaults = getCompanyModuleDefaults();
 
@@ -226,6 +226,8 @@ const normalizeSmsProfileItem = (item = {}, index = 0) => {
   return normalized;
 };
 
+const SMS_TEMPLATE_RECIPIENT_TYPES = ['tenant', 'landlord', 'carwash_customer', 'employee', 'sale_buyer', 'sale_agent', 'supplier', 'internal'];
+
 const normalizeSmsTemplateItem = (item = {}, fallback = {}, availableProfileIds = new Set()) => {
   const key = optionalString(item?.key || fallback?.key);
   const selectedProfileId = item?.profileId ? String(item.profileId) : '';
@@ -235,7 +237,7 @@ const normalizeSmsTemplateItem = (item = {}, fallback = {}, availableProfileIds 
     key,
     name: optionalString(item?.name) || optionalString(fallback?.name),
     description: optionalString(item?.description) || optionalString(fallback?.description),
-    recipientType: ['tenant', 'landlord', 'internal'].includes(optionalString(item?.recipientType || fallback?.recipientType).toLowerCase())
+    recipientType: SMS_TEMPLATE_RECIPIENT_TYPES.includes(optionalString(item?.recipientType || fallback?.recipientType).toLowerCase())
       ? optionalString(item?.recipientType || fallback?.recipientType).toLowerCase()
       : 'tenant',
     enabled: item?.enabled === undefined ? Boolean(fallback?.enabled) : Boolean(item?.enabled),
@@ -243,6 +245,41 @@ const normalizeSmsTemplateItem = (item = {}, fallback = {}, availableProfileIds 
       ? optionalString(item?.sendMode).toLowerCase()
       : optionalString(fallback?.sendMode).toLowerCase() || 'manual',
     profileId: resolvedProfileId,
+    messageBody: optionalString(item?.messageBody) || optionalString(fallback?.messageBody),
+    placeholders: Array.isArray(fallback?.placeholders)
+      ? fallback.placeholders.map((placeholder) => optionalString(placeholder)).filter(Boolean)
+      : [],
+    lastUpdatedAt: item?.lastUpdatedAt || null,
+    lastUpdatedBy: optionalString(item?.lastUpdatedBy),
+  };
+
+  if (item?._id) {
+    normalized._id = item._id;
+  }
+
+  return normalized;
+};
+
+const EMAIL_TEMPLATE_RECIPIENT_TYPES = ['tenant', 'landlord', 'employee', 'sale_buyer', 'sale_agent', 'supplier', 'internal'];
+
+const normalizeEmailTemplateItem = (item = {}, fallback = {}, availableProfileIds = new Set()) => {
+  const key = optionalString(item?.key || fallback?.key);
+  const selectedProfileId = item?.profileId ? String(item.profileId) : '';
+  const resolvedProfileId = selectedProfileId && availableProfileIds.has(selectedProfileId) ? selectedProfileId : null;
+
+  const normalized = {
+    key,
+    name: optionalString(item?.name) || optionalString(fallback?.name),
+    description: optionalString(item?.description) || optionalString(fallback?.description),
+    recipientType: EMAIL_TEMPLATE_RECIPIENT_TYPES.includes(optionalString(item?.recipientType || fallback?.recipientType).toLowerCase())
+      ? optionalString(item?.recipientType || fallback?.recipientType).toLowerCase()
+      : 'tenant',
+    enabled: item?.enabled === undefined ? Boolean(fallback?.enabled) : Boolean(item?.enabled),
+    sendMode: ['manual', 'automatic'].includes(optionalString(item?.sendMode).toLowerCase())
+      ? optionalString(item?.sendMode).toLowerCase()
+      : optionalString(fallback?.sendMode).toLowerCase() || 'manual',
+    profileId: resolvedProfileId,
+    subject: optionalString(item?.subject) || optionalString(fallback?.subject),
     messageBody: optionalString(item?.messageBody) || optionalString(fallback?.messageBody),
     placeholders: Array.isArray(fallback?.placeholders)
       ? fallback.placeholders.map((placeholder) => optionalString(placeholder)).filter(Boolean)
@@ -361,6 +398,64 @@ const coopB2BConfigSchema = new mongoose.Schema(
   { _id: true }
 );
 
+const kcbB2BConfigSchema = new mongoose.Schema(
+  {
+    name:                    { type: String, trim: true, default: '' },
+    enabled:                 { type: Boolean, default: false },
+    tillNumber:              { type: String, trim: true, default: '' },
+    organizationShortCode:   { type: String, trim: true, default: '' },
+    consumerKey:             { type: String, trim: true, default: '' },
+    consumerSecret:          { type: String, trim: true, default: '' },
+    defaultCashbookAccountId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ChartOfAccount',
+      default: null,
+    },
+    defaultCashbookAccountName: { type: String, trim: true, default: '' },
+    postingMode: {
+      type: String,
+      enum: ['manual_review', 'auto_post_matched'],
+      default: 'manual_review',
+    },
+    lastConfiguredAt: { type: Date, default: null },
+    lastConfiguredBy: { type: String, trim: true, default: '' },
+  },
+  { _id: true }
+);
+
+// Equity's Jenga API has no "pay anytime to a fixed till" product (unlike Co-op/KCB) — every
+// inbound notification path requires us to generate a Payment Link first (sent to the customer
+// by Jenga via SMS/email), then Jenga calls our per-config IPN URL when it's paid. merchantCode/
+// apiKey/consumerSecret authenticate the outbound create-link call; privateKeyPem signs it
+// (RSA-SHA256, per Jenga's "Generate Signature" guide); ipnUsername/ipnPassword are credentials
+// WE choose and register with Jenga HQ, checked via HTTP Basic Auth on the inbound IPN.
+const equityB2BConfigSchema = new mongoose.Schema(
+  {
+    name:              { type: String, trim: true, default: '' },
+    enabled:           { type: Boolean, default: false },
+    merchantCode:      { type: String, trim: true, default: '' },
+    apiKey:            { type: String, trim: true, default: '' },
+    consumerSecret:    { type: String, trim: true, default: '' },
+    privateKeyPem:     { type: String, trim: true, default: '' },
+    ipnUsername:       { type: String, trim: true, default: '' },
+    ipnPassword:       { type: String, trim: true, default: '' },
+    defaultCashbookAccountId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ChartOfAccount',
+      default: null,
+    },
+    defaultCashbookAccountName: { type: String, trim: true, default: '' },
+    postingMode: {
+      type: String,
+      enum: ['manual_review', 'auto_post_matched'],
+      default: 'manual_review',
+    },
+    lastConfiguredAt: { type: Date, default: null },
+    lastConfiguredBy: { type: String, trim: true, default: '' },
+  },
+  { _id: true }
+);
+
 const paymentIntegrationSchema = new mongoose.Schema(
   {
     mpesaPaybill: {
@@ -373,6 +468,14 @@ const paymentIntegrationSchema = new mongoose.Schema(
     },
     coopB2BConfigs: {
       type: [coopB2BConfigSchema],
+      default: [],
+    },
+    kcbB2BConfigs: {
+      type: [kcbB2BConfigSchema],
+      default: [],
+    },
+    equityB2BConfigs: {
+      type: [equityB2BConfigSchema],
       default: [],
     },
   },
@@ -458,12 +561,34 @@ const smsTemplateSchema = new mongoose.Schema(
     description: { type: String, trim: true, default: '' },
     recipientType: {
       type: String,
-      enum: ['tenant', 'landlord', 'internal'],
+      enum: SMS_TEMPLATE_RECIPIENT_TYPES,
       default: 'tenant',
     },
     enabled: { type: Boolean, default: false },
     sendMode: { type: String, enum: ['manual', 'automatic'], default: 'manual' },
     profileId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    messageBody: { type: String, trim: true, default: '' },
+    placeholders: { type: [String], default: [] },
+    lastUpdatedAt: { type: Date, default: null },
+    lastUpdatedBy: { type: String, trim: true, default: '' },
+  },
+  { _id: true }
+);
+
+const emailTemplateSchema = new mongoose.Schema(
+  {
+    key: { type: String, trim: true, required: true },
+    name: { type: String, trim: true, default: '' },
+    description: { type: String, trim: true, default: '' },
+    recipientType: {
+      type: String,
+      enum: ['tenant', 'landlord', 'employee', 'sale_buyer', 'sale_agent', 'supplier', 'internal'],
+      default: 'tenant',
+    },
+    enabled: { type: Boolean, default: false },
+    sendMode: { type: String, enum: ['manual', 'automatic'], default: 'manual' },
+    profileId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    subject: { type: String, trim: true, default: '' },
     messageBody: { type: String, trim: true, default: '' },
     placeholders: { type: [String], default: [] },
     lastUpdatedAt: { type: Date, default: null },
@@ -494,6 +619,10 @@ const communicationSchema = new mongoose.Schema(
     smsTemplates: {
       type: [smsTemplateSchema],
       default: () => getDefaultSmsTemplates(),
+    },
+    emailTemplates: {
+      type: [emailTemplateSchema],
+      default: () => getDefaultEmailTemplates(),
     },
   },
   { _id: false }
@@ -812,12 +941,36 @@ companySchema.pre('validate', function normalizeCompany(next) {
     )
   );
 
+  const availableEmailProfileIds = new Set(
+    finalEmailProfiles.map((profile) => String(profile?._id || '')).filter(Boolean)
+  );
+
+  const defaultEmailTemplates = getDefaultEmailTemplates();
+  const existingEmailTemplates = Array.isArray(rawCommunication?.emailTemplates)
+    ? rawCommunication.emailTemplates
+    : [];
+  const emailTemplatesByKey = new Map(
+    existingEmailTemplates
+      .map((item) => [optionalString(item?.key), item])
+      .filter(([key]) => Boolean(key))
+  );
+
+  const normalizedEmailTemplates = defaultEmailTemplates.map((templateDefinition) =>
+    normalizeEmailTemplateItem(
+      emailTemplatesByKey.get(optionalString(templateDefinition.key)) || {},
+      templateDefinition,
+      availableEmailProfileIds
+    )
+  );
+
   this.communication = {
+    emailEnabled: rawCommunication?.emailEnabled !== false,
     emailProfiles: finalEmailProfiles,
     defaultEmailProfileId: resolvedDefaultEmailProfileId || null,
     smsProfiles: finalSmsProfiles,
     defaultSmsProfileId: resolvedDefaultSmsProfileId || null,
     smsTemplates: normalizedSmsTemplates,
+    emailTemplates: normalizedEmailTemplates,
   };
 
   next();

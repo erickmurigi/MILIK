@@ -9,6 +9,13 @@ import { escapeRegex } from "../../../utils/escapeRegex.js";
 const wordRegexes = (term) =>
   cleanTerm(term).split(/\s+/).filter(Boolean).slice(0, 6).map((w) => new RegExp(escapeRegex(w), "i"));
 
+// Per word: the regex itself, plus whether the word looks phone-like (6+ digits) — only phone-like
+// words should ever be matched against a raw phone field, otherwise a short numeric word (e.g. part of
+// a PO/receipt number) becomes a substring match against every phone number in the business.
+const wordRegexesWithPhone = (term) =>
+  cleanTerm(term).split(/\s+/).filter(Boolean).slice(0, 6)
+    .map((w) => ({ rx: new RegExp(escapeRegex(w), "i"), isPhoneLike: Boolean(phoneSearchRegex(w)) }));
+
 const combine = (clauses) => (clauses.length === 1 ? clauses[0] : { $and: clauses });
 
 /** Products by name, SKU, barcode or description; null when the term is empty. */
@@ -34,13 +41,21 @@ export const movementSearchFilter = async (business, term) => {
 
 /** Purchase orders by PO number or by the supplier's name / phone; null when the term is empty. */
 export const purchaseOrderSearchFilter = async (business, term) => {
-  const regexes = wordRegexes(term);
-  if (!regexes.length) return null;
-  const suppliers = await InvSupplier.find({ business, $or: regexes.flatMap((rx) => [{ name: rx }, { contactName: rx }, { phone: rx }]) })
+  const words = wordRegexesWithPhone(term);
+  if (!words.length) return null;
+  const suppliers = await InvSupplier.find({
+    business,
+    $or: words.flatMap(({ rx, isPhoneLike }) => [
+      { name: rx }, { contactName: rx },
+      ...(isPhoneLike ? [{ phone: rx }] : []),
+    ]),
+  })
     .select("_id name contactName phone").limit(200).lean();
-  return combine(regexes.map((rx) => {
+  return combine(words.map(({ rx, isPhoneLike }) => {
     const or = [{ poNumber: rx }];
-    const ids = suppliers.filter((s) => rx.test(s.name) || rx.test(s.contactName || "") || rx.test(s.phone || "")).map((s) => s._id);
+    const ids = suppliers
+      .filter((s) => rx.test(s.name) || rx.test(s.contactName || "") || (isPhoneLike && rx.test(s.phone || "")))
+      .map((s) => s._id);
     if (ids.length) or.push({ supplier: { $in: ids } });
     return { $or: or };
   }));
@@ -55,7 +70,7 @@ export const saleSearchFilter = (term) => {
     const rx = new RegExp(escapeRegex(clean), "i");
     return { $or: [{ receiptNumber: rx }, { customerName: rx }, { customerPhone: phone }] };
   }
-  return combine(wordRegexes(clean).map((rx) => ({ $or: [{ receiptNumber: rx }, { customerName: rx }, { customerPhone: rx }, { notes: rx }] })));
+  return combine(wordRegexes(clean).map((rx) => ({ $or: [{ receiptNumber: rx }, { customerName: rx }, { notes: rx }] })));
 };
 
 /** Adds `clause` to `filter` without clobbering an existing $and / $or. */

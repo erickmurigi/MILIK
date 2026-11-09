@@ -2,7 +2,8 @@ import mongoose from "mongoose";
 import Company from "../../../models/Company.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import { resolveActiveBusinessId, resolveActiveBranchId } from "../services/businessScope.js";
-import { CW_SMS_TEMPLATE_DEFAULTS, invalidateSmsSettingsCache } from "../services/carwashSmsService.js";
+import { CW_SMS_TEMPLATE_DEFAULTS, invalidateSmsSettingsCache, toSingleBrace } from "../services/carwashSmsService.js";
+import { mergeSmsTemplatesWithDefaults, getRawSmsProfiles } from "../../../utils/companyModules.js";
 import fs from "fs";
 import { QUEUE_BG_BASE_URL, deleteQueueBgFile } from "../middleware/queueBgUpload.js";
 import CarWashJob from "../models/CarWashJob.js";
@@ -14,6 +15,7 @@ import CarWashDeposit from "../models/CarWashDeposit.js";
 import CarWashStaffCommission from "../models/CarWashStaffCommission.js";
 import CarWashStaffSaving from "../models/CarWashStaffSaving.js";
 import { listCWAccountTemplates, validateCWAccountOverride, clearCWAccountCache, resolveCarWashAccount } from "../services/carwashAccountingService.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const METHODS = ["cash", "mpesa", "bank", "card", "other"];
 
@@ -24,15 +26,20 @@ const toOidOrNull = (value) => {
 
 // Merge saved templates with defaults so the UI always gets a full list even for
 // newly added template types that an older company document doesn't have yet.
-const mergeSmsTemplates = (saved = []) => {
-  const savedMap = new Map((saved || []).map((t) => [t.key, t]));
+// `generic` = the unified communication.smsTemplates store (single source of truth going
+// forward); `legacy` = the old carwashSettings.smsTemplates store, consulted only as a
+// read-only fallback for a company that customized a key before the two systems merged and
+// hasn't re-saved it since (its body is normalized from the old {{double}} brace syntax).
+const mergeSmsTemplates = (generic = [], legacy = []) => {
+  const genericByKey = new Map((generic || []).map((t) => [t.key, t]));
+  const legacyByKey = new Map((legacy || []).map((t) => [t.key, t]));
   return CW_SMS_TEMPLATE_DEFAULTS.map((def) => {
-    const override = savedMap.get(def.key);
+    const override = genericByKey.get(def.key) || legacyByKey.get(def.key);
     if (!override) return { ...def };
     return {
       ...def,                           // keep placeholders/description from defaults
       enabled:     override.enabled ?? def.enabled,
-      messageBody: override.messageBody ?? def.messageBody,
+      messageBody: toSingleBrace(override.messageBody ?? def.messageBody),
     };
   });
 };
@@ -41,7 +48,7 @@ export const getCarWashSettings = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const company = await Company.findById(business)
-      .select("carwashSettings")
+      .select("carwashSettings communication.smsTemplates")
       .lean();
 
     const raw = company?.carwashSettings?.defaultCashbooks || {};
@@ -60,7 +67,7 @@ export const getCarWashSettings = async (req, res, next) => {
 
     const savingsDeductionPerJob = Number(company?.carwashSettings?.savingsDeductionPerJob ?? 100);
     const savingsEnabled = company?.carwashSettings?.savingsEnabled !== false;
-    const smsTemplates = mergeSmsTemplates(company?.carwashSettings?.smsTemplates);
+    const smsTemplates = mergeSmsTemplates(company?.communication?.smsTemplates, company?.carwashSettings?.smsTemplates);
     const queueDisplayName    = String(company?.carwashSettings?.queueDisplayName    || "").trim();
     const queueBgImage        = String(company?.carwashSettings?.queueBgImage        || "").trim();
     const discountMinJobPrice = Number(company?.carwashSettings?.discountMinJobPrice ?? 0);
@@ -125,15 +132,33 @@ export const updateCarWashSettings = async (req, res, next) => {
     }
 
     if (Array.isArray(smsTemplates)) {
+      // Writes go into the unified communication.smsTemplates store (shared with the Company
+      // Setup SMS Templates tab) — carwashSettings.smsTemplates is no longer written to, only
+      // read as a fallback for not-yet-migrated customizations (see carwashSmsService.js).
       const validKeys = new Set(CW_SMS_TEMPLATE_DEFAULTS.map((t) => t.key));
-      const cleaned = smsTemplates
-        .filter((t) => t?.key && validKeys.has(t.key))
-        .map((t) => ({
-          key:         String(t.key),
-          enabled:     Boolean(t.enabled),
-          messageBody: String(t.messageBody ?? "").trim(),
-        }));
-      update["carwashSettings.smsTemplates"] = cleaned;
+      const patches = new Map(
+        smsTemplates
+          .filter((t) => t?.key && validKeys.has(t.key))
+          .map((t) => [String(t.key), { enabled: Boolean(t.enabled), messageBody: String(t.messageBody ?? "").trim() }])
+      );
+
+      if (patches.size > 0) {
+        const current = await Company.findById(business).select("communication.smsTemplates communication.smsProfiles").lean();
+        const existingGeneric = Array.isArray(current?.communication?.smsTemplates) ? current.communication.smsTemplates : [];
+        const smsProfiles = getRawSmsProfiles(current?.communication || {});
+
+        const existingByKey = new Map(existingGeneric.map((t) => [String(t.key), t]));
+        for (const [key, patch] of patches) {
+          existingByKey.set(key, { ...(existingByKey.get(key) || { key }), ...patch });
+        }
+
+        const merged = mergeSmsTemplatesWithDefaults(Array.from(existingByKey.values()), smsProfiles);
+        // Strip synthetic/fake IDs (non-ObjectId strings) so Mongoose auto-assigns real ObjectIds on save
+        update["communication.smsTemplates"] = merged.map((t) => {
+          const { _id, ...rest } = t;
+          return /^[a-f0-9]{24}$/i.test(String(_id || "")) ? { _id, ...rest } : rest;
+        });
+      }
     }
 
     if (queueDisplayName !== undefined) {
@@ -187,6 +212,19 @@ export const updateCarWashSettings = async (req, res, next) => {
 
     await Company.updateOne({ _id: business }, { $set: update });
     invalidateSmsSettingsCache(business);
+
+    logAuditEvent({
+      req, company: business,
+      action: "carwash.settings.update",
+      category: "carwash",
+      severity: "important",
+      targetType: "Company",
+      targetId: business,
+      targetName: "Car Wash settings",
+      message: `Updated Car Wash settings (${Object.keys(update).join(", ")})`,
+      metadata: { fields: Object.keys(update) },
+    });
+
     res.json({ success: true, message: "Car Wash settings saved" });
   } catch (err) {
     next(err);

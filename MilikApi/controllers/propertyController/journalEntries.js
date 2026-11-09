@@ -16,6 +16,7 @@ import {
   resolveLandlordRemittancePayableAccount,
 } from "../../services/propertyAccountingService.js";
 import { parsePagination } from "../../utils/pagination.js";
+import { logAuditEvent } from "../../utils/auditLogger.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 const sameId = (left, right) => String(left || "") === String(right || "");
@@ -864,6 +865,18 @@ export const postJournalEntry = async (req, res, next) => {
 
     emitToCompany(businessId, "journal:posted", { journalId: journal._id });
 
+    logAuditEvent({
+      req, company: businessId, actor: { id: actorUserId },
+      action: "finance.journal.post",
+      category: "finance",
+      severity: "critical",
+      targetType: "JournalEntry",
+      targetId: journal._id,
+      targetName: journal.journalNo,
+      message: `Posted journal ${journal.journalNo} — KES ${Number(journal.amount || 0).toLocaleString()}`,
+      metadata: { amount: journal.amount, narration: journal.narration || "" },
+    });
+
     const populated = await populateJournalQuery(JournalEntry.findById(journal._id)).lean();
     return res.status(200).json(autoReversal ? { ...populated, autoReversal } : populated);
   } catch (err) {
@@ -916,6 +929,18 @@ export const reverseJournalEntry = async (req, res, next) => {
 
     emitToCompany(businessId, "journal:reversed", { journalId: journal._id });
 
+    logAuditEvent({
+      req, company: businessId, actor: { id: actorUserId },
+      action: "finance.journal.reverse",
+      category: "finance",
+      severity: "critical",
+      targetType: "JournalEntry",
+      targetId: journal._id,
+      targetName: journal.journalNo,
+      message: `Reversed journal ${journal.journalNo}${reason ? `: ${reason}` : ""}`,
+      metadata: { amount: journal.amount, reason },
+    });
+
     const populated = await populateJournalQuery(JournalEntry.findById(journal._id)).lean();
     return res.status(200).json(populated);
   } catch (err) {
@@ -946,6 +971,18 @@ export const deleteJournalEntry = async (req, res, next) => {
     await JournalEntry.deleteOne({ _id: journal._id });
 
     emitToCompany(businessId, "journal:deleted", { journalId: journal._id });
+
+    logAuditEvent({
+      req, company: businessId,
+      action: "finance.journal.delete",
+      category: "finance",
+      severity: "important",
+      targetType: "JournalEntry",
+      targetId: journal._id,
+      targetName: journal.journalNo,
+      message: `Deleted draft journal ${journal.journalNo}`,
+      metadata: { amount: journal.amount },
+    });
 
     return res.status(200).json({ success: true, message: "Journal deleted successfully" });
   } catch (err) {

@@ -29,11 +29,14 @@ export const phoneSearchRegex = (term) => {
 export const matchTenantIds = async (business, term) => {
   const re = searchRegex(term);
   const phone = phoneSearchRegex(term);
+  // Only match the phone field when the term is actually phone-like (6+ digits) — otherwise a short
+  // numeric term (a receipt/unit fragment) becomes a substring match against every tenant's raw phone
+  // digits and pulls in unrelated tenants/records.
   const rows = await Tenant.find({
     business,
     $or: [
       { name: re }, { tenantName: re }, { firstName: re }, { lastName: re }, { tenantCode: re }, { email: re }, { idNumber: re },
-      { phone: phone || re },
+      ...(phone ? [{ phone }] : []),
     ],
   }).select("_id").limit(LIMIT).lean();
   return rows.map((r) => r._id);

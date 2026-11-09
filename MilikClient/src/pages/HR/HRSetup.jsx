@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTabState } from '../../hooks/useTabState';
 import {
   FaBuilding, FaTag, FaPlus, FaEdit, FaTrash, FaRedoAlt,
@@ -179,6 +180,19 @@ function PayCompForm({ type, initial = COMP_BLANK, onSave, onCancel, saving }) {
 export default function HRSetup() {
   const [tab, setTab] = useTabState('/hr/setup:tab', 'org');
   const [confirm, setConfirm] = useState({ isOpen: false });
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Deep-link from elsewhere (e.g. Operational Settings' HR tab) — applied once on arrival, then
+  // stripped from the URL so it doesn't fight the in-page tab toggle.
+  useEffect(() => {
+    const requested = searchParams.get('tab');
+    if (!requested) return;
+    setTab(requested);
+    const next = new URLSearchParams(searchParams);
+    next.delete('tab');
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   // ── Tab 1 state ─────────────────────────────────────────────────────────────
   const [departments,  setDepartments]  = useState([]);

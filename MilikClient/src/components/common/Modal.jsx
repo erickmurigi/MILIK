@@ -39,6 +39,7 @@ const Modal = ({ title, icon, onClose, children, footer, size, wide, extraWide }
             {title}
           </h2>
           <button
+            
             type="button"
             onClick={onClose}
             className="p-1 text-white/80 hover:bg-white/10 hover:text-white"

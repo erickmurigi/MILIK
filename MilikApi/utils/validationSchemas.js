@@ -120,6 +120,12 @@ const mpesaPaybillConfigSchema = z.object({
   postingMode: z.enum(["manual_review", "auto_post_matched"]).optional(),
   callbackMode: z.enum(["milik_managed"]).optional(),
   responseType: z.enum(["Completed", "Cancelled"]).optional(),
+  // Transaction Status Query fields — were missing here, so Zod's default key-stripping silently
+  // discarded them before the controller ever saw them; the modal's "Transaction Status Query"
+  // section could never actually save. Fixed alongside the Co-op/KCB bank schemas below.
+  initiatorName: z.union([z.string(), z.literal("")]).optional(),
+  initiatorPassword: z.union([z.string(), z.literal("")]).optional(),
+  securityCredential: z.union([z.string(), z.literal("")]).optional(),
 });
 
 const mpesaPaybillCrudSchema = z
@@ -127,6 +133,73 @@ const mpesaPaybillCrudSchema = z
     action: z.enum(["create", "update", "delete"]),
     configId: z.string().optional(),
     config: mpesaPaybillConfigSchema.nullish(),
+  })
+  .passthrough();
+
+const coopB2BConfigSchema = z.object({
+  _id: z.string().optional(),
+  name: z.string().optional(),
+  enabled: z.boolean().optional(),
+  institutionCode: z.union([z.string(), z.literal("")]).optional(),
+  institutionName: z.union([z.string(), z.literal("")]).optional(),
+  connectionID: z.union([z.string(), z.literal("")]).optional(),
+  connectionPassword: z.union([z.string(), z.literal("")]).optional(),
+  coopBankAccountNumber: z.union([z.string(), z.literal("")]).optional(),
+  paybillNumber: z.union([z.string(), z.literal("")]).optional(),
+  defaultCashbookAccountId: z.union([z.string(), z.literal("")]).optional(),
+  defaultCashbookAccountName: z.union([z.string(), z.literal("")]).optional(),
+  postingMode: z.enum(["manual_review", "auto_post_matched"]).optional(),
+});
+
+const coopB2BConfigsCrudSchema = z
+  .object({
+    action: z.enum(["create", "update", "delete"]),
+    configId: z.string().optional(),
+    config: coopB2BConfigSchema.nullish(),
+  })
+  .passthrough();
+
+const kcbB2BConfigSchema = z.object({
+  _id: z.string().optional(),
+  name: z.string().optional(),
+  enabled: z.boolean().optional(),
+  tillNumber: z.union([z.string(), z.literal("")]).optional(),
+  organizationShortCode: z.union([z.string(), z.literal("")]).optional(),
+  consumerKey: z.union([z.string(), z.literal("")]).optional(),
+  consumerSecret: z.union([z.string(), z.literal("")]).optional(),
+  defaultCashbookAccountId: z.union([z.string(), z.literal("")]).optional(),
+  defaultCashbookAccountName: z.union([z.string(), z.literal("")]).optional(),
+  postingMode: z.enum(["manual_review", "auto_post_matched"]).optional(),
+});
+
+const kcbB2BConfigsCrudSchema = z
+  .object({
+    action: z.enum(["create", "update", "delete"]),
+    configId: z.string().optional(),
+    config: kcbB2BConfigSchema.nullish(),
+  })
+  .passthrough();
+
+const equityB2BConfigSchema = z.object({
+  _id: z.string().optional(),
+  name: z.string().optional(),
+  enabled: z.boolean().optional(),
+  merchantCode: z.union([z.string(), z.literal("")]).optional(),
+  apiKey: z.union([z.string(), z.literal("")]).optional(),
+  consumerSecret: z.union([z.string(), z.literal("")]).optional(),
+  privateKeyPem: z.union([z.string(), z.literal("")]).optional(),
+  ipnUsername: z.union([z.string(), z.literal("")]).optional(),
+  ipnPassword: z.union([z.string(), z.literal("")]).optional(),
+  defaultCashbookAccountId: z.union([z.string(), z.literal("")]).optional(),
+  defaultCashbookAccountName: z.union([z.string(), z.literal("")]).optional(),
+  postingMode: z.enum(["manual_review", "auto_post_matched"]).optional(),
+});
+
+const equityB2BConfigsCrudSchema = z
+  .object({
+    action: z.enum(["create", "update", "delete"]),
+    configId: z.string().optional(),
+    config: equityB2BConfigSchema.nullish(),
   })
   .passthrough();
 
@@ -200,17 +273,44 @@ const smsTemplateCrudSchema = z
   })
   .passthrough();
 
+const emailTemplateSchema = z.object({
+  _id: z.string().optional(),
+  key: z.string().optional(),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  recipientType: z.enum(["tenant", "landlord", "employee", "sale_buyer", "sale_agent", "supplier", "internal"]).optional(),
+  enabled: z.boolean().optional(),
+  sendMode: z.enum(["manual", "automatic"]).optional(),
+  profileId: z.string().optional().or(z.literal("")),
+  subject: z.string().optional(),
+  messageBody: z.string().optional(),
+}).passthrough();
+
+const emailTemplateCrudSchema = z
+  .object({
+    action: z.enum(["update", "reset_defaults"]),
+    templateId: z.string().optional(),
+    templateKey: z.string().optional(),
+    template: emailTemplateSchema.optional(),
+  })
+  .passthrough();
+
 const communicationSchema = z.object({
+  emailEnabled: z.boolean().optional(),
   emailProfiles: emailProfileCrudSchema.optional(),
   defaultEmailProfileId: z.string().optional().or(z.literal("")),
   smsProfiles: smsProfileCrudSchema.optional(),
   defaultSmsProfileId: z.string().optional().or(z.literal("")),
   smsTemplates: smsTemplateCrudSchema.optional(),
+  emailTemplates: emailTemplateCrudSchema.optional(),
 }).optional();
 
 const paymentIntegrationSchema = z.object({
   mpesaPaybill: mpesaPaybillConfigSchema.optional(),
   mpesaPaybills: mpesaPaybillCrudSchema.optional(),
+  coopB2BConfigs: coopB2BConfigsCrudSchema.optional(),
+  kcbB2BConfigs: kcbB2BConfigsCrudSchema.optional(),
+  equityB2BConfigs: equityB2BConfigsCrudSchema.optional(),
 }).optional();
 
 const companyModeSchema = z
@@ -251,7 +351,13 @@ export const createCompanySchema = z.object({
   communication: communicationSchema,
 });
 
-export const updateCompanySchema = createCompanySchema.partial();
+export const updateCompanySchema = createCompanySchema.partial().extend({
+  // createCompanySchema requires a non-blank postal address for a brand-new company, but
+  // .partial() only makes the key optional — if the UI resends the current (possibly blank,
+  // e.g. on an older company) value, the .min(1) inside still rejects it and blocks the whole
+  // save. Updates must tolerate a blank postal address the same way email/phoneNo already do.
+  postalAddress: z.string().optional().or(z.literal("")),
+});
 
 export const testCompanyEmailProfileSchema = z.object({
   profileId: z.string().optional(),

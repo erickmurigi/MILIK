@@ -24,8 +24,10 @@ export const employeeSearchFilter = async (companyId, term) => {
   const departments = await HRDepartment.find({ company: companyId, $or: regexes.map((rx) => ({ name: rx })) })
     .select('_id name').limit(200).lean();
 
+  // phoneNumber is only matched above when the whole term looks phone-like — a short numeric word here
+  // (e.g. an employee number fragment) would otherwise become a substring match against every phone.
   const clauses = regexes.map((rx) => {
-    const or = [...NAME_FIELDS.map((f) => ({ [f]: rx })), { phoneNumber: rx }];
+    const or = [...NAME_FIELDS.map((f) => ({ [f]: rx }))];
     const deptIds = departments.filter((d) => rx.test(d.name)).map((d) => d._id);
     if (deptIds.length) or.push({ department: { $in: deptIds } });
     return { $or: or };

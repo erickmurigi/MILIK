@@ -26,6 +26,9 @@ const coopCollectionSchema = new mongoose.Schema(
     tenant:        { type: mongoose.Schema.Types.ObjectId, ref: 'Tenant',      default: null },
     matchedReceipt:{ type: mongoose.Schema.Types.ObjectId, ref: 'RentPayment', default: null },
     rawPayload:    { type: mongoose.Schema.Types.Mixed,                         default: null },
+    // Same shape as MpesaCollection's metadata — carries autoReceiptSkipReason so staff can see
+    // why a matched payment didn't auto-post, without adding a dedicated column for it.
+    metadata:      { type: mongoose.Schema.Types.Mixed,                         default: {} },
   },
   { timestamps: true }
 );

@@ -56,7 +56,8 @@ const CW_METHODS = ["cash", "mpesa", "bank", "card", "other"];
 const CW_METHOD_LABELS = { cash: "Cash", mpesa: "M-Pesa (manual)", bank: "Bank Transfer", card: "Card / POS", other: "Other" };
 
 // requiredModules: OR semantics — tab visible if company has ANY of the listed modules.
-// Omit or set null to always show the tab.
+// Omit or set null to always show the tab. `module` files the item under a top-level MODULE_TABS
+// entry for navigation — a separate concern from requiredModules (visibility gate).
 const TAB_CONFIG = {
   utilities: {
     label: "Utility Types",
@@ -66,6 +67,7 @@ const TAB_CONFIG = {
     subtitle:
       "Maintain reusable utility and service charge labels for future tenant, unit and meter-reading flows.",
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   periods: {
     label: "Billing Periods",
@@ -75,6 +77,7 @@ const TAB_CONFIG = {
     subtitle:
       "Maintain reusable billing cycle defaults for future schedules and operational setup. Historical postings stay untouched.",
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   expenseCategories: {
     label: "Expense Categories",
@@ -83,6 +86,7 @@ const TAB_CONFIG = {
     empty: "No expense categories configured yet.",
     subtitle: "Group expense items for easier lookup on vouchers and for reporting. Delete an unused category any time; items keep working if it's removed.",
     // No requiredModules — visible to all companies
+    module: "financial",
   },
   expenses: {
     label: "Expense Items",
@@ -92,6 +96,7 @@ const TAB_CONFIG = {
     subtitle:
       "Maintain reusable deduction and expense labels for future voucher and operational workflows.",
     // No requiredModules — visible to all companies
+    module: "financial",
   },
   deposits: {
     label: "Deposit Types",
@@ -101,6 +106,7 @@ const TAB_CONFIG = {
     subtitle:
       "Maintain reusable tenant deposit invoice types for future security, utility and custom deposit charges.",
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   unitTypes: {
     label: "Unit Types",
@@ -109,6 +115,7 @@ const TAB_CONFIG = {
     empty: "No unit types configured yet.",
     subtitle: "Manage unit type labels used when creating and filtering units across the system.",
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   maintenanceCategories: {
     label: "Maintenance Categories",
@@ -117,11 +124,13 @@ const TAB_CONFIG = {
     empty: "No maintenance categories configured yet.",
     subtitle: "Manage categories used when logging and tracking maintenance requests.",
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   tax: {
     label: "Tax Configuration",
     icon: FaCog,
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   accounting: {
     label: "Accounting Defaults",
@@ -131,108 +140,153 @@ const TAB_CONFIG = {
     // concept. A company running only propertySale/accounts had no way to reach this tab at all,
     // meaning no way to set that default; added so they can.
     requiredModules: ["propertyManagement", "hr", "inventory", "propertySale", "accounts"],
+    module: "financial",
   },
   autoInvoicing: {
     label: "Auto Invoicing",
     icon: FaCalendarAlt,
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   autoReceiptSms: {
     label: "Receipt SMS",
     icon: FaSms,
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   incomeRules: {
     label: "Income Rules",
     icon: FaBalanceScale,
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   penaltyRules: {
     label: "Late Payment Rules",
     icon: FaClock,
     requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
   },
   saleStages: {
     label: "Pipeline Stages",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   saleSources: {
     label: "Lead Sources",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   salePropertyTypes: {
     label: "Property Types",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   saleCommDefaults: {
     label: "Commission Defaults",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   saleAgentVisibility: {
     label: "Agent Visibility",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   saleSellingMode: {
     label: "Selling Mode",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   saleOwnerMode: {
     label: "Property Owners",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   saleAdvocateMode: {
     label: "Conveyancing Advocates",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   saleOwnerCommDefaults: {
     label: "Owner Commission",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   saleReleaseSchedule: {
     label: "Commission Release",
     icon: FaCog,
     requiredModules: ["propertySale"],
+    module: "propertySale",
   },
   invPOSSettings: {
     label: "POS & Receipt",
     icon: FaReceipt,
     requiredModules: ["inventory"],
+    module: "inventory",
   },
   cwOperations: {
     label: "Operations",
     icon: FaTv,
     requiredModules: ["carwash"],
+    module: "carwash",
   },
-  cwSMS: {
-    label: "SMS Templates",
-    icon: FaSms,
-    requiredModules: ["carwash"],
+  hrPayrollComponents: {
+    label: "Payroll Components",
+    icon: FaMoneyBillWave,
+    custom: true,
+    requiredModules: ["hr"],
+    module: "hr",
+  },
+  hrStatutoryRates: {
+    label: "Statutory Rates",
+    icon: FaBalanceScale,
+    custom: true,
+    requiredModules: ["hr"],
+    module: "hr",
   },
   terminology: {
     label: "Terminology",
     icon: FaTag,
     custom: true,
+    module: "system",
   },
 };
 
+// Sub-groups shown within a module's page — purely cosmetic grouping, same items as TAB_CONFIG's
+// `module` field (kept in sync manually since re-deriving group labels from data isn't worth it here).
 const SIDEBAR_GROUPS = [
   { label: "Property Setup",           items: ["unitTypes", "deposits", "periods"] },
   { label: "Utilities & Maintenance",  items: ["utilities", "maintenanceCategories"] },
-  { label: "Financial & Accounting",   items: ["tax", "accounting", "incomeRules", "expenseCategories", "expenses"] },
-  { label: "Billing Rules",            items: ["penaltyRules", "autoInvoicing", "autoReceiptSms"] },
-  { label: "Property Sales",           items: ["saleStages", "saleSources", "salePropertyTypes", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule"] },
-  { label: "Inventory & POS",          items: ["invPOSSettings"] },
-  { label: "Car Wash",                 items: ["cwOperations", "cwSMS"] },
-  { label: "System",                   items: ["terminology"] },
+  { label: "Billing Rules",            items: ["tax", "incomeRules", "penaltyRules", "autoInvoicing", "autoReceiptSms"] },
+  { label: "Accounting Defaults",      items: ["accounting"] },
+  { label: "Expense Setup",            items: ["expenseCategories", "expenses"] },
+  { label: "Pipeline & Leads",         items: ["saleStages", "saleSources"] },
+  { label: "Listings & Commission",    items: ["salePropertyTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule"] },
+  { label: "Access & Mode",            items: ["saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode"] },
+  { label: "POS & Receipts",           items: ["invPOSSettings"] },
+  { label: "Operations",               items: ["cwOperations"] },
+  { label: "Payroll Setup",            items: ["hrPayrollComponents", "hrStatutoryRates"] },
+  { label: "General",                  items: ["terminology"] },
+];
+
+// Top-level module tabs — order shown, gated by the real company modules (OR semantics, like
+// requiredModules on individual items). null/omitted requiredModules = always visible (core tabs).
+const MODULE_TABS = [
+  { key: "propertyManagement", label: "Property Management", icon: FaCog,            requiredModules: ["propertyManagement"] },
+  { key: "financial",          label: "Financial",            icon: FaBalanceScale,   requiredModules: null },
+  { key: "carwash",            label: "Car Wash",             icon: FaTv,             requiredModules: ["carwash"] },
+  { key: "inventory",          label: "Inventory",            icon: FaReceipt,        requiredModules: ["inventory"] },
+  { key: "propertySale",       label: "Property Sales",       icon: FaCog,            requiredModules: ["propertySale"] },
+  { key: "hr",                 label: "HR & Payroll",         icon: FaMoneyBillWave,  requiredModules: ["hr"] },
+  { key: "system",             label: "System",               icon: FaTag,            requiredModules: null },
 ];
 
 const emptyForms = {
@@ -1183,6 +1237,19 @@ const CompanySettings = () => {
 
   const firstVisibleTab = visibleTabEntries[0]?.[0] || "expenses";
 
+  // Module tabs — gated the same way as individual settings items (OR semantics; null = always on).
+  const visibleModuleTabs = useMemo(
+    () => MODULE_TABS.filter((m) => !m.requiredModules || m.requiredModules.some((mod) => hasCompanyModule(currentCompany, mod))),
+    [currentCompany]
+  );
+
+  // First visible item within a given module — used when switching module tabs, so landing on a
+  // module always shows its own first setting rather than whatever tab happened to be active before.
+  const firstVisibleTabInModule = useCallback(
+    (moduleKey) => visibleTabEntries.find(([k]) => TAB_CONFIG[k]?.module === moduleKey)?.[0],
+    [visibleTabEntries]
+  );
+
   const hasCW  = hasCompanyModule(currentCompany, "carwash");
 
   const [settings, setSettings] = useState(null);
@@ -1205,6 +1272,12 @@ const CompanySettings = () => {
   const [savingInvPOS, setSavingInvPOS] = useState(false);
   const [dirtyInvPOS, setDirtyInvPOS] = useState(false);
 
+  // HR tab — summary cards that link out to the full HR Setup page (/hr/setup) for the actual CRUD;
+  // the payroll-components and statutory-rates records themselves live there, not duplicated here.
+  const [hrPayComponents, setHrPayComponents] = useState([]);
+  const [hrStatutory, setHrStatutory] = useState(null);
+  const [loadingHr, setLoadingHr] = useState(false);
+
   const [cwCashbooks, setCwCashbooks] = useState([]);
   const [cwDefaults, setCwDefaults] = useState(CW_METHODS.reduce((a, m) => { a[m] = ""; return a; }, {}));
   const [cwSavingsEnabled, setCwSavingsEnabled] = useState(true);
@@ -1216,8 +1289,6 @@ const CompanySettings = () => {
   const [cwDiscountMaxPercent, setCwDiscountMaxPercent] = useState("");
   const [cwDmgMode, setCwDmgMode] = useState("full");
   const [cwDmgValue, setCwDmgValue] = useState("");
-  const [cwSmsTemplates, setCwSmsTemplates] = useState([]);
-  const [cwExpandedSms, setCwExpandedSms] = useState(null);
   const [loadingCW, setLoadingCW] = useState(false);
   const [savingCW, setSavingCW] = useState(false);
   const [dirtyCW, setDirtyCW] = useState(false);
@@ -1255,6 +1326,7 @@ const CompanySettings = () => {
   const loadedChartAccountCompanyIdRef = React.useRef("");
   const requestedTab = searchParams.get("tab");
   const activeTab = (requestedTab && visibleTabKeys.has(requestedTab)) ? requestedTab : firstVisibleTab;
+  const activeModule = TAB_CONFIG[activeTab]?.module || visibleModuleTabs[0]?.key;
   const [showInactive, setShowInactive] = useTabState("/settings:showInactive", false);
   const [loading, setLoading] = useState(false);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
@@ -1447,7 +1519,6 @@ const CompanySettings = () => {
       setCwDefaults(CW_METHODS.reduce((a, m) => { a[m] = saved[m]?._id || saved[m] || ""; return a; }, {}));
       setCwSavingsEnabled(s?.savingsEnabled !== false);
       setCwSavingsAmount(Number(s?.savingsDeductionPerJob ?? 100));
-      setCwSmsTemplates(Array.isArray(s?.smsTemplates) ? s.smsTemplates : []);
       setCwQueueDisplayName(s?.queueDisplayName || "");
       setCwQueueBgImage(s?.queueBgImage || "");
       setCwDiscountMinJobPrice(String(s?.discountMinJobPrice ?? 0));
@@ -1479,7 +1550,6 @@ const CompanySettings = () => {
         defaultCashbooks: cwDefaults,
         savingsEnabled: cwSavingsEnabled,
         savingsDeductionPerJob: Number(cwSavingsAmount),
-        smsTemplates: cwSmsTemplates.map(({ key, enabled, messageBody }) => ({ key, enabled, messageBody })),
         queueDisplayName: cwQueueDisplayName,
         queueBgImage: cwQueueBgImage,
         discountMinJobPrice: Number(cwDiscountMinJobPrice) || 0,
@@ -1515,6 +1585,21 @@ const CompanySettings = () => {
 
   useEffect(() => { loadInvPOSSettings(); }, [loadInvPOSSettings]);
   useEffect(() => { loadCWSettings(); }, [loadCWSettings]);
+
+  const loadHrSummary = useCallback(async () => {
+    if (!hasCompanyModule(currentCompany, "hr") || !currentCompany?._id) return;
+    setLoadingHr(true);
+    try {
+      const [componentsRes, statutoryRes] = await Promise.all([
+        adminRequests.get("/hr/pay-components"),
+        adminRequests.get("/hr/statutory-config"),
+      ]);
+      setHrPayComponents(Array.isArray(componentsRes?.data) ? componentsRes.data : []);
+      setHrStatutory(statutoryRes?.data || null);
+    } catch { /* summary cards degrade to "—" on failure; not worth a toast for a read-only summary */ }
+    finally { setLoadingHr(false); }
+  }, [currentCompany]);
+  useEffect(() => { loadHrSummary(); }, [loadHrSummary]);
 
   const loadPenaltyRules = useCallback(async () => {
     if (!currentCompany?._id) return;
@@ -3518,97 +3603,110 @@ const CompanySettings = () => {
     </div>
   );
 
-  const renderCWSMSTab = () => (
-    <div className="space-y-4">
-      {dirtyCW && (
-        <div className="flex items-center justify-between gap-3 border border-amber-200 bg-amber-50 px-3 py-2">
-          <span className="text-[11px] font-semibold text-amber-700">You have unsaved changes</span>
-          <button onClick={saveCWSettings} disabled={savingCW}
-            className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127] disabled:opacity-60">
-            {savingCW ? <Spinner size="sm" /> : <FaSave />} Save Changes
-          </button>
-        </div>
-      )}
-      <Card title="Automatic SMS Templates"
-        subtitle="Customise messages for each event. Toggle off to disable an SMS entirely."
-        action={<ActionButton variant="primary" onClick={saveCWSettings} disabled={savingCW}>{savingCW ? <Spinner size="sm" /> : <FaSave />} Save</ActionButton>}
+  // Real payroll-component records live on the full HR Setup page — this is a read-only summary
+  // with a deep link there, not a duplicate CRUD surface (same reasoning as removing the old
+  // Car Wash SMS Templates tab in favour of the one unified Company Setup → SMS Templates page).
+  const renderHrPayrollComponentsTab = () => {
+    const allowances = hrPayComponents.filter((c) => c.type === "allowance");
+    const deductions = hrPayComponents.filter((c) => c.type === "deduction");
+    const activeCount = hrPayComponents.filter((c) => c.isActive).length;
+    return (
+      <Card
+        title="Payroll Components"
+        subtitle="Allowances and deductions used when building payslips."
+        action={
+          <ActionButton variant="primary" onClick={() => navigate("/hr/setup?tab=payroll")}>
+            Manage in HR Setup <FaArrowRight size={10} />
+          </ActionButton>
+        }
       >
-        {loadingCW ? (
+        {loadingHr ? (
           <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
-        ) : cwSmsTemplates.length === 0 ? (
-          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No SMS templates configured for this company.</div>
+        ) : hrPayComponents.length === 0 ? (
+          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No payroll components configured yet.</div>
         ) : (
-          <div className="divide-y divide-slate-100 border border-slate-200">
-            {cwSmsTemplates.map((tpl) => {
-              const isOpen = cwExpandedSms === tpl.key;
-              const charCount = (tpl.messageBody || "").length;
-              const smsCount = Math.ceil(charCount / 160) || 1;
-              return (
-                <div key={tpl.key} className={!tpl.enabled ? "bg-slate-50/60" : "bg-white"}>
-                  <button type="button"
-                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50 transition"
-                    onClick={() => setCwExpandedSms(isOpen ? null : tpl.key)}>
-                    <div className="flex min-w-0 items-center gap-3">
-                      <button type="button"
-                        onClick={(e) => { e.stopPropagation(); setCwSmsTemplates((p) => p.map((t) => t.key === tpl.key ? { ...t, enabled: !t.enabled } : t)); setDirtyCW(true); }}>
-                        {tpl.enabled ? <FaToggleOn size={22} className="text-emerald-500" /> : <FaToggleOff size={22} className="text-slate-300" />}
-                      </button>
-                      <div className="min-w-0">
-                        <p className={`truncate text-xs font-bold ${tpl.enabled ? "text-slate-800" : "text-slate-400"}`}>{tpl.name}</p>
-                        {tpl.description && <p className="truncate text-[10px] text-slate-400">{tpl.description}</p>}
-                      </div>
-                    </div>
-                    <div className="flex flex-shrink-0 items-center gap-2">
-                      {!isOpen && charCount > 0 && <span className="hidden text-[10px] tabular-nums text-slate-400 sm:block">{charCount}c</span>}
-                      <span className={`text-[9px] font-black uppercase tracking-wide px-2 py-0.5 border ${tpl.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-400"}`}>
-                        {tpl.enabled ? "ON" : "OFF"}
-                      </span>
-                      {isOpen ? <FaChevronUp size={9} className="text-slate-400" /> : <FaChevronDown size={9} className="text-slate-400" />}
-                    </div>
-                  </button>
-                  {isOpen && (
-                    <div className="border-t border-slate-100 bg-slate-50/80 px-4 py-4 space-y-3">
-                      {(tpl.placeholders || []).length > 0 && (
-                        <div>
-                          <p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-slate-400">Placeholders — click to insert</p>
-                          <div className="flex flex-wrap gap-1.5">
-                            {tpl.placeholders.map((p) => (
-                              <button key={p.token} type="button" title={p.hint}
-                                onClick={() => { setCwSmsTemplates((prev) => prev.map((t) => t.key !== tpl.key ? t : { ...t, messageBody: (t.messageBody || "") + p.token })); setDirtyCW(true); }}
-                                className="border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-[#0B3B2E] hover:border-[#0B3B2E] hover:bg-[#EDF5F1] transition">
-                                {p.token}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      <div>
-                        <div className="mb-1.5 flex items-center justify-between">
-                          <label className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Message body</label>
-                          <div className="flex items-center gap-2 text-[10px] tabular-nums">
-                            <span className={charCount > 320 ? "font-bold text-red-500" : "text-slate-400"}>{charCount} chars</span>
-                            <span className={`border px-1.5 py-0.5 font-bold ${smsCount > 1 ? "border-amber-200 bg-amber-50 text-amber-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
-                              {smsCount} SMS
-                            </span>
-                          </div>
-                        </div>
-                        <textarea rows={4}
-                          className="w-full border border-slate-200 bg-white px-3 py-2.5 font-mono text-xs text-slate-800 focus:border-[#0B3B2E] focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20 resize-y"
-                          value={tpl.messageBody || ""}
-                          onChange={(e) => { setCwSmsTemplates((prev) => prev.map((t) => t.key !== tpl.key ? t : { ...t, messageBody: e.target.value })); setDirtyCW(true); }}
-                          placeholder="Enter message text…" />
-                        {smsCount > 1 && <p className="mt-1 text-[10px] text-amber-600">Messages over 160 characters are sent as {smsCount} SMS parts and may incur extra cost.</p>}
-                      </div>
-                    </div>
-                  )}
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-3">
+              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
+                <p className="text-lg font-black text-slate-800">{hrPayComponents.length}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Total</p>
+              </div>
+              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
+                <p className="text-lg font-black text-slate-800">{allowances.length} / {deductions.length}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Allowances / Deductions</p>
+              </div>
+              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
+                <p className="text-lg font-black text-emerald-700">{activeCount}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Active</p>
+              </div>
+            </div>
+            <div className="divide-y divide-slate-100 border border-slate-200">
+              {hrPayComponents.slice(0, 8).map((c) => (
+                <div key={c._id} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-slate-800">{c.name}</p>
+                    <p className="text-[10px] text-slate-400">{c.type === "allowance" ? "Allowance" : "Deduction"} · {c.code}</p>
+                  </div>
+                  <span className={`shrink-0 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${c.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
+                    {c.isActive ? "Active" : "Inactive"}
+                  </span>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+            {hrPayComponents.length > 8 && (
+              <p className="text-[10px] text-slate-400">+{hrPayComponents.length - 8} more — manage the full list in HR Setup.</p>
+            )}
           </div>
         )}
       </Card>
-    </div>
-  );
+    );
+  };
+
+  const renderHrStatutoryTab = () => {
+    const s = hrStatutory;
+    const rows = s ? [
+      { label: "Personal Relief (monthly)", value: `KES ${Number(s.personalRelief || 0).toLocaleString()}` },
+      { label: "PAYE Bands", value: `${(s.payeBands || []).length} configured` },
+      { label: "SHA Rate / Minimum", value: `${((s.shaRate || 0) * 100).toFixed(2)}% / KES ${Number(s.shaMin || 0).toLocaleString()}` },
+      { label: "NSSF Lower / Upper Limit", value: `KES ${Number(s.nssfLower || 0).toLocaleString()} / ${Number(s.nssfUpper || 0).toLocaleString()}` },
+      { label: "NSSF Rate", value: `${((s.nssfRate || 0) * 100).toFixed(2)}%` },
+      { label: "AHL (Housing Levy) Rate", value: `${((s.ahlRate || 0) * 100).toFixed(2)}%` },
+    ] : [];
+    return (
+      <Card
+        title="Statutory Rates"
+        subtitle="PAYE, SHA, NSSF and Housing Levy rates used in payroll calculations."
+        action={
+          <ActionButton variant="primary" onClick={() => navigate("/hr/setup?tab=statutory")}>
+            Manage in HR Setup <FaArrowRight size={10} />
+          </ActionButton>
+        }
+      >
+        {loadingHr ? (
+          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
+        ) : !s ? (
+          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No statutory configuration saved yet.</div>
+        ) : (
+          <>
+            {s._isDefault && (
+              <div className="mb-3 border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-700">
+                Using system default rates — nothing has been customised for this company yet.
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              {rows.map((r) => (
+                <div key={r.label} className="border border-slate-200 bg-slate-50 px-3 py-2.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{r.label}</p>
+                  <p className="mt-0.5 text-sm font-black text-slate-800">{r.value}</p>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </Card>
+    );
+  };
+
 
   const renderPenaltyRulesTab = () => {
     const active = penaltyRules.filter(r => r.active !== false).length;
@@ -3924,13 +4022,36 @@ const CompanySettings = () => {
             </div>
           </div>
 
-          {/* Body: sidebar + content */}
+          {/* Module tabs — each is a full settings page for that module */}
+          <div className="flex shrink-0 flex-wrap gap-1 border-b border-slate-200 bg-[#EDF5F1] p-1">
+            {visibleModuleTabs.map((m) => {
+              const Icon = m.icon;
+              const isActiveModule = m.key === activeModule;
+              return (
+                <button
+                  key={m.key}
+                  onClick={() => {
+                    if (m.key === activeModule) return;
+                    const next = firstVisibleTabInModule(m.key);
+                    if (next) switchTab(next);
+                  }}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded px-3 text-xs font-bold transition ${
+                    isActiveModule ? "bg-[#0B3B2E] text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  <Icon size={11} /> {m.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Body: sidebar + content, scoped to the active module */}
           <div className="flex min-h-0 flex-1 overflow-hidden">
 
-            {/* Left sidebar nav */}
+            {/* Left sidebar nav — only this module's settings */}
             <div className="w-48 flex-shrink-0 overflow-y-auto border-r border-slate-200 bg-slate-50">
               {SIDEBAR_GROUPS.map((group) => {
-                const visibleItems = group.items.filter((k) => visibleTabKeys.has(k));
+                const visibleItems = group.items.filter((k) => visibleTabKeys.has(k) && TAB_CONFIG[k]?.module === activeModule);
                 if (visibleItems.length === 0) return null;
                 return (
                   <div key={group.label} className="py-2">
@@ -3951,7 +4072,7 @@ const CompanySettings = () => {
                         >
                           <Icon size={10} className="shrink-0" />
                           <span className="flex-1 truncate">{tab.label}</span>
-                          {!["tax", "accounting", "autoInvoicing", "autoReceiptSms", "incomeRules", "penaltyRules", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule", "invPOSSettings", "cwOperations", "cwSMS"].includes(key) && (
+                          {!["tax", "accounting", "autoInvoicing", "autoReceiptSms", "incomeRules", "penaltyRules", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule", "invPOSSettings", "cwOperations", "hrPayrollComponents", "hrStatutoryRates"].includes(key) && (
                             <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${isActive ? "bg-white/20 text-white" : "bg-slate-200 text-slate-500"}`}>
                               {activeCounts[key] ?? 0}
                             </span>
@@ -4010,8 +4131,10 @@ const CompanySettings = () => {
                 <div className="flex-1 overflow-auto px-4 py-4">{renderInvPOSTab()}</div>
               ) : activeTab === "cwOperations" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">{renderCWOperationsTab()}</div>
-              ) : activeTab === "cwSMS" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderCWSMSTab()}</div>
+              ) : activeTab === "hrPayrollComponents" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderHrPayrollComponentsTab()}</div>
+              ) : activeTab === "hrStatutoryRates" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderHrStatutoryTab()}</div>
               ) : activeTab === "terminology" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">
                   <TerminologyPanel currentCompany={currentCompany} />

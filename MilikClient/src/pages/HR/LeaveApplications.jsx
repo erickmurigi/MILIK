@@ -134,7 +134,7 @@ function ApplyLeaveModal({ employees = [], leaveTypes = [], onClose, onSaved }) 
 export default function LeaveApplications() {
   const queryClient = useQueryClient();
   const [page, setPage]         = useTabState('/hr/leave:page', 1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(50);
   const [statusFilter, setStatusFilter] = useTabState('/hr/leave:statusFilter', '');
   const [typeFilter, setTypeFilter]     = useTabState('/hr/leave:typeFilter', '');
   const [showApply, setShowApply] = useState(false);

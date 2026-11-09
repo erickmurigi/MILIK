@@ -5,6 +5,7 @@ import { resolveActiveBusinessId, currentUserId } from "../services/inventorySco
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
 import { postSupplierPaymentLedger, reverseSupplierPaymentLedger } from "../services/inventoryAccountingService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const populatePayment = (q) =>
   q
@@ -116,6 +117,18 @@ export const voidSupplierPayment = async (req, res, next) => {
     } catch (err) {
       console.error("[INV GL] reverseSupplierPaymentLedger failed:", err);
     }
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "inventory.supplier_payments.void",
+      category: "inventory",
+      severity: "critical",
+      targetType: "InvSupplierPayment",
+      targetId: payment._id,
+      targetName: String(payment._id),
+      message: `Voided supplier payment of KES ${Number(payment.amount || 0).toLocaleString()}`,
+      metadata: { amount: payment.amount, supplier: String(payment.supplier || "") },
+    });
 
     res.json({ success: true, data: payment });
   } catch (err) {

@@ -3,6 +3,7 @@ import InvPurchaseOrder from "../models/InvPurchaseOrder.js";
 import { createError } from "../../../utils/error.js";
 import { resolveActiveBusinessId, escapeRegex, parseBoolean } from "../services/inventoryScope.js";
 import { resolveSupplierApAccount } from "../services/inventoryAccountingService.js";
+import { phoneSearchRegex } from "../../../utils/listSearch.js";
 
 export const listSuppliers = async (req, res, next) => {
   try {
@@ -12,8 +13,12 @@ export const listSuppliers = async (req, res, next) => {
     const active = parseBoolean(req.query.active);
     if (active !== undefined) filter.active = active;
     if (req.query.search) {
-      const rx = new RegExp(escapeRegex(String(req.query.search).trim()), "i");
-      filter.$or = [{ name: rx }, { contactName: rx }, { phone: rx }, { email: rx }];
+      const term = String(req.query.search).trim();
+      const rx = new RegExp(escapeRegex(term), "i");
+      // Only match phone when the term is phone-like (6+ digits) — otherwise a short numeric search
+      // becomes a substring match against every supplier's raw phone digits.
+      const phone = phoneSearchRegex(term);
+      filter.$or = [{ name: rx }, { contactName: rx }, { email: rx }, ...(phone ? [{ phone }] : [])];
     }
 
     const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 200);

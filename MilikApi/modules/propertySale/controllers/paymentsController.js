@@ -18,6 +18,7 @@ import { sumPaidForDeal, percentPaid } from "../services/dealProgress.js";
 import { applyTierCrossings } from "../services/commissionReleaseService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { voucherReferenceKey } from "../../../utils/voucherReference.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const SOURCE_MODEL = "SalePayment";
 
@@ -441,6 +442,19 @@ export const voidPayment = async (req, res, next) => {
     // only an explicit deal cancellation claws back an already-released tier.
 
     const populated = await populatePayment(SalePayment.findById(payment._id)).lean();
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "payments.void",
+      category: "propertySale",
+      severity: "critical",
+      targetType: "SalePayment",
+      targetId: payment._id,
+      targetName: payment.paymentNumber,
+      message: `Voided payment ${payment.paymentNumber} of KES ${round2(payment.amount).toLocaleString()}`,
+      metadata: { amount: payment.amount, deal: String(payment.deal || ""), refundReference: payment.refundReference || "" },
+    });
+
     res.status(200).json(populated);
   } catch (err) {
     next(err);
@@ -450,12 +464,26 @@ export const voidPayment = async (req, res, next) => {
 export const deletePayment = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
+    const userId   = currentUserId(req);
     const payment  = await SalePayment.findOne({ _id: req.params.id, business, ...(await dealScope(req, business)) });
     if (!payment) return next(createError(404, "Payment not found"));
     if (payment.status === "paid") return next(createError(400, "Cannot delete a confirmed payment — void it first to reverse it"));
     await payment.deleteOne();
     // Defensive — a voided payment already released its reference, this is a no-op in that case.
     await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "payments.delete",
+      category: "propertySale",
+      severity: "important",
+      targetType: "SalePayment",
+      targetId: payment._id,
+      targetName: payment.paymentNumber,
+      message: `Deleted unconfirmed payment ${payment.paymentNumber}`,
+      metadata: { amount: payment.amount, deal: String(payment.deal || "") },
+    });
+
     res.status(200).json({ message: "Payment deleted" });
   } catch (err) {
     next(err);

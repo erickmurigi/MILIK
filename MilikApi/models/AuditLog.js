@@ -9,7 +9,7 @@ const auditLogSchema = new mongoose.Schema(
     action: { type: String, required: true, index: true },
     category: {
       type: String,
-      enum: ["auth", "users", "company", "settings", "finance", "property", "system"],
+      enum: ["auth", "users", "company", "settings", "finance", "property", "carwash", "hr", "inventory", "propertySale", "clients", "system"],
       default: "system",
       index: true,
     },
@@ -23,6 +23,10 @@ const auditLogSchema = new mongoose.Schema(
     targetId: { type: String, default: "" },
     targetName: { type: String, default: "" },
     message: { type: String, required: true },
+    // Structured before/after diff, where the event is a field-level edit (e.g. a settings or
+    // config change) — [{ field: "rentAmount", from: 25000, to: 27000 }]. Left empty for events
+    // that aren't a record edit (a payment, a reversal, a login) — the message already says it all.
+    changes: { type: [{ field: String, from: mongoose.Schema.Types.Mixed, to: mongoose.Schema.Types.Mixed }], default: [] },
     metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
     ipAddress: { type: String, default: "" },
     userAgent: { type: String, default: "" },
@@ -32,6 +36,9 @@ const auditLogSchema = new mongoose.Schema(
 
 auditLogSchema.index({ company: 1, createdAt: -1 });
 auditLogSchema.index({ company: 1, category: 1, createdAt: -1 });
-auditLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: 365 * 24 * 60 * 60 });
+auditLogSchema.index({ company: 1, actor: 1, createdAt: -1 });
+// No TTL — audit history is kept for the life of the company record, matching the retention
+// expectation for a financial system (KRA and most accounting regimes expect records retrievable
+// for several years). A self-deleting audit trail defeats its own purpose.
 
 export default mongoose.model("AuditLog", auditLogSchema);

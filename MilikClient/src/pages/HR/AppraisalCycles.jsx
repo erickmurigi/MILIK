@@ -15,7 +15,7 @@ import MilikTable from '../../components/common/MilikTable';
 import { fmtDate } from '../../utils/dates';
 import { useConfirm } from '../../context/ConfirmContext';
 
-const DEFAULT_PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 50;
 const PERIOD_TYPES = ['Annual', 'Semi-Annual', 'Quarterly', 'Custom'];
 const STATUS_PILL = {
   Draft:  'border-slate-300 bg-slate-50 text-slate-600',

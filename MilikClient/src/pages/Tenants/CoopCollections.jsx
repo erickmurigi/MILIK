@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import {
   FaCheckCircle, FaExclamationTriangle, FaTimesCircle,
@@ -24,6 +25,10 @@ import PaginationBar from "../../components/PaginationBar";
 
 const DEFAULT_PAGE_SIZE = 50;
 const AUTO_RELOAD       = 30;
+
+// Stable reference for the "no Co-op configs" case — `|| []` alone would create a new
+// array every render and defeat the renderCoopActions useCallback below.
+const EMPTY_COOP_CONFIGS = [];
 
 
 const STATUS_MAP = {
@@ -160,8 +165,10 @@ function AssignTenantModal({ collection, businessId, onClose, onAssigned }) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function CoopCollections() {
   const confirm = useConfirm();
+  const navigate = useNavigate();
   const currentCompany = useSelector(selectCurrentCompany);
   const businessId     = currentCompany?._id || "";
+  const coopConfigs    = currentCompany?.paymentIntegration?.coopB2BConfigs || EMPTY_COOP_CONFIGS;
   const { tenant: termTenant } = useTerms("tenant");
 
   const [items,    setItems]    = useState([]);
@@ -317,25 +324,39 @@ export default function CoopCollections() {
     </>
   ), []);
 
-  // Closes over handleUnignore/handleDelete (both stable via their own useCallback above)
-  // and unignoringId/deletingId.
-  const renderCoopActions = useCallback((item) => (
-    <div className="flex flex-nowrap items-center gap-1">
-      {item.matchingStatus === "ignored" ? (
-        <button onClick={() => handleUnignore(item)} disabled={unignoringId === item._id} className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><FaUndo size={9} /> {unignoringId === item._id ? "…" : "Restore"}</button>
-      ) : item.matchingStatus !== "captured" ? (
-        <>
-          <button onClick={() => setAssignTarget(item)} className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"><FaLink size={9} /> Assign</button>
-          <button onClick={() => setIgnoreTarget(item)} className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[10px] font-bold text-red-600 hover:bg-red-50"><FaBan size={9} /> Ignore</button>
-        </>
-      ) : null}
-      {item.matchingStatus !== "captured" && (
-        <button onClick={() => handleDelete(item)} disabled={deletingId === item._id} className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50">
-          {deletingId === item._id ? <Spinner size="sm" /> : <FaTrash size={9} />}
-        </button>
-      )}
-    </div>
-  ), [handleUnignore, unignoringId, handleDelete, deletingId]);
+  // Closes over handleUnignore/handleDelete (both stable via their own useCallback above),
+  // unignoringId/deletingId, coopConfigs and navigate. Mirrors PmsMpesaNotifications.jsx's
+  // renderMpesaActions exactly — Assign only while unmatched, Record once a tenant is
+  // attached, Ignore while still open, Delete while not yet captured.
+  const renderCoopActions = useCallback((item) => {
+    const isUnmatched = item.matchingStatus === "unmatched" || item.matchingStatus === "matched_tenant";
+    const canAssign = isUnmatched && !item.tenant && !item.matchedReceipt;
+    const canRecord = isUnmatched && !!item.tenant && !item.matchedReceipt;
+    return (
+      <div className="flex flex-nowrap items-center gap-1">
+        {item.matchingStatus === "ignored" ? (
+          <button onClick={() => handleUnignore(item)} disabled={unignoringId === item._id} className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><FaUndo size={9} /> {unignoringId === item._id ? "…" : "Restore"}</button>
+        ) : item.matchingStatus !== "captured" ? (
+          <>
+            {canAssign && <button onClick={() => setAssignTarget(item)} className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"><FaLink size={9} /> Assign</button>}
+            {canRecord && (
+              <button type="button" onClick={() => {
+                const cfg = coopConfigs.find((c) => String(c.institutionCode || "") === String(item.institutionCode || "")) || coopConfigs[0];
+                const cbParam = cfg?.defaultCashbookAccountId ? `&cashbookAccountId=${cfg.defaultCashbookAccountId}` : "";
+                navigate(`/receipts/new?tenant=${item.tenant?._id}&amount=${item.amount}&reference=${item.transactionReferenceCode}&collectionId=${item._id}&paymentMethod=mobile_money&payerName=${encodeURIComponent(item.payerName || "")}${cbParam}`);
+              }} className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"><FaReceipt size={9} /> Record</button>
+            )}
+            <button onClick={() => setIgnoreTarget(item)} className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[10px] font-bold text-red-600 hover:bg-red-50"><FaBan size={9} /> Ignore</button>
+          </>
+        ) : null}
+        {item.matchingStatus !== "captured" && (
+          <button onClick={() => handleDelete(item)} disabled={deletingId === item._id} className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50">
+            {deletingId === item._id ? <Spinner size="sm" /> : <FaTrash size={9} />}
+          </button>
+        )}
+      </div>
+    );
+  }, [handleUnignore, unignoringId, handleDelete, deletingId, coopConfigs, navigate]);
 
   return (
     <DashboardLayout lockContentScroll>

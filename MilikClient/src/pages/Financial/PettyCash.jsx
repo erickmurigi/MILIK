@@ -73,7 +73,7 @@ const ModalFooter = ({ onCancel, submitting, submitLabel, savingLabel, formId, v
   </div>
 );
 
-const DEFAULT_PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 50;
 
 const CATEGORY_LABELS = {
   maintenance: "Maintenance & Repairs",

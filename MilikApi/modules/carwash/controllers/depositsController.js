@@ -4,6 +4,7 @@ import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import CarWashDeposit from "../models/CarWashDeposit.js";
 import { currentUserId, escapeRegex, parseDateRange, resolveActiveBusinessId, resolveActiveBranchId } from "../services/businessScope.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const DESTINATIONS = new Set(["bank", "mpesa", "safe", "other"]);
 const STATUSES = new Set(["pending", "confirmed", "cancelled"]);
@@ -210,6 +211,21 @@ export const updateDepositStatus = async (req, res, next) => {
       { path: "confirmedBy",  select: "name username email" },
       { path: "cashbookAccount", select: "code name type subGroup balance" },
     ]);
+
+    if (status === "confirmed" || status === "cancelled") {
+      logAuditEvent({
+        req, company: business, actor: { id: userId },
+        action: `carwash.deposits.${status}`,
+        category: "carwash",
+        severity: "critical",
+        targetType: "CarWashDeposit",
+        targetId: deposit._id,
+        targetName: deposit.depositNumber,
+        message: `${status === "confirmed" ? "Confirmed" : "Cancelled"} Car Wash deposit ${deposit.depositNumber} (KES ${Number(deposit.amount || 0).toLocaleString()})`,
+        metadata: { amount: deposit.amount, destination: deposit.destination, reference: deposit.reference },
+      });
+    }
+
     res.status(200).json({ success: true, data: deposit, deposit, message: "Car Wash deposit status updated" });
   } catch (error) {
     next(error);

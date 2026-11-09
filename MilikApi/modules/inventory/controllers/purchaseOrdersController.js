@@ -12,6 +12,7 @@ import { andInto, purchaseOrderSearchFilter } from "../services/inventorySearch.
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
 import { postPurchaseReceiptLedger, reversePurchaseReceiptLedger } from "../services/inventoryAccountingService.js";
 import User from "../../../models/User.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 // ─── GL Repair: retroactively post missing receipt GL entries ─────────────────
 // Safe to call multiple times — postPurchaseReceiptLedger has an idempotency guard.
@@ -401,6 +402,18 @@ export const receiveGoods = async (req, res, next) => {
     order.updatedBy = userId;
     await order.save();
 
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "inventory.purchase_orders.receive_goods",
+      category: "inventory",
+      severity: "important",
+      targetType: "InvPurchaseOrder",
+      targetId: order._id,
+      targetName: order.poNumber,
+      message: `Received goods on PO ${order.poNumber}${allReceived ? " (fully received)" : " (partial)"}`,
+      metadata: { totalAmount: order.totalAmount, status: order.status },
+    });
+
     res.json({ success: true, data: order });
   } catch (err) {
     next(err);
@@ -460,6 +473,19 @@ export const cancelPurchaseOrder = async (req, res, next) => {
     order.status = "cancelled";
     order.updatedBy = userId;
     await order.save();
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "inventory.purchase_orders.cancel",
+      category: "inventory",
+      severity: "critical",
+      targetType: "InvPurchaseOrder",
+      targetId: order._id,
+      targetName: order.poNumber,
+      message: `Cancelled purchase order ${order.poNumber}`,
+      metadata: { totalAmount: order.totalAmount },
+    });
+
     res.json({ success: true, data: order });
   } catch (err) {
     next(err);

@@ -26,6 +26,7 @@ import {
   getPrimarySmsProfile,
   getRawEmailProfiles,
   getRawSmsProfiles,
+  mergeEmailTemplatesWithDefaults,
   mergeSmsTemplatesWithDefaults,
 } from '../utils/companyModules.js';
 import {
@@ -101,90 +102,16 @@ const SMS_ALLOWED_TEMPLATE_KEYS = {
   management_fee_invoice: ['management_fee_invoice_sms'],
 };
 
-const EMAIL_TEMPLATE_DEFINITIONS = [
-  {
-    key: 'receipt_email_tenant',
-    name: 'Receipt Email',
-    recipientType: 'tenant',
-    description: 'Send a posted receipt confirmation email to the tenant.',
-    subject: 'Receipt {receiptNumber} – {propertyName} Unit {unitNumber}',
-    body:
-      'Hello {tenantName},\n\nWe have received your payment for {propertyName} Unit {unitNumber}. Please find the details below.\n\nReceipt Number: {receiptNumber}\nPayment Date: {paymentDate}\nAmount Received: {amount}\nPayment Type: {paymentType}\nPayment Method: {paymentMethod}\nReference Number: {referenceNumber}\n\nKindly retain this confirmation as proof of payment. If you have any questions, please do not hesitate to contact us.\n\nRegards,\n{companyName}\n{companyPhone}',
-  },
-  {
-    key: 'invoice_email_tenant',
-    name: 'Invoice Email',
-    recipientType: 'tenant',
-    description: 'Send a rental invoice email to the tenant.',
-    subject: 'Invoice {invoiceNumber} – {category} for {propertyName} Unit {unitNumber}',
-    body:
-      'Hello {tenantName} ({tenantCode}),\n\nPlease find below your invoice details for {propertyName} Unit {unitNumber}.\n\nInvoice Number: {invoiceNumber}\nInvoice Type: {category}\nInvoice Date: {invoiceDate}\nDue Date: {dueDate}\nAmount Due: {amountDue}\nParticulars: {particulars}\nStatus: {invoiceStatus}\n\nPlease ensure payment is made by {dueDate} to avoid late penalties.\n\nRegards,\n{companyName}\n{companyPhone}',
-  },
-  {
-    key: 'landlord_statement_ready_email',
-    name: 'Landlord Statement Ready Email',
-    recipientType: 'landlord',
-    description: 'Notify the landlord that a processed statement is ready.',
-    subject: '{statementType} Statement – {propertyName} ({statementPeriod})',
-    body:
-      'Hello {landlordName} ({landlordCode}),\n\nYour {statementType} statement for {propertyName} covering {statementPeriod} is ready for review.\n\nStatement Reference: {statementNumber}\nStatement Date: {statementDate}\n\nFinancial Summary:\nTotal Rent Invoiced: {totalRentInvoiced}\nTotal Rent Received: {totalRentReceived}\nManagement Commission ({commissionPercentage}): {commissionAmount}{commissionVatLine}{totalExpensesLine}\nManager will transfer to you: {netAmountDue}\n\nPlease review and contact us if you have any questions.\n\nRegards,\n{companyName}\n{companyPhone}',
-  },
-  {
-    key: 'landlord_payment_email',
-    name: 'Landlord Payment Email',
-    recipientType: 'landlord',
-    description: 'Confirm a landlord payment by email.',
-    subject: 'Payment Confirmation – {propertyName} ({paymentDate})',
-    body:
-      'Hello {landlordName} ({landlordCode}),\n\nA payment has been processed for your account. Please find the details below.\n\nProperty: {propertyName}\nStatement Period: {statementPeriod}\nStatement Reference: {statementNumber}\nAmount Paid: {amount}\nPayment Date: {paymentDate}\nPayment Reference: {referenceNumber}\n\nRegards,\n{companyName}\n{companyPhone}',
-  },
-  {
-    key: 'penalty_notice_email',
-    name: 'Penalty Notice Email',
-    recipientType: 'tenant',
-    description: 'Send a late penalty invoice notice to the tenant.',
-    subject: 'Late Penalty Notice – Invoice {invoiceNumber}',
-    body:
-      'Hello {tenantName} ({tenantCode}),\n\nA late payment penalty has been raised on your account for {propertyName} Unit {unitNumber}.\n\nPenalty Invoice Number: {invoiceNumber}\nAmount Due: {amountDue}\nDue Date: {dueDate}\nOriginal Invoice: {sourceInvoiceNumber}\n\nPlease settle this outstanding amount by {dueDate} to prevent further penalties.\n\nRegards,\n{companyName}\n{companyPhone}',
-  },
-  {
-    key: 'meter_usage_notification_email',
-    name: 'Meter / Usage Notification Email',
-    recipientType: 'tenant',
-    description: 'Send a utility usage notification to the affected tenant.',
-    subject: '{utilityType} Reading – {propertyName} Unit {unitNumber} ({billingPeriod})',
-    body:
-      'Hello {tenantName} ({tenantCode}),\n\nYour {utilityType} meter reading for {propertyName} Unit {unitNumber} has been recorded for {billingPeriod}.\n\nMeter Number: {meterNumber}\nReading Date: {readingDate}\nPrevious Reading: {previousReading}\nCurrent Reading: {currentReading}\nUnits Consumed: {unitsConsumed}\nRate per Unit: {rate}\nCharge Amount: {amount}\n\nRegards,\n{companyName}\n{companyPhone}',
-  },
-  {
-    key: 'tenant_notice_email',
-    name: 'Tenant Notice Email',
-    recipientType: 'tenant',
-    description: 'General-purpose email notice to a tenant.',
-    subject: 'Notice from {companyName}',
-    body: 'Hello {tenantName},\n\n{customBody}\n\nRegards,\n{companyName}\n{companyPhone}',
-  },
-  {
-    key: 'landlord_notice_email',
-    name: 'Landlord Notice Email',
-    recipientType: 'landlord',
-    description: 'General-purpose email notice to a landlord.',
-    subject: 'Notice from {companyName}',
-    body: 'Hello {landlordName},\n\n{customBody}\n\nRegards,\n{companyName}\n{companyPhone}',
-  },
-  {
-    key: 'management_fee_invoice_email',
-    name: 'Management Fee Invoice Email',
-    recipientType: 'landlord',
-    description: 'Send a management fee invoice to the landlord with the PDF attached.',
-    subject: 'Management Fee Invoice {invoiceNumber} – {propertyName} ({billingPeriod})',
-    body: 'Hello {landlordName},\n\nPlease find attached your management fee invoice for {propertyName} covering {billingPeriod}.\n\nInvoice Number: {invoiceNumber}\nStatement Reference: {statementNumber}\nManagement Fee: {commissionAmount}\n{vatLine}Total Due: {totalDue}\n\nThis fee has been deducted from your landlord disbursement for the above period. No separate payment is required.\n\nRegards,\n{companyName}\n{companyPhone}',
-  },
-];
+// Email template bodies/subjects now live in companyModules.js (EMAIL_TEMPLATE_DEFINITIONS),
+// per-company customizable the same way SMS templates are — see mergeEmailTemplatesWithDefaults.
 
 const EMAIL_ALLOWED_TEMPLATE_KEYS = {
-  tenant_bulk: ['tenant_notice_email'],
+  tenant_bulk: ['tenant_notice_email', 'overdue_reminder_email'],
   landlord_bulk: ['landlord_notice_email'],
+  hr_employee_bulk: ['hr_employee_notice_email'],
+  sale_buyer_bulk: ['sale_buyer_notice_email'],
+  sale_agent_bulk: ['sale_agent_notice_email'],
+  inv_supplier_bulk: ['inv_supplier_notice_email'],
   processed_statement: ['landlord_statement_ready_email'],
   receipt: ['receipt_email_tenant'],
   invoice: ['invoice_email_tenant'],
@@ -503,8 +430,6 @@ const renderTemplateString = (template = '', payload = {}) => {
   };
 };
 
-const getEmailTemplateByKey = (key = '') => EMAIL_TEMPLATE_DEFINITIONS.find((template) => template.key === key) || null;
-
 const resolveRelevantSmsTemplates = (company = {}, contextType = '') => {
   const allowedKeys = new Set(SMS_ALLOWED_TEMPLATE_KEYS[contextType] || []);
   const smsProfiles = getRawSmsProfiles(company?.communication || {});
@@ -517,13 +442,17 @@ const resolveRelevantSmsTemplates = (company = {}, contextType = '') => {
     }));
 };
 
-const resolveRelevantEmailTemplates = (contextType = '') => {
+const resolveRelevantEmailTemplates = (company = {}, contextType = '') => {
   const allowedKeys = new Set(EMAIL_ALLOWED_TEMPLATE_KEYS[contextType] || []);
-  return EMAIL_TEMPLATE_DEFINITIONS.filter((template) => allowedKeys.has(template.key)).map((template) => ({
-    ...template,
-    channel: 'email',
-    enabled: true,
-  }));
+  const emailProfiles = getRawEmailProfiles(company?.communication || {});
+  return mergeEmailTemplatesWithDefaults(company?.communication?.emailTemplates || [], emailProfiles)
+    .filter((template) => allowedKeys.has(String(template?.key || '')))
+    .map((template) => ({
+      ...template,
+      body: template.messageBody,
+      channel: 'email',
+      isConfigured: Boolean(template?.enabled),
+    }));
 };
 
 export const getCommunicationPermissionTarget = (contextType = '') => CONTEXT_PERMISSION_MAP[contextType] || null;
@@ -558,7 +487,7 @@ export const getAvailableTemplates = async ({ businessId, contextType = '' }) =>
         profileStatus: primaryEmailProfile
           ? buildEmailProfileStatus({ ...primaryEmailProfile, hasPassword: Boolean(primaryEmailProfile?.passwordEncrypted) })
           : null,
-        templates: resolveRelevantEmailTemplates(contextType),
+        templates: resolveRelevantEmailTemplates(company, contextType),
       },
     },
   };
@@ -826,7 +755,7 @@ const resolveChannelTemplate = ({ company, contextType, channel, templateKey }) 
     return template;
   }
 
-  const template = resolveRelevantEmailTemplates(contextType).find((item) => item.key === templateKey);
+  const template = resolveRelevantEmailTemplates(company, contextType).find((item) => item.key === templateKey);
   if (!template) {
     const error = new Error('Email template not found or not allowed in this page context.');
     error.statusCode = 404;

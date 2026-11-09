@@ -14,6 +14,7 @@ import CarWashStaffSaving from "../models/CarWashStaffSaving.js";
 import { holdDamagesForPayout, releaseDamagesForPayout, getStaffDamagesSummary } from "../services/damagesService.js";
 import CarWashStaffDamage from "../models/CarWashStaffDamage.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const ruleTypes = new Set(["fixed", "percentage"]);
 const payoutMethods = new Set(["cash", "mpesa", "bank", "card", "other"]);
@@ -307,6 +308,18 @@ export const createCommissionPayout = async (req, res, next) => {
     if (savingsHeld > 0) messageParts.push(`Ksh ${savingsHeld.toLocaleString()} held to savings`);
     if (damagesHeld > 0) messageParts.push(`Ksh ${damagesHeld.toLocaleString()} recovered for damages`);
 
+    logAuditEvent({
+      req, company: business,
+      action: "carwash.commissions.payout",
+      category: "carwash",
+      severity: "critical",
+      targetType: "CarWashCommissionPayout",
+      targetId: payout._id,
+      targetName: payout.payoutNumber,
+      message: `Paid staff commission payout ${payout.payoutNumber} — KES ${netCash.toLocaleString()} net cash`,
+      metadata: { commissionAmount, savingsHeld, damagesHeld, netCash, staff: String(staff), method },
+    });
+
     res.status(201).json({
       success: true,
       data: { ...payout.toObject(), savingsHeld, damagesHeld, netCash },
@@ -510,6 +523,18 @@ export const reverseCommissionPayout = async (req, res, next) => {
     await payout.save();
     await releasePaymentReference({ business, reference: payout.reference, sourceModel: "CarWashCommissionPayout", sourceId: payout._id }).catch(() => {});
 
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "carwash.commissions.reverse_payout",
+      category: "carwash",
+      severity: "critical",
+      targetType: "CarWashCommissionPayout",
+      targetId: payout._id,
+      targetName: payout.payoutNumber,
+      message: `Reversed commission payout ${payout.payoutNumber}${reason ? `: ${reason}` : ""}`,
+      metadata: { amount: payout.amount, reason },
+    });
+
     res.json({
       success: true,
       message: `Commission payout ${payout.payoutNumber} reversed successfully`,
@@ -544,6 +569,18 @@ export const reverseSavingsPayout = async (req, res, next) => {
     record.reversedBy = userId;
     await record.save();
 
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "carwash.savings.reverse_payout",
+      category: "carwash",
+      severity: "critical",
+      targetType: "CarWashStaffSaving",
+      targetId: record._id,
+      targetName: record.savingsPayoutNumber || String(record._id),
+      message: `Reversed savings payout ${record.savingsPayoutNumber || record._id}${reason ? `: ${reason}` : ""}`,
+      metadata: { amount: record.amount, reason },
+    });
+
     res.json({ success: true, message: `Savings payout reversed successfully`, data: record });
   } catch (error) {
     next(error);
@@ -567,6 +604,18 @@ export const createSavingsPayout = async (req, res, next) => {
       cashbookAccountId: req.body.cashbookAccount,
       amount,
       notes:             String(req.body.notes || "").trim(),
+    });
+
+    logAuditEvent({
+      req, company: business,
+      action: "carwash.savings.payout",
+      category: "carwash",
+      severity: "critical",
+      targetType: "CarWashStaffSaving",
+      targetId: record._id,
+      targetName: record.savingsPayoutNumber || String(record._id),
+      message: `Paid out KES ${Number(record.amount || 0).toLocaleString()} savings to ${staff.name}`,
+      metadata: { amount: record.amount, staff: String(staffId) },
     });
 
     res.status(201).json({
@@ -635,6 +684,19 @@ export const resetSavings = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const result   = await CarWashStaffSaving.deleteMany({ business: new mongoose.Types.ObjectId(String(business)) });
+
+    logAuditEvent({
+      req, company: business,
+      action: "carwash.savings.reset_all",
+      category: "carwash",
+      severity: "critical",
+      targetType: "CarWashStaffSaving",
+      targetId: "",
+      targetName: "All savings records",
+      message: `Wiped all ${result.deletedCount} Car Wash savings record(s) for this company`,
+      metadata: { deletedCount: result.deletedCount },
+    });
+
     res.json({ success: true, deleted: result.deletedCount });
   } catch (error) {
     next(error);

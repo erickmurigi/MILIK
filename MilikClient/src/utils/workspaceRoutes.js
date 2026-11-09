@@ -96,7 +96,7 @@ export const WORKSPACE_CONFIG = {
     defaultRoute: '/company-setup',
     defaultTab: {
       id: 'company-setup-home',
-      title: 'Company Setup',
+      title: 'Profile',
       route: '/company-setup',
       closable: false,
     },

@@ -1,11 +1,14 @@
 import mongoose from "mongoose";
+import ChartOfAccount from "../../models/ChartOfAccount.js";
 import Company from "../../models/Company.js";
 import CoopCollection from "../../models/CoopCollection.js";
 import RentPayment from "../../models/RentPayment.js";
 import Tenant from "../../models/Tenant.js";
+import { createAutoReceipt } from "./rentPayment.js";
 import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
+import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 
 const isValidObjectId = (v)  => mongoose.Types.ObjectId.isValid(String(v || ""));
 const normalizeText  = (v)   => String(v  || "").trim();
@@ -70,6 +73,82 @@ const findTenantByCode = (businessId, tenantCode) => {
     .select("name tenantCode phone unit business")
     .populate({ path: "unit", select: "unitNumber property", populate: { path: "property", select: "propertyName" } })
     .lean();
+};
+
+// Mirrors attemptAutoReceipt in mpesaCollections.js exactly — same guard order, same shared
+// createAutoReceipt call (idempotent via claimPaymentReference inside it), same skip-reason
+// bookkeeping — just reading/writing CoopCollection + a Co-op config instead of MpesaCollection.
+const attemptAutoReceiptForCoop = async ({ stored, config }) => {
+  const tenant = stored?.tenant;
+  if (!tenant?._id) return;
+  if (stored.matchingStatus === "captured" || stored.matchingStatus === "ignored") return;
+
+  const unitId = tenant?.unit?._id || tenant?.unit;
+  if (!unitId) {
+    console.warn("[Coop-AutoReceipt] No unit on tenant=%s collection=%s — skipping", tenant._id, stored._id);
+    await CoopCollection.findByIdAndUpdate(stored._id, {
+      $set: { "metadata.autoReceiptSkipReason": "Tenant has no unit assigned" },
+    });
+    return;
+  }
+
+  const configAccountId = config?.defaultCashbookAccountId;
+  if (!configAccountId) {
+    console.warn("[Coop-AutoReceipt] No cashbook account on config — skipping collection=%s", stored._id);
+    await CoopCollection.findByIdAndUpdate(stored._id, {
+      $set: { "metadata.autoReceiptSkipReason": "Co-op B2B config has no default cashbook account" },
+    });
+    return;
+  }
+
+  try {
+    // Resolve cashbook name live from ChartOfAccount (avoids stale config cache)
+    let cashbookAccountId   = configAccountId;
+    let cashbookAccountName = config?.defaultCashbookAccountName || "Co-op Bank";
+    if (isValidObjectId(String(cashbookAccountId))) {
+      const acct = await ChartOfAccount.findOne(
+        { _id: cashbookAccountId, business: String(stored.business) },
+        { name: 1 }
+      ).lean();
+      if (acct?.name) cashbookAccountName = acct.name;
+    }
+
+    const receipt = await createAutoReceipt({
+      businessId: String(stored.business),
+      tenantId: String(tenant._id),
+      unitId: String(unitId),
+      amount: stored.amount,
+      referenceNumber: stored.transactionReferenceCode,
+      paymentDate: stored.transactionDate instanceof Date ? stored.transactionDate : new Date(),
+      cashbookAccountId,
+      cashbookAccountName,
+      configName: config?.name || "Co-op Bank B2B",
+      description: `Co-op Bank Auto – ${stored.transactionReferenceCode}${stored.payerName ? ` – ${stored.payerName}` : ""}`,
+    });
+    await CoopCollection.findByIdAndUpdate(stored._id, {
+      $set: { matchingStatus: "captured", matchedReceipt: receipt._id, "metadata.autoReceiptSkipReason": "" },
+    });
+
+    resolveUsersWithModuleAccess(stored.business, "propertyMgmt")
+      .then((userIds) => sendPushToUsers(userIds, {
+        title: "Rent payment received",
+        body: `KES ${round2(stored.amount).toLocaleString()} from ${tenant.name || "a tenant"} via Co-op Bank`,
+        data: { type: "rent_payment_received", tenantId: String(tenant._id) },
+      }))
+      .catch(() => {});
+  } catch (err) {
+    if (err.isDuplicate) {
+      await CoopCollection.findByIdAndUpdate(stored._id, {
+        $set: { matchingStatus: "captured", matchedReceipt: err.existingId, "metadata.autoReceiptSkipReason": "" },
+      });
+      console.warn("[Coop-AutoReceipt] Duplicate ref=%s linked to existing=%s", stored.transactionReferenceCode, err.existingId);
+    } else {
+      await CoopCollection.findByIdAndUpdate(stored._id, {
+        $set: { "metadata.autoReceiptSkipReason": err.message || "Auto-receipt failed" },
+      });
+      console.error("[Coop-AutoReceipt] Failed ref=%s tenant=%s: %s", stored.transactionReferenceCode, tenant._id, err.message);
+    }
+  }
 };
 
 // ─── Public callbacks (Co-op Bank calls these) ───────────────────────────────
@@ -179,7 +258,7 @@ export const handleCoopAdvise = async (req, res, next) => {
     const paymentDate   = request.PaymentDate   ? new Date(request.PaymentDate)   : null;
     const transactionDate = request.TransactionDate ? new Date(request.TransactionDate) : new Date();
 
-    await CoopCollection.create({
+    const stored = await CoopCollection.create({
       business:                company._id,
       coopConfigId:            config._id  || null,
       institutionCode:         normalizeText(config.institutionCode),
@@ -200,6 +279,13 @@ export const handleCoopAdvise = async (req, res, next) => {
       tenant:                  tenant?._id || null,
       rawPayload:              req.body,
     });
+
+    // Auto-post straight to a Receipt when the tenant was identified — mirrors M-Pesa's
+    // confirmation callback (attemptAutoReceipt), so a clean Co-op match never needs a manual
+    // "Record" click. Never throws; a skip reason is recorded on the row for a manual Record.
+    if (tenant?._id) {
+      await attemptAutoReceiptForCoop({ stored: { ...stored.toObject(), tenant }, config });
+    }
 
     return res.json(buildResponse(messageID, "000", "Payment successfully received", {
       TransactionReferenceCode: txRef,
@@ -317,6 +403,15 @@ export const assignTenantToCoopCollection = async (req, res, next) => {
     collection.tenant         = tenant?._id  || null;
     collection.matchingStatus = tenant ? "matched_tenant" : "unmatched";
     await collection.save();
+
+    // No receipt yet — attempt auto-receipt now that a tenant is known; if it fails the row
+    // stays matched_tenant (tenant is stored) for a manual Record. Mirrors
+    // assignTenantToCollection's call to attemptAutoReceipt in mpesaCollections.js.
+    if (collection.matchingStatus === "matched_tenant") {
+      const configCompany = await findCompanyByInstitution(collection.institutionCode);
+      const config = configCompany ? findConfig(configCompany, collection.institutionCode) : null;
+      await attemptAutoReceiptForCoop({ stored: { ...collection.toObject(), tenant }, config });
+    }
 
     const updated = await populateQuery(CoopCollection.findById(collection._id)).lean();
     return res.json({ success: true, data: updated });
