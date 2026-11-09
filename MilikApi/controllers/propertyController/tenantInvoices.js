@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { cleanPrefix } from "../../utils/sequenceService.js";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
@@ -641,6 +642,19 @@ const reserveScopedSequenceNumber = async ({
   throw new Error(`Could not reserve a unique ${field}. Please retry.`);
 };
 
+// Counter keys are purely numeric (the prefix is never stored in them), so changing a company's
+// configured prefix never disturbs an in-progress counter or collides with past numbers.
+const getPmsBillingPrefixes = async (businessId) => {
+  const settings = await CompanySettings.findOne({ company: businessId }).select("pmsBilling").lean();
+  const b = settings?.pmsBilling || {};
+  return {
+    invoicePrefix:         cleanPrefix(b.invoicePrefix, "INV"),
+    depositInvoicePrefix:  cleanPrefix(b.depositInvoicePrefix, "DINV"),
+    creditNotePrefix:      cleanPrefix(b.creditNotePrefix, "CN"),
+    debitNotePrefix:       cleanPrefix(b.debitNotePrefix, "DN"),
+  };
+};
+
 const preallocateInvoiceNumbers = async (businessId, items) => {
   const businessObjectId = new mongoose.Types.ObjectId(String(businessId));
   const regularIndices = [];
@@ -653,6 +667,7 @@ const preallocateInvoiceNumbers = async (businessId, items) => {
   });
 
   const result = items.map((item) => ({ ...item }));
+  const { invoicePrefix, depositInvoicePrefix } = await getPmsBillingPrefixes(businessId);
 
   const bumpCounter = async (key, count) => {
     const counter = await SequenceCounter.findOneAndUpdate(
@@ -668,7 +683,7 @@ const preallocateInvoiceNumbers = async (businessId, items) => {
       ? bumpCounter("tenant_invoice_number", regularIndices.length).then((endSeq) => {
           const startSeq = endSeq - regularIndices.length + 1;
           regularIndices.forEach((itemIndex, i) => {
-            result[itemIndex] = { ...result[itemIndex], invoiceNumber: `INV${String(startSeq + i).padStart(5, "0")}` };
+            result[itemIndex] = { ...result[itemIndex], invoiceNumber: `${invoicePrefix}${String(startSeq + i).padStart(5, "0")}` };
           });
         })
       : Promise.resolve(),
@@ -676,7 +691,7 @@ const preallocateInvoiceNumbers = async (businessId, items) => {
       ? bumpCounter("tenant_deposit_invoice_number", depositIndices.length).then((endSeq) => {
           const startSeq = endSeq - depositIndices.length + 1;
           depositIndices.forEach((itemIndex, i) => {
-            result[itemIndex] = { ...result[itemIndex], invoiceNumber: `DINV${String(startSeq + i).padStart(5, "0")}` };
+            result[itemIndex] = { ...result[itemIndex], invoiceNumber: `${depositInvoicePrefix}${String(startSeq + i).padStart(5, "0")}` };
           });
         })
       : Promise.resolve(),
@@ -691,11 +706,12 @@ const resolveInvoiceNumber = async (businessId, providedInvoiceNumber, category 
 
   const normalizedCategory = String(category || "").toUpperCase();
   const isDepositInvoice = normalizedCategory === "DEPOSIT_CHARGE";
+  const { invoicePrefix, depositInvoicePrefix } = await getPmsBillingPrefixes(businessId);
 
   return reserveScopedSequenceNumber({
     businessId,
     key: isDepositInvoice ? "tenant_deposit_invoice_number" : "tenant_invoice_number",
-    prefix: isDepositInvoice ? "DINV" : "INV",
+    prefix: isDepositInvoice ? depositInvoicePrefix : invoicePrefix,
     model: TenantInvoice,
     field: "invoiceNumber",
   });
@@ -705,10 +721,10 @@ const resolveNoteNumber = async (businessId, noteType, providedNoteNumber) => {
   const normalized = String(providedNoteNumber || "").trim();
   if (normalized) return normalized;
 
-  const prefix = String(noteType || "").toUpperCase() === "CREDIT_NOTE" ? "CN" : "DN";
-  const sequenceKey = String(noteType || "").toUpperCase() === "CREDIT_NOTE"
-    ? "tenant_credit_note_number"
-    : "tenant_debit_note_number";
+  const isCreditNote = String(noteType || "").toUpperCase() === "CREDIT_NOTE";
+  const { creditNotePrefix, debitNotePrefix } = await getPmsBillingPrefixes(businessId);
+  const prefix = isCreditNote ? creditNotePrefix : debitNotePrefix;
+  const sequenceKey = isCreditNote ? "tenant_credit_note_number" : "tenant_debit_note_number";
 
   return reserveScopedSequenceNumber({
     businessId,

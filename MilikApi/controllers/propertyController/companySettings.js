@@ -3,6 +3,7 @@ import ChartOfAccount from "../../models/ChartOfAccount.js";
 import mongoose from "mongoose";
 import { createError } from "../../utils/error.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
+import { cleanPrefix } from "../../utils/sequenceService.js";
 import {
   resolveConfiguredAccountingDefaultAccount,
   validateAccountingDefaultAccount,
@@ -1410,6 +1411,56 @@ export const updateIncomeRules = async (req, res, next) => {
     res.status(200).json({
       message: "Income rules updated successfully",
       incomeRules: settings.incomeRules,
+      settings,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const PMS_BILLING_PREFIX_FIELDS = {
+  invoicePrefix:         "INV",
+  depositInvoicePrefix:  "DINV",
+  creditNotePrefix:      "CN",
+  debitNotePrefix:       "DN",
+  receiptPrefix:         "REC",
+  landlordReceiptPrefix: "LRC",
+};
+
+export const updatePmsBillingPrefixes = async (req, res, next) => {
+  try {
+    const businessId = resolveAuthorizedBusinessId(req);
+    let settings = await findCompanySettings(businessId);
+    if (!settings) {
+      settings = await createSettingsIfMissing(businessId);
+    }
+
+    const incoming = req.body || {};
+    for (const [field, fallback] of Object.entries(PMS_BILLING_PREFIX_FIELDS)) {
+      if (incoming[field] === undefined) continue;
+      settings.set(`pmsBilling.${field}`, cleanPrefix(incoming[field], fallback));
+    }
+
+    settings.markModified("pmsBilling");
+    await settings.save();
+    invalidateSettingsCache(String(businessId));
+
+    await logAuditEvent({
+      req,
+      company: businessId,
+      action: "settings.pms_billing_prefixes.update",
+      category: "settings",
+      severity: "important",
+      targetType: "CompanySettings",
+      targetId: settings._id,
+      targetName: "PMS document numbering",
+      message: "Updated PMS document numbering prefixes",
+      metadata: { fields: Object.keys(incoming).filter((k) => k in PMS_BILLING_PREFIX_FIELDS) },
+    });
+
+    res.status(200).json({
+      message: "Document numbering prefixes updated successfully",
+      pmsBilling: settings.pmsBilling,
       settings,
     });
   } catch (err) {

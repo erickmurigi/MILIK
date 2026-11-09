@@ -14,6 +14,9 @@ const invPOSSettingsSchema = new mongoose.Schema(
     vatPIN:            { type: String, trim: true, default: "" },
     kraETIMSEnabled:   { type: Boolean, default: false },
     decimalPlaces:     { type: Number, default: 2, min: 0, max: 4 },
+    // Convenience only — used to auto-suggest a selling price from cost price when a product is
+    // created/edited. Never enforced or recalculated elsewhere.
+    defaultMarkupPercent: { type: Number, default: 0, min: 0, max: 1000 },
   },
   { timestamps: true }
 );

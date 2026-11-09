@@ -35,6 +35,7 @@ import {
   updateIncomeRules,
   updateExpenseApprovalSettings,
   updateTerminology,
+  updatePmsBillingPrefixes,
 } from "../controllers/propertyController/companySettings.js";
 import { processAutoRentInvoices } from "../services/autoRentInvoicingService.js";
 import { verifyUser, verifySetupAccess, canAccessCompanyId } from "../controllers/verifyToken.js";
@@ -113,6 +114,9 @@ router.put("/:businessId/expense-approval-settings", verifySetupAccess, updateEx
 
 // Terminology — setup/admin only
 router.patch("/:businessId/terminology", verifySetupAccess, updateTerminology);
+
+// PMS Document Numbering Prefixes — setup/admin only
+router.put("/:businessId/pms-billing-prefixes", verifySetupAccess, updatePmsBillingPrefixes);
 
 // Auto Invoicing — setup/admin only
 router.put("/:businessId/auto-invoicing", verifySetupAccess, updateAutoInvoicing);

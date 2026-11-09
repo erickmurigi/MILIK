@@ -40,6 +40,7 @@ import {
   MODULE_KEY_MAP,
   makeDefaultAssignment,
   applyProfileToAssignment,
+  applyRoleToAssignment,
 } from '../../utils/userProfileAssignment';
 
 const PROFILE_OPTIONS = [
@@ -178,6 +179,7 @@ export default function AddUserPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [branchesByCompany, setBranchesByCompany] = useState({});
+  const [rolesByCompany, setRolesByCompany] = useState({});
   // Keyed `${companyId}:${sectionId}` — each company assignment collapses independently.
   const [openSections, setOpenSections] = useState(() => new Set());
   const [showPw, setShowPw] = useState(false);
@@ -277,6 +279,7 @@ export default function AddUserPage() {
   }, [id, isEditing, isSystemAdmin, currentCompany?._id]);
 
   const loadedBranchCompanies = useRef(new Set());
+  const loadedRoleCompanies = useRef(new Set());
   useEffect(() => {
     const carwashCompanyIds = form.companyAssignments
       .filter((a) => {
@@ -301,6 +304,20 @@ export default function AddUserPage() {
         .catch(() => setBranchesByCompany((prev) => ({ ...prev, [companyId]: [] })));
     });
   }, [form.companyAssignments, companies]);
+
+  useEffect(() => {
+    const companyIds = form.companyAssignments
+      .map((a) => a.company)
+      .filter((companyId) => companyId && !loadedRoleCompanies.current.has(companyId));
+
+    companyIds.forEach((companyId) => {
+      loadedRoleCompanies.current.add(companyId);
+      adminRequests
+        .get('/roles', { params: { company: companyId } })
+        .then((res) => setRolesByCompany((prev) => ({ ...prev, [companyId]: Array.isArray(res?.data) ? res.data : [] })))
+        .catch(() => setRolesByCompany((prev) => ({ ...prev, [companyId]: [] })));
+    });
+  }, [form.companyAssignments]);
 
   const availableCompanies = useMemo(() => {
     if (isSystemAdmin) return companies;
@@ -935,6 +952,25 @@ export default function AddUserPage() {
                               <span className="inline-flex items-center gap-1 bg-amber-100 px-2 py-0.5 text-[9px] font-extrabold text-amber-700">
                                 <FaExclamationTriangle size={8} /> {totalUnreviewed} new — not yet reviewed
                               </span>
+                            )}
+                            {(rolesByCompany[assignment.company] || []).length > 0 && (
+                              <>
+                                <div className="h-3 w-px bg-slate-200" />
+                                <span className="text-[10px] font-bold text-slate-500">Role:</span>
+                                <AppSelect
+                                  value=""
+                                  placeholder="Apply a role…"
+                                  onChange={(roleId) => {
+                                    if (!roleId) return;
+                                    const role = (rolesByCompany[assignment.company] || []).find((r) => r._id === roleId);
+                                    if (!role) return;
+                                    updateAssignment(assignment.company, (current) => applyRoleToAssignment(role, current));
+                                  }}
+                                  options={(rolesByCompany[assignment.company] || []).map((r) => ({ value: r._id, label: r.name }))}
+                                  size="sm"
+                                  className="w-40"
+                                />
+                              </>
                             )}
                             <div className="h-3 w-px bg-slate-200" />
                             <span className="text-[10px] font-bold text-slate-500">Quick set:</span>

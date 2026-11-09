@@ -43,7 +43,7 @@ const buildCompanyIds = (payload = {}) => {
   return [...new Set([primary, ...accessible, ...fromAssignments].filter(Boolean))];
 };
 
-const enabledModuleAccessDefaults = (company = {}) => {
+export const enabledModuleAccessDefaults = (company = {}) => {
   const modules = normalizeCompanyModules(company?.modules || {});
   const keyMap = {
     propertyManagement: 'propertyMgmt',
@@ -75,7 +75,7 @@ const enabledModuleAccessDefaults = (company = {}) => {
   }, {});
 };
 
-const sanitizeModuleAccess = (company = {}, rawAccess = {}) => {
+export const sanitizeModuleAccess = (company = {}, rawAccess = {}) => {
   const defaults = enabledModuleAccessDefaults(company);
   const allowedValues = new Set(['Not allowed', 'View only', 'Full access']);
   const next = { ...defaults };

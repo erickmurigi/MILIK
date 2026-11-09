@@ -293,6 +293,20 @@ export const updateUseAdvocates = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Company-wide default for who remits WHT on a commission paid out through an advocate's trust
+// account. Overridable per-advocate (SaleAdvocate.whtHandledBy) — this is just the fallback.
+export const updateAdvocateDefaults = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const { whtHandledBy } = req.body;
+    if (!["advocate", "agent"].includes(whtHandledBy)) return next(createError(400, 'whtHandledBy must be "advocate" or "agent"'));
+    const settings = await ensureSettings(business);
+    settings.advocateDefaults.whtHandledBy = whtHandledBy;
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+
 // Every code in PS_ACCOUNT_TEMPLATES, for the Settings page to render one row per account without a
 // second, hand-maintained copy of the registry that could drift out of sync. Each row is enriched with
 // `resolvedAccount` — exactly what resolvePSAccount would use right now, override or system default —

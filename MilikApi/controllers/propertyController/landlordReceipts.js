@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 import LandlordReceipt, { RECEIPT_CATEGORIES, PAYMENT_METHODS } from "../../models/LandlordReceipt.js";
+import CompanySettings from "../../models/CompanySettings.js";
+import { cleanPrefix } from "../../utils/sequenceService.js";
 import Landlord from "../../models/Landlord.js";
 import LandlordAdvancement from "../../models/LandlordAdvancement.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
@@ -38,12 +40,14 @@ const populateQuery = (query) =>
     .populate("reversedBy", "surname otherNames email");
 
 const generateReceiptNumber = async (businessId) => {
+  const settings = await CompanySettings.findOne({ company: businessId }).select("pmsBilling").lean();
+  const prefix = cleanPrefix(settings?.pmsBilling?.landlordReceiptPrefix, "LRC");
   const counter = await SequenceCounter.findOneAndUpdate(
     { business: String(businessId), key: "landlord_receipt" },
     { $inc: { sequence: 1 } },
     { upsert: true, new: true }
   ).lean();
-  return `LRC${String(counter.sequence).padStart(5, "0")}`;
+  return `${prefix}${String(counter.sequence).padStart(5, "0")}`;
 };
 
 const resolveCashbookAccount = async ({ businessId, cashbook, paymentMethod }) => {

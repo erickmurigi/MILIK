@@ -69,6 +69,16 @@ export const makeDefaultAssignment = (company) => {
 // defended against the way an external advocate's account should be.
 export const VIEW_ONLY_PROPERTY_SALE_ROLES = new Set(['advocate']);
 
+// A Role (MilikApi `Role` model, business-scoped, admin-editable under Operational Settings) is
+// already fully sanitized server-side (sanitizePermissionMap/sanitizeModuleAccess), so applying it
+// is a straight copy — same "copy once, then the assignment drifts independently" semantics as
+// applyProfileToAssignment above, just sourced from a saved preset instead of a hardcoded one.
+export const applyRoleToAssignment = (role, assignment) => ({
+  ...assignment,
+  permissions: role?.permissions || buildEmptyPermissionMap(),
+  moduleAccess: { ...(role?.moduleAccess || {}) },
+});
+
 export const applyProfileToAssignment = (profile, assignment, company) => {
   const roleMap = PROFILE_MODULE_ROLES[profile] || {};
   const enabledModuleKeys = getEnabledCompanyModuleKeys(company);

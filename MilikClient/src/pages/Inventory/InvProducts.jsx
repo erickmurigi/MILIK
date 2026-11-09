@@ -201,6 +201,16 @@ const InvProducts = () => {
     staleTime: 5 * 60_000,
   });
 
+  const { data: posSettings } = useQuery({
+    queryKey: ['inv-pos-settings-ref'],
+    queryFn: () => inventoryApi.getPOSSettings(),
+    staleTime: 5 * 60_000,
+  });
+  const defaultMarkupPercent = Number(posSettings?.defaultMarkupPercent || 0);
+  // Tracks whether the user has directly edited Selling Price in the open modal — once they have,
+  // changing Cost Price stops overwriting it. Reset whenever the modal opens for add/edit.
+  const [sellingPriceTouched, setSellingPriceTouched] = useState(false);
+
   const { data: prodData, isLoading: loading, error, refetch } = useQuery({
     queryKey: ['inv-products', debSearch, categoryFilter, statusFilter, trackFilter, vatFilter, page, pageSize],
     queryFn: async () => {
@@ -322,9 +332,10 @@ const InvProducts = () => {
     };
   };
 
-  const openAdd = () => { setEditing(null); setForm(emptyForm()); setShowModal(true); };
+  const openAdd = () => { setEditing(null); setForm(emptyForm()); setSellingPriceTouched(false); setShowModal(true); };
   const openEdit = (p) => {
     setEditing(p);
+    setSellingPriceTouched(true); // existing product already has a real selling price — never auto-overwrite it
     setForm({
       name: p.name, sku: p.sku || "", barcode: p.barcode || "",
       category: p.category?._id || p.category || "",
@@ -379,6 +390,21 @@ const InvProducts = () => {
 
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
   const setCheck = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.checked }));
+  const setCostPrice = (e) => {
+    const value = e.target.value;
+    setForm((f) => {
+      const next = { ...f, costPrice: value };
+      if (!sellingPriceTouched && defaultMarkupPercent > 0 && value !== "") {
+        const suggested = Number(value) * (1 + defaultMarkupPercent / 100);
+        next.sellingPrice = Number.isFinite(suggested) ? suggested.toFixed(2) : f.sellingPrice;
+      }
+      return next;
+    });
+  };
+  const setSellingPrice = (e) => {
+    setSellingPriceTouched(true);
+    setForm((f) => ({ ...f, sellingPrice: e.target.value }));
+  };
 
   const hasFilters = !!(search || categoryFilter || statusFilter || trackFilter || vatFilter);
   const selCount     = selectedIds.size;
@@ -675,11 +701,14 @@ const InvProducts = () => {
 
             <div>
               <label className={labelClass}>Cost Price (KES)</label>
-              <input type="number" step="0.01" min="0" className={inputClass} value={form.costPrice} onChange={set("costPrice")} placeholder="0.00" />
+              <input type="number" step="0.01" min="0" className={inputClass} value={form.costPrice} onChange={setCostPrice} placeholder="0.00" />
             </div>
             <div>
               <label className={labelClass}>Selling Price (KES) *</label>
-              <input required type="number" step="0.01" min="0" className={inputClass} value={form.sellingPrice} onChange={set("sellingPrice")} placeholder="0.00" />
+              <input required type="number" step="0.01" min="0" className={inputClass} value={form.sellingPrice} onChange={setSellingPrice} placeholder="0.00" />
+              {!sellingPriceTouched && defaultMarkupPercent > 0 && (
+                <p className="mt-0.5 text-[10px] text-slate-400">Suggested from {defaultMarkupPercent}% default markup — edit freely.</p>
+              )}
             </div>
             <div>
               <AppSelect label="VAT Rate" value={form.vatRate} onChange={(v) => setForm((f) => ({ ...f, vatRate: v ?? "" }))} options={VAT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))} size="md" />

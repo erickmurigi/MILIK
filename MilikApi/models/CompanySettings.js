@@ -441,11 +441,21 @@ const CompanySettingsSchema = new mongoose.Schema(
       }, { _id: false }),
       default: () => ({}),
     },
+    // PMS document numbering prefixes. Every default matches the literal that was hardcoded before
+    // this existed (INV/DINV/CN/DN/REC/LRC) — a company that never touches this keeps today's exact
+    // numbering, since the underlying sequence counters are keyed independently of the prefix string.
+    pmsBilling: {
+      type: new mongoose.Schema({
+        invoicePrefix:         { type: String, default: "INV",  trim: true },
+        depositInvoicePrefix:  { type: String, default: "DINV", trim: true },
+        creditNotePrefix:      { type: String, default: "CN",   trim: true },
+        debitNotePrefix:       { type: String, default: "DN",   trim: true },
+        receiptPrefix:         { type: String, default: "REC",  trim: true },
+        landlordReceiptPrefix: { type: String, default: "LRC",  trim: true },
+      }, { _id: false }),
+      default: () => ({}),
+    },
     mriRate: { type: Number, default: 0.075, min: 0, max: 1 },
-    currencyCode: { type: String, default: "KES" },
-    decimalPlaces: { type: Number, default: 2 },
-    timezone: { type: String, default: "Africa/Nairobi" },
-    dateFormat: { type: String, default: "DD/MM/YYYY" },
     isActive: { type: Boolean, default: true },
     terminology: {
       type: Map,

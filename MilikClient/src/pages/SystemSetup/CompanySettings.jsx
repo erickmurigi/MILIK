@@ -10,6 +10,7 @@ import DashboardLayout from "../../components/Layout/DashboardLayout";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import SalePropertyTypeEditor from "./SalePropertyTypeEditor";
+import RoleEditor from "./RoleEditor";
 import TierListEditor from "../PropertySale/TierListEditor";
 import { useConfirm } from "../../context/ConfirmContext";
 import { adminRequests, getErrorMessage as extractErrorMessage } from "../../utils/requestMethods";
@@ -48,6 +49,8 @@ import {
   FaChevronUp,
   FaImage,
   FaTrash,
+  FaEnvelope,
+  FaShieldAlt,
 } from "react-icons/fa";
 import Spinner from "../../components/common/Spinner";
 
@@ -137,9 +140,9 @@ const TAB_CONFIG = {
     icon: FaCheck,
     // accountsPayableAccount here is the generic fallback payable used by ANY voucher line with no
     // payable of its own (paymentVoucher.js's resolveHeaderPayable) — not a propertyManagement-only
-    // concept. A company running only propertySale/accounts had no way to reach this tab at all,
-    // meaning no way to set that default; added so they can.
-    requiredModules: ["propertyManagement", "hr", "inventory", "propertySale", "accounts"],
+    // concept. A company running only propertySale/accounts/carwash had no way to reach this tab at
+    // all, meaning no way to set that default; added so they can.
+    requiredModules: ["propertyManagement", "hr", "inventory", "propertySale", "accounts", "carwash"],
     module: "financial",
   },
   autoInvoicing: {
@@ -163,6 +166,13 @@ const TAB_CONFIG = {
   penaltyRules: {
     label: "Late Payment Rules",
     icon: FaClock,
+    requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
+  },
+  pmsNumbering: {
+    label: "Document Numbering",
+    icon: FaReceipt,
+    custom: true,
     requiredModules: ["propertyManagement"],
     module: "propertyManagement",
   },
@@ -226,6 +236,12 @@ const TAB_CONFIG = {
     requiredModules: ["propertySale"],
     module: "propertySale",
   },
+  saleCommTemplates: {
+    label: "Communication Templates",
+    icon: FaCog,
+    requiredModules: ["propertySale"],
+    module: "propertySale",
+  },
   invPOSSettings: {
     label: "POS & Receipt",
     icon: FaReceipt,
@@ -252,9 +268,49 @@ const TAB_CONFIG = {
     requiredModules: ["hr"],
     module: "hr",
   },
+  hrLeaveTypes: {
+    label: "Leave Types",
+    icon: FaCalendarAlt,
+    custom: true,
+    requiredModules: ["hr"],
+    module: "hr",
+  },
+  hrAppraisalCycles: {
+    label: "Appraisal Cycles",
+    icon: FaCalendarAlt,
+    custom: true,
+    requiredModules: ["hr"],
+    module: "hr",
+  },
+  hrKpiLibrary: {
+    label: "KPI Library",
+    icon: FaBalanceScale,
+    custom: true,
+    requiredModules: ["hr"],
+    module: "hr",
+  },
+  hrHolidays: {
+    label: "Public Holidays",
+    icon: FaCalendarAlt,
+    custom: true,
+    requiredModules: ["hr"],
+    module: "hr",
+  },
   terminology: {
     label: "Terminology",
     icon: FaTag,
+    custom: true,
+    module: "system",
+  },
+  communications: {
+    label: "Communications",
+    icon: FaEnvelope,
+    custom: true,
+    module: "system",
+  },
+  roles: {
+    label: "Roles",
+    icon: FaShieldAlt,
     custom: true,
     module: "system",
   },
@@ -265,16 +321,17 @@ const TAB_CONFIG = {
 const SIDEBAR_GROUPS = [
   { label: "Property Setup",           items: ["unitTypes", "deposits", "periods"] },
   { label: "Utilities & Maintenance",  items: ["utilities", "maintenanceCategories"] },
-  { label: "Billing Rules",            items: ["tax", "incomeRules", "penaltyRules", "autoInvoicing", "autoReceiptSms"] },
+  { label: "Billing Rules",            items: ["tax", "incomeRules", "penaltyRules", "autoInvoicing", "autoReceiptSms", "pmsNumbering"] },
   { label: "Accounting Defaults",      items: ["accounting"] },
   { label: "Expense Setup",            items: ["expenseCategories", "expenses"] },
   { label: "Pipeline & Leads",         items: ["saleStages", "saleSources"] },
-  { label: "Listings & Commission",    items: ["salePropertyTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule"] },
+  { label: "Listings & Commission",    items: ["salePropertyTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleCommTemplates"] },
   { label: "Access & Mode",            items: ["saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode"] },
   { label: "POS & Receipts",           items: ["invPOSSettings"] },
   { label: "Operations",               items: ["cwOperations"] },
   { label: "Payroll Setup",            items: ["hrPayrollComponents", "hrStatutoryRates"] },
-  { label: "General",                  items: ["terminology"] },
+  { label: "HR Policies",              items: ["hrLeaveTypes", "hrAppraisalCycles", "hrKpiLibrary", "hrHolidays"] },
+  { label: "General",                  items: ["terminology", "communications", "roles"] },
 ];
 
 // Top-level module tabs — order shown, gated by the real company modules (OR semantics, like
@@ -300,13 +357,31 @@ const emptyForms = {
   saleStages:        { name: "" },
   saleSources:       { name: "" },
   salePropertyTypes: { name: "", fields: [], hiddenFields: [] },
+  saleCommTemplates: { name: "", channel: "sms", context: "lead", subject: "", body: "", isActive: true },
 };
 
 const SALE_TAB_ENDPOINTS = {
   saleStages:        "pipeline-stages",
   saleSources:       "lead-sources",
   salePropertyTypes: "property-types",
+  saleCommTemplates: "comm-templates",
 };
+
+// Subset of SALE_TAB_ENDPOINTS that also has a seed-from-defaults endpoint on the backend
+// (loadDefaults' ENDPOINT_TO_KEY) — comm-templates has no defaults to seed, so it's excluded here
+// to avoid showing a "Load Defaults" button that would always 400.
+const SALE_SEEDABLE_TABS = new Set(["saleStages", "saleSources", "salePropertyTypes"]);
+
+const SALE_COMM_CHANNEL_OPTIONS = [
+  { value: "sms", label: "SMS" },
+  { value: "email", label: "Email" },
+];
+
+const SALE_COMM_CONTEXT_OPTIONS = [
+  { value: "buyer", label: "Buyer" },
+  { value: "deal", label: "Deal" },
+  { value: "lead", label: "Lead" },
+];
 
 const toClientTaxCodeId = (value, fallback) => {
   if (!value) return fallback;
@@ -606,7 +681,7 @@ const INV_POS_DEFAULTS = {
   receiptHeader: "", receiptFooter: "Thank you for your business!",
   showVATBreakdown: true, showCashierName: true, showReceiptNumber: true,
   autoReceiptPrint: false, currency: "KES", currencySymbol: "Ksh",
-  vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2,
+  vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0,
 };
 
 const COLLECTION_COLUMNS = {
@@ -620,6 +695,7 @@ const COLLECTION_COLUMNS = {
   saleStages:        ["#", "Stage Name", "Status", "Actions"],
   saleSources:       ["Source Name", "Status", "Actions"],
   salePropertyTypes: ["Type Name", "Extra Fields", "Status", "Actions"],
+  saleCommTemplates: ["Name", "Channel", "Context", "Status", "Actions"],
 };
 
 const DEFAULT_UNIT_TYPES_SEED = [
@@ -734,7 +810,7 @@ const mapPenaltyRuleToForm = (rule) => ({
   minimumBalance: Number(rule?.minimumBalance || 0),
   maximumBalance: Number(rule?.maximumBalance || 0),
   maximumPenaltyCap: Number(rule?.maximumPenaltyCap || 0),
-  applyAutomatically: false,
+  applyAutomatically: rule?.applyAutomatically === true,
   repeatFrequency: rule?.repeatFrequency || "manual",
   notes: rule?.notes || "",
 });
@@ -1276,6 +1352,9 @@ const CompanySettings = () => {
   // the payroll-components and statutory-rates records themselves live there, not duplicated here.
   const [hrPayComponents, setHrPayComponents] = useState([]);
   const [hrStatutory, setHrStatutory] = useState(null);
+  const [hrLeaveTypes, setHrLeaveTypes] = useState([]);
+  const [hrAppraisalCycles, setHrAppraisalCycles] = useState([]);
+  const [hrKpis, setHrKpis] = useState([]);
   const [loadingHr, setLoadingHr] = useState(false);
 
   const [cwCashbooks, setCwCashbooks] = useState([]);
@@ -1317,6 +1396,11 @@ const CompanySettings = () => {
   const [autoReceiptSms, setAutoReceiptSms] = useState({ enabled: false });
   const [savingAutoReceiptSms, setSavingAutoReceiptSms] = useState(false);
   const [incomeRules, setIncomeRules] = useState({ latePenaltyBeneficiary: "manager", leaseFeeBeneficiary: "manager", manualReceiptConfirmation: "on_review" });
+  const [pmsBillingForm, setPmsBillingForm] = useState({
+    invoicePrefix: "INV", depositInvoicePrefix: "DINV", creditNotePrefix: "CN",
+    debitNotePrefix: "DN", receiptPrefix: "REC", landlordReceiptPrefix: "LRC",
+  });
+  const [savingPmsBilling, setSavingPmsBilling] = useState(false);
   const [savingIncomeRules, setSavingIncomeRules] = useState(false);
   const [expenseApprovalThreshold, setExpenseApprovalThreshold] = useState("");
   const [savingExpenseApproval, setSavingExpenseApproval] = useState(false);
@@ -1343,6 +1427,18 @@ const CompanySettings = () => {
   const [editingPenaltyRuleId, setEditingPenaltyRuleId] = useState("");
   const [showPenaltyRuleModal, setShowPenaltyRuleModal] = useState(false);
   const [savingPenaltyRule, setSavingPenaltyRule] = useState(false);
+
+  const [holidays, setHolidays] = useState([]);
+  const [loadingHolidays, setLoadingHolidays] = useState(false);
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
+  const [editingHolidayId, setEditingHolidayId] = useState("");
+  const [holidayForm, setHolidayForm] = useState({ name: "", date: "", recurringYearly: false, isActive: true });
+  const [savingHoliday, setSavingHoliday] = useState(false);
+
+  const [rolesList, setRolesList] = useState([]);
+  const [loadingRoles, setLoadingRoles] = useState(false);
+  const [showRoleEditor, setShowRoleEditor] = useState(false);
+  const [editingRole, setEditingRole] = useState(null);
 
   useEffect(() => {
     if (!visibleTabKeys.size) return;
@@ -1401,6 +1497,15 @@ const CompanySettings = () => {
       setExpenseApprovalThreshold(
         response.data?.expenseApprovalThreshold != null ? String(response.data.expenseApprovalThreshold) : ""
       );
+      const pb = response.data?.pmsBilling || {};
+      setPmsBillingForm({
+        invoicePrefix:         pb.invoicePrefix         || "INV",
+        depositInvoicePrefix:  pb.depositInvoicePrefix  || "DINV",
+        creditNotePrefix:      pb.creditNotePrefix      || "CN",
+        debitNotePrefix:       pb.debitNotePrefix       || "DN",
+        receiptPrefix:         pb.receiptPrefix         || "REC",
+        landlordReceiptPrefix: pb.landlordReceiptPrefix || "LRC",
+      });
     } catch (error) {
       toast.error(extractErrorMessage(error));
     } finally {
@@ -1499,6 +1604,7 @@ const CompanySettings = () => {
           vatPIN:            d.vatPIN            ?? "",
           kraETIMSEnabled:   d.kraETIMSEnabled   ?? false,
           decimalPlaces:     d.decimalPlaces     ?? 2,
+          defaultMarkupPercent: d.defaultMarkupPercent ?? 0,
         });
         setDirtyInvPOS(false);
       }
@@ -1567,7 +1673,11 @@ const CompanySettings = () => {
   const saveInvPOSSettings = async () => {
     setSavingInvPOS(true);
     try {
-      await inventoryApi.updatePOSSettings({ ...invPOSForm, decimalPlaces: Number(invPOSForm.decimalPlaces) });
+      await inventoryApi.updatePOSSettings({
+        ...invPOSForm,
+        decimalPlaces: Number(invPOSForm.decimalPlaces),
+        defaultMarkupPercent: Number(invPOSForm.defaultMarkupPercent) || 0,
+      });
       toast.success("POS settings saved.");
       setDirtyInvPOS(false);
     } catch (err) {
@@ -1590,12 +1700,18 @@ const CompanySettings = () => {
     if (!hasCompanyModule(currentCompany, "hr") || !currentCompany?._id) return;
     setLoadingHr(true);
     try {
-      const [componentsRes, statutoryRes] = await Promise.all([
+      const [componentsRes, statutoryRes, leaveTypesRes, cyclesRes, kpisRes] = await Promise.all([
         adminRequests.get("/hr/pay-components"),
         adminRequests.get("/hr/statutory-config"),
+        adminRequests.get("/hr/leave-types"),
+        adminRequests.get("/hr/appraisal-cycles"),
+        adminRequests.get("/hr/kpis"),
       ]);
       setHrPayComponents(Array.isArray(componentsRes?.data) ? componentsRes.data : []);
       setHrStatutory(statutoryRes?.data || null);
+      setHrLeaveTypes(Array.isArray(leaveTypesRes?.data) ? leaveTypesRes.data : []);
+      setHrAppraisalCycles(Array.isArray(cyclesRes?.data) ? cyclesRes.data : []);
+      setHrKpis(Array.isArray(kpisRes?.data) ? kpisRes.data : []);
     } catch { /* summary cards degrade to "—" on failure; not worth a toast for a read-only summary */ }
     finally { setLoadingHr(false); }
   }, [currentCompany]);
@@ -1617,6 +1733,26 @@ const CompanySettings = () => {
     } catch { setPenaltyAccounts([]); }
   }, [currentCompany?._id]);
 
+  const loadHolidays = useCallback(async () => {
+    if (!currentCompany?._id) return;
+    setLoadingHolidays(true);
+    try {
+      const res = await adminRequests.get("/hr/holidays", { params: { includeInactive: "true" } });
+      setHolidays(Array.isArray(res?.data) ? res.data : []);
+    } catch { setHolidays([]); }
+    finally { setLoadingHolidays(false); }
+  }, [currentCompany?._id]);
+
+  const loadRolesList = useCallback(async () => {
+    if (!currentCompany?._id) return;
+    setLoadingRoles(true);
+    try {
+      const res = await adminRequests.get("/roles", { params: { includeInactive: "true" } });
+      setRolesList(Array.isArray(res?.data) ? res.data : []);
+    } catch { setRolesList([]); }
+    finally { setLoadingRoles(false); }
+  }, [currentCompany?._id]);
+
   useEffect(() => {
     if (activeTab === "accounting" || activeTab === "hrAccounting" || activeTab === "expenses") {
       loadChartAccounts();
@@ -1629,7 +1765,13 @@ const CompanySettings = () => {
       loadPenaltyRules();
       loadPenaltyAccounts();
     }
-  }, [loadChartAccounts, loadPenaltyRules, loadPenaltyAccounts, loadSaleAccountTemplates, loadCwAccountTemplates, activeTab]);
+    if (activeTab === "hrHolidays") {
+      loadHolidays();
+    }
+    if (activeTab === "roles") {
+      loadRolesList();
+    }
+  }, [loadChartAccounts, loadPenaltyRules, loadPenaltyAccounts, loadHolidays, loadRolesList, loadSaleAccountTemplates, loadCwAccountTemplates, activeTab]);
 
   const activeCounts = useMemo(
     () => ({
@@ -1643,6 +1785,7 @@ const CompanySettings = () => {
       saleStages:        (saleSettings?.pipelineStages || []).filter((i) => i.isActive !== false).length,
       saleSources:       (saleSettings?.leadSources    || []).filter((i) => i.isActive !== false).length,
       salePropertyTypes: (saleSettings?.propertyTypes  || []).filter((i) => i.isActive !== false).length,
+      saleCommTemplates: (saleSettings?.commTemplates  || []).filter((i) => i.isActive !== false).length,
     }),
     [settings, saleSettings]
   );
@@ -1734,6 +1877,7 @@ const CompanySettings = () => {
     saleStages:        [...(saleSettings?.pipelineStages || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     saleSources:       saleSettings?.leadSources    || [],
     salePropertyTypes: saleSettings?.propertyTypes  || [],
+    saleCommTemplates: saleSettings?.commTemplates  || [],
   }), [settings, saleSettings]);
 
   const expenseCategoryNameById = useMemo(
@@ -1754,9 +1898,21 @@ const CompanySettings = () => {
       const name = String(formData?.name || "").trim();
       if (!name) { toast.error("Name is required before saving."); return; }
       // A property type also carries its extra fields and the standard fields it leaves out
-      const body = modalTab === "salePropertyTypes"
-        ? { name, fields: formData.fields || [], hiddenFields: formData.hiddenFields || [] }
-        : { name };
+      let body = { name };
+      if (modalTab === "salePropertyTypes") {
+        body = { name, fields: formData.fields || [], hiddenFields: formData.hiddenFields || [] };
+      } else if (modalTab === "saleCommTemplates") {
+        if (!formData.channel || !formData.context) { toast.error("Channel and context are required."); return; }
+        if (!String(formData.body || "").trim()) { toast.error("Template body is required."); return; }
+        body = {
+          name,
+          channel: formData.channel,
+          context: formData.context,
+          subject: formData.channel === "email" ? String(formData.subject || "").trim() : "",
+          body: String(formData.body || "").trim(),
+          isActive: formData.isActive !== false,
+        };
+      }
       if (body.fields?.some((f) => !String(f.label || "").trim())) { toast.error("Every extra field needs a name."); return; }
       if (body.fields?.some((f) => f.kind === "select" && !(f.options || []).length)) { toast.error("A list field needs at least one choice."); return; }
       setSaving(true);
@@ -2096,6 +2252,12 @@ const CompanySettings = () => {
             <td className="max-w-[200px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-500">{item.description || "—"}</td>
           </>
         )}
+        {tabKey === "saleCommTemplates" && (
+          <>
+            <td className="px-3 py-1.5 border-r border-gray-100 uppercase text-slate-600">{item.channel || "—"}</td>
+            <td className="px-3 py-1.5 border-r border-gray-100 capitalize text-slate-600">{item.context || "—"}</td>
+          </>
+        )}
         <td className="px-3 py-1.5 border-r border-gray-100">
           <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${isActive ? "border-emerald-200 bg-emerald-100 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
             {isActive ? "Active" : "Archived"}
@@ -2178,7 +2340,7 @@ const CompanySettings = () => {
                 Load Defaults
               </button>
             )}
-            {SALE_TAB_ENDPOINTS[tabKey] && list.length === 0 && (
+            {SALE_SEEDABLE_TABS.has(tabKey) && list.length === 0 && (
               <button
                 onClick={async () => {
                   setLoadingDefaults(true);
@@ -2239,6 +2401,24 @@ const CompanySettings = () => {
       toast.error(extractErrorMessage(err));
     } finally {
       setSavingIncomeRules(false);
+    }
+  };
+
+  const savePmsBillingPrefixes = async () => {
+    if (!currentCompany?._id) return;
+    setSavingPmsBilling(true);
+    try {
+      const result = await adminRequests.put(`/company-settings/${currentCompany._id}/pms-billing-prefixes`, pmsBillingForm);
+      const fresh = result?.data?.pmsBilling ?? pmsBillingForm;
+      setPmsBillingForm(fresh);
+      if (reduxCompanySettings) {
+        dispatch(getSettingsSuccess({ ...reduxCompanySettings, pmsBilling: fresh }));
+      }
+      toast.success("Document numbering prefixes saved.");
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setSavingPmsBilling(false);
     }
   };
 
@@ -2356,6 +2536,40 @@ const CompanySettings = () => {
         </div>
       </Card>
     </div>
+  );
+
+  const PMS_NUMBERING_FIELDS = [
+    { key: "invoicePrefix", label: "Rent Invoice Prefix", placeholder: "INV" },
+    { key: "depositInvoicePrefix", label: "Deposit Invoice Prefix", placeholder: "DINV" },
+    { key: "creditNotePrefix", label: "Credit Note Prefix", placeholder: "CN" },
+    { key: "debitNotePrefix", label: "Debit Note Prefix", placeholder: "DN" },
+    { key: "receiptPrefix", label: "Rent Receipt Prefix", placeholder: "REC" },
+    { key: "landlordReceiptPrefix", label: "Landlord Receipt Prefix", placeholder: "LRC" },
+  ];
+
+  const renderPmsNumberingTab = () => (
+    <Card
+      title="Document Numbering"
+      subtitle="Prefixes used when generating the next invoice/receipt/note number. Changing a prefix does not renumber past documents, and numbering continues from where it left off."
+      action={
+        <ActionButton variant="primary" onClick={savePmsBillingPrefixes} disabled={savingPmsBilling}>
+          {savingPmsBilling ? <Spinner size="sm" /> : <FaSave />} Save
+        </ActionButton>
+      }
+    >
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+        {PMS_NUMBERING_FIELDS.map(({ key, label, placeholder }) => (
+          <div key={key}>
+            <label className="mb-1 block text-xs font-bold text-slate-700">{label}</label>
+            <Input
+              value={pmsBillingForm[key]}
+              onChange={(e) => setPmsBillingForm((f) => ({ ...f, [key]: e.target.value }))}
+              placeholder={placeholder}
+            />
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 
   const saveAutoInvoicing = async () => {
@@ -3236,6 +3450,10 @@ const CompanySettings = () => {
     { value: false, title: "Not using advocates", body: "Buyer payments are received directly by the company. Nothing changes from today's behavior." },
     { value: true, title: "Routing payments through advocates", body: "Your conveyancing advocates physically collect buyer payments into their own trust account before remitting to the company. Tracks the trust receivable until it's remitted and scopes advocate-linked users to their own assigned project(s). Adds the Advocates page." },
   ];
+  const SALE_ADVOCATE_WHT_OPTIONS = [
+    { value: "agent", label: "Agent / company handles WHT" },
+    { value: "advocate", label: "Advocate handles WHT" },
+  ];
   const renderSaleAdvocateModeTab = () => (
     <div className="space-y-4">
       <Card
@@ -3248,6 +3466,21 @@ const CompanySettings = () => {
           (enabled) => saveSaleSwitch("/sale/settings/use-advocates", { enabled }, enabled ? "Conveyancing advocates enabled." : "Conveyancing advocates hidden."),
         )}
       </Card>
+      {Boolean(saleSettings?.useAdvocates) && (
+        <Card
+          title="Withholding Tax Default"
+          subtitle="Who remits WHT on a commission paid out through an advocate's trust account, when an advocate has no override of their own set on their own record."
+        >
+          <AppSelect
+            value={saleSettings?.advocateDefaults?.whtHandledBy || "agent"}
+            onChange={(v) => saveSaleSwitch("/sale/settings/advocate-defaults", { whtHandledBy: v ?? "agent" }, "Advocate WHT default saved.")}
+            options={SALE_ADVOCATE_WHT_OPTIONS}
+            size="md"
+            className="w-full max-w-sm"
+            disabled={savingSaleSwitch}
+          />
+        </Card>
+      )}
     </div>
   );
 
@@ -3397,6 +3630,17 @@ const CompanySettings = () => {
                   <option value={2}>2</option>
                   <option value={4}>4</option>
                 </select>
+              </div>
+            </div>
+          </Card>
+
+          <Card title="Pricing Defaults" subtitle="Used only to suggest a selling price when adding or editing a product — never auto-applied to existing prices.">
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Default markup (%)</label>
+                <Input type="number" min="0" max="1000" step="1"
+                  value={invPOSForm.defaultMarkupPercent} onChange={setInvPOSVal("defaultMarkupPercent")} placeholder="e.g. 30" />
+                <p className="mt-0.5 text-[10px] text-slate-400">Selling price suggestion = cost price × (1 + markup / 100).</p>
               </div>
             </div>
           </Card>
@@ -3577,12 +3821,12 @@ const CompanySettings = () => {
             </div>
           </Card>
 
-          <Card title="Staff Savings Scheme" subtitle="Fixed deduction from each commission payout, held in savings.">
+          <Card title="Staff Savings Scheme" subtitle="A daily rate accrued per staff member and deducted from their next commission payout.">
             <div className="space-y-4">
               <div className="flex items-center justify-between border border-slate-200 bg-slate-50 px-4 py-3">
                 <div>
                   <p className="text-xs font-bold text-slate-800">Savings scheme</p>
-                  <p className="text-[10px] text-slate-400">{cwSavingsEnabled ? "Active — deductions run on each payout" : "Disabled — no deductions will be made"}</p>
+                  <p className="text-[10px] text-slate-400">{cwSavingsEnabled ? "Active — accrues daily, deducted at next payout" : "Disabled — no accrual or deductions will be made"}</p>
                 </div>
                 <button type="button" onClick={() => { setCwSavingsEnabled((v) => !v); setDirtyCW(true); }}>
                   {cwSavingsEnabled ? <FaToggleOn size={28} className="text-emerald-500" /> : <FaToggleOff size={28} className="text-slate-300" />}
@@ -3590,10 +3834,10 @@ const CompanySettings = () => {
               </div>
               {cwSavingsEnabled && (
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">Deduction per day (Ksh)</label>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Daily rate (Ksh per staff member)</label>
                   <Input type="number" min="0" step="10" value={cwSavingsAmount}
                     onChange={(e) => { setCwSavingsAmount(e.target.value); setDirtyCW(true); }} />
-                  <p className="mt-0.5 text-[10px] text-slate-400">Posted once per staff member per calendar day.</p>
+                  <p className="mt-0.5 text-[10px] text-slate-400">Accrues once per staff member per calendar day, then deducted from their next commission payout.</p>
                 </div>
               )}
             </div>
@@ -3707,6 +3951,338 @@ const CompanySettings = () => {
     );
   };
 
+  // Same read-only-summary-with-deep-link pattern as Payroll Components/Statutory Rates above —
+  // these three already have full CRUD pages under HR, just weren't discoverable from Settings.
+  const renderHrLeaveTypesTab = () => (
+    <Card
+      title="Leave Types"
+      subtitle="Leave categories, annual allowance, carryover and eligibility rules used across HR."
+      action={
+        <ActionButton variant="primary" onClick={() => navigate("/hr/leave/types")}>
+          Manage Leave Types <FaArrowRight size={10} />
+        </ActionButton>
+      }
+    >
+      {loadingHr ? (
+        <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
+      ) : hrLeaveTypes.length === 0 ? (
+        <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No leave types configured yet.</div>
+      ) : (
+        <div className="divide-y divide-slate-100 border border-slate-200">
+          {hrLeaveTypes.slice(0, 8).map((lt) => (
+            <div key={lt._id} className="flex items-center justify-between gap-3 px-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-slate-800">{lt.name}</p>
+                <p className="text-[10px] text-slate-400">{lt.daysPerYear ?? 0} days/yr · {lt.isPaid ? "Paid" : "Unpaid"}</p>
+              </div>
+              <span className={`shrink-0 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${lt.isActive !== false ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
+                {lt.isActive !== false ? "Active" : "Inactive"}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {hrLeaveTypes.length > 8 && (
+        <p className="mt-2 text-[10px] text-slate-400">+{hrLeaveTypes.length - 8} more — manage the full list under Leave Types.</p>
+      )}
+    </Card>
+  );
+
+  const renderHrAppraisalCyclesTab = () => (
+    <Card
+      title="Appraisal Cycles"
+      subtitle="Performance review cycles and their status."
+      action={
+        <ActionButton variant="primary" onClick={() => navigate("/hr/appraisals/cycles")}>
+          Manage Appraisal Cycles <FaArrowRight size={10} />
+        </ActionButton>
+      }
+    >
+      {loadingHr ? (
+        <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
+      ) : hrAppraisalCycles.length === 0 ? (
+        <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No appraisal cycles configured yet.</div>
+      ) : (
+        <div className="divide-y divide-slate-100 border border-slate-200">
+          {hrAppraisalCycles.slice(0, 8).map((c) => (
+            <div key={c._id} className="flex items-center justify-between gap-3 px-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-slate-800">{c.name || `${c.year || ""}`}</p>
+                <p className="text-[10px] text-slate-400">{c.year ?? "—"}</p>
+              </div>
+              <span className="shrink-0 bg-slate-100 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-slate-600">
+                {c.status || "—"}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {hrAppraisalCycles.length > 8 && (
+        <p className="mt-2 text-[10px] text-slate-400">+{hrAppraisalCycles.length - 8} more — manage the full list under Appraisal Cycles.</p>
+      )}
+    </Card>
+  );
+
+  const renderHrKpiLibraryTab = () => {
+    const activeCount = hrKpis.filter((k) => k.isActive !== false).length;
+    return (
+      <Card
+        title="KPI Library"
+        subtitle="Reusable KPIs available to staff appraisals."
+        action={
+          <ActionButton variant="primary" onClick={() => navigate("/hr/appraisals/kpis")}>
+            Manage KPI Library <FaArrowRight size={10} />
+          </ActionButton>
+        }
+      >
+        {loadingHr ? (
+          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
+        ) : hrKpis.length === 0 ? (
+          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No KPIs configured yet.</div>
+        ) : (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
+                <p className="text-lg font-black text-slate-800">{hrKpis.length}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Total KPIs</p>
+              </div>
+              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
+                <p className="text-lg font-black text-emerald-700">{activeCount}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Active</p>
+              </div>
+            </div>
+            <div className="divide-y divide-slate-100 border border-slate-200">
+              {hrKpis.slice(0, 8).map((k) => (
+                <div key={k._id} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <p className="truncate text-xs font-bold text-slate-800">{k.name}</p>
+                  <span className={`shrink-0 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${k.isActive !== false ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
+                    {k.isActive !== false ? "Active" : "Inactive"}
+                  </span>
+                </div>
+              ))}
+            </div>
+            {hrKpis.length > 8 && (
+              <p className="text-[10px] text-slate-400">+{hrKpis.length - 8} more — manage the full list in the KPI Library.</p>
+            )}
+          </div>
+        )}
+      </Card>
+    );
+  };
+
+  const openAddHoliday = () => {
+    setEditingHolidayId("");
+    setHolidayForm({ name: "", date: "", recurringYearly: false, isActive: true });
+    setShowHolidayModal(true);
+  };
+  const openEditHoliday = (h) => {
+    setEditingHolidayId(h._id);
+    setHolidayForm({
+      name: h.name || "",
+      date: h.date ? new Date(h.date).toISOString().slice(0, 10) : "",
+      recurringYearly: h.recurringYearly === true,
+      isActive: h.isActive !== false,
+    });
+    setShowHolidayModal(true);
+  };
+  const closeHolidayModal = () => { setShowHolidayModal(false); setEditingHolidayId(""); };
+
+  const saveHoliday = async () => {
+    if (!String(holidayForm.name || "").trim()) { toast.error("Holiday name is required."); return; }
+    if (!holidayForm.date) { toast.error("Date is required."); return; }
+    setSavingHoliday(true);
+    try {
+      const body = { ...holidayForm, name: holidayForm.name.trim() };
+      if (editingHolidayId) await adminRequests.put(`/hr/holidays/${editingHolidayId}`, body);
+      else await adminRequests.post("/hr/holidays", body);
+      toast.success(editingHolidayId ? "Holiday updated." : "Holiday added.");
+      closeHolidayModal();
+      await loadHolidays();
+    } catch (err) { toast.error(extractErrorMessage(err)); }
+    finally { setSavingHoliday(false); }
+  };
+
+  const toggleHolidayActive = async (h) => {
+    try {
+      await adminRequests.put(`/hr/holidays/${h._id}`, { isActive: h.isActive === false });
+      await loadHolidays();
+    } catch (err) { toast.error(extractErrorMessage(err)); }
+  };
+
+  const deleteHoliday = async (h) => {
+    const confirmed = await confirm({
+      title: "Delete Holiday",
+      message: `Delete "${h.name}"? This cannot be undone.`,
+      confirmText: "Delete",
+    });
+    if (!confirmed) return;
+    try {
+      await adminRequests.delete(`/hr/holidays/${h._id}`);
+      toast.success("Holiday deleted.");
+      await loadHolidays();
+    } catch (err) { toast.error(extractErrorMessage(err)); }
+  };
+
+  const renderHrHolidaysTab = () => {
+    const active = holidays.filter((h) => h.isActive !== false).length;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-2">
+          <span className="text-xs text-slate-500">{active} active · {holidays.length - active} inactive</span>
+          <button onClick={openAddHoliday} className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127]">
+            <FaPlus className="text-[10px]" /> Add Holiday
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+          <p className="mb-3 text-[11px] text-slate-500">Excluded from leave day counts when an employee applies for leave spanning one of these dates.</p>
+          {loadingHolidays ? (
+            <div className="flex h-32 items-center justify-center text-sm text-slate-400">Loading…</div>
+          ) : holidays.length === 0 ? (
+            <div className="flex h-32 items-center justify-center text-sm text-slate-400">No public holidays configured yet.</div>
+          ) : (
+            <table className="w-full text-[11px] border-collapse">
+              <thead>
+                <tr className="bg-[#0B3B2E] text-white">
+                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Name</th>
+                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Date</th>
+                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Recurring</th>
+                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Status</th>
+                  <th className="px-3 py-1.5 text-left font-bold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {holidays.map((h, idx) => (
+                  <tr key={h._id} className={`border-b border-gray-100 ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
+                    <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-900">{h.name}</td>
+                    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{h.date ? new Date(h.date).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "—"}</td>
+                    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{h.recurringYearly ? "Every year" : "This date only"}</td>
+                    <td className="px-3 py-1.5 border-r border-gray-100">
+                      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${h.isActive !== false ? "border-emerald-200 bg-emerald-100 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
+                        {h.isActive !== false ? "Active" : "Inactive"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <div className="flex items-center gap-1">
+                        <button onClick={() => openEditHoliday(h)} className="rounded px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100">Edit</button>
+                        <button
+                          onClick={() => toggleHolidayActive(h)}
+                          className={`rounded px-2 py-1 text-[10px] font-bold ${h.isActive !== false ? "text-amber-600 hover:bg-amber-50" : "text-emerald-600 hover:bg-emerald-50"}`}
+                        >
+                          {h.isActive !== false ? "Disable" : "Reactivate"}
+                        </button>
+                        <button onClick={() => deleteHoliday(h)} className="rounded px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50">Delete</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const openAddRole = () => { setEditingRole(null); setShowRoleEditor(true); };
+  const openEditRole = (role) => { setEditingRole(role); setShowRoleEditor(true); };
+  const closeRoleEditor = () => { setShowRoleEditor(false); setEditingRole(null); };
+  const handleRoleSaved = async () => { closeRoleEditor(); await loadRolesList(); };
+
+  const toggleRoleActive = async (role) => {
+    try {
+      await adminRequests.put(`/roles/${role._id}`, { isActive: role.isActive === false });
+      await loadRolesList();
+    } catch (err) { toast.error(extractErrorMessage(err)); }
+  };
+
+  const deleteRole = async (role) => {
+    const confirmed = await confirm({
+      title: "Delete Role",
+      message: `Delete "${role.name}"? Users who already have this role's permissions keep them — this only removes the saved preset.`,
+      confirmText: "Delete",
+    });
+    if (!confirmed) return;
+    try {
+      await adminRequests.delete(`/roles/${role._id}`);
+      toast.success("Role deleted.");
+      await loadRolesList();
+    } catch (err) { toast.error(extractErrorMessage(err)); }
+  };
+
+  const renderRolesTab = () => {
+    const active = rolesList.filter((r) => r.isActive !== false).length;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-2">
+          <span className="text-xs text-slate-500">{active} active · {rolesList.length - active} inactive</span>
+          <button onClick={openAddRole} className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127]">
+            <FaPlus className="text-[10px]" /> Add Role
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+          <p className="mb-3 text-[11px] text-slate-500">A role is a named set of permissions you can apply to any user under Users → Add/Edit User. Applying a role copies its permissions onto that user — editing the role afterwards does not retroactively change users who already have it.</p>
+          {loadingRoles ? (
+            <div className="flex h-32 items-center justify-center text-sm text-slate-400">Loading…</div>
+          ) : rolesList.length === 0 ? (
+            <div className="flex h-32 items-center justify-center text-sm text-slate-400">No roles configured yet.</div>
+          ) : (
+            <table className="w-full text-[11px] border-collapse">
+              <thead>
+                <tr className="bg-[#0B3B2E] text-white">
+                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Name</th>
+                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Description</th>
+                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Status</th>
+                  <th className="px-3 py-1.5 text-left font-bold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rolesList.map((r, idx) => (
+                  <tr key={r._id} className={`border-b border-gray-100 ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
+                    <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-900">{r.name}</td>
+                    <td className="max-w-[320px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-500">{r.description || "—"}</td>
+                    <td className="px-3 py-1.5 border-r border-gray-100">
+                      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${r.isActive !== false ? "border-emerald-200 bg-emerald-100 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
+                        {r.isActive !== false ? "Active" : "Inactive"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <div className="flex items-center gap-1">
+                        <button onClick={() => openEditRole(r)} className="rounded px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100">Edit</button>
+                        <button
+                          onClick={() => toggleRoleActive(r)}
+                          className={`rounded px-2 py-1 text-[10px] font-bold ${r.isActive !== false ? "text-amber-600 hover:bg-amber-50" : "text-emerald-600 hover:bg-emerald-50"}`}
+                        >
+                          {r.isActive !== false ? "Disable" : "Reactivate"}
+                        </button>
+                        <button onClick={() => deleteRole(r)} className="rounded px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50">Delete</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // Email/SMS provider profiles and per-recipient templates are edited on their own dedicated
+  // pages — this is a lightweight entry point so they're reachable from Operational Settings too.
+  const renderCommunicationsTab = () => (
+    <div className="space-y-4">
+      <Card title="Email Settings" subtitle="SMTP profiles and per-recipient email templates.">
+        <ActionButton variant="primary" onClick={() => navigate("/communications/email")}>
+          Manage Email Settings <FaArrowRight size={10} />
+        </ActionButton>
+      </Card>
+      <Card title="SMS Settings" subtitle="SMS provider profiles and per-recipient SMS templates.">
+        <ActionButton variant="primary" onClick={() => navigate("/communications/sms")}>
+          Manage SMS Settings <FaArrowRight size={10} />
+        </ActionButton>
+      </Card>
+    </div>
+  );
 
   const renderPenaltyRulesTab = () => {
     const active = penaltyRules.filter(r => r.active !== false).length;
@@ -3927,6 +4503,55 @@ const CompanySettings = () => {
       return <SalePropertyTypeEditor formData={formData} setFormData={setFormData} />;
     }
 
+    if (tabKey === "saleCommTemplates") {
+      return (
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
+            <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. New lead welcome SMS" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <AppSelect
+              label="Channel"
+              value={formData.channel || "sms"}
+              onChange={(v) => setFormData((prev) => ({ ...prev, channel: v ?? "sms" }))}
+              options={SALE_COMM_CHANNEL_OPTIONS}
+              size="md"
+            />
+            <AppSelect
+              label="Context"
+              value={formData.context || "lead"}
+              onChange={(v) => setFormData((prev) => ({ ...prev, context: v ?? "lead" }))}
+              options={SALE_COMM_CONTEXT_OPTIONS}
+              size="md"
+            />
+          </div>
+          {formData.channel === "email" && (
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Subject</label>
+              <Input value={formData.subject || ""} onChange={(e) => setFormData((prev) => ({ ...prev, subject: e.target.value }))} placeholder="Email subject line" />
+            </div>
+          )}
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Body *</label>
+            <textarea
+              rows={6}
+              className="w-full border border-slate-300 bg-white px-3 py-2 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+              value={formData.body || ""}
+              onChange={(e) => setFormData((prev) => ({ ...prev, body: e.target.value }))}
+              placeholder="Message text. Use placeholders the way your other SMS/email templates do."
+            />
+          </div>
+          <ToggleRow
+            checked={formData.isActive !== false}
+            onChange={(e) => setFormData((prev) => ({ ...prev, isActive: e.target.checked }))}
+            title="Active"
+            description="Inactive templates are kept for history but not offered when sending."
+          />
+        </div>
+      );
+    }
+
     if (tabKey === "expenseCategories") {
       return (
         <div className="space-y-4">
@@ -4072,7 +4697,7 @@ const CompanySettings = () => {
                         >
                           <Icon size={10} className="shrink-0" />
                           <span className="flex-1 truncate">{tab.label}</span>
-                          {!["tax", "accounting", "autoInvoicing", "autoReceiptSms", "incomeRules", "penaltyRules", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule", "invPOSSettings", "cwOperations", "hrPayrollComponents", "hrStatutoryRates"].includes(key) && (
+                          {!["tax", "accounting", "autoInvoicing", "autoReceiptSms", "incomeRules", "penaltyRules", "pmsNumbering", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule", "invPOSSettings", "cwOperations", "hrPayrollComponents", "hrStatutoryRates", "hrLeaveTypes", "hrAppraisalCycles", "hrKpiLibrary", "hrHolidays", "terminology", "communications", "roles"].includes(key) && (
                             <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${isActive ? "bg-white/20 text-white" : "bg-slate-200 text-slate-500"}`}>
                               {activeCounts[key] ?? 0}
                             </span>
@@ -4111,6 +4736,8 @@ const CompanySettings = () => {
                 <div className="flex-1 overflow-auto px-4 py-4">{renderAutoReceiptSmsTab()}</div>
               ) : activeTab === "incomeRules" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">{renderIncomeRulesTab()}</div>
+              ) : activeTab === "pmsNumbering" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderPmsNumberingTab()}</div>
               ) : activeTab === "penaltyRules" ? (
                 renderPenaltyRulesTab()
               ) : activeTab === "saleCommDefaults" ? (
@@ -4135,10 +4762,22 @@ const CompanySettings = () => {
                 <div className="flex-1 overflow-auto px-4 py-4">{renderHrPayrollComponentsTab()}</div>
               ) : activeTab === "hrStatutoryRates" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">{renderHrStatutoryTab()}</div>
+              ) : activeTab === "hrLeaveTypes" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderHrLeaveTypesTab()}</div>
+              ) : activeTab === "hrAppraisalCycles" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderHrAppraisalCyclesTab()}</div>
+              ) : activeTab === "hrKpiLibrary" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderHrKpiLibraryTab()}</div>
+              ) : activeTab === "hrHolidays" ? (
+                renderHrHolidaysTab()
               ) : activeTab === "terminology" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">
                   <TerminologyPanel currentCompany={currentCompany} />
                 </div>
+              ) : activeTab === "communications" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderCommunicationsTab()}</div>
+              ) : activeTab === "roles" ? (
+                renderRolesTab()
               ) : (
                 renderCollectionTab(activeTab)
               )}
@@ -4346,6 +4985,21 @@ const CompanySettings = () => {
                     />
                   </div>
 
+                  <div className="space-y-2">
+                    <ToggleRow
+                      checked={penaltyRuleForm.applyAutomatically}
+                      onChange={(e) => setPenaltyRuleForm((prev) => ({ ...prev, applyAutomatically: e.target.checked }))}
+                      title="Apply automatically"
+                      description="Process this rule on its repeat schedule without manual confirmation each time."
+                    />
+                    <ToggleRow
+                      checked={penaltyRuleForm.active}
+                      onChange={(e) => setPenaltyRuleForm((prev) => ({ ...prev, active: e.target.checked }))}
+                      title="Active"
+                      description="Inactive rules are kept for history but are skipped by preview/processing."
+                    />
+                  </div>
+
                   <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                     <label className={labelClass}>Notes</label>
                     <textarea
@@ -4380,6 +5034,56 @@ const CompanySettings = () => {
           </div>
         </div>
       ) : null}
+
+      {showHolidayModal && (
+        <Modal
+          onClose={closeHolidayModal}
+          title={editingHolidayId ? "Edit Holiday" : "Add Holiday"}
+          footer={
+            <div className="flex flex-wrap justify-end gap-2">
+              <ActionButton onClick={closeHolidayModal}>
+                <FaTimes /> Cancel
+              </ActionButton>
+              <ActionButton variant="primary" onClick={saveHoliday} disabled={savingHoliday}>
+                {savingHoliday ? <Spinner size="sm" /> : <FaSave />}
+                {savingHoliday ? "Saving..." : editingHolidayId ? "Update" : "Save"}
+              </ActionButton>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
+              <Input value={holidayForm.name} onChange={(e) => setHolidayForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. New Year's Day" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Date *</label>
+              <Input type="date" value={holidayForm.date} onChange={(e) => setHolidayForm((f) => ({ ...f, date: e.target.value }))} />
+            </div>
+            <ToggleRow
+              checked={holidayForm.recurringYearly}
+              onChange={(e) => setHolidayForm((f) => ({ ...f, recurringYearly: e.target.checked }))}
+              title="Recurring every year"
+              description="Applies on this month/day every year, not just the year above."
+            />
+            <ToggleRow
+              checked={holidayForm.isActive}
+              onChange={(e) => setHolidayForm((f) => ({ ...f, isActive: e.target.checked }))}
+              title="Active"
+              description="Inactive holidays are kept for history but are not excluded from leave day counts."
+            />
+          </div>
+        </Modal>
+      )}
+
+      {showRoleEditor && (
+        <RoleEditor
+          role={editingRole}
+          currentCompany={currentCompany}
+          onClose={closeRoleEditor}
+          onSaved={handleRoleSaved}
+        />
+      )}
     </DashboardLayout>
   );
 };

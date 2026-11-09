@@ -5,7 +5,7 @@ import { resolveActiveBusinessId } from "../services/inventoryScope.js";
 const ALLOWED_FIELDS = [
   "receiptHeader", "receiptFooter", "showVATBreakdown", "showCashierName",
   "showReceiptNumber", "autoReceiptPrint", "currency", "currencySymbol",
-  "vatPIN", "kraETIMSEnabled", "decimalPlaces",
+  "vatPIN", "kraETIMSEnabled", "decimalPlaces", "defaultMarkupPercent",
 ];
 
 export const getPOSSettings = async (req, res, next) => {

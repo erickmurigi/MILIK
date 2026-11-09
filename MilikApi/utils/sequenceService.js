@@ -1,5 +1,10 @@
 import SequenceCounter from "../models/SequenceCounter.js";
 
+// Normalizes a company-configured document prefix: uppercase, letters/digits only, falls back to the
+// system default if blank/invalid. Mirrors the equivalent private helper in clientSequenceService.js.
+export const cleanPrefix = (prefix, fallback) =>
+  String(prefix || fallback).trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || fallback;
+
 /**
  * Atomically increments the named counter and returns a formatted sequence string.
  * Safe under concurrent writes — uses findOneAndUpdate with upsert.

@@ -5,6 +5,7 @@ import { hasCompanyActionPermission } from "./permissionControl.js";
 
 const RULES = [
   { prefix: "/api/users", resource: "users", moduleKey: null },
+  { prefix: "/api/roles", resource: "users", moduleKey: null },
   { prefix: "/api/companies", resource: "companies", moduleKey: null },
   { prefix: "/api/company-settings", resource: "companySettings", moduleKey: null },
   { prefix: "/api/chart-of-accounts", resource: "chartOfAccounts", moduleKey: "accounts" },
@@ -64,6 +65,7 @@ const RULES = [
   { prefix: "/api/hr/leave-types",         resource: "hrLeave",      moduleKey: "hr" },
   { prefix: "/api/hr/leave-applications",  resource: "hrLeave",      moduleKey: "hr" },
   { prefix: "/api/hr/leave-balances",      resource: "hrLeave",      moduleKey: "hr" },
+  { prefix: "/api/hr/holidays",            resource: "hrLeave",      moduleKey: "hr" },
   { prefix: "/api/hr/payroll",             resource: "hrPayroll",    moduleKey: "hr" },
   { prefix: "/api/hr/pay-components",      resource: "hrPayroll",    moduleKey: "hr" },
   { prefix: "/api/hr/statutory-config",    resource: "hrStatutory",  moduleKey: "hr" },

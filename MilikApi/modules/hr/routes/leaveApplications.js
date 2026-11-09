@@ -4,6 +4,7 @@ import { verifyUser, requireCompanyModule } from '../../../controllers/verifyTok
 import HRLeaveApplication from '../models/HRLeaveApplication.js';
 import HRLeaveType from '../models/HRLeaveType.js';
 import HREmployee from '../models/HREmployee.js';
+import HRHoliday from '../models/HRHoliday.js';
 import { resolveCompanyId, currentUserId, escapeRegex, parsePage, parseLimit, requireOid, toOid } from '../services/hrScope.js';
 import { matchEmployeeIds } from '../services/hrSearch.js';
 
@@ -17,15 +18,28 @@ const POPULATE = [
   { path: 'rejectedBy', select: 'surname otherNames' },
 ];
 
-// Compute working days between two dates (excl. Sat/Sun)
-const workingDays = (start, end) => {
+// Compute working days between two dates (excl. Sat/Sun and the company's active public holidays).
+// A non-recurring holiday only excludes its exact date; a recurring one excludes that month/day in
+// any year, so a holiday saved once keeps applying on future years without re-entering it.
+const workingDays = async (start, end, companyId) => {
+  const holidays = await HRHoliday.find({ company: companyId, isActive: true }).select('date recurringYearly').lean();
+  const exactDates = new Set();
+  const recurringDates = new Set();
+  for (const h of holidays) {
+    const d = new Date(h.date);
+    if (h.recurringYearly) recurringDates.add(`${d.getUTCMonth()}-${d.getUTCDate()}`);
+    else exactDates.add(`${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`);
+  }
+
   let count = 0;
   const cur = new Date(start);
   const last = new Date(end);
   while (cur <= last) {
-    const day = cur.getDay();
-    if (day !== 0 && day !== 6) count++;
-    cur.setDate(cur.getDate() + 1);
+    const day = cur.getUTCDay();
+    const isHoliday = exactDates.has(`${cur.getUTCFullYear()}-${cur.getUTCMonth()}-${cur.getUTCDate()}`)
+      || recurringDates.has(`${cur.getUTCMonth()}-${cur.getUTCDate()}`);
+    if (day !== 0 && day !== 6 && !isHoliday) count++;
+    cur.setUTCDate(cur.getUTCDate() + 1);
   }
   return count || 1;
 };
@@ -140,7 +154,7 @@ router.post('/', verifyUser, async (req, res) => {
     }).lean();
     if (overlap) return res.status(400).json({ message: 'Employee already has an overlapping leave application for this period' });
 
-    const days = workingDays(start, end);
+    const days = await workingDays(start, end, companyId);
     const application = new HRLeaveApplication({
       company: companyId,
       employee,

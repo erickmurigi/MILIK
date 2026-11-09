@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { cleanPrefix } from "../../utils/sequenceService.js";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import RentPayment from "../../models/RentPayment.js";
@@ -324,12 +325,15 @@ const normalizeDate = (value, fallback = new Date()) => {
 
 
 const generateReceiptNumber = async (businessId) => {
+  const settings = await CompanySettings.findOne({ company: businessId }).select("pmsBilling").lean();
+  const prefix = cleanPrefix(settings?.pmsBilling?.receiptPrefix, "REC");
+
   const counter = await SequenceCounter.findOneAndUpdate(
     { business: String(businessId), key: "rent_receipt" },
     { $inc: { sequence: 1 } },
     { upsert: true, new: true }
   ).lean();
-  const candidate = `REC${String(counter.sequence).padStart(5, "0")}`;
+  const candidate = `${prefix}${String(counter.sequence).padStart(5, "0")}`;
 
   const conflict = await RentPayment.exists({ business: businessId, receiptNumber: candidate });
   if (!conflict) return candidate;
@@ -339,17 +343,17 @@ const generateReceiptNumber = async (businessId) => {
     {
       $match: {
         business: new mongoose.Types.ObjectId(String(businessId)),
-        receiptNumber: { $regex: /^REC\d+$/ },
+        receiptNumber: { $regex: `^${prefix}\\d+$` },
       },
     },
-    { $group: { _id: null, maxSeq: { $max: { $toInt: { $substr: ["$receiptNumber", 3, -1] } } } } },
+    { $group: { _id: null, maxSeq: { $max: { $toInt: { $substr: ["$receiptNumber", prefix.length, -1] } } } } },
   ]);
   const nextSeq = (agg?.maxSeq ?? counter.sequence) + 1;
   await SequenceCounter.updateOne(
     { business: String(businessId), key: "rent_receipt" },
     { $max: { sequence: nextSeq } }
   );
-  return `REC${String(nextSeq).padStart(5, "0")}`;
+  return `${prefix}${String(nextSeq).padStart(5, "0")}`;
 };
 
 const getStatementPeriodFromPayment = (payment) => {
