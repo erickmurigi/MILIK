@@ -198,7 +198,11 @@ fs.mkdirSync(path.join(UPLOADS_ROOT, "leases"), { recursive: true });
 const app = express();
 const server = http.createServer(app);
 const isProduction = process.env.NODE_ENV === "production";
-const JSON_BODY_LIMIT = process.env.JSON_BODY_LIMIT || "1mb";
+// Company/branch logo uploads ship as a base64 data URL inside the JSON body (see
+// AddCompanyWizard.jsx's LOGO_MAX_BYTES). A 1MB image becomes ~1.37MB once base64-encoded,
+// so the limit needs real headroom above the UI's own advertised "max 1 MB" or every upload
+// at the top of that range 413s.
+const JSON_BODY_LIMIT = process.env.JSON_BODY_LIMIT || "3mb";
 
 mongoose.set("strictQuery", true);
 app.disable("x-powered-by");

@@ -128,6 +128,19 @@ const PRELOAD_ENTRIES = [
   ['/hr/statutory',                       () => import('../pages/HR/StatutoryDeductions')],
   ['/hr/appraisals',                      () => import('../pages/HR/Appraisals')],
   ['/hr/attendance',                      () => import('../pages/HR/HRAttendance')],
+  ['/hr/leave/types',                     () => import('../pages/HR/LeaveTypes')],
+  ['/hr/leave/balances',                  () => import('../pages/HR/LeaveBalances')],
+  ['/hr/appraisals/kpis',                 () => import('../pages/HR/KpiLibrary')],
+  ['/hr/appraisals/cycles',               () => import('../pages/HR/AppraisalCycles')],
+  ['/hr/appraisals',                      () => import('../pages/HR/Appraisals')],
+  ['/hr/letters',                         () => import('../pages/HR/HRLetters')],
+  ['/hr/statutory',                       () => import('../pages/HR/StatutoryDeductions')],
+  ['/hr/reports/headcount',               () => import('../pages/HR/HRReportHeadcount')],
+  ['/hr/reports/payroll',                 () => import('../pages/HR/HRReportPayroll')],
+  ['/hr/reports/leave',                   () => import('../pages/HR/HRReportLeave')],
+  ['/hr/reports/p9',                      () => import('../pages/HR/HRReportP9')],
+  ['/hr/reports/attendance',              () => import('../pages/HR/HRReportAttendance')],
+  ['/hr/reports/remittance',              () => import('../pages/HR/HRRemittance')],
 
   // Property Sale
   ['/sale/dashboard',                     () => import('../pages/PropertySale/PropertySaleDashboard')],
@@ -153,6 +166,33 @@ const PRELOAD_ENTRIES = [
   ['/inventory/adjustments',              () => import('../pages/Inventory/InvStockAdjustments')],
   ['/pos/terminal',                       () => import('../pages/Inventory/POSTerminal')],
   ['/pos/sales',                          () => import('../pages/Inventory/POSSalesHistory')],
+
+  // Clients (Contract Management)
+  ['/clients/dashboard',                  () => import('../pages/Clients/ClientsDashboard')],
+  ['/clients/contracts',                  () => import('../pages/Clients/ClientsContracts')],
+  ['/clients/billing/run',                () => import('../pages/Clients/BillingRun')],
+  ['/clients/billing/runs',               () => import('../pages/Clients/BillingRunHistory')],
+  ['/clients/billing/settings',           () => import('../pages/Clients/BillingSettings')],
+  ['/clients/invoices',                   () => import('../pages/Clients/ClientsInvoices')],
+  ['/clients/notes',                      () => import('../pages/Clients/CreditNotes')],
+  ['/clients/quotes',                     () => import('../pages/Clients/Quotes')],
+  ['/clients/revenue',                    () => import('../pages/Clients/RevenueRecognition')],
+  ['/clients/receipts',                   () => import('../pages/Clients/ClientReceipts')],
+  ['/clients/mpesa-unmatched',            () => import('../pages/Clients/ClientMpesaUnmatched')],
+  ['/clients/wht-certificates',           () => import('../pages/Clients/ClientWhtCertificates')],
+  ['/clients/collections/settings',       () => import('../pages/Clients/ClientDunningSettings')],
+  ['/clients/collections',                () => import('../pages/Clients/ClientCollections')],
+  ['/clients/reports',                    () => import('../pages/Clients/ClientReports')],
+  ['/clients/etims',                      () => import('../pages/Clients/ClientEtimsSettings')],
+  ['/clients/new',                        () => import('../pages/Clients/ClientForm')],
+  ['/clients',                            () => import('../pages/Clients/ClientsList')],
+
+  // System Admin / Company Setup
+  ['/system-setup',                       () => import('../pages/SystemSetup/SystemSetup')],
+  ['/add-company',                        () => import('../pages/SystemSetup/AddCompanyWizard')],
+  ['/add-user',                           () => import('../pages/SystemSetup/AddUsers')],
+  ['/company-setup',                      () => import('../pages/companySetup/CompanySetupPage')],
+  ['/portal-users',                       () => import('../pages/companySetup/PortalUsersPage')],
 ];
 
 export function preloadRoute(path) {

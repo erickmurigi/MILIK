@@ -1,0 +1,105 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Co-op B2B Onboarding Email</title>
+</head>
+<body style="margin:0;padding:24px 0;background:#F4F5F4;">
+<!--
+  HOW TO USE: open this file in Chrome/Edge, press Ctrl+A then Ctrl+C,
+  and paste into a new Gmail/Outlook message. Fill in the [brackets] first
+  (or after pasting). Everything is inline-styled so email clients keep it.
+-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F4F5F4;">
+<tr><td align="center" style="padding:0 12px;">
+
+  <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#FFFFFF;border:1px solid #DDE3E0;font-family:Arial,Helvetica,sans-serif;color:#1F2A24;">
+
+    <!-- Brand bar -->
+    <tr>
+      <td style="height:4px;line-height:4px;font-size:0;background:#0B3B2E;">&nbsp;</td>
+    </tr>
+    <tr>
+      <td style="padding:22px 32px 18px 32px;border-bottom:1px solid #E6EBE8;">
+        <img src="https://milikproperty.com/milik-logo-trim.png" width="200" alt="Milik System" style="display:block;width:200px;max-width:100%;height:auto;border:0;">
+      </td>
+    </tr>
+
+    <!-- Body -->
+    <tr>
+      <td style="padding:28px 32px 8px 32px;font-size:14px;line-height:22px;">
+        <p style="margin:0 0 16px 0;">Dear [Name / Co-op Bank B2B Team],</p>
+        <p style="margin:0 0 16px 0;">Please find attached our completed B2B onboarding form for <strong>[Company Name]</strong>. We are setting up real-time Co-op Bank collections for rent payments. Our property management system, Milik, will validate each tenant account number and confirm every payment as it is received.</p>
+      </td>
+    </tr>
+
+    <!-- Integration details -->
+    <tr>
+      <td style="padding:0 32px 8px 32px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #DDE3E0;border-left:3px solid #FF8C00;background:#F7F9F8;">
+          <tr>
+            <td colspan="2" style="padding:12px 16px 8px 16px;font-size:11px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:#0B3B2E;">Integration details</td>
+          </tr>
+          <tr>
+            <td style="padding:6px 16px;font-size:13px;color:#5B6B62;width:150px;vertical-align:top;">Account validation</td>
+            <td style="padding:6px 16px 6px 0;font-size:13px;font-family:Consolas,'Courier New',monospace;color:#1F2A24;word-break:break-all;">https://milikproperty.com/api/coop-b2b/[institution-code]/account</td>
+          </tr>
+          <tr>
+            <td style="padding:6px 16px;font-size:13px;color:#5B6B62;vertical-align:top;">Payment advice</td>
+            <td style="padding:6px 16px 6px 0;font-size:13px;font-family:Consolas,'Courier New',monospace;color:#1F2A24;word-break:break-all;">https://milikproperty.com/api/coop-b2b/[institution-code]/advise</td>
+          </tr>
+          <tr>
+            <td style="padding:6px 16px;font-size:13px;color:#5B6B62;vertical-align:top;">Account reference</td>
+            <td style="padding:6px 16px 6px 0;font-size:13px;color:#1F2A24;">[Paybill/Business No.]#[Tenant Code], e.g. <span style="font-family:Consolas,'Courier New',monospace;">1177572#TNT0001</span></td>
+          </tr>
+          <tr>
+            <td style="padding:6px 16px 12px 16px;font-size:13px;color:#5B6B62;vertical-align:top;">Authentication</td>
+            <td style="padding:6px 16px 12px 0;font-size:13px;color:#1F2A24;">Connection ID and password in the request header, per your B2B specification</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- Requests -->
+    <tr>
+      <td style="padding:20px 32px 8px 32px;font-size:14px;line-height:22px;">
+        <p style="margin:0 0 10px 0;">To complete the setup, we would be grateful if you could share:</p>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;line-height:22px;">
+          <tr><td style="padding:2px 10px 2px 0;vertical-align:top;color:#FF8C00;font-weight:bold;">1.</td><td style="padding:2px 0;">Our assigned institution code and connection credentials</td></tr>
+          <tr><td style="padding:2px 10px 2px 0;vertical-align:top;color:#FF8C00;font-weight:bold;">2.</td><td style="padding:2px 0;">Test (UAT) environment access, so we can run test transactions before go-live</td></tr>
+          <tr><td style="padding:2px 10px 2px 0;vertical-align:top;color:#FF8C00;font-weight:bold;">3.</td><td style="padding:2px 0;">The IP addresses your requests will come from, so we can whitelist them on our side</td></tr>
+        </table>
+        <p style="margin:16px 0 0 0;">Please let us know if you need anything else from us or if any part of the form needs correcting. We look forward to going live.</p>
+      </td>
+    </tr>
+
+    <!-- Signature -->
+    <tr>
+      <td style="padding:24px 32px 28px 32px;font-size:14px;line-height:21px;">
+        <p style="margin:0 0 12px 0;">Kind regards,</p>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+          <tr>
+            <td style="border-left:3px solid #0B3B2E;padding:2px 0 2px 12px;">
+              <div style="font-size:15px;font-weight:bold;color:#0B3B2E;">[Your Name]</div>
+              <div style="font-size:13px;color:#5B6B62;">[Title], [Company Name]</div>
+              <div style="font-size:13px;color:#1F2A24;padding-top:4px;">[Phone] &nbsp;&middot;&nbsp; <a href="mailto:[Email]" style="color:#0B3B2E;text-decoration:none;">[Email]</a></div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- Footer -->
+    <tr>
+      <td style="background:#0B3B2E;padding:14px 32px;font-size:12px;line-height:18px;color:#C8DDD6;">
+        <span style="color:#FFFFFF;font-weight:bold;">Milik System</span> &nbsp;&middot;&nbsp; One Platform. <span style="color:#FF8C00;">Every Business.</span>
+        &nbsp;&middot;&nbsp; <a href="https://milikproperty.com" style="color:#FFFFFF;text-decoration:none;">milikproperty.com</a>
+      </td>
+    </tr>
+  </table>
+
+</td></tr>
+</table>
+</body>
+</html>
