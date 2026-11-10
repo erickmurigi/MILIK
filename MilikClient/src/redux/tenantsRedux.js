@@ -131,6 +131,9 @@ export const tenantSlice = createSlice({
         getTenantsSuccess: (state, action) => {
             state.isFetching = false
             state.tenants = normalizeTenantCollection(action.payload)
+            // Legacy apiCalls fetch = server's first page only; never let it pass as the full list.
+            state.loadedFor = null
+            state.loadedAt = 0
         },
         getTenantsFailure: (state) => {
             state.isFetching = false

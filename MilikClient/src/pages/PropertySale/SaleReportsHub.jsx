@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { FaExternalLinkAlt, FaFilePdf } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
@@ -166,8 +167,11 @@ export default function SaleReportsHub() {
   const [pdfJob, setPdfJob] = useState(null);
   const selectItem = (item) => (item.to ? navigate(item.to) : setActiveReport(item));
 
-  const projects = useQuery({ queryKey: ["sale-rep-projects"], queryFn: () => saleApi.listProjects({ limit: 200 }), staleTime: 300_000 });
-  const agents = useQuery({ queryKey: ["sale-rep-agents"], queryFn: () => saleApi.listAgents({ limit: 200 }), staleTime: 300_000 });
+  const biz = useSelector((s) => s.company?.currentCompany?._id);
+  // Filter pickers are only needed once a report's parameter modal opens; keyed by company so a switch never shows stale options
+  const pickersOn = !!biz && !!activeReport;
+  const projects = useQuery({ queryKey: ["sale-rep-projects", biz], queryFn: () => saleApi.listProjects({ limit: 200 }), enabled: pickersOn, staleTime: 300_000 });
+  const agents = useQuery({ queryKey: ["sale-rep-agents", biz], queryFn: () => saleApi.listAgents({ limit: 200 }), enabled: pickersOn, staleTime: 300_000 });
   const projectOptions = useMemo(() => (projects.data?.data || []).map((p) => ({ value: p._id, label: [p.projectNumber, p.name].filter(Boolean).join(" · ") })), [projects.data]);
   const agentOptions = useMemo(() => (agents.data?.data || []).map((a) => ({ value: a._id, label: a.fullName })), [agents.data]);
 

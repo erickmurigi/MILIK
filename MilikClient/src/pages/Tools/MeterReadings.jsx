@@ -380,7 +380,9 @@ const MeterReadings = () => {
     if (!unitsLoaded) dispatch(getUnits({ business: businessId }));
     if (!tenantsLoaded) dispatch(getTenants({ business: businessId }));
     dispatch(fetchCompanySettings(businessId));
-  }, [businessId, dispatch, propertiesLoaded, unitsLoaded, tenantsLoaded]);
+    // Keyed on company only: with the *Loaded flags as deps, each one flipping true after its own
+    // fetch re-ran this effect and re-requested company settings up to three extra times.
+  }, [businessId, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     loadPageData();
@@ -1872,7 +1874,7 @@ const MeterReadings = () => {
                   Email
                 </ListToolbar.Button>
                 <ListToolbar.Button icon={FaPrint} onClick={handlePrintList} disabled={filteredReadings.length === 0}>Print</ListToolbar.Button>
-                <ListToolbar.Button icon={FaSync} onClick={loadPageData}>Refresh</ListToolbar.Button>
+                <ListToolbar.Button icon={FaSync} onClick={() => loadPageData({ force: true })}>Refresh</ListToolbar.Button>
                 <ListToolbar.Button icon={FaPlus} onClick={openAddSectionForNew} disabled={!canCreateReading}>Add</ListToolbar.Button>
                 <ListToolbar.Button icon={FaBolt} onClick={openBatchModal} disabled={!canCreateReading}>Batch Add</ListToolbar.Button>
             </ListToolbar>
@@ -1892,7 +1894,7 @@ const MeterReadings = () => {
                 { label: 'Status', align: 'center', width: '8%' },
               ]}
               rows={currentPageReadings}
-              loading={loading}
+              loading={loading && readings.length === 0}
               empty="No meter readings found. Add a new reading or adjust the filters."
               checkboxes
               allChecked={currentPageReadings.length > 0 && selectAll}

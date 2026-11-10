@@ -225,9 +225,10 @@ const PettyCash = () => {
     try {
       const data = await getPettyCashAccounts({ business: businessId });
       setAccounts(data);
-      if (data.length > 0 && !selectedAccountId) setSelectedAccountId(String(data[0]._id));
+      // functional update: depending on the selection here refetched the boxes on every account switch
+      if (data.length > 0) setSelectedAccountId((cur) => cur || String(data[0]._id));
     } catch { /* silent */ }
-  }, [businessId, selectedAccountId]);
+  }, [businessId, setSelectedAccountId]);
 
   useEffect(() => { loadAccounts(); }, [loadAccounts]);
 

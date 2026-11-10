@@ -8,6 +8,7 @@ import MilikTable from '../../components/common/MilikTable';
 import { selectCurrentUser, selectCurrentCompany, selectAllProperties } from '../../redux/selectors';
 import { getMRITaxSummaryReport } from '../../redux/apiCalls';
 import { getProperties } from '../../redux/propertyRedux';
+import { useEntityCache } from '../../hooks/useEntityCache';
 import { FaFileDownload, FaPrint, FaSyncAlt } from 'react-icons/fa';
 import useDebounce from '../../hooks/useDebounce';
 import { toast } from 'react-toastify';
@@ -55,10 +56,12 @@ const MRITaxSummaryReport = () => {
   // Stable option array — avoids busting AppSelect's internal useMemo on every render
   const propertyOptions = useMemo(() => properties.map((p) => ({ value: p._id, label: p.propertyName || p.name })), [properties]);
 
+  const { propertiesLoaded } = useEntityCache(businessId);
   useEffect(() => {
     if (!businessId) return;
-    dispatch(getProperties({ business: businessId }));
-  }, [businessId, dispatch]);
+    // Property filter dropdown only — reuse a fresh company-wide list if one is in the store.
+    if (!propertiesLoaded) dispatch(getProperties({ business: businessId }));
+  }, [businessId, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadReportRef = useRef(null);
   const loadReport = useCallback(async () => {

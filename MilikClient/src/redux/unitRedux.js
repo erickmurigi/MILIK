@@ -1,6 +1,7 @@
 // redux/unitSlice.js
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { adminRequests } from "../utils/requestMethods";
+import { fetchAllPages } from "../utils/fetchAllPages";
 
 // Async thunks for API calls
 export const createUnit = createAsyncThunk(
@@ -24,10 +25,34 @@ const isPlainBusinessOnlyQuery = (params) => {
 
 const LIST_CACHE_TTL_MS = 5000;
 
+// True when the request loads the company's WHOLE unit list (no page, no filters) — the only
+// shape whose result may mark the slice "loaded" for useEntityCache. A paged/filtered fetch
+// (e.g. the Units page's 50-row page) used to stamp loadedFor too, so other pages' pickers
+// skipped their own full fetch and silently worked from a partial list.
+const isFullListQuery = (params) => {
+  const keys = Object.keys(params || {}).filter(
+    (key) => params[key] !== undefined && params[key] !== null && params[key] !== ''
+  );
+  return keys.every((key) => key === 'business' || key === 'limit');
+};
+
 export const getUnits = createAsyncThunk(
   'unit/getAll',
   async (params, { rejectWithValue }) => {
     try {
+      // No explicit page = "give me every unit": walk all pages (the server returns at most
+      // `limit`, default 500, per request), mirroring getTenants.
+      if (params?.page === undefined) {
+        const bodies = await fetchAllPages(
+          (page, limit) =>
+            adminRequests
+              .get(`/units?${new URLSearchParams({ ...params, page, limit })}`)
+              .then((res) => res.data),
+          Number(params?.limit) || 500
+        );
+        const data = bodies.flatMap((body) => (Array.isArray(body) ? body : body?.data ?? []));
+        return { data, total: data.length, page: 1, pages: 1, limit: data.length };
+      }
       const queryString = new URLSearchParams(params).toString();
       const response = await adminRequests.get(`/units?${queryString}`);
       return response.data;
@@ -234,8 +259,13 @@ export const unitSlice = createSlice({
             limit: p.limit ?? state.pagination.limit,
           };
         }
-        state.loadedFor = String(action.meta.arg?.business || '');
-        state.loadedAt  = Date.now();
+        if (isFullListQuery(action.meta.arg)) {
+          state.loadedFor = String(action.meta.arg?.business || '');
+          state.loadedAt  = Date.now();
+        } else {
+          state.loadedFor = null;
+          state.loadedAt  = 0;
+        }
       })
       .addCase(getUnits.rejected, (state) => {
         state.isFetching = false;

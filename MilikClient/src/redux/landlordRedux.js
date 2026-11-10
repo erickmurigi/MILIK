@@ -28,6 +28,11 @@ export const landlordSlice = createSlice({
         getLandlordsSuccess: (state, action) => {
             state.isFetching = false
             state.error = false
+            // Any list write may be a partial (paged/filtered) list — e.g. the Landlords page's
+            // 50-row page. Clear the "full list loaded" stamp; getLandlords re-stamps it right
+            // after this for an unfiltered company-wide fetch.
+            state.loadedFor = null
+            state.loadedAt = 0
             if (action.payload && typeof action.payload === "object" && !Array.isArray(action.payload) && action.payload.landlords) {
                 state.landlords = action.payload.landlords;
                 state.pagination = action.payload.pagination || state.pagination;

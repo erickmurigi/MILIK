@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from "react";
+﻿import React, { useEffect, useMemo, useRef, useState } from "react";
 import PaginationBar from '../../components/PaginationBar';
 import { formatMoney } from "../../utils/money";
 import { fmtDate } from "../../utils/dates";
@@ -16,6 +16,7 @@ import { useTerms } from "../../hooks/useTerm";
 import { useTabState } from "../../hooks/useTabState";
 import useDebounce from "../../hooks/useDebounce";
 import { getProperties } from "../../redux/propertyRedux";
+import { useEntityCache } from "../../hooks/useEntityCache";
 import AppSelect from "../../components/common/AppSelect";
 import { getTenantName } from "../../utils/tenantUtils";
 import { safeId } from "../../utils/idUtils";
@@ -78,15 +79,21 @@ const TenantPrepayments = () => {
     confirmedRows: 0,
   });
   const [isLoading, setIsLoading] = useState(false);
+  const { propertiesLoaded } = useEntityCache(currentCompany?._id);
 
   useEffect(() => {
     if (!currentCompany?._id) return;
-    dispatch(getProperties({ business: currentCompany._id }));
-  }, [currentCompany?._id, dispatch]);
+    // Property filter dropdown only — reuse a fresh company-wide list if another page loaded it.
+    if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
+  }, [currentCompany?._id, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Back to page 1 when a filter actually changes — but not on mount, which used to discard the
+  // tab-persisted page and fetch twice (persisted page, then page 1).
+  const filtersMountedRef = useRef(false);
   useEffect(() => {
+    if (!filtersMountedRef.current) { filtersMountedRef.current = true; return; }
     setCurrentPage(1);
-  }, [debouncedSearch, propertyFilter, statusFilter]);
+  }, [debouncedSearch, propertyFilter, statusFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let isMounted = true;
@@ -276,7 +283,7 @@ const TenantPrepayments = () => {
               ]}
               rows={rows}
               rowKey="_id"
-              loading={isLoading}
+              loading={isLoading && rows.length === 0}
               empty="No unapplied receipt balances matched the current filters."
               minWidth={1100}
               renderRow={(row) => (

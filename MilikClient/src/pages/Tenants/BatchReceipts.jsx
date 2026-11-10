@@ -21,6 +21,7 @@ import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { adminRequests } from "../../utils/requestMethods";
 import { getChartOfAccounts } from "../../redux/apiCalls";
 import { getProperties } from "../../redux/propertyRedux";
+import { useEntityCache } from "../../hooks/useEntityCache";
 import { useTabState } from "../../hooks/useTabState";
 import { isCashbookAccount } from "../../utils/cashbookUtils";
 import AppSelect from "../../components/common/AppSelect";
@@ -65,6 +66,7 @@ const BatchReceipts = () => {
   const { tenant: termTenant, unit: termUnit, property: termProperty } = useTerms("tenant", "tenants", "unit", "property", "properties");
   const allProperties = useSelector(selectAllProperties);
   const businessId    = company?._id;
+  const { propertiesLoaded } = useEntityCache(businessId);
 
   // ── Tab ───────────────────────────────────────────────────────────────────────
   const [tab, setTab] = useTabState("/receipts/batch:tab", "mpesa");
@@ -105,8 +107,10 @@ const BatchReceipts = () => {
 
   useEffect(() => {
     if (!businessId) return;
-    if (!allProperties.length) dispatch(getProperties({ business: businessId }));
-  }, [businessId, dispatch, allProperties.length]);
+    // Freshness flag, not `allProperties.length`: the store can hold a partial list (e.g. the
+    // dashboard's active-only fetch or the Properties page's 50-row page).
+    if (!propertiesLoaded) dispatch(getProperties({ business: businessId }));
+  }, [businessId, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch M-Pesa collections ──────────────────────────────────────────────────
   const loadCollections = useCallback(async () => {
@@ -536,7 +540,7 @@ const BatchReceipts = () => {
                 ]}
                 rows={filteredCollections}
                 rowKey="_id"
-                loading={colLoading}
+                loading={colLoading && collections.length === 0}
                 empty={collections.length > 0 ? "No collections match the filter." : "No matched M-Pesa transactions. Assign incoming M-Pesa payments to tenants first, then return here to batch-receipt."}
                 minWidth={780}
                 checkboxes

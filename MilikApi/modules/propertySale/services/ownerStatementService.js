@@ -90,7 +90,7 @@ export const generateOwnerStatementData = async ({ businessId, ownerId, projectI
   const ownerCommissionIds = ownerCommissions.map((c) => toId(c._id));
   const agencyPaidRows = ownerCommissionIds.length
     ? await SaleAgencyCommissionPayout.aggregate([
-        { $match: { business: toId(businessId), status: { $ne: "cancelled" } } },
+        { $match: { business: toId(businessId), status: { $ne: "cancelled" }, "allocations.ownerCommission": { $in: ownerCommissionIds } } },
         { $unwind: "$allocations" },
         { $match: { "allocations.ownerCommission": { $in: ownerCommissionIds } } },
         { $group: { _id: "$allocations.ownerCommission", total: { $sum: "$allocations.amount" } } },

@@ -19,12 +19,11 @@ import { PROJECT_WITH_AGENT, withEffectiveAgent } from "../services/listingAgent
 // business-wide for them) but restricts to the advocate's own listings/units, matching listingsController.js.
 const reportScope = async (req, business) => {
   if (req.saleAdvocateId) {
-    const [dealIds, listingIds] = await Promise.all([
-      ownAdvocateDealIds(req, business),
-      ownListingIds(req, business),
-    ]);
+    // ownListingIds resolved once and shared (each helper would otherwise re-derive it)
+    const listingIds = await ownListingIds(req, business);
+    const dealIds = await ownAdvocateDealIds(req, business, listingIds);
     return {
-      deal: await advocateProjectFilter(req, business, "listing"),
+      deal: await advocateProjectFilter(req, business, "listing", listingIds),
       listing: { _id: { $in: listingIds } },
       offer: { listing: { $in: listingIds } },
       lead: {}, // leads have no advocate concept (no assignedAdvocate field on SaleLead) — left business-wide

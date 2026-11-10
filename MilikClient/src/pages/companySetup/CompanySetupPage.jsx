@@ -150,6 +150,42 @@ const Modal = ({ open, title, subtitle, onClose, children, footer = null, size =
 
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
 
+// Integration credentials (e.g. Co-op B2B connection ID/password) are generated here and
+// handed to the bank. Alphabets skip look-alikes (0/O, 1/l/I) so a value read out over the
+// phone can't be mistyped; rejection sampling keeps every character equally likely.
+const SECRET_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+const ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const generateSecret = (length, alphabet = SECRET_ALPHABET) => {
+  const limit = 256 - (256 % alphabet.length);
+  let out = "";
+  while (out.length < length) {
+    for (const b of crypto.getRandomValues(new Uint8Array(length))) {
+      if (b < limit && out.length < length) out += alphabet[b % alphabet.length];
+    }
+  }
+  return out;
+};
+const generateConnectionId = () => `MLK-${generateSecret(10, ID_ALPHABET)}`;
+const generateConnectionPassword = () => generateSecret(24);
+
+const copyToClipboard = async (text, label) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success(`${label} copied`);
+  } catch {
+    toast.error("Copy failed. Select the text and copy it manually.");
+  }
+};
+
+// Public base URL that banks call back on: VITE_API_URL when absolute, else this origin + "/api".
+const PUBLIC_API_BASE = (() => {
+  const raw = String(import.meta.env.VITE_API_URL || "/api").trim().replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return `${window.location.origin}${raw.startsWith("/") ? raw : `/${raw}`}`;
+})();
+
+const credentialButtonClass = "shrink-0 border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-slate-700 transition hover:border-[#0B3B2E] hover:text-[#0B3B2E]";
+
 const Section = ({ title, children, className = "" }) => (
   <div className={`border border-slate-200 bg-white ${className}`}>
     <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
@@ -1922,11 +1958,26 @@ export default function CompanySetupPage() {
     setSelectedCoopConfigId(COOP_DRAFT_ID);
     setCoopForm({
       _id: COOP_DRAFT_ID, name: `Co-op B2B ${coopConfigs.length + 1}`, enabled: false,
-      institutionCode: "", institutionName: "", connectionID: "", connectionPassword: "",
+      institutionCode: "", institutionName: "",
+      connectionID: generateConnectionId(), connectionPassword: generateConnectionPassword(),
       coopBankAccountNumber: "", paybillNumber: "400222", defaultCashbookAccountId: "",
       defaultCashbookAccountName: "", postingMode: "manual_review", hasConnectionPassword: false, connectionPasswordMasked: "",
     });
     setCoopModalOpen(true);
+  };
+
+  // Replacing a credential Co-op already holds breaks their calls until they get the new one.
+  const regenerateCoopCredential = async (field) => {
+    const isId = field === "connectionID";
+    const alreadyShared = isId
+      ? selectedCoopConfigId !== COOP_DRAFT_ID && Boolean(coopForm.connectionID)
+      : Boolean(coopForm.hasConnectionPassword);
+    if (alreadyShared && !await confirm({
+      title: `Generate new ${isId ? "Connection ID" : "password"}`,
+      message: `Co-op Bank's calls will be rejected once you save, until they are given the new ${isId ? "Connection ID" : "password"}. Continue?`,
+      confirmText: "Generate",
+    })) return;
+    setCoopForm((p) => ({ ...p, [field]: isId ? generateConnectionId() : generateConnectionPassword() }));
   };
 
   const beginEditCoopConfig = (cfg) => {
@@ -5057,14 +5108,51 @@ export default function CompanySetupPage() {
 
             <div>
               <label className="text-xs font-bold text-slate-700">Connection ID<Required /></label>
-              <Input value={coopForm.connectionID} onChange={(e) => setCoopForm((p) => ({ ...p, connectionID: e.target.value }))} placeholder="Given to Co-op Bank for authentication" />
+              <div className="flex gap-1">
+                <Input className="font-mono" value={coopForm.connectionID} onChange={(e) => setCoopForm((p) => ({ ...p, connectionID: e.target.value }))} placeholder="Given to Co-op Bank for authentication" />
+                <button type="button" className={credentialButtonClass} onClick={() => regenerateCoopCredential("connectionID")}>Generate</button>
+                <button type="button" className={credentialButtonClass} disabled={!coopForm.connectionID} onClick={() => copyToClipboard(coopForm.connectionID, "Connection ID")}>Copy</button>
+              </div>
             </div>
 
             <div>
               <label className="text-xs font-bold text-slate-700">Connection Password</label>
-              <Input type="password" value={coopForm.connectionPassword} onChange={(e) => setCoopForm((p) => ({ ...p, connectionPassword: e.target.value }))} placeholder={coopForm.hasConnectionPassword ? "Leave blank to keep saved password" : "Set a shared secret with Co-op Bank"} />
-              {coopForm.hasConnectionPassword && <p className="mt-1 text-[10px] text-slate-400">Saved: {coopForm.connectionPasswordMasked || "Yes"}</p>}
+              <div className="flex gap-1">
+                {/* Shown in plain text while unsaved so it can be copied; after saving it is never shown again. */}
+                <Input type={coopForm.connectionPassword ? "text" : "password"} className="font-mono" value={coopForm.connectionPassword} onChange={(e) => setCoopForm((p) => ({ ...p, connectionPassword: e.target.value }))} placeholder={coopForm.hasConnectionPassword ? "Leave blank to keep saved password" : "Set a shared secret with Co-op Bank"} />
+                <button type="button" className={credentialButtonClass} onClick={() => regenerateCoopCredential("connectionPassword")}>Generate</button>
+                <button type="button" className={credentialButtonClass} disabled={!coopForm.connectionPassword} onClick={() => copyToClipboard(coopForm.connectionPassword, "Password")}>Copy</button>
+              </div>
+              {coopForm.connectionPassword
+                ? <p className="mt-1 text-[10px] font-semibold text-[#FF8C00]">Copy this password before saving. It is hidden once saved.</p>
+                : coopForm.hasConnectionPassword && <p className="mt-1 text-[10px] text-slate-400">Saved: {coopForm.connectionPasswordMasked || "Yes"}</p>}
             </div>
+
+            {coopForm.institutionCode && (
+              <div className="border border-slate-200 border-l-[3px] border-l-[#FF8C00] bg-slate-50 p-3 md:col-span-2">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#0B3B2E]">Share with Co-op Bank</span>
+                  <button
+                    type="button"
+                    className={`${credentialButtonClass} py-1`}
+                    onClick={() => copyToClipboard(
+                      [
+                        `Account validation URL: ${PUBLIC_API_BASE}/coop-b2b/${coopForm.institutionCode}/account`,
+                        `Payment advice URL: ${PUBLIC_API_BASE}/coop-b2b/${coopForm.institutionCode}/advise`,
+                        `Institution code: ${coopForm.institutionCode}`,
+                        `Connection ID: ${coopForm.connectionID}`,
+                      ].join("\n"),
+                      "Endpoint details",
+                    )}
+                  >Copy details</button>
+                </div>
+                <div className="space-y-1 font-mono text-[11px] text-slate-700 break-all">
+                  <div><span className="font-sans text-slate-400">Validation: </span>{PUBLIC_API_BASE}/coop-b2b/{coopForm.institutionCode}/account</div>
+                  <div><span className="font-sans text-slate-400">Advice: </span>{PUBLIC_API_BASE}/coop-b2b/{coopForm.institutionCode}/advise</div>
+                </div>
+                <p className="mt-2 text-[10px] text-slate-400">Send the password separately (phone or SMS), not in the same email.</p>
+              </div>
+            )}
 
             <div className="border-t border-slate-200 pt-3 md:col-span-2">
               <div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">M-Pesa Payment Details</div>

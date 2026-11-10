@@ -422,7 +422,7 @@ export default function Zones() {
               ]}
               rows={zones}
               rowKey="_id"
-              loading={loading}
+              loading={loading && zones.length === 0}
               empty={search || typeFilter || statusFilter ? 'No zones match your filters' : 'No zones yet — create your first zone to start grouping properties'}
               actionsWidth="86px"
               renderActions={(zone) => (

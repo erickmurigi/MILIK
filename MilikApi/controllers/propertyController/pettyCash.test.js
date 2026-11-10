@@ -300,6 +300,15 @@ describe("pettyCash — unified ledger merges disbursements and replenishments w
     const disbRow = res.payload.data.find((r) => r.kind === "disbursement");
     expect(repRow.balanceAfter).toBe(10000);
     expect(disbRow.balanceAfter).toBe(9420);
+
+    // names are joined on the page only, after the running balance; page 2 keeps both
+    expect(disbRow.expenseAccountId?.code).toBe(ctx.expenseAccount.code);
+    expect(repRow.bankAccountId?.code).toBe(ctx.bankAccount.code);
+    const page2 = await callController(getPettyCashLedger, { user: ctx.user, params: { id: acct.payload.data._id }, query: { page: 2, limit: 1 } });
+    expect(page2.payload.total).toBe(2);
+    expect(page2.payload.data[0].kind).toBe("replenishment");
+    expect(page2.payload.data[0].balanceAfter).toBe(10000);
+    expect(page2.payload.data[0].bankAccountId?.code).toBe(ctx.bankAccount.code);
   });
 });
 

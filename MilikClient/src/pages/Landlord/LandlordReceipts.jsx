@@ -157,28 +157,35 @@ const LandlordReceipts = () => {
   const [editingReceiptId, setEditingReceiptId] = useState("");
   const [formData, setFormData] = useState(buildDefaultForm());
 
+  // Reference data (cashbooks + landlord/property pickers) loads once per company — it used to
+  // be re-fetched together with the list on every page flip, filter change and search keystroke.
+  useEffect(() => {
+    if (!currentCompany?._id) return;
+    let active = true;
+    const { propertiesLoaded, landlordsLoaded } = entityCacheRef.current;
+    if (!landlordsLoaded) dispatch(getLandlords({ company: currentCompany._id }));
+    if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
+    getChartOfAccounts({ business: currentCompany._id, type: "asset" })
+      .then((chartRows) => { if (active) setCashbooks(ensureArray(chartRows).filter(isCashbookAccount)); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [currentCompany?._id, dispatch]);
+
   const loadData = useCallback(async () => {
     if (!currentCompany?._id) return;
     setIsLoading(true);
-    const { propertiesLoaded } = entityCacheRef.current;
     try {
-      const [chartRows, receiptRows] = await Promise.all([
-        getChartOfAccounts({ business: currentCompany._id, type: "asset" }),
-        getLandlordReceipts({
-          business: currentCompany._id,
-          page: currentPage,
-          limit: pageSize,
-          ...(filters.status ? { status: filters.status } : {}),
-          ...(filters.category ? { category: filters.category } : {}),
-          ...(filters.landlord ? { landlord: filters.landlord } : {}),
-          ...(filters.property ? { property: filters.property } : {}),
-          ...(debouncedSearch ? { search: debouncedSearch } : {}),
-        }),
-        dispatch(getLandlords({ company: currentCompany._id })),
-        ...(propertiesLoaded ? [] : [dispatch(getProperties({ business: currentCompany._id }))]),
-      ]);
+      const receiptRows = await getLandlordReceipts({
+        business: currentCompany._id,
+        page: currentPage,
+        limit: pageSize,
+        ...(filters.status ? { status: filters.status } : {}),
+        ...(filters.category ? { category: filters.category } : {}),
+        ...(filters.landlord ? { landlord: filters.landlord } : {}),
+        ...(filters.property ? { property: filters.property } : {}),
+        ...(debouncedSearch ? { search: debouncedSearch } : {}),
+      });
 
-      setCashbooks(ensureArray(chartRows).filter(isCashbookAccount));
       setReceipts(ensureArray(receiptRows?.data));
       setTotalReceipts(receiptRows?.total ?? 0);
       setTotalPages(receiptRows?.pages ?? 1);
@@ -187,7 +194,7 @@ const LandlordReceipts = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [currentCompany?._id, dispatch, currentPage, pageSize, filters.status, filters.category, filters.landlord, filters.property, debouncedSearch]);
+  }, [currentCompany?._id, currentPage, pageSize, filters.status, filters.category, filters.landlord, filters.property, debouncedSearch]);
 
   useEffect(() => {
     loadData();

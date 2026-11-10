@@ -1268,29 +1268,28 @@ export const listUnpaidJobs = async (req, res, next) => {
     const since = new Date();
     since.setMonth(since.getMonth() - 6);
 
-    // Fetch every candidate job in the window first — do NOT cap this query.
-    // Capping here (as the old code did) would select by recency alone, so an
-    // old unpaid job could be silently excluded once enough newer jobs exist,
-    // regardless of how real its debt is. The cap below is applied only to the
-    // final, already-filtered unpaid list.
-    const jobs = await CarWashJob.find({ business, status: { $nin: ["cancelled"] }, createdAt: { $gte: since } })
-      .select("jobNumber plateNumber customerName serviceName price discountAmount createdAt creditAccount")
-      .sort({ createdAt: -1 })
-      .lean();
-
-    if (!jobs.length) return res.json({ success: true, data: [] });
-
-    const jobIds = jobs.map((j) => j._id);
-    const payTotals = await CarWashPayment.aggregate([
-      { $match: { business: new mongoose.Types.ObjectId(String(business)), job: { $in: jobIds } } },
-      { $group: { _id: "$job", paid: { $sum: "$amount" } } },
+    // Every job in the window is considered — never cap by recency before the
+    // outstanding check, or an old unpaid job could be silently excluded once
+    // enough newer jobs exist. The database joins payments and drops settled jobs
+    // (amounts are 2dp, so a real balance is >= 0.01 and anything under 0.004 is
+    // float noise); the exact round2 test below still decides what is returned.
+    const jobs = await CarWashJob.aggregate([
+      { $match: { business: new mongoose.Types.ObjectId(String(business)), status: { $nin: ["cancelled"] }, createdAt: { $gte: since } } },
+      { $sort: { createdAt: -1 } },
+      { $project: { jobNumber: 1, plateNumber: 1, customerName: 1, serviceName: 1, price: 1, discountAmount: 1, createdAt: 1, creditAccount: 1 } },
+      { $lookup: { from: CarWashPayment.collection.name, localField: "_id", foreignField: "job", as: "pays" } },
+      { $addFields: { paidRaw: { $sum: "$pays.amount" } } },
+      { $match: { $expr: { $gt: [
+        { $subtract: [{ $max: [0, { $subtract: [{ $ifNull: ["$price", 0] }, { $ifNull: ["$discountAmount", 0] }] }] }, "$paidRaw"] },
+        0.004,
+      ] } } },
+      { $project: { pays: 0 } },
     ]).allowDiskUse(true);
-    const paidMap = new Map(payTotals.map((p) => [String(p._id), round2(p.paid)]));
 
     const unpaid = [];
-    for (const j of jobs) {
+    for (const { paidRaw, ...j } of jobs) {
       const net         = round2(Math.max(0, Number(j.price || 0) - Number(j.discountAmount || 0)));
-      const paid        = paidMap.get(String(j._id)) || 0;
+      const paid        = round2(paidRaw);
       const outstanding = round2(net - paid);
       if (outstanding > 0) unpaid.push({ ...j, net, paid, outstanding });
     }

@@ -123,8 +123,8 @@ export const deleteService = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const service = await CarWashService.findOne({ _id: req.params.id, business }).lean();
     if (!service) return next(createError(404, "Car Wash service not found"));
-    const jobsUsingService = await CarWashJob.countDocuments({ business, service: service._id });
-    if (jobsUsingService > 0) {
+    // exists() stops at the first match; a count would walk every job that used the service.
+    if (await CarWashJob.exists({ business, service: service._id })) {
       return next(createError(400, "Cannot delete a Car Wash service that has jobs. Deactivate it instead."));
     }
     await CarWashService.deleteOne({ _id: service._id, business });

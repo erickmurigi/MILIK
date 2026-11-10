@@ -9,6 +9,7 @@ import MilikTable from '../../components/common/MilikTable';
 import { selectCurrentUser, selectCurrentCompany, selectAllProperties, selectAllLandlords } from '../../redux/selectors';
 import { getLandlords, getPropertyIncomeSummaryReport } from '../../redux/apiCalls';
 import { getProperties } from '../../redux/propertyRedux';
+import { useEntityCache } from '../../hooks/useEntityCache';
 import { FaFileDownload, FaPrint, FaRedoAlt, FaSyncAlt } from 'react-icons/fa';
 import useDebounce from '../../hooks/useDebounce';
 import { toast } from 'react-toastify';
@@ -43,6 +44,7 @@ const PropertyIncomeSummaryReport = () => {
   const { property: termProperty, landlord: termLandlord, properties: termProperties } = useTerms("property", "landlord", "landlords", "properties");
 
   const businessId = currentCompany?._id || currentUser?.company?._id || currentUser?.company || '';
+  const { propertiesLoaded, landlordsLoaded } = useEntityCache(businessId);
   const companyName = currentCompany?.name
     || currentCompany?.companyName
     || currentCompany?.businessName
@@ -59,9 +61,9 @@ const PropertyIncomeSummaryReport = () => {
 
   useEffect(() => {
     if (!businessId) return;
-    dispatch(getProperties({ business: businessId }));
-    if (!isLandlordMode) dispatch(getLandlords({ company: businessId }));
-  }, [businessId, dispatch, isLandlordMode]);
+    if (!propertiesLoaded) dispatch(getProperties({ business: businessId }));
+    if (!isLandlordMode && !landlordsLoaded) dispatch(getLandlords({ company: businessId }));
+  }, [businessId, dispatch, isLandlordMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadReportRef = useRef(null);
   const loadReport = useCallback(async (filterOverrides = {}) => {

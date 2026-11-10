@@ -51,7 +51,6 @@ import ListToolbar from "../../components/common/ListToolbar";
 import JournalEntriesDrawer from "../../components/Accounting/JournalEntriesDrawer";
 import CommunicationComposerModal from "../../components/Communications/CommunicationComposerModal";
 import {
-  getTenants,
   confirmRentPayment,
   createRentPayment,
   deleteRentPayment,
@@ -67,6 +66,7 @@ import {
   downloadReceiptPdf,
 } from "../../redux/apiCalls";
 import { getProperties } from "../../redux/propertyRedux";
+import { getTenants } from "../../redux/tenantsRedux";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { printTabularList } from "../../utils/printList";
 import { printDocument, formatMoney as formatPrintMoney } from "../../utils/printKit";
@@ -80,6 +80,14 @@ const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
 const MILIK_ORANGE = "bg-[#FF8C00]";
 const MILIK_ORANGE_HOVER = "hover:bg-[#e67e00]";
+
+// Company-wide ACTIVE invoices are only needed inside the receipt form (balance + deposit
+// prepayment option), so they load when the form opens and are reused for 30s across opens.
+const FORM_INVOICES_STALE_MS = 30_000;
+const formInvoicesCache = new Map();
+if (typeof window !== "undefined") {
+  window.addEventListener("invoicesUpdated", () => formInvoicesCache.clear());
+}
 
 const ensureArray = (value) => {
   if (Array.isArray(value)) return value;
@@ -418,24 +426,37 @@ const Receipts = ({ viewMode = "tenant" }) => {
   const [reversalModal, setReversalModal] = useState({ open: false, isBatch: false, receipt: null, receipts: [], reason: "", loading: false });
   const [cancelReversalModal, setCancelReversalModal] = useState({ open: false, receipt: null, reason: "", loading: false });
 
-  const loadInvoices = useCallback(async () => {
+  // Cashbooks feed the toolbar filter, so they load on mount; the company-wide invoice pull
+  // (form-only) used to ride along here on every visit and now loads lazily — see below.
+  const loadCashbooks = useCallback(async () => {
     if (!currentCompany?._id) return;
     try {
-      const [invoiceRows, chartRows] = await Promise.all([
-        getTenantInvoices({ business: currentCompany._id, status: "ACTIVE" }),
-        getChartOfAccounts({ business: currentCompany._id, type: "asset" }),
-      ]);
-
-      const normalizedInvoices = ensureArray(invoiceRows);
-      const normalizedChartRows = ensureArray(chartRows);
-
-      setTenantInvoices(normalizedInvoices);
-      setCashbookOptions(normalizedChartRows.filter(isCashbookAccount));
+      const chartRows = await getChartOfAccounts({ business: currentCompany._id, type: "asset" });
+      setCashbookOptions(ensureArray(chartRows).filter(isCashbookAccount));
     } catch {
-      setTenantInvoices([]);
       setCashbookOptions([]);
     }
   }, [currentCompany?._id]);
+
+  const loadFormInvoices = useCallback(async ({ force = false } = {}) => {
+    if (!currentCompany?._id) return;
+    const businessId = currentCompany._id;
+    // Per user too: invoice lists can be scoped by the user's property access, and logout doesn't reload.
+    const cacheKey = `${businessId}:${currentUser?._id || ""}`;
+    const cached = formInvoicesCache.get(cacheKey);
+    if (!force && cached && Date.now() - cached.loadedAt < FORM_INVOICES_STALE_MS) {
+      setTenantInvoices(cached.invoices);
+      return;
+    }
+    try {
+      const invoiceRows = await getTenantInvoices({ business: businessId, status: "ACTIVE" });
+      const normalizedInvoices = ensureArray(invoiceRows);
+      formInvoicesCache.set(cacheKey, { invoices: normalizedInvoices, loadedAt: Date.now() });
+      setTenantInvoices(normalizedInvoices);
+    } catch {
+      setTenantInvoices([]);
+    }
+  }, [currentCompany?._id, currentUser?._id]);
 
   const loadData = useCallback(async (page = 1, filters = {}) => {
     if (!currentCompany?._id) return;
@@ -454,19 +475,14 @@ const Receipts = ({ viewMode = "tenant" }) => {
       // regular and direct-to-landlord receipts show up inline (see getCashbookLabel).
       params.paidDirectToLandlord = true;
     }
-    const { propertiesLoaded, tenantsLoaded } = entityCacheRef.current;
     try {
-      const [receiptResult] = await Promise.all([
-        listRentPaymentsPage(params),
-        ...(tenantsLoaded ? [] : [getTenants(dispatch, currentCompany._id)]),
-        ...(propertiesLoaded ? [] : [dispatch(getProperties({ business: currentCompany._id }))]),
-      ]);
+      const receiptResult = await listRentPaymentsPage(params);
       setReceipts(receiptResult.items);
       setRecPagination(receiptResult.pagination);
     } catch {
       toast.error("Failed to load receipts");
     }
-  }, [currentCompany?._id, dispatch, isLandlordReceiptView, isCompanyLandlordMode, pageSize]);
+  }, [currentCompany?._id, isLandlordReceiptView, isCompanyLandlordMode, pageSize]);
 
   const loadDataRef = useRef(loadData);
   useEffect(() => { loadDataRef.current = loadData; });
@@ -478,8 +494,23 @@ const Receipts = ({ viewMode = "tenant" }) => {
   useEffect(() => {
     if (!currentCompany?._id) return;
     loadDataRef.current(1, appliedFiltersRef.current);
-    loadInvoices();
-  }, [currentCompany?._id, loadInvoices, pageSize]);
+  }, [currentCompany?._id, pageSize]);
+
+  // Reference data, once per company — it used to be re-requested inside loadData on every page
+  // flip/filter change, and tenants came from the legacy apiCalls fetcher, which loads only the
+  // server's first page (100) and never marks the store fresh, so it re-fired every time and
+  // replaced any full tenant list in the store with that partial one. The thunk loads every page.
+  useEffect(() => {
+    if (!currentCompany?._id) return;
+    const { propertiesLoaded, tenantsLoaded } = entityCacheRef.current;
+    if (!tenantsLoaded) dispatch(getTenants({ business: currentCompany._id }));
+    if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
+    loadCashbooks();
+  }, [currentCompany?._id, dispatch, loadCashbooks]);
+
+  useEffect(() => {
+    if (showForm) loadFormInvoices();
+  }, [showForm, loadFormInvoices]);
 
   // Load payments for the selected tenant when the receipt form opens (for balance calc)
   useEffect(() => {
@@ -817,6 +848,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
         toast.success("Receipt created successfully");
       }
       resetForm();
+      formInvoicesCache.clear();
       await loadData(safeCurrentPage, appliedFilters);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to save receipt");
@@ -841,6 +873,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       await deleteRentPayment(dispatch, receiptId);
       toast.success("Receipt deleted");
       setSelectedIds((prev) => prev.filter((id) => id !== receiptId));
+      formInvoicesCache.clear();
       await loadData(safeCurrentPage, appliedFilters);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete receipt");
@@ -861,6 +894,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       await Promise.all(selectedIds.map((receiptId) => deleteRentPayment(dispatch, receiptId)));
       toast.success(`${selectedIds.length} receipt(s) deleted`);
       setSelectedIds([]);
+      formInvoicesCache.clear();
       await loadData(safeCurrentPage, appliedFilters);
     } catch {
       toast.error("Failed to delete selected receipts");
@@ -905,6 +939,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       const res = await cancelRentPaymentReversal(dispatch, receipt._id, { reason: reason.trim() || "Reversal cancelled by user" });
       toast.success(res?.message || "Reversal cancelled. Receipt restored successfully.");
       setCancelReversalModal({ open: false, receipt: null, reason: "", loading: false });
+      formInvoicesCache.clear();
       await loadData(safeCurrentPage, appliedFilters);
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to cancel reversal");
@@ -946,6 +981,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
         toast.success("Receipt reversed successfully");
       }
       setReversalModal({ open: false, isBatch: false, receipt: null, receipts: [], reason: "", loading: false });
+      formInvoicesCache.clear();
       await loadData(safeCurrentPage, appliedFilters);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to reverse receipt");
@@ -1018,6 +1054,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
         confirmedBy: currentUser?._id || currentUser?.id || null,
       });
       toast.success("Receipt confirmed");
+      formInvoicesCache.clear();
       await loadData(safeCurrentPage, appliedFilters);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to confirm receipt");
@@ -1042,6 +1079,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       );
       toast.success("Selected receipts confirmed");
       setSelectedIds([]);
+      formInvoicesCache.clear();
       await loadData(safeCurrentPage, appliedFilters);
     } catch {
       toast.error("Failed to confirm selected receipts");
@@ -1061,6 +1099,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     try {
       await unconfirmRentPayment(dispatch, receipt._id);
       toast.success("Receipt unconfirmed.");
+      formInvoicesCache.clear();
       await loadData(safeCurrentPage, appliedFilters);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to unconfirm receipt");
@@ -1558,6 +1597,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       toast.success("Receipt allocations updated");
       syncActiveReceipt(updated);
       setAllocationTarget(updated);
+      formInvoicesCache.clear();
       await loadData(safeCurrentPage, appliedFilters);
       closeAllocationDrawer();
     } catch (error) {

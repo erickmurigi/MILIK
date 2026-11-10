@@ -710,18 +710,10 @@ export const getPettyCashLedger = async (req, res, next) => {
 
     const [disbursements, replenishments] = await Promise.all([
       wantDisbursements
-        ? PettyCashDisbursement.find(disbFilter)
-          .populate("property", "propertyName propertyCode")
-          .populate("expenseAccountId", "code name")
-          .populate("createdBy", "name email")
-          .lean()
+        ? PettyCashDisbursement.find(disbFilter).lean()
         : [],
       wantReplenishments
-        ? PettyCashReplenishment.find(repFilter)
-          .populate("bankAccountId", "code name")
-          .populate("requestedBy", "name email")
-          .populate("approvedBy", "name email")
-          .lean()
+        ? PettyCashReplenishment.find(repFilter).lean()
         : [],
     ]);
 
@@ -786,6 +778,19 @@ export const getPettyCashLedger = async (req, res, next) => {
     const { page: pageNum, limit: limitNum, skip } = parsePagination(req, { defaultLimit: 50, maxLimit: 200 });
     const total = rows.length;
     const pageRows = rows.slice(skip, skip + limitNum);
+    // the running balance needs every row, the names only the page shown
+    await Promise.all([
+      PettyCashDisbursement.populate(pageRows.filter((r) => r.kind === "disbursement"), [
+        { path: "property", select: "propertyName propertyCode" },
+        { path: "expenseAccountId", select: "code name" },
+        { path: "createdBy", select: "name email" },
+      ]),
+      PettyCashReplenishment.populate(pageRows.filter((r) => r.kind === "replenishment"), [
+        { path: "bankAccountId", select: "code name" },
+        { path: "requestedBy", select: "name email" },
+        { path: "approvedBy", select: "name email" },
+      ]),
+    ]);
 
     return res.status(200).json({
       success: true,

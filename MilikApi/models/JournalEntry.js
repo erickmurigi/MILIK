@@ -250,7 +250,8 @@ const JournalEntrySchema = new mongoose.Schema(
 );
 
 JournalEntrySchema.index({ business: 1, journalNo: 1 }, { unique: true });
-JournalEntrySchema.index({ business: 1, date: -1 });
+// Matches the list / dashboard sort (date, then createdAt) so a page reads only its own rows
+JournalEntrySchema.index({ business: 1, date: -1, createdAt: -1 });
 JournalEntrySchema.index({ business: 1, journalType: 1, date: -1 });
 JournalEntrySchema.index({ business: 1, property: 1, date: -1 });
 JournalEntrySchema.index({ business: 1, landlord: 1, date: -1 });

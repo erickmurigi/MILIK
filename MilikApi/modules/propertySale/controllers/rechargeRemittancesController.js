@@ -12,7 +12,7 @@ import { round2 } from "../../../utils/math.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { postAdvocateRechargeRemittance, reverseAdvocateRechargeRemittance } from "../services/propertySaleAccountingService.js";
 import { ownAdvocateOwnerIds } from "../middleware/advocateScope.js";
-import { outstandingRecoverableExpenseVouchers } from "../services/recoverableExpense.js";
+import { outstandingRecoverableExpenseVouchers, outstandingRecoverableExpenseVouchersByOwner } from "../services/recoverableExpense.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 
 // Same resolution ownAdvocateOwnerIds does for the logged-in scoped caller (middleware/advocateScope.js),
@@ -81,7 +81,8 @@ export const listOutstandingRecharges = async (req, res, next) => {
     const owners = await SaleOwner.find({ business, _id: { $in: ownerIds } }).select("fullName ownerNumber").lean();
     const ownerById = new Map(owners.map((o) => [String(o._id), o]));
 
-    const perOwner = await Promise.all(ownerIds.map((id) => outstandingRecoverableExpenseVouchers(business, id)));
+    const byOwner = await outstandingRecoverableExpenseVouchersByOwner(business, ownerIds);
+    const perOwner = ownerIds.map((id) => byOwner.get(String(id)));
     const projectIds = [...new Set(perOwner.flat().map((v) => v.saleProject).filter(Boolean).map(String))];
     const projects = projectIds.length ? await SaleProject.find({ business, _id: { $in: projectIds } }).select("name").lean() : [];
     const projectNameById = new Map(projects.map((p) => [String(p._id), p.name]));

@@ -21,7 +21,7 @@ export const outstandingAgencyCommissions = async (business, dealIds) => {
 
   const commissionIds = commissions.map((c) => toId(c._id));
   const paidRows = await SaleAgencyCommissionPayout.aggregate([
-    { $match: { business: toId(business), status: { $ne: "cancelled" } } },
+    { $match: { business: toId(business), status: { $ne: "cancelled" }, "allocations.ownerCommission": { $in: commissionIds } } },
     { $unwind: "$allocations" },
     { $match: { "allocations.ownerCommission": { $in: commissionIds } } },
     { $group: { _id: "$allocations.ownerCommission", total: { $sum: "$allocations.amount" } } },

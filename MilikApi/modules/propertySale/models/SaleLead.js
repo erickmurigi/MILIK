@@ -30,7 +30,8 @@ const saleLeadSchema = new mongoose.Schema(
 saleLeadSchema.index({ business: 1, leadNumber: 1 }, { unique: true });
 saleLeadSchema.index({ business: 1, status: 1, createdAt: -1 });
 saleLeadSchema.index({ business: 1, createdAt: -1 });
-saleLeadSchema.index({ business: 1, assignedAgent: 1 });
+// Agent-scoped lead list: filter by agent, newest first (supersedes the old { business, assignedAgent } prefix)
+saleLeadSchema.index({ business: 1, assignedAgent: 1, createdAt: -1 });
 saleLeadSchema.index({ business: 1, nextFollowUpDate: 1 });
 saleLeadSchema.index(
   { business: 1, fullName: "text", phone: "text", email: "text", leadNumber: "text" },

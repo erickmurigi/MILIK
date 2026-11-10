@@ -21,6 +21,7 @@ import CompanyDataReset from "../models/CompanyDataReset.js";
 import { createError } from "../utils/error.js";
 import { invalidateCompanyCache } from "../controllers/verifyToken.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
+import { enqueueJob, registerJob } from "./jobQueue.js";
 
 export const RESET_SCOPES = ["transactions", "all"];
 // the backup must be this fresh when the reset starts
@@ -31,6 +32,8 @@ export const EXPORT_VALID_MS = 24 * 60 * 60 * 1000;
 const TRANSACTIONS = [
   ["PaymentReferenceLock", "Finance", "Payment reference locks"],
   ["MpesaCollection", "Finance", "M-Pesa collections"],
+  ["KcbCollection", "Finance", "KCB collections"],
+  ["EquityPaymentLink", "Finance", "Equity payment links"],
   ["SmsLog", "Communication", "SMS log"],
   ["Notification", "Communication", "Notifications"],
   ["GLHealthRun", "Finance", "GL health runs"],
@@ -167,7 +170,7 @@ const SETUP = [
   "CarWashBranch", "CarWashService", "CarWashCommissionRule", "CarWashLoyaltyProgram", "CarWashExpenseCategoryConfig",
   "InvCategory", "InvLocation", "InvPaymentMethod", "InvPOSSettings", "InvTaxGroup", "InvUnitOfMeasure",
   "HRDepartment", "HRDesignation", "HRKpi", "HRLeaveType", "HRLetterTemplate", "HRPayComponent", "HRSignatory",
-  "HRStatutoryConfig", "SaleSettings",
+  "HRStatutoryConfig", "HRHoliday", "SaleSettings", "Role",
 ];
 
 // Never deleted and never exported: the company itself, its people and logins, its settings (which hold
@@ -472,11 +475,16 @@ export const startCompanyReset = async ({ companyId, scope, confirmName, overrid
     metadata: { jobId: String(claimed._id), scope, totalRecords: preview.totalRecords, overrideFiled: Boolean(overrideFiled), filed: preview.filed },
   });
 
-  setImmediate(() => {
-    runCompanyReset(claimed._id, { actor: user }).catch((err) => console.error("Company data reset failed:", err));
-  });
+  await enqueueCompanyReset(claimed._id, companyId, user);
   return claimed.toObject();
 };
+
+// The reset runs as a background job so a restart mid-run doesn't strand the company locked: a stalled
+// run is picked up again by another worker (safe — finished steps find nothing left to do). attempts: 1
+// because a failure marks the reset "failed" for the admin to retry deliberately from the UI.
+const COMPANY_RESET_JOB = "company.dataReset";
+const enqueueCompanyReset = (jobId, companyId, user) =>
+  enqueueJob(COMPANY_RESET_JOB, { jobId: String(jobId), actor: user ? actorOf(user) : null }, { businessId: companyId });
 
 // Runs every step in order. Safe to run again after a failure: finished steps find nothing left to do.
 export const runCompanyReset = async (jobId, { actor = null } = {}) => {
@@ -526,6 +534,12 @@ export const runCompanyReset = async (jobId, { actor = null } = {}) => {
   }
 };
 
+registerJob(COMPANY_RESET_JOB, ({ jobId, actor }) => runCompanyReset(jobId, { actor }).then(() => ({ jobId })), {
+  attempts: 1,
+  concurrency: 1,
+  lockDuration: 10 * 60 * 1000,
+});
+
 // Restarts a failed reset from where it stopped. Needs no new backup: the original one still covers it.
 export const retryCompanyReset = async ({ companyId, jobId, user }) => {
   const job = await CompanyDataReset.findOneAndUpdate(
@@ -534,9 +548,7 @@ export const retryCompanyReset = async ({ companyId, jobId, user }) => {
     { new: true }
   );
   if (!job) throw createError(404, "No failed reset to retry");
-  setImmediate(() => {
-    runCompanyReset(job._id, { actor: user }).catch((err) => console.error("Company data reset retry failed:", err));
-  });
+  await enqueueCompanyReset(job._id, companyId, user);
   return job.toObject();
 };
 

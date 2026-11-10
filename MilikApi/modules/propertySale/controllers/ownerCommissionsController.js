@@ -28,7 +28,7 @@ const attachAgencyPayoutStatus = async (business, commissions) => {
     const dealIds = [...new Set(deferredCommissions.map((c) => String(c.deal?._id || c.deal)))].map(toObjectId);
     const [paidRows, deals] = await Promise.all([
       SaleAgencyCommissionPayout.aggregate([
-        { $match: { business: toObjectId(business), status: { $ne: "cancelled" } } },
+        { $match: { business: toObjectId(business), status: { $ne: "cancelled" }, "allocations.ownerCommission": { $in: deferredIds } } },
         { $unwind: "$allocations" },
         { $match: { "allocations.ownerCommission": { $in: deferredIds } } },
         { $group: { _id: "$allocations.ownerCommission", total: { $sum: "$allocations.amount" } } },

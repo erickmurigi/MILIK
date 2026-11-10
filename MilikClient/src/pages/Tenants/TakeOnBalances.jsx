@@ -669,7 +669,8 @@ const TakeOnBalances = () => {
     if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
     loadRows();
     loadModalLookups();
-  }, [dispatch, currentCompany?._id, tenantsLoaded, propertiesLoaded, loadRows, loadModalLookups]);
+    // Keyed on company only — the *Loaded flags flipping after their own fetch used to re-run this.
+  }, [dispatch, currentCompany?._id, loadRows, loadModalLookups]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredRows = useMemo(() => {
     return rows.filter((row) => {
@@ -1066,7 +1067,7 @@ const TakeOnBalances = () => {
               ]}
               rows={paginatedRows}
               rowKey="_id"
-              loading={loading}
+              loading={loading && rows.length === 0}
               empty="No take-on balances found for the selected filters."
               renderRow={(row) => {
                 const meta = getTakeOnStatusMeta(row);

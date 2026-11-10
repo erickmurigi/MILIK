@@ -50,6 +50,8 @@ saleOwnerStatementSchema.index(
 );
 saleOwnerStatementSchema.index({ business: 1, statementNumber: 1 }, { unique: true });
 saleOwnerStatementSchema.index({ business: 1, owner: 1, status: 1, periodStart: -1 });
+// Unfiltered statement list, newest period first
+saleOwnerStatementSchema.index({ business: 1, periodStart: -1 });
 
 // Store original status so the pre("save") hook below can tell whether this doc was already approved
 saleOwnerStatementSchema.post("init", function () {

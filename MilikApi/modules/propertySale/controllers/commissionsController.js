@@ -144,8 +144,9 @@ export const listCommissions = async (req, res, next) => {
 
 // One row per actual disbursement, not per commission — a commission paid off across several partial
 // payouts must show every tranche here, even while it's still "approved" (not yet fully settled).
-// Fetches candidate commissions (with at least one payout) then flattens/paginates in JS rather than an
-// aggregation $unwind pipeline — simpler to read and plenty fast at this domain's realistic volumes.
+// Tranches are unwound, date-filtered, sorted and paged in the database, and only the commissions behind
+// the returned page are populated — the old version loaded every paid-out commission on each page flip.
+// Order matches the previous stable JS sort: newest date first, ties in commission (_id) then array order.
 export const listCommissionPayoutEvents = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
@@ -153,24 +154,50 @@ export const listCommissionPayoutEvents = async (req, res, next) => {
     const page  = Math.max(Number(req.query.page  || 1), 1);
     const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 200);
 
-    const filter = { business, "payouts.0": { $exists: true } };
+    // aggregate() does not cast — every id is converted here
+    const match = { business: toObjectId(business), "payouts.0": { $exists: true } };
     const scopedAgentId = await resolveAgentScope(req, business);
-    if (scopedAgentId) filter.agent = scopedAgentId;
-    else if (agentId)  filter.agent = agentId;
-    if (dealId) filter.deal = dealId;
-    if (search.trim()) filter.commissionNumber = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+    if (scopedAgentId) match.agent = toObjectId(scopedAgentId);
+    else if (agentId)  match.agent = toObjectId(agentId);
+    if (dealId) match.deal = toObjectId(dealId);
+    if (search.trim()) match.commissionNumber = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
     // advocate-scoped user (mandatory, ungated) can only see payout events on their own deals
-    if (req.saleAdvocateId) andInto(filter, await advocateDealScopeFilter(req, business));
+    if (req.saleAdvocateId) {
+      const { deal } = await advocateDealScopeFilter(req, business);
+      andInto(match, { deal: { $in: deal.$in.map(toObjectId) } });
+    }
+    const dateMatch = {};
+    if (dateFrom) dateMatch.$gte = new Date(dateFrom);
+    if (dateTo)   dateMatch.$lte = new Date(dateTo + "T23:59:59.999Z");
 
-    const commissions = await populateCommission(SaleCommission.find(filter)).lean();
+    const [result] = await SaleCommission.aggregate([
+      { $match: match },
+      { $project: { status: 1, payouts: 1, lastId: { $arrayElemAt: ["$payouts._id", -1] } } },
+      { $unwind: { path: "$payouts", includeArrayIndex: "idx" } },
+      ...(dateFrom || dateTo ? [{ $match: { "payouts.date": dateMatch } }] : []),
+      { $sort: { "payouts.date": -1, _id: 1, idx: 1 } },
+      { $facet: {
+          rows: [{ $skip: (page - 1) * limit }, { $limit: limit }],
+          total: [{ $count: "n" }],
+      } },
+    ]);
+    const rows = result?.rows ?? [];
+    const total = result?.total?.[0]?.n ?? 0;
 
-    let events = commissions.flatMap((c) => {
-      const lastId = c.payouts[c.payouts.length - 1]?._id;
-      return c.payouts.map((p) => ({
+    const commissionIds = [...new Set(rows.map((r) => String(r._id)))];
+    const commissions = commissionIds.length
+      ? await populateCommission(SaleCommission.find({ business, _id: { $in: commissionIds } }).select("commissionNumber agent deal listing buyer")).lean()
+      : [];
+    const byId = new Map(commissions.map((c) => [String(c._id), c]));
+
+    const data = rows.map((r) => {
+      const c = byId.get(String(r._id)) || {};
+      const p = r.payouts;
+      return {
         _id: p._id,
-        commissionId: c._id,
+        commissionId: r._id,
         commissionNumber: c.commissionNumber,
-        commissionStatus: c.status,
+        commissionStatus: r.status,
         agent: c.agent,
         deal: c.deal,
         listing: c.listing,
@@ -184,19 +211,11 @@ export const listCommissionPayoutEvents = async (req, res, next) => {
         whtHandledBy: p.whtHandledBy,
         // Reversal is all-or-nothing on the parent commission — only surface the action once, on its
         // most recent tranche, and only once the commission is actually fully settled.
-        isReversible: c.status === "paid" && String(p._id) === String(lastId),
-      }));
+        isReversible: r.status === "paid" && String(p._id) === String(r.lastId),
+      };
     });
 
-    if (dateFrom) { const from = new Date(dateFrom); events = events.filter((e) => new Date(e.date) >= from); }
-    if (dateTo)   { const to = new Date(dateTo + "T23:59:59.999Z"); events = events.filter((e) => new Date(e.date) <= to); }
-
-    events.sort((a, b) => new Date(b.date) - new Date(a.date));
-
-    const total = events.length;
-    const paged = events.slice((page - 1) * limit, (page - 1) * limit + limit);
-
-    res.status(200).json({ data: paged, total, page, pages: Math.max(1, Math.ceil(total / limit)) });
+    res.status(200).json({ data, total, page, pages: Math.max(1, Math.ceil(total / limit)) });
   } catch (err) {
     next(err);
   }

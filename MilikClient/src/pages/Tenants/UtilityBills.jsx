@@ -6,6 +6,7 @@ import AppSelect from "../../components/common/AppSelect";
 import { useTerms } from "../../hooks/useTerm";
 import {
   selectCurrentCompany,
+  selectCurrentUser,
   selectAllTenants,
   selectAllUnits,
   selectAllProperties,
@@ -32,6 +33,16 @@ import { safeId } from "../../utils/idUtils";
 import MilikTable from "../../components/common/MilikTable";
 import { buildInvoiceNarration } from "../../utils/invoiceNarrationUtils";
 import { INV_STATUS_BADGE, INV_STATUS_BADGE_DEFAULT, fmtAmountKE } from "../../utils/invoiceStatus";
+
+// Module-level cache of the page's own (unpaginated) list so re-opening the tab within the window
+// paints instantly instead of re-pulling every utility invoice + note. Refresh button and the
+// invoicesUpdated event bypass it.
+const STALE_MS = 30_000;
+const pageDataCache = new Map();
+// Invoice changes made on other pages while this one is unmounted must still invalidate it.
+if (typeof window !== "undefined") {
+  window.addEventListener("invoicesUpdated", () => pageDataCache.clear());
+}
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
@@ -109,6 +120,7 @@ const UtilityBills = () => {
   const navigate = useNavigate();
   const { tenant: termTenant, unit: termUnit, property: termProperty } = useTerms("tenant", "unit", "property");
   const currentCompany = useSelector(selectCurrentCompany);
+  const currentUserId = useSelector(selectCurrentUser)?._id || "";
   const tenants = useSelector(selectAllTenants);
   const units = useSelector(selectAllUnits);
   const properties = useSelector(selectAllProperties);
@@ -139,8 +151,15 @@ const UtilityBills = () => {
     []
   );
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async ({ force = false } = {}) => {
     if (!currentCompany?._id) return;
+    // Per user too: lists can be scoped by the user's property access, and logout doesn't reload.
+    const cacheKey = `${currentCompany._id}:${currentUserId}`;
+    const cached = pageDataCache.get(cacheKey);
+    if (!force && cached && Date.now() - cached.loadedAt < STALE_MS) {
+      setInvoices(cached.invoices);
+      return;
+    }
     setLoading(true);
     try {
       const [utilityInvoices, allNotes] = await Promise.all([
@@ -179,14 +198,16 @@ const UtilityBills = () => {
       const dedupedUtilityInvoices = (Array.isArray(utilityInvoices) ? utilityInvoices : [])
         .filter((invoice) => !invoice?.noteType);
 
-      setInvoices([...dedupedUtilityInvoices, ...utilityNotes]);
+      const nextInvoices = [...dedupedUtilityInvoices, ...utilityNotes];
+      setInvoices(nextInvoices);
+      pageDataCache.set(cacheKey, { invoices: nextInvoices, loadedAt: Date.now() });
     } catch (err) {
       console.error("Failed to load utility bills:", err);
       toast.error("Failed to load utility bills.");
     } finally {
       setLoading(false);
     }
-  }, [currentCompany?._id]);
+  }, [currentCompany?._id, currentUserId]);
 
   useEffect(() => {
     if (!currentCompany?._id) return;
@@ -197,7 +218,7 @@ const UtilityBills = () => {
   }, [currentCompany?._id, loadData, dispatch]);
 
   useEffect(() => {
-    const refresh = () => loadData();
+    const refresh = () => loadData({ force: true });
     window.addEventListener("invoicesUpdated", refresh);
     return () => window.removeEventListener("invoicesUpdated", refresh);
   }, [loadData]);
@@ -400,7 +421,7 @@ const UtilityBills = () => {
               <ListToolbar.Input width="w-[5.5rem]" type="date" value={filters.fromDate} onChange={setFilter("fromDate")} />
               <ListToolbar.Input width="w-[5.5rem]" type="date" value={filters.toDate} onChange={setFilter("toDate")} />
               <ListToolbar.Button icon={FaRedoAlt} onClick={resetFilters}>Reset</ListToolbar.Button>
-              <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={loadData} disabled={loading}>Refresh</ListToolbar.Button>
+              <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={() => loadData({ force: true })} disabled={loading}>Refresh</ListToolbar.Button>
               <ListToolbar.Button icon={FaPrint} variant="outline" onClick={handlePrint} disabled={filteredRows.length === 0}>Print</ListToolbar.Button>
               <ListToolbar.Button
                 onClick={() => setCommunicationModal({ contextType: "invoice", recordIds: selectedRows, title: `SMS ${selectedCount} Tenant${selectedCount !== 1 ? "s" : ""}`, allowedChannels: ["sms"], defaultChannel: "sms" })}

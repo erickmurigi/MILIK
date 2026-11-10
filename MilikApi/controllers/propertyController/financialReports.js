@@ -70,7 +70,9 @@ const resolveInvoiceDueDateForReports = (invoice = {}) => {
 
 // isOperatingIncomeAccount / isOperatingExpenseAccount imported from accountClassifiers.js
 
-const buildLedgerMap = async ({ businessId, asOfDate = null, startDate = null, endDate = null, propertyId = null, dimensions = null }) => {
+// splitAt: also sum, in the same pass, the part before that date (`prior`) and from it on (`year`), so the
+// Trial Balance and Balance Sheet read the ledger once instead of once per range.
+const buildLedgerMap = async ({ businessId, asOfDate = null, startDate = null, endDate = null, propertyId = null, dimensions = null, splitAt = null }) => {
   // aggregate() does not auto-cast strings → ObjectId the way find() does.
   const businessOid = new mongoose.Types.ObjectId(String(businessId));
   const match = {
@@ -123,15 +125,26 @@ const buildLedgerMap = async ({ businessId, asOfDate = null, startDate = null, e
     ],
   };
 
-  const results = await FinancialLedgerEntry.aggregate([
-    { $match: match },
-    { $group: { _id: "$accountId", debit: { $sum: debitExpr }, credit: { $sum: creditExpr } } },
-  ]).allowDiskUse(true);
+  const group = { _id: "$accountId", debit: { $sum: debitExpr }, credit: { $sum: creditExpr } };
+  if (splitAt) {
+    const before = { $lt: ["$transactionDate", splitAt] };
+    group.priorDebit = { $sum: { $cond: [before, debitExpr, 0] } };
+    group.priorCredit = { $sum: { $cond: [before, creditExpr, 0] } };
+    group.yearDebit = { $sum: { $cond: [before, 0, debitExpr] } };
+    group.yearCredit = { $sum: { $cond: [before, 0, creditExpr] } };
+  }
+
+  const results = await FinancialLedgerEntry.aggregate([{ $match: match }, { $group: group }]).allowDiskUse(true);
 
   const map = new Map();
   for (const row of results) {
     if (row._id != null) {
-      map.set(String(row._id), { debit: row.debit || 0, credit: row.credit || 0 });
+      const value = { debit: row.debit || 0, credit: row.credit || 0 };
+      if (splitAt) {
+        value.prior = { debit: row.priorDebit || 0, credit: row.priorCredit || 0 };
+        value.year = { debit: row.yearDebit || 0, credit: row.yearCredit || 0 };
+      }
+      map.set(String(row._id), value);
     }
   }
   return map;
@@ -248,28 +261,26 @@ export const getTrialBalanceReport = async (req, res, next) => {
     // As in Xero / QuickBooks: income and expense accounts show this fiscal year only, and everything
     // they earned in earlier years is one Retained Earnings line. Same split as the Balance Sheet, and
     // still balances, since the two parts add up to the all-time figures.
-    const company = await Company.findById(businessId).select("fiscalStartMonth").lean();
-    const fiscalYear = fiscalYearOf(asOfDate, fiscalStartMonthIndex(company));
-    const priorYearsEnd = new Date(fiscalYear.startDate.getTime() - 1);
-
-    const [accounts, ledgerMap, yearLedgerMap, priorLedgerMap] = await Promise.all([
+    const [company, accounts] = await Promise.all([
+      Company.findById(businessId).select("fiscalStartMonth").lean(),
       ChartOfAccount.find({ business: businessId, isPosting: { $ne: false }, isHeader: { $ne: true } })
         .sort({ code: 1 })
         .lean(),
-      buildLedgerMap({ businessId, asOfDate }),
-      buildLedgerMap({ businessId, startDate: fiscalYear.startDate, endDate: asOfDate }),
-      buildLedgerMap({ businessId, asOfDate: priorYearsEnd }),
     ]);
+    const fiscalYear = fiscalYearOf(asOfDate, fiscalStartMonthIndex(company));
+    const ledgerMap = await buildLedgerMap({ businessId, asOfDate, splitAt: fiscalYear.startDate });
+    const ZERO = { debit: 0, credit: 0 };
 
     let priorEarnings = 0;
     const rows = accounts
       .map((account) => {
         const isPnl = account.type === "income" || account.type === "expense";
+        const totals = ledgerMap.get(String(account._id));
         if (isPnl) {
-          const prior = deriveRowBalance(account, priorLedgerMap.get(String(account._id)) || { debit: 0, credit: 0 }, { useStoredBalanceFallback: false });
+          const prior = deriveRowBalance(account, totals?.prior || ZERO, { useStoredBalanceFallback: false });
           priorEarnings += (account.type === "income" ? 1 : -1) * Number(prior.netBalance || 0);
         }
-        const ledger = (isPnl ? yearLedgerMap : ledgerMap).get(String(account._id)) || { debit: 0, credit: 0 };
+        const ledger = (isPnl ? totals?.year : totals) || ZERO;
         const derived = deriveRowBalance(account, ledger, { useStoredBalanceFallback: false });
 
         return {
@@ -477,11 +488,8 @@ export const getBalanceSheetReport = async (req, res, next) => {
     // Profit splits at the start of the fiscal year containing the as-of date: before it is Retained
     // Earnings, from it is Current Year Earnings. Both are worked out here, not posted (as Xero and
     // QuickBooks do), so closing a year never needs a closing journal.
-    const company = await Company.findById(businessId).select("fiscalStartMonth").lean();
-    const fiscalYear = fiscalYearOf(asOfDate, fiscalStartMonthIndex(company));
-    const priorYearsEnd = new Date(fiscalYear.startDate.getTime() - 1);
-
-    const [accounts, ledgerMap, priorLedgerMap] = await Promise.all([
+    const [company, accounts] = await Promise.all([
+      Company.findById(businessId).select("fiscalStartMonth").lean(),
       ChartOfAccount.find({
         business: businessId,
         isPosting: { $ne: false },
@@ -494,9 +502,9 @@ export const getBalanceSheetReport = async (req, res, next) => {
       })
         .sort({ code: 1 })
         .lean(),
-      buildLedgerMap({ businessId, asOfDate }),
-      buildLedgerMap({ businessId, asOfDate: priorYearsEnd }),
     ]);
+    const fiscalYear = fiscalYearOf(asOfDate, fiscalStartMonthIndex(company));
+    const ledgerMap = await buildLedgerMap({ businessId, asOfDate, splitAt: fiscalYear.startDate });
 
     const assetRows = [];
     const liabilityRows = [];
@@ -510,7 +518,7 @@ export const getBalanceSheetReport = async (req, res, next) => {
       const signedAmount = round2(derived.netBalance);
 
       if (account.type === "income" || account.type === "expense") {
-        const prior = round2(deriveRowBalance(account, priorLedgerMap.get(String(account._id)) || { debit: 0, credit: 0 }, { useStoredBalanceFallback: false }).netBalance);
+        const prior = round2(deriveRowBalance(account, ledger.prior || { debit: 0, credit: 0 }, { useStoredBalanceFallback: false }).netBalance);
         const sign = account.type === "income" ? 1 : -1;
         currentEarnings += sign * signedAmount;
         priorEarnings += sign * prior;
@@ -1697,21 +1705,6 @@ export const getCashFlowReport = async (req, res, next) => {
     // fall through. A cash movement is Investing if it clears/acquires a Fixed Assets account,
     // Financing if it clears a Long-term Liability or Equity/Capital account, Operating otherwise —
     // which is also where virtually every day-to-day collection and payment belongs.
-    const groupIds = cashByGroup.map((r) => r._id).filter((id) => id instanceof mongoose.Types.ObjectId);
-    const offsettingLegs = groupIds.length
-      ? await FinancialLedgerEntry.find({
-          business: businessId,
-          journalGroupId: { $in: groupIds },
-          accountId: { $nin: cashAccountIds },
-        }).select("journalGroupId accountId").lean()
-      : [];
-
-    const offsetAccountIds = [...new Set(offsettingLegs.map((l) => String(l.accountId)))];
-    const offsetAccounts = offsetAccountIds.length
-      ? await ChartOfAccount.find({ _id: { $in: offsetAccountIds } }).select("type subGroup").lean()
-      : [];
-    const offsetAccountMap = new Map(offsetAccounts.map((a) => [String(a._id), a]));
-
     const classifyAccount = (acc) => {
       if (!acc) return "operating";
       if (acc.type === "asset" && acc.subGroup === "Fixed Assets") return "investing";
@@ -1720,21 +1713,32 @@ export const getCashFlowReport = async (req, res, next) => {
       return "operating";
     };
 
-    const legAccountsByGroup = new Map();
-    offsettingLegs.forEach((l) => {
-      const gid = String(l.journalGroupId);
-      if (!legAccountsByGroup.has(gid)) legAccountsByGroup.set(gid, []);
-      legAccountsByGroup.get(gid).push(String(l.accountId));
-    });
-
     // A posting with several non-cash legs (e.g. an asset disposal: clear the asset, clear
     // accumulated depreciation, recognise a gain/loss) is classified by its most capital-in-nature
     // leg — Investing beats Financing beats Operating — since that's what the cash receipt/payment
     // as a WHOLE represents; splitting one posting's cash across sections would misstate both.
+    // Only an Investing/Financing leg can lift a posting out of Operating, and those accounts carry
+    // few entries, so their legs are read directly instead of every leg of every cash posting.
     const classificationByGroup = new Map();
-    for (const [gid, accIds] of legAccountsByGroup) {
-      const classes = accIds.map((id) => classifyAccount(offsetAccountMap.get(id)));
-      classificationByGroup.set(gid, classes.includes("investing") ? "investing" : classes.includes("financing") ? "financing" : "operating");
+    const groupIds = new Set(cashByGroup.filter((r) => r._id instanceof mongoose.Types.ObjectId).map((r) => String(r._id)));
+    if (groupIds.size) {
+      const cashIdSet = new Set(cashAccountIds.map(String));
+      const capitalAccounts = (await ChartOfAccount.find({ business: businessOid, type: { $in: ["asset", "liability", "equity"] } }).select("type subGroup").lean())
+        .filter((a) => !cashIdSet.has(String(a._id)) && classifyAccount(a) !== "operating");
+      if (capitalAccounts.length) {
+        const classOf = new Map(capitalAccounts.map((a) => [String(a._id), classifyAccount(a)]));
+        const capitalLegs = await FinancialLedgerEntry.find({
+          business: businessOid,
+          accountId: { $in: capitalAccounts.map((a) => a._id) },
+          journalGroupId: { $ne: null },
+        }).select("journalGroupId accountId").lean();
+        for (const leg of capitalLegs) {
+          const gid = String(leg.journalGroupId);
+          if (!groupIds.has(gid)) continue;
+          const cls = classOf.get(String(leg.accountId));
+          if (cls === "investing" || !classificationByGroup.has(gid)) classificationByGroup.set(gid, cls);
+        }
+      }
     }
 
     // ── Re-aggregate into one row per (classification, transaction type) — many individual rent

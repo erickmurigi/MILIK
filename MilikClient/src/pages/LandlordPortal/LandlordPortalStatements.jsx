@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { landlordPortalRequests } from '../../utils/landlordPortalRequests';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { landlordPortalRequests, LANDLORD_PORTAL_TOKEN_KEY } from '../../utils/landlordPortalRequests';
 import { useTabState } from '../../hooks/useTabState';
 import './LandlordPortal.css';
 
@@ -11,6 +11,12 @@ const STATUS_BADGE = {
   sent:     'lp-badge-green',
   revised:  'lp-badge-yellow',
 };
+
+// The live statement runs the full statement engine server-side on every request, so a result is
+// reused for a short window when the landlord flips back to a property/period (or returns to this
+// tab) instead of recomputing it each time.
+const SNAPSHOT_STALE_MS = 60_000;
+const _snapshotCache = new Map();
 
 function LiveSnapshot() {
   const [properties, setProperties] = useState([]);
@@ -31,8 +37,22 @@ function LiveSnapshot() {
       .catch(() => {});
   }, []);
 
+  const requestSeqRef = useRef(0);
   const loadSnapshot = useCallback(async () => {
     if (!propertyId) return;
+    // Scoped to the signed-in session so another landlord's login never reuses this snapshot.
+    let session = '';
+    try { session = localStorage.getItem(LANDLORD_PORTAL_TOKEN_KEY) || ''; } catch { /* storage blocked */ }
+    const key = `${session}:${propertyId}:${period}`;
+    const cached = _snapshotCache.get(key);
+    if (cached && Date.now() - cached.loadedAt < SNAPSHOT_STALE_MS) {
+      requestSeqRef.current += 1; // drop any in-flight response for a different selection
+      setSnapshot(cached.data);
+      setError(false);
+      setLoading(false);
+      return;
+    }
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError(false);
     try {
@@ -40,11 +60,14 @@ function LiveSnapshot() {
       // engine live (no pre-computed/cached rows to read) — genuinely slower than the
       // axios instance's default 30s timeout for a property with a lot of history.
       const { data } = await landlordPortalRequests.get(`landlord-portal/live-statement?propertyId=${propertyId}&period=${period}`, { timeout: 60000 });
+      _snapshotCache.set(key, { data: data.data, loadedAt: Date.now() });
+      // A slower response for a previously selected property/period must not overwrite this one.
+      if (seq !== requestSeqRef.current) return;
       setSnapshot(data.data);
     } catch {
-      setError(true);
+      if (seq === requestSeqRef.current) setError(true);
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) setLoading(false);
     }
   }, [propertyId, period]);
 

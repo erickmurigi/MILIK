@@ -7,6 +7,7 @@ import DashboardLayout from "../Layout/DashboardLayout";
 import { FaSave, FaTimes, FaChevronDown, FaSpinner, FaPlus, FaTrash, FaCalculator, FaArrowLeft } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { createUnit, getUnits, updateUnit } from "../../redux/unitRedux";
+import { useEntityCache } from "../../hooks/useEntityCache";
 import { getProperties } from "../../redux/propertyRedux";
 import { selectCurrentCompany, selectAllProperties, selectAllUnits, selectUnitIsFetching } from "../../redux/selectors";
 import { adminRequests } from "../../utils/requestMethods";
@@ -66,6 +67,7 @@ const AddUnit = () => {
   const isEditMode = Boolean(unitId);
   
   const currentCompany = useSelector(selectCurrentCompany);
+  const { propertiesLoaded, unitsLoaded } = useEntityCache(currentCompany?._id);
   const loading = useSelector(selectUnitIsFetching);
   const {
     unit: termUnit,
@@ -139,10 +141,11 @@ const AddUnit = () => {
   // Fetch properties and existing unit (if editing) on mount
   useEffect(() => {
     if (currentCompany?._id) {
-      dispatch(getProperties({ business: currentCompany._id }));
+      if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
 
-      // If editing, fetch units to get the current unit data
-      if (isEditMode) {
+      // If editing, fetch units to get the current unit data (a fresh company-wide list already
+      // in the store has it; mutations clear that freshness stamp).
+      if (isEditMode && !unitsLoaded) {
         dispatch(getUnits({ business: currentCompany._id }));
       }
 

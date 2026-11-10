@@ -247,7 +247,7 @@ const AddLandlordAdvancement = () => {
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
   const landlords = useSelector(selectAllLandlords);
-  const { propertiesLoaded } = useEntityCache(currentCompany?._id);
+  const { propertiesLoaded, landlordsLoaded } = useEntityCache(currentCompany?._id);
   const properties = useSelector(selectAllProperties);
 
   const activeLandlords = useMemo(() => landlords.filter((item) => String(item?.status || "active").toLowerCase() !== "archived"), [landlords]);
@@ -271,7 +271,7 @@ const AddLandlordAdvancement = () => {
 
   useEffect(() => {
     if (!currentCompany?._id) return;
-    if (!landlords?.length) dispatch(getLandlords({ company: currentCompany._id }));
+    if (!landlordsLoaded) dispatch(getLandlords({ company: currentCompany._id }));
     if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
     (async () => {
       try {
@@ -281,7 +281,9 @@ const AddLandlordAdvancement = () => {
         toast.error(error?.response?.data?.message || "Failed to load cashbooks");
       }
     })();
-  }, [dispatch, currentCompany?._id, propertiesLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Keyed on company only: propertiesLoaded flipping true after its own fetch used to re-run
+  // this effect and re-fetch the cashbook chart a second time.
+  }, [dispatch, currentCompany?._id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!isEditMode || !id) return;

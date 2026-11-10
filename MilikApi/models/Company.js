@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { invalidate } from '../utils/cacheBus.js';
 import { COMPANY_OPERATING_MODES, getCompanyModuleDefaults, getDefaultEmailTemplates, getDefaultSmsTemplates, normalizeCompanyOperatingMode, normalizeCompanyUnitTypes, normalizePhoneCountryCode, normalizeSmsProvider } from '../utils/companyModules.js';
 
 const companyModuleDefaults = getCompanyModuleDefaults();
@@ -1022,6 +1023,22 @@ companySchema.index(
       'accessKeys.normalKey': { $exists: true, $type: 'string' },
     },
   }
+);
+
+// Every write announces itself so each PM2 worker drops its cached company context
+// (controllers/verifyToken.js) immediately — locking, archiving or switching modules
+// takes effect everywhere at once, whichever code path made the change.
+export const COMPANY_CACHE_TOPIC = 'company';
+const isSingleId = (id) => typeof id === 'string' || id instanceof mongoose.Types.ObjectId;
+const announceFromQuery = function announceFromQuery(doc) {
+  const id = doc?._id ?? this.getFilter?.()?._id;
+  invalidate(COMPANY_CACHE_TOPIC, isSingleId(id) ? String(id) : null);
+};
+companySchema.post('save', (doc) => invalidate(COMPANY_CACHE_TOPIC, String(doc._id)));
+companySchema.post(
+  ['findOneAndUpdate', 'findOneAndDelete', 'findOneAndReplace', 'updateOne', 'updateMany', 'replaceOne', 'deleteOne', 'deleteMany'],
+  { document: false, query: true },
+  announceFromQuery
 );
 
 export default mongoose.model('Company', companySchema);

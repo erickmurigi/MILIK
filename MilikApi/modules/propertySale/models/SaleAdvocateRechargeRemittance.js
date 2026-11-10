@@ -41,5 +41,7 @@ const saleAdvocateRechargeRemittanceSchema = new mongoose.Schema(
 saleAdvocateRechargeRemittanceSchema.index({ business: 1, remittanceNumber: 1 }, { unique: true });
 saleAdvocateRechargeRemittanceSchema.index({ business: 1, advocate: 1, date: -1 });
 saleAdvocateRechargeRemittanceSchema.index({ business: 1, owner: 1 });
+// Per-voucher recovered totals (recoverableExpense.js)
+saleAdvocateRechargeRemittanceSchema.index({ business: 1, "allocations.voucher": 1 });
 
 export default mongoose.model("SaleAdvocateRechargeRemittance", saleAdvocateRechargeRemittanceSchema);

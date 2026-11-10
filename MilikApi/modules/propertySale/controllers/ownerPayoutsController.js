@@ -10,7 +10,7 @@ import SaleAdvocate from "../models/SaleAdvocate.js";
 import { round2 } from "../../../utils/math.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { postSaleOwnerPayout, reverseSaleOwnerPayout } from "../services/propertySaleAccountingService.js";
-import { dealAdvocateTrustBalance } from "../services/dealProgress.js";
+import { dealAdvocateTrustBalance, dealAdvocateTrustBalances } from "../services/dealProgress.js";
 import { generateOwnerStatementData } from "../services/ownerStatementService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { ownAdvocateDealIds, ownAdvocateOwnerIds } from "../middleware/advocateScope.js";
@@ -95,14 +95,14 @@ export const getAdvocateOwnerTrustSummary = async (req, res, next) => {
       ? await SaleDeal.find({ business, listing: { $in: listingIds }, ...dealScope }).select("_id dealNumber listing").lean()
       : [];
 
-    const balances = await Promise.all(deals.map((d) => dealAdvocateTrustBalance(business, d._id)));
+    const balances = await dealAdvocateTrustBalances(business, deals.map((d) => d._id));
     const data = deals
-      .map((d, i) => {
+      .map((d) => {
         const listing = listingById.get(String(d.listing));
         return {
           dealId: d._id, dealNumber: d.dealNumber,
           listingLabel: listing?.title || (listing?.unitNumber ? `Unit ${listing.unitNumber}` : d.dealNumber),
-          available: balances[i].available,
+          available: balances.get(String(d._id)).available,
         };
       })
       .filter((d) => d.available > 0.01);
@@ -220,8 +220,7 @@ export const createOwnerPayout = async (req, res, next) => {
           if (!dealById.has(id)) return next(createError(400, "One of the selected deals was not found"));
         }
 
-        const balances = await Promise.all(dealIds.map((id) => dealAdvocateTrustBalance(business, id)));
-        const balanceByDeal = new Map(dealIds.map((id, i) => [id, balances[i]]));
+        const balanceByDeal = await dealAdvocateTrustBalances(business, dealIds);
 
         let allocatedTotal = 0;
         for (const a of rawAllocations) {

@@ -26,6 +26,34 @@ import PaginationBar from "../../components/PaginationBar";
 const DEFAULT_PAGE_SIZE = 50;
 const AUTO_RELOAD       = 30;
 
+// Countdown/refresh button — owns the per-second tick so it no longer re-renders the whole page
+// (table included) every second. Polling pauses while the browser tab is hidden and catches up
+// with one refresh when it becomes visible again (same as PmsMpesaNotifications.jsx).
+const CountdownButton = React.memo(function CountdownButton({ onPoll, onRefresh, loading }) {
+  const [countdown, setCountdown] = useState(AUTO_RELOAD);
+  useEffect(() => {
+    setCountdown(AUTO_RELOAD);
+    const tick = setInterval(() => {
+      setCountdown((prev) => (prev <= 1 ? AUTO_RELOAD : prev - 1));
+    }, 1000);
+    const poll = setInterval(() => {
+      if (document.visibilityState === "visible") onPoll();
+    }, AUTO_RELOAD * 1000);
+    const onVisible = () => { if (document.visibilityState === "visible") onPoll(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(tick);
+      clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [onPoll]);
+  return (
+    <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={onRefresh} disabled={loading}>
+      {loading ? "…" : `${countdown}s`}
+    </ListToolbar.Button>
+  );
+});
+
 // Stable reference for the "no Co-op configs" case — `|| []` alone would create a new
 // array every render and defeat the renderCoopActions useCallback below.
 const EMPTY_COOP_CONFIGS = [];
@@ -183,16 +211,13 @@ export default function CoopCollections() {
   const debouncedSearch = useDebounce(search, 400);
   const [dateFrom, setDateFrom] = useTabState("/receipts/coop-collections:dateFrom", "");
   const [dateTo,   setDateTo]   = useTabState("/receipts/coop-collections:dateTo", () => todayISO());
-  const [countdown, setCountdown] = useState(AUTO_RELOAD);
   const [assignTarget, setAssignTarget] = useState(null);
   const [ignoreTarget, setIgnoreTarget] = useState(null);
   const [deletingId,   setDeletingId]   = useState(null);
   const [unignoringId, setUnignoringId] = useState(null);
-  const countdownRef = useRef(null);
-
-  const fetchData = useCallback(async (pg = 1) => {
+  const fetchData = useCallback(async (pg = 1, { silent = false } = {}) => {
     if (!businessId) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const params = { business: businessId, page: pg, limit: pageSize };
       if (statusFilter) params.status = statusFilter;
@@ -206,35 +231,23 @@ export default function CoopCollections() {
       setSummary(res.data?.summary || { unmatched: 0, matched_tenant: 0, captured: 0, ignored: 0, totalAmount: 0 });
       setPage(pg);
     } catch {
-      toast.error("Failed to load Co-op collections");
+      if (!silent) toast.error("Failed to load Co-op collections");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [businessId, statusFilter, debouncedSearch, dateFrom, dateTo, pageSize]);
 
   useEffect(() => { fetchData(1); }, [fetchData]);
 
-  // Countdown timer — pauses while the browser tab is hidden (no point polling every 30s
-  // for a page nobody's looking at) and catches up with one refresh when it becomes
-  // visible again, same as the M-Pesa Collections page.
-  useEffect(() => {
-    setCountdown(AUTO_RELOAD);
-    countdownRef.current = setInterval(() => {
-      setCountdown(prev => {
-        if (prev <= 1) {
-          if (document.visibilityState === "visible") fetchData(page);
-          return AUTO_RELOAD;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    const onVisible = () => { if (document.visibilityState === "visible") fetchData(page); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(countdownRef.current);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [fetchData, page]);
+  // Stable poll/refresh callbacks for CountdownButton (read latest fetchData/page via refs so
+  // the button's timers aren't torn down and restarted on every page/filter change). The
+  // background poll is silent — no spinner/toast flicker every 30s.
+  const fetchDataRef = useRef(fetchData);
+  fetchDataRef.current = fetchData;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const pollRefresh = useCallback(() => fetchDataRef.current(pageRef.current, { silent: true }), []);
+  const manualRefresh = useCallback(() => fetchDataRef.current(pageRef.current), []);
 
   // useCallback — renderActions (passed to MilikTable) closes over these; leaving them as
   // plain functions would recreate renderActions every render regardless of memoizing it.
@@ -386,7 +399,7 @@ export default function CoopCollections() {
           <ListToolbar.Divider />
           <AppSelect
             value={statusFilter}
-            onChange={(v) => { setStatusFilter(v ?? ""); fetchData(1); }}
+            onChange={(v) => setStatusFilter(v ?? "")}
             options={[
               { value: "unmatched", label: "Unmatched" },
               { value: "matched_tenant", label: "Matched" },
@@ -400,7 +413,7 @@ export default function CoopCollections() {
           <ListToolbar.Input
             width="w-44"
             value={search}
-            onChange={e => { setSearch(e.target.value); if (!e.target.value) fetchData(1); }}
+            onChange={e => setSearch(e.target.value)}
             onKeyDown={e => e.key === "Enter" && fetchData(1)}
             placeholder="Ref, tenant code, or payer"
           />
@@ -410,9 +423,7 @@ export default function CoopCollections() {
           <ListToolbar.Input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} />
           <ListToolbar.Button icon={FaSearch} variant="accent" onClick={() => fetchData(1)}>Search</ListToolbar.Button>
           <ListToolbar.Divider />
-          <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={() => fetchData(page)} disabled={loading}>
-            {loading ? "…" : `${countdown}s`}
-          </ListToolbar.Button>
+          <CountdownButton onPoll={pollRefresh} onRefresh={manualRefresh} loading={loading} />
         </ListToolbar>
 
         {/* Table */}
@@ -435,7 +446,7 @@ export default function CoopCollections() {
           total={total}
           pageSize={pageSize}
           onPageChange={(p) => fetchData(p)}
-          onPageSizeChange={(n) => { setPageSize(n); fetchData(1); }}
+          onPageSizeChange={(n) => setPageSize(n)}
           loading={loading}
           label="collections"
         />

@@ -355,14 +355,6 @@ export const serviceReport = async (req, res, next) => {
     const jobMatch = { business: businessId, createdAt: { $gte: start, $lt: end }, ...branchFilter, ...jobTypeFilter };
     const paymentMatch = { business: businessId, paymentDate: { $gte: start, $lt: end }, ...branchFilter };
 
-    // When a jobType filter is supplied, pre-resolve matching job ids and filter payments by
-    // them BEFORE the $lookup below, instead of joining every payment then discarding after.
-    if (jobTypeFilter.jobType) {
-      const matchingJobIds = await CarWashJob.find({ business: businessId, jobType: jobTypeFilter.jobType })
-        .select("_id").lean();
-      paymentMatch.job = { $in: matchingJobIds.map((j) => j._id) };
-    }
-
     const [serviceJobRows, paymentByServiceRows] = await Promise.all([
       CarWashJob.aggregate([
         { $match: jobMatch },
@@ -380,17 +372,29 @@ export const serviceReport = async (req, res, next) => {
         },
         { $sort: { jobs: -1, totalPrice: -1 } },
       ]).allowDiskUse(true),
+      // Group payments by job first (many→few) so each job is joined once; the jobType
+      // filter is applied to the joined job rather than pre-loading every job id of that type.
       CarWashPayment.aggregate([
         { $match: paymentMatch },
-        { $lookup: { from: "carwashjobs", localField: "job", foreignField: "_id", as: "jobDoc" } },
-        { $unwind: { path: "$jobDoc", preserveNullAndEmptyArrays: true } },
         {
           $group: {
-            _id: { $ifNull: ["$jobDoc.serviceName", "Unspecified"] },
+            _id: "$job",
             revenue: { $sum: "$amount" },
             payments: { $sum: 1 },
             cash: { $sum: { $cond: [{ $eq: ["$method", "cash"] }, "$amount", 0] } },
             mpesa: { $sum: { $cond: [{ $eq: ["$method", "mpesa"] }, "$amount", 0] } },
+          },
+        },
+        { $lookup: { from: "carwashjobs", localField: "_id", foreignField: "_id", as: "jobDoc" } },
+        { $unwind: { path: "$jobDoc", preserveNullAndEmptyArrays: true } },
+        ...(jobTypeFilter.jobType ? [{ $match: { "jobDoc.jobType": jobTypeFilter.jobType } }] : []),
+        {
+          $group: {
+            _id: { $ifNull: ["$jobDoc.serviceName", "Unspecified"] },
+            revenue: { $sum: "$revenue" },
+            payments: { $sum: "$payments" },
+            cash: { $sum: "$cash" },
+            mpesa: { $sum: "$mpesa" },
           },
         },
       ]).allowDiskUse(true),
@@ -505,15 +509,17 @@ export const staffReport = async (req, res, next) => {
           mpesa:    { $sum: "$mpesa" },
         }},
       ]).allowDiskUse(true),
+      // Sum per staff id first, then join the few staff docs (unknown ids still fold into "Unassigned").
       CarWashStaffCommission.aggregate([
         { $match: commissionMatch },
-        { $lookup: { from: "carwashstaffs", localField: "staff", foreignField: "_id", as: "staffDoc" } },
+        { $group: { _id: "$staff", totalCommission: { $sum: "$commissionAmount" }, commissionCount: { $sum: 1 } } },
+        { $lookup: { from: "carwashstaffs", localField: "_id", foreignField: "_id", as: "staffDoc" } },
         { $unwind: { path: "$staffDoc", preserveNullAndEmptyArrays: true } },
         {
           $group: {
             _id: { staffId: { $ifNull: ["$staffDoc._id", null] }, staffName: { $ifNull: ["$staffDoc.name", "Unassigned"] } },
-            totalCommission: { $sum: "$commissionAmount" },
-            commissionCount: { $sum: 1 },
+            totalCommission: { $sum: "$totalCommission" },
+            commissionCount: { $sum: "$commissionCount" },
           },
         },
       ]).allowDiskUse(true),

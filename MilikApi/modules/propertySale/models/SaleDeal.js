@@ -56,7 +56,8 @@ saleDealSchema.index({ business: 1, dealDate: -1 });
 saleDealSchema.index({ business: 1, actualClosingDate: 1 });
 saleDealSchema.index({ business: 1, listing: 1 });
 saleDealSchema.index({ business: 1, buyer: 1 });
-saleDealSchema.index({ business: 1, agent: 1 });
+// Agent-scoped deal list: filter by agent, newest first (supersedes the old { business, agent } prefix)
+saleDealSchema.index({ business: 1, agent: 1, createdAt: -1 });
 saleDealSchema.index({ business: 1, advocate: 1 });
 saleDealSchema.index({ business: 1, offer: 1 });
 

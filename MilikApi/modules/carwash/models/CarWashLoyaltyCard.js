@@ -39,5 +39,7 @@ const carWashLoyaltyCardSchema = new mongoose.Schema(
 carWashLoyaltyCardSchema.index({ business: 1, customer: 1 }, { unique: true });
 // Keep plate lookup for legacy data — NOT unique
 carWashLoyaltyCardSchema.index({ business: 1, plate: 1 });
+// rewards-ready count on the loyalty list + has_reward filter on customers
+carWashLoyaltyCardSchema.index({ business: 1, pendingRewards: 1 });
 
 export default mongoose.model('CarWashLoyaltyCard', carWashLoyaltyCardSchema);

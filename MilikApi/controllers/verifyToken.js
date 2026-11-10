@@ -5,6 +5,8 @@ import { hasModuleAccess, serializeCompanyForClient } from "../utils/companyModu
 import { getAccessibleCompanyIds, hasCompanyActionPermission, isSystemAdminUser } from "../utils/permissionControl.js";
 import { extractAuthCookieToken } from "../utils/authCookie.js";
 import { isBlacklisted, isBlacklistedAsync } from "../utils/tokenBlacklist.js";
+import { invalidate, onInvalidate } from "../utils/cacheBus.js";
+import { COMPANY_CACHE_TOPIC } from "../models/Company.js";
 
 // In-process cache: companyId → { company, cachedAt }
 // Avoids a MongoDB round-trip on every authenticated request.
@@ -28,8 +30,15 @@ const getCachedCompany = async (companyId) => {
   return company;
 };
 
+// The Company model announces every write on this topic (see models/Company.js),
+// so all PM2 workers drop their copy at once instead of serving it for up to 60s.
+onInvalidate(COMPANY_CACHE_TOPIC, (companyId) => {
+  if (companyId == null) _companyCache.clear();
+  else _companyCache.delete(String(companyId));
+});
+
 export const invalidateCompanyCache = (companyId) => {
-  if (companyId) _companyCache.delete(String(companyId));
+  if (companyId) invalidate(COMPANY_CACHE_TOPIC, String(companyId));
 };
 
 const getJWTSecret = () => {

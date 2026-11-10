@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { printTabularList } from "../../utils/printList";
 import { fmtDate } from "../../utils/dates";
 import { useDispatch, useSelector } from "react-redux";
@@ -239,6 +239,11 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
   const currentUser = useSelector(selectCurrentUser);
   const tenants = useSelector(selectAllTenants);
   const { tenantsLoaded } = useEntityCache(currentCompany?._id);
+  // Read through a ref: as a useCallback dep, tenantsLoaded flipping true (when the getTenants
+  // dispatched inside loadFormData resolves — before the slow full-invoice pull finishes and
+  // fills formDataCache) re-created loadFormData and re-ran the whole form-data fetch a second time.
+  const tenantsLoadedRef = useRef(tenantsLoaded);
+  tenantsLoadedRef.current = tenantsLoaded;
   const { tenant: termTenant, tenants: termTenants, property: termProperty, unit: termUnit, invoice: termInvoice } = useTerms("tenant", "tenants", "property", "unit", "invoice");
 
   const navigate = useNavigate();
@@ -396,7 +401,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
         getTenantInvoices({ business: businessId }),
         getTenantInvoiceNoteChargeTypes(),
         getChartOfAccounts({ business: businessId }),
-        tenantsLoaded ? null : dispatch(getTenants({ business: businessId })),
+        tenantsLoadedRef.current ? null : dispatch(getTenants({ business: businessId })),
       ]);
 
       const nextOpenInvoices = (Array.isArray(creditable) ? creditable : []).filter(isActiveInvoice);
@@ -419,7 +424,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
       console.error("Failed to load invoice notes form data:", error);
       toast.error(error?.response?.data?.message || "Failed to load invoice notes workspace");
     }
-  }, [currentCompany?._id, dispatch, tenantsLoaded]);
+  }, [currentCompany?._id, dispatch]);
 
   // Kept for the call sites below (after a save/reverse/import, or the Refresh button)
   // that need everything current at once — both run in parallel, neither blocks the
@@ -1077,7 +1082,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
               ]}
               rows={paginatedNotes}
               rowKey="_id"
-              loading={loading}
+              loading={loading && notes.length === 0}
               empty="No invoice notes found. Adjust filters or add a new note."
               checkboxes
               allChecked={paginatedNotes.length > 0 && paginatedNotes.every((n) => selectedNotesSet.has(String(n._id)))}

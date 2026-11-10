@@ -22,6 +22,7 @@ import {
 } from "react-icons/fa";
 import { clearCurrentProperty, createProperty, getPropertyById, updateProperty } from "../../redux/propertyRedux";
 import { getLandlords, createLandlord } from "../../redux/apiCalls";
+import { useEntityCache } from "../../hooks/useEntityCache";
 import BankDetailsFields from "../common/BankDetailsFields";
 import { INITIAL_LANDLORD_FORM, buildLandlordPayload, formatMobile, toKenyanMobile, validateLandlordForm } from "../../utils/landlordForm";
 import { useTerms } from "../../hooks/useTerm";
@@ -109,6 +110,7 @@ const AddProperty = () => {
   const loading = useSelector(selectPropertyLoading);
   const error = useSelector(selectPropertyError);
   const currentCompany = useSelector(selectCurrentCompany);
+  const { landlordsLoaded } = useEntityCache(currentCompany?._id);
   const currentUser = useSelector(selectCurrentUser);
   const {
     property: termProperty,
@@ -725,10 +727,10 @@ const AddProperty = () => {
   }, [fieldErrors.landlord, isSelfManagingLandlordMode]);
 
   useEffect(() => {
-    if (currentCompany?._id && !isSelfManagingLandlordMode) {
+    if (currentCompany?._id && !isSelfManagingLandlordMode && !landlordsLoaded) {
       dispatch(getLandlords({ company: currentCompany._id }));
     }
-  }, [currentCompany, dispatch, isSelfManagingLandlordMode]);
+  }, [currentCompany?._id, dispatch, isSelfManagingLandlordMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     adminRequests.get('/zones', { params: { limit: 500, isActive: 'true' } })

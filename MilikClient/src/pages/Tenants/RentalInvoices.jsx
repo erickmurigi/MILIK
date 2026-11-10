@@ -872,20 +872,23 @@ setBatchBookingForm((prev) => ({ ...prev, taxCodeKey: prev.taxCodeKey || default
     loadInvoiceSupportData();
   }, [currentCompany?._id]);
 
-  const appliedServerFilters = useMemo(
-    () =>
-      buildInvoiceServerFilters({
-        filters: appliedFilters,
-        propertiesFromStore,
-        unitsFromStore,
-        tenantId,
-      }),
-    [appliedFilters, propertiesFromStore, unitsFromStore, tenantId]
+  // Keyed by the built filter VALUES, not the inputs: the properties/units store arrays get
+  // replaced whenever any page refreshes them (including this page's own mount-time loads), which
+  // re-created this object with identical contents and re-fetched the invoice page a second time.
+  const appliedServerFiltersKey = JSON.stringify(
+    buildInvoiceServerFilters({
+      filters: appliedFilters,
+      propertiesFromStore,
+      unitsFromStore,
+      tenantId,
+    })
   );
+  const appliedServerFilters = useMemo(() => JSON.parse(appliedServerFiltersKey), [appliedServerFiltersKey]);
 
   useEffect(() => {
     if (!currentCompany?._id) return;
 
+    let active = true;
     const loadInvoices = async () => {
       try {
         const payload = await getTenantInvoices({
@@ -897,6 +900,8 @@ setBatchBookingForm((prev) => ({ ...prev, taxCodeKey: prev.taxCodeKey || default
           limit: pageSize,
           ...appliedServerFilters,
         });
+        // Ignore a slower, superseded response (fast page flips / filter changes).
+        if (!active) return;
 
         setTenantInvoicesFromApi(Array.isArray(payload?.data) ? payload.data : []);
         setInvoiceListPagination({
@@ -911,6 +916,7 @@ setBatchBookingForm((prev) => ({ ...prev, taxCodeKey: prev.taxCodeKey || default
           pagePendingAmount: Number(payload?.summary?.pagePendingAmount || 0),
         });
       } catch (error) {
+        if (!active) return;
         console.error("Failed to load tenant invoices:", error);
         setTenantInvoicesFromApi([]);
         setInvoiceListPagination({
@@ -928,6 +934,7 @@ setBatchBookingForm((prev) => ({ ...prev, taxCodeKey: prev.taxCodeKey || default
     };
 
     loadInvoices();
+    return () => { active = false; };
   }, [currentCompany?._id, tenantId, refreshTick, currentPage, appliedServerFilters, pageSize]);
 
   const uniqueProperties = useMemo(() => {

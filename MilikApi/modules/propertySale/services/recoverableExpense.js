@@ -17,15 +17,22 @@ const toId = (v) => new mongoose.Types.ObjectId(String(v));
 //
 // A caller allocating a remittance against outstanding expenses walks this list oldest-first, taking
 // min(voucher.outstanding, amountLeftToAllocate) from each.
-export const outstandingRecoverableExpenseVouchers = async (business, ownerId) => {
+export const outstandingRecoverableExpenseVouchers = async (business, ownerId) =>
+  (await outstandingRecoverableExpenseVouchersByOwner(business, [ownerId])).get(String(ownerId));
+
+// Batch form of the above (the one implementation both use): every owner's list in 2 queries total.
+// Returns a Map keyed by owner id string, with an entry (possibly []) for every id passed in.
+export const outstandingRecoverableExpenseVouchersByOwner = async (business, ownerIds) => {
+  const out = new Map(ownerIds.map((id) => [String(id), []]));
+  if (!ownerIds.length) return out;
   const vouchers = await PaymentVoucher.find({
-    business, saleOwner: ownerId, category: "sale_owner_expense", status: { $in: ["approved", "paid"] },
-  }).select("amount dueDate paidDate narration payeeName voucherNo saleProject").sort({ dueDate: 1, _id: 1 }).lean();
-  if (!vouchers.length) return [];
+    business, saleOwner: { $in: ownerIds }, category: "sale_owner_expense", status: { $in: ["approved", "paid"] },
+  }).select("amount dueDate paidDate narration payeeName voucherNo saleProject saleOwner").sort({ dueDate: 1, _id: 1 }).lean();
+  if (!vouchers.length) return out;
 
   const voucherIds = vouchers.map((v) => toId(v._id));
   const rechargeRows = await SaleAdvocateRechargeRemittance.aggregate([
-    { $match: { business: toId(business), status: { $ne: "cancelled" } } },
+    { $match: { business: toId(business), status: { $ne: "cancelled" }, "allocations.voucher": { $in: voucherIds } } },
     { $unwind: "$allocations" },
     { $match: { "allocations.voucher": { $in: voucherIds } } },
     { $group: { _id: "$allocations.voucher", total: { $sum: "$allocations.amount" } } },
@@ -36,19 +43,23 @@ export const outstandingRecoverableExpenseVouchers = async (business, ownerId) =
     recoveredByVoucher.set(key, round2((recoveredByVoucher.get(key) || 0) + (r.total || 0)));
   }
 
-  return vouchers
-    .map((v) => ({
+  // vouchers are already oldest-due-first, so each owner's list keeps that order
+  for (const v of vouchers) {
+    const outstanding = round2(Math.max(0, Number(v.amount || 0) - (recoveredByVoucher.get(String(v._id)) || 0)));
+    if (!(outstanding > 0)) continue;
+    out.get(String(v.saleOwner))?.push({
       voucherId: v._id,
       amount: round2(v.amount || 0),
-      outstanding: round2(Math.max(0, Number(v.amount || 0) - (recoveredByVoucher.get(String(v._id)) || 0))),
+      outstanding,
       dueDate: v.dueDate || null,
       paidDate: v.paidDate || null,
       narration: v.narration || "",
       payeeName: v.payeeName || "",
       voucherNo: v.voucherNo || "",
       saleProject: v.saleProject || null,
-    }))
-    .filter((v) => v.outstanding > 0);
+    });
+  }
+  return out;
 };
 
 // Outstanding recoverable-expense balance for an owner — the sum of outstandingRecoverableExpenseVouchers

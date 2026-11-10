@@ -114,7 +114,7 @@ const LandlordAdvancements = () => {
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
   const landlords = useSelector(selectAllLandlords);
-  const { propertiesLoaded } = useEntityCache(currentCompany?._id);
+  const { propertiesLoaded, landlordsLoaded } = useEntityCache(currentCompany?._id);
 
   const activeLandlords = useMemo(
     () => landlords.filter((item) => String(item?.status || "active").toLowerCase() !== "archived"),
@@ -150,9 +150,9 @@ const LandlordAdvancements = () => {
 
   useEffect(() => {
     if (!currentCompany?._id) return;
-    if (!landlords?.length) dispatch(getLandlords({ company: currentCompany._id }));
+    if (!landlordsLoaded) dispatch(getLandlords({ company: currentCompany._id }));
     if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
-  }, [dispatch, currentCompany?._id, landlords?.length, propertiesLoaded]);
+  }, [dispatch, currentCompany?._id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadRows = useCallback(async () => {
     if (!currentCompany?._id) return;

@@ -9,17 +9,22 @@ import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from
 import { ownDealIds, ownLeadIds } from "../middleware/agentScope.js";
 import { ownAdvocateDealIds, ownAdvocateBuyerIds, ownListingIds } from "../middleware/advocateScope.js";
 
+// The scoped advocate's own deal/listing/buyer ids, each resolved once (the helpers would otherwise
+// re-derive ownListingIds three times and the deal ids twice).
+const advocateIdSets = async (req, business) => {
+  const listings = await ownListingIds(req, business);
+  const deals = await ownAdvocateDealIds(req, business, listings);
+  const buyers = await ownAdvocateBuyerIds(req, business, deals);
+  return { deals, listings, buyers };
+};
+
 // A scoped agent sees activities they logged themselves plus any on their own leads/deals. A scoped
 // advocate (mandatory, ungated) sees only activities tied to their own deals/listings/buyers — leads
 // stay out of scope entirely (leads have no advocate concept, same as reportsController.js's
 // reportScope). Empty (business-wide) for everyone else.
 const activityScope = async (req, business) => {
   if (req.saleAdvocateId) {
-    const [deals, listings, buyers] = await Promise.all([
-      ownAdvocateDealIds(req, business),
-      ownListingIds(req, business),
-      ownAdvocateBuyerIds(req, business),
-    ]);
+    const { deals, listings, buyers } = await advocateIdSets(req, business);
     return { $or: [{ relatedDeal: { $in: deals } }, { relatedListing: { $in: listings } }, { relatedBuyer: { $in: buyers } }] };
   }
   if (!req.saleAgentId) return {};
@@ -99,13 +104,9 @@ const RELATED_MODELS = {
 const validateRelatedRefs = async (body, business, req) => {
   // advocate-scoped caller: precompute their own deal/listing/buyer ids once, so a create/update can
   // never link an activity to another firm's deal (mirrors the read-side restriction in activityScope).
-  const advocateIdSets = req.saleAdvocateId
-    ? {
-        relatedDeal:    await ownAdvocateDealIds(req, business),
-        relatedListing: await ownListingIds(req, business),
-        relatedBuyer:   await ownAdvocateBuyerIds(req, business),
-      }
-    : null;
+  const hasRefs = Object.keys(RELATED_MODELS).some((key) => body[key] !== undefined && body[key] !== null && body[key] !== "");
+  const ids = req.saleAdvocateId && hasRefs ? await advocateIdSets(req, business) : null;
+  const scopedIds = ids ? { relatedDeal: ids.deals, relatedListing: ids.listings, relatedBuyer: ids.buyers } : null;
 
   const checks = [];
   for (const [key, { Model, label }] of Object.entries(RELATED_MODELS)) {
@@ -116,8 +117,8 @@ const validateRelatedRefs = async (body, business, req) => {
       return createError(400, `Invalid ${label} id`);
     }
     // scoped agents may only link to their own leads/deals; scoped advocates to their own deals/listings/buyers
-    const idFilter = advocateIdSets && advocateIdSets[key] ? { $eq: id, $in: advocateIdSets[key] } : id;
-    const own = (!advocateIdSets && req.saleAgentId)
+    const idFilter = scopedIds && scopedIds[key] ? { $eq: id, $in: scopedIds[key] } : id;
+    const own = (!req.saleAdvocateId && req.saleAgentId)
       ? (key === "relatedLead" ? { assignedAgent: req.saleAgentId } : key === "relatedDeal" ? { agent: req.saleAgentId } : {})
       : {};
     checks.push(Model.exists({ _id: idFilter, business, ...own }).then((found) => (found ? null : label)));

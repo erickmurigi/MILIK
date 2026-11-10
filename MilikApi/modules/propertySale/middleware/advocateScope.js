@@ -82,9 +82,10 @@ export const ownListingIds = async (req, business) => {
 // or (when the deal has no advocate of its own) one sitting under a project/listing they're the
 // default for. A deal explicitly assigned to a DIFFERENT advocate is excluded even if it sits in this
 // advocate's default project/listing — the deal-level value always wins once set. null when unscoped.
-export const ownAdvocateDealIds = async (req, business) => {
+// `listingIds` may be passed when the caller already resolved ownListingIds in this request (saves 3 queries).
+export const ownAdvocateDealIds = async (req, business, listingIds = null) => {
   if (!req.saleAdvocateId) return null;
-  const listingIds = await ownListingIds(req, business);
+  listingIds ??= await ownListingIds(req, business);
   return SaleDeal.distinct("_id", {
     business,
     $or: [
@@ -97,9 +98,9 @@ export const ownAdvocateDealIds = async (req, business) => {
 // Query fragment restricting a deal lookup to the scoped advocate's own deals (see ownAdvocateDealIds
 // for the exact override rule); empty for everyone else. `field` names the deal's listing-reference
 // path (always "listing" today — every current caller queries SaleDeal directly).
-export const advocateProjectFilter = async (req, business, field = "listing") => {
+export const advocateProjectFilter = async (req, business, field = "listing", listingIds = null) => {
   if (!req.saleAdvocateId) return {};
-  const listingIds = await ownListingIds(req, business);
+  listingIds ??= await ownListingIds(req, business);
   return {
     $or: [
       { advocate: req.saleAdvocateId },
@@ -109,9 +110,9 @@ export const advocateProjectFilter = async (req, business, field = "listing") =>
 };
 
 // Buyer ids reachable through the scoped advocate's own deals (see ownAdvocateDealIds). null when unscoped.
-export const ownAdvocateBuyerIds = async (req, business) => {
+export const ownAdvocateBuyerIds = async (req, business, dealIds = null) => {
   if (!req.saleAdvocateId) return null;
-  const dealIds = await ownAdvocateDealIds(req, business);
+  dealIds ??= await ownAdvocateDealIds(req, business);
   return SaleDeal.distinct("buyer", { _id: { $in: dealIds } });
 };
 

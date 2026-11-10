@@ -14,6 +14,15 @@ import {
 } from '../../services/communicationService.js';
 import SmsLog from '../../models/SmsLog.js';
 import { parsePagination } from '../../utils/pagination.js';
+import { enqueueJob, registerJob, jobStatusHandler } from '../../services/jobQueue.js';
+
+// Bulk sends run as a background job. attempts: 1 and no re-run on stall: a retry would re-send to
+// recipients who already got the message. Per-recipient outcomes land in the communication logs.
+const BULK_SEND_JOB = 'communications.bulkSend';
+registerJob(BULK_SEND_JOB, async (args) => {
+  const result = await sendCommunication(args);
+  return { summary: result?.summary ?? null };
+}, { attempts: 1, rerunOnStall: false, concurrency: 2 });
 
 
 const ensurePermission = ({ req, businessId, contextType, action = 'view' }) => {
@@ -122,15 +131,13 @@ export const sendCommunicationController = async (req, res, next) => {
 
     if (recordIds.length > BACKGROUND_THRESHOLD) {
       // Respond immediately — results land in the communication logs
-      res.status(202).json({
+      const jobId = await enqueueJob(BULK_SEND_JOB, args, { businessId });
+      return res.status(202).json({
         queued: true,
+        jobId,
         count: recordIds.length,
         message: `Sending ${channel.toUpperCase()} to ${recordIds.length} recipients in the background. Check the communication log for delivery status.`,
       });
-      sendCommunication(args).catch((err) => {
-        console.error('[sendCommunication] Background send error:', err?.message || err);
-      });
-      return;
     }
 
     const result = await sendCommunication(args);
@@ -247,3 +254,6 @@ export const getEmailLogsController = async (req, res, next) => {
     return next(error);
   }
 };
+
+// GET /communications/jobs/:jobId — status of a background job enqueued for the caller's business.
+export const getCommunicationJobStatusController = jobStatusHandler(resolveBusinessId);

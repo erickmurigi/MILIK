@@ -60,5 +60,9 @@ const saleOwnerPayoutSchema = new mongoose.Schema(
 saleOwnerPayoutSchema.index({ business: 1, payoutNumber: 1 }, { unique: true });
 saleOwnerPayoutSchema.index({ business: 1, owner: 1, date: -1 });
 saleOwnerPayoutSchema.index({ business: 1, deal: 1 });
+// Combined multi-deal payouts: the trust-balance and advocate-scope lookups match deal OR allocations.deal
+saleOwnerPayoutSchema.index({ business: 1, "allocations.deal": 1 });
+// Unfiltered payout list, newest first
+saleOwnerPayoutSchema.index({ business: 1, date: -1 });
 
 export default mongoose.model("SaleOwnerPayout", saleOwnerPayoutSchema);

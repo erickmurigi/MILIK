@@ -15,6 +15,17 @@ const isPlainBusinessOnlyQuery = (params) => {
 
 const LIST_CACHE_TTL_MS = 5000;
 
+// Only an unpaged, unfiltered fetch holds the company's whole property list, so only that
+// shape may mark the slice "loaded" for useEntityCache. A filtered fetch (e.g. the dashboard's
+// active-only list) used to stamp loadedFor too, and other pages then skipped their own full
+// fetch and showed the partial list in their property pickers.
+const isFullListQuery = (params) => {
+  const keys = Object.keys(params || {}).filter(
+    (key) => params[key] !== undefined && params[key] !== null && params[key] !== ''
+  );
+  return keys.every((key) => key === 'business' || key === 'limit');
+};
+
 // Async thunks using createAsyncThunk
 export const getProperties = createAsyncThunk(
   'property/getProperties',
@@ -249,8 +260,13 @@ const propertySlice = createSlice({
           pages: 1,
           limit: 50
         };
-        state.loadedFor = String(action.meta.arg?.business || '');
-        state.loadedAt  = Date.now();
+        if (isFullListQuery(action.meta.arg)) {
+          state.loadedFor = String(action.meta.arg?.business || '');
+          state.loadedAt  = Date.now();
+        } else {
+          state.loadedFor = null;
+          state.loadedAt  = 0;
+        }
       })
       .addCase(getProperties.rejected, (state, action) => {
         state.loading = false;

@@ -17,7 +17,12 @@ import { getUnits } from '../../redux/unitRedux';
 import { getTenants } from '../../redux/tenantsRedux';
 import { getExpenseProperties, getMaintenances, getNotifications } from '../../redux/apiCalls';
 import { adminRequests } from '../../utils/requestMethods';
+import { useEntityCache } from '../../hooks/useEntityCache';
 import './dashboard.css';
+
+// Last /dashboard/summary per business, kept across unmount so a revisit paints the KPIs
+// instantly and refreshes them silently instead of showing a loading state every time.
+const _summaryCache = new Map();
 
 const Dashboard = () => {
   const dispatch       = useDispatch();
@@ -38,6 +43,8 @@ const Dashboard = () => {
     return currentCompany?._id || companyFromUser;
   }, [currentCompany?._id, currentUser?.company, currentUser?._id]);
 
+  const { unitsLoaded, tenantsLoaded } = useEntityCache(businessId);
+
   useEffect(() => { window.scrollTo(0, 0); }, []);
 
   useEffect(() => {
@@ -46,13 +53,19 @@ const Dashboard = () => {
     let active = true;
 
     const load = async () => {
-      setSummaryLoading(true);
+      // Keyed per user as well: the summary can be scoped by the user's property access, and
+      // logout is an in-app navigation (no reload), so module state survives a user switch.
+      const summaryKey = `${businessId}:${currentUser?._id || ''}`;
+      const cachedSummary = _summaryCache.get(summaryKey);
+      if (cachedSummary) setSummaryData(cachedSummary);
+      else setSummaryLoading(true);
       setDashboardError(null);
 
       // ── Phase 1: summary only — renders KPIs, Action Centre, and Financial chart ──
       try {
         const res = await adminRequests.get('/dashboard/summary');
         if (!active) return;
+        _summaryCache.set(summaryKey, res.data || {});
         setSummaryData(res.data || {});
       } catch (err) {
         if (active) setDashboardError(err?.response?.data?.message || err?.message || 'Failed to load dashboard');
@@ -64,9 +77,11 @@ const Dashboard = () => {
       // Use a ref so this runs exactly once per mount, not on every data arrival.
       if (!phase2StartedRef.current) {
         phase2StartedRef.current = true;
+        // Active-only property list is a dashboard-specific view (drives the property count),
+        // so it is always fetched; units/tenants reuse a fresh company-wide list if one exists.
         dispatch(getProperties({ business: businessId, status: 'active', limit: 1000 }));
-        dispatch(getUnits({ business: businessId }));
-        dispatch(getTenants({ business: businessId }));
+        if (!unitsLoaded) dispatch(getUnits({ business: businessId }));
+        if (!tenantsLoaded) dispatch(getTenants({ business: businessId }));
         Promise.allSettled([
           getMaintenances(dispatch, businessId),
           getNotifications(dispatch, businessId),

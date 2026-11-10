@@ -4,12 +4,12 @@ import SaleAdvocate from "../models/SaleAdvocate.js";
 import SalePayment from "../models/SalePayment.js";
 import { round2 } from "../../../utils/math.js";
 import { resolveActiveBusinessId } from "../services/businessScope.js";
-import { dealAdvocateTrustBalance } from "../services/dealProgress.js";
+import { dealAdvocateTrustBalances } from "../services/dealProgress.js";
 
 // Outstanding advocate_trust balance, across every deal this advocate has ever collected trust for.
 // `outstanding` is the TRUE remaining balance — collected minus EVERY way trust money can leave a deal
 // (a broker commission payout, an owner payout, or an agency commission payout, any of which can draw
-// straight from trust). Reuses dealAdvocateTrustBalance's own disbursement accounting per deal (the same
+// straight from trust). Reuses dealAdvocateTrustBalance's own (batched) disbursement accounting per deal (the same
 // function every individual disbursement action already validates against) rather than re-deriving it,
 // so this can never drift out of sync with what each of those actions actually checks.
 export const advocateTrustBalance = async (business, advocateId) => {
@@ -17,7 +17,7 @@ export const advocateTrustBalance = async (business, advocateId) => {
   const aId = new mongoose.Types.ObjectId(String(advocateId));
 
   const dealIds = await SalePayment.distinct("deal", { business: bId, advocate: aId, collectionMethod: "advocate_trust", status: "paid" });
-  const balances = await Promise.all(dealIds.map((dealId) => dealAdvocateTrustBalance(business, dealId)));
+  const balances = [...(await dealAdvocateTrustBalances(business, dealIds)).values()];
   const collected = balances.reduce((s, b) => s + b.collected, 0);
   const disbursed = balances.reduce((s, b) => s + b.disbursed, 0);
   return { collected: round2(collected), outstanding: round2(collected - disbursed) };

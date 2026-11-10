@@ -10,6 +10,7 @@ import {
   sendCommunicationController,
   sendTestSmsController,
   sendTestEmailController,
+  getCommunicationJobStatusController,
 } from '../../controllers/propertyController/communications.js';
 
 const router = express.Router();
@@ -17,6 +18,7 @@ const router = express.Router();
 router.get('/templates', verifyUser, getCommunicationTemplates);
 router.post('/preview', verifyUser, previewCommunicationController);
 router.post('/send', verifyUser, sendCommunicationController);
+router.get('/jobs/:jobId', verifyUser, getCommunicationJobStatusController);
 router.get('/sms-logs', verifyUser, getSmsLogsController);
 router.delete('/sms-logs/:id', verifyUser, deleteSmsLogController);
 router.post('/sms-logs/:id/resend', verifyUser, resendSmsLogController);

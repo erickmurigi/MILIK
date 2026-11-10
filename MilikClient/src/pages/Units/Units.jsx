@@ -269,10 +269,12 @@ const Units = () => {
   // Reset selectAll whenever page changes
   useEffect(() => setSelectAll(false), [currentPage]);
 
-  // Fetch units on mount / company switch only
+  // Fetch units on mount / company switch only. Uses the tab-persisted filters + page so a tab
+  // revisit shows the same filtered page its toolbar/pager still display (it used to reload
+  // unfiltered page 1 under a toolbar that still showed the old filters).
   useEffect(() => {
     if (currentCompany?._id) {
-      dispatch(getUnits({ business: currentCompany._id, page: 1, limit: pageSize }));
+      dispatch(getUnits(buildUnitParams(currentPage)));
       if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
       getCompanyUnitTypes(currentCompany._id)
         .then((res) => setConfiguredUnitTypes(Array.isArray(res?.unitTypes) ? res.unitTypes.filter((t) => t.isActive !== false) : []))

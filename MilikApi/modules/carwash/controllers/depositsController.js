@@ -68,6 +68,10 @@ const summarizeDeposits = async (filter) => {
   if (aggregateFilter.cashbookAccount && mongoose.Types.ObjectId.isValid(String(aggregateFilter.cashbookAccount))) {
     aggregateFilter.cashbookAccount = new mongoose.Types.ObjectId(String(aggregateFilter.cashbookAccount));
   }
+  // aggregate() doesn't cast: a string branch would match nothing for branch-scoped users
+  if (aggregateFilter.branch && mongoose.Types.ObjectId.isValid(String(aggregateFilter.branch))) {
+    aggregateFilter.branch = new mongoose.Types.ObjectId(String(aggregateFilter.branch));
+  }
 
   const rows = await CarWashDeposit.aggregate([
     { $match: aggregateFilter },

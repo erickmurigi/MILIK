@@ -50,7 +50,7 @@ const LandlordPayments = () => {
   const isFetching = useSelector(selectLandlordIsFetching);
   const properties = useSelector(selectAllProperties);
   const tenants = useSelector(selectAllTenants);
-  const { propertiesLoaded } = useEntityCache(currentCompany?._id);
+  const { propertiesLoaded, landlordsLoaded } = useEntityCache(currentCompany?._id);
 
   const canExportPayment = useMemo(
     () => hasCompanyPermission(currentUser || {}, currentCompany, "landlordPayments", "export", "accounts"),
@@ -87,7 +87,7 @@ const LandlordPayments = () => {
   // setLandlordPayments here synchronizes with the backend/cache, the documented effect use case.
   useEffect(() => {
     if (!currentCompany?._id) return;
-    if (!landlords?.length) dispatch(getLandlords({ business: currentCompany._id }));
+    if (!landlordsLoaded) dispatch(getLandlords({ business: currentCompany._id }));
     if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
     // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/set-state-in-effect
     loadLandlordPayments(currentCompany._id);

@@ -19,7 +19,7 @@ import {
   FaLayerGroup, FaThLarge, FaStar, FaCodeBranch,
   FaBoxes, FaWarehouse, FaCashRegister, FaEnvelope, FaSms, FaUserClock, FaUserFriends,
   FaArchive, FaShieldAlt, FaRulerCombined, FaPercent, FaMoneyCheckAlt,
-  FaUserShield, FaGavel, FaUserTie,
+  FaUserShield, FaGavel, FaUserTie, FaFileContract,
 } from "react-icons/fa";
 import "./dashboard.css";
 import TabManager from "../../components/Layout/TabManager";
@@ -370,6 +370,7 @@ const ALL_HELP_MODULES = [
   { label: "Car Wash",            icon: FaCar,        path: "/carwash/dashboard",  moduleKey: "carwash" },
   { label: "Property Sales",      icon: FaKey,        path: "/sale/dashboard",     moduleKey: "propertySale" },
   { label: "Inventory & POS",     icon: FaHandshake,  path: "/inventory/dashboard",moduleKey: "inventory" },
+  { label: "Contract Management", icon: FaFileContract, path: "/clients/dashboard", moduleKey: "clients" },
 ];
 
 const HELP_RESOURCES = [

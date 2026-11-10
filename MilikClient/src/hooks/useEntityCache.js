@@ -60,6 +60,11 @@ export const useEntityCache = (businessId) => {
   const utilitiesLoaded = useSelector((s) =>
     isFresh(s.utility?.loadedFor, s.utility?.loadedAt, bid)
   );
+  // Only stamped by an unfiltered, unpaged getLandlords — the Landlords page's own paged list
+  // clears it, so pickers never mistake that 50-row page for the full landlord list.
+  const landlordsLoaded = useSelector((s) =>
+    isFresh(s.landlord?.loadedFor, s.landlord?.loadedAt, bid)
+  );
 
   return {
     propertiesLoaded,
@@ -68,5 +73,6 @@ export const useEntityCache = (businessId) => {
     rentPaymentsLoaded,
     leasesLoaded,
     utilitiesLoaded,
+    landlordsLoaded,
   };
 };

@@ -136,6 +136,8 @@ const toAggFilter = (filter = {}) => {
   const f = { ...filter };
   if (f.business        && mongoose.Types.ObjectId.isValid(String(f.business)))        f.business        = new mongoose.Types.ObjectId(String(f.business));
   if (f.cashbookAccount && mongoose.Types.ObjectId.isValid(String(f.cashbookAccount))) f.cashbookAccount = new mongoose.Types.ObjectId(String(f.cashbookAccount));
+  // aggregate() doesn't cast: a string branch would match nothing for branch-scoped users
+  if (f.branch          && mongoose.Types.ObjectId.isValid(String(f.branch)))          f.branch          = new mongoose.Types.ObjectId(String(f.branch));
   return f;
 };
 

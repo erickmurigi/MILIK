@@ -48,7 +48,7 @@ const RentalCollectionReport = () => {
   const landlords = useSelector(selectAllLandlords);
 
   const businessId = currentCompany?._id || currentUser?.company?._id || currentUser?.company || '';
-  const { propertiesLoaded, tenantsLoaded } = useEntityCache(businessId);
+  const { propertiesLoaded, tenantsLoaded, landlordsLoaded } = useEntityCache(businessId);
   const isLandlordMode = isSelfManagingLandlordCompany(currentCompany || currentUser?.company);
 
   const [loading, setLoading] = useState(false);
@@ -75,7 +75,7 @@ const RentalCollectionReport = () => {
     if (!businessId) return;
     if (!propertiesLoaded) dispatch(getProperties({ business: businessId }));
     if (!tenantsLoaded) dispatch(getTenants({ business: businessId }));
-    if (!isLandlordMode) dispatch(getLandlords({ company: businessId }));
+    if (!isLandlordMode && !landlordsLoaded) dispatch(getLandlords({ company: businessId }));
   }, [businessId, isLandlordMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

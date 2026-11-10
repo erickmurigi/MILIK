@@ -334,7 +334,7 @@ const SaleOffers = () => {
     queryKey: ["sale-listings-ref", biz],
     queryFn: () => saleApi.listListings({ business: biz, limit: 200 }),
     enabled: !!biz,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
   const listings = useMemo(() => listingsPage?.data ?? [], [listingsPage]);
 
@@ -342,7 +342,7 @@ const SaleOffers = () => {
     queryKey: ["sale-buyers-ref", biz],
     queryFn: () => saleApi.listBuyers({ business: biz, limit: 200 }),
     enabled: !!biz,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
   const buyers = useMemo(() => buyersPage?.data ?? [], [buyersPage]);
 
@@ -350,7 +350,7 @@ const SaleOffers = () => {
     queryKey: ["sale-agents-ref", biz, "all"],
     queryFn: () => saleApi.listAgents({ business: biz, limit: 200 }),
     enabled: !!biz,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
   const agents = useMemo(() => agentsPage?.data ?? [], [agentsPage]);
 
@@ -358,7 +358,7 @@ const SaleOffers = () => {
     queryKey: ["sale-advocates-ref", biz, "active"],
     queryFn: () => saleApi.listAdvocates({ business: biz, status: "active", limit: 200 }),
     enabled: !!biz,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
   const advocates = useMemo(() => advocatesPage?.data ?? [], [advocatesPage]);
   const advocateFormOptions = useMemo(() => advocates.map((a) => ({ value: a._id, label: a.firm ? `${a.fullName} (${a.firm})` : a.fullName })), [advocates]);

@@ -741,7 +741,7 @@ const Statements = () => {
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
   const properties = useSelector(selectAllProperties);
-  const { propertiesLoaded } = useEntityCache(currentCompany?._id);
+  const { propertiesLoaded, landlordsLoaded } = useEntityCache(currentCompany?._id);
   const landlords = useSelector(selectAllLandlords);
   const { canCreateStatement, canApproveStatement, canExportStatement } = useMemo(() => ({
     canCreateStatement: hasCompanyPermission(currentUser || {}, currentCompany, "statements", "create", "propertyManagement"),
@@ -824,7 +824,7 @@ const Statements = () => {
   useEffect(() => {
     if (!currentCompany?._id) return;
     if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
-    if (!landlords?.length) dispatch(getLandlords({ company: currentCompany._id }));
+    if (!landlordsLoaded) dispatch(getLandlords({ company: currentCompany._id }));
   }, [currentCompany?._id]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedProperty = useMemo(

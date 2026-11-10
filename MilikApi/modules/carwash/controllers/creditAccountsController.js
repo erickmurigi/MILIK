@@ -23,7 +23,7 @@ const generateAccountNumber = async (business) => {
   const ymd = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, "0")}${String(today.getDate()).padStart(2, "0")}`;
   const prefix = `CWAC-${ymd}-`;
   const last = await CarWashCreditAccount.findOne({ business, accountNumber: new RegExp(`^${prefix}`) })
-    .sort({ accountNumber: -1 }).lean();
+    .sort({ accountNumber: -1 }).select("accountNumber").lean();
   const seq = last
     ? Number(String(last.accountNumber).slice(prefix.length)) + 1
     : 1;
@@ -35,7 +35,7 @@ const generateStatementNumber = async (business, periodStart) => {
   const ym = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
   const prefix = `CWST-${ym}-`;
   const last = await CarWashAccountStatement.findOne({ business, statementNumber: new RegExp(`^${prefix}`) })
-    .sort({ statementNumber: -1 }).lean();
+    .sort({ statementNumber: -1 }).select("statementNumber").lean();
   const seq = last
     ? Number(String(last.statementNumber).slice(prefix.length)) + 1
     : 1;
@@ -47,34 +47,42 @@ const generateStatementNumber = async (business, periodStart) => {
 // Single-account variant â€” used when refreshing one account after a topup/payment.
 // `plates` must be supplied by the caller (already-loaded account doc) to avoid a
 // redundant findById re-fetch â€” every caller in this file already has the account loaded.
+// Net charge per job and the sum of its payments, joined in the database so the
+// account's job history never has to be shipped to Node (a fleet account can hold
+// thousands of jobs, and createJob runs this on every credit-limited job).
+const jobChargeAndPaidStages = [
+  { $project: {
+    creditAccount: 1,
+    plateNumber: 1,
+    net: { $max: [0, { $subtract: [{ $ifNull: ["$price", 0] }, { $ifNull: ["$discountAmount", 0] }] }] },
+  } },
+  { $lookup: { from: CarWashPayment.collection.name, localField: "_id", foreignField: "job", as: "pays" } },
+  { $project: { creditAccount: 1, plateNumber: 1, net: 1, paid: { $sum: "$pays.amount" } } },
+];
+
+// Single-account variant â€” used when refreshing one account after a topup/payment.
+// `plates` must be supplied by the caller (already-loaded account doc) to avoid a
+// redundant findById re-fetch â€” every caller in this file already has the account loaded.
 export const computeAccountBalance = async (business, accountId, plates = []) => {
   const platesList = Array.isArray(plates) ? plates.filter(Boolean) : [];
 
   const orConditions = [{ creditAccount: new mongoose.Types.ObjectId(String(accountId)) }];
   if (platesList.length) orConditions.push({ plateNumber: { $in: platesList } });
 
-  const jobs = await CarWashJob.find({
-    business,
-    status: { $nin: ["cancelled"] },
-    $or: orConditions,
-  }).select("_id price discountAmount").lean();
-
-  if (!jobs.length) return 0;
-
-  const uniqueJobs = [...new Map(jobs.map((j) => [String(j._id), j])).values()];
-  const jobIds = uniqueJobs.map((j) => j._id);
-
-  const businessOid = new mongoose.Types.ObjectId(String(business));
-  const totals = await CarWashPayment.aggregate([
-    { $match: { business: businessOid, job: { $in: jobIds } } },
-    { $group: { _id: null, paid: { $sum: "$amount" } } },
+  const [row] = await CarWashJob.aggregate([
+    { $match: { business: new mongoose.Types.ObjectId(String(business)), status: { $nin: ["cancelled"] }, $or: orConditions } },
+    ...jobChargeAndPaidStages,
+    { $group: { _id: null, invoiced: { $sum: "$net" }, paid: { $sum: "$paid" } } },
   ]).allowDiskUse(true);
 
-  const totalInvoiced = uniqueJobs.reduce((sum, j) => sum + Math.max(0, Number(j.price || 0) - Number(j.discountAmount || 0)), 0);
-  return round2(Math.max(0, totalInvoiced - Number(totals[0]?.paid || 0)));
+  if (!row) return 0;
+  return round2(Math.max(0, Number(row.invoiced || 0) - Number(row.paid || 0)));
 };
 
-// Batch variant â€” computes balances for all accounts in 2 queries instead of 3N.
+// Batch variant â€” one aggregation for all accounts. Jobs are grouped by
+// (creditAccount, plate): every job in a group belongs to the same set of accounts,
+// so each job is still counted once per account even when its plate and its
+// creditAccount point at the same one.
 const computeAllBalances = async (business, accounts) => {
   if (!accounts.length) return {};
   const businessOid = new mongoose.Types.ObjectId(String(business));
@@ -84,21 +92,13 @@ const computeAllBalances = async (business, accounts) => {
   const jobOrConditions = [{ creditAccount: { $in: allAccountIds } }];
   if (allPlates.length) jobOrConditions.push({ plateNumber: { $in: allPlates } });
 
-  const allJobs = await CarWashJob.find({
-    business: businessOid,
-    status: { $nin: ["cancelled"] },
-    $or: jobOrConditions,
-  }).select("_id price discountAmount creditAccount plateNumber").lean();
-
-  if (!allJobs.length) return {};
-
-  const allJobIds = allJobs.map((j) => j._id);
-  const paymentRows = await CarWashPayment.aggregate([
-    { $match: { business: businessOid, job: { $in: allJobIds } } },
-    { $group: { _id: "$job", paid: { $sum: "$amount" } } },
+  const groups = await CarWashJob.aggregate([
+    { $match: { business: businessOid, status: { $nin: ["cancelled"] }, $or: jobOrConditions } },
+    ...jobChargeAndPaidStages,
+    { $group: { _id: { acc: "$creditAccount", plate: "$plateNumber" }, invoiced: { $sum: "$net" }, paid: { $sum: "$paid" } } },
   ]).allowDiskUse(true);
-  const paidByJob = new Map(paymentRows.map((r) => [String(r._id), Number(r.paid)]));
-  const jobById   = new Map(allJobs.map((j) => [String(j._id), j]));
+
+  if (!groups.length) return {};
 
   // plate -> set of accountIds that own that plate
   const plateToAccounts = new Map();
@@ -109,31 +109,21 @@ const computeAllBalances = async (business, accounts) => {
     });
   });
 
-  // account -> set of unique job IDs it owns
-  const accountJobIds = new Map(accounts.map((a) => [String(a._id), new Set()]));
-  for (const job of allJobs) {
-    const jobIdStr = String(job._id);
-    if (job.creditAccount) {
-      const key = String(job.creditAccount);
-      accountJobIds.get(key)?.add(jobIdStr);
-    }
-    if (job.plateNumber && plateToAccounts.has(job.plateNumber)) {
-      for (const accIdStr of plateToAccounts.get(job.plateNumber)) {
-        accountJobIds.get(accIdStr)?.add(jobIdStr);
-      }
+  const totals = new Map(accounts.map((a) => [String(a._id), { invoiced: 0, paid: 0 }]));
+  for (const g of groups) {
+    const owners = new Set();
+    if (g._id.acc) owners.add(String(g._id.acc));
+    if (g._id.plate && plateToAccounts.has(g._id.plate)) plateToAccounts.get(g._id.plate).forEach((id) => owners.add(id));
+    for (const id of owners) {
+      const t = totals.get(id);
+      if (!t) continue;
+      t.invoiced += Number(g.invoiced || 0);
+      t.paid     += Number(g.paid || 0);
     }
   }
 
   const result = {};
-  for (const [accIdStr, jobIdSet] of accountJobIds) {
-    let invoiced = 0, paid = 0;
-    for (const jid of jobIdSet) {
-      const j = jobById.get(jid);
-      invoiced += Math.max(0, Number(j?.price || 0) - Number(j?.discountAmount || 0));
-      paid     += paidByJob.get(jid) || 0;
-    }
-    result[accIdStr] = round2(Math.max(0, invoiced - paid));
-  }
+  for (const [accIdStr, t] of totals) result[accIdStr] = round2(Math.max(0, t.invoiced - t.paid));
   return result;
 };
 
@@ -257,7 +247,7 @@ export const getAccount = async (req, res, next) => {
     const jobIds = recentJobs.map((j) => j._id);
     const paymentTotals = jobIds.length
       ? await CarWashPayment.aggregate([
-          { $match: { business, job: { $in: jobIds } } },
+          { $match: { business: new mongoose.Types.ObjectId(String(business)), job: { $in: jobIds } } },
           { $group: { _id: "$job", paid: { $sum: "$amount" } } },
         ])
       : [];
@@ -394,7 +384,7 @@ export const recordAccountPayment = async (req, res, next) => {
     const jobIds = unpaidJobs.map((j) => j._id);
     const paymentTotals = jobIds.length
       ? await CarWashPayment.aggregate([
-          { $match: { business, job: { $in: jobIds } } },
+          { $match: { business: new mongoose.Types.ObjectId(String(business)), job: { $in: jobIds } } },
           { $group: { _id: "$job", paid: { $sum: "$amount" } } },
         ])
       : [];
@@ -573,7 +563,7 @@ export const generateStatement = async (req, res, next) => {
 
     const jobIds = jobs.map((j) => j._id);
     const paymentTotals = await CarWashPayment.aggregate([
-      { $match: { business, job: { $in: jobIds } } },
+      { $match: { business: new mongoose.Types.ObjectId(String(business)), job: { $in: jobIds } } },
       { $group: { _id: "$job", paid: { $sum: "$amount" } } },
     ]).allowDiskUse(true);
     const paidMap = new Map(paymentTotals.map((p) => [String(p._id), p.paid]));
@@ -607,7 +597,7 @@ export const generateStatement = async (req, res, next) => {
     const priorJobIds = priorJobs.map((j) => j._id);
     const priorPaid = priorJobIds.length
       ? (await CarWashPayment.aggregate([
-          { $match: { business, job: { $in: priorJobIds } } },
+          { $match: { business: new mongoose.Types.ObjectId(String(business)), job: { $in: priorJobIds } } },
           { $group: { _id: null, paid: { $sum: "$amount" } } },
         ]))[0]?.paid || 0
       : 0;
@@ -823,13 +813,13 @@ export const processDueBilling = async (business) => {
   const customerDocs = await CarWashCustomer.find({ _id: { $in: customerIds } }).lean();
   const customerMap = new Map(customerDocs.map((c) => [String(c._id), c]));
 
-  const settled = await Promise.allSettled(dueAccounts.map(async (account) => {
+  const billAccount = async (account) => {
     const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
     const existing = await CarWashAccountStatement.findOne({
       business: account.business,
       account: account._id,
       periodStart: { $gte: monthStart },
-    }).lean();
+    }).select("_id").lean();
     if (existing) return null;
 
     const periodStart = monthStart;
@@ -904,7 +894,25 @@ export const processDueBilling = async (business) => {
     }
 
     return { account: account.accountNumber, statement: statementNumber, jobs: jobs.length, totalOutstanding };
-  }));
+  };
+
+  // Businesses run in parallel, but one business's accounts run one at a time:
+  // generateStatementNumber reads the latest number, so two concurrent accounts in
+  // the same business would mint the same number and one would fail on the unique index.
+  const byBusiness = new Map();
+  for (const account of dueAccounts) {
+    const key = String(account.business);
+    if (!byBusiness.has(key)) byBusiness.set(key, []);
+    byBusiness.get(key).push(account);
+  }
+  const settled = (await Promise.all([...byBusiness.values()].map(async (accounts) => {
+    const out = [];
+    for (const account of accounts) {
+      try { out.push({ status: "fulfilled", value: await billAccount(account) }); }
+      catch (reason) { out.push({ status: "rejected", reason }); }
+    }
+    return out;
+  }))).flat();
   const results = settled.filter((r) => r.status === "fulfilled" && r.value !== null).map((r) => r.value);
 
   return results;

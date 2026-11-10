@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { FaHome, FaTimes, FaCog, FaBuilding, FaCar, FaHandshake, FaUsers, FaBook, FaBoxes, FaSms } from 'react-icons/fa';
+import { FaHome, FaTimes, FaCog, FaBuilding, FaCar, FaHandshake, FaUsers, FaBook, FaBoxes, FaSms, FaFileContract } from 'react-icons/fa';
 import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
 import {
   WORKSPACE_IDS,
@@ -82,7 +82,33 @@ const MODULES = {
     icon: <FaSms className="w-4 h-4" />,
     closable: true,
   },
+  [WORKSPACE_IDS.CLIENTS]: {
+    id: WORKSPACE_IDS.CLIENTS,
+    moduleKey: 'clients',
+    title: 'Contract Management',
+    route: '/clients/dashboard',
+    icon: <FaFileContract className="w-4 h-4" />,
+    closable: true,
+  },
 };
+
+// Every workspace in WORKSPACE_IDS (except NEUTRAL, which is cross-module and never gets
+// its own tab) must have an entry above, or that workspace can never appear in this bar —
+// sanitizeOpenModules silently drops anything MODULES doesn't know about. This caught the
+// Clients workspace being missing once already; keep it so the next new workspace doesn't
+// repeat it silently.
+if (import.meta.env.DEV) {
+  const missingFromModules = Object.values(WORKSPACE_IDS).filter(
+    (id) => id !== WORKSPACE_IDS.NEUTRAL && !MODULES[id]
+  );
+  if (missingFromModules.length) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `ModuleTabManager: MODULES is missing workspace id(s): ${missingFromModules.join(', ')}. ` +
+      'Add an entry for each in MODULES or its module tab will never show.'
+    );
+  }
+}
 
 const MODULES_STORAGE_KEY_PREFIX = 'milik-open-modules';
 const ACTIVE_MODULE_STORAGE_KEY_PREFIX = 'milik-active-module';

@@ -193,15 +193,17 @@ export const listJobs = async (req, res, next) => {
       filter.branch = new mongoose.Types.ObjectId(req.query.branch);
     }
     if (req.query.jobType && JOB_TYPES.has(String(req.query.jobType).trim().toLowerCase())) filter.jobType = String(req.query.jobType).trim().toLowerCase();
-    if (req.query.status) filter.status = String(req.query.status).trim().toLowerCase();
+    if (req.query.status) {
+      // Comma list (e.g. the washboard's open stages) becomes $in; a single value is unchanged.
+      const statuses = String(req.query.status).trim().toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+      filter.status = statuses.length > 1 ? { $in: statuses } : statuses[0] || "";
+    }
     if (req.query.paymentStatus) filter.paymentStatus = String(req.query.paymentStatus).trim().toLowerCase();
     if (req.query.paymentMethod) {
       // No paymentMethod on the job itself — it lives on its CarWashPayment record(s) —
       // so resolve matching job ids from payments first, same pattern as the staff-name search below.
       const method = String(req.query.paymentMethod).trim().toLowerCase();
-      const matchingPayments = await CarWashPayment.find({ business, method }).select("job").lean();
-      const jobIds = [...new Set(matchingPayments.map((p) => String(p.job)))];
-      filter._id = { $in: jobIds.map((id) => new mongoose.Types.ObjectId(id)) };
+      filter._id = { $in: await CarWashPayment.distinct("job", { business, method }) };
     }
     if (req.query.service && mongoose.Types.ObjectId.isValid(req.query.service)) {
       // Match both old root-level service and new serviceLines entries

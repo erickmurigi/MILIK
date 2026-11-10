@@ -8,6 +8,7 @@ import ListToolbar from '../../components/common/ListToolbar';
 import { selectCurrentUser, selectCurrentCompany, selectAllProperties } from '../../redux/selectors';
 import { getTenantPaidBalanceReport } from '../../redux/apiCalls';
 import { getProperties } from '../../redux/propertyRedux';
+import { useEntityCache } from '../../hooks/useEntityCache';
 import { FaFileDownload, FaPrint, FaRedoAlt, FaSyncAlt } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import { hasCompanyPermission } from '../../utils/permissions';
@@ -171,10 +172,12 @@ const PaidBalanceReport = () => {
   }, [setFilters]);
   const [report, setReport] = useState({ summary: {}, rows: [], allUtilityTypes: [] });
 
+  const { propertiesLoaded } = useEntityCache(businessId);
   useEffect(() => {
     if (!businessId) return;
-    dispatch(getProperties({ business: businessId }));
-  }, [businessId, dispatch]);
+    // Property filter dropdown only — reuse a fresh company-wide list if one is in the store.
+    if (!propertiesLoaded) dispatch(getProperties({ business: businessId }));
+  }, [businessId, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadReportRef = useRef(null);
   const loadReport = useCallback(async (signal, filterOverrides = {}) => {

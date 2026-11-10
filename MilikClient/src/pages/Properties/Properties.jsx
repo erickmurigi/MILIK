@@ -25,6 +25,7 @@ import {
 import { toast } from "react-toastify";
 import { getProperties, deleteProperty, archiveProperty, restoreProperty } from "../../redux/propertyRedux";
 import { getLandlords } from "../../redux/apiCalls";
+import { useEntityCache } from "../../hooks/useEntityCache";
 import { selectCurrentCompany, selectCurrentUser, selectAllLandlords, selectAllProperties, selectPropertyPagination, selectPropertyError } from "../../redux/selectors";
 import { hasCompanyPermission } from "../../utils/permissions";
 import MilikConfirmDialog from "../../components/Modals/MilikConfirmDialog";
@@ -101,6 +102,7 @@ const Properties = () => {
   const landlords  = useSelector(selectAllLandlords);
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
+  const { landlordsLoaded } = useEntityCache(currentCompany?._id);
 
   const { canCreateProperty, canUpdateProperty, canDeleteProperty } = useMemo(() => ({
     canCreateProperty: hasCompanyPermission(currentUser || {}, currentCompany, "properties", "create", "propertyManagement"),
@@ -149,10 +151,10 @@ const Properties = () => {
   // pass also disqualified it from the store's own built-in cache; dropping it both
   // fixes that and matches every other page's unfiltered getLandlords call).
   useEffect(() => {
-    if (currentCompany?._id && !landlords?.length) {
+    if (currentCompany?._id && !landlordsLoaded) {
       dispatch(getLandlords({ company: currentCompany._id }));
     }
-  }, [dispatch, currentCompany?._id, landlords?.length]);
+  }, [dispatch, currentCompany?._id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep selectAll off when page changes
   useEffect(() => {

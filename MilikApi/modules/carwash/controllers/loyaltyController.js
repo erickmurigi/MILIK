@@ -15,7 +15,7 @@ import { sendAdHocSms, sendAdHocSmsToMasked } from '../../../services/communicat
 import { resolveCarWashSmsBody } from '../services/carwashSmsService.js';
 import { postCarWashLoyaltyDiscountLedger } from '../services/carwashAccountingService.js';
 import { normalizePlate, buildPlateRegex } from '../utils/plateUtils.js';
-import { recomputeCustomerStats } from '../services/customerStatsService.js';
+import { recomputeCustomerStatsForPlates } from '../services/customerStatsService.js';
 import { sendPushToUsers, resolveCarwashRecipients } from '../../../utils/pushNotify.js';
 
 
@@ -314,9 +314,11 @@ export const listCustomersEnriched = async (req, res, next) => {
       // Sum each customer's own (already floor-0'd) stats.outstanding instead of netting
       // one global invoiced total against one global paid total — the latter lets one
       // customer's credit balance offset another customer's debit, hiding real debt.
+      // Only debtors contribute (the sum floors each at 0), so match them via the
+      // {business, stats.outstanding} index instead of scanning every customer.
       CarWashCustomer.aggregate([
-        { $match: { business: businessOid } },
-        { $group: { _id: null, total: { $sum: { $max: [0, { $ifNull: ['$stats.outstanding', 0] }] } } } },
+        { $match: { business: businessOid, 'stats.outstanding': { $gt: 0 } } },
+        { $group: { _id: null, total: { $sum: '$stats.outstanding' } } },
       ]).allowDiskUse(true),
     ]);
 
@@ -1119,7 +1121,7 @@ export const getCustomerStatement = async (req, res, next) => {
     const jobIds = jobs.map((j) => j._id);
     const payTotals = jobIds.length
       ? await CarWashPayment.aggregate([
-          { $match: { job: { $in: jobIds } } },
+          { $match: { business: new mongoose.Types.ObjectId(String(business)), job: { $in: jobIds } } },
           { $group: { _id: "$job", paid: { $sum: "$amount" } } },
         ])
       : [];
@@ -1189,19 +1191,28 @@ export const getCustomerStatement = async (req, res, next) => {
 export const backfillCustomerStats = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
+    // Batched: one customer/job/payment round trip per 200 customers instead of ~4 per customer.
     const cursor = CarWashCustomer.find({ business }, { _id: 1, plates: 1 }).lean().cursor();
     let processed = 0;
     let failed = 0;
-    for await (const customer of cursor) {
-      const plates = (customer.plates || []).filter(Boolean);
-      if (!plates.length) { processed++; continue; }
+    let batch = [];
+    const flush = async () => {
+      if (!batch.length) return;
+      const plates = batch.flatMap((c) => (c.plates || []).filter(Boolean));
       try {
-        await recomputeCustomerStats(business, plates[0]);
-        processed++;
+        await recomputeCustomerStatsForPlates(business, plates);
+        processed += batch.length;
       } catch {
-        failed++;
+        failed += batch.length;
       }
+      batch = [];
+    };
+    for await (const customer of cursor) {
+      if (!(customer.plates || []).some(Boolean)) { processed++; continue; }
+      batch.push(customer);
+      if (batch.length >= 200) await flush();
     }
+    await flush();
     res.json({ success: true, processed, failed, message: `Backfill complete: ${processed} processed, ${failed} failed` });
   } catch (err) {
     next(err);

@@ -42,6 +42,7 @@ import { COMPANY_OPERATING_MODES, normalizeCompanyOperatingMode } from "../../ut
 import LatePenaltyBatch from "../../models/LatePenaltyBatch.js";
 import { round2 } from "../../utils/math.js";
 import { createError } from "../../utils/error.js";
+import { enqueueJob, registerJob } from "../../services/jobQueue.js";
 
 const TENANT_INVOICE_NOTE_SOURCE_TYPE = "invoice_note";
 
@@ -4751,39 +4752,50 @@ export const createTenantInvoicesBatch = async (req, res, next) => {
 
     const tenantRecomputeIds = Array.from(touchedTenantIds);
     const accountRecomputeIds = Array.from(touchedAccountIds);
-    setImmediate(async () => {
-      try {
-        await Promise.all([
-          accountRecomputeIds.length > 0
-            ? aggregateChartOfAccountBalances(businessId, accountRecomputeIds)
-            : Promise.resolve(),
-          tenantRecomputeIds.length > 0
-            ? runTasksInChunks(
-                tenantRecomputeIds,
-                async (tenantId) => {
-                  // One tenant's recompute failing (bad data, transient DB error, etc.)
-                  // must never abort the rest of the batch — runTasksInChunks awaits
-                  // Promise.all per chunk, so an uncaught error here would silently
-                  // skip every remaining chunk's tenants, leaving their balance
-                  // permanently stale even though their invoice was created fine.
-                  try {
-                    await recomputeTenantFinancialState({ businessId, tenantId });
-                  } catch (err) {
-                    console.error(`Batch invoice recompute failed for tenant=${tenantId}:`, err?.message);
-                  }
-                },
-                12
-              )
-            : Promise.resolve(),
-        ]);
-      } catch (err) {
-        console.error("Batch invoice background recompute error:", err);
-      }
-    });
+    if (tenantRecomputeIds.length > 0 || accountRecomputeIds.length > 0) {
+      enqueueJob(
+        BATCH_INVOICE_RECOMPUTE_JOB,
+        { businessId: String(businessId), tenantIds: tenantRecomputeIds, accountIds: accountRecomputeIds },
+        { businessId }
+      );
+    }
   } catch (error) {
     return next(error);
   }
 };
+
+// Full balance recompute after a batch invoice run (also used by the take-on bulk import, which
+// delegates to createTenantInvoicesBatch). Recomputes are derived from stored records, so a retry
+// simply recomputes again — safe with the default 3 attempts.
+const BATCH_INVOICE_RECOMPUTE_JOB = "tenantInvoices.batchRecompute";
+export const runBatchInvoiceRecompute = async ({ businessId, tenantIds = [], accountIds = [] }) => {
+  const accountRecomputeIds = accountIds;
+  const tenantRecomputeIds = tenantIds;
+  await Promise.all([
+      accountRecomputeIds.length > 0
+        ? aggregateChartOfAccountBalances(businessId, accountRecomputeIds)
+        : Promise.resolve(),
+      tenantRecomputeIds.length > 0
+        ? runTasksInChunks(
+            tenantRecomputeIds,
+            async (tenantId) => {
+              // One tenant's recompute failing (bad data, transient DB error, etc.)
+              // must never abort the rest of the batch — runTasksInChunks awaits
+              // Promise.all per chunk, so an uncaught error here would silently
+              // skip every remaining chunk's tenants, leaving their balance
+              // permanently stale even though their invoice was created fine.
+              try {
+                await recomputeTenantFinancialState({ businessId, tenantId });
+              } catch (err) {
+                console.error(`Batch invoice recompute failed for tenant=${tenantId}:`, err?.message);
+              }
+            },
+            12
+          )
+        : Promise.resolve(),
+    ]);
+};
+registerJob(BATCH_INVOICE_RECOMPUTE_JOB, runBatchInvoiceRecompute, { concurrency: 2 });
 
 
 const syncLatePenaltyBatchItemsForInvoiceDeletion = async ({

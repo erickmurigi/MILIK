@@ -10,7 +10,7 @@ import {
   FaCarSide, FaChevronDown, FaChevronRight, FaTv,
 } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { carWashApi, formatMoney } from "../../services/carWashApi";
+import { carWashApi, formatMoney, normalizeListPayload } from "../../services/carWashApi";
 import CarWashShell from "./CarWashShell";
 import useCarWashPermission from "../../hooks/useCarWashPermission";
 import AppSelect from "../../components/common/AppSelect";
@@ -55,14 +55,23 @@ const ApplyJobModal = ({ credit, onApply, onClose }) => {
   const [selectedJob, setSelectedJob]  = useState(null);
   const [applying, setApplying]        = useState(false);
 
+  // Debounced so each keystroke doesn't fire a regex search over the jobs collection.
+  const [term, setTerm] = useState(jobSearch.trim());
+  useEffect(() => {
+    const t = setTimeout(() => setTerm(jobSearch.trim()), 300);
+    return () => clearTimeout(t);
+  }, [jobSearch]);
+
+  // listJobs has no `plate` param — `search` matches the plate however it was typed.
+  // The unwrapped payload is { jobs, pagination }, so read it through normalizeListPayload.
   const { data: jobsData, isLoading: jobsLoading } = useQuery({
-    queryKey: ["cw-apply-jobs", jobSearch],
-    queryFn:  () => carWashApi.listJobs({ plate: jobSearch.trim().toUpperCase(), paymentStatus: "unpaid", limit: 30 }),
-    enabled:  jobSearch.trim().length >= 3,
+    queryKey: ["cw-apply-jobs", term],
+    queryFn:  () => carWashApi.listJobs({ search: term, paymentStatus: "unpaid", limit: 30 }),
+    enabled:  term.length >= 3,
     staleTime: 30_000,
   });
   const jobs = useMemo(() => {
-    const raw = jobsData?.data ?? (Array.isArray(jobsData) ? jobsData : []);
+    const raw = normalizeListPayload(jobsData, "jobs");
     return raw.filter((j) => j.status !== "cancelled" && (j.outstanding ?? j.price) > 0);
   }, [jobsData]);
 

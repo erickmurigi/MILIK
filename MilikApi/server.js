@@ -11,6 +11,7 @@ import morgan from "morgan";
 import rateLimit from "express-rate-limit";
 import { RedisStore } from "rate-limit-redis";
 import getRedisClient from "./utils/redisClient.js";
+import { startJobWorkers, stopJobWorkers } from "./services/jobQueue.js";
 import mongoose from "mongoose";
 import dns from "node:dns";
 import jwt from "jsonwebtoken";
@@ -44,6 +45,8 @@ import paymentVoucherRoutes from "./routes/propertyRoutes/paymentVouchers.js";
 import http from "http";
 import cors from "cors";
 import compression from "compression";
+import { getPressureSnapshot, trackRequests } from "./utils/pressureMonitor.js";
+import { cacheReport, invalidateReportsOnWrite } from "./utils/reportCache.js";
 import { requestScopeMiddleware } from "./utils/requestScope.js";
 import companyRoutes from "./routes/companies.js";
 import trialRoutes from "./routes/trial.js";
@@ -472,6 +475,9 @@ io.on("connection", (socket) => {
 
 setIO(io);
 
+app.use(trackRequests);
+// First, so payment callbacks mounted before the auth gate also invalidate cached reports.
+app.use(invalidateReportsOnWrite);
 app.use(compression());
 app.use(
   helmet({
@@ -591,6 +597,13 @@ app.get("/health", (req, res) => {
     payload.allowedOrigins = allowedOrigins;
   }
 
+  // Load/pressure detail for whoever runs the server: send `x-health-token: <HEALTH_TOKEN>`.
+  // Never shown to the public. Each call reports the worker that answered it.
+  const healthToken = process.env.HEALTH_TOKEN;
+  if (!isProduction || (healthToken && req.get("x-health-token") === healthToken)) {
+    payload.pressure = getPressureSnapshot();
+  }
+
   res.status(mongoReady ? 200 : 503).json(payload);
 });
 
@@ -687,7 +700,7 @@ app.post("/api/companies", companyCreationLimiter);
 app.use("/api/companies", companyRoutes);
 app.use("/api/company-settings", cacheShortLived, companySettingsRoutes);
 app.use("/api/journals", journalEntriesRoutes);
-app.use("/api/financial-reports", financialReportsRoutes);
+app.use("/api/financial-reports", cacheReport, financialReportsRoutes);
 app.use("/api/property-ledger",   propertyLedgerRoutes);
 app.use("/api/vat-remittance", vatRemittanceRoutes);
 app.use("/api/wht-remittance", whtRemittanceRoutes);
@@ -704,7 +717,7 @@ app.use("/api/carwash/payments", carWashPaymentRoutes);
 app.use("/api/carwash/deposits", carWashDepositRoutes);
 app.use("/api/carwash/expenses", carWashExpenseRoutes);
 app.use("/api/carwash/staff", carWashStaffRoutes);
-app.use("/api/carwash/reports", carWashReportRoutes);
+app.use("/api/carwash/reports", cacheReport, carWashReportRoutes);
 app.use("/api/carwash/commissions", carWashCommissionRoutes);
 app.use("/api/carwash/loyalty", carWashLoyaltyRoutes);
 app.use("/api/carwash/mpesa", carWashMpesaRoutes);
@@ -746,7 +759,7 @@ app.use("/api/sale/deals", saleDealRoutes);
 app.use("/api/sale/payments", salePaymentRoutes);
 app.use("/api/sale/commissions",  saleCommissionRoutes);
 app.use("/api/sale/owner-commissions", saleOwnerCommissionRoutes);
-app.use("/api/sale/reports",      saleReportRoutes);
+app.use("/api/sale/reports",      cacheReport, saleReportRoutes);
 app.use("/api/sale/leads",        saleLeadRoutes);
 app.use("/api/sale/activities",   saleActivityRoutes);
 app.use("/api/sale/schedule",     saleScheduleRoutes);
@@ -1144,6 +1157,8 @@ async function startServer() {
       }
     }
 
+    await startJobWorkers(); // background job queue (in-process fallback without REDIS_URL)
+
     server.listen(PORT, () => {
       console.log(`Backend server is running on port ${PORT}`);
       console.log(`Trust proxy setting: ${JSON.stringify(app.get("trust proxy"))}`);
@@ -1175,9 +1190,10 @@ const gracefulShutdown = (signal) => {
   if (_shuttingDown) return;
   _shuttingDown = true;
   console.log(`[Shutdown] ${signal} received — closing server gracefully…`);
+  const jobWorkersStopped = stopJobWorkers(); // stop taking jobs now; active ones get ~10 s to finish
   server.close(() => {
     console.log("[Shutdown] HTTP server closed. Closing MongoDB connection…");
-    mongoose.connection.close(false).then(() => {
+    jobWorkersStopped.finally(() => mongoose.connection.close(false)).then(() => {
       console.log("[Shutdown] MongoDB connection closed. Exiting.");
       process.exit(0);
     }).catch(() => process.exit(0));

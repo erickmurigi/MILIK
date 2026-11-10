@@ -192,7 +192,7 @@ export const listDamagesBalances = async (req, res, next) => {
     const staffFilter = { business, active: { $ne: false } };
     if (branchId) staffFilter.branch = branchId;
 
-    const dmgFilter = { business };
+    const dmgFilter = { business: new mongoose.Types.ObjectId(String(business)) }; // aggregate() doesn't cast
     if (branchId) dmgFilter.branch = new mongoose.Types.ObjectId(String(branchId));
 
     // Aggregate damage totals by staff in MongoDB — avoids loading every damage document

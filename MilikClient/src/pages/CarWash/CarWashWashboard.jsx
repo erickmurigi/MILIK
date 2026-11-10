@@ -161,7 +161,8 @@ const CarWashWashboard = () => {
   const load = useCallback(async () => {
     try {
       const [boardPayload, outPayload] = await Promise.all([
-        carWashApi.listJobs({ dateFrom: today(), dateTo: today(), limit: 200 }),
+        // Open stages only: the server caps a page at 100, so on a busy day done/cancelled jobs would crowd open ones out.
+        carWashApi.listJobs({ dateFrom: today(), dateTo: today(), status: COLUMNS.join(","), limit: 200 }),
         carWashApi.listJobs({ payLater: "true", status: "done", limit: 200 }),
       ]);
       const boardList = normalizeListPayload(boardPayload, "jobs");

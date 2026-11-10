@@ -113,7 +113,7 @@ const BankReconciliation = () => {
     let cursor = initialCursor;
     while (cursor) {
       const page = await getReconciliationEntries({ business, account, from, to, after: cursor });
-      all = [...all, ...(page.entries || [])];
+      all.push(...(page.entries || []));
       cursor = page.nextCursor || null;
     }
     return all;
