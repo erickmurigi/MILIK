@@ -33,6 +33,7 @@ import { safeId } from "../../utils/idUtils";
 import MilikTable from "../../components/common/MilikTable";
 import { buildInvoiceNarration } from "../../utils/invoiceNarrationUtils";
 import { INV_STATUS_BADGE, INV_STATUS_BADGE_DEFAULT, fmtAmountKE } from "../../utils/invoiceStatus";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 // Module-level cache of the page's own (unpaginated) list so re-opening the tab within the window
 // paints instantly instead of re-pulling every utility invoice + note. Refresh button and the
@@ -115,7 +116,7 @@ const resolveUtilityTypeLabel = (record) => {
 };
 
 const UtilityBills = () => {
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/invoices/utility-bills:pageSize", 50);
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { tenant: termTenant, unit: termUnit, property: termProperty } = useTerms("tenant", "unit", "property");
@@ -134,7 +135,7 @@ const UtilityBills = () => {
   // quick-buttons wrote only to the draft — so picking a property, unit, utility type, or
   // date range appeared to do nothing until Search was clicked, which read as "the filter
   // doesn't work." One live state removes that trap entirely.
-  const [filters, setFilters] = useState(emptyFilters);
+  const [filters, setFilters] = useTabState("/invoices/utility-bills:filters", emptyFilters);
   const [selectedRows, setSelectedRows] = useState([]);
   const selectedRowsSet = useMemo(() => new Set(selectedRows), [selectedRows]);
   const [selectAll, setSelectAll] = useState(false);
@@ -148,7 +149,7 @@ const UtilityBills = () => {
   // useCallback: prevents a new function identity on every render so filter inputs don't re-render
   const setFilter = useCallback(
     (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value })),
-    []
+    [setFilters]
   );
 
   const loadData = useCallback(async ({ force = false } = {}) => {
@@ -333,8 +334,9 @@ const UtilityBills = () => {
   );
   const selectedCount = selectedRows.length;
 
-  useEffect(() => { setCurrentPage(1); setSelectedRows([]); setSelectAll(false); }, [filters]);
-  useEffect(() => { if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); }, [currentPage, safeCurrentPage]);
+  useChangeEffect(() => { setCurrentPage(1); setSelectedRows([]); setSelectAll(false); }, [filters]);
+  // not while (re)loading: an empty list would reset the remembered page
+  useEffect(() => { if (filteredRows.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); }, [currentPage, safeCurrentPage, filteredRows.length]);
   useEffect(() => {
     const keys = currentPageRows.map((r) => r.key);
     setSelectAll(keys.length > 0 && keys.every((k) => selectedRowsSet.has(k)));
@@ -351,7 +353,7 @@ const UtilityBills = () => {
     else setSelectedRows((prev) => [...new Set([...prev, ...keys])]);
   }, [currentPageRows, selectAll]);
 
-  const resetFilters = useCallback(() => setFilters(emptyFilters), []);
+  const resetFilters = useCallback(() => setFilters(emptyFilters), [setFilters]);
 
   // Reuses the exact print pattern from MeterReadings.jsx's "Register" print (buildRegisterPrintHtml
   // / handlePrintList): flat table (no grouping), a <tfoot> total row instead of a

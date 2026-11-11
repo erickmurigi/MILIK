@@ -11,12 +11,16 @@ import ImportModal from "../../components/Modals/ImportModal";
 import { parseProductsExcel, downloadProductsTemplate } from "../../utils/excelTemplates";
 import { toast } from "react-toastify";
 import InventoryShell from "./InventoryShell";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { inventoryApi, formatMoney } from "../../services/inventoryApi";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import { inputClass, labelClass } from "../../utils/formStyles";
+
+const EMPTY_ROWS = [];
 
 const UOM_OPTIONS = ["pcs", "units", "kg", "g", "ltr", "ml", "m", "cm", "box", "pack", "dozen", "bag", "roll", "sheet", "pair", "set"];
 const VAT_OPTIONS = [{ label: "0% (Exempt)", value: "0" }, { label: "8% (Reduced)", value: "8" }, { label: "16% (Standard)", value: "16" }];
@@ -211,7 +215,7 @@ const InvProducts = () => {
   // changing Cost Price stops overwriting it. Reset whenever the modal opens for add/edit.
   const [sellingPriceTouched, setSellingPriceTouched] = useState(false);
 
-  const { data: prodData, isLoading: loading, error, refetch } = useQuery({
+  const { data: prodData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ['inv-products', debSearch, categoryFilter, statusFilter, trackFilter, vatFilter, page, pageSize],
     queryFn: async () => {
       const params = { search: debSearch, page, limit: pageSize };
@@ -231,7 +235,8 @@ const InvProducts = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load products"); }, [error]);
 
-  const products = prodData?.products ?? [];
+  const products = prodData?.products ?? EMPTY_ROWS;
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(products, loading, isPlaceholderData);
   const total    = prodData?.total ?? 0;
   const pages    = Math.max(1, Math.ceil(total / pageSize));
 
@@ -532,11 +537,12 @@ const InvProducts = () => {
                 <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
                 <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Action</th>
               </tr>
+              {stale && <TableProgressBar colSpan={10} />}
             </thead>
-            <tbody>
-              {loading ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
                 [1,2,3,4,5].map((i) => (
-                  <tr key={i} className="border-b border-slate-100">
+                  <tr key={i} className={`border-b border-slate-100 ${spinnerVisible ? "" : "invisible"}`}>
                     {Array.from({ length: 10 }).map((_, j) => (
                       <td key={j} className="px-3 py-2">
                         <div className="h-3 animate-pulse rounded bg-slate-100" />
@@ -544,7 +550,7 @@ const InvProducts = () => {
                     ))}
                   </tr>
                 ))
-              ) : !products.length ? (
+              ) : !displayRows.length ? (
                 <tr>
                   <td colSpan={10} className="px-3 py-16 text-center">
                     <FaBoxOpen className="mx-auto mb-2 text-3xl text-slate-300" />
@@ -558,7 +564,7 @@ const InvProducts = () => {
                     )}
                   </td>
                 </tr>
-              ) : products.map((p, idx) => {
+              ) : displayRows.map((p, idx) => {
                 const isSelected = selectedIds.has(p._id);
                 return (
                   <tr

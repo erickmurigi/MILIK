@@ -54,7 +54,7 @@ const ManagementFeeInvoices = () => {
 
   const canEmail = hasCompanyPermission(currentUser || {}, currentCompany, "processedStatements", "read", "accounts");
 
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/landlord/management-fee-invoices:pageSize", 50);
   const [draftFilters, setDraftFilters] = useState(emptyFilters);
   const [appliedFilters, setAppliedFilters] = useTabState("/landlord/management-fee-invoices:filters", emptyFilters);
   const [currentPage, setCurrentPage] = useTabState("/landlord/management-fee-invoices:page", 1);
@@ -243,7 +243,7 @@ const ManagementFeeInvoices = () => {
                 ]}
                 rows={rows}
                 rowKey="_id"
-                loading={loading && rows.length === 0}
+                loading={loading}
                 empty="No management fee invoices found."
                 minWidth="900px"
                 checkboxes

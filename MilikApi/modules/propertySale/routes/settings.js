@@ -5,6 +5,7 @@ import {
   addPipelineStage, updatePipelineStage, archivePipelineStage,
   addLeadSource,    updateLeadSource,    archiveLeadSource,
   addPropertyType,  updatePropertyType,  archivePropertyType,
+  addChargeType,    updateChargeType,    archiveChargeType,
   updateCommissionDefaults,
   updateOwnerCommissionDefaults,
   updateCommissionReleaseSchedule,
@@ -34,6 +35,10 @@ router.delete("/lead-sources/:itemId",    archiveLeadSource);
 router.post("/property-types",            addPropertyType);
 router.put("/property-types/:itemId",     updatePropertyType);
 router.delete("/property-types/:itemId",  archivePropertyType);
+
+router.post("/charge-types",              addChargeType);
+router.put("/charge-types/:itemId",       updateChargeType);
+router.delete("/charge-types/:itemId",    archiveChargeType);
 
 router.put("/commission-defaults",        updateCommissionDefaults);
 router.put("/owner-commission-defaults",  updateOwnerCommissionDefaults);

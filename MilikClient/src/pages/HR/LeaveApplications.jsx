@@ -31,6 +31,7 @@ const STATUS_TABS = [
 
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 // ── Apply Leave Modal ─────────────────────────────────────────────────────────
 function ApplyLeaveModal({ employees = [], leaveTypes = [], onClose, onSaved }) {
@@ -134,13 +135,13 @@ function ApplyLeaveModal({ employees = [], leaveTypes = [], onClose, onSaved }) 
 export default function LeaveApplications() {
   const queryClient = useQueryClient();
   const [page, setPage]         = useTabState('/hr/leave:page', 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState('/hr/leave:pageSize', 50);
   const [statusFilter, setStatusFilter] = useTabState('/hr/leave:statusFilter', '');
   const [typeFilter, setTypeFilter]     = useTabState('/hr/leave:typeFilter', '');
   const [showApply, setShowApply] = useState(false);
   const [confirm, setConfirm]   = useState({ isOpen: false });
 
-  const { data: appData, isLoading: loading, error, refetch } = useQuery({
+  const { data: appData, isLoading: loading, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['hr-leave-applications', page, pageSize, statusFilter, typeFilter],
     queryFn: async () => {
       const params = { page, limit: pageSize };
@@ -166,7 +167,7 @@ export default function LeaveApplications() {
   const employeesList = employeesData ?? [];
 
   useEffect(() => { if (error) toast.error('Failed to load leave applications'); }, [error]);
-  useEffect(() => { setPage(1); }, [statusFilter, typeFilter]);
+  useChangeEffect(() => { setPage(1); }, [statusFilter, typeFilter]);
 
   const applications = appData?.applications ?? [];
   const total = appData?.total ?? 0;
@@ -286,6 +287,7 @@ export default function LeaveApplications() {
           ]}
           rows={applications}
           loading={loading}
+          refreshing={isPlaceholderData}
           empty="No applications match the current filters."
           renderRow={(app) => (
             <>

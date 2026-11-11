@@ -42,6 +42,7 @@ import { useTerm } from "../../hooks/useTerm";
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
@@ -216,7 +217,7 @@ const Vacants = () => {
   const maintenances = useSelector(selectAllMaintenances);
 
   const [currentPage, setCurrentPage] = useTabState("/vacants:currentPage", 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/vacants:pageSize", 50);
   const [expandedRows, setExpandedRows] = useState([]);
   const [selectedRowId, setSelectedRowId] = useTabState("/vacants:selectedRowId", null);
   const [confirmDialog, setConfirmDialog] = useState({
@@ -250,7 +251,7 @@ const Vacants = () => {
     });
   }, [currentCompany?._id]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [appliedFilters]);
 
@@ -523,8 +524,8 @@ const Vacants = () => {
   );
 
   useEffect(() => {
-    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-  }, [currentPage, safeCurrentPage]);
+    if (filteredRows.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); // not while (re)loading: an empty list would reset the remembered page
+  }, [currentPage, safeCurrentPage, filteredRows.length]);
 
   const allExpanded = currentRows.length > 0 && currentRows.every((row) => expandedRows.includes(row.id));
 

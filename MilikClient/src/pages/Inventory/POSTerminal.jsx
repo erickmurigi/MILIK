@@ -27,6 +27,16 @@ const DEFAULT_METHODS = [
 ];
 
 const emptyCart    = () => [];
+
+// The sale being built is also saved to sessionStorage (like parked carts) so a page refresh
+// doesn't lose it. Tagged with the company so it is never restored into another company.
+const LIVE_CART_KEY = "/pos/terminal:liveCart";
+const readLiveCart = (companyId) => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(LIVE_CART_KEY) || "null");
+    return saved && companyId && saved.company === String(companyId) ? saved : null;
+  } catch { return null; }
+};
 const emptyPayment = () => [{ method: "cash", amount: "" }];
 
 /* ─── Sub-components ─────────────────────────────────────────────── */
@@ -128,6 +138,12 @@ const XReadRow = ({ label, value, neg, bold }) => (
 
 const POSTerminal = () => {
   const navigate   = useNavigate();
+  /* Active company — used to detect company switches and reset POS state */
+  const company   = useSelector(selectCurrentCompany);
+  const companyId = company?._id;
+  // read once per mount; only used when this tab has no remembered cart yet (e.g. after a refresh)
+  const liveDraftRef = useRef(undefined);
+  if (liveDraftRef.current === undefined) liveDraftRef.current = readLiveCart(companyId);
   const scanRef        = useRef(null);
   const lastKeyTimeRef = useRef(0);   // timestamp of last keydown in search box
   const isScanRef      = useRef(false); // true when chars are arriving at scanner speed
@@ -153,10 +169,13 @@ const POSTerminal = () => {
   const [searching,     setSearching]     = useState(false);
 
   /* Cart state */
-  const [cart,         setCart]         = useState(emptyCart());
-  const keyCounterRef  = useRef(0); // stable key generator — useRef avoids re-render per cart add
-  const [cartDiscount, setCartDiscount] = useState({ type: "amount", value: "" }); // bill-level discount
-  const [orderRef,     setOrderRef]     = useState(""); // table / room / order number
+  // The sale being built survives a tab switch (cashier checks stock elsewhere, comes back to the same cart).
+  const [cart,         setCart]         = useTabState("/pos/terminal:cart", () => liveDraftRef.current?.cart || emptyCart());
+  // Seeded from the clock, not 0: a restored or resumed cart already holds keys from earlier visits,
+  // and restarting at 0 would hand a new line the same key as an existing one.
+  const keyCounterRef  = useRef(Date.now());
+  const [cartDiscount, setCartDiscount] = useTabState("/pos/terminal:cartDiscount", () => liveDraftRef.current?.cartDiscount || { type: "amount", value: "" }); // bill-level discount
+  const [orderRef,     setOrderRef]     = useTabState("/pos/terminal:orderRef", () => liveDraftRef.current?.orderRef || ""); // table / room / order number
 
   /* Parked (held) carts — persisted to sessionStorage so a refresh doesn't lose them */
   const [parkedCarts, setParkedCarts] = useState(() => {
@@ -168,11 +187,11 @@ const POSTerminal = () => {
   const [showParked, setShowParked] = useState(false);
 
   /* Checkout state */
-  const [customerName,    setCustomerName]    = useState("");
-  const [customerPhone,   setCustomerPhone]   = useState("");
+  const [customerName,    setCustomerName]    = useTabState("/pos/terminal:customerName", () => liveDraftRef.current?.customerName || "");
+  const [customerPhone,   setCustomerPhone]   = useTabState("/pos/terminal:customerPhone", () => liveDraftRef.current?.customerPhone || "");
   const [payments,        setPayments]        = useState(emptyPayment());
   const [amountTendered,  setAmountTendered]  = useState("");
-  const [notes,           setNotes]           = useState("");
+  const [notes,           setNotes]           = useTabState("/pos/terminal:notes", () => liveDraftRef.current?.notes || "");
   const [showCheckout,    setShowCheckout]    = useState(false);
   const [submitting,      setSubmitting]      = useState(false);
   const [lastReceipt,     setLastReceipt]     = useState(null);
@@ -198,10 +217,6 @@ const POSTerminal = () => {
   const [closeFloat,     setCloseFloat]     = useState("");
   const [closingSession, setClosingSession] = useState(false);
 
-  /* Active company — used to detect company switches and reset POS state */
-  const company   = useSelector(selectCurrentCompany);
-  const companyId = company?._id;
-
   /* Totals */
   const subtotal      = round2(cart.reduce((s, l) => s + l.unitPrice * l.qty, 0));
   const totalLineDisc = round2(cart.reduce((s, l) => s + l.discount * l.qty, 0));
@@ -213,6 +228,18 @@ const POSTerminal = () => {
   const grandTotal    = round2(lineNet - cartDiscAmt + totalVat);
   const payTotal      = round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0));
   const change        = round2(Number(amountTendered || payTotal) - grandTotal);
+
+  /* Persist the sale being built (see LIVE_CART_KEY) */
+  useEffect(() => {
+    if (!companyId) return;
+    try {
+      const empty = !cart.length && !cartDiscount?.value && !orderRef && !customerName && !customerPhone && !notes;
+      if (empty) sessionStorage.removeItem(LIVE_CART_KEY);
+      else sessionStorage.setItem(LIVE_CART_KEY, JSON.stringify({
+        company: String(companyId), cart, cartDiscount, orderRef, customerName, customerPhone, notes,
+      }));
+    } catch { /* storage blocked: the tab-switch copy still works */ }
+  }, [companyId, cart, cartDiscount, orderRef, customerName, customerPhone, notes]);
 
   /* Persist parked carts to sessionStorage so a page refresh doesn't wipe them */
   useEffect(() => {
@@ -232,14 +259,24 @@ const POSTerminal = () => {
       .catch(() => {});
   }, [session]);
 
-  /* Reset ALL POS state when the active company changes (admin switching between companies) */
+  /* Reset ALL POS state when the active company changes (admin switching between companies).
+     Skipped on mount so a tab revisit keeps its remembered location/till. */
+  const companyRef = useRef(companyId);
   useEffect(() => {
+    const prevCompany = companyRef.current;
+    companyRef.current = companyId;
+    if (!prevCompany || prevCompany === companyId) return;
     setSession(null);
     setSelectedLocation("");
     setSelectedTill("");
     setTills([]);
     setLocations([]);
     setCart(emptyCart());
+    setCartDiscount({ type: "amount", value: "" });
+    setOrderRef("");
+    setCustomerName("");
+    setCustomerPhone("");
+    setNotes("");
     setPayments(emptyPayment());
     setGridProducts([]);
     setCategories([]);
@@ -253,7 +290,8 @@ const POSTerminal = () => {
       const list = Array.isArray(res) ? res : (res?.data ?? []);
       setLocations(list);
       const def = list.find((l) => l.isDefault);
-      if (def) setSelectedLocation(def._id);
+      // keep a remembered location that still exists; otherwise fall back to the default
+      setSelectedLocation((prev) => (prev && list.some((l) => l._id === prev) ? prev : def ? def._id : prev));
     }).catch(() => {});
   }, [companyId]);
 
@@ -263,8 +301,8 @@ const POSTerminal = () => {
     inventoryApi.listTills({ location: selectedLocation, active: true }).then((res) => {
       const list = Array.isArray(res) ? res : (res?.data ?? []);
       setTills(list);
-      if (list.length === 1) setSelectedTill(list[0]._id);
-      else setSelectedTill("");
+      // a single till is auto-picked; otherwise keep the remembered till if it belongs to this location
+      setSelectedTill((prev) => (list.length === 1 ? list[0]._id : list.some((t) => t._id === prev) ? prev : ""));
     }).catch(() => setTills([]));
   }, [selectedLocation]);
 

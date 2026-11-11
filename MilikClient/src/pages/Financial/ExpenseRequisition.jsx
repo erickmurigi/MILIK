@@ -39,6 +39,7 @@ import ListToolbar from '../../components/common/ListToolbar';
 import Modal from "../../components/common/Modal";
 import { useTerms } from "../../hooks/useTerm";
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -138,9 +139,12 @@ const ExpenseRequisition = () => {
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState("");
   const [selectedIds, setSelectedIds] = useState([]);
-  const [pageSize, setPageSize] = useTabState("/accounts/expenses:pageSize", DEFAULT_PAGE_SIZE);
-  const [currentPage, setCurrentPage] = useTabState("/accounts/expenses:currentPage", 1);
-  const [filters, setFilters] = useTabState("/accounts/expenses:filters", { search: "", status: "all", propertyId: "all" });
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const tabRoute = location.pathname;
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
+  const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
+  const [filters, setFilters] = useTabState(`${tabRoute}:filters`, { search: "", status: "all", propertyId: "all" });
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }));
   const debouncedSearch = useDebounce(filters.search, 400);
   const [form, setForm] = useState(blankForm);
@@ -175,8 +179,10 @@ const ExpenseRequisition = () => {
     dispatch(getProperties({ business: currentCompany._id }));
   }, [dispatch, currentCompany?._id]);
 
+  const loadRowsReqRef = useRef(0);
   const loadRows = useCallback(async () => {
     if (!currentCompany?._id) return;
+    const requestId = ++loadRowsReqRef.current;
     setLoading(true);
     try {
       const params = {
@@ -189,6 +195,7 @@ const ExpenseRequisition = () => {
         propertyId: filters.propertyId !== "all" ? filters.propertyId : undefined,
       };
       const res = await getExpenseRequisitions(params);
+      if (requestId !== loadRowsReqRef.current) return; // superseded by a newer request
       const data = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
       setRows(data);
       setServerTotal(res?.total ?? data.length);
@@ -196,12 +203,12 @@ const ExpenseRequisition = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to load expense requisitions");
     } finally {
-      setLoading(false);
+      if (requestId === loadRowsReqRef.current) setLoading(false);
     }
   }, [currentCompany?._id, currentPage, pageSize, debouncedSearch, filters.status, filters.propertyId]);
 
   useEffect(() => { loadRows(); }, [loadRows]);
-  useEffect(() => { setCurrentPage(1); }, [debouncedSearch, filters.status, filters.propertyId, pageSize]);
+  useChangeEffect(() => { setCurrentPage(1); }, [debouncedSearch, filters.status, filters.propertyId, pageSize]);
 
   useEffect(() => {
     if (!currentCompany?._id) return;
@@ -576,7 +583,7 @@ const ExpenseRequisition = () => {
               ]}
               rows={rows}
               rowKey="_id"
-              loading={loading && rows.length === 0}
+              loading={loading}
               empty="No expense requisitions found."
               minWidth="1200px"
               checkboxes

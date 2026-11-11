@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTerms } from "../../hooks/useTerm";
 import { selectAllProperties } from "../../redux/selectors";
@@ -83,9 +83,9 @@ const BatchReceipts = () => {
   const [collections, setCollections] = useState([]);
   const [colLoading,  setColLoading]  = useState(false);
   const [mpesaSel,    setMpesaSel]    = useState(new Set());
-  const [mpesaDateFrom, setMpesaDateFrom]         = useState("");
-  const [mpesaDateTo,   setMpesaDateTo]           = useState("");
-  const [mpesaPropertyFilter, setMpesaPropertyFilter] = useState("");
+  const [mpesaDateFrom, setMpesaDateFrom]         = useTabState("/receipts/batch:mpesaDateFrom", "");
+  const [mpesaDateTo,   setMpesaDateTo]           = useTabState("/receipts/batch:mpesaDateTo", "");
+  const [mpesaPropertyFilter, setMpesaPropertyFilter] = useTabState("/receipts/batch:mpesaPropertyFilter", "");
 
   // ── Manual state ──────────────────────────────────────────────────────────────
   const [propertyId,  setPropertyId]  = useTabState("/receipts/batch:property", "");
@@ -113,21 +113,24 @@ const BatchReceipts = () => {
   }, [businessId, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch M-Pesa collections ──────────────────────────────────────────────────
+  const loadCollectionsReqRef = useRef(0);
   const loadCollections = useCallback(async () => {
     if (!businessId) return;
+    const requestId = ++loadCollectionsReqRef.current;
     setColLoading(true);
     try {
       const params = new URLSearchParams({ business: businessId, matchingStatus: "matched_tenant", limit: "200" });
       if (mpesaDateFrom) params.set("dateFrom", mpesaDateFrom);
       if (mpesaDateTo)   params.set("dateTo",   mpesaDateTo);
       const { data } = await adminRequests.get(`/mpesa-collections?${params}`);
+      if (requestId !== loadCollectionsReqRef.current) return; // superseded by a newer request
       const rows = data?.collections || data?.data || [];
       setCollections(rows);
       setMpesaSel(new Set(rows.map((r) => String(r._id))));
     } catch {
       toast.error("Failed to load M-Pesa collections.");
     } finally {
-      setColLoading(false);
+      if (requestId === loadCollectionsReqRef.current) setColLoading(false);
     }
   }, [businessId, mpesaDateFrom, mpesaDateTo]);
 
@@ -540,7 +543,7 @@ const BatchReceipts = () => {
                 ]}
                 rows={filteredCollections}
                 rowKey="_id"
-                loading={colLoading && collections.length === 0}
+                loading={colLoading}
                 empty={collections.length > 0 ? "No collections match the filter." : "No matched M-Pesa transactions. Assign incoming M-Pesa payments to tenants first, then return here to batch-receipt."}
                 minWidth={780}
                 checkboxes

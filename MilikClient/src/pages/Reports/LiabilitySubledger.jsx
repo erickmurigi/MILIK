@@ -92,7 +92,7 @@ const exportCSV = ({ tab, groups, total, accountCode, accountName, asOf }) => {
 
 // ─── TenantGroup (2100 / 2130) ───────────────────────────────────────────────
 const TenantGroup = React.memo(({ group, tab }) => {
-  const [open, setOpen] = useTabState(`lsl:grp:${group.propertyId}`, true);
+  const [open, setOpen] = useTabState(`/accounts/liability-subledger:grp:${group.propertyId}`, true);
   const cols = tab === "deposits"
     ? "1fr 72px 100px 90px 110px"
     : "1fr 72px 130px";
@@ -212,7 +212,7 @@ const LandlordTable = React.memo(({ groups }) => (
 
 // ─── WHTGroup (2141) ──────────────────────────────────────────────────────────
 const WHTGroup = React.memo(({ group }) => {
-  const [open, setOpen] = useTabState(`lsl:wht:${group.month}`, true);
+  const [open, setOpen] = useTabState(`/accounts/liability-subledger:wht:${group.month}`, true);
   const cols = "88px 1fr 130px 90px 110px 110px";
   const hdrs = ["Voucher #", "Narration / Vendor", "Property", "Date", "Gross (KES)", "WHT Held"];
 
@@ -276,7 +276,7 @@ const WHTGroup = React.memo(({ group }) => {
 
 // ─── TaxGroup (2140) ─────────────────────────────────────────────────────────
 const TaxGroup = React.memo(({ group }) => {
-  const [open, setOpen] = useTabState(`lsl:tax:${group.month}`, true);
+  const [open, setOpen] = useTabState(`/accounts/liability-subledger:tax:${group.month}`, true);
   const cols = "100px 1fr 130px 90px 110px";
   const hdrs = ["Reference", "Narration", "Property", "Date", "VAT (KES)"];
 
@@ -338,7 +338,7 @@ const TaxGroup = React.memo(({ group }) => {
 // Inventory, …). Same shape as TaxGroup but with a neutral amount column, since the source document
 // varies by module and isn't resolved to a specific reference/vendor here. ──────────────────────────
 const GenericGroup = React.memo(({ group }) => {
-  const [open, setOpen] = useTabState(`lsl:gen:${group.month}`, true);
+  const [open, setOpen] = useTabState(`/accounts/liability-subledger:gen:${group.month}`, true);
   const cols = "140px 1fr 130px 90px 110px";
   const hdrs = ["Source", "Narration", "Property", "Date", "Amount (KES)"];
 
@@ -440,8 +440,8 @@ const LiabilitySubledger = () => {
     return [...named, ...generic];
   }, [currentCompany, extraAccounts]);
 
-  const [tab,     setTab]     = useTabState("lsl:tab",     "deposits");
-  const [filters, setFilters] = useTabState("lsl:filters", { asOf: today(), property: "" });
+  const [tab,     setTab]     = useTabState("/accounts/liability-subledger:tab",     "deposits");
+  const [filters, setFilters] = useTabState("/accounts/liability-subledger:filters", { asOf: today(), property: "" });
   const [data,    setData]    = useState(null);
   const [loading, setLoading] = useState(false);
   const abortRef = useRef(null);
@@ -470,23 +470,30 @@ const LiabilitySubledger = () => {
     [activeProperties]
   );
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async (currentTab, currentFilters) => {
     if (!businessId) return;
     if (abortRef.current) abortRef.current.abort();
     abortRef.current = new AbortController();
+    // the controller is never handed to the request, so it can't stop a slower reply for the
+    // previous tab/filters from overwriting this one — the request id does
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     setData(null);
     try {
       const params = { business: businessId, tab: currentTab };
       if (currentFilters.asOf)     params.asOf     = currentFilters.asOf;
       if (currentFilters.property) params.property = currentFilters.property;
-      setData(await getLiabilitySubledger(params));
+      const result = await getLiabilitySubledger(params);
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
+      setData(result);
     } catch (err) {
+      if (requestId !== loadReqRef.current) return;
       if (err?.name !== "CanceledError" && err?.code !== "ERR_CANCELED") {
         toast.error(err?.response?.data?.message || "Failed to load liability sub-ledger.");
       }
     } finally {
-      setLoading(false);
+      if (requestId === loadReqRef.current) setLoading(false);
     }
   }, [businessId]);
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import { FaSyncAlt } from "react-icons/fa";
@@ -35,15 +35,19 @@ const ProfitByTagReport = () => {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
     if (!company?._id) return;
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     try {
-      setReport(await getTagSummaryReport({ business: company._id, by, startDate, endDate }));
+      const data = await getTagSummaryReport({ business: company._id, by, startDate, endDate });
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
+      setReport(data);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to load the report");
     } finally {
-      setLoading(false);
+      if (requestId === loadReqRef.current) setLoading(false);
     }
   }, [company?._id, by, startDate, endDate]);
 
@@ -80,7 +84,7 @@ const ProfitByTagReport = () => {
               ]}
               rows={rows}
               rowKey="key"
-              loading={loading && !report}
+              loading={loading}
               empty={`Nothing is tagged with a ${label.toLowerCase()} in this period. Tag journal lines (the tag button on each line) to see income and costs per ${label.toLowerCase()} here.`}
               renderRow={(r) => (
                 <>

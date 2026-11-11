@@ -896,7 +896,7 @@ export const getProperties = async (req, res, next) => {
     if (lrNumber) query.lrNumber = { $regex: lrNumber, $options: "i" };
     if (landlord) query["landlords.landlordId"] = landlord;
 
-    const [properties, total] = await Promise.all([
+    const [properties, total, remittanceAcct] = await Promise.all([
       Property.find(query)
         .select(
           "propertyCode propertyName propertyType status letManage " +
@@ -915,13 +915,13 @@ export const getProperties = async (req, res, next) => {
         .sort({ createdAt: -1 })
         .lean(),
       Property.countDocuments(query),
+      // needed below for the PCTRL balances; independent of the page, so fetched alongside it
+      ChartOfAccount.findOne({ business: businessId, code: "2110" }).select("_id").lean(),
     ]);
 
     // Attach fresh PCTRL balance to each property — how much the PM currently holds
     // for each landlord — using a single 2110 aggregate for the whole page.
     if (properties.length > 0) {
-      const remittanceAcct = await ChartOfAccount.findOne({ business: businessId, code: "2110" })
-        .select("_id").lean();
       if (remittanceAcct) {
         const propertyIds = properties.map((p) => p._id);
         const rows = await FinancialLedgerEntry.aggregate([

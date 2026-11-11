@@ -11,6 +11,7 @@ import {
   generateScheduleRows, ScheduleRowsEditor,
 } from "./SaleScheduleGenerator";
 import TierListEditor from "./TierListEditor";
+import ChargesEditor from "./ChargesEditor";
 
 const textareaClass = "w-full border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
 const COMMISSION_TYPE_OPTIONS = [{ value: "percentage", label: "Percentage (%)" }, { value: "flat", label: "Flat Amount (KES)" }];
@@ -26,6 +27,7 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
   const T = useTerms("saleOffer", "saleDeal", "saleListing", "saleBuyer", "saleAgent", "saleAdvocate");
   const confirm = useConfirm();
   const [form, setForm] = useState(initial);
+  const chargeTypeOptions = (saleSettings?.saleChargeTypes ?? []).filter((c) => c.isActive !== false).map((c) => ({ value: c.code, label: c.name }));
 
   // A deposit/count/frequency/first-due-date edit, made AFTER a schedule already exists, asks before
   // touching it — silently regenerating would wipe any rows the user has since hand-edited, and silently
@@ -205,6 +207,13 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
           <label className={labelClass}>Agreed Price (KES)</label>
           <AmountInput value={form.agreedPrice} onChange={(v) => setForm((p) => ({ ...p, agreedPrice: v }))} className={inputClass} placeholder="e.g. 8,500,000" />
           {offer && <p className="mt-1 text-[10px] text-slate-400">Pre-filled from the accepted price — adjust if a final verbal agreement was reached.</p>}
+        </div>
+        <div className="md:col-span-3">
+          <ChargesEditor
+            charges={form.additionalCharges}
+            onChange={(next) => setForm((p) => ({ ...p, additionalCharges: next }))}
+            chargeTypeOptions={chargeTypeOptions}
+          />
         </div>
         <div>
           <AppSelect

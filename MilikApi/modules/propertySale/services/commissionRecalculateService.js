@@ -18,7 +18,7 @@ import SaleDeal from "../models/SaleDeal.js";
 import SaleCommission from "../models/SaleCommission.js";
 import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SalePayment from "../models/SalePayment.js";
-import { sumPaidForDeal, percentPaid } from "./dealProgress.js";
+import { sumPaidForDeal, percentPaid, PURCHASE_PRICE_PAID_EXPR } from "./dealProgress.js";
 import { newlyCrossedTiers, maybeAutoApproveOwnerCommission } from "./commissionReleaseService.js";
 import {
   postPropertySaleCommissionAccrual,
@@ -48,7 +48,7 @@ const buildDealDataCache = async (businessId, commissions) => {
     SaleDeal.find({ _id: { $in: dealIds }, business: businessId }).select("agreedPrice").lean(),
     SalePayment.aggregate([
       { $match: { business: new mongoose.Types.ObjectId(String(businessId)), deal: { $in: dealIds }, status: "paid" } },
-      { $group: { _id: "$deal", total: { $sum: "$amount" } } },
+      { $group: { _id: "$deal", total: { $sum: PURCHASE_PRICE_PAID_EXPR } } },
     ]),
   ]);
 

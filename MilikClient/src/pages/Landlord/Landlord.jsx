@@ -26,8 +26,9 @@ import {
   FaSms,
   FaPrint,
 } from "react-icons/fa";
-import { getLandlords, deleteLandlord, updateLandlord } from "../../redux/apiCalls";
-import { selectCurrentCompany, selectCurrentUser, selectAllLandlords, selectLandlordPagination, selectLandlordIsFetching } from "../../redux/selectors";
+import { deleteLandlord, updateLandlord } from "../../redux/apiCalls";
+import { usePagedList } from "../../hooks/usePagedList";
+import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
 import MilikConfirmDialog from "../../components/Modals/MilikConfirmDialog";
 import ImportModal from "../../components/Modals/ImportModal";
 import CommunicationComposerModal from "../../components/Communications/CommunicationComposerModal";
@@ -69,9 +70,6 @@ const Landlords = () => {
   const termProperties = useTerm("properties");
   
   // Redux state
-  const landlords          = useSelector(selectAllLandlords);
-  const landlordPagination = useSelector(selectLandlordPagination);
-  const isFetching         = useSelector(selectLandlordIsFetching);
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
   
@@ -134,12 +132,23 @@ const Landlords = () => {
     return params;
   }, [currentCompany?._id, appliedFilters, pageSize]);
 
-  // Fetch landlords whenever company, applied filters, or pageSize changes (always page 1)
-  useEffect(() => {
-    if (!currentCompany?._id) return;
-    setCurrentPage(1);
-    dispatch(getLandlords(buildLandlordParams(1)));
-  }, [dispatch, buildLandlordParams]);
+  // The page's own rows (not the shared landlord slice that pickers on other pages load into),
+  // and the remembered page is kept, so a tab revisit shows exactly what the toolbar and pager show.
+  const landlordListParams = useMemo(() => buildLandlordParams(currentPage), [buildLandlordParams, currentPage]);
+  const fetchLandlordPage = useCallback(async (params, { signal } = {}) => {
+    const { data: body } = await adminRequests.get(`/landlords?${new URLSearchParams(params)}`, { signal });
+    const data = Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : [];
+    return { data, total: body?.total ?? data.length, pages: body?.pages ?? 1 };
+  }, []);
+  const onLandlordListError = useCallback(
+    (err) => toast.error(err?.response?.data?.message || `Failed to load ${termLandlords.toLowerCase()}`),
+    [termLandlords]
+  );
+  const {
+    rows: landlords, total: landlordTotal, pages: landlordPages,
+    loading: isFetching, blank: landlordsBlank, reload: reloadLandlords, prefetchPage,
+  } = usePagedList("/landlords", landlordListParams, fetchLandlordPage, { onError: onLandlordListError });
+  const landlordPagination = useMemo(() => ({ total: landlordTotal, pages: landlordPages }), [landlordTotal, landlordPages]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -193,6 +202,11 @@ const Landlords = () => {
 
   // Server handles all filtering; client just renders the current page from Redux
   const totalPages = Math.max(1, landlordPagination.pages ?? 1);
+
+  // A delete can leave the remembered page past the last one — step back to it.
+  useEffect(() => {
+    if (!landlordsBlank && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [landlordsBlank, currentPage, totalPages, setCurrentPage]);
   const currentLandlords = landlords;
 
   const selectedLandlordRows = useMemo(
@@ -241,9 +255,8 @@ const Landlords = () => {
   const goToPage = useCallback((page) => {
     if (page >= 1 && page <= totalPages) {
       setCurrentPage(page);
-      dispatch(getLandlords(buildLandlordParams(page)));
     }
-  }, [totalPages, dispatch, buildLandlordParams, setCurrentPage]);
+  }, [totalPages, setCurrentPage]);
 
   // Delete selected landlords
   const deleteSelected = async () => {
@@ -295,8 +308,7 @@ const Landlords = () => {
         if (delOk > 0) toast.success(delOk === 1 ? `${termLandlord} deleted successfully.` : `${delOk} ${termLandlords.toLowerCase()} deleted successfully.`);
         if (delFail > 0) toast.error(`${delFail} ${termLandlord.toLowerCase()}(s) could not be deleted.`);
         if (skippedCount > 0) toast.info(skippedCount === 1 ? `1 ${termLandlord.toLowerCase()} was skipped (still has linked ${termProperties.toLowerCase()}).` : `${skippedCount} ${termLandlords.toLowerCase()} were skipped (still have linked ${termProperties.toLowerCase()}).`);
-        setCurrentPage(1);
-        dispatch(getLandlords(buildLandlordParams()));
+        reloadLandlords();
       },
     });
   };
@@ -340,8 +352,7 @@ const Landlords = () => {
         const archFail = archResults.filter((r) => r.status === "rejected").length;
         if (archOk > 0) toast.success(archOk === 1 ? `${termLandlord} archived successfully.` : `${archOk} ${termLandlords.toLowerCase()} archived successfully.`);
         if (archFail > 0) toast.error(`${archFail} ${termLandlord.toLowerCase()}(s) could not be archived.`);
-        setCurrentPage(1);
-        dispatch(getLandlords(buildLandlordParams()));
+        reloadLandlords();
       },
     });
   };
@@ -385,8 +396,7 @@ const Landlords = () => {
         const restFail = restResults.filter((r) => r.status === "rejected").length;
         if (restOk > 0) toast.success(restOk === 1 ? `${termLandlord} restored successfully.` : `${restOk} ${termLandlords.toLowerCase()} restored successfully.`);
         if (restFail > 0) toast.error(`${restFail} ${termLandlord.toLowerCase()}(s) could not be restored.`);
-        setCurrentPage(1);
-        dispatch(getLandlords(buildLandlordParams()));
+        reloadLandlords();
       },
     });
   };
@@ -428,8 +438,7 @@ const Landlords = () => {
         company: currentCompany._id
       });
 
-      setCurrentPage(1);
-      await dispatch(getLandlords(buildLandlordParams()));
+      await reloadLandlords();
 
       return response.data?.data || { successful: [], failed: [] };
     } catch (error) {
@@ -577,7 +586,7 @@ const Landlords = () => {
               ]}
               rows={currentLandlords}
               rowKey="_id"
-              loading={isFetching && currentLandlords.length === 0}
+              loading={landlordsBlank}
               empty={
                 <div className="flex flex-col items-center justify-center gap-2">
                   <div className="text-sm font-bold text-gray-500">No {termLandlords.toLowerCase()} found</div>
@@ -638,6 +647,7 @@ const Landlords = () => {
             />
 
             <PaginationBar
+              onPrefetch={prefetchPage}
               page={currentPage}
               pages={totalPages}
               total={landlordPagination.total}

@@ -5,12 +5,16 @@ import { FaCashRegister, FaRedoAlt, FaTimes } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { useConfirm } from "../../context/ConfirmContext";
 import InventoryShell from "./InventoryShell";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { inventoryApi, formatMoney } from "../../services/inventoryApi";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import { fmtDateTime } from "../../utils/dates";
+
+const EMPTY_ROWS = [];
 
 const STATUS_BADGE = {
   open:   "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -36,7 +40,7 @@ const POSSessions = () => {
     staleTime: 5 * 60_000,
   });
 
-  const { data: sessData, isLoading: loading, error, refetch } = useQuery({
+  const { data: sessData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ['inv-sessions', locationFilter, statusFilter, page, pageSize],
     queryFn: async () => {
       const res = await inventoryApi.listSessions({ location: locationFilter || undefined, status: statusFilter || undefined, page, limit: pageSize });
@@ -48,7 +52,8 @@ const POSSessions = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load sessions"); }, [error]);
 
-  const sessions = sessData?.sessions ?? [];
+  const sessions = sessData?.sessions ?? EMPTY_ROWS;
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(sessions, loading, isPlaceholderData);
   const total = sessData?.total ?? 0;
   const pages = Math.ceil(total / pageSize) || 1;
 
@@ -168,11 +173,12 @@ const POSSessions = () => {
                 <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
                 <th className="px-3 py-2"></th>
               </tr>
+              {stale && <TableProgressBar colSpan={13} />}
             </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={13} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !sessions.length ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
+                <tr><td colSpan={13} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              ) : !displayRows.length ? (
                 <tr>
                   <td colSpan={13} className="px-3 py-14 text-center">
                     <FaCashRegister className="mx-auto mb-2 text-3xl text-slate-300" />
@@ -180,7 +186,7 @@ const POSSessions = () => {
                     <p className="mt-0.5 text-xs text-slate-400">Sessions are created when a cashier opens the POS Terminal on a till.</p>
                   </td>
                 </tr>
-              ) : sessions.map((s) => {
+              ) : displayRows.map((s) => {
                 const isSelected = selectedIds.has(s._id);
                 return (
                   <tr key={s._id}

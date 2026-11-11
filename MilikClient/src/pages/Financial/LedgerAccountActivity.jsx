@@ -425,7 +425,7 @@ const LedgerAccountActivity = () => {
             ]}
             rows={rows}
             rowKey="_id"
-            loading={loading}
+            loading={loading || refreshing}
             empty="No ledger entries for the selected period and filters."
             minWidth="1200px"
             rowClassName={(entry) => (entry?.isReversalEntry ? "!bg-blue-50/40" : entry?.isReversedOriginal ? "!bg-amber-50/40" : "")}

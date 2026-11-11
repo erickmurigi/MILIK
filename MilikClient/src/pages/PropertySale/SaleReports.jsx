@@ -28,7 +28,7 @@ const SaleReports = () => {
 
   const [year, setYear] = useTabState("/sale/reports:year", String(currentYear));
 
-  const { data: report, isFetching: loading, refetch, error } = useQuery({
+  const { data: report, isFetching: loading, refetch, error, isPlaceholderData } = useQuery({
     queryKey: ["sale-report-sales", biz, year],
     queryFn:  () => saleApi.getSalesReport({ business: biz, year }),
     enabled:  !!biz,
@@ -153,6 +153,7 @@ const SaleReports = () => {
             rows={monthData}
             rowKey="idx"
             loading={loading && !report}
+            refreshing={isPlaceholderData}
             empty="No sales activity recorded yet."
             onRowClick={(m) => openMonthTab(m.idx)}
             rowClassName={(m) => {

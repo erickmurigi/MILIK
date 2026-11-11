@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
-import { useDispatch, useSelector } from "react-redux";
+import { usePagedList } from "../../hooks/usePagedList";
+import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
@@ -11,9 +12,8 @@ import DashboardLayout from "../../components/Layout/DashboardLayout";
 import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
-import { getUsers } from "../../redux/apiCalls";
-import { selectAllUsers } from "../../redux/selectors";
 import { adminRequests } from "../../utils/requestMethods";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const STATUS_FILTERS = ["All", "Active", "Locked", "Inactive"];
 
@@ -39,17 +39,14 @@ const MODULE_SHORT = {
 };
 
 export default function CompanyUsers() {
-  const dispatch      = useDispatch();
   const navigate      = useNavigate();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
   const currentUser   = useSelector((s) => s.auth?.currentUser);
-  const users         = useSelector(selectAllUsers);
-  const isFetching    = useSelector((s) => s.user?.isFetching);
 
   const [search,       setSearch]       = useTabState("/users:search",       "");
   const [statusFilter, setStatusFilter] = useTabState("/users:statusFilter", "All");
   const [page,         setPage]         = useTabState("/users:page",         1);
-  const [pageSize,     setPageSize]     = useState(50);
+  const [pageSize,     setPageSize]     = useTabState("/users:pageSize",     50);
   const [actionMenuId, setActionMenuId] = useState(null);
   const [togglingId,   setTogglingId]   = useState(null);
 
@@ -62,13 +59,19 @@ export default function CompanyUsers() {
     currentUser?.adminAccess || currentUser?.isSystemAdmin || currentUser?.superAdminAccess
   );
 
-  const load = useCallback(() => {
-    if (!companyId) return;
-    dispatch(getUsers(companyId, { status: statusFilter === "All" ? "all" : statusFilter.toLowerCase() }));
-  }, [companyId, dispatch, statusFilter]);
-
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => { setPage(1); }, [search, statusFilter, setPage]);
+  // The page's own user list — the shared users slice is also loaded (for a different company scope)
+  // by System Setup, so the last reply to land used to decide what this list showed.
+  const userParams = useMemo(
+    () => ({ company: companyId, status: statusFilter === "All" ? "all" : statusFilter.toLowerCase() }),
+    [companyId, statusFilter]
+  );
+  const fetchUsers = useCallback(({ company, status }, { signal } = {}) => adminRequests.get("/users", { params: { status, companyId: company }, signal }).then((res) => {
+    const data = Array.isArray(res.data?.users) ? res.data.users : Array.isArray(res.data) ? res.data : [];
+    return { data, total: data.length, pages: 1 };
+  }), []);
+  const onUsersError = useCallback(() => toast.error("Failed to load users"), []);
+  const { rows: users, loading: isFetching, blank: usersBlank, reload: load } = usePagedList("/users", userParams, fetchUsers, { onError: onUsersError });
+  useChangeEffect(() => { setPage(1); }, [search, statusFilter, setPage]);
 
   useEffect(() => {
     const close = () => setActionMenuId(null);
@@ -164,7 +167,7 @@ export default function CompanyUsers() {
             ]}
             rows={paginated}
             rowKey="_id"
-            loading={isFetching && paginated.length === 0}
+            loading={usersBlank}
             empty={search ? "No users match your search." : "No users found."}
             rowClassName={(user) => (togglingId === user._id ? "opacity-60" : "")}
             renderActions={(user) => {

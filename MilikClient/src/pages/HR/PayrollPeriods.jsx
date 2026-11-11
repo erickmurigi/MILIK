@@ -16,6 +16,7 @@ import AppSelect from "../../components/common/AppSelect";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from '../../components/common/MilikTable';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const MONTHS = [
   '', 'January', 'February', 'March', 'April', 'May', 'June',
@@ -93,9 +94,9 @@ export default function PayrollPeriods() {
   const [statusFilter, setStatusFilter] = useTabState('/hr/payroll:statusFilter', '');
 
   // Reset page when filters change
-  useEffect(() => { setPage(1); }, [yearFilter, statusFilter]);
+  useChangeEffect(() => { setPage(1); }, [yearFilter, statusFilter]);
 
-  const { data: periodsData, isLoading: loading, error, refetch } = useQuery({
+  const { data: periodsData, isLoading: loading, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['hr-payroll-periods', page, pageSize, yearFilter, statusFilter],
     queryFn: async () => {
       const params = { page, limit: pageSize };
@@ -215,6 +216,7 @@ export default function PayrollPeriods() {
             ]}
             rows={periods}
             loading={loading}
+            refreshing={isPlaceholderData}
             empty={hasFilters ? 'No periods match the current filters' : 'No payroll periods yet'}
             renderRow={(period) => (
               <>

@@ -5,12 +5,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FaReceipt, FaRedoAlt, FaTimes, FaTrash } from "react-icons/fa";
 import { toast } from "react-toastify";
 import InventoryShell from "./InventoryShell";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { inventoryApi, formatMoney, todayISO } from "../../services/inventoryApi";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import { inputClass, labelClass } from "../../utils/formStyles";
+
+const EMPTY_ROWS = [];
 
 const STATUS_BADGE = {
   completed: "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -19,7 +23,7 @@ const STATUS_BADGE = {
 
 const POSSalesHistory = () => {
   const queryClient = useQueryClient();
-  const [locationFilter, setLocationFilter] = useState("");
+  const [locationFilter, setLocationFilter] = useTabState("/pos/sales:locationFilter", "");
   const [statusFilter, setStatusFilter] = useTabState("/pos/sales:statusFilter", "");
   const [dateFrom, setDateFrom] = useTabState("/pos/sales:dateFrom", () => todayISO());
   const [dateTo, setDateTo] = useTabState("/pos/sales:dateTo", () => todayISO());
@@ -40,7 +44,7 @@ const POSSalesHistory = () => {
     staleTime: 5 * 60_000,
   });
 
-  const { data: salesData, isLoading: loading, error, refetch } = useQuery({
+  const { data: salesData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ['inv-pos-sales', locationFilter, statusFilter, dateFrom, dateTo, debSearch, page, pageSize],
     queryFn: async () => {
       const res = await inventoryApi.listSales({
@@ -69,7 +73,8 @@ const POSSalesHistory = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load sales"); }, [error]);
 
-  const sales = salesData?.sales ?? [];
+  const sales = salesData?.sales ?? EMPTY_ROWS;
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(sales, loading, isPlaceholderData);
   const total = salesData?.total ?? 0;
   const pages = Math.ceil(total / pageSize) || 1;
 
@@ -226,11 +231,12 @@ const POSSalesHistory = () => {
                   <th key={h} className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">{h}</th>
                 ))}
               </tr>
+              {stale && <TableProgressBar colSpan={10} />}
             </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={10} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !sales.length ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
+                <tr><td colSpan={10} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              ) : !displayRows.length ? (
                 <tr>
                   <td colSpan={10} className="px-3 py-14 text-center">
                     <FaReceipt className="mx-auto mb-2 text-3xl text-slate-300" />
@@ -242,7 +248,7 @@ const POSSalesHistory = () => {
                     </p>
                   </td>
                 </tr>
-              ) : sales.map((s) => {
+              ) : displayRows.map((s) => {
                 const isSelected = selectedIds.has(s._id);
                 return (
                   <tr key={s._id}

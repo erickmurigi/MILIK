@@ -81,7 +81,7 @@ const SaleSchedule = () => {
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const statusBtnRef = useRef(null);
 
-  const { data, isLoading, isFetching, error } = useQuery({
+  const { data, isLoading, isFetching, error, isPlaceholderData } = useQuery({
     queryKey: ["sale-all-schedule", biz, statusFilter, dateFrom, dateTo, page, pageSize],
     queryFn:  () => saleApi.listAllSchedule({
       ...(statusFilter && { status: statusFilter }),
@@ -289,6 +289,7 @@ const SaleSchedule = () => {
           columns={scheduleCols}
           rows={items}
           loading={isLoading}
+          refreshing={isPlaceholderData}
           empty="No schedule items found for the selected filter."
           checkboxes
           allChecked={allSelected}

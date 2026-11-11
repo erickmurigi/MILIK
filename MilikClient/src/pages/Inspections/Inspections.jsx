@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
 import { useDispatch, useSelector } from "react-redux";
 import {
   selectCurrentCompany,
@@ -37,6 +38,7 @@ import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import printTabularList from '../../utils/printList';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -140,11 +142,9 @@ const Inspections = () => {
   const canUpdate = hasCompanyPermission(currentUser, currentCompany, "inspections", "update", "propertyManagement");
   const canDelete = hasCompanyPermission(currentUser, currentCompany, "inspections", "delete", "propertyManagement");
 
-  const [inspections, setInspections] = useState([]);
   const [properties, setProperties] = useState([]);
   const [units, setUnits] = useState([]);
   const [tenants, setTenants] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [searchTerm, setSearchTerm] = useTabState("/inspections:searchTerm", "");
   const [statusFilter, setStatusFilter] = useTabState("/inspections:statusFilter", "");
@@ -154,8 +154,6 @@ const Inspections = () => {
   const [form, setForm] = useState(EMPTY_FORM);
   const [pageSize, setPageSize] = useTabState("/inspections:pageSize", DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useTabState("/inspections:currentPage", 1);
-  const [serverTotal, setServerTotal] = useState(0);
-  const [serverPages, setServerPages] = useState(1);
 
   const debouncedSearch = useDebounce(searchTerm, 400);
 
@@ -182,29 +180,30 @@ const Inspections = () => {
     try { window.sessionStorage.setItem(_iDraftKey, JSON.stringify({ form })); } catch {}
   }, [_iDraftKey, form, isModalOpen, editingInspection]);
 
-  const loadInspections = useCallback(async () => {
-    if (!currentCompany?._id) return;
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        business: currentCompany._id,
-        page: currentPage,
-        limit: pageSize,
-      });
-      if (statusFilter) params.set("status", statusFilter);
-      if (typeFilter) params.set("type", typeFilter);
-      if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
-
-      const res = await adminRequests.get(`/inspections?${params}`);
-      setInspections(toList(res.data?.data ?? res.data));
-      setServerTotal(res.data?.total ?? 0);
-      setServerPages(res.data?.pages ?? 1);
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to load inspections");
-    } finally {
-      setLoading(false);
-    }
+  // The page's own rows for exactly the persisted filters/page; latest request wins, and a tab
+  // revisit repaints the last rows for this query instead of flashing an empty list.
+  const listParams = useMemo(() => {
+    const params = { business: currentCompany?._id, page: currentPage, limit: pageSize };
+    if (statusFilter) params.status = statusFilter;
+    if (typeFilter) params.type = typeFilter;
+    if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+    return params;
   }, [currentCompany?._id, currentPage, pageSize, statusFilter, typeFilter, debouncedSearch]);
+  const fetchListPage = useCallback(
+    (params, { signal } = {}) => adminRequests.get(`/inspections?${new URLSearchParams(params)}`, { signal }).then((res) => ({
+      data: toList(res.data?.data ?? res.data),
+      total: res.data?.total ?? 0,
+      pages: res.data?.pages ?? 1,
+    })),
+    []
+  );
+  const onListError = useCallback(
+    (error) => toast.error(error?.response?.data?.message || "Failed to load inspections"),
+    []
+  );
+  const {
+    rows: inspections, total: serverTotal, pages: serverPages, loading, blank: listBlank, reload: loadInspections, prefetchPage,
+  } = usePagedList("/inspections", listParams, fetchListPage, { onError: onListError });
 
   // Sync Redux data into local state so existing JSX references work unchanged
   useEffect(() => { if (reduxProperties.length) setProperties(reduxProperties); }, [reduxProperties]);
@@ -222,8 +221,7 @@ const Inspections = () => {
     if (!tenantsLoaded) dispatch(getTenants({ business: currentCompany._id }));
   }, [currentCompany?._id, dispatch]);
 
-  useEffect(() => { loadInspections(); }, [loadInspections]);
-  useEffect(() => { setCurrentPage(1); }, [statusFilter, typeFilter, debouncedSearch, pageSize]);
+  useChangeEffect(() => { setCurrentPage(1); }, [statusFilter, typeFilter, debouncedSearch, pageSize]);
 
   const selectedPropertyId = useMemo(() => {
     const unitMatch = units.find((u) => String(u?._id) === String(form.unit));
@@ -434,7 +432,7 @@ const Inspections = () => {
             { label: 'Next Inspection' },
           ]}
           rows={pageRows}
-          loading={loading && pageRows.length === 0}
+          loading={listBlank}
           empty="No inspections found."
           minWidth="960px"
           rowClassName={(item) => `align-top${item?.type === 'emergency' ? ' !bg-rose-50/60' : ''}`}
@@ -511,6 +509,7 @@ const Inspections = () => {
         />
 
         <PaginationBar
+              onPrefetch={prefetchPage}
           page={currentPage}
           pages={totalPages}
           total={serverTotal}

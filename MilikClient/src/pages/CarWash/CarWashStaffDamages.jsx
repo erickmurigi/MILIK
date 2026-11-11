@@ -99,7 +99,7 @@ export default function CarWashStaffDamages() {
 
   const damagesQueryKey = ["cw-damages", page, pageSize, filterStaff, filterStatus, dateFrom, dateTo];
 
-  const { data: damagesData, isLoading: loading } = useQuery({
+  const { data: damagesData, isLoading: loading, isPlaceholderData } = useQuery({
     queryKey: damagesQueryKey,
     queryFn: () => {
       const params = { page, limit: pageSize };
@@ -359,6 +359,7 @@ export default function CarWashStaffDamages() {
           rows={damages}
           rowKey="_id"
           loading={loading}
+          refreshing={isPlaceholderData}
           empty="No damage records found"
           minWidth="820px"
           renderRow={renderDamageRow}

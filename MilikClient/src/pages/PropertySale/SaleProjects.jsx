@@ -94,7 +94,7 @@ const SaleProjects = () => {
 
   const debouncedSearch = useDebounce(search, 400);
 
-  const { data, isLoading: loading, isFetching } = useQuery({
+  const { data, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-projects", biz, debouncedSearch, statusFilt, page, pageSize],
     queryFn: () => saleApi.listProjects({ search: debouncedSearch, status: statusFilt, page, limit: pageSize }),
     enabled: !!biz,
@@ -299,6 +299,7 @@ const SaleProjects = () => {
               columns={PROJECT_TABLE_COLS}
               rows={projects}
               loading={loading}
+              refreshing={isPlaceholderData}
               empty={`No ${T.saleProjects.toLowerCase()} match these filters.`}
               minWidth={900}
               onRowClick={handleRowClick}

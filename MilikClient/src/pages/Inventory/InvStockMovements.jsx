@@ -4,11 +4,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FaArrowDown, FaArrowUp, FaExchangeAlt, FaPlus, FaRedoAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import InventoryShell from "./InventoryShell";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { inventoryApi, formatMoney } from "../../services/inventoryApi";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import Modal from "../../components/common/Modal";
 import { inputClass, labelClass } from "../../utils/formStyles";
+
+const EMPTY_ROWS = [];
 
 const TYPE_LABELS = {
   purchase:      { label: "Purchase",     color: "border-emerald-200 bg-emerald-50 text-emerald-700", in: true },
@@ -32,7 +36,7 @@ const TypePill = ({ type }) => {
 
 const InvStockMovements = () => {
   const queryClient = useQueryClient();
-  const [locationFilter, setLocationFilter] = useState("");
+  const [locationFilter, setLocationFilter] = useTabState("/inventory/stock-movements:locationFilter", "");
   const [typeFilter, setTypeFilter] = useTabState("/inventory/stock-movements:typeFilter", "");
   const [from, setFrom] = useTabState("/inventory/stock-movements:from", "");
   const [to, setTo] = useTabState("/inventory/stock-movements:to", "");
@@ -52,7 +56,7 @@ const InvStockMovements = () => {
     queryFn: async () => { const d = await inventoryApi.listProducts({ active: true, limit: 200 }); return Array.isArray(d) ? d : (d?.data ?? []); },
     staleTime: 5 * 60_000,
   });
-  const { data: movData, isLoading: loading, error, refetch } = useQuery({
+  const { data: movData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ['inv-movements', locationFilter, typeFilter, from, to, page, pageSize],
     queryFn: async () => {
       const res = await inventoryApi.listMovements({ location: locationFilter || undefined, type: typeFilter || undefined, from: from || undefined, to: to || undefined, page, limit: pageSize });
@@ -64,7 +68,8 @@ const InvStockMovements = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load movements"); }, [error]);
 
-  const entries = movData?.entries ?? [];
+  const entries = movData?.entries ?? EMPTY_ROWS;
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(entries, loading, isPlaceholderData);
   const total = movData?.total ?? 0;
   const pages = Math.ceil(total / pageSize) || 1;
 
@@ -132,11 +137,12 @@ const InvStockMovements = () => {
                 <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Reference</th>
                 <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">By</th>
               </tr>
+              {stale && <TableProgressBar colSpan={9} />}
             </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={9} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !entries.length ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
+                <tr><td colSpan={9} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              ) : !displayRows.length ? (
                 <tr>
                   <td colSpan={9} className="px-3 py-14 text-center">
                     <FaExchangeAlt className="mx-auto mb-2 text-3xl text-slate-300" />
@@ -146,7 +152,7 @@ const InvStockMovements = () => {
                     )}
                   </td>
                 </tr>
-              ) : entries.map((entry) => {
+              ) : displayRows.map((entry) => {
                 const isIn = Number(entry.qty) > 0;
                 return (
                   <tr key={entry._id} className="border-b border-slate-100 hover:bg-slate-50">

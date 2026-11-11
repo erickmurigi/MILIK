@@ -14,6 +14,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from '../../components/common/MilikTable';
 import { useConfirm } from '../../context/ConfirmContext';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const CATEGORIES = ['Performance', 'Attendance', 'Skills', 'Leadership', 'Financial', 'Customer', 'Other'];
 const UNITS      = ['Percentage', 'Score', 'Count', 'KES', 'Custom'];
@@ -61,7 +62,7 @@ export default function KpiLibrary() {
   });
 
   useEffect(() => { if (error) toast.error('Failed to load KPIs'); }, [error]);
-  useEffect(() => { setPage(1); }, [debouncedSearch, catFilter, activeOnly]);
+  useChangeEffect(() => { setPage(1); }, [debouncedSearch, catFilter, activeOnly]);
 
   const openCreate = () => { setForm(EMPTY); setModal('create'); };
   const openEdit   = (k)  => { setForm({ ...k }); setModal(k); };

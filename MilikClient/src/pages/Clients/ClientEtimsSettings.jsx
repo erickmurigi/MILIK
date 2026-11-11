@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { FaPlug, FaRedoAlt, FaSyncAlt } from 'react-icons/fa';
@@ -136,10 +137,10 @@ const SettingsTab = () => {
 
 const SubmissionsTab = () => {
   const { canEdit } = useClientsAccess();
-  const [status, setStatus] = useState('');
-  const [documentType, setDocumentType] = useState('');
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(50);
+  const [status, setStatus] = useTabState('/clients/etims:status', '');
+  const [documentType, setDocumentType] = useTabState('/clients/etims:documentType', '');
+  const [page, setPage] = useTabState('/clients/etims:page', 1);
+  const [limit, setLimit] = useTabState('/clients/etims:limit', 50);
   const [data, setData] = useState({ rows: [], pagination: { total: 0, pages: 1 } });
   const [isFetching, setIsFetching] = useState(false);
   const [busyId, setBusyId] = useState(null);
@@ -234,10 +235,14 @@ const TABS = [{ key: 'settings', label: 'Settings' }, { key: 'submissions', labe
 
 const ClientEtimsSettings = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = searchParams.get('tab') === 'submissions' ? 'submissions' : 'settings';
+  // ?tab= is dropped when the tab bar navigates back, so the last tab is also kept in tab state.
+  const [savedTab, setSavedTab] = useTabState('/clients/etims:tab', 'settings');
+  const urlTab = searchParams.get('tab');
+  const tab = (urlTab === 'submissions' || urlTab === 'settings' ? urlTab : savedTab) === 'submissions' ? 'submissions' : 'settings';
+  useEffect(() => { if (urlTab === 'submissions' || urlTab === 'settings') setSavedTab(urlTab); }, [urlTab, setSavedTab]);
   return (
     <ClientsShell>
-      <TabStrip tabs={TABS} active={tab} onChange={(k) => setSearchParams({ tab: k }, { replace: true })} />
+      <TabStrip tabs={TABS} active={tab} onChange={(k) => { setSavedTab(k); setSearchParams({ tab: k }, { replace: true }); }} />
       {tab === 'settings' ? <SettingsTab /> : <SubmissionsTab />}
     </ClientsShell>
   );

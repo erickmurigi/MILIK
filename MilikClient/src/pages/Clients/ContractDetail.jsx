@@ -1,6 +1,7 @@
 // Contract detail: header metrics, lifecycle action bar and tabs
 // (Overview, Billing schedule, Invoices, Versions, Revenue, Documents, Renewal).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
@@ -307,7 +308,7 @@ const ContractDetail = () => {
   const canApprove = hasCompanyPermission(user, company, 'clients', 'approve');
   const canDelete = hasCompanyPermission(user, company, 'clients', 'delete');
 
-  const [tab, setTab] = useState(location.state?.tab || 'overview');
+  const [tab, setTab] = useTabState(`${location.pathname}:tab`, location.state?.tab || 'overview');
   const [contract, setContract] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [schedule, setSchedule] = useState(null);

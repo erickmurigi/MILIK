@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import AppSelect from "../../components/common/AppSelect";
 import { useLocation, useNavigate } from "react-router-dom";
 import useDebounce from "../../hooks/useDebounce";
@@ -204,8 +204,11 @@ const JournalEntries = () => {
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }));
 
   const [form, setForm] = useState(buildInitialForm);
-  const [pageSize, setPageSize] = useTabState("/accounts/journals:pageSize", DEFAULT_PAGE_SIZE);
-  const [currentPage, setCurrentPage] = useTabState("/accounts/journals:currentPage", 1);
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const tabRoute = location.pathname;
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
+  const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
   const [serverTotal, setServerTotal] = useState(0);
   const [serverPages, setServerPages] = useState(1);
 
@@ -240,8 +243,10 @@ const JournalEntries = () => {
     loadAccounts();
   }, [currentCompany?._id]);
 
+  const loadJournalsReqRef = useRef(0);
   const loadJournals = useCallback(async () => {
     if (!currentCompany?._id) return;
+    const requestId = ++loadJournalsReqRef.current;
     setLoading(true);
     try {
       const { data: rows, total, pages } = await getJournalEntries({
@@ -253,13 +258,14 @@ const JournalEntries = () => {
         page: currentPage,
         limit: pageSize,
       });
+      if (requestId !== loadJournalsReqRef.current) return; // superseded by a newer request
       setJournals(Array.isArray(rows) ? rows : []);
       setServerTotal(total ?? 0);
       setServerPages(pages ?? 1);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to load journal entries");
     } finally {
-      setLoading(false);
+      if (requestId === loadJournalsReqRef.current) setLoading(false);
     }
   }, [currentCompany?._id, isAccountsWorkspace, debouncedSearch, filters.status, filters.journalType, filters.propertyId, currentPage, pageSize]);
 
@@ -665,7 +671,7 @@ const JournalEntries = () => {
               ]}
               rows={journals}
               rowKey="_id"
-              loading={loading && journals.length === 0}
+              loading={loading}
               empty="No journals found."
               minWidth="1300px"
               onRowClick={(journal) => openJournalPage(journal)}

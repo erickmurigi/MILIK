@@ -23,7 +23,8 @@ import {
   forfeitDepositIncome,
   postStampDutyEntry,
 } from "../services/propertySaleAccountingService.js";
-import { sumPaidForDeal } from "../services/dealProgress.js";
+import { sumPaidForDeal, sumPaidByChargeType } from "../services/dealProgress.js";
+import { applyAdditionalCharges } from "../services/chargeTypes.js";
 import SaleSettings from "../models/SaleSettings.js";
 import { calcWithholding, clampWhtRate } from "../../../utils/withholdingTax.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
@@ -170,6 +171,11 @@ const sanitizeDealBody = (body) => {
   if ("dealDate" in out)            out.dealDate            = out.dealDate            || null;
   if ("expectedClosingDate" in out) out.expectedClosingDate = out.expectedClosingDate || null;
   if ("titleTransferDate" in out)   out.titleTransferDate   = out.titleTransferDate   || null;
+  // additionalCharges needs an async DB lookup (applyAdditionalCharges, called separately by
+  // createDeal/updateDeal) and legalStatus only ever changes via its own dedicated, audited action
+  // (updateLegalStatus) — never a plain field edit here.
+  delete out.additionalCharges;
+  delete out.legalStatus;
   return out;
 };
 
@@ -315,7 +321,15 @@ export const getDeal = async (req, res, next) => {
     const deal = await populateDeal(SaleDeal.findOne({ _id: req.params.id, business, ...agentFilter(req), ...advocateScope })).lean();
     if (!deal) return next(createError(404, "Deal not found"));
     const totalPaid = await computeTotals(business, deal._id);
-    const row = { ...deal, totalPaid, balance: deal.agreedPrice - totalPaid };
+    let row = { ...deal, totalPaid, balance: deal.agreedPrice - totalPaid };
+    // Per-charge-type paid breakdown — only meaningful (and only computed) once this deal actually
+    // has additional charges; every deal without any looks exactly as it always has.
+    if (deal.additionalCharges?.length) {
+      const paidByChargeType = await sumPaidByChargeType(business, deal._id);
+      row.chargesPaid = Object.fromEntries(
+        deal.additionalCharges.map((c) => [c.chargeType, round2(paidByChargeType.get(c.chargeType) || 0)])
+      );
+    }
     res.status(200).json(req.saleAdvocateId ? hideCommissionFields(row) : row);
   } catch (err) {
     next(err);
@@ -365,6 +379,9 @@ export const createDeal = async (req, res, next) => {
       ...rawDealBody
     } = req.body;
     const dealBody = sanitizeDealBody(rawDealBody);
+
+    const chargesError = await applyAdditionalCharges(dealBody, rawDealBody.additionalCharges, business);
+    if (chargesError) return next(createError(400, chargesError));
 
     // Deal-level release-schedule override (buyer/broker agreed different terms for this one deal) —
     // null means "no override, use the company default"; an explicit [] is a deliberate immediate-release
@@ -422,6 +439,9 @@ export const updateDeal = async (req, res, next) => {
     const { business: _b, dealNumber: _n, createdBy: _c, listing: _l, buyer: _by, offer: _o, status: _s, documents: _d, _id: _i, ...rawUpdates } = req.body;
     const updates = sanitizeDealBody(rawUpdates);
 
+    const chargesError = await applyAdditionalCharges(updates, rawUpdates.additionalCharges, business);
+    if (chargesError) return next(createError(400, chargesError));
+
     // Agent-scoped users cannot reassign a deal to another agent
     if (req.saleAgentId) delete updates.agent;
     // Advocate-scoped users cannot reassign a deal to another advocate (or away from themselves)
@@ -460,6 +480,22 @@ export const updateDeal = async (req, res, next) => {
         // same tolerance as setSchedule (KES 1)
         if (sched?.count && Math.abs(sched.total - newPrice) > 1) {
           return next(createError(400, `This deal has a payment schedule totalling KES ${round2(sched.total).toLocaleString()}. Reissue the payment schedule for the new agreed price before changing it`));
+        }
+      }
+    }
+
+    // additionalCharges changes must be reconciled with payments already allocated to a specific
+    // charge — same reasoning as the agreedPrice guard above, just per charge type instead of once.
+    if ("additionalCharges" in updates) {
+      const paidByChargeType = await sumPaidByChargeType(business, req.params.id);
+      const newAmountByType = new Map(updates.additionalCharges.map((c) => [c.chargeType, c.amount]));
+      const labelByType = new Map(updates.additionalCharges.map((c) => [c.chargeType, c.label]));
+      for (const [chargeType, paidAmount] of paidByChargeType) {
+        if (chargeType === "purchase_price") continue; // covered by the agreedPrice guard above
+        const newAmount = newAmountByType.get(chargeType) || 0;
+        if (round2(newAmount) < round2(paidAmount) - 0.01) {
+          const label = labelByType.get(chargeType) || chargeType;
+          return next(createError(400, `Cannot reduce "${label}" below the KES ${round2(paidAmount).toLocaleString()} already paid toward it`));
         }
       }
     }
@@ -888,6 +924,17 @@ export const createDealFromOffer = async (req, res, next) => {
     const { commissionRateOverride, commissionTypeOverride, commissionAmountOverride, whtRate, ...rest } = req.body;
     const sanitized = sanitizeDealBody(rest);
 
+    // Same override-else-inherit shape as agreedPrice above: an explicit additionalCharges in the
+    // request wins (already validated against the business's configured charge types); otherwise the
+    // offer's own charges carry straight over (they were already valid when saved to the offer, so no
+    // re-validation needed for that fallback).
+    let additionalCharges = offer.additionalCharges || [];
+    if (rest.additionalCharges !== undefined) {
+      const chargesError = await applyAdditionalCharges(sanitized, rest.additionalCharges, business);
+      if (chargesError) return next(createError(400, chargesError));
+      additionalCharges = sanitized.additionalCharges;
+    }
+
     // The offer may already carry its own agent (set when the offer was first created) — the convert
     // form can still assign a different agent for this specific deal, same as a plain (non-offer) deal
     // lets you pick any agent. Omitting "agent" entirely (older callers) keeps today's exact behavior —
@@ -915,6 +962,7 @@ export const createDealFromOffer = async (req, res, next) => {
       agent:    agentDoc?._id ?? null,
       advocate: advocateDoc?._id ?? null,
       agreedPrice,
+      additionalCharges,
       paymentPlan:         sanitized.paymentPlan || "installment",
       dealDate:            sanitized.dealDate            || new Date(),
       expectedClosingDate: sanitized.expectedClosingDate || null,
@@ -983,6 +1031,54 @@ export const deleteDealDocument = async (req, res, next) => {
     await deal.save();
     deleteDocumentFile(filename);
     res.json({ message: "Document deleted" });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const LEGAL_STATUSES = ["not_prepared", "under_preparation", "sent_to_customer", "pending_signature", "signed_confirmed", "cancelled"];
+
+// Deliberately separate from saleAgreementUploaded/saleAgreementUrl (a simple "a file was attached"
+// flag, untouched here) and from updateDeal's generic field editor — only this dedicated, audited
+// action can move legalStatus.status, so the system never infers "lawyer-confirmed" just because an
+// offer was accepted, a deposit was received, or a document was uploaded (see SaleDeal.js's comment).
+export const updateLegalStatus = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const { status, documentReference = "", lawFirm = "" } = req.body;
+    if (!LEGAL_STATUSES.includes(status)) return next(createError(400, "Invalid legal status"));
+
+    const dealAdvocateScope = req.saleAdvocateId ? await advocateProjectFilter(req, business, "listing") : {};
+    const deal = await SaleDeal.findOneAndUpdate(
+      { _id: req.params.id, business, ...agentFilter(req), ...dealAdvocateScope },
+      {
+        legalStatus: {
+          status,
+          documentReference: String(documentReference || "").trim(),
+          lawFirm: String(lawFirm || "").trim(),
+          confirmedAt: status === "signed_confirmed" ? new Date() : null,
+          confirmedBy: status === "signed_confirmed" ? userId : null,
+        },
+        updatedBy: userId,
+      },
+      { new: true, runValidators: true }
+    ).lean();
+    if (!deal) return next(createError(404, "Deal not found"));
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "deals.legal_status_update",
+      category: "propertySale",
+      severity: "important",
+      targetType: "SaleDeal",
+      targetId: deal._id,
+      targetName: deal.dealNumber,
+      message: `Legal status for deal ${deal.dealNumber} set to "${status}"`,
+      metadata: { status, lawFirm: deal.legalStatus.lawFirm },
+    });
+
+    res.status(200).json(deal);
   } catch (err) {
     next(err);
   }

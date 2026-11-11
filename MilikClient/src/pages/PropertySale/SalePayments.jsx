@@ -357,7 +357,7 @@ const SalePayments = () => {
   const [page,         setPage]         = useTabState("/sale/payments:page", 1);
   const [pageSize,     setPageSize]     = useTabState("/sale/payments:pageSize", PAGE_SIZE);
 
-  const { data: paymentsData, isLoading: loading, isFetching } = useQuery({
+  const { data: paymentsData, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-payments", biz, dealFilter, typeFilter, methodFilter, statusFilter, debouncedSearch, dateFrom, dateTo, page, pageSize],
     queryFn:  () => saleApi.listPayments({
       business: biz, limit: pageSize, page,
@@ -616,6 +616,7 @@ const SalePayments = () => {
           columns={paymentCols}
           rows={payments}
           loading={loading}
+          refreshing={isPlaceholderData}
           empty={`No payments found.${hasFilters ? " Try clearing filters." : ""}`}
           minWidth={860}
           rowClassName={paymentRowClassName}

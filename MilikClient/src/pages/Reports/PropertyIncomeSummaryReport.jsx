@@ -66,11 +66,14 @@ const PropertyIncomeSummaryReport = () => {
   }, [businessId, dispatch, isLandlordMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadReportRef = useRef(null);
+  const loadReportReqRef = useRef(0);
   const loadReport = useCallback(async (filterOverrides = {}) => {
     if (!businessId) return;
+    const requestId = ++loadReportReqRef.current;
     setLoading(true);
     try {
       const data = await getPropertyIncomeSummaryReport({ business: businessId, ...filters, ...filterOverrides });
+      if (requestId !== loadReportReqRef.current) return; // superseded by a newer request
       setReport({
         summary: data?.summary || {},
         byProperty: Array.isArray(data?.byProperty) ? data.byProperty : [],
@@ -79,7 +82,7 @@ const PropertyIncomeSummaryReport = () => {
     } catch (error) {
       toast.error(error?.response?.data?.error || error?.response?.data?.message || 'Failed to load property income summary.');
     } finally {
-      setLoading(false);
+      if (requestId === loadReportReqRef.current) setLoading(false);
     }
   }, [businessId, filters.startDate, filters.endDate, filters.propertyId, filters.landlordId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -417,7 +420,7 @@ const PropertyIncomeSummaryReport = () => {
                 ]}
                 rows={report.byProperty || []}
                 rowKey={(row) => row.propertyId || row.propertyName}
-                loading={loading && (report.byProperty || []).length === 0}
+                loading={loading}
                 empty="No data found for the selected filters."
                 renderFooter={() => (
                   <>
@@ -456,6 +459,7 @@ const PropertyIncomeSummaryReport = () => {
                     { label: "Transactions", align: "right" },
                   ]}
                   rows={report.expensesByCategory || []}
+                  loading={loading}
                   rowKey="category"
                   empty="No expenses in the selected period."
                   renderRow={(row) => (

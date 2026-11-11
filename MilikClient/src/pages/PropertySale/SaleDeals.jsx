@@ -30,7 +30,7 @@ import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import MilikTable from "../../components/common/MilikTable";
 import DealFormModal from "./SaleDealFormModal";
-import { PAYMENT_PLAN_LABEL, ScheduleRowsEditor, blankScheduleGeneratorFields } from "./SaleScheduleGenerator";
+import { PAYMENT_PLAN_LABEL, ScheduleRowsEditor, blankScheduleGeneratorFields, round2 } from "./SaleScheduleGenerator";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -49,8 +49,29 @@ const DEAL_STATUS_MAP = {
   cancelled: "border-slate-200 bg-slate-50 text-slate-500",
 };
 
+// Whether the sale agreement has been officially confirmed EXECUTED by the company's own lawyers —
+// never inferred from a reservation, a deposit, or a plain document upload (see SaleDeal.js's
+// legalStatus comment). "Not Prepared" is the default for every existing deal.
+const LEGAL_STATUSES = [
+  { value: "not_prepared",     label: "Not Yet Prepared" },
+  { value: "under_preparation",label: "Under Legal Preparation" },
+  { value: "sent_to_customer", label: "Sent to Customer" },
+  { value: "pending_signature",label: "Pending Signature" },
+  { value: "signed_confirmed", label: "Signed / Executed — Lawyer Confirmed" },
+  { value: "cancelled",        label: "Cancelled" },
+];
+const LEGAL_STATUS_LABEL = Object.fromEntries(LEGAL_STATUSES.map((s) => [s.value, s.label]));
+const LEGAL_STATUS_BADGE = {
+  not_prepared:      "border-slate-200 bg-slate-50 text-slate-500",
+  under_preparation: "border-amber-200 bg-amber-50 text-amber-700",
+  sent_to_customer:  "border-blue-200 bg-blue-50 text-blue-700",
+  pending_signature: "border-amber-200 bg-amber-50 text-amber-700",
+  signed_confirmed:  "border-emerald-200 bg-emerald-50 text-emerald-700",
+  cancelled:         "border-rose-200 bg-rose-50 text-rose-700",
+};
+
 const blankDealForm = {
-  listing: "", buyer: "", agent: "", advocate: "", agreedPrice: "", paymentPlan: "installment",
+  listing: "", buyer: "", agent: "", advocate: "", agreedPrice: "", additionalCharges: [], paymentPlan: "installment",
   dealDate: todayISO(), expectedClosingDate: "", notes: "",
   commOverrideEnabled: false, commissionRateOverride: "", commissionTypeOverride: "", commissionAmountOverride: "",
   // Deal-negotiated commission release schedule (buyer/broker agreed different terms for this one deal) —
@@ -71,7 +92,7 @@ const fmtLabel        = (s) => (s || "").replace(/_/g, " ").replace(/\b\w/g, (c)
 const PAYMENT_TYPE_OPTIONS   = PAYMENT_TYPES.map((t) => ({ value: t, label: fmtLabel(t) }));
 const PAYMENT_METHOD_OPTIONS = PAYMENT_METHODS.map((m) => ({ value: m, label: fmtLabel(m) }));
 const DEAL_STATUS_OPTIONS    = [{ value: "active", label: "Active" }, { value: "closed", label: "Closed" }, { value: "cancelled", label: "Cancelled" }];
-const blankPayForm    = { amount: "", paymentType: "installment", paymentMethod: "bank_transfer", cashbook: "", reference: "", paymentDate: todayISO(), notes: "", collectionMethod: "direct", advocate: "" };
+const blankPayForm    = { amount: "", paymentType: "installment", paymentMethod: "bank_transfer", cashbook: "", reference: "", paymentDate: todayISO(), notes: "", collectionMethod: "direct", advocate: "", allocations: [] };
 
 const dealTableCols = (T, withAdvocate) => [
   { label: `${T.saleDeal} No.`, width: "8%" },
@@ -219,6 +240,66 @@ function CloseDealModal({ deal, cashbookOptions, actionKey, onClose, onConfirm }
 
 function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advocateFormOptions, onClose, onSubmit }) {
   const [payForm, setPayForm] = useState(blankPayForm);
+
+  // Re-fetched fresh (rather than trusting whatever shape `deal` arrived in — a list row has
+  // additionalCharges but not chargesPaid, the detail panel's selection may have neither yet) so the
+  // allocation table below is always accurate regardless of how this modal was opened.
+  const { data: freshDeal } = useQuery({
+    queryKey: ["sale-deal-detail-for-payment", deal._id],
+    queryFn: () => saleApi.getDeal(deal._id),
+    staleTime: 0,
+  });
+  const hasCharges = (freshDeal?.additionalCharges ?? deal.additionalCharges ?? []).length > 0;
+
+  // One row per obligation this deal actually has — purchase price always first, same order a buyer
+  // statement will later show. `remaining` only reflects reality once freshDeal has loaded; until
+  // then it falls back to the deal's own totals (close enough for the brief moment before the fetch
+  // resolves, and never used for the actual overpayment gate — the backend is the real one).
+  const obligations = useMemo(() => {
+    const additionalCharges = freshDeal?.additionalCharges ?? deal.additionalCharges ?? [];
+    const chargesPaid = freshDeal?.chargesPaid ?? {};
+    return [
+      { chargeType: "purchase_price", label: "Purchase Price", remaining: round2(dealBalance(freshDeal || deal)) },
+      ...additionalCharges.map((c) => ({ chargeType: c.chargeType, label: c.label, remaining: round2(c.amount - (chargesPaid[c.chargeType] || 0)) })),
+    ];
+  }, [freshDeal, deal]);
+
+  // Fills obligations in order (price first) until `amount` is exhausted — a sensible default that's
+  // still fully editable per row afterward, same "apply then let the user adjust" shape as the
+  // Tenant Receipts allocation preview.
+  const distribute = (amount) => {
+    let left = round2(Number(amount) || 0);
+    const next = [];
+    for (const o of obligations) {
+      if (left <= 0 || o.remaining <= 0) continue;
+      const take = Math.min(left, o.remaining);
+      next.push({ chargeType: o.chargeType, amount: take });
+      left = round2(left - take);
+    }
+    return next;
+  };
+
+  const setAmount = (v) => setPayForm((f) => ({ ...f, amount: v, allocations: hasCharges ? distribute(v) : f.allocations }));
+  const setAllocationAmount = (chargeType, value) => setPayForm((f) => ({
+    ...f,
+    allocations: (f.allocations.length ? f.allocations : distribute(f.amount)).map((a) => (a.chargeType === chargeType ? { ...a, amount: value } : a)),
+  }));
+  const allocationRows = payForm.allocations.length ? payForm.allocations : distribute(payForm.amount);
+  const allocatedTotal = round2(allocationRows.reduce((s, a) => s + (Number(a.amount) || 0), 0));
+  const allocationMismatch = hasCharges && Number(payForm.amount) > 0 && Math.abs(allocatedTotal - Number(payForm.amount)) > 0.01;
+
+  const handleSubmit = () => {
+    if (allocationMismatch) {
+      toast.error(`Allocations (${fmtKES(allocatedTotal)}) must add up to the payment amount (${fmtKES(payForm.amount)})`);
+      return;
+    }
+    // The backend treats an ABSENT `allocations` key as "the whole amount is the purchase price" —
+    // an empty array is a different, invalid thing to it (sanitizePaymentAllocations rejects an
+    // empty list). So the key must be genuinely omitted, not just emptied, for a deal with no charges.
+    const { allocations: _ignored, ...rest } = payForm;
+    onSubmit(hasCharges ? { ...rest, allocations: allocationRows } : rest);
+  };
+
   return (
     <Modal
       title={`Record Payment — ${deal.dealNumber}`}
@@ -227,7 +308,7 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
       footer={
         <>
           <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button type="button" onClick={() => onSubmit(payForm)} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+          <button type="button" onClick={handleSubmit} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
             {saving ? "Saving…" : "Record & Print Receipt"}
           </button>
         </>
@@ -269,12 +350,40 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
         </div>
         <div>
           <label className={labelClass}>Amount (KES)</label>
-          <AmountInput value={payForm.amount} onChange={(v) => setPayForm((f) => ({ ...f, amount: v }))} className={inputClass} placeholder="e.g. 500,000" />
+          <AmountInput value={payForm.amount} onChange={setAmount} className={inputClass} placeholder="e.g. 500,000" />
         </div>
         <div>
           <label className={labelClass}>Payment Date</label>
           <input type="date" value={payForm.paymentDate} onChange={(e) => setPayForm((f) => ({ ...f, paymentDate: e.target.value }))} className={inputClass} />
         </div>
+        {hasCharges && (
+          <div className="md:col-span-2 border border-slate-200 bg-slate-50 px-3 py-2.5">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Allocate This Payment</span>
+              <button type="button" onClick={() => setPayForm((f) => ({ ...f, allocations: distribute(f.amount) }))} className="text-[10px] font-bold text-[#0B3B2E] hover:underline">
+                Auto-fill
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              {obligations.filter((o) => o.remaining > 0 || allocationRows.some((a) => a.chargeType === o.chargeType)).map((o) => {
+                const row = allocationRows.find((a) => a.chargeType === o.chargeType);
+                return (
+                  <div key={o.chargeType} className="flex items-center gap-2">
+                    <div className="w-32 shrink-0 text-[11px] font-bold text-slate-700">{o.label}</div>
+                    <div className="flex-1">
+                      <AmountInput value={row?.amount ?? ""} onChange={(v) => setAllocationAmount(o.chargeType, v)} className={inputClass} placeholder="0" />
+                    </div>
+                    <div className="w-28 shrink-0 text-right text-[10px] text-slate-400">of {fmtKES(o.remaining)} left</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className={`mt-2 flex justify-between text-[10px] font-bold ${allocationMismatch ? "text-rose-600" : "text-slate-500"}`}>
+              <span>Allocated: {fmtKES(allocatedTotal)}</span>
+              <span>Payment: {fmtKES(payForm.amount)}</span>
+            </div>
+          </div>
+        )}
         {useAdvocates && (
           <div className="md:col-span-2 grid grid-cols-2 gap-2">
             <div>
@@ -332,6 +441,197 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
           <label className={labelClass}>Notes</label>
           <textarea rows={2} value={payForm.notes} onChange={(e) => setPayForm((f) => ({ ...f, notes: e.target.value }))} className={textareaClass} />
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+function LegalStatusModal({ deal, saving, onClose, onSubmit }) {
+  const [form, setForm] = useState({
+    status: deal.legalStatus?.status || "not_prepared",
+    documentReference: deal.legalStatus?.documentReference || "",
+    lawFirm: deal.legalStatus?.lawFirm || "",
+  });
+  return (
+    <Modal
+      title={`Legal Status — ${deal.dealNumber}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+          <button type="button" onClick={() => onSubmit(form)} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+            {saving ? "Saving…" : "Update Status"}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-[11px] text-slate-500">
+          Set this only when officially confirmed by the company's own appointed lawyers — never just
+          because an offer was accepted, a deposit was received, or a document was uploaded.
+        </p>
+        <AppSelect label="Status" value={form.status} onChange={(v) => setForm((f) => ({ ...f, status: v ?? "not_prepared" }))} options={LEGAL_STATUSES} size="sm" />
+        <div>
+          <label className={labelClass}>Document Reference</label>
+          <input type="text" value={form.documentReference} onChange={(e) => setForm((f) => ({ ...f, documentReference: e.target.value }))} className={inputClass} placeholder="e.g. agreement file / registry ref" />
+        </div>
+        <div>
+          <label className={labelClass}>Law Firm</label>
+          <input type="text" value={form.lawFirm} onChange={(e) => setForm((f) => ({ ...f, lawFirm: e.target.value }))} className={inputClass} placeholder="Responsible law firm" />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+const STATEMENT_LINE_LABEL = {
+  purchase_price_accrual: "Purchase Price",
+  charge_accrual: "Charge",
+  payment_allocation: "Payment",
+};
+
+function BuyerStatementModal({ deal, onClose }) {
+  const [periodStart, setPeriodStart] = useState(() => (deal.dealDate ? new Date(deal.dealDate).toISOString().slice(0, 10) : todayISO()));
+  const [periodEnd, setPeriodEnd] = useState(todayISO());
+  const [statement, setStatement] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const generate = async () => {
+    setLoading(true);
+    try {
+      const data = await saleApi.createBuyerStatementDraft({ deal: deal._id, periodStart, periodEnd });
+      const full = await saleApi.getBuyerStatement(data._id);
+      setStatement(full);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to generate statement");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const approve = async () => {
+    if (!statement) return;
+    setBusy(true);
+    try {
+      await saleApi.approveBuyerStatement(statement._id);
+      const full = await saleApi.getBuyerStatement(statement._id);
+      setStatement(full);
+      toast.success("Statement approved");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to approve");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reverse = async () => {
+    if (!statement) return;
+    setBusy(true);
+    try {
+      await saleApi.reverseBuyerStatementApproval(statement._id);
+      const full = await saleApi.getBuyerStatement(statement._id);
+      setStatement(full);
+      toast.success("Statement reverted to draft");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to reverse");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={`Buyer Statement of Account — ${deal.dealNumber}`}
+      wide
+      onClose={onClose}
+      footer={
+        <div className="flex w-full items-center justify-between">
+          <div>
+            {statement?.status === "draft" && (
+              <button type="button" onClick={approve} disabled={busy} className="border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60">
+                Approve
+              </button>
+            )}
+            {statement?.status === "approved" && (
+              <button type="button" onClick={reverse} disabled={busy} className="border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100 disabled:opacity-60">
+                Reverse to Draft
+              </button>
+            )}
+          </div>
+          <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Close</button>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-end gap-2">
+          <div>
+            <label className={labelClass}>Period From</label>
+            <input type="date" value={periodStart} onChange={(e) => setPeriodStart(e.target.value)} className={inputClass} />
+          </div>
+          <div>
+            <label className={labelClass}>Period To</label>
+            <input type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} className={inputClass} />
+          </div>
+          <button type="button" onClick={generate} disabled={loading || statement?.status === "approved"} className="h-7 border border-[#B7C9C0] bg-[#F1F6F3] px-3 text-xs font-bold text-[#0B3B2E] hover:bg-[#B7C9C0]/40 disabled:opacity-60">
+            {loading ? "Generating…" : statement ? "Regenerate Draft" : "Generate"}
+          </button>
+          {statement?.status === "approved" && <span className="text-[10px] text-slate-400">Approved statements are frozen — reverse to draft to regenerate.</span>}
+        </div>
+
+        {statement && (
+          <>
+            <div className="grid grid-cols-4 gap-2 border border-slate-200 bg-slate-50 p-2 text-center text-[10px]">
+              <div>
+                <div className="font-black uppercase tracking-wide text-slate-400">Status</div>
+                <span className={`mt-0.5 inline-block border px-1.5 py-0.5 text-[9px] font-bold uppercase ${statement.status === "approved" ? "border-emerald-200 bg-emerald-100 text-emerald-700" : "border-slate-200 bg-white text-slate-500"}`}>{statement.status}</span>
+              </div>
+              <div>
+                <div className="font-black uppercase tracking-wide text-slate-400">Total Obligation</div>
+                <div className="font-black text-slate-800">{fmtKES(statement.totalObligation)}</div>
+              </div>
+              <div>
+                <div className="font-black uppercase tracking-wide text-slate-400">Total Paid</div>
+                <div className="font-black text-emerald-700">{fmtKES(statement.totalPaid)}</div>
+              </div>
+              <div>
+                <div className="font-black uppercase tracking-wide text-slate-400">Balance Owed</div>
+                <div className="font-black text-rose-700">{fmtKES(statement.netBalance)}</div>
+              </div>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto border border-slate-200">
+              <table className="w-full text-[11px]">
+                <thead className="sticky top-0 bg-slate-50 text-[9px] font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-2 py-1.5 text-left">Date</th>
+                    <th className="px-2 py-1.5 text-left">Description</th>
+                    <th className="px-2 py-1.5 text-right">Debit</th>
+                    <th className="px-2 py-1.5 text-right">Credit</th>
+                    <th className="px-2 py-1.5 text-right">Balance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(statement.lines || []).map((l) => (
+                    <tr key={l._id}>
+                      <td className="px-2 py-1.5 text-slate-500">{fmtDate(l.transactionDate)}</td>
+                      <td className="px-2 py-1.5 text-slate-700">
+                        <span className="mr-1 border border-slate-200 bg-slate-50 px-1 py-0 text-[8px] font-bold uppercase text-slate-400">{STATEMENT_LINE_LABEL[l.category] || l.category}</span>
+                        {l.description}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-bold text-slate-800">{l.direction === "debit" ? fmtKES(l.amount) : "—"}</td>
+                      <td className="px-2 py-1.5 text-right font-bold text-emerald-700">{l.direction === "credit" ? fmtKES(l.amount) : "—"}</td>
+                      <td className="px-2 py-1.5 text-right font-bold text-slate-900">{fmtKES(l.runningBalance)}</td>
+                    </tr>
+                  ))}
+                  {(statement.lines || []).length === 0 && (
+                    <tr><td colSpan={5} className="px-2 py-4 text-center text-slate-400">No activity in this period.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
     </Modal>
   );
@@ -478,6 +778,9 @@ const SaleDeals = () => {
   const [pageSize,       setPageSize]       = useTabState("/sale/deals:pageSize", PAGE_SIZE);
 
   const [payingDeal,     setPayingDeal]     = useState(null);
+  const [legalStatusDeal, setLegalStatusDeal] = useState(null);
+  const [savingLegalStatus, setSavingLegalStatus] = useState(false);
+  const [buyerStatementDeal, setBuyerStatementDeal] = useState(null);
   const [payingSave,     setPayingSave]     = useState(false);
   const [selected,       setSelected]       = useTabState("/sale/deals:selected", null);
   const [smsTarget,      setSmsTarget]      = useState(null);
@@ -496,7 +799,7 @@ const SaleDeals = () => {
   const dealCols = useMemo(() => dealTableCols(T, usesAdvocates), [T, usesAdvocates]);
   const renderRow = useCallback((row) => renderDealRow(row, usesAdvocates), [usesAdvocates]);
 
-  const { data: dealsData, isLoading: loading, isFetching } = useQuery({
+  const { data: dealsData, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-deals", biz, appliedSearch, statusFilter, agentFilt, buyerFilt, listingFilt, dateFrom, dateTo, page, pageSize],
     queryFn:  () => saleApi.listDeals({ business: biz, search: appliedSearch, status: statusFilter, agentId: agentFilt, buyerId: buyerFilt, listingId: listingFilt, dateFrom, dateTo, page, limit: pageSize }),
     enabled:  !!biz,
@@ -530,18 +833,17 @@ const SaleDeals = () => {
     staleTime: 10 * 60_000,
   });
 
+  // Per-deal panels: no placeholderData, so picking another deal never shows the previous deal's figures.
   const { data: dealPmtsData, isLoading: loadingDealPmts } = useQuery({
     queryKey: ["deal-detail-payments", selected?._id],
     queryFn:  () => saleApi.listPayments({ deal: selected._id, limit: 200 }),
     enabled:  !!selected?._id,
-    placeholderData: (prev) => prev,
     staleTime: 30_000,
   });
   const { data: dealCommData } = useQuery({
     queryKey: ["deal-detail-commission", selected?._id],
     queryFn:  () => saleApi.listCommissions({ business: biz, deal: selected._id }),
     enabled:  !!selected?._id,
-    placeholderData: (prev) => prev,
     staleTime: 30_000,
   });
 
@@ -549,7 +851,6 @@ const SaleDeals = () => {
     queryKey: ["deal-detail-schedule", selected?._id],
     queryFn:  () => saleApi.listSchedule({ dealId: selected._id }),
     enabled:  !!selected?._id,
-    placeholderData: (prev) => prev,
     staleTime: 30_000,
   });
 
@@ -557,7 +858,6 @@ const SaleDeals = () => {
     queryKey: ["deal-detail-docs", selected?._id],
     queryFn:  () => saleApi.getDeal(selected._id, { business: biz }),
     enabled:  !!selected?._id,
-    placeholderData: (prev) => prev,
     staleTime: 30_000,
   });
 
@@ -676,6 +976,7 @@ const SaleDeals = () => {
         agent:   row.agent?._id   || row.agent   || "",
         advocate: row.advocate?._id || row.advocate || "",
         agreedPrice:         row.agreedPrice || "",
+        additionalCharges:   row.additionalCharges || [],
         paymentPlan:         row.paymentPlan || "installment",
         dealDate:            row.dealDate ? new Date(row.dealDate).toISOString().split("T")[0] : todayISO(),
         expectedClosingDate: row.expectedClosingDate ? new Date(row.expectedClosingDate).toISOString().split("T")[0] : "",
@@ -810,6 +1111,22 @@ const SaleDeals = () => {
       toast.error(err?.response?.data?.message || "Failed to record payment");
     } finally {
       setPayingSave(false);
+    }
+  };
+
+  const handleUpdateLegalStatus = async (form) => {
+    if (!legalStatusDeal) return;
+    setSavingLegalStatus(true);
+    try {
+      await saleApi.updateDealLegalStatus(legalStatusDeal._id, form);
+      invalidate();
+      invalidateDeal(legalStatusDeal._id);
+      setLegalStatusDeal(null);
+      toast.success("Legal status updated");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to update legal status");
+    } finally {
+      setSavingLegalStatus(false);
     }
   };
 
@@ -992,6 +1309,7 @@ const SaleDeals = () => {
           columns={dealCols}
           rows={deals}
           loading={loading}
+          refreshing={isPlaceholderData}
           empty={`No ${T.saleDeals.toLowerCase()} found.`}
           minWidth={780}
           onRowClick={handleRowClick}
@@ -1079,6 +1397,29 @@ const SaleDeals = () => {
               {liveSelected.titleTransferDate && <div><span className="text-slate-400">Title Transfer: </span><span className="font-semibold text-slate-700">{fmtDate(liveSelected.titleTransferDate)}</span></div>}
             </div>
           )}
+
+          {/* Legal Status — deliberately separate from the document-upload flag: the system must never
+              infer "lawyer-confirmed" just because a reservation/deposit/upload happened. */}
+          <div className="flex-shrink-0 border-b border-slate-100 px-4 py-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Legal Status</span>
+              <button
+                onClick={() => setLegalStatusDeal(liveSelected)}
+                className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-[#F1F6F3] px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#B7C9C0]/40"
+              >
+                Update
+              </button>
+            </div>
+            <div className="mt-1 flex items-center gap-2">
+              <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${LEGAL_STATUS_BADGE[liveSelected.legalStatus?.status || "not_prepared"]}`}>
+                {LEGAL_STATUS_LABEL[liveSelected.legalStatus?.status || "not_prepared"]}
+              </span>
+              {liveSelected.legalStatus?.lawFirm && <span className="text-[10px] text-slate-400">{liveSelected.legalStatus.lawFirm}</span>}
+            </div>
+            {liveSelected.legalStatus?.status === "signed_confirmed" && liveSelected.legalStatus?.confirmedAt && (
+              <div className="mt-0.5 text-[10px] text-emerald-600">Confirmed {fmtDate(liveSelected.legalStatus.confirmedAt)}</div>
+            )}
+          </div>
 
           {/* Payments */}
           <div className="flex-shrink-0 flex items-center justify-between border-b border-slate-100 px-4 py-1.5">
@@ -1238,6 +1579,9 @@ const SaleDeals = () => {
             <button onClick={() => printSaleDocument((win) => printDealStatementById(liveSelected._id, { company: currentCompany, T, win }))} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
               <FaFileAlt size={8} /> Statement
             </button>
+            <button onClick={() => setBuyerStatementDeal(liveSelected)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+              <FaFileAlt size={8} /> Statement of Account
+            </button>
             {liveSelected.buyer?.phone && (
               <button onClick={() => setSmsTarget(liveSelected)} className="inline-flex items-center gap-1 border border-teal-200 bg-teal-50 px-2.5 py-1 text-[10px] font-bold text-teal-700 hover:bg-teal-100">
                 <FaSms size={8} /> SMS {T.saleBuyer}
@@ -1320,6 +1664,16 @@ const SaleDeals = () => {
       {/* Record Payment Modal */}
       {payingDeal && (
         <RecordPaymentModal deal={payingDeal} saving={payingSave} cashbookOptions={cashbookOptions} useAdvocates={Boolean(saleSettings?.useAdvocates)} advocateFormOptions={advocateFormOptions} onClose={() => setPayingDeal(null)} onSubmit={handleRecordPayment} />
+      )}
+
+      {/* Legal Status Modal */}
+      {legalStatusDeal && (
+        <LegalStatusModal deal={legalStatusDeal} saving={savingLegalStatus} onClose={() => setLegalStatusDeal(null)} onSubmit={handleUpdateLegalStatus} />
+      )}
+
+      {/* Buyer Statement of Account Modal */}
+      {buyerStatementDeal && (
+        <BuyerStatementModal deal={buyerStatementDeal} onClose={() => setBuyerStatementDeal(null)} />
       )}
 
       {/* Schedule Builder Modal */}

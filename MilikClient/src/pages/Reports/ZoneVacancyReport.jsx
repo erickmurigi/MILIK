@@ -169,7 +169,7 @@ export default function ZoneVacancyReport() {
                 ]}
                 rows={summary}
                 rowKey={(z) => String(z.zoneId || z.zoneName)}
-                loading={loading && summary.length === 0}
+                loading={loading}
                 renderRow={(z) => (
                   <>
                     <td className="px-3 py-1.5 border-r border-gray-100">
@@ -203,7 +203,7 @@ export default function ZoneVacancyReport() {
               ]}
               rows={rows}
               rowKey="unitId"
-              loading={loading && rows.length === 0}
+              loading={loading}
               empty="No vacant units"
               renderFooter={rows.length > 0 ? () => (
                 <>

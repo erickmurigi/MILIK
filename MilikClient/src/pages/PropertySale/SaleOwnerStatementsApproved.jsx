@@ -57,7 +57,7 @@ const SaleOwnerStatementsApproved = () => {
   const [payFor,    setPayFor]    = useState(null); // the statement row being paid, or null
   const [reversingId, setReversingId] = useState("");
 
-  const { data, isLoading: loading, isFetching } = useQuery({
+  const { data, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-owner-statements-approved", biz, ownerFilt, page, pageSize],
     queryFn: () => saleApi.listOwnerStatements({ business: biz, status: "approved", owner: ownerFilt || undefined, page, limit: pageSize }),
     enabled: !!biz,
@@ -156,6 +156,7 @@ const SaleOwnerStatementsApproved = () => {
             rows={statements}
             rowKey="_id"
             loading={loading}
+            refreshing={isPlaceholderData}
             empty="No approved statements yet."
             minWidth={880}
             renderRow={renderStatementRow}

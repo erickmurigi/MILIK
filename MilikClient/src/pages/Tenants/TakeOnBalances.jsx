@@ -42,6 +42,7 @@ import { useEntityCache } from "../../hooks/useEntityCache";
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 // This page's own list (take-on balances) and its modal-only lookups (chart of
 // accounts, utility types) are local component state, not Redux — so unlike
@@ -534,7 +535,7 @@ const TakeOnBalances = () => {
   const [selectedRow, setSelectedRow] = useTabState("/tenants/take-on-balances:selectedRow", null);
   const [rowToDelete, setRowToDelete] = useState(null);
   const [currentPage, setCurrentPage] = useTabState("/tenants/take-on-balances:currentPage", 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/tenants/take-on-balances:pageSize", 50);
   const [chartAccounts, setChartAccounts] = useState([]);
   const [showImportModal, setShowImportModal] = useState(false);
   const [utilityTypeOptions, setUtilityTypeOptions] = useState([]);
@@ -954,13 +955,13 @@ const TakeOnBalances = () => {
   const endIndex = startIndex + pageSize;
   const paginatedRows = filteredRows.slice(startIndex, endIndex);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
-  }, [appliedFilters, filteredRows.length]);
+  }, [appliedFilters]);
 
   useEffect(() => {
-    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-  }, [currentPage, safeCurrentPage]);
+    if (filteredRows.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); // not while (re)loading: an empty list would reset the remembered page
+  }, [currentPage, safeCurrentPage, filteredRows.length]);
 
   const handleDelete = async () => {
     if (!rowToDelete?.invoiceId && !rowToDelete?.receiptId) return;

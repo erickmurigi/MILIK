@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { useTabState } from '../../hooks/useTabState';
 import { useSelector } from 'react-redux';
 import { FaMoneyBillWave, FaRedoAlt, FaPrint, FaChevronLeft, FaChevronRight } from 'react-icons/fa';
@@ -7,6 +7,8 @@ import PrintLetterhead from '../../components/HR/PrintLetterhead';
 import { selectCurrentCompany } from '../../redux/selectors';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import { printTabularList } from '../../utils/printKit';
 
 const fmtKES = (n) =>
@@ -28,19 +30,24 @@ export default function HRReportPayroll() {
   const [data, setData]     = useState(null);
   const [loading, setLoading] = useState(true);
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     try {
       const res = await adminRequests.get('/hr/reports/payroll-summary', { params: { year } });
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setData(res.data);
     } catch {
       toast.error('Failed to load payroll summary');
     } finally {
-      setLoading(false);
+      if (requestId === loadReqRef.current) setLoading(false);
     }
   }, [year]);
 
   useEffect(() => { load(); }, [load]);
+  // loading without blanking: the last report stays faded while the next one loads
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(data?.months, loading);
 
   const company = useSelector(selectCurrentCompany) || {};
 
@@ -109,10 +116,11 @@ export default function HRReportPayroll() {
           </div>
         </div>
 
+        {stale && <TableProgressBar />}
         {/* Content */}
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {loading ? (
-            <div className="flex h-40 items-center justify-center text-sm text-slate-400">Loading…</div>
+          {showSpinner ? (
+            <div className={`flex h-40 items-center justify-center text-sm text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}>Loading…</div>
           ) : months.length === 0 ? (
             <div className="flex h-40 flex-col items-center justify-center gap-2 text-slate-400">
               <FaMoneyBillWave size={28} />
@@ -120,7 +128,7 @@ export default function HRReportPayroll() {
               <p className="text-xs">Only approved, paid, or closed periods are included</p>
             </div>
           ) : (
-            <div className="employee-print-area space-y-4">
+            <div className={`employee-print-area space-y-4${stale ? ` ${STALE_BODY_CLASS}` : ''}`}>
 
               <PrintLetterhead
                 variant="print"

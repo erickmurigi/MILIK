@@ -31,6 +31,16 @@ const salePaymentSchema = new mongoose.Schema(
     refundReference: { type: String, trim: true, default: "" },
     status: { type: String, enum: PAYMENT_STATUSES, default: "paid" },
     notes: { type: String, trim: true, default: "" },
+    // Splits `amount` across the deal's purchase price and/or its additionalCharges (SaleDeal.js) —
+    // see services/chargeTypes.js. Empty for every existing payment and every payment that never
+    // touches a deal's additional charges: that's the entire backward-compatibility mechanism for
+    // this feature (sumPaidForDeal, postPropertySalePaymentLedger, etc. all treat an empty array as
+    // "the whole amount is the purchase price," exactly today's behavior).
+    allocations: [{
+      _id: false,
+      chargeType: { type: String, required: true, trim: true },
+      amount:     { type: Number, required: true, min: 0.01 },
+    }],
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },

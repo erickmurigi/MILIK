@@ -3,6 +3,8 @@ import { useLocation } from "react-router-dom";
 import Spinner from "./Spinner";
 import { FaChevronDown, FaChevronRight, FaSort, FaSortUp, FaSortDown } from "react-icons/fa";
 import { getTabCache, setTabCache } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "./TableProgressBar";
 
 function buildGroups(rows, groupFn) {
   const map = new Map();
@@ -51,6 +53,7 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
   onSort,           // (key) => void
 
   loading,
+  refreshing,       // rows are a placeholder while the real query loads (React Query isPlaceholderData) → shown faded/inert
   empty = "No records found.",
 
   expandedKeys: controlledExpandedKeys,   // optional — pass to drive expand/collapse from outside (e.g. an "Expand All" toolbar button)
@@ -189,13 +192,17 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
     });
   }
 
+  // Loading without blanking: last rows stay faded and inert under a progress bar while the next
+  // page/filter loads; the spinner only shows when there is nothing to show yet (see useStaleRows).
+  const { displayRows, stale, showSpinner: needSpinner, spinnerVisible } = useStaleRows(rows, loading, refreshing);
+
   const grouped = useMemo(
-    () => (groupBy ? buildGroups(rows, groupBy) : null),
-    [rows, groupBy],
+    () => (groupBy ? buildGroups(displayRows, groupBy) : null),
+    [displayRows, groupBy],
   );
 
   return (
-    <div ref={setRef} className={`flex-1 min-h-0 overflow-auto ${className ?? ""}`}>
+    <div ref={setRef} aria-busy={!!loading} className={`flex-1 min-h-0 overflow-auto ${className ?? ""}`}>
       <table
         className="w-full border-collapse text-xs"
         style={{ ...(minWidth ? { minWidth } : {}), ...(tableFixed ? { tableLayout: 'fixed' } : {}) }}
@@ -242,20 +249,22 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
               </th>
             )}
           </tr>
+          {stale && <TableProgressBar colSpan={colCount} />}
         </thead>
 
         {/* ── Body ── */}
-        <tbody>
-          {loading ? (
+        <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+          {needSpinner ? (
             <tr>
               <td colSpan={colCount} className="px-4 py-10 text-center">
-                <div className="flex items-center justify-center gap-2 text-slate-400">
+                {/* same height either way, so the delayed spinner doesn't shift the layout */}
+                <div className={`flex items-center justify-center gap-2 text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>
                   <Spinner size="sm" />
                   <span className="text-xs font-semibold">Loading…</span>
                 </div>
               </td>
             </tr>
-          ) : rows.length === 0 ? (
+          ) : displayRows.length === 0 ? (
             <tr>
               <td colSpan={colCount} className="px-4 py-12 text-center">
                 <p className="text-xs font-semibold text-slate-400">{empty}</p>
@@ -289,7 +298,7 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
               });
             })()
           ) : (
-            renderDataRows(rows, 0)
+            renderDataRows(displayRows, 0)
           )}
         </tbody>
 

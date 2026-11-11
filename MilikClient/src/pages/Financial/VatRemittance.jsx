@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
@@ -139,21 +139,26 @@ export default function VatRemittance() {
   const [voidingId,  setVoidingId]  = useState(null);
 
   // ── data load ─────────────────────────────────────────────────────────────
+  const loadReqRef = useRef(0);
   const load = useCallback(async (silent = false) => {
     if (!company?._id) return;
+    const requestId = ++loadReqRef.current;
     silent ? setRefreshing(true) : setLoading(true);
     try {
       const [sumData, histData] = await Promise.all([
         getVatReturnSummary({ business: company._id, year, month }),
         getVatRemittanceHistory({ business: company._id }),
       ]);
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setSummary(sumData);
       setHistory(Array.isArray(histData) ? histData : []);
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to load VAT data");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === loadReqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [company?._id, year, month]);
 
@@ -335,6 +340,7 @@ export default function VatRemittance() {
                   { label: "Outstanding", align: "right" },
                 ]}
                 rows={summary.breakdown}
+                loading={loading}
                 rowKey="accountId"
                 renderFooter={() => (
                   <>

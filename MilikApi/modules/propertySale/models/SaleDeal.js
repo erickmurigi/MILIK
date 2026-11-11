@@ -6,6 +6,11 @@ const DEAL_STATUSES = ["active", "closed", "cancelled"];
 // an off-plan purchase (paid in installments against a construction/handover milestone schedule).
 // Drives whether the deal form asks for an Expected Closing Date at all — cash deals don't need one.
 const PAYMENT_PLANS = ["cash", "installment", "mortgage", "off_plan"];
+// Separate from saleAgreementUploaded/saleAgreementUrl (a simple upload flag) — this tracks what the
+// company's own lawyers have OFFICIALLY CONFIRMED, which the system must never infer just because a
+// file was uploaded, a reservation was made, or a deposit was received. See services/chargeTypes.js's
+// sibling comment style; this lives here since it's deal-specific, not a company-wide setting.
+const LEGAL_STATUSES = ["not_prepared", "under_preparation", "sent_to_customer", "pending_signature", "signed_confirmed", "cancelled"];
 
 const saleDealSchema = new mongoose.Schema(
   {
@@ -33,6 +38,22 @@ const saleDealSchema = new mongoose.Schema(
     handoverNotes: { type: String, trim: true, default: "" },
     stampDutyAmount: { type: Number, default: 0 },
     notes: { type: String, trim: true, default: "" },
+    // Company-defined obligations beyond the purchase price (agreedPrice) — see
+    // services/chargeTypes.js and SaleSettings.saleChargeTypes. Each row keeps a stable _id so
+    // SalePayment.allocations and a buyer statement can reference one specific charge. Empty for
+    // every existing deal and every company that never configures charge types.
+    additionalCharges: [{
+      chargeType: { type: String, required: true, trim: true },
+      label:      { type: String, required: true, trim: true },
+      amount:     { type: Number, required: true, min: 0 },
+    }],
+    legalStatus: {
+      status:            { type: String, enum: LEGAL_STATUSES, default: "not_prepared" },
+      documentReference: { type: String, trim: true, default: "" },
+      confirmedAt:       { type: Date, default: null },
+      confirmedBy:       { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      lawFirm:           { type: String, trim: true, default: "" },
+    },
     documents: [{
       label:        { type: String, trim: true, default: "" },
       originalName: { type: String, trim: true },

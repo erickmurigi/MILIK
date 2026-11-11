@@ -1,6 +1,7 @@
 // Revenue recognition: preview/run the monthly release of deferred revenue (2165 → income),
 // and the deferred-revenue reports (balance, 12-month waterfall, billed vs recognised).
 import React, { useEffect, useMemo, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
@@ -310,7 +311,7 @@ const RevenueRecognition = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const canRun = hasCompanyPermission(user, company, 'clients', 'process');
-  const [tab, setTab] = useState('run');
+  const [tab, setTab] = useTabState('/clients/revenue:tab', 'run');
   return (
     <ClientsShell>
       <div className="flex h-full min-h-0 flex-col">

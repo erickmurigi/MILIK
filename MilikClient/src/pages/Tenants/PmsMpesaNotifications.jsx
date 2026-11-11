@@ -604,7 +604,7 @@ function UploadModal({ businessId, paybills = [], onClose, onUploaded }) {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function PmsMpesaNotifications() {
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/receipts/mpesa-collections:pageSize", 50);
   const confirm = useConfirm();
   const navigate       = useNavigate();
   const currentCompany = useSelector(selectCurrentCompany);
@@ -628,9 +628,11 @@ export default function PmsMpesaNotifications() {
   const [applied, setApplied] = useTabState("/receipts/mpesa-collections:applied", () => ({ status: "", shortCode: "", search: "", dateFrom: threeMonthsAgoISO(), dateTo: todayISO() }));
   const [page,    setPage]    = useTabState("/receipts/mpesa-collections:page", 1);
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async (silent = false) => {
     if (!businessId) return;
     if (!silent) setLoading(true);
+    const requestId = ++loadReqRef.current;
     try {
       const res = await adminRequests.get("/mpesa-collections", {
         params: {
@@ -643,12 +645,13 @@ export default function PmsMpesaNotifications() {
           page, limit: pageSize,
         },
       });
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       const payload = res?.data;
       setNotifications(payload?.data || []);
       setPagination(payload?.pagination || { page: 1, limit: pageSize, total: 0, pages: 1 });
       setSummary(Array.isArray(payload?.summary) ? payload.summary : []);
     } catch { if (!silent) toast.error("Failed to load M-Pesa collections"); }
-    finally  { if (!silent) setLoading(false); }
+    finally { if (requestId === loadReqRef.current) setLoading(false); }
   }, [businessId, applied, page, pageSize]);
 
   // Initial + filter/page load
@@ -975,7 +978,7 @@ export default function PmsMpesaNotifications() {
           columns={tableColumns}
           rows={notifications}
           rowKey="_id"
-          loading={loading && notifications.length === 0}
+          loading={loading}
           empty={applied.status || applied.search ? "No collections match your filters." : "No M-Pesa transactions for today. Upload a CSV or wait for callbacks."}
           minWidth={1200}
           actionsWidth="150px"

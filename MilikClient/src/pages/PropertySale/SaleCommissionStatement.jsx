@@ -95,11 +95,14 @@ const SaleCommissionStatement = () => {
     return () => el.remove();
   }, []);
 
+  // Two statement tabs share this route, so switching between them reuses the component: only the latest id's reply may land.
+  const reqRef = useRef(0);
   const load = useCallback(async () => {
+    const req = ++reqRef.current;
     setLoading(true); setError(null);
-    try { setComm(await saleApi.getCommission(id)); }
-    catch (err) { setError(err?.response?.data?.message || err?.message || "Failed to load commission"); }
-    finally { setLoading(false); }
+    try { const c = await saleApi.getCommission(id); if (req === reqRef.current) setComm(c); }
+    catch (err) { if (req === reqRef.current) setError(err?.response?.data?.message || err?.message || "Failed to load commission"); }
+    finally { if (req === reqRef.current) setLoading(false); }
   }, [id]);
 
   useEffect(() => { load(); }, [load]);

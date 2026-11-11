@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useSelector } from "react-redux";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
@@ -21,6 +21,7 @@ import PaginationBar from "../../components/PaginationBar";
 import { useTerms } from "../../hooks/useTerm";
 import { formatMoney } from "../../utils/money";
 import printTabularList from "../../utils/printList";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const formatCurrency = (value = 0) =>
   `KES ${Number(value || 0).toLocaleString("en-KE", {
@@ -108,11 +109,13 @@ const CommissionReports = () => {
   const [appliedFilters, setAppliedFilters] = useTabState("/reports/commissions:appliedFilters", { monthFrom: currentMonth, monthTo: currentMonth, search: "", status: "recognized" });
   const setFilter = (key) => (e) => setAppliedFilters((prev) => ({ ...prev, [key]: e.target.value }));
   const [currentPage, setCurrentPage] = useTabState("/reports/commissions:currentPage", 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/reports/commissions:pageSize", 50);
 
   const { property: termProperty, landlord: termLandlord } = useTerms("property", "landlord");
 
+  const loadDataReqRef = useRef(0);
   const loadData = useCallback(async () => {
+    const requestId = ++loadDataReqRef.current;
     if (!currentCompany?._id) {
       setStatementRows([]);
       return;
@@ -131,13 +134,14 @@ const CommissionReports = () => {
       }
 
       const response = await adminRequests.get(`/processed-statements/business/${currentCompany._id}`, { params });
+      if (requestId !== loadDataReqRef.current) return; // superseded by a newer request
       const statements = Array.isArray(response?.data?.statements) ? response.data.statements : [];
       setStatementRows(statements);
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || "Failed to load commission report data.");
       setStatementRows([]);
     } finally {
-      setLoading(false);
+      if (requestId === loadDataReqRef.current) setLoading(false);
     }
   }, [currentCompany?._id, appliedFilters.monthFrom, appliedFilters.monthTo, appliedFilters.status]);
 
@@ -227,13 +231,13 @@ const CommissionReports = () => {
   const endIndex = startIndex + pageSize;
   const paginatedRows = useMemo(() => filteredRows.slice(startIndex, endIndex), [filteredRows, startIndex, endIndex]);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [appliedFilters]);
 
   useEffect(() => {
-    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-  }, [currentPage, safeCurrentPage]);
+    if (filteredRows.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); // not while (re)loading: an empty list would reset the remembered page
+  }, [currentPage, safeCurrentPage, filteredRows.length]);
 
   const totals = useMemo(() => ({
     statements: filteredRows.length,
@@ -451,7 +455,7 @@ const CommissionReports = () => {
                 ]}
                 rows={paginatedRows}
                 rowKey="id"
-                loading={loading && paginatedRows.length === 0}
+                loading={loading}
                 empty={!currentCompany?._id ? "Select an active company to view the commission report." : "No commission data found for the selected filter range."}
                 renderFooter={filteredRows.length > 0 ? () => (
                   <>

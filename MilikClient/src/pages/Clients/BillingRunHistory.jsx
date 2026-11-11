@@ -1,5 +1,6 @@
 // Billing run history (/clients/billing/runs) and one run's detail (/clients/billing/runs/:id).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
@@ -102,8 +103,8 @@ const RunList = () => {
   const navigate = useNavigate();
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(50);
+  const [page, setPage] = useTabState('/clients/billing/runs:page', 1);
+  const [limit, setLimit] = useTabState('/clients/billing/runs:limit', 50);
   const params = useMemo(() => ({ page, limit }), [page, limit]);
   const pick = useCallback((res) => ({ rows: res.data?.runs || [], pagination: res.data?.pagination || { total: 0, page: 1, pages: 1 } }), []);
   const { rows, pagination, isFetching, error } = useServerList(`billing-runs:${businessId}`, billingApi.runs, params, pick);

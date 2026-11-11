@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { printTabularList } from "../../utils/printList";
 import { toast } from "react-toastify";
 import { useQuery } from "@tanstack/react-query";
@@ -12,6 +12,8 @@ import CarWashShell from "./CarWashShell";
 import ListToolbar from "../../components/common/ListToolbar";
 import AppSelect from "../../components/common/AppSelect";
 import EmptyTableRow from "../../components/common/EmptyTableRow";
+import { STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 
 // ── module-level constants ──────────────────────────────────────────────────
 const statusLabels = { waiting: "Waiting", washing: "Washing", done: "Done", paid: "Paid", cancelled: "Cancelled" };
@@ -121,9 +123,12 @@ const CarWashReports = () => {
   const [payments, setPayments] = useState([]);
   const [expenseList, setExpenseList] = useState([]);
   const [expenseSummary, setExpenseSummary] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // true until the first reply, so a revisit never flashes empty totals
+  const reqRef = useRef(0); // latest request wins: an older period's slow reply must not overwrite a newer one
 
   const load = useCallback(async () => {
+    const req = ++reqRef.current;
+    const stale = () => req !== reqRef.current;
     setLoading(true);
     try {
       const a = applied;
@@ -137,6 +142,7 @@ const CarWashReports = () => {
           carWashApi.listPayments({ date: a.date, limit: 50, page: 1, ...branchFilter }),
           carWashApi.listExpenses(eParams),
         ]);
+        if (stale()) return;
         setSummary(sumPayload || null);
         setJobs(normalizeListPayload(jobsPayload, "jobs"));
         setPayments(normalizeListPayload(paymentsPayload, "payments"));
@@ -153,6 +159,7 @@ const CarWashReports = () => {
           carWashApi.getStaffReport({ from: a.fromDate, to: a.toDate, ...branchFilter }),
           carWashApi.listExpenses(eParams),
         ]);
+        if (stale()) return;
         setSummary(null);
         setJobs([]);
         setPayments([]);
@@ -168,6 +175,7 @@ const CarWashReports = () => {
         a.mode === "weekly" ? carWashApi.getWeeklySummary(a.date) : carWashApi.getMonthlySummary(a.month),
         carWashApi.listExpenses(eParams),
       ]);
+      if (stale()) return;
       setSummary(sumPayload || null);
       setJobs([]);
       setPayments([]);
@@ -176,6 +184,7 @@ const CarWashReports = () => {
       setCustomStaff(null);
       setExpenseSummary(expPayload?.summary || null);
     } catch {
+      if (stale()) return;
       setSummary(null);
       setExpenseSummary(null);
       setJobs([]);
@@ -184,7 +193,7 @@ const CarWashReports = () => {
       setCustomService(null);
       setCustomStaff(null);
     } finally {
-      setLoading(false);
+      if (!stale()) setLoading(false);
     }
   }, [applied]);
 
@@ -435,6 +444,9 @@ const CarWashReports = () => {
         </button>
       </form>
 
+      {/* the last period's figures stay on screen, faded and inert, while the next one loads */}
+      {loading && <TableProgressBar />}
+      <div className={loading ? STALE_BODY_CLASS : undefined}>
       {/* ── SUMMARY BAR ────────────────────────────────────────────────────── */}
       <div className="mb-2 overflow-x-auto border border-slate-200 bg-white shadow-sm">
         <div className="flex min-h-8 flex-wrap items-center gap-x-5 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-600">
@@ -835,6 +847,7 @@ const CarWashReports = () => {
           </ReportTable>
         </div>
       )}
+      </div>
     </CarWashShell>
   );
 };

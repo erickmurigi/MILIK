@@ -1,6 +1,7 @@
 // Contract Management reports — one house-standard list page per report,
 // driven by the REPORTS config below (/clients/reports/:report).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { FaPrint, FaFileExcel, FaSyncAlt, FaSearch } from 'react-icons/fa';
@@ -148,10 +149,10 @@ const ClientReportPage = ({ reportKey }) => {
   const navigate = useNavigate();
   const { businessId } = useClientsAccess();
   const cfg = REPORTS[reportKey] || REPORTS['ar-aging'];
-  const [filters, setFilters] = useState(cfg.defaults);
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(cfg.limit || 50);
+  const [filters, setFilters] = useTabState(`/clients/reports/${reportKey}:filters`, cfg.defaults);
+  const [search, setSearch] = useTabState(`/clients/reports/${reportKey}:search`, '');
+  const [page, setPage] = useTabState(`/clients/reports/${reportKey}:page`, 1);
+  const [limit, setLimit] = useTabState(`/clients/reports/${reportKey}:limit`, cfg.limit || 50);
   const [isFetching, setIsFetching] = useState(false);
 
   const params = useMemo(() => {

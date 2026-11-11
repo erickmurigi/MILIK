@@ -1,5 +1,6 @@
 // Quotes & proformas: list, send, accept/decline, convert to a contract or an invoice.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
@@ -30,12 +31,12 @@ const Quotes = () => {
   const { options: clientOptions } = useBillingClients(businessId);
   const { settings } = useBillingSettings();
 
-  const [searchInput, setSearchInput] = useState('');
+  const [searchInput, setSearchInput] = useTabState('/clients/quotes:searchInput', '');
   const search = useDebounce(searchInput.trim(), 400);
-  const [status, setStatus] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(50);
+  const [status, setStatus] = useTabState('/clients/quotes:status', '');
+  const [clientId, setClientId] = useTabState('/clients/quotes:clientId', '');
+  const [page, setPage] = useTabState('/clients/quotes:page', 1);
+  const [limit, setLimit] = useTabState('/clients/quotes:limit', 50);
   const [modal, setModal] = useState(null);
 
   const filterKey = `${search}|${status}|${clientId}`;

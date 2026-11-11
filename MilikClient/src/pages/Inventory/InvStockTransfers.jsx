@@ -5,12 +5,16 @@ import { FaCheck, FaExchangeAlt, FaPlus, FaRedoAlt, FaTimes, FaTrash } from "rea
 import { toast } from "react-toastify";
 import { useConfirm } from "../../context/ConfirmContext";
 import InventoryShell from "./InventoryShell";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { inventoryApi } from "../../services/inventoryApi";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import { inputClass, labelClass } from "../../utils/formStyles";
+
+const EMPTY_ROWS = [];
 
 const STATUSES = ["draft", "in_transit", "partially_received", "received", "cancelled"];
 
@@ -51,7 +55,7 @@ const InvStockTransfers = () => {
     queryFn: async () => { const d = await inventoryApi.listProducts({ active: true, limit: 200 }); return Array.isArray(d) ? d : (d?.data ?? []); },
     staleTime: 5 * 60_000,
   });
-  const { data: transData, isLoading: loading, error, refetch } = useQuery({
+  const { data: transData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ['inv-transfers', statusFilter, page, pageSize],
     queryFn: async () => {
       const res = await inventoryApi.listTransfers({ status: statusFilter || undefined, page, limit: pageSize });
@@ -63,7 +67,8 @@ const InvStockTransfers = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load transfers"); }, [error]);
 
-  const transfers = transData?.transfers ?? [];
+  const transfers = transData?.transfers ?? EMPTY_ROWS;
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(transfers, loading, isPlaceholderData);
   const total = transData?.total ?? 0;
   const pages = Math.ceil(total / pageSize) || 1;
 
@@ -270,11 +275,12 @@ const InvStockTransfers = () => {
                 <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Received By</th>
                 <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Action</th>
               </tr>
+              {stale && <TableProgressBar colSpan={8} />}
             </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={8} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !transfers.length ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
+                <tr><td colSpan={8} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              ) : !displayRows.length ? (
                 <tr>
                   <td colSpan={8} className="px-3 py-14 text-center">
                     <FaExchangeAlt className="mx-auto mb-2 text-3xl text-slate-300" />
@@ -286,7 +292,7 @@ const InvStockTransfers = () => {
                     )}
                   </td>
                 </tr>
-              ) : transfers.map((t) => {
+              ) : displayRows.map((t) => {
                 const isSelected = selectedIds.has(t._id);
                 return (
                   <tr key={t._id}

@@ -27,7 +27,8 @@ import {
 // Get all leases
 export const getLeases = async (dispatch, business, status = null, tenant = null, unit = null) => {
   const businessKey = String(business || '');
-  if (!tenant && !unit) {
+  const isFullList = !status && !tenant && !unit;
+  if (isFullList) {
     const cache = store.getState().lease;
     if (isListCacheFresh(cache.loadedFor, cache.loadedAt, businessKey)) {
       return;
@@ -56,12 +57,12 @@ export const getLeases = async (dispatch, business, status = null, tenant = null
     }
     dispatch(getLeasesSuccess(list));
 
-    // Only stamp the company-wide cache when no per-entity filter is used.
-    // Tenant- or unit-scoped fetches return a partial list and must not
-    // mark the global cache as fresh.
-    if (!tenant && !unit) {
-      dispatch(setLeaseLoadMeta({ loadedFor: String(business || ''), loadedAt: Date.now() }));
-    }
+    // Only the unfiltered company-wide list may mark the cache fresh. A status-, tenant- or
+    // unit-scoped fetch just replaced the slice with a partial list, so clear the stamp too —
+    // otherwise the Agreements page skipped its full fetch and listed only those leases.
+    dispatch(setLeaseLoadMeta(isFullList
+      ? { loadedFor: String(business || ''), loadedAt: Date.now() }
+      : { loadedFor: null, loadedAt: 0 }));
 
     return scopedBody ?? list;
   } catch (err) {

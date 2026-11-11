@@ -57,7 +57,8 @@ import {
 } from "./invoiceTaxUtils";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { INV_STATUS_BADGE, INV_STATUS_BADGE_DEFAULT, fmtAmountKE } from "../../utils/invoiceStatus";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, getTabCache, setTabCache } from "../../hooks/useTabState";
+import { getDataVersion } from "../../utils/dataVersion";
 import { useTerm } from "../../hooks/useTerm";
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
@@ -664,9 +665,10 @@ function areEqual(prev, next) {
 const InvoiceTableRow = React.memo(InvoiceTableRowBase, areEqual);
 
 const EMPTY_ARRAY = [];
+const EMPTY_PAGE_SUMMARY = { pageItemCount: 0, pageTotalAmount: 0, pagePendingAmount: 0 };
+const UNMATCHED_PAGINATION = { page: 1, limit: 50, totalItems: 0, totalPages: 1 };
 
 const RentalInvoices = ({ initialOpenSingleBooking = false }) => {
-  const [pageSize, setPageSize] = useState(50);
   const termInvoices = useTerm("invoices");
   const termTenant = useTerm("tenant");
   const termTenants = useTerm("tenants");
@@ -676,13 +678,17 @@ const RentalInvoices = ({ initialOpenSingleBooking = false }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const dispatch = useDispatch();
+  // Rendered under /invoices/rental, /invoices/new and per-tenant /invoices/rental/:id — each tab
+  // keeps its own filters/page.
+  const tabRoute = location.pathname;
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, 50);
 
   const fromLedger     = location.state?.fromPropertyLedger;
   const ledgerProperty = location.state?.propertyName || "any";
   const initialFilters = fromLedger ? { ...emptyFilters, property: ledgerProperty } : emptyFilters;
 
   const [refreshTick, setRefreshTick] = useState(0);
-  const [appliedFilters, setAppliedFilters] = useTabState("/invoices/rental:appliedFilters", initialFilters);
+  const [appliedFilters, setAppliedFilters] = useTabState(`${tabRoute}:appliedFilters`, initialFilters);
   const [draftFilters, setDraftFilters] = useState(appliedFilters);
   // useCallback: prevents new function identity on every render so filter inputs don't re-render
   const setFilter = useCallback(
@@ -694,7 +700,7 @@ const RentalInvoices = ({ initialOpenSingleBooking = false }) => {
   const [selectAll, setSelectAll] = useState(false);
   const [showSmsModal, setShowSmsModal] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
-  const [currentPage, setCurrentPage] = useTabState("/invoices/rental:currentPage", 1);
+  const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
   const [bookingAction, setBookingAction] = useState("");
   const [bookingMenuOpen, setBookingMenuOpen] = useState(false);
   const bookingMenuBtnRef = useRef(null);
@@ -702,17 +708,14 @@ const RentalInvoices = ({ initialOpenSingleBooking = false }) => {
   const [showBatchBooking, setShowBatchBooking] = useState(false);
   const [invoiceDetailOpen, setInvoiceDetailOpen] = useState(false);
   const [activeInvoice, setActiveInvoice] = useState(null);
-  const [tenantInvoicesFromApi, setTenantInvoicesFromApi] = useState([]);
-  const [invoiceListPagination, setInvoiceListPagination] = useState({
-    page: 1,
-    limit: pageSize,
-    totalItems: 0,
-    totalPages: 1,
-  });
-  const [invoicePageSummary, setInvoicePageSummary] = useState({
-    pageItemCount: 0,
-    pageTotalAmount: 0,
-    pagePendingAmount: 0,
+  // The last loaded page, tagged with the exact query it answers (key) and kept in the tab cache so a
+  // tab revisit repaints it at once; rows are only shown while that key matches the current query.
+  const invoiceListCacheKey = `${tabRoute}:invoiceList`;
+  const [invoiceList, setInvoiceList] = useState(() => getTabCache(invoiceListCacheKey) || {
+    key: null,
+    data: EMPTY_ARRAY,
+    pagination: { page: 1, limit: pageSize, totalItems: 0, totalPages: 1 },
+    summary: EMPTY_PAGE_SUMMARY,
   });
   const [invoiceRevenueAccounts, setInvoiceRevenueAccounts] = useState([]);
   const [deletingInvoiceIds, setDeletingInvoiceIds] = useState([]);
@@ -885,57 +888,93 @@ setBatchBookingForm((prev) => ({ ...prev, taxCodeKey: prev.taxCodeKey || default
   );
   const appliedServerFilters = useMemo(() => JSON.parse(appliedServerFiltersKey), [appliedServerFiltersKey]);
 
+  // Property/unit filters are stored by name: until the store can resolve them, hold the fetch rather
+  // than send the query without them (unfiltered rows under a toolbar still showing the filter).
+  // Hold only while the lookup list is genuinely still loading. Once it has loaded and the name still
+  // doesn't resolve (renamed/removed property or unit), the filter matches nothing: show an empty
+  // result instead of waiting forever (useEntityCache's flags go stale after 2 min with no refetch).
+  const propertyFilterSet = Boolean(appliedFilters.property && appliedFilters.property !== "any");
+  const unitFilterSet = Boolean(appliedFilters.unit && appliedFilters.unit !== "any");
+  const propertyLookupLoading = useSelector((state) => Boolean(state.property?.loading));
+  const unitLookupLoading = useSelector((state) => Boolean(state.unit?.isFetching));
+  const propertyUnresolved = propertyFilterSet && !appliedServerFilters.propertyId;
+  const unitUnresolved = unitFilterSet && !appliedServerFilters.unitId;
+  const invoiceFilterPending = Boolean(
+    (propertyUnresolved && !propertiesLoaded && (propertyLookupLoading || propertiesFromStore.length === 0)) ||
+    (unitUnresolved && !unitsLoaded && (unitLookupLoading || unitsFromStore.length === 0))
+  );
+  const invoiceFilterUnmatched = !invoiceFilterPending && (propertyUnresolved || unitUnresolved);
+
+  const invoiceQuery = useMemo(() => (
+    currentCompany?._id && !invoiceFilterPending && !invoiceFilterUnmatched
+      ? { tenantId, business: currentCompany._id, page: currentPage, limit: pageSize, ...appliedServerFilters }
+      : null
+  ), [currentCompany?._id, invoiceFilterPending, invoiceFilterUnmatched, tenantId, currentPage, pageSize, appliedServerFilters]);
+  const invoiceQueryKey = invoiceQuery ? JSON.stringify(invoiceQuery) : "";
+
+  // A remembered page for this exact query, fetched under the current data version less than 30s
+  // ago, is reused as-is on a tab revisit (no request); any save in the app or a refresh forces a fetch.
+  const lastRefreshTickRef = useRef(refreshTick);
   useEffect(() => {
-    if (!currentCompany?._id) return;
+    if (!invoiceQuery) return;
+    const forced = lastRefreshTickRef.current !== refreshTick;
+    lastRefreshTickRef.current = refreshTick;
+    const cached = getTabCache(invoiceListCacheKey);
+    if (!forced && cached?.key === invoiceQueryKey && cached.version === getDataVersion() && Date.now() - cached.at < 30_000) {
+      return;
+    }
 
     let active = true;
+    const version = getDataVersion();
+    const remember = (entry) => {
+      const stamped = { ...entry, version, at: Date.now() };
+      setTabCache(invoiceListCacheKey, stamped);
+      setInvoiceList(stamped);
+    };
     const loadInvoices = async () => {
       try {
-        const payload = await getTenantInvoices({
-          tenantId,
-          business: currentCompany._id,
-          includeSnapshots: true,
-          paginate: true,
-          page: currentPage,
-          limit: pageSize,
-          ...appliedServerFilters,
-        });
+        const payload = await getTenantInvoices({ ...invoiceQuery, includeSnapshots: true, paginate: true });
         // Ignore a slower, superseded response (fast page flips / filter changes).
         if (!active) return;
 
-        setTenantInvoicesFromApi(Array.isArray(payload?.data) ? payload.data : []);
-        setInvoiceListPagination({
-          page: Number(payload?.pagination?.page || currentPage || 1),
-          limit: Number(payload?.pagination?.limit || pageSize),
-          totalItems: Number(payload?.pagination?.totalItems || 0),
-          totalPages: Number(payload?.pagination?.totalPages || 1),
-        });
-        setInvoicePageSummary({
-          pageItemCount: Number(payload?.summary?.pageItemCount || 0),
-          pageTotalAmount: Number(payload?.summary?.pageTotalAmount || 0),
-          pagePendingAmount: Number(payload?.summary?.pagePendingAmount || 0),
+        remember({
+          key: invoiceQueryKey,
+          data: Array.isArray(payload?.data) ? payload.data : [],
+          pagination: {
+            page: Number(payload?.pagination?.page || invoiceQuery.page || 1),
+            limit: Number(payload?.pagination?.limit || invoiceQuery.limit),
+            totalItems: Number(payload?.pagination?.totalItems || 0),
+            totalPages: Number(payload?.pagination?.totalPages || 1),
+          },
+          summary: {
+            pageItemCount: Number(payload?.summary?.pageItemCount || 0),
+            pageTotalAmount: Number(payload?.summary?.pageTotalAmount || 0),
+            pagePendingAmount: Number(payload?.summary?.pagePendingAmount || 0),
+          },
         });
       } catch (error) {
         if (!active) return;
         console.error("Failed to load tenant invoices:", error);
-        setTenantInvoicesFromApi([]);
-        setInvoiceListPagination({
-          page: 1,
-          limit: pageSize,
-          totalItems: 0,
-          totalPages: 1,
-        });
-        setInvoicePageSummary({
-          pageItemCount: 0,
-          pageTotalAmount: 0,
-          pagePendingAmount: 0,
+        remember({
+          key: invoiceQueryKey,
+          data: [],
+          pagination: { page: 1, limit: invoiceQuery.limit, totalItems: 0, totalPages: 1 },
+          summary: EMPTY_PAGE_SUMMARY,
         });
       }
     };
 
     loadInvoices();
     return () => { active = false; };
-  }, [currentCompany?._id, tenantId, refreshTick, currentPage, appliedServerFilters, pageSize]);
+  }, [invoiceQuery, invoiceQueryKey, invoiceListCacheKey, refreshTick]);
+
+  const invoiceListIsCurrent = invoiceFilterUnmatched || (invoiceQueryKey !== "" && invoiceList.key === invoiceQueryKey);
+  const tenantInvoicesFromApi = invoiceListIsCurrent && !invoiceFilterUnmatched ? invoiceList.data : EMPTY_ARRAY;
+  // the pager keeps the last known totals while the next page loads
+  const invoiceListPagination = invoiceFilterUnmatched
+    ? UNMATCHED_PAGINATION
+    : invoiceList.pagination;
+  const invoicePageSummary = invoiceListIsCurrent && !invoiceFilterUnmatched ? invoiceList.summary : EMPTY_PAGE_SUMMARY;
 
   const uniqueProperties = useMemo(() => {
     return [
@@ -1067,9 +1106,11 @@ setBatchBookingForm((prev) => ({ ...prev, taxCodeKey: prev.taxCodeKey || default
   const endIndex = totalFilteredCount === 0 ? 0 : Math.min(startIndex + filteredInvoices.length, totalFilteredCount);
   const currentPageInvoices = filteredInvoices;
 
+// only against totals for the current query — the placeholder totals before the first load would
+// otherwise snap the remembered page back to 1 on every tab revisit
 useEffect(() => {
-  if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-}, [currentPage, safeCurrentPage]);
+  if (invoiceListIsCurrent && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
+}, [invoiceListIsCurrent, currentPage, safeCurrentPage, setCurrentPage]);
 
 const visibleInvoiceKeys = useMemo(
   () => currentPageInvoices.map((invoice) => invoice.key),
@@ -2335,6 +2376,7 @@ const createInvoiceForTenant = async (
               ]}
               rows={currentPageInvoices}
               rowKey="key"
+              loading={!invoiceListIsCurrent}
               empty={tenantId ? "Create invoices from billing schedule." : "Create invoices and apply filters to see results."}
               checkboxes
               allChecked={currentPageInvoices.length > 0 && selectAll}

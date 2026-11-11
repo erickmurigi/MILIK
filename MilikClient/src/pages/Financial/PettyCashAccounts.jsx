@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useTabState } from "../../hooks/useTabState";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -45,8 +46,8 @@ const PettyCashAccounts = () => {
   const [accounts, setAccounts] = useState([]);
   const [coas, setCoas] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [search, setSearch] = useTabState("/accounts/petty-cash/accounts:search", "");
+  const [statusFilter, setStatusFilter] = useTabState("/accounts/petty-cash/accounts:statusFilter", "");
 
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);

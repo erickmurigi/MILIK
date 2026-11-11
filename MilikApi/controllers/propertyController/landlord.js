@@ -326,7 +326,8 @@ export const getLandlords = async (req, res, next) => {
 
     const baseMatch = { business: businessId, landlord: { $in: landlordIds } };
 
-    const [propertyCountRows, statementRows] = await Promise.all([
+    // property counts, open statement balances and last SMS/email dates in one parallel round
+    const [propertyCountRows, statementRows, lastSmsByLandlord] = await Promise.all([
       Property.aggregate([
         { $match: { business: businessId } },
         { $unwind: "$landlords" },
@@ -347,6 +348,7 @@ export const getLandlords = async (req, res, next) => {
         },
         { $group: { _id: "$landlord", balance: { $sum: "$balanceDue" } } },
       ]),
+      getLastSentByRecord({ businessId, contextTypes: ["landlord_bulk"], recordIds: landlordIds }),
     ]);
 
     const activeCounts = new Map();
@@ -370,7 +372,6 @@ export const getLandlords = async (req, res, next) => {
       };
     });
 
-    const lastSmsByLandlord = await getLastSentByRecord({ businessId, contextTypes: ["landlord_bulk"], recordIds: landlordsWithCounts.map((l) => l._id) });
     const dataWithSms = landlordsWithCounts.map((l) => ({ ...l, lastSmsAt: lastSmsByLandlord.get(String(l._id))?.sms || null, lastEmailAt: lastSmsByLandlord.get(String(l._id))?.email || null }));
 
     return res.status(200).json({

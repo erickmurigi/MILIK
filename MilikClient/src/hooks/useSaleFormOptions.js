@@ -48,6 +48,13 @@ export default function useSaleFormOptions(biz) {
     [saleSettings]
   );
 
+  // Active charge types for the additional-charges editor (ChargesEditor.jsx) on offer/deal forms —
+  // empty for any business that hasn't configured any, so that editor renders nothing for them.
+  const chargeTypeOptions = useMemo(
+    () => (saleSettings?.saleChargeTypes ?? []).filter((c) => c.isActive !== false).map((c) => ({ value: c.code, label: c.name })),
+    [saleSettings]
+  );
+
   const agents = useMemo(() => agentsData?.data ?? [], [agentsData]);
   const agentFormOptions = useMemo(() => agents.map((a) => ({ value: a._id, label: `${a.fullName} (${a.agentNumber})` })), [agents]);
   const agentFilterOptions = useMemo(() => agents.map((a) => ({ value: a._id, label: a.fullName })), [agents]);
@@ -58,5 +65,5 @@ export default function useSaleFormOptions(biz) {
   const advocates = useMemo(() => advocatesData?.data ?? [], [advocatesData]);
   const advocateFormOptions = useMemo(() => advocates.map((a) => ({ value: a._id, label: a.firm ? `${a.fullName} (${a.firm})` : a.fullName })), [advocates]);
 
-  return { saleSettings, settingsPending, propertyTypeOptions, propertyTypeDefs, agentFormOptions, agentFilterOptions, ownerFormOptions, advocateFormOptions };
+  return { saleSettings, settingsPending, propertyTypeOptions, propertyTypeDefs, chargeTypeOptions, agentFormOptions, agentFilterOptions, ownerFormOptions, advocateFormOptions };
 }

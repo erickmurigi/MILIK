@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { printTabularList } from "../../utils/printList";
 import { useSelector } from "react-redux";
@@ -7,6 +7,8 @@ import { hasCompanyPermission } from "../../utils/permissions";
 import { FaChevronDown, FaChevronRight, FaFileDownload, FaFilePdf, FaSyncAlt } from "react-icons/fa";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { getCashFlowReport } from "../../redux/apiCalls";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { selectAllProperties } from "../../redux/selectors";
 
 const GRN = "#0B3B2E";
@@ -140,20 +142,26 @@ const CashFlowReport = () => {
   const [report, setReport] = useState(null);
   const [filters, setFilters] = useTabState("/accounts/cash-flow:filters", () => ({ startDate: firstDayOfMonth(), endDate: todayString() }));
 
+  const loadReportReqRef = useRef(0);
   const loadReport = useCallback(async () => {
     if (!businessId) return;
+    const requestId = ++loadReportReqRef.current;
     setLoading(true);
     try {
       const data = await getCashFlowReport({ business: businessId, startDate: filters.startDate, endDate: filters.endDate });
+      if (requestId !== loadReportReqRef.current) return; // superseded by a newer request
       setReport(data);
     } catch (err) {
       toast.error(err?.response?.data?.error || err?.message || "Failed to load cash flow report");
     } finally {
-      setLoading(false);
+      if (requestId === loadReportReqRef.current) setLoading(false);
     }
   }, [businessId, filters.startDate, filters.endDate]);
 
   useEffect(() => { loadReport(); }, [loadReport]);
+  // loading without blanking: a new range keeps the last report faded until the new one arrives
+  const reportRows = useMemo(() => (report ? [report] : undefined), [report]);
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(reportRows, loading);
 
   const summary = report?.summary || {};
   const operating = report?.operating || { items: [], totalInflows: 0, totalOutflows: 0, net: 0 };
@@ -343,14 +351,15 @@ const CashFlowReport = () => {
             </div>
           )}
 
+          {stale && <TableProgressBar />}
           {/* ── Scrollable content ───────────────────────────────────────────── */}
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {loading ? (
-              <div className="flex h-40 items-center justify-center text-xs font-semibold text-slate-400">
+            {showSpinner ? (
+              <div className={`flex h-40 items-center justify-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>
                 Loading cash flow data…
               </div>
             ) : (
-              <>
+              <div className={stale ? STALE_BODY_CLASS : undefined}>
                 {/* Three cash-flow sections */}
                 <CashSection title="Operating Activities" accentColor={GRN} {...operating} />
                 <CashSection title="Investing Activities" accentColor="#7c3aed" {...investing} />
@@ -409,7 +418,7 @@ const CashFlowReport = () => {
                     </div>
                   </div>
                 )}
-              </>
+              </div>
             )}
           </div>
         </div>

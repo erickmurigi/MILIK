@@ -14,6 +14,8 @@ import { useConfirm } from "../../context/ConfirmContext";
 import CwSmsModal from "./CwSmsModal";
 import { clearDraft, readDraft, writeDraft } from "../../hooks/useFormDraft";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import PaginationBar from "../../components/PaginationBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
@@ -403,7 +405,11 @@ const CarWashJobs = () => {
   const [pageSize, setPageSize] = useTabState("/carwash/jobs:pageSize", DEFAULT_PAGE_SIZE);
   const [page, setPage] = useTabState("/carwash/jobs:page", 1);
   const [pagination, setPagination] = useState({ page: 1, limit: DEFAULT_PAGE_SIZE, total: 0, pages: 1 });
-  const [loading, setLoading] = useState(false);
+  // starts true so a (re)mount shows Loading rather than flashing "no jobs" before the first reply
+  const [loading, setLoading] = useState(true);
+  // which filter/page the rows on screen belong to: while another one loads they show faded, but a
+  // plain refresh of the same view keeps them live
+  const [loadedJobsKey, setLoadedJobsKey] = useState(null);
   const [modalUnpaidJobs, setModalUnpaidJobs] = useState([]);
   const [smsTarget, setSmsTarget] = useState(null);
   const [smsBody, setSmsBody] = useState("");
@@ -480,8 +486,14 @@ const CarWashJobs = () => {
   useEffect(() => { cashbookDefaultsRef.current = cashbookDefaults; }, [cashbookDefaults]);
   const loadJobsRef = useRef(null);
   const updatingJobsRef = useRef(new Set());
+  const jobsRequestRef = useRef(0);
+  const jobsKey = useMemo(() => JSON.stringify([appliedFilters, page, pageSize]), [appliedFilters, page, pageSize]);
+  const jobsRefreshing = loading && loadedJobsKey !== jobsKey;
+  const { displayRows: jobsShown, stale: jobsStale, showSpinner: jobsSpinner, spinnerVisible: jobsSpinnerVisible } = useStaleRows(jobs, loading && !jobs.length, jobsRefreshing);
 
   const loadJobs = useCallback(async () => {
+    // latest request wins: a slow reply for an older filter/page must not overwrite a newer one
+    const requestId = ++jobsRequestRef.current;
     setLoading(true);
     try {
       const paymentFilter = appliedFilters.paymentStatus || "";
@@ -499,16 +511,18 @@ const CarWashJobs = () => {
         limit: pageSize,
         page,
       });
+      if (requestId !== jobsRequestRef.current) return;
       setJobs(normalizeListPayload(jobPayload, "jobs"));
+      setLoadedJobsKey(jobsKey);
       setPagination(jobPayload?.pagination || { page, limit: pageSize, total: normalizeListPayload(jobPayload, "jobs").length, pages: 1 });
       setSelectedIds([]);
       setExpandedIds([]);
     } catch {
-      toast.error("Failed to load Car Wash jobs");
+      if (requestId === jobsRequestRef.current) toast.error("Failed to load Car Wash jobs");
     } finally {
-      setLoading(false);
+      if (requestId === jobsRequestRef.current) setLoading(false);
     }
-  }, [appliedFilters, page, pageSize]);
+  }, [appliedFilters, page, pageSize, jobsKey]);
   useEffect(() => { loadJobsRef.current = loadJobs; }, [loadJobs]);
 
   const load = useCallback(() => loadJobsRef.current?.(), []);
@@ -1304,8 +1318,12 @@ const CarWashJobs = () => {
 
       <div className="flex flex-col flex-1 min-h-0 border border-slate-200 bg-white shadow-sm">
         {/* ── Mobile card list ─────────────────────────────────────────── */}
-        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200">
-          {jobs.length ? jobs.map((job) => (
+        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
+          {jobsStale && <TableProgressBar />}
+          <div className={`divide-y divide-slate-200 ${jobsStale ? STALE_BODY_CLASS : ""}`}>
+          {jobsSpinner ? (
+            <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${jobsSpinnerVisible ? "" : "invisible"}`}>Loading…</div>
+          ) : jobsShown.length ? jobsShown.map((job) => (
             <MobileJobCard
               key={job._id}
               job={job}
@@ -1327,6 +1345,7 @@ const CarWashJobs = () => {
           )) : (
             <div className="py-10 text-center text-xs font-semibold text-slate-500">No Car Wash jobs recorded for this date.</div>
           )}
+          </div>
         </div>
 
         {/* ── Desktop table ─────────────────────────────────────────────── */}
@@ -1345,6 +1364,8 @@ const CarWashJobs = () => {
             ]}
             rows={jobs}
             rowKey="_id"
+            loading={loading && !jobs.length}
+            refreshing={jobsRefreshing}
             minWidth="1120px"
             empty="No Car Wash jobs recorded for this date."
             checkboxes

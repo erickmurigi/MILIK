@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { FaBan, FaCheck, FaEdit, FaEnvelope, FaFileAlt, FaFileImport, FaHandshake, FaHistory, FaMoneyBillWave, FaPlus, FaPrint, FaRedoAlt, FaSms, FaTimes, FaTrash } from "react-icons/fa";
@@ -286,12 +286,12 @@ const SaleBuyers = () => {
   const [sourceFilter,  setSourceFilter]  = useTabState("/sale/buyers:sourceFilter", "");
   const [page,          setPage]          = useTabState("/sale/buyers:page", 1);
   const [pageSize,      setPageSize]      = useTabState("/sale/buyers:pageSize", PAGE_SIZE);
-  const [panelTab,      setPanelTab]      = useState("profile");
+  const [panelTab,      setPanelTab]      = useTabState("/sale/buyers:panelTab", "profile");
 
   const biz = currentCompany?._id;
   const BUYER_COLUMNS = useMemo(() => buyerColumns(T), [T]);
 
-  const { data: buyersData, isLoading: loading, isFetching, error } = useQuery({
+  const { data: buyersData, isLoading: loading, isFetching, error, isPlaceholderData } = useQuery({
     queryKey: ["sale-buyers", biz, debouncedSearch, kycFilter, sourceFilter, page, pageSize],
     queryFn:  () => saleApi.listBuyers({ business: biz, search: debouncedSearch, kycStatus: kycFilter, source: sourceFilter, page, limit: pageSize }),
     enabled:  !!biz,
@@ -324,7 +324,13 @@ const SaleBuyers = () => {
     if (updated) setSelected(updated);
   }, [buyers]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { setPanelTab("profile"); }, [selectedId]);
+  // back to Profile only when a different buyer is picked â€” not on remount, so a tab revisit keeps the open sub-tab
+  const panelBuyerRef = useRef(selectedId);
+  useEffect(() => {
+    if (panelBuyerRef.current === selectedId) return;
+    panelBuyerRef.current = selectedId;
+    setPanelTab("profile");
+  }, [selectedId, setPanelTab]);
 
   const invalidate = useCallback(() => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["sale-buyers", biz] }),
@@ -549,6 +555,7 @@ const SaleBuyers = () => {
             columns={BUYER_COLUMNS}
             rows={buyers}
             loading={loading}
+            refreshing={isPlaceholderData}
             empty={`No ${T.saleBuyers.toLowerCase()} found.`}
             minWidth={640}
             onRowClick={handleSelectRow}

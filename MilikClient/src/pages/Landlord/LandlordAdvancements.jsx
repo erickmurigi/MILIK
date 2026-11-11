@@ -1,5 +1,5 @@
 ﻿
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
@@ -82,6 +82,7 @@ const STATUS_STYLES = {
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
 import ListToolbar from "../../components/common/ListToolbar";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 
 const TYPE_OPTIONS = [
@@ -129,7 +130,7 @@ const LandlordAdvancements = () => {
   const [rows, setRows] = useState([]);
   const [serverTotal, setServerTotal] = useState(0);
   const [serverPages, setServerPages] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/landlords/advancement:pageSize", 50);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [glAdvancement, setGlAdvancement] = useState(null);
@@ -154,8 +155,10 @@ const LandlordAdvancements = () => {
     if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
   }, [dispatch, currentCompany?._id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const loadRowsReqRef = useRef(0);
   const loadRows = useCallback(async () => {
     if (!currentCompany?._id) return;
+    const requestId = ++loadRowsReqRef.current;
     setLoading(true);
     try {
       const result = await getLandlordAdvancements({
@@ -168,13 +171,14 @@ const LandlordAdvancements = () => {
         page: currentPage,
         limit: pageSize,
       });
+      if (requestId !== loadRowsReqRef.current) return; // superseded by a newer request
       setRows(Array.isArray(result.data) ? result.data : []);
       setServerTotal(result.total ?? 0);
       setServerPages(result.pages ?? 1);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to load landlord advances");
     } finally {
-      setLoading(false);
+      if (requestId === loadRowsReqRef.current) setLoading(false);
     }
   }, [currentCompany?._id, debouncedSearch, filters.status, filters.landlordId, filters.advanceType, currentPage, pageSize]);
 
@@ -184,7 +188,7 @@ const LandlordAdvancements = () => {
 
   const safeCurrentPage = Math.min(currentPage, serverPages);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [debouncedSearch, filters.status, filters.landlordId, filters.advanceType]);
 
@@ -444,7 +448,7 @@ const LandlordAdvancements = () => {
             ]}
             rows={rows}
             rowKey="_id"
-            loading={loading && rows.length === 0}
+            loading={loading}
             empty="No landlord advances found."
             renderExpanded={(row) => {
               if (row.advanceType !== "future_recoverable") {

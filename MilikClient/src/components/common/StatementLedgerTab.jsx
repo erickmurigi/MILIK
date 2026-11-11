@@ -29,6 +29,8 @@
  *                           (tenant statements put the security deposit account here)
  *  from/to/typeFilter, onFromChange/onToChange/onTypeFilterChange – controlled
  *                         filter state; falls back to local state if omitted
+ *  refreshing          – statementData is the previous range's while a new one loads:
+ *                         rows render faded/inert under a progress bar (Milik loading standard)
  */
 
 import React, { useState, useMemo, useCallback, useRef, useEffect } from "react";
@@ -36,6 +38,8 @@ import AppSelect from "./AppSelect";
 import { FaLink } from "react-icons/fa";
 import { fmtDate } from "../../utils/dates";
 import { useTerm } from "../../hooks/useTerm";
+import { STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "./TableProgressBar";
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const formatInputDate = (d) => {
@@ -99,6 +103,7 @@ export default function StatementLedgerTab({
   onFromChange,
   onToChange,
   onTypeFilterChange,
+  refreshing = false,
 }) {
   const termRent = useTerm("rent");
 
@@ -392,8 +397,9 @@ export default function StatementLedgerTab({
                 </th>
               ))}
             </tr>
+            {refreshing && <TableProgressBar colSpan={7} />}
           </thead>
-          <tbody>
+          <tbody className={refreshing ? STALE_BODY_CLASS : undefined}>
 
             {/* Opening balance row */}
             {hasBbf && (

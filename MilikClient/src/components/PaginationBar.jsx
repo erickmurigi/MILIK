@@ -15,6 +15,10 @@ import { FaChevronLeft, FaChevronRight } from 'react-icons/fa';
  *   label            — noun after count, e.g. "tenants" (default: "records")
  *   leftExtra        — optional ReactNode rendered after the count, e.g. a "Selected N" chip —
  *                       the Milik standard spot for bulk-selection status, not the toolbar
+ *   onPrefetch(n)    — optional: called when the pointer/focus lands on a page button, so the
+ *                       page can load page n before the click (usePagedList's prefetchPage).
+ *                       Pages that pass it handle overlapping loads (latest reply wins), so page
+ *                       buttons stay clickable while loading instead of locking.
  */
 
 export const PAGE_SIZES = [25, 50, 100, 200, 500, 1000];
@@ -46,11 +50,14 @@ const PaginationBar = ({
   pageSizes = PAGE_SIZES,
   label = 'records',
   leftExtra = null,
+  onPrefetch,
 }) => {
   const safe = Math.min(Math.max(page, 1), pages || 1);
   const from = total > 0 ? (safe - 1) * pageSize + 1 : 0;
   const to   = total > 0 ? Math.min(safe * pageSize, total) : 0;
   const buttons = pageButtons(safe, pages || 1);
+  const navLocked = loading && !onPrefetch;
+  const warm = (n) => (onPrefetch ? () => { if (n !== safe && n >= 1 && n <= pages) onPrefetch(n); } : undefined);
 
   return (
     <div className="flex-shrink-0 sticky bottom-0 z-20 bg-white border-t border-gray-200 px-3 py-1 flex items-center justify-between min-h-9 gap-2">
@@ -83,7 +90,9 @@ const PaginationBar = ({
         <button
           type="button"
           onClick={() => onPageChange(Math.max(safe - 1, 1))}
-          disabled={safe <= 1 || loading}
+          onMouseEnter={warm(safe - 1)}
+          onFocus={warm(safe - 1)}
+          disabled={safe <= 1 || navLocked}
           className="p-1 rounded hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-gray-700"
           aria-label="Previous page"
         >
@@ -99,7 +108,9 @@ const PaginationBar = ({
                 key={b}
                 type="button"
                 onClick={() => onPageChange(b)}
-                disabled={loading}
+                onMouseEnter={warm(b)}
+                onFocus={warm(b)}
+                disabled={navLocked}
                 className={`min-w-[24px] px-1.5 py-0.5 rounded text-xs font-bold transition-colors ${
                   safe === b
                     ? 'bg-[#F5821F] text-white'
@@ -115,7 +126,9 @@ const PaginationBar = ({
         <button
           type="button"
           onClick={() => onPageChange(Math.min(safe + 1, pages))}
-          disabled={safe >= pages || loading}
+          onMouseEnter={warm(safe + 1)}
+          onFocus={warm(safe + 1)}
+          disabled={safe >= pages || navLocked}
           className="p-1 rounded hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-gray-700"
           aria-label="Next page"
         >

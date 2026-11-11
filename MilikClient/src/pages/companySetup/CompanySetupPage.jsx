@@ -40,6 +40,8 @@ import {
 import { getChartOfAccounts, getCompany, getSmsLogs, updateCompany } from "../../redux/apiCalls";
 import { adminRequests } from "../../utils/requestMethods";
 import PaginationBar from "../../components/PaginationBar";
+import TableProgressBar from "../../components/common/TableProgressBar";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import { COMPANY_OPERATING_MODES, LIVE_MODULE_KEYS, MODULE_LABELS, hasCompanyModule, normalizeCompanyModules, normalizeCompanyOperatingMode } from "../../utils/companyModules";
 import { isCashbookAccount } from "../../utils/cashbookUtils";
 import { useConfirm } from "../../context/ConfirmContext";
@@ -1269,6 +1271,9 @@ export default function CompanySetupPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
+  // The page is mounted under several /company-setup/* routes (one tab each): key tab state by the real
+  // route so tabs don't share it and closing one clears only its own.
+  const tabRoute = location.pathname;
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
   const isSystemAdmin = Boolean(currentUser?.isSystemAdmin || currentUser?.superAdminAccess);
@@ -1284,11 +1289,11 @@ export default function CompanySetupPage() {
   const [cashbookOptions, setCashbookOptions] = useState([]);
   const [company, setCompany] = useState(normalizeForm(currentCompany));
   const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [selectedPaymentConfigId, setSelectedPaymentConfigId] = useTabState("/company-setup:selectedPaymentConfigId", PAYMENT_DRAFT_ID);
+  const [selectedPaymentConfigId, setSelectedPaymentConfigId] = useTabState(`${tabRoute}:selectedPaymentConfigId`, PAYMENT_DRAFT_ID);
   const [paymentForm, setPaymentForm] = useState(createBlankPaymentForm(1));
-  const [selectedEmailProfileId, setSelectedEmailProfileId] = useTabState("/company-setup:selectedEmailProfileId", EMAIL_DRAFT_ID);
+  const [selectedEmailProfileId, setSelectedEmailProfileId] = useTabState(`${tabRoute}:selectedEmailProfileId`, EMAIL_DRAFT_ID);
   const [emailForm, setEmailForm] = useState(createBlankEmailForm(1, currentCompany?.companyName || ""));
-  const [selectedSmsProfileId, setSelectedSmsProfileId] = useTabState("/company-setup:selectedSmsProfileId", SMS_DRAFT_ID);
+  const [selectedSmsProfileId, setSelectedSmsProfileId] = useTabState(`${tabRoute}:selectedSmsProfileId`, SMS_DRAFT_ID);
   const [smsForm, setSmsForm] = useState(createBlankSmsForm(1));
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
@@ -1309,22 +1314,22 @@ export default function CompanySetupPage() {
   const [emailTemplateStatusFilter, setEmailTemplateStatusFilter] = useState("all");
   const [emailTemplatesModeFilter, setEmailTemplatesModeFilter] = useState("all");
   const [emailProfileSearch, setEmailProfileSearch] = useState("");
-  const [smsProfileSearch, setSmsProfileSearch] = useTabState("/company-setup:smsProfileSearch", "");
-  const [emailSubTab, setEmailSubTab] = useTabState("/company-setup:emailSubTab", "profiles");
+  const [smsProfileSearch, setSmsProfileSearch] = useTabState(`${tabRoute}:smsProfileSearch`, "");
+  const [emailSubTab, setEmailSubTab] = useTabState(`${tabRoute}:emailSubTab`, "profiles");
   const [emailLogs, setEmailLogs] = useState([]);
   const [emailLogsLoading, setEmailLogsLoading] = useState(false);
-  const [emailLogsSearch, setEmailLogsSearch] = useTabState("/company-setup:emailLogsSearch", "");
-  const [emailLogsPage, setEmailLogsPage] = useTabState("/company-setup:emailLogsPage", 1);
-  const [EMAIL_LOGS_PAGE_SIZE, setEmailLogsPageSize] = useTabState("/company-setup:emailLogsPageSize", 50);
+  const [emailLogsSearch, setEmailLogsSearch] = useTabState(`${tabRoute}:emailLogsSearch`, "");
+  const [emailLogsPage, setEmailLogsPage] = useTabState(`${tabRoute}:emailLogsPage`, 1);
+  const [EMAIL_LOGS_PAGE_SIZE, setEmailLogsPageSize] = useTabState(`${tabRoute}:emailLogsPageSize`, 50);
   const [smsLogs, setSmsLogs] = useState([]);
   const [smsLogsLoading, setSmsLogsLoading] = useState(false);
-  const [smsLogsSearch, setSmsLogsSearch] = useTabState("/company-setup:smsLogsSearch", "");
-  const [smsLogsPage, setSmsLogsPage] = useTabState("/company-setup:smsLogsPage", 1);
-  const [SMS_LOGS_PAGE_SIZE, setSmsLogsPageSize] = useTabState("/company-setup:smsLogsPageSize", 50);
-  const [paymentSearch, setPaymentSearch] = useTabState("/company-setup:paymentSearch", "");
-  const [paymentSubTab, setPaymentSubTab] = useTabState("/company-setup:paymentSubTab", "paybill");
+  const [smsLogsSearch, setSmsLogsSearch] = useTabState(`${tabRoute}:smsLogsSearch`, "");
+  const [smsLogsPage, setSmsLogsPage] = useTabState(`${tabRoute}:smsLogsPage`, 1);
+  const [SMS_LOGS_PAGE_SIZE, setSmsLogsPageSize] = useTabState(`${tabRoute}:smsLogsPageSize`, 50);
+  const [paymentSearch, setPaymentSearch] = useTabState(`${tabRoute}:paymentSearch`, "");
+  const [paymentSubTab, setPaymentSubTab] = useTabState(`${tabRoute}:paymentSubTab`, "paybill");
   const [coopModalOpen, setCoopModalOpen] = useState(false);
-  const [selectedCoopConfigId, setSelectedCoopConfigId] = useTabState("/company-setup:selectedCoopConfigId", "__new_coop__");
+  const [selectedCoopConfigId, setSelectedCoopConfigId] = useTabState(`${tabRoute}:selectedCoopConfigId`, "__new_coop__");
   const [savingCoop, setSavingCoop] = useState(false);
   const COOP_DRAFT_ID = "__new_coop__";
   const [coopForm, setCoopForm] = useState({
@@ -1334,7 +1339,7 @@ export default function CompanySetupPage() {
     hasConnectionPassword: false, connectionPasswordMasked: "",
   });
   const [kcbModalOpen, setKcbModalOpen] = useState(false);
-  const [selectedKcbConfigId, setSelectedKcbConfigId] = useTabState("/company-setup:selectedKcbConfigId", "__new_kcb__");
+  const [selectedKcbConfigId, setSelectedKcbConfigId] = useTabState(`${tabRoute}:selectedKcbConfigId`, "__new_kcb__");
   const [savingKcb, setSavingKcb] = useState(false);
   const KCB_DRAFT_ID = "__new_kcb__";
   const [kcbForm, setKcbForm] = useState({
@@ -1344,7 +1349,7 @@ export default function CompanySetupPage() {
     hasConsumerKey: false, consumerKeyMasked: "", hasConsumerSecret: false, consumerSecretMasked: "",
   });
   const [equityModalOpen, setEquityModalOpen] = useState(false);
-  const [selectedEquityConfigId, setSelectedEquityConfigId] = useTabState("/company-setup:selectedEquityConfigId", "__new_equity__");
+  const [selectedEquityConfigId, setSelectedEquityConfigId] = useTabState(`${tabRoute}:selectedEquityConfigId`, "__new_equity__");
   const [savingEquity, setSavingEquity] = useState(false);
   const EQUITY_DRAFT_ID = "__new_equity__";
   const [equityForm, setEquityForm] = useState({
@@ -1355,26 +1360,33 @@ export default function CompanySetupPage() {
     hasPrivateKey: false, hasIpnPassword: false, ipnPasswordMasked: "",
   });
   const [taxConfig, setTaxConfig] = useState(normalizeTaxConfiguration());
-  const [activityView, setActivityView] = useTabState("/company-setup:activityView", "activities");
-  const [activityCategory, setActivityCategory] = useTabState("/company-setup:activityCategory", "all");
-  const [activitySeverity, setActivitySeverity] = useTabState("/company-setup:activitySeverity", "all");
-  const [activityActor, setActivityActor] = useTabState("/company-setup:activityActor", "");
-  const [activityDateFrom, setActivityDateFrom] = useTabState("/company-setup:activityDateFrom", "");
-  const [activityDateTo, setActivityDateTo] = useTabState("/company-setup:activityDateTo", "");
-  const [activitySearch, setActivitySearch] = useTabState("/company-setup:activitySearch", "");
+  const [activityView, setActivityView] = useTabState(`${tabRoute}:activityView`, "activities");
+  const [activityCategory, setActivityCategory] = useTabState(`${tabRoute}:activityCategory`, "all");
+  const [activitySeverity, setActivitySeverity] = useTabState(`${tabRoute}:activitySeverity`, "all");
+  const [activityActor, setActivityActor] = useTabState(`${tabRoute}:activityActor`, "");
+  const [activityDateFrom, setActivityDateFrom] = useTabState(`${tabRoute}:activityDateFrom`, "");
+  const [activityDateTo, setActivityDateTo] = useTabState(`${tabRoute}:activityDateTo`, "");
+  const [activitySearch, setActivitySearch] = useTabState(`${tabRoute}:activitySearch`, "");
   const [auditLogs, setAuditLogs] = useState([]);
   const [userSessions, setUserSessions] = useState([]);
   const [loadingAudit, setLoadingAudit] = useState(false);
   const [exportingActivity, setExportingActivity] = useState(false);
   const [activityRefreshKey, setActivityRefreshKey] = useState(0);
-  const [activitiesPage, setActivitiesPage] = useTabState("/company-setup:activitiesPage", 1);
-  const [sessionsPage, setSessionsPage] = useTabState("/company-setup:sessionsPage", 1);
+  const [activitiesPage, setActivitiesPage] = useTabState(`${tabRoute}:activitiesPage`, 1);
+  const [sessionsPage, setSessionsPage] = useTabState(`${tabRoute}:sessionsPage`, 1);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [ACTIVITIES_PAGE_SIZE, setActivitiesPageSize] = useTabState("/company-setup:activitiesPageSize", 50);
-  const [SESSIONS_PAGE_SIZE, setSessionsPageSize] = useTabState("/company-setup:sessionsPageSize", 50);
+  const [ACTIVITIES_PAGE_SIZE, setActivitiesPageSize] = useTabState(`${tabRoute}:activitiesPageSize`, 50);
+  const [SESSIONS_PAGE_SIZE, setSessionsPageSize] = useTabState(`${tabRoute}:sessionsPageSize`, 50);
 
   const activeTab = PATH_TAB_MAP[location.pathname] || "details";
-  const activeSmsSection = validSmsSections.has(searchParams.get("smsTab")) ? searchParams.get("smsTab") : "configuration";
+  // ?smsTab= is dropped when the tab bar navigates back (pathname only) — fall back to the last one shown
+  const [savedSmsSection, setSavedSmsSection] = useTabState(`${tabRoute}:smsTab`, "configuration");
+  const smsTabParam = searchParams.get("smsTab");
+  const fallbackSmsSection = validSmsSections.has(savedSmsSection) ? savedSmsSection : "configuration";
+  const activeSmsSection = validSmsSections.has(smsTabParam) ? smsTabParam : fallbackSmsSection;
+  useEffect(() => {
+    if (validSmsSections.has(smsTabParam)) setSavedSmsSection(smsTabParam);
+  }, [smsTabParam, setSavedSmsSection]);
   const paymentConfigs = useMemo(() => normalizePaymentConfigs(currentCompany), [currentCompany]);
   const coopConfigs    = useMemo(() => Array.isArray(currentCompany?.paymentIntegration?.coopB2BConfigs) ? currentCompany.paymentIntegration.coopB2BConfigs : [], [currentCompany]);
   const kcbConfigs     = useMemo(() => Array.isArray(currentCompany?.paymentIntegration?.kcbB2BConfigs) ? currentCompany.paymentIntegration.kcbB2BConfigs : [], [currentCompany]);
@@ -1423,10 +1435,10 @@ export default function CompanySetupPage() {
     if (activeTab !== "sms") return;
     if (!validSmsSections.has(searchParams.get("smsTab"))) {
       const nextParams = new URLSearchParams(searchParams);
-      nextParams.set("smsTab", "configuration");
+      nextParams.set("smsTab", fallbackSmsSection);
       setSearchParams(nextParams, { replace: true });
     }
-  }, [activeTab, searchParams, setSearchParams]);
+  }, [activeTab, searchParams, setSearchParams, fallbackSmsSection]);
 
   useEffect(() => {
     setCompany(normalizeForm(currentCompany));
@@ -2205,6 +2217,8 @@ export default function CompanySetupPage() {
       String(log.contextType || "").toLowerCase().includes(q)
     );
   }, [emailLogs, emailLogsSearch]);
+  // logs aren't cleared while a sub-tab reloads, so only the stale/spinner flags are needed
+  const { stale: emailLogsStale, showSpinner: emailLogsSpinner, spinnerVisible: emailLogsSpinnerVisible } = useStaleRows(emailLogs, emailLogsLoading);
 
   const filteredSmsProfiles = useMemo(() => {
     if (!smsProfileSearch.trim()) return smsProfiles;
@@ -2233,6 +2247,7 @@ export default function CompanySetupPage() {
       String(log.contextType || "").toLowerCase().includes(q)
     );
   }, [smsLogs, smsLogsSearch]);
+  const { stale: smsLogsStale, showSpinner: smsLogsSpinner, spinnerVisible: smsLogsSpinnerVisible } = useStaleRows(smsLogs, smsLogsLoading);
 
   const smsTemplatesMemo = useMemo(() => {
     const moduleVisibleTemplates = smsTemplates.filter((t) => {
@@ -3699,8 +3714,8 @@ export default function CompanySetupPage() {
             </div>
 
             {/* table body */}
-            {emailLogsLoading ? (
-              <div className="flex items-center justify-center py-12 text-sm text-slate-500">Loading email logs…</div>
+            {emailLogsSpinner ? (
+              <div className={`flex items-center justify-center py-12 text-sm text-slate-500 ${emailLogsSpinnerVisible ? "" : "invisible"}`}>Loading email logs…</div>
             ) : filteredEmailLogs.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-400">
                 <FaEnvelope className="text-3xl opacity-30" />
@@ -3722,8 +3737,9 @@ export default function CompanySetupPage() {
                         <th className="px-3 py-2 text-center font-bold">Status</th>
                         <th className="px-3 py-2 text-right font-bold">Date</th>
                       </tr>
+                      {emailLogsStale && <TableProgressBar colSpan={8} />}
                     </thead>
-                    <tbody>
+                    <tbody className={emailLogsStale ? STALE_BODY_CLASS : undefined}>
                       {emailLogsPaged.map((log, idx) => (
                         <tr key={log._id || idx} className="border-b border-slate-100 transition hover:bg-slate-50">
                           <td className="px-3 py-2 font-mono text-slate-400">{emailLogsStart + idx + 1}</td>
@@ -4173,8 +4189,8 @@ export default function CompanySetupPage() {
             </div>
 
             {/* table body */}
-            {smsLogsLoading ? (
-              <div className="flex items-center justify-center py-12 text-sm text-slate-500">Loading SMS logs…</div>
+            {smsLogsSpinner ? (
+              <div className={`flex items-center justify-center py-12 text-sm text-slate-500 ${smsLogsSpinnerVisible ? "" : "invisible"}`}>Loading SMS logs…</div>
             ) : filteredSmsLogs.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-400">
                 <FaSms className="text-3xl opacity-30" />
@@ -4196,8 +4212,9 @@ export default function CompanySetupPage() {
                         <th className="px-3 py-2 text-center font-bold">Status</th>
                         <th className="px-3 py-2 text-right font-bold">Date</th>
                       </tr>
+                      {smsLogsStale && <TableProgressBar colSpan={8} />}
                     </thead>
-                    <tbody>
+                    <tbody className={smsLogsStale ? STALE_BODY_CLASS : undefined}>
                       {smsLogsPaged.map((log, idx) => (
                         <tr key={log._id || idx} className="border-b border-slate-100 transition hover:bg-slate-50">
                           <td className="px-3 py-2 font-mono text-slate-400">{smsLogsStart + idx + 1}</td>

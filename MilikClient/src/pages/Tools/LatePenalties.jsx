@@ -28,6 +28,7 @@ import {
   processLatePenalties,
   reverseLatePenalty,
 } from "../../redux/apiCalls";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 // Rules and batches are local component state, not Redux, so they'd normally be
 // refetched from scratch every time this tab remounts. Two tiny module-level caches
@@ -65,7 +66,7 @@ const batchDeleteSummary = (batch) => {
 };
 
 const LatePenalties = () => {
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/invoices/late-penalties:pageSize", 50);
   const confirm = useConfirm();
   const currentCompany = useSelector(selectCurrentCompany);
   const businessId = currentCompany?._id || "";
@@ -294,11 +295,11 @@ const LatePenalties = () => {
     };
   }, [processedPenaltyRows]);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setProcessedPenaltyPage(1);
   }, [penaltySearch, penaltyStatusFilter, penaltyRuleFilter, penaltyPropertyFilter]);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setProcessedBatchPage(1);
   }, [batchSearch, batchStatusFilter]);
 
@@ -786,7 +787,7 @@ const LatePenalties = () => {
                 ]}
                 rows={preview?.rows || []}
                 rowKey="sourceInvoiceId"
-                loading={loading && !(preview?.rows?.length)}
+                loading={loading}
                 empty={
                   <>
                     No preview yet. Select a rule and click <span className="font-semibold">Preview</span>.

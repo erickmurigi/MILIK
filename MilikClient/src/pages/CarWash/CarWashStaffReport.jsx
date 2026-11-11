@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { useSelector } from "react-redux";
 import { FaPrint, FaRedoAlt, FaSearch, FaTv } from "react-icons/fa";
 import { carWashApi, formatMoney, getActiveBranchId, todayISO } from "../../services/carWashApi";
@@ -23,17 +25,19 @@ const CarWashStaffReport = () => {
   const [search, setSearch] = useTabState("/carwash/reports/staff:search", "");
   const [applied, setApplied] = useTabState("/carwash/reports/staff:applied", () => ({ from: startOfMonthISO(), to: todayISO() }));
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // true until the first reply, so a revisit never flashes "no data"
+  const reqRef = useRef(0); // latest request wins: an older range's slow reply must not overwrite a newer one
 
   const load = useCallback(async () => {
+    const req = ++reqRef.current;
     setLoading(true);
     try {
       const result = await carWashApi.getStaffReport({ from: applied.from, to: applied.to });
-      setData(result || null);
+      if (req === reqRef.current) setData(result || null);
     } catch {
-      setData(null);
+      if (req === reqRef.current) setData(null);
     } finally {
-      setLoading(false);
+      if (req === reqRef.current) setLoading(false);
     }
   }, [applied]);
 
@@ -47,6 +51,8 @@ const CarWashStaffReport = () => {
     const term = search.trim().toLowerCase();
     return all.filter((row) => String(row.staff || "").toLowerCase().includes(term));
   }, [data, search]);
+
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading);
 
   const totalJobs = Number(data?.totalJobs || 0);
   const totalRevenue = Number(data?.totalRevenue || 0);
@@ -186,10 +192,11 @@ const CarWashStaffReport = () => {
               <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">Avg / Job</th>
               <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">% Rev</th>
             </tr>
+            {stale && <TableProgressBar colSpan={11} />}
           </thead>
-          <tbody>
-            {rows.length ? (
-              rows.map((row, index) => (
+          <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+            {displayRows.length ? (
+              displayRows.map((row, index) => (
                 <tr key={row.staff} className="border-b border-slate-200 hover:bg-slate-50">
                   <td className="px-2 py-1.5 text-center font-bold text-slate-500">{index + 1}</td>
                   <td className="px-2 py-1.5 font-extrabold text-slate-900">{row.staff}</td>
@@ -215,8 +222,8 @@ const CarWashStaffReport = () => {
               ))
             ) : (
               <tr>
-                <td colSpan={11} className="px-3 py-10 text-center text-xs font-semibold text-slate-500">
-                  {loading ? "Loading…" : "No staff activity found for this period."}
+                <td colSpan={11} className={`px-3 py-10 text-center text-xs font-semibold text-slate-500 ${showSpinner && !spinnerVisible ? "invisible" : ""}`}>
+                  {showSpinner ? "Loading…" : "No staff activity found for this period."}
                 </td>
               </tr>
             )}

@@ -57,7 +57,7 @@ const ArrearsAgedAnalysis = () => {
   const businessId = currentCompany?._id;
   const { tenant: termTenant, unit: termUnit, property: termProperty } = useTerms("tenant", "unit", "property");
 
-  const [asOf, setAsOf] = useState(todayString());
+  const [asOf, setAsOf] = useTabState("/accounts/arrears-aged-analysis:asOf", todayString);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useTabState("/accounts/arrears-aged-analysis:search", "");
@@ -271,7 +271,7 @@ const ArrearsAgedAnalysis = () => {
             ]}
             rows={filteredRows}
             rowKey={(row) => row.invoiceNumber || row._id}
-            loading={loading && !allRows.length}
+            loading={loading}
             empty={isFiltered ? "No records match your filters" : "No tenant arrears found"}
             renderFooter={filteredRows.length > 0 ? () => (
               <>

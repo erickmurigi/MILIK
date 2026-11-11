@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useTabState } from "../../hooks/useTabState";
 import { toast } from "react-toastify";
 import { FaPlus, FaEdit, FaTrash, FaTimes, FaSave, FaToggleOn, FaToggleOff } from "react-icons/fa";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
@@ -104,7 +105,7 @@ export default function CostCentres() {
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(null);
   const [modalItem, setModalItem] = useState(null); // null=closed, false=new, obj=edit
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useTabState("/accounts/cost-centres:search", "");
 
   const load = useCallback(async () => {
     setLoading(true);

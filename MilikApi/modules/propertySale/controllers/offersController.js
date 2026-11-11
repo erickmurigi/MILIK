@@ -8,6 +8,7 @@ import { currentUserId, escapeRegex, generateSequentialNumber, resolveActiveBusi
 import { agentFilter } from "../middleware/agentScope.js";
 import { ownListingIds } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
+import { applyAdditionalCharges } from "../services/chargeTypes.js";
 
 const populateOffer = (query) =>
   query
@@ -22,6 +23,16 @@ const sanitizeOfferBody = (body) => {
   if ("counterOfferAmount" in out) out.counterOfferAmount = out.counterOfferAmount !== "" && out.counterOfferAmount != null ? Number(out.counterOfferAmount) : null;
   if ("offerDate" in out)          out.offerDate          = out.offerDate   || null;
   if ("validityDate" in out)       out.validityDate       = out.validityDate || null;
+  // additionalCharges needs an async lookup against SaleSettings — handled separately by callers via
+  // applyAdditionalCharges, not here, so this function can stay sync like every other field above.
+  delete out.additionalCharges;
+  // Reservation release is only ever changed through releaseReservation's own approval-gated
+  // endpoint, never a plain field update.
+  delete out.reservationReleaseStatus;
+  delete out.reservationReleasedBy;
+  delete out.reservationReleasedAt;
+  if ("reservationAmount" in out) out.reservationAmount = out.reservationAmount !== "" && out.reservationAmount != null ? Number(out.reservationAmount) : 0;
+  if ("reservationExpiryDate" in out) out.reservationExpiryDate = out.reservationExpiryDate || null;
   return out;
 };
 
@@ -73,6 +84,9 @@ export const createOffer = async (req, res, next) => {
     // Scoped agents always create offers for themselves
     if (req.saleAgentId) body.agent = req.saleAgentId;
 
+    const chargesError = await applyAdditionalCharges(body, req.body?.additionalCharges, business);
+    if (chargesError) return next(createError(400, chargesError));
+
     const [listing, buyer, agent] = await Promise.all([
       SaleListing.findOne({ _id: body.listing, business }).lean(),
       SaleBuyer.findOne({ _id: body.buyer, business }).lean(),
@@ -113,6 +127,10 @@ export const updateOffer = async (req, res, next) => {
     const updates = sanitizeOfferBody(rawUpdates);
     // A scoped agent cannot hand their offer to someone else
     if (req.saleAgentId) delete updates.agent;
+
+    const chargesError = await applyAdditionalCharges(updates, rawUpdates.additionalCharges, business);
+    if (chargesError) return next(createError(400, chargesError));
+
     const updateOfferFilter = { _id: req.params.id, business, ...agentFilter(req) };
     if (req.saleAdvocateId) andInto(updateOfferFilter, { listing: { $in: await ownListingIds(req, business) } });
     const offer = await populateOffer(
@@ -192,7 +210,7 @@ export const updateOfferStatus = async (req, res, next) => {
   try {
     business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const { status, counterOfferAmount, negotiationNotes } = req.body;
+    const { status, counterOfferAmount, negotiationNotes, reservationAmount, reservationExpiryDate } = req.body;
 
     const statusAdvocateScope = req.saleAdvocateId ? { listing: { $in: await ownListingIds(req, business) } } : null;
     const existingFilter = { _id: req.params.id, business, ...agentFilter(req) };
@@ -218,6 +236,10 @@ export const updateOfferStatus = async (req, res, next) => {
       }
     }
     if (negotiationNotes !== undefined) update.negotiationNotes = negotiationNotes;
+    // Only meaningful alongside an "accepted" transition, but not restricted to it — e.g. correcting
+    // a reservation amount shortly after acceptance, before a deal exists.
+    if (reservationAmount !== undefined && reservationAmount !== "") update.reservationAmount = Number(reservationAmount) || 0;
+    if (reservationExpiryDate !== undefined) update.reservationExpiryDate = reservationExpiryDate || null;
 
     // Backing out of an accepted offer is blocked once a live deal exists — the deal must be cancelled first.
     if (existingOffer.status === "accepted" && status === "withdrawn") {
@@ -323,6 +345,36 @@ export const deleteOffer = async (req, res, next) => {
     }
 
     res.status(200).json({ message: "Offer deleted" });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// A reservation (reservationAmount/reservationExpiryDate on an accepted offer) can only move
+// "held" -> "released" or "held" -> "forfeited" once, through this dedicated action (same
+// "sale-offers"/"update" permission as accept/reject/withdraw already use) — never a plain field
+// edit via updateOffer. Does
+// NOT touch the offer's own status or the listing claim; that's still governed entirely by
+// updateOfferStatus, exactly as before this field existed.
+export const releaseReservation = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const { outcome } = req.body; // "released" | "forfeited"
+    if (!["released", "forfeited"].includes(outcome)) {
+      return next(createError(400, 'outcome must be "released" or "forfeited"'));
+    }
+    const filter = { _id: req.params.id, business, ...agentFilter(req), reservationReleaseStatus: "held" };
+    if (req.saleAdvocateId) andInto(filter, { listing: { $in: await ownListingIds(req, business) } });
+    const offer = await populateOffer(
+      SaleOffer.findOneAndUpdate(
+        filter,
+        { reservationReleaseStatus: outcome, reservationReleasedBy: userId, reservationReleasedAt: new Date(), updatedBy: userId },
+        { new: true }
+      )
+    ).lean();
+    if (!offer) return next(createError(404, "Offer not found, or its reservation was already released/forfeited"));
+    res.status(200).json(offer);
   } catch (err) {
     next(err);
   }

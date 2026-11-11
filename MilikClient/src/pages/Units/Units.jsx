@@ -1,7 +1,9 @@
 ﻿// pages/Units.js
 import React, { useMemo, useRef, useState, useEffect, useCallback } from "react";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, getTabCache, setTabCache } from "../../hooks/useTabState";
+import { getDataVersion } from "../../utils/dataVersion";
 import { useEntityCache } from "../../hooks/useEntityCache";
+import { usePagedList } from "../../hooks/usePagedList";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
@@ -25,9 +27,9 @@ import {
 } from "react-icons/fa";
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
-import { getUnits, deleteUnit, updateUnit } from "../../redux/unitRedux";
+import { deleteUnit, updateUnit } from "../../redux/unitRedux";
 import { getProperties } from "../../redux/propertyRedux";
-import { selectCurrentCompany, selectCurrentUser, selectAllProperties, selectUnitPagination, selectAllUnits, selectUnitIsFetching } from "../../redux/selectors";
+import { selectCurrentCompany, selectCurrentUser, selectAllProperties } from "../../redux/selectors";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { toast } from "react-toastify";
 import MilikConfirmDialog from "../../components/Modals/MilikConfirmDialog";
@@ -123,9 +125,6 @@ const Units = () => {
   
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
-  const unitsData      = useSelector(selectAllUnits);
-  const isFetching     = useSelector(selectUnitIsFetching);
-  const unitPagination = useSelector(selectUnitPagination);
   const properties = useSelector(selectAllProperties);
   const { propertiesLoaded } = useEntityCache(currentCompany?._id);
 
@@ -138,9 +137,13 @@ const Units = () => {
   // ---------------------------
   // UI STATE
   // ---------------------------
-  const [configuredUnitTypes, setConfiguredUnitTypes] = useState([]);
-  const [configuredBillingPeriods, setConfiguredBillingPeriods] = useState([]);
-  const [pageSize, setPageSize] = useState(50);
+  // Unit types + billing periods rarely change: remembered per company in the tab cache and
+  // refetched only after 5 minutes or after any save in the app (settings edits included).
+  const refCacheKey = `/units:ref:${currentCompany?._id || ""}`;
+  const cachedRef = getTabCache(refCacheKey);
+  const [configuredUnitTypes, setConfiguredUnitTypes] = useState(() => cachedRef?.unitTypes || []);
+  const [configuredBillingPeriods, setConfiguredBillingPeriods] = useState(() => cachedRef?.billingPeriods || []);
+  const [pageSize, setPageSize] = useTabState("/units:pageSize", 50);
   const [currentPage, setCurrentPage] = useTabState("/units:currentPage", 1);
   const [expandedUnits, setExpandedUnits] = useState(new Set()); // unit ids currently expanded — Set, matches MilikTable's expandedKeys shape
 
@@ -233,6 +236,23 @@ const Units = () => {
     return params;
   }, [appliedFilters, currentCompany?._id, pageSize]);
 
+  // The page's own rows (not the shared unit slice other pages also load into), so a tab revisit
+  // always shows exactly the filtered page the toolbar and pager display.
+  const unitListParams = useMemo(() => buildUnitParams(currentPage), [buildUnitParams, currentPage]);
+  const fetchUnitPage = useCallback(
+    (params, { signal } = {}) => adminRequests.get(`/units?${new URLSearchParams(params)}`, { signal }).then((res) => res.data),
+    []
+  );
+  const onUnitListError = useCallback(
+    (error) => toast.error(error?.response?.data?.message || `Failed to load ${termUnits.toLowerCase()}`),
+    [termUnits]
+  );
+  const {
+    rows: unitsData, total: unitTotal, pages: unitPages,
+    loading: isFetching, blank: unitsBlank, reload: reloadUnits, prefetchPage,
+  } = usePagedList("/units", unitListParams, fetchUnitPage, { onError: onUnitListError });
+  const unitPagination = useMemo(() => ({ total: unitTotal, pages: unitPages }), [unitTotal, unitPages]);
+
   const applySearch = useCallback(() => {
     const newFilters = {
       ...draftFilters,
@@ -244,8 +264,7 @@ const Units = () => {
     setSelectAll(false);
     setSelectedUnits([]);
     setExpandedUnits(new Set());
-    if (currentCompany?._id) dispatch(getUnits(buildUnitParams(1, newFilters)));
-  }, [draftFilters, setAppliedFilters, setCurrentPage, currentCompany?._id, dispatch, buildUnitParams]);
+  }, [draftFilters, setAppliedFilters, setCurrentPage]);
 
   const resetFilters = useCallback(() => {
     setDraftFilters(EMPTY_FILTERS);
@@ -255,8 +274,7 @@ const Units = () => {
     setSelectAll(false);
     setSelectedUnits([]);
     setActionMenuOpen(false);
-    if (currentCompany?._id) dispatch(getUnits({ business: currentCompany._id, page: 1, limit: pageSize }));
-  }, [setAppliedFilters, setCurrentPage, currentCompany?._id, dispatch, pageSize]);
+  }, [setAppliedFilters, setCurrentPage]);
 
   const onFilterEnter = useCallback((e) => {
     if (e.key === "Enter") {
@@ -269,20 +287,33 @@ const Units = () => {
   // Reset selectAll whenever page changes
   useEffect(() => setSelectAll(false), [currentPage]);
 
-  // Fetch units on mount / company switch only. Uses the tab-persisted filters + page so a tab
-  // revisit shows the same filtered page its toolbar/pager still display (it used to reload
-  // unfiltered page 1 under a toolbar that still showed the old filters).
+  // Reference data on mount / company switch (the unit list itself loads through usePagedList).
   useEffect(() => {
     if (currentCompany?._id) {
-      dispatch(getUnits(buildUnitParams(currentPage)));
       if (!propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
-      getCompanyUnitTypes(currentCompany._id)
-        .then((res) => setConfiguredUnitTypes(Array.isArray(res?.unitTypes) ? res.unitTypes.filter((t) => t.isActive !== false) : []))
-        .catch(() => {});
-      // the company's own billing periods (Operational Settings) are also valid in an import
-      adminRequests.get(`/company-settings/${currentCompany._id}`)
-        .then((r) => setConfiguredBillingPeriods(Array.isArray(r?.data?.billingPeriods) ? r.data.billingPeriods.filter((p) => p.isActive !== false) : []))
-        .catch(() => {});
+      const cached = getTabCache(refCacheKey);
+      if (cached && cached.version === getDataVersion() && Date.now() - cached.at < 5 * 60_000) {
+        setConfiguredUnitTypes(cached.unitTypes);
+        setConfiguredBillingPeriods(cached.billingPeriods);
+        return;
+      }
+      const version = getDataVersion();
+      let cancelled = false;
+      Promise.all([
+        getCompanyUnitTypes(currentCompany._id)
+          .then((res) => (Array.isArray(res?.unitTypes) ? res.unitTypes.filter((t) => t.isActive !== false) : []))
+          .catch(() => null),
+        // the company's own billing periods (Operational Settings) are also valid in an import
+        adminRequests.get(`/company-settings/${currentCompany._id}`)
+          .then((r) => (Array.isArray(r?.data?.billingPeriods) ? r.data.billingPeriods.filter((p) => p.isActive !== false) : []))
+          .catch(() => null),
+      ]).then(([unitTypes, billingPeriods]) => {
+        if (cancelled) return;
+        if (unitTypes) setConfiguredUnitTypes(unitTypes);
+        if (billingPeriods) setConfiguredBillingPeriods(billingPeriods);
+        if (unitTypes && billingPeriods) setTabCache(refCacheKey, { unitTypes, billingPeriods, version, at: Date.now() });
+      });
+      return () => { cancelled = true; };
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, currentCompany?._id]);
@@ -392,8 +423,12 @@ const Units = () => {
     setCurrentPage(target);
     setSelectAll(false);
     setSelectedUnits([]);
-    if (currentCompany?._id) dispatch(getUnits(buildUnitParams(target)));
-  }, [totalPages, currentCompany?._id, dispatch, buildUnitParams]);
+  }, [totalPages, setCurrentPage]);
+
+  // A delete/archive can leave the remembered page past the last one — step back to it.
+  useEffect(() => {
+    if (!unitsBlank && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [unitsBlank, currentPage, totalPages, setCurrentPage]);
 
   // Visible unit IDs on current page (for selectAll)
   const visibleUnitIds = useMemo(() => {
@@ -489,7 +524,7 @@ const Units = () => {
         if (archiveOk > 0) toast.success(`${archiveOk} ${termUnit.toLowerCase()}(s) archived successfully.`);
         if (archiveFail > 0) toast.error(`${archiveFail} ${termUnit.toLowerCase()}(s) could not be archived.`);
         if (skippedCount > 0) toast.info(`${skippedCount} ${termUnit.toLowerCase()}(s) were skipped (occupied or already archived).`);
-        dispatch(getUnits(buildUnitParams(safeCurrentPage)));
+        reloadUnits();
       },
     });
   };
@@ -529,7 +564,7 @@ const Units = () => {
         if (restoreOk > 0) toast.success(`${restoreOk} ${termUnit.toLowerCase()}(s) restored successfully.`);
         if (restoreFail > 0) toast.error(`${restoreFail} ${termUnit.toLowerCase()}(s) could not be restored.`);
         if (skippedCount > 0) toast.info(`${skippedCount} ${termUnit.toLowerCase()}(s) were skipped (not archived).`);
-        dispatch(getUnits(buildUnitParams(safeCurrentPage)));
+        reloadUnits();
       },
     });
   };
@@ -566,7 +601,7 @@ const Units = () => {
         if (deleteOk > 0) toast.success(`${deleteOk} ${termUnit.toLowerCase()}(s) deleted successfully.`);
         if (deleteFail > 0) toast.error(`${deleteFail} ${termUnit.toLowerCase()}(s) could not be deleted.`);
         if (skippedCount > 0) toast.info(`${skippedCount} ${termUnit.toLowerCase()}(s) were skipped (occupied or have tenant history).`);
-        dispatch(getUnits(buildUnitParams(safeCurrentPage)));
+        reloadUnits();
       },
     });
   };
@@ -587,7 +622,7 @@ const Units = () => {
       }, { timeout: 0 });
 
       // Refresh units list
-      await dispatch(getUnits(buildUnitParams(safeCurrentPage)));
+      await reloadUnits();
 
       return response.data?.data || { successful: [], failed: [] };
     } catch (error) {
@@ -880,7 +915,7 @@ const Units = () => {
               ]}
               rows={currentUnits}
               rowKey="id"
-              loading={isFetching && currentUnits.length === 0}
+              loading={unitsBlank}
               empty={appliedFilters.property !== 'any' || appliedFilters.status !== 'any' ? `No ${termUnits.toLowerCase()} match the current filters.` : `No ${termUnits.toLowerCase()} found. Create a ${termUnit.toLowerCase()} or import existing ${termUnits.toLowerCase()}.`}
               groupBy={(u) => u.propertyName}
               checkboxes
@@ -974,6 +1009,7 @@ const Units = () => {
             />
 
             <PaginationBar
+              onPrefetch={prefetchPage}
               page={safeCurrentPage}
               pages={totalPages}
               total={unitPagination.total}
@@ -984,11 +1020,6 @@ const Units = () => {
                 setCurrentPage(1);
                 setSelectAll(false);
                 setSelectedUnits([]);
-                if (currentCompany?._id) {
-                  const params = buildUnitParams(1);
-                  params.limit = n;
-                  dispatch(getUnits(params));
-                }
               }}
               loading={isFetching}
               label={termUnits.toLowerCase()}

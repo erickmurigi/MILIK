@@ -80,9 +80,9 @@ const BudgetVsActual = () => {
   const [accounts,   setAccounts]   = useState([]);
 
   // ── List filters ─────────────────────────────────────────────────────────────
-  const [searchInput, setSearchInput] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [yearFilter,   setYearFilter]   = useState("");
+  const [searchInput, setSearchInput] = useTabState(`${pathname}:search`, "");
+  const [statusFilter, setStatusFilter] = useTabState(`${pathname}:statusFilter`, "");
+  const [yearFilter,   setYearFilter]   = useTabState(`${pathname}:yearFilter`, "");
   const [activeBudget, setActiveBudget] = useTabState(`${pathname}:activeBudget`, null);
   const [loadingList,  setLoadingList]  = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);

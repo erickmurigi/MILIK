@@ -8,6 +8,8 @@ import {
 import { carWashApi, formatMoney, normalizeListPayload, todayISO } from "../../services/carWashApi";
 import CarWashShell from "./CarWashShell";
 import ListToolbar from "../../components/common/ListToolbar";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import DashboardCard, { DashboardStatCard } from "../../components/Dashboard/DashboardCard";
 
 const paymentLabels = { cash: "Cash", mpesa: "M-Pesa", bank: "Bank", card: "Card", other: "Other" };
@@ -74,6 +76,8 @@ const staffNames = (job) => {
 
 const DASH_DATE_KEY = "cw_dash_date";
 
+const EMPTY_JOBS = [];
+
 const CarWashDashboard = () => {
   const navigate      = useNavigate();
   const queryClient   = useQueryClient();
@@ -101,7 +105,7 @@ const CarWashDashboard = () => {
     setDate(todayISO());
   }, []);
 
-  const { data: dashData, isFetching: loading } = useQuery({
+  const { data: dashData, isFetching: loading, isLoading: jobsLoading, isPlaceholderData } = useQuery({
     queryKey: ["cw-dashboard", date],
     queryFn: async () => {
       const [sumRes, jobsRes, payRes] = await Promise.all([
@@ -120,7 +124,9 @@ const CarWashDashboard = () => {
   });
 
   const summary  = dashData?.summary  || null;
-  const jobs     = dashData?.jobs     || [];
+  const jobs     = dashData?.jobs     || EMPTY_JOBS;
+  // another date's jobs stay on screen, faded and inert, while the picked date loads
+  const { displayRows: shownJobs, stale: jobsStale, showSpinner: jobsSpinner, spinnerVisible: jobsSpinnerVisible } = useStaleRows(jobs, jobsLoading, isPlaceholderData);
   const payments = dashData?.payments || [];
 
   const counts        = summary?.statusCounts    || {};
@@ -289,8 +295,11 @@ const CarWashDashboard = () => {
           }
         >
           {/* Mobile cards */}
-          <div className="divide-y divide-slate-100 xl:hidden">
-            {jobs.length ? jobs.slice(0, 10).map((job) => (
+          {jobsStale && <div className="xl:hidden"><TableProgressBar /></div>}
+          <div className={`divide-y divide-slate-100 xl:hidden ${jobsStale ? STALE_BODY_CLASS : ""}`}>
+            {jobsSpinner ? (
+              <p className={`px-3 py-8 text-center text-xs font-semibold text-slate-400 ${jobsSpinnerVisible ? "" : "invisible"}`}>Loading…</p>
+            ) : shownJobs.length ? shownJobs.slice(0, 10).map((job) => (
               <div key={job._id} className="flex items-center justify-between gap-2 px-3 py-2.5">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-xs">
@@ -328,9 +337,12 @@ const CarWashDashboard = () => {
                   <th className="px-3 py-2 text-left text-[10px] font-black uppercase tracking-widest text-white">Payment</th>
                   <th className="px-3 py-2 text-right text-[10px] font-black uppercase tracking-widest text-white">Price</th>
                 </tr>
+                {jobsStale && <TableProgressBar colSpan={8} />}
               </thead>
-              <tbody>
-                {jobs.length ? jobs.map((job) => (
+              <tbody className={jobsStale ? STALE_BODY_CLASS : undefined}>
+                {jobsSpinner ? (
+                  <tr><td colSpan={8} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${jobsSpinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+                ) : shownJobs.length ? shownJobs.map((job) => (
                   <tr key={job._id} className="border-b border-slate-100 hover:bg-slate-50">
                     <td className="px-3 py-2 text-slate-400">{fmt(job.createdAt)}</td>
                     <td className="px-3 py-2 font-mono font-bold text-[#0B3B2E]">{job.jobNumber || "—"}</td>

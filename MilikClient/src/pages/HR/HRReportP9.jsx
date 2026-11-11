@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { useTabState } from '../../hooks/useTabState';
 import { useSelector } from 'react-redux';
 import { FaFileAlt, FaRedoAlt, FaPrint, FaSearch } from 'react-icons/fa';
@@ -8,6 +8,8 @@ import PrintLetterhead from '../../components/HR/PrintLetterhead';
 import { selectCurrentCompany } from '../../redux/selectors';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import { printTabularList } from '../../utils/printKit';
 
 const fmtKES = (n) =>
@@ -38,21 +40,26 @@ export default function HRReportP9() {
       .catch(() => {});
   }, []);
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
     if (!employeeId) return;
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     try {
       const res = await adminRequests.get('/hr/reports/p9', { params: { employeeId, year } });
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setData(res.data);
     } catch (e) {
       toast.error(e?.response?.data?.message || 'Failed to load P9 data');
       setData(null);
     } finally {
-      setLoading(false);
+      if (requestId === loadReqRef.current) setLoading(false);
     }
   }, [employeeId, year]);
 
   useEffect(() => { load(); }, [load]);
+  // loading without blanking: the last report stays faded while the next one loads
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(data?.months, loading);
 
   const company = useSelector(selectCurrentCompany) || {};
 
@@ -163,14 +170,15 @@ export default function HRReportP9() {
 
           {/* Main content */}
           <div className="min-w-0 flex-1 overflow-y-auto p-4">
+            {stale && <TableProgressBar />}
             {!employeeId ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-slate-300">
                 <FaFileAlt size={40} />
                 <p className="text-sm font-black">Select an employee</p>
                 <p className="text-xs text-slate-400">Then choose a year to generate their P9 form</p>
               </div>
-            ) : loading ? (
-              <div className="flex h-40 items-center justify-center text-sm text-slate-400">Loading P9 data…</div>
+            ) : showSpinner ? (
+              <div className={`flex h-40 items-center justify-center text-sm text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}>Loading P9 data…</div>
             ) : !data || months.length === 0 ? (
               <div className="flex h-40 flex-col items-center justify-center gap-2 text-slate-400">
                 <FaFileAlt size={24} />
@@ -178,7 +186,7 @@ export default function HRReportP9() {
                 <p className="text-xs">This employee has no processed payslips for {year}</p>
               </div>
             ) : (
-              <div className="employee-print-area">
+              <div className={`employee-print-area${stale ? ` ${STALE_BODY_CLASS}` : ''}`}>
                 <PrintLetterhead
                   variant="document"
                   docLabel="Human Resource · P9 Tax Certificate"

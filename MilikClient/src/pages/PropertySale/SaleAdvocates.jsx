@@ -133,7 +133,7 @@ const SaleAdvocates = () => {
   const biz = currentCompany?._id;
   const ADVOCATE_COLUMNS = useMemo(() => advocateColumns(T), [T]);
 
-  const { data: advocatesData, isLoading: loading, isFetching, error } = useQuery({
+  const { data: advocatesData, isLoading: loading, isFetching, error, isPlaceholderData } = useQuery({
     queryKey: ["sale-advocates", biz, debouncedSearch, statusFilter, page, pageSize],
     queryFn:  () => saleApi.listAdvocates({ business: biz, search: debouncedSearch, status: statusFilter || undefined, page, limit: pageSize }),
     enabled:  !!biz,
@@ -279,6 +279,7 @@ const SaleAdvocates = () => {
           rows={advocates}
           rowKey="_id"
           loading={loading}
+          refreshing={isPlaceholderData}
           empty={`No ${T.saleAdvocates.toLowerCase()} found.`}
           minWidth={640}
           renderRow={renderAdvocateRow}

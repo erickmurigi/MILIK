@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useConfirm } from '../../context/ConfirmContext';
 import {
   FaPlus, FaEdit, FaTrash, FaSearch, FaRedoAlt,
@@ -276,20 +277,22 @@ export default function Zones() {
   const [deleting, setDeleting] = useState(null);
   const [modalZone, setModalZone] = useState(null); // null=closed, false=new, obj=edit
 
+  // applied filters + paging survive a tab switch; drafts start from what's applied
+  const [search,       setSearch]       = useTabState('/properties/zones:search', '');
+  const [typeFilter,   setTypeFilter]   = useTabState('/properties/zones:typeFilter', '');
+  const [statusFilter, setStatusFilter] = useTabState('/properties/zones:statusFilter', '');
+
   // draft filters
-  const [draftSearch, setDraftSearch] = useState('');
-  const [draftType,   setDraftType]   = useState('');
-  const [draftStatus, setDraftStatus] = useState('');
+  const [draftSearch, setDraftSearch] = useState(search);
+  const [draftType,   setDraftType]   = useState(typeFilter);
+  const [draftStatus, setDraftStatus] = useState(statusFilter);
 
-  // applied filters
-  const [search,       setSearch]       = useState('');
-  const [typeFilter,   setTypeFilter]   = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [page,     setPage]     = useTabState('/properties/zones:page', 1);
+  const [pageSize, setPageSize] = useTabState('/properties/zones:pageSize', 50);
 
-  const [page,     setPage]     = useState(1);
-  const [pageSize, setPageSize] = useState(50);
-
+  const loadZonesReqRef = useRef(0);
   const loadZones = useCallback(async () => {
+    const requestId = ++loadZonesReqRef.current;
     setLoading(true);
     try {
       const params = { page, limit: pageSize };
@@ -297,13 +300,14 @@ export default function Zones() {
       if (typeFilter)   params.type     = typeFilter;
       if (statusFilter) params.isActive = statusFilter === 'active' ? 'true' : 'false';
       const res = await adminRequests.get('/zones', { params });
+      if (requestId !== loadZonesReqRef.current) return; // superseded by a newer request
       setZones(res.data?.zones || []);
       setTotal(res.data?.total || 0);
       setPages(res.data?.pages || 1);
     } catch {
-      toast.error('Failed to load zones');
+      if (requestId === loadZonesReqRef.current) toast.error('Failed to load zones');
     } finally {
-      setLoading(false);
+      if (requestId === loadZonesReqRef.current) setLoading(false);
     }
   }, [page, pageSize, search, typeFilter, statusFilter]);
 
@@ -422,7 +426,7 @@ export default function Zones() {
               ]}
               rows={zones}
               rowKey="_id"
-              loading={loading && zones.length === 0}
+              loading={loading}
               empty={search || typeFilter || statusFilter ? 'No zones match your filters' : 'No zones yet — create your first zone to start grouping properties'}
               actionsWidth="86px"
               renderActions={(zone) => (

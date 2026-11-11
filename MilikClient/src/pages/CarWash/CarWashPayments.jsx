@@ -12,6 +12,8 @@ import ListToolbar from "../../components/common/ListToolbar";
 import useCarWashPermission from "../../hooks/useCarWashPermission";
 import PaginationBar from "../../components/PaginationBar";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 
 // ─── Date helpers ─────────────────────────────────────────────────────────────
 const isoDate = (d) => d.toISOString().slice(0, 10);
@@ -92,7 +94,7 @@ const CarWashPayments = () => {
   const reconcilingRef = useRef(new Set());
 
   // ── Payments query ────────────────────────────────────────────────────────
-  const { data: paymentsData, isLoading: loading, error, refetch } = useQuery({
+  const { data: paymentsData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ["cw-payments", appliedFilters, page, pageSize],
     queryFn:  () => carWashApi.listPayments({ ...appliedFilters, limit: pageSize, page }),
     placeholderData: (prev) => prev,
@@ -116,6 +118,7 @@ const CarWashPayments = () => {
   useEffect(() => { setExpandedIds([]); }, [paymentsData]);
 
   const rows       = useMemo(() => normalizeListPayload(paymentsData, "payments"), [paymentsData]);
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading, isPlaceholderData);
   const pagination = paymentsData?.pagination || { page, limit: pageSize, total: rows.length, pages: 1, totalAmount: 0 };
   const cashbooks  = cashbooksRaw ?? [];
 
@@ -365,8 +368,12 @@ const CarWashPayments = () => {
 
         {/* ── Mobile list ───────────────────────────────────────────────────── */}
         {!isDesktop && (
-        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200">
-          {rows.length ? rows.map((row) => {
+        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
+          {stale && <TableProgressBar />}
+          <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
+          {showSpinner ? (
+            <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
+          ) : displayRows.length ? displayRows.map((row) => {
             const expanded = expandedIds.includes(row._id);
             const phone    = resolvePhone(row);
             const status   = row.reconciliationStatus || "pending";
@@ -424,6 +431,7 @@ const CarWashPayments = () => {
           }) : (
             <div className="py-10 text-center text-xs font-semibold text-slate-500">No payments found for the selected filters.</div>
           )}
+          </div>
         </div>
         )}
 
@@ -445,9 +453,12 @@ const CarWashPayments = () => {
                   <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Reconciliation</th>
                   <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">Amount</th>
                 </tr>
+                {stale && <TableProgressBar colSpan={colCount} />}
               </thead>
-              <tbody>
-                {rows.length ? rows.map((row) => {
+              <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+                {showSpinner ? (
+                  <tr><td colSpan={colCount} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+                ) : displayRows.length ? displayRows.map((row) => {
                   const expanded = expandedIds.includes(row._id);
                   const status   = row.reconciliationStatus || "pending";
                   const phone    = resolvePhone(row);

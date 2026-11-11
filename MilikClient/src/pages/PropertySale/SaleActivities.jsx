@@ -65,7 +65,7 @@ export default function SaleActivities() {
   const [actModal, setActModal] = useState(null); // { editingAct, initial } while the log/edit modal is open
   const [saving,   setSaving]   = useState(false);
 
-  const { data: activitiesData, isLoading, isFetching } = useQuery({
+  const { data: activitiesData, isLoading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-activities-all", biz, debSearch, typeFilter, outcomeFilter, leadFilter, buyerFilter, from, to, page, pageSize],
     queryFn:  () => saleApi.listActivities({ business: biz, search: debSearch, type: typeFilter, outcome: outcomeFilter, relatedLead: leadFilter, relatedBuyer: buyerFilter, from, to, page, limit: pageSize }),
     enabled:  !!biz,
@@ -280,6 +280,7 @@ export default function SaleActivities() {
             columns={activityTableCols}
             rows={activities}
             loading={isLoading}
+            refreshing={isPlaceholderData}
             empty="No activities found."
             minWidth={820}
             groupBy={(row) => fmtDay(row.date)}

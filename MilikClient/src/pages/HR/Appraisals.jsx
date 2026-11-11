@@ -15,6 +15,7 @@ import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
 import { fmtDate } from '../../utils/dates';
 import MilikTable from '../../components/common/MilikTable';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const STATUS_PILL = {
   Pending:    'border-slate-300 bg-slate-50 text-slate-500',
@@ -65,7 +66,7 @@ export default function Appraisals() {
     staleTime: 5 * 60_000,
   });
 
-  const { data: apprData, isLoading: loading, error, refetch } = useQuery({
+  const { data: apprData, isLoading: loading, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['hr-appraisals', cycleId, statusFilter, debouncedSearch, page, pageSize],
     queryFn: async () => {
       const params = { page, limit: pageSize };
@@ -79,7 +80,7 @@ export default function Appraisals() {
   });
 
   useEffect(() => { if (error) toast.error('Failed to load appraisals'); }, [error]);
-  useEffect(() => { setPage(1); }, [cycleId, statusFilter, debouncedSearch]);
+  useChangeEffect(() => { setPage(1); }, [cycleId, statusFilter, debouncedSearch]);
 
   const appraisals = apprData?.appraisals ?? [];
   const total = apprData?.total ?? 0;
@@ -209,6 +210,7 @@ export default function Appraisals() {
           ]}
           rows={appraisals}
           loading={loading}
+          refreshing={isPlaceholderData}
           empty={cycleId ? 'No appraisals match the selected filters.' : 'Select a cycle above to view employee appraisals.'}
           onRowClick={openScoring}
           renderRow={(a, idx) => (

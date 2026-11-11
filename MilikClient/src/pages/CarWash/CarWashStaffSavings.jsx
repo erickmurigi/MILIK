@@ -23,6 +23,8 @@ import CarWashShell from "./CarWashShell";
 import ListToolbar from "../../components/common/ListToolbar";
 import useCarWashPermission from "../../hooks/useCarWashPermission";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
@@ -94,17 +96,18 @@ const CarWashStaffSavings = () => {
   const canManage = useCarWashPermission("carwash-commissions", "manage");
 
   const [balances,        setBalances]        = useState([]);
-  const [balancesLoading, setBalancesLoading] = useState(false);
+  const [balancesLoading, setBalancesLoading] = useState(true); // true until the first reply, so a revisit never flashes an empty list
   const [selectedStaff,   setSelectedStaff]   = useTabState("/carwash/commissions/savings:selectedStaff", null);
   const [records,         setRecords]         = useState([]);
   const [recordsTotal,    setRecordsTotal]    = useState(0);
-  const [recordsLoading,  setRecordsLoading]  = useState(false);
+  const [recordsLoading,  setRecordsLoading]  = useState(() => !!selectedStaff); // a remembered staff's records are about to load
   const [detailFrom,      setDetailFrom]      = useTabState("/carwash/commissions/savings:detailFrom", "");
   const [detailTo,        setDetailTo]        = useTabState("/carwash/commissions/savings:detailTo", todayISO());
   const [detailPage,     setDetailPage]     = useTabState("/carwash/commissions/savings:detailPage", 1);
   const [detailPageSize, setDetailPageSize] = useTabState("/carwash/commissions/savings:detailPageSize", DEFAULT_DETAIL_LIMIT);
   const detailRef   = useRef(null);
   const prevStaffId = useRef(null);
+  const recordsReqRef = useRef(0); // latest request wins across staff/range/page changes
 
   const { data: cashbooksRaw } = useQuery({
     queryKey: ["cw-savings-cashbooks", currentCompany?._id],
@@ -157,13 +160,15 @@ const CarWashStaffSavings = () => {
   }, [syncSelected]);
 
   const loadRecords = useCallback(async (staffId, from, to, page, limit) => {
+    const req = ++recordsReqRef.current;
     setRecordsLoading(true);
     try {
       const res = await carWashApi.listSavings({ staff: staffId, dateFrom: from || undefined, dateTo: to, page, limit });
+      if (req !== recordsReqRef.current) return;
       setRecords(normalizeListPayload(res, "records"));
       setRecordsTotal(res?.pagination?.total ?? 0);
-    } catch { setRecords([]); setRecordsTotal(0); }
-    finally { setRecordsLoading(false); }
+    } catch { if (req === recordsReqRef.current) { setRecords([]); setRecordsTotal(0); } }
+    finally { if (req === recordsReqRef.current) setRecordsLoading(false); }
   }, []);
 
   useEffect(() => { loadBalances(); }, [loadBalances]);
@@ -307,6 +312,7 @@ const CarWashStaffSavings = () => {
   };
 
   const totalPages = Math.max(Math.ceil(recordsTotal / detailPageSize), 1);
+  const { displayRows: shownRecords, stale: recordsStale, showSpinner: recordsSpinner, spinnerVisible: recordsSpinnerVisible } = useStaleRows(records, recordsLoading);
 
   const renderBalanceRow = useCallback((b) => {
     const palette    = avatarPalette(b.staffName);
@@ -589,11 +595,12 @@ const CarWashStaffSavings = () => {
                     <th className="px-3 py-2 text-left text-[9px] font-extrabold uppercase tracking-wider">Recorded On</th>
                     {canPay && <th className="px-3 py-2 text-center text-[9px] font-extrabold uppercase tracking-wider">Action</th>}
                   </tr>
+                  {recordsStale && <TableProgressBar colSpan={canPay ? 6 : 5} />}
                 </thead>
-                <tbody>
-                  {recordsLoading ? (
+                <tbody className={recordsStale ? STALE_BODY_CLASS : undefined}>
+                  {recordsSpinner ? (
                     [...Array(4)].map((_, i) => (
-                      <tr key={i} className="border-b border-slate-100">
+                      <tr key={i} className={`border-b border-slate-100 ${recordsSpinnerVisible ? "" : "invisible"}`}>
                         {[...Array(canPay ? 6 : 5)].map((_, j) => (
                           <td key={j} className="px-3 py-2.5">
                             <div className="h-3 animate-pulse rounded bg-slate-100" />
@@ -601,13 +608,13 @@ const CarWashStaffSavings = () => {
                         ))}
                       </tr>
                     ))
-                  ) : records.length === 0 ? (
+                  ) : shownRecords.length === 0 ? (
                     <tr>
                       <td colSpan={canPay ? 6 : 5} className="px-3 py-10 text-center text-[10px] text-slate-400">
                         No records{detailFrom ? " in this date range" : " yet"}.
                       </td>
                     </tr>
-                  ) : records.map((r) => (
+                  ) : shownRecords.map((r) => (
                     <tr key={r._id} className={`border-b border-slate-100 transition-colors hover:bg-slate-50 ${r.isReversed ? "opacity-40" : ""}`}>
                       <td className="px-3 py-2 font-semibold text-slate-700">
                         {fmtDate(r.savingsDate || r.date)}

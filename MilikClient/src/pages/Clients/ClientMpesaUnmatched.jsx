@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { toast } from 'react-toastify';
 import { FaLink, FaSyncAlt } from 'react-icons/fa';
 import ClientsShell from './ClientsShell';
@@ -94,8 +95,8 @@ const MatchModal = ({ row, onClose, onDone }) => {
 
 const ClientMpesaUnmatched = () => {
   const { businessId, canEdit } = useClientsAccess();
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(50);
+  const [page, setPage] = useTabState('/clients/mpesa-unmatched:page', 1);
+  const [limit, setLimit] = useTabState('/clients/mpesa-unmatched:limit', 50);
   const key = `${businessId}:${page}:${limit}`;
   const [data, setData] = useState(() => cache.peek(key) || { collections: [], pagination: { total: 0, pages: 1 } });
   const [isFetching, setIsFetching] = useState(false);

@@ -135,7 +135,7 @@ const SaleOwners = () => {
   const biz = currentCompany?._id;
   const OWNER_COLUMNS = useMemo(() => ownerColumns(T), [T]);
 
-  const { data: ownersData, isLoading: loading, isFetching, error } = useQuery({
+  const { data: ownersData, isLoading: loading, isFetching, error, isPlaceholderData } = useQuery({
     queryKey: ["sale-owners", biz, debouncedSearch, statusFilter, page, pageSize],
     queryFn:  () => saleApi.listOwners({ business: biz, search: debouncedSearch, status: statusFilter || undefined, page, limit: pageSize }),
     enabled:  !!biz,
@@ -287,6 +287,7 @@ const SaleOwners = () => {
           rows={owners}
           rowKey="_id"
           loading={loading}
+          refreshing={isPlaceholderData}
           empty={`No ${T.saleOwners.toLowerCase()} found.`}
           minWidth={640}
           renderRow={renderOwnerRow}

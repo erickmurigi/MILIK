@@ -146,7 +146,7 @@ const LandlordReceipts = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [advancements, setAdvancements] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/receipts/landlord:pageSize", 50);
   const [filters, setFilters] = useTabState("/receipts/landlord:filters", { search: "", status: "", category: "", landlord: "", property: "" });
   const [currentPage, setCurrentPage] = useTabState("/receipts/landlord:currentPage", 1);
   const debouncedSearch = useDebounce(filters.search, 400);
@@ -171,8 +171,10 @@ const LandlordReceipts = () => {
     return () => { active = false; };
   }, [currentCompany?._id, dispatch]);
 
+  const loadDataReqRef = useRef(0);
   const loadData = useCallback(async () => {
     if (!currentCompany?._id) return;
+    const requestId = ++loadDataReqRef.current;
     setIsLoading(true);
     try {
       const receiptRows = await getLandlordReceipts({
@@ -185,6 +187,7 @@ const LandlordReceipts = () => {
         ...(filters.property ? { property: filters.property } : {}),
         ...(debouncedSearch ? { search: debouncedSearch } : {}),
       });
+      if (requestId !== loadDataReqRef.current) return; // superseded by a newer request
 
       setReceipts(ensureArray(receiptRows?.data));
       setTotalReceipts(receiptRows?.total ?? 0);
@@ -192,7 +195,7 @@ const LandlordReceipts = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || "Failed to load landlord receipts");
     } finally {
-      setIsLoading(false);
+      if (requestId === loadDataReqRef.current) setIsLoading(false);
     }
   }, [currentCompany?._id, currentPage, pageSize, filters.status, filters.category, filters.landlord, filters.property, debouncedSearch]);
 
@@ -541,7 +544,7 @@ const LandlordReceipts = () => {
               ]}
               rows={receipts}
               rowKey="_id"
-              loading={isLoading && receipts.length === 0}
+              loading={isLoading}
               empty="No landlord receipts found for the selected filters."
               minWidth="1180px"
               renderRow={(row) => (

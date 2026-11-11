@@ -261,6 +261,9 @@ const TabManager = ({ darkMode }) => {
     const now            = Date.now();
     const workspaceTabs  = tabsByWorkspaceRef.current[workspaceId] || [getWorkspaceDefaultTab(workspaceId)];
     const existingTab    = workspaceTabs.find((tab) => tab.route === currentPath);
+    // the query string (?tab=…, ?status=…) is part of what the tab was showing — keep it so a
+    // switch back restores the same view instead of the page's default
+    const currentSearch  = location.search || '';
 
     if (existingTab) {
       const updated = workspaceTabs.map((tab) =>
@@ -268,6 +271,7 @@ const TabManager = ({ darkMode }) => {
           ? {
               ...tab,
               lastAccessed: now,
+              search: currentSearch,
               ...(requestedTitle && tab.title !== requestedTitle ? { title: requestedTitle } : {}),
             }
           : tab
@@ -289,6 +293,7 @@ const TabManager = ({ darkMode }) => {
       id:           generateUniqueTabId(workspaceId),
       title:        requestedTitle || getPageTitle(currentPath),
       route:        currentPath,
+      search:       currentSearch,
       closable:     true,
       timestamp:    now,
       lastAccessed: now,
@@ -303,7 +308,7 @@ const TabManager = ({ darkMode }) => {
 
     setTabsByWorkspace((prev) => ({ ...prev, [workspaceId]: nextTabs }));
     setActiveTabsByWorkspace((a) => ({ ...a, [workspaceId]: newTab.id }));
-  }, [location.pathname, location.state]);
+  }, [location.pathname, location.search, location.state]);
 
   const workspaceTabs = tabsByWorkspace[currentWorkspace] || [getWorkspaceDefaultTab(currentWorkspace)];
   const activeTab     = activeTabsByWorkspace[currentWorkspace] || workspaceTabs[0]?.id;
@@ -350,6 +355,7 @@ const TabManager = ({ darkMode }) => {
 
   const switchTab = useCallback((tabId, route) => {
     if (route === location.pathname) return;
+    const search = workspaceTabs.find((t) => t.id === tabId)?.search || '';
     const now = Date.now();
     if (route) preloadRoute(route);
     pendingRouteRef.current = route;
@@ -361,8 +367,8 @@ const TabManager = ({ darkMode }) => {
       ),
     }));
     setActiveTabsByWorkspace((prev) => ({ ...prev, [currentWorkspace]: tabId }));
-    navigate(route);
-  }, [currentWorkspace, navigate, location.pathname]);
+    navigate(route + search);
+  }, [currentWorkspace, navigate, location.pathname, workspaceTabs]);
 
   const closeTab = useCallback((tabId, event) => {
     event?.stopPropagation?.();
@@ -383,7 +389,7 @@ const TabManager = ({ darkMode }) => {
       if (nextRoute) preloadRoute(nextRoute);
       pendingRouteRef.current = nextRoute;
       setIsNavigating(true);
-      navigate(nextRoute);
+      navigate(nextRoute + (nextTab.route ? nextTab.search || '' : ''));
     }
   }, [workspaceTabs, activeTab, sortedTabs, currentWorkspace, navigate]);
 

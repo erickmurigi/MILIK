@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
 import { useTabState } from "../../hooks/useTabState";
 import { printTabularList } from "../../utils/printList";
 import { useSelector } from "react-redux";
@@ -9,6 +9,8 @@ import { selectCurrentCompany, selectCurrentUser, selectAllProperties } from "..
 import { FaChevronDown, FaChevronRight, FaFileDownload, FaFilePdf, FaSyncAlt } from "react-icons/fa";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { getBalanceSheetReport } from "../../redux/apiCalls";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 
 const GRN = "#0B3B2E";
 const RED = "#DC2626";
@@ -142,6 +144,17 @@ const ColumnCard = React.memo(({ title, sections, total, totalColor, accentColor
 ));
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
+const EMPTY_REPORT = {
+  assets:      { sections: [], total: 0, count: 0 },
+  liabilities: { sections: [], total: 0, count: 0 },
+  equity:      { sections: [], total: 0, count: 0 },
+  summary: {
+    totalAssets: 0, totalLiabilities: 0, totalEquity: 0,
+    totalLiabilitiesAndEquity: 0, difference: 0, balanced: true,
+  },
+  reportBasis: "",
+};
+
 const BalanceSheetReport = () => {
   const navigate = useNavigate();
   const currentUser    = useSelector(selectCurrentUser);
@@ -170,35 +183,36 @@ const BalanceSheetReport = () => {
   );
 
   const [loading, setLoading] = useState(false);
-  const [filters, setFilters] = useTabState("/accounts/balance-sheet:filters", { asOfDate: todayString(), includeZeroBalances: false });
-  const [report, setReport]   = useState({
-    assets:      { sections: [], total: 0, count: 0 },
-    liabilities: { sections: [], total: 0, count: 0 },
-    equity:      { sections: [], total: 0, count: 0 },
-    summary: {
-      totalAssets: 0, totalLiabilities: 0, totalEquity: 0,
-      totalLiabilitiesAndEquity: 0, difference: 0, balanced: true,
-    },
-    reportBasis: "",
-  });
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const { pathname: tabRoute } = useLocation();
+  const [filters, setFilters] = useTabState(`${tabRoute}:filters`, { asOfDate: todayString(), includeZeroBalances: false });
+  const [report, setReport]   = useState(EMPTY_REPORT);
 
+  const loadReportReqRef = useRef(0);
   const loadReport = useCallback(async () => {
     if (!businessId) return;
+    const requestId = ++loadReportReqRef.current;
     setLoading(true);
     try {
-      setReport(await getBalanceSheetReport({
+      const data = await getBalanceSheetReport({
         business: businessId,
         asOfDate: filters.asOfDate,
         includeZeroBalances: filters.includeZeroBalances,
-      }));
+      });
+      if (requestId !== loadReportReqRef.current) return; // superseded by a newer request
+      setReport(data);
     } catch (err) {
       toast.error(err?.response?.data?.error || err?.message || "Failed to load balance sheet");
     } finally {
-      setLoading(false);
+      if (requestId === loadReportReqRef.current) setLoading(false);
     }
   }, [businessId, filters.asOfDate, filters.includeZeroBalances]);
 
   useEffect(() => { loadReport(); }, [loadReport]);
+  // loading without blanking: a new date keeps the last report faded until the new one arrives
+  const reportRows = useMemo(() => (report === EMPTY_REPORT ? undefined : [report]), [report]);
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(reportRows, loading);
 
   // ── Export CSV ────────────────────────────────────────────────────────────
   const handleExportCSV = () => {
@@ -387,14 +401,15 @@ const BalanceSheetReport = () => {
           </div>
         </div>
 
+        {stale && <TableProgressBar />}
         {/* scroll happens here — toolbar + KPI strip always visible above */}
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          {loading ? (
-            <div className="flex h-40 items-center justify-center text-[11px] font-semibold text-slate-400">
+          {showSpinner ? (
+            <div className={`flex h-40 items-center justify-center text-[11px] font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>
               Loading balance sheet…
             </div>
           ) : (
-            <>
+            <div className={`space-y-3${stale ? ` ${STALE_BODY_CLASS}` : ""}`}>
               {/* Two-column layout — stacks to single column below lg */}
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                 {/* Assets */}
@@ -464,7 +479,7 @@ const BalanceSheetReport = () => {
                   </div>
                 </div>
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>

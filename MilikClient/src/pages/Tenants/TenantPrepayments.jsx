@@ -50,7 +50,7 @@ const buildStatusParam = (statusFilter) => {
 };
 
 const TenantPrepayments = () => {
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/receipts/prepayments:pageSize", 50);
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { tenant: termTenant, unit: termUnit, property: termProperty } = useTerms("tenant", "tenants", "unit", "units", "property", "properties");
@@ -283,7 +283,7 @@ const TenantPrepayments = () => {
               ]}
               rows={rows}
               rowKey="_id"
-              loading={isLoading && rows.length === 0}
+              loading={isLoading}
               empty="No unapplied receipt balances matched the current filters."
               minWidth={1100}
               renderRow={(row) => (

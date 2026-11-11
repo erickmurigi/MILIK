@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
 import { useDispatch, useSelector } from "react-redux";
 import {
   selectCurrentCompany, selectCurrentUser,
@@ -35,6 +36,7 @@ import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import printTabularList from '../../utils/printList';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -130,8 +132,6 @@ const Maintenances = () => {
   const tenants = useSelector(selectAllTenants);
   const { propertiesLoaded, unitsLoaded, tenantsLoaded } = useEntityCache(currentCompany?._id);
 
-  const [requests, setRequests] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [searchTerm, setSearchTerm] = useTabState("/maintenances:searchTerm", "");
   const [statusFilter, setStatusFilter] = useTabState("/maintenances:statusFilter", "");
@@ -141,8 +141,6 @@ const Maintenances = () => {
   const [form, setForm] = useState(EMPTY_FORM);
   const [pageSize, setPageSize] = useTabState("/maintenances:pageSize", DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useTabState("/maintenances:currentPage", 1);
-  const [serverTotal, setServerTotal] = useState(0);
-  const [serverPages, setServerPages] = useState(1);
   const [updatingId, setUpdatingId] = useState("");
 
   const debouncedSearch = useDebounce(searchTerm, 400);
@@ -170,31 +168,30 @@ const Maintenances = () => {
     try { window.sessionStorage.setItem(_mDraftKey, JSON.stringify({ form })); } catch {}
   }, [_mDraftKey, form, isModalOpen, editingRequest]);
 
-  const loadRequests = useCallback(async () => {
-    if (!currentCompany?._id) return;
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        business: currentCompany._id,
-        page: currentPage,
-        limit: pageSize,
-      });
-      if (statusFilter) params.set("status", statusFilter);
-      if (priorityFilter) params.set("priority", priorityFilter);
-      if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
-
-      const res = await adminRequests.get(`/maintenances?${params}`);
-      setRequests(toList(res.data?.data ?? res.data));
-      setServerTotal(res.data?.total ?? 0);
-      setServerPages(res.data?.pages ?? 1);
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to load maintenance requests");
-    } finally {
-      setLoading(false);
-    }
+  // The page's own rows for exactly the persisted filters/page; latest request wins, and a tab
+  // revisit repaints the last rows for this query instead of flashing an empty list.
+  const listParams = useMemo(() => {
+    const params = { business: currentCompany?._id, page: currentPage, limit: pageSize };
+    if (statusFilter) params.status = statusFilter;
+    if (priorityFilter) params.priority = priorityFilter;
+    if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+    return params;
   }, [currentCompany?._id, currentPage, pageSize, statusFilter, priorityFilter, debouncedSearch]);
-
-  useEffect(() => { loadRequests(); }, [loadRequests]);
+  const fetchListPage = useCallback(
+    (params, { signal } = {}) => adminRequests.get(`/maintenances?${new URLSearchParams(params)}`, { signal }).then((res) => ({
+      data: toList(res.data?.data ?? res.data),
+      total: res.data?.total ?? 0,
+      pages: res.data?.pages ?? 1,
+    })),
+    []
+  );
+  const onListError = useCallback(
+    (error) => toast.error(error?.response?.data?.message || "Failed to load maintenance requests"),
+    []
+  );
+  const {
+    rows: requests, total: serverTotal, pages: serverPages, loading, blank: listBlank, reload: loadRequests, prefetchPage,
+  } = usePagedList("/maintenances", listParams, fetchListPage, { onError: onListError });
 
   useEffect(() => {
     if (!currentCompany?._id) return;
@@ -203,7 +200,7 @@ const Maintenances = () => {
     if (!tenantsLoaded) dispatch(getTenants({ business: currentCompany._id }));
   }, [currentCompany?._id]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { setCurrentPage(1); }, [statusFilter, priorityFilter, debouncedSearch, pageSize]);
+  useChangeEffect(() => { setCurrentPage(1); }, [statusFilter, priorityFilter, debouncedSearch, pageSize]);
 
   const availableTenants = useMemo(() => {
     if (!form.unit) return tenants;
@@ -432,7 +429,7 @@ const Maintenances = () => {
             { label: 'Dates' },
           ]}
           rows={pageRows}
-          loading={loading && pageRows.length === 0}
+          loading={listBlank}
           empty="No maintenance requests found."
           minWidth="900px"
           rowClassName={(item) => `align-top${item?.priority === 'emergency' ? ' !bg-rose-50/60' : ''}`}
@@ -523,6 +520,7 @@ const Maintenances = () => {
         />
 
         <PaginationBar
+              onPrefetch={prefetchPage}
           page={currentPage}
           pages={totalPages}
           total={serverTotal}

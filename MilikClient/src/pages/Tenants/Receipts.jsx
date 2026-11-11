@@ -72,6 +72,7 @@ import { printTabularList } from "../../utils/printList";
 import { printDocument, formatMoney as formatPrintMoney } from "../../utils/printKit";
 import { isCashbookAccount } from "../../utils/cashbookUtils";
 import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
 import { useTerm } from "../../hooks/useTerm";
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
@@ -350,9 +351,9 @@ const Receipts = ({ viewMode = "tenant" }) => {
     [unitsFromStore]
   );
 
-  const [pageSize, setPageSize] = useState(50);
-  const [receipts, setReceipts] = useState([]);
-  const [recPagination, setRecPagination] = useState({ totalItems: 0, totalPages: 1, page: 1, limit: 50 });
+  // /receipts and per-tenant /receipts/:id are separate tabs — each keeps its own filters/page.
+  const tabRoute = location.pathname;
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, 50);
 
   const fromLedger = location.state?.fromPropertyLedger;
   const initialFilters = {
@@ -366,12 +367,12 @@ const Receipts = ({ viewMode = "tenant" }) => {
     to: "",
   };
 
-  const [appliedFilters, setAppliedFilters] = useTabState("/receipts:appliedFilters", initialFilters);
+  const [appliedFilters, setAppliedFilters] = useTabState(`${tabRoute}:appliedFilters`, initialFilters);
   const [draftFilters, setDraftFilters] = useState(appliedFilters);
   const setFilter = (key) => (e) => setDraftFilters((prev) => ({ ...prev, [key]: e.target.value }));
   const [selectedIds, setSelectedIds] = useState([]);
   const selectedIdsSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const [currentPage, setCurrentPage] = useTabState("/receipts:currentPage", 1);
+  const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
   const [showForm, setShowForm] = useState(false);
   const [showSmsModal, setShowSmsModal] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
@@ -458,9 +459,12 @@ const Receipts = ({ viewMode = "tenant" }) => {
     }
   }, [currentCompany?._id, currentUser?._id]);
 
-  const loadData = useCallback(async (page = 1, filters = {}) => {
-    if (!currentCompany?._id) return;
-    const params = { business: currentCompany._id, page, limit: pageSize };
+  // The page's own rows for exactly the persisted filters + page: it used to reload page 1 on every
+  // mount while the pager still showed the remembered page, and had no guard against a slower reply.
+  const receiptParams = useMemo(() => {
+    if (!currentCompany?._id) return null;
+    const filters = appliedFilters;
+    const params = { business: currentCompany._id, page: currentPage, limit: pageSize };
     if (filters.status && filters.status !== "all") params.status = filters.status;
     if (filters.tenant && filters.tenant !== "all") params.tenant = filters.tenant;
     if (filters.property && filters.property !== "all") params.property = filters.property;
@@ -475,26 +479,21 @@ const Receipts = ({ viewMode = "tenant" }) => {
       // regular and direct-to-landlord receipts show up inline (see getCashbookLabel).
       params.paidDirectToLandlord = true;
     }
-    try {
-      const receiptResult = await listRentPaymentsPage(params);
-      setReceipts(receiptResult.items);
-      setRecPagination(receiptResult.pagination);
-    } catch {
-      toast.error("Failed to load receipts");
-    }
-  }, [currentCompany?._id, isLandlordReceiptView, isCompanyLandlordMode, pageSize]);
-
-  const loadDataRef = useRef(loadData);
-  useEffect(() => { loadDataRef.current = loadData; });
-
-  // Always reflects the latest appliedFilters so the mount-load picks up persisted filters
-  const appliedFiltersRef = useRef(appliedFilters);
-  appliedFiltersRef.current = appliedFilters;
-
-  useEffect(() => {
-    if (!currentCompany?._id) return;
-    loadDataRef.current(1, appliedFiltersRef.current);
-  }, [currentCompany?._id, pageSize]);
+    return params;
+  }, [currentCompany?._id, appliedFilters, currentPage, pageSize, isLandlordReceiptView, isCompanyLandlordMode]);
+  const fetchReceiptPage = useCallback(
+    (params, opts) => listRentPaymentsPage(params, opts).then(({ items, pagination }) => ({
+      data: items,
+      total: pagination?.totalItems,
+      pages: pagination?.totalPages,
+    })),
+    []
+  );
+  const onReceiptListError = useCallback(() => toast.error("Failed to load receipts"), []);
+  const {
+    rows: receipts, total: receiptTotal, pages: receiptPages, blank: receiptsBlank, reload: reloadReceipts, prefetchPage,
+  } = usePagedList(tabRoute, receiptParams, fetchReceiptPage, { onError: onReceiptListError });
+  const recPagination = useMemo(() => ({ totalItems: receiptTotal, totalPages: receiptPages }), [receiptTotal, receiptPages]);
 
   // Reference data, once per company — it used to be re-requested inside loadData on every page
   // flip/filter change, and tenants came from the legacy apiCalls fetcher, which loads only the
@@ -548,8 +547,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     const target = Math.max(1, Math.min(totalPages, page));
     setCurrentPage(target);
     setSelectedIds([]);
-    loadData(target, appliedFilters);
-  }, [totalPages, loadData, appliedFilters]);
+  }, [totalPages, setCurrentPage]);
 
   const stats = useMemo(() => {
     const total = currentPageReceipts.reduce((sum, item) => sum + Math.abs(Number(item.amount) || 0), 0);
@@ -849,7 +847,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       }
       resetForm();
       formInvoicesCache.clear();
-      await loadData(safeCurrentPage, appliedFilters);
+      await reloadReceipts();
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to save receipt");
     }
@@ -874,7 +872,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       toast.success("Receipt deleted");
       setSelectedIds((prev) => prev.filter((id) => id !== receiptId));
       formInvoicesCache.clear();
-      await loadData(safeCurrentPage, appliedFilters);
+      await reloadReceipts();
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete receipt");
     }
@@ -895,7 +893,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       toast.success(`${selectedIds.length} receipt(s) deleted`);
       setSelectedIds([]);
       formInvoicesCache.clear();
-      await loadData(safeCurrentPage, appliedFilters);
+      await reloadReceipts();
     } catch {
       toast.error("Failed to delete selected receipts");
     }
@@ -940,7 +938,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       toast.success(res?.message || "Reversal cancelled. Receipt restored successfully.");
       setCancelReversalModal({ open: false, receipt: null, reason: "", loading: false });
       formInvoicesCache.clear();
-      await loadData(safeCurrentPage, appliedFilters);
+      await reloadReceipts();
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to cancel reversal");
       setCancelReversalModal((prev) => ({ ...prev, loading: false }));
@@ -982,7 +980,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       }
       setReversalModal({ open: false, isBatch: false, receipt: null, receipts: [], reason: "", loading: false });
       formInvoicesCache.clear();
-      await loadData(safeCurrentPage, appliedFilters);
+      await reloadReceipts();
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to reverse receipt");
       setReversalModal((prev) => ({ ...prev, loading: false }));
@@ -1002,7 +1000,6 @@ const Receipts = ({ viewMode = "tenant" }) => {
     setAppliedFilters(newFilters);
     setSelectedIds([]);
     setCurrentPage(1);
-    loadData(1, newFilters);
   };
 
   const resetSearchFilters = () => {
@@ -1011,7 +1008,6 @@ const Receipts = ({ viewMode = "tenant" }) => {
     setAppliedFilters(reset);
     setSelectedIds([]);
     setCurrentPage(1);
-    loadData(1, reset);
   };
 
   const computeDateRange = (preset) => {
@@ -1036,7 +1032,6 @@ const Receipts = ({ viewMode = "tenant" }) => {
     setDraftFilters((prev) => ({ ...prev, from, to }));
     setSelectedIds([]);
     setCurrentPage(1);
-    loadData(1, newFilters);
   };
 
   const handleConfirmOne = async (receipt) => {
@@ -1055,7 +1050,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       });
       toast.success("Receipt confirmed");
       formInvoicesCache.clear();
-      await loadData(safeCurrentPage, appliedFilters);
+      await reloadReceipts();
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to confirm receipt");
     }
@@ -1080,7 +1075,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       toast.success("Selected receipts confirmed");
       setSelectedIds([]);
       formInvoicesCache.clear();
-      await loadData(safeCurrentPage, appliedFilters);
+      await reloadReceipts();
     } catch {
       toast.error("Failed to confirm selected receipts");
     }
@@ -1100,7 +1095,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       await unconfirmRentPayment(dispatch, receipt._id);
       toast.success("Receipt unconfirmed.");
       formInvoicesCache.clear();
-      await loadData(safeCurrentPage, appliedFilters);
+      await reloadReceipts();
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to unconfirm receipt");
     }
@@ -1598,14 +1593,14 @@ const Receipts = ({ viewMode = "tenant" }) => {
       syncActiveReceipt(updated);
       setAllocationTarget(updated);
       formInvoicesCache.clear();
-      await loadData(safeCurrentPage, appliedFilters);
+      await reloadReceipts();
       closeAllocationDrawer();
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to update receipt allocations");
     } finally {
       setAllocationSaving(false);
     }
-  }, [allocationLines, allocationReason, allocationRules, allocationTarget, allocationComputed, prepaymentWorkspaceLines, closeAllocationDrawer, dispatch, loadData, syncActiveReceipt]);
+  }, [allocationLines, allocationReason, allocationRules, allocationTarget, allocationComputed, prepaymentWorkspaceLines, closeAllocationDrawer, dispatch, reloadReceipts, syncActiveReceipt]);
 
   const handleDownloadReceiptPdf = async (receipt) => {
     if (!canExportReceipt) { toast.warning("You do not have permission to download receipts"); return; }
@@ -1812,6 +1807,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
               ]}
               rows={currentPageReceipts}
               rowKey="_id"
+              loading={receiptsBlank}
               empty={`No ${termReceipts.toLowerCase()} found.`}
               checkboxes
               allChecked={currentPageReceipts.length > 0 && visibleReceiptIds.every((id) => selectedIdsSet.has(id))}
@@ -1869,6 +1865,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
               )}
             />
             <PaginationBar
+              onPrefetch={prefetchPage}
               page={safeCurrentPage}
               pages={totalPages}
               total={recPagination.totalItems}

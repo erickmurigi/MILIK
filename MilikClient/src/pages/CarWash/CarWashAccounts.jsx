@@ -14,6 +14,8 @@ import CwSmsModal from "./CwSmsModal";
 import AppSelect from "../../components/common/AppSelect";
 import useCarWashPermission from "../../hooks/useCarWashPermission";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { fmtDate } from "../../utils/dates";
 import { printDocument } from "../../utils/printKit";
 
@@ -571,7 +573,7 @@ const CarWashAccounts = () => {
 
   // ── Filters / sort / pagination ──
   const [search, setSearch]         = useTabState("/carwash/accounts:search", "");
-  const [debouncedSearch, setDebouncedSearch] = useTabState("/carwash/accounts:debouncedSearch", "");
+  const [debouncedSearch, setDebouncedSearch] = useState(search) // starts at the remembered search: a pending debounce dies with the page, so a revisit must not query a stale term;
   const debounceRef                 = useRef(null);
   const [filterStatus, setFilterStatus] = useTabState("/carwash/accounts:filterStatus", "active");
   const [filterType, setFilterType]     = useTabState("/carwash/accounts:filterType", "");
@@ -615,7 +617,7 @@ const CarWashAccounts = () => {
 
   // ── Data ──
   const queryKey = ["cw-credit-accounts", businessId, filterStatus, filterType, debouncedSearch, sortBy, sortDir, page];
-  const { data: accountsData, isLoading: loading, error, refetch } = useQuery({
+  const { data: accountsData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey,
     queryFn: () => carWashApi.listCreditAccounts({
       status: filterStatus || undefined, accountType: filterType || undefined,
@@ -643,6 +645,7 @@ const CarWashAccounts = () => {
 
   const accounts  = useMemo(() => (accountsData?.data ?? (Array.isArray(accountsData) ? accountsData : [])), [accountsData]);
   const total     = accountsData?.total ?? accounts.length;
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(accounts, loading, isPlaceholderData);
   const pages     = accountsData?.pages ?? 1;
   const customers = useMemo(() => (refData?.customers ?? []).filter((c) => c.name && !PLATE_RE.test(c.name.trim())), [refData]);
   const cashbooks = useMemo(() => refData?.cashbooks ?? [], [refData]);
@@ -879,17 +882,18 @@ const CarWashAccounts = () => {
                 <th className="px-3 py-1.5 text-center font-bold uppercase tracking-wide">Debt Age</th>
                 <th className="px-3 py-1.5 text-right font-bold uppercase tracking-wide text-white/70">Actions</th>
               </tr>
+              {stale && <TableProgressBar colSpan={9} />}
             </thead>
-            <tbody>
-              {loading && !accounts.length ? (
-                <tr><td colSpan={9} className="py-10 text-center text-slate-400">Loading…</td></tr>
-              ) : accounts.length === 0 ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
+                <tr><td colSpan={9} className={`py-10 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              ) : displayRows.length === 0 ? (
                 <tr><td colSpan={9} className="py-14 text-center">
                   <FaUser className="mx-auto mb-2 text-2xl text-slate-200" />
                   <div className="text-sm font-semibold text-slate-400">{debouncedSearch ? "No accounts match your search" : "No credit accounts yet"}</div>
                   {!debouncedSearch && <div className="mt-1 text-xs text-slate-400">Create an account to start tracking credit customers</div>}
                 </td></tr>
-              ) : accounts.map((acc) => {
+              ) : displayRows.map((acc) => {
                 const balance    = Number(acc.currentBalance || 0);
                 const overLimit  = acc.creditLimit > 0 && balance > acc.creditLimit;
                 const expanded   = expandedId === acc._id;

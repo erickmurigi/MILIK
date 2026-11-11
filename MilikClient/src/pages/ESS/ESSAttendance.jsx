@@ -1,8 +1,11 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { essRequests } from '../../utils/essRequests';
 import { useTabState } from '../../hooks/useTabState';
 import AppSelect from '../../components/common/AppSelect';
 import { fmtDate } from '../../utils/dates';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
 
 const fmtTime  = (d) => d ? new Date(d).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : '—';
@@ -39,20 +42,23 @@ export default function ESSAttendance() {
     } catch {}
   }, []);
 
+  const loadHistoryReqRef = useRef(0);
   const loadHistory = useCallback(async () => {
+    const requestId = ++loadHistoryReqRef.current;
     setLoading(true);
     try {
       const { data } = await essRequests.get(
         `hr/ess/my/attendance?month=${month}&year=${year}&page=${page}&limit=31`
       );
+      if (requestId !== loadHistoryReqRef.current) return; // superseded by a newer request
       setRecords(data.records || []);
       setTotal(data.total || 0);
       setTotalPages(data.totalPages || 1);
-    } catch {} finally { setLoading(false); }
+    } catch {} finally { if (requestId === loadHistoryReqRef.current) setLoading(false); }
   }, [month, year, page]);
 
   useEffect(() => { loadToday(); }, [loadToday]);
-  useEffect(() => { setPage(1); }, [month, year]);
+  useChangeEffect(() => { setPage(1); }, [month, year]);
   useEffect(() => { loadHistory(); }, [loadHistory]);
 
   const handleCheckIn = useCallback(async () => {
@@ -79,6 +85,9 @@ export default function ESSAttendance() {
       alert(err.response?.data?.message || 'Check-out failed');
     } finally { setChecking(false); }
   }, [today, note, loadToday, loadHistory]);
+
+  // loading without blanking: the last month/page stays faded while the next one loads
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(records, loading);
 
   const checkedIn  = !!today && !today.checkOut;
   const checkedOut = !!today?.checkOut;
@@ -154,9 +163,10 @@ export default function ESSAttendance() {
         )}
 
         <div className="ess-table-wrap">
-          {loading
-            ? <div className="ess-loading">Loading...</div>
-            : records.length === 0
+          {stale && <TableProgressBar />}
+          {showSpinner
+            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}>Loading...</div>
+            : displayRows.length === 0
               ? <div className="ess-empty">No attendance records for {months[month - 1]} {year}</div>
               : (
                 <table className="ess-table">
@@ -169,8 +179,8 @@ export default function ESSAttendance() {
                       <th>Note</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {records.map((r) => (
+                  <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+                    {displayRows.map((r) => (
                       <tr key={r._id}>
                         <td>{fmtDate(r.checkIn)}</td>
                         <td>{fmtTime(r.checkIn)}</td>

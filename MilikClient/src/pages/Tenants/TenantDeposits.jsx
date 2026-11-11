@@ -47,6 +47,7 @@ import { useTabState } from "../../hooks/useTabState";
 import { safeId } from "../../utils/idUtils";
 import MilikTable from "../../components/common/MilikTable";
 import { useTerms } from "../../hooks/useTerm";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const STALE_MS = 30_000;
 const depositInvoicesCache = new Map();
@@ -205,7 +206,7 @@ const resolveUnitDepositAmount = (unit, depositType) => {
 };
 
 const TenantDeposits = () => {
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/tenants/deposits:pageSize", 50);
   const confirm = useConfirm();
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -697,15 +698,15 @@ const TenantDeposits = () => {
   const currentPageRows = filteredRows.slice(startIndex, endIndex);
   const selectedCount = selectedInvoices.length;
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
     setSelectedInvoices([]);
     setSelectAll(false);
   }, [appliedFilters]);
 
   useEffect(() => {
-    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-  }, [currentPage, safeCurrentPage]);
+    if (filteredRows.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); // not while (re)loading: an empty list would reset the remembered page
+  }, [currentPage, safeCurrentPage, filteredRows.length]);
 
   useEffect(() => {
     const pageKeys = currentPageRows.map((row) => row.key);

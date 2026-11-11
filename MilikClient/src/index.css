@@ -97,3 +97,14 @@ body {
 .animate-fadeIn {
   animation: fadeIn 0.5s ease-out forwards;
 }
+/* Thin indeterminate bar MilikTable shows while a new page/filter loads over the faded rows */
+@keyframes milikTableProgress {
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(300%); }
+}
+.milik-table-progress > div {
+  animation: milikTableProgress 0.9s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .milik-table-progress > div { animation: none; width: 100%; opacity: 0.6; }
+}

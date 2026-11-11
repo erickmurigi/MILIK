@@ -16,6 +16,9 @@ import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 
 const STATUS_STYLE = {
   draft:   'bg-slate-100 text-slate-600',
@@ -283,7 +286,9 @@ export default function HRLetters() {
     if (!printed) toast.error('Pop-up blocked — allow pop-ups for this site to print');
   }, [selected, company]);
 
+  const loadLettersReqRef = useRef(0);
   const loadLetters = useCallback(async () => {
+    const requestId = ++loadLettersReqRef.current;
     setLoading(true);
     try {
       const params = { page, limit: pageSize };
@@ -291,18 +296,21 @@ export default function HRLetters() {
       if (filterStatus)   params.status     = filterStatus;
       if (debouncedSearch) params.search    = debouncedSearch;
       const res = await adminRequests.get('/hr/letters', { params });
+      if (requestId !== loadLettersReqRef.current) return; // superseded by a newer request
       setLetters(res.data.letters || []);
       setTotal(res.data.total || 0);
       setTotalPages(res.data.pages || 1);
     } catch {
       toast.error('Failed to load letters');
     } finally {
-      setLoading(false);
+      if (requestId === loadLettersReqRef.current) setLoading(false);
     }
   }, [filterType, filterStatus, page, pageSize, debouncedSearch]);
 
   useEffect(() => { loadLetters(); }, [loadLetters]);
-  useEffect(() => { setPage(1); }, [filterType, filterStatus, debouncedSearch]);
+  // loading without blanking: the last page/filter stays faded while the next one loads
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(letters, loading);
+  useChangeEffect(() => { setPage(1); }, [filterType, filterStatus, debouncedSearch]);
 
   useEffect(() => {
     Promise.all([
@@ -408,16 +416,17 @@ export default function HRLetters() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-50">
-              {loading ? (
-                <div className="flex h-24 items-center justify-center text-xs text-slate-400">Loading…</div>
-              ) : letters.length === 0 ? (
+            {stale && <TableProgressBar />}
+            <div className={`flex-1 overflow-y-auto divide-y divide-slate-50${stale ? ` ${STALE_BODY_CLASS}` : ''}`}>
+              {showSpinner ? (
+                <div className={`flex h-24 items-center justify-center text-xs text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}>Loading…</div>
+              ) : displayRows.length === 0 ? (
                 <div className="flex h-32 flex-col items-center justify-center gap-2 text-slate-300">
                   <FaFileAlt size={20} />
                   <p className="text-xs font-black">No letters found</p>
                 </div>
               ) : (
-                letters.map((l) => {
+                displayRows.map((l) => {
                   const emp = l.employee;
                   return (
                     <button

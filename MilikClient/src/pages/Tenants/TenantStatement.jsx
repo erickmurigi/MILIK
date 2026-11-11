@@ -305,9 +305,9 @@ const TenantStatement = () => {
   // see a selector and this stays unused.
   const [selectedLeaseId, setSelectedLeaseId] = useTabState(`${location.pathname}:selectedLeaseId`, "");
   // Lifted filter state — shared between the statement tab view and print/PDF.
-  const [stmtFrom,       setStmtFrom]       = useState("2000-01-01");
-  const [stmtTo,         setStmtTo]         = useState(formatInputDate(new Date()));
-  const [stmtTypeFilter, setStmtTypeFilter] = useState("ALL");
+  const [stmtFrom,       setStmtFrom]       = useTabState(`${location.pathname}:stmtFrom`, "2000-01-01");
+  const [stmtTo,         setStmtTo]         = useTabState(`${location.pathname}:stmtTo`, () => formatInputDate(new Date()));
+  const [stmtTypeFilter, setStmtTypeFilter] = useTabState(`${location.pathname}:stmtTypeFilter`, "ALL");
   const [reviewFormOpen, setReviewFormOpen] = useState(false);
   const [allocationTraceTarget, setAllocationTraceTarget] = useState(null);
   const [editingReviewId, setEditingReviewId] = useState(null);

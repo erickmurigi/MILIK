@@ -7,7 +7,7 @@ import {
   selectCurrentCompany,
   selectAllTenants,
 } from "../../redux/selectors";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { useTabState } from "../../hooks/useTabState";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import { buildTenantOption } from "../../utils/tenantUtils";
@@ -46,6 +46,7 @@ import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
 import { useTerms } from "../../hooks/useTerm";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_ORANGE = "bg-[#FF8C00]";
@@ -282,8 +283,11 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
   const [properties, setProperties] = useState([]);
   const noteType = invoiceNotesDraft.noteType || initialNoteType;
   const setNoteType = (value) => setInvoiceNotesDraft((prev) => ({ ...prev, noteType: typeof value === "function" ? value(prev.noteType || initialNoteType) : value }));
-  const [currentPage, setCurrentPage] = useTabState("/invoices/notes:currentPage", 1);
-  const [pageSize, setPageSize] = useState(50);
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const { pathname: tabRoute } = useLocation();
+  const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, 50);
   const filters = invoiceNotesDraft.filters || { propertyId: "", tenantId: "", tenantScope: "active", noteType: initialNoteType, search: "", status: "active" };
   const effectiveFilters = isLocked ? { ...filters, noteType: "DEBIT_NOTE" } : filters;
   const setFilters = (value) => setInvoiceNotesDraft((prev) => ({ ...prev, filters: typeof value === "function" ? value(prev.filters || filters) : value }));
@@ -698,13 +702,13 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
   const endIndex = startIndex + pageSize;
   const paginatedNotes = filteredNotes.slice(startIndex, endIndex);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
-  }, [filters.search, filters.propertyId, filters.tenantId, filters.tenantScope, filters.noteType, filters.status, filteredNotes.length]);
+  }, [filters.search, filters.propertyId, filters.tenantId, filters.tenantScope, filters.noteType, filters.status]);
 
   useEffect(() => {
-    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-  }, [currentPage, safeCurrentPage]);
+    if (filteredNotes.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); // not while (re)loading: an empty list would reset the remembered page
+  }, [currentPage, safeCurrentPage, filteredNotes.length, setCurrentPage]);
 
   const toggleNoteSelect = (id) => {
     setSelectedNotes((prev) =>

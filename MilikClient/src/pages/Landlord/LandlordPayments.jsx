@@ -59,7 +59,7 @@ const LandlordPayments = () => {
 
   // Local state
   const [filters, setFilters] = useTabState("/landlord-payments:filters", { search: "", status: "", paymentStatus: "" });
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useTabState("/landlord-payments:pageSize", 20);
   const [currentPage, setCurrentPage] = useTabState("/landlord-payments:currentPage", 1);
   const [selectedLandlords, setSelectedLandlords] = useState([]);
   const [showSmsModal, setShowSmsModal] = useState(false);

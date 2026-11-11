@@ -414,7 +414,7 @@ const SaleCommissions = () => {
   const agentsRef = useMemo(() => agentsData?.data ?? [], [agentsData]);
   const dealsRef  = useMemo(() => dealsData?.data  ?? [], [dealsData]);
 
-  const { data, isLoading: loading, isFetching } = useQuery({
+  const { data, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-commissions", biz, statusFilter, debouncedSearch, agentFilt, dealFilt, dateFrom, dateTo, page, pageSize],
     queryFn:  () => saleApi.listCommissions({
       business: biz, limit: pageSize, page,
@@ -756,6 +756,7 @@ const SaleCommissions = () => {
             columns={commissionColumns}
             rows={commissions}
             loading={loading}
+            refreshing={isPlaceholderData}
             empty="No commissions found."
             minWidth={860}
             renderRow={renderCommissionRow}

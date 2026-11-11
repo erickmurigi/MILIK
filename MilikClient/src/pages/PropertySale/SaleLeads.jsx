@@ -334,7 +334,7 @@ export default function SaleLeads() {
   const [sendingSms,  setSendingSms]  = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
 
-  const { data: leadsData, isLoading, isFetching } = useQuery({
+  const { data: leadsData, isLoading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-leads", biz, debSearch, statusFilter, sourceFilter, agentFilter, overdueOnly, createdFrom, createdTo, page, pageSize],
     queryFn:  () => saleApi.listLeads({ business: biz, search: debSearch, status: statusFilter, source: sourceFilter, agent: agentFilter, overdueOnly: overdueOnly ? "1" : "", createdFrom, createdTo, page, limit: pageSize }),
     enabled:  !!biz,
@@ -779,6 +779,7 @@ export default function SaleLeads() {
               columns={LEAD_TABLE_COLS}
               rows={leads}
               loading={isLoading}
+              refreshing={isPlaceholderData}
               empty={`No ${T.saleLeads.toLowerCase()} found.`}
               minWidth={860}
               onRowClick={handleRowClick}

@@ -4,7 +4,7 @@ import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SalePayment from "../models/SalePayment.js";
 import { round2 } from "../../../utils/math.js";
-import { percentPaid } from "./dealProgress.js";
+import { percentPaid, PURCHASE_PRICE_PAID_EXPR } from "./dealProgress.js";
 import {
   postPropertySaleCommissionTierRelease,
   postPropertySaleOwnerCommissionTierRelease,
@@ -77,7 +77,7 @@ const buildCurrentPctCache = async (businessId, commissions) => {
     SaleDeal.find({ _id: { $in: dealIds }, business: businessId }).select("agreedPrice").lean(),
     SalePayment.aggregate([
       { $match: { business: bId, deal: { $in: dealIds }, status: "paid" } },
-      { $group: { _id: "$deal", total: { $sum: "$amount" } } },
+      { $group: { _id: "$deal", total: { $sum: PURCHASE_PRICE_PAID_EXPR } } },
     ]),
   ]);
   const dealsById = new Map(deals.map((d) => [String(d._id), d]));

@@ -679,9 +679,12 @@ const Tenants = ({ listingMode = "active" }) => {
   const tenantStatusQuery = isTerminatedView ? "terminated" : undefined;
   const defaultStatusFilter = isTerminatedView ? "terminated" : "active";
 
+  // Active and terminated views are separate tabs (/tenants, /tenants/terminated): each keeps its own state.
+  const tabRoute = isTerminatedView ? "/tenants/terminated" : "/tenants";
+
   // ===== UI STATE =====
-  const [pageSize, setPageSize] = useTabState("/tenants:pageSize", DEFAULT_PAGE_SIZE);
-  const [currentPage, setCurrentPage] = useTabState("/tenants:currentPage", 1);
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
+  const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
   const [selectedTenants, setSelectedTenants] = useState([]);
   const selectedTenantsSet = useMemo(() => new Set(selectedTenants), [selectedTenants]);
   const [selectAll, setSelectAll] = useState(false);
@@ -709,7 +712,7 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
   const [depositSettlementTenantId, setDepositSettlementTenantId] = useState("");
 
   // ===== FILTERS =====
-  const [appliedFilters, setAppliedFilters] = useTabState("/tenants:appliedFilters", {
+  const [appliedFilters, setAppliedFilters] = useTabState(`${tabRoute}:appliedFilters`, {
     property: "any",
     status: defaultStatusFilter,
     balanceScope: "any",
@@ -745,7 +748,6 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
     if (!isFetchingTenants) setResolvedFilterSig(filterSignature);
   }, [isFetchingTenants, filterSignature]);
 
-  const tableLoading = isFetchingTenants && filterSignature !== resolvedFilterSig;
 
   // Pre-select property filter when navigated from Portfolio Pulse (or similar)
   useEffect(() => {
@@ -766,10 +768,12 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
     return m;
   }, [properties]);
 
-  // Ref keeps the Map current without making buildTenantParams re-create on every
-  // properties refetch (which would trigger a redundant getTenants dispatch).
-  const propertyIdByNameRef = useRef(propertyIdByName);
-  propertyIdByNameRef.current = propertyIdByName;
+  // The property filter is stored by name; until the property list can resolve it, hold the fetch
+  // (sending the query without it showed unfiltered rows under a toolbar still showing the filter).
+  const filterPropertyId = appliedFilters.property !== "any" ? propertyIdByName.get(appliedFilters.property) : undefined;
+  const propertyFilterPending = appliedFilters.property !== "any" && !filterPropertyId && !propertiesLoaded;
+
+  const tableLoading = propertyFilterPending || (isFetchingTenants && filterSignature !== resolvedFilterSig);
 
   const buildTenantParams = useCallback((overridePage) => {
     const page = overridePage ?? currentPage;
@@ -781,15 +785,13 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
       ...(appliedFilters.search ? { search: appliedFilters.search } : {}),
       ...(appliedFilters.tenantName ? { tenantName: appliedFilters.tenantName } : {}),
       ...(appliedFilters.tenantCode ? { tenantCode: appliedFilters.tenantCode } : {}),
-      ...(appliedFilters.property !== "any" && propertyIdByNameRef.current.get(appliedFilters.property)
-        ? { property: propertyIdByNameRef.current.get(appliedFilters.property) }
-        : {}),
+      ...(filterPropertyId ? { property: filterPropertyId } : {}),
     };
-  }, [currentCompany?._id, currentPage, pageSize, tenantStatusQuery, appliedFilters]);
+  }, [currentCompany?._id, currentPage, pageSize, tenantStatusQuery, appliedFilters, filterPropertyId]);
 
   const listRequestRef = useRef(0);
   const loadTenantList = useCallback(async (params = buildTenantParams()) => {
-    if (!params?.business) return;
+    if (!params?.business || propertyFilterPending) return;
     const key = JSON.stringify(params);
     const cached = tenantListCache.get(key);
     // only ever show rows fetched for exactly this query
@@ -811,7 +813,7 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
     } finally {
       if (requestId === listRequestRef.current) setIsFetchingTenants(false);
     }
-  }, [buildTenantParams, termTenants]);
+  }, [buildTenantParams, termTenants, propertyFilterPending]);
 
   // after a terminate/restore/transfer/delete/import every cached view (active, terminated, other
   // filters) may hold the moved tenant, so drop them all rather than repaint a stale one

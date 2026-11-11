@@ -445,7 +445,7 @@ const CarWashCommissionPayouts = () => {
   const [reverseTarget, setReverseTarget]   = useState(null);
   const canPay = useCarWashPermission("carwash-commissions", "pay");
 
-  const { data: payoutsData, isLoading: loading, error: payoutsError, refetch } = useQuery({
+  const { data: payoutsData, isLoading: loading, error: payoutsError, refetch, isPlaceholderData } = useQuery({
     queryKey: ["cw-commission-payouts", applied, page, pageSize],
     queryFn: () => carWashApi.listCommissionPayouts({
       staff:    applied.staff    || undefined,
@@ -581,6 +581,7 @@ const CarWashCommissionPayouts = () => {
           columns={PAYOUT_COLUMNS}
           rows={payouts}
           loading={loading}
+          refreshing={isPlaceholderData}
           empty="No commission payouts found for the selected filters."
           minWidth="900px"
           rowClassName={rowClassName}

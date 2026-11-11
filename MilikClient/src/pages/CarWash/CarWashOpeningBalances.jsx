@@ -7,6 +7,8 @@ import { toast } from "react-toastify";
 import { carWashApi, formatMoney, normalizeListPayload, todayISO } from "../../services/carWashApi";
 import CarWashShell from "./CarWashShell";
 import ListToolbar from "../../components/common/ListToolbar";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { fmtDate } from "../../utils/dates";
 
 const fmt = formatMoney;
@@ -28,6 +30,7 @@ const ic = "h-8 w-full border border-slate-300 bg-white px-2 text-xs text-slate-
 // ─── Already-recorded saved list (own component so entry-grid per-row input state
 // doesn't re-render up to 200 saved-job rows on every keystroke) ───────────────
 const SavedBalancesList = React.memo(function SavedBalancesList({ saved, loading, totalOutstanding }) {
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(saved, loading);
   return (
     <div className="flex flex-col border border-slate-200 bg-white shadow-sm lg:max-h-[600px]">
       <div className="flex flex-shrink-0 items-center justify-between border-b border-slate-200 bg-[#EDF5F1] px-4 py-2">
@@ -35,15 +38,16 @@ const SavedBalancesList = React.memo(function SavedBalancesList({ saved, loading
         <span className="text-[10px] font-semibold text-slate-500">{saved.length} total</span>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
-        {loading ? (
-          <p className="py-8 text-center text-xs text-slate-400">Loading…</p>
-        ) : saved.length === 0 ? (
+      {stale && <TableProgressBar />}
+      <div className={`flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 ${stale ? STALE_BODY_CLASS : ""}`}>
+        {showSpinner ? (
+          <p className={`py-8 text-center text-xs text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</p>
+        ) : displayRows.length === 0 ? (
           <div className="py-10 text-center px-4">
             <FaUser className="mx-auto mb-2 text-slate-200" size={22} />
             <p className="text-xs font-semibold text-slate-400">No opening balances recorded yet</p>
           </div>
-        ) : saved.map((job) => (
+        ) : displayRows.map((job) => (
           <div key={job._id} className="flex items-center justify-between gap-3 px-4 py-2.5">
             <div className="min-w-0">
               <p className="text-xs font-extrabold font-mono text-slate-800">{job.plateNumber || "—"}</p>
@@ -77,7 +81,7 @@ export default function CarWashOpeningBalances() {
   const [rows, setRows] = useState([makeRow()]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState([]);
-  const [loadingSaved, setLoadingSaved] = useState(false);
+  const [loadingSaved, setLoadingSaved] = useState(true); // true until the first reply, so the list never flashes "none recorded"
   const debounceRefs = useRef({});
 
   const loadSaved = useCallback(async () => {

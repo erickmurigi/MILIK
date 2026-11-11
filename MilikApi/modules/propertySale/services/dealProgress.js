@@ -6,16 +6,71 @@ import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SaleAgencyCommissionPayout from "../models/SaleAgencyCommissionPayout.js";
 import { round2 } from "../../../utils/math.js";
 
+// A payment's `allocations` (see SalePayment.js) splits its amount across the deal's purchase price
+// and any additional charges (Water Deposit, Survey Fee, etc. — SaleDeal.additionalCharges). This
+// expression yields only the slice allocated to "purchase_price" — the one that must drive sale-price
+// progress (percentPaid, staged commission-tier release, the agreedPrice-vs-paid guards). A payment
+// with no `allocations` at all (every payment that predates this feature, and every payment on any
+// deal/company that never uses additional charges) falls back to its full `amount`, which is exactly
+// today's number — this fallback is the entire backward-compatibility story for this expression.
+export const PURCHASE_PRICE_PAID_EXPR = {
+  $cond: [
+    { $eq: [{ $size: { $ifNull: ["$allocations", []] } }, 0] },
+    "$amount",
+    { $reduce: {
+        input: { $ifNull: ["$allocations", []] },
+        initialValue: 0,
+        in: {
+          $cond: [
+            { $eq: ["$$this.chargeType", "purchase_price"] },
+            { $add: ["$$value", "$$this.amount"] },
+            "$$value",
+          ],
+        },
+    } },
+  ],
+};
+
 // Sum of a deal's confirmed ("paid") payments, optionally excluding one payment — shared by
-// paymentsController.js and dealsController.js, which both used to keep their own copy of this aggregate.
+// paymentsController.js and dealsController.js, which both used to keep their own copy of this
+// aggregate. Counts only the purchase-price-allocated portion of each payment (see
+// PURCHASE_PRICE_PAID_EXPR) — a buyer paying, say, a Water Deposit must not count toward sale-price
+// progress. commissionRecalculateService.js's buildDealDataCache and commissionReleaseService.js's
+// buildCurrentPctCache are two more hand-duplicated copies of this same aggregate (kept separate to
+// avoid an import cycle) — any future change here must be mirrored in both.
 export const sumPaidForDeal = async (business, dealId, excludePaymentId = null) => {
   const match = { business: new mongoose.Types.ObjectId(String(business)), deal: new mongoose.Types.ObjectId(String(dealId)), status: "paid" };
   if (excludePaymentId) match._id = { $ne: excludePaymentId };
   const [agg] = await SalePayment.aggregate([
     { $match: match },
-    { $group: { _id: null, total: { $sum: "$amount" } } },
+    { $group: { _id: null, total: { $sum: PURCHASE_PRICE_PAID_EXPR } } },
   ]);
   return agg?.total || 0;
+};
+
+// Sum of a deal's confirmed ("paid") payments, broken down per allocated charge type — a payment
+// with no `allocations` counts its full amount under "purchase_price", the same fallback
+// PURCHASE_PRICE_PAID_EXPR uses above. Used to (a) validate a new/edited payment doesn't overpay any
+// single obligation (paymentsController.js) and (b) guard an additionalCharges edit against what's
+// already been paid toward a specific charge (dealsController.js's updateDeal).
+export const sumPaidByChargeType = async (business, dealId, excludePaymentId = null) => {
+  const match = { business: new mongoose.Types.ObjectId(String(business)), deal: new mongoose.Types.ObjectId(String(dealId)), status: "paid" };
+  if (excludePaymentId) match._id = { $ne: excludePaymentId };
+  const rows = await SalePayment.aggregate([
+    { $match: match },
+    { $project: {
+        parts: {
+          $cond: [
+            { $eq: [{ $size: { $ifNull: ["$allocations", []] } }, 0] },
+            [{ chargeType: "purchase_price", amount: "$amount" }],
+            "$allocations",
+          ],
+        },
+    } },
+    { $unwind: "$parts" },
+    { $group: { _id: "$parts.chargeType", total: { $sum: "$parts.amount" } } },
+  ]);
+  return new Map(rows.map((r) => [r._id, r.total || 0]));
 };
 
 // % of a deal's agreed price paid so far — the metric staged commission-release tiers key off.

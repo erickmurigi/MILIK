@@ -55,7 +55,7 @@ export const getRentPayments = async (dispatch, business, tenant = null, unit = 
   }
 };
 
-export const listRentPaymentsPage = async (params = {}) => {
+export const listRentPaymentsPage = async (params = {}, { signal } = {}) => {
   const effectiveParams = { ...(params || {}) };
   if (effectiveParams.status === undefined || effectiveParams.status === null || effectiveParams.status === "") {
     effectiveParams.status = "active";
@@ -69,7 +69,7 @@ export const listRentPaymentsPage = async (params = {}) => {
   });
 
   const query = search.toString();
-  const res = await adminRequests.get(`/rent-payments${query ? `?${query}` : ""}`);
+  const res = await adminRequests.get(`/rent-payments${query ? `?${query}` : ""}`, { signal });
   const payload = res?.data;
   const items = extractList(payload);
   const pagination = payload?.pagination || {

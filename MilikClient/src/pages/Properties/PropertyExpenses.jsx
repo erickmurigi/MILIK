@@ -3,6 +3,8 @@ import { useConfirm } from '../../context/ConfirmContext';
 import { formatMoney } from '../../utils/money';
 import { useTabState } from '../../hooks/useTabState';
 import { useEntityCache } from '../../hooks/useEntityCache';
+import { usePagedList } from '../../hooks/usePagedList';
+import { adminRequests } from '../../utils/requestMethods';
 import { useDispatch, useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
 import {
@@ -10,13 +12,12 @@ import {
   FaSearch, FaTimes, FaReceipt, FaCalendarAlt,
 } from 'react-icons/fa';
 import DashboardLayout from '../../components/Layout/DashboardLayout';
-import { selectCurrentUser, selectCurrentCompany, selectAllProperties, selectAllUnits, selectAllExpenseProperties } from '../../redux/selectors';
+import { selectCurrentUser, selectCurrentCompany, selectAllProperties, selectAllUnits } from '../../redux/selectors';
 import { hasCompanyPermission } from '../../utils/permissions';
 import { isCashbookAccount } from '../../utils/cashbookUtils';
 import { getProperties } from '../../redux/propertyRedux';
 import { getUnits } from '../../redux/unitRedux';
 import {
-  getExpenseProperties,
   createExpenseProperty,
   updateExpenseProperty,
   deleteExpenseProperty,
@@ -290,8 +291,6 @@ const PropertyExpenses = () => {
   const currentCompany = useSelector(selectCurrentCompany);
   const properties     = useSelector(selectAllProperties);
   const units          = useSelector(selectAllUnits);
-  const expenses       = useSelector(selectAllExpenseProperties);
-  const loading        = useSelector((s) => s.expenseProperty?.isFetching);
 
   const businessId = currentCompany?._id || currentUser?.company?._id || currentUser?.company || '';
   const { propertiesLoaded, unitsLoaded } = useEntityCache(businessId);
@@ -305,7 +304,7 @@ const PropertyExpenses = () => {
   // ─── filters ──────────────────────────────────────────────────────────────
   const [filters, setFilters] = useTabState("/property-expenses:filters", () => ({ startDate: defaultStart, endDate: today(), propertyId: '', category: '', search: '' }));
   const [page, setPage] = useTabState("/property-expenses:page", 1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useTabState("/property-expenses:pageSize", 20);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
@@ -318,12 +317,23 @@ const PropertyExpenses = () => {
     if (!unitsLoaded) dispatch(getUnits({ business: businessId, limit: 1000 }));
   }, [businessId]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const load = useCallback(() => {
-    if (!businessId) return;
-    getExpenseProperties(dispatch, businessId, filters.category || null, filters.propertyId || null, null, filters.startDate || null, filters.endDate || null);
-  }, [dispatch, businessId, filters.startDate, filters.endDate, filters.propertyId, filters.category]);
-
-  useEffect(() => { load(); }, [load]);
+  // The page's own rows for exactly these filters — the shared expense slice is also loaded
+  // unfiltered by the dashboard, and whichever reply landed last used to win.
+  const expenseParams = useMemo(() => {
+    const params = { business: businessId };
+    if (filters.category) params.category = filters.category;
+    if (filters.propertyId) params.property = filters.propertyId;
+    if (filters.startDate) params.startDate = filters.startDate;
+    if (filters.endDate) params.endDate = filters.endDate;
+    return params;
+  }, [businessId, filters.category, filters.propertyId, filters.startDate, filters.endDate]);
+  const fetchExpenses = useCallback((params, { signal } = {}) => adminRequests.get('/propertyexpenses', { params, signal }).then((res) => {
+    const body = res.data;
+    const data = Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : [];
+    return { data, total: data.length, pages: 1 };
+  }), []);
+  const onExpensesError = useCallback(() => toast.error('Failed to load expenses'), []);
+  const { rows: expenses, loading, blank: expensesBlank, reload: load } = usePagedList('/property-expenses', expenseParams, fetchExpenses, { onError: onExpensesError });
 
   // ─── derived data ──────────────────────────────────────────────────────────
   const propertyMap     = useMemo(() => new Map(properties.map((p) => [String(p._id), p.propertyName || p.name || 'Unknown'])), [properties]);
@@ -493,7 +503,7 @@ const PropertyExpenses = () => {
             ]}
             rows={paginated}
             rowKey="_id"
-            loading={loading && expenses.length === 0}
+            loading={expensesBlank}
             minWidth="900px"
             empty={
               <div className="flex flex-col items-center gap-3 py-4">

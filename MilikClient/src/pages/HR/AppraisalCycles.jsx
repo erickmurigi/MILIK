@@ -14,6 +14,7 @@ import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import { fmtDate } from '../../utils/dates';
 import { useConfirm } from '../../context/ConfirmContext';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const DEFAULT_PAGE_SIZE = 50;
 const PERIOD_TYPES = ['Annual', 'Semi-Annual', 'Quarterly', 'Custom'];
@@ -80,7 +81,7 @@ export default function AppraisalCycles() {
   });
 
   useEffect(() => { if (error) toast.error('Failed to load cycles'); }, [error]);
-  useEffect(() => { setPage(1); }, [yearFilter, statusFilter]);
+  useChangeEffect(() => { setPage(1); }, [yearFilter, statusFilter]);
 
   const openCreate = () => { setForm(EMPTY); setModal('create'); };
   const openEdit   = (c) => {

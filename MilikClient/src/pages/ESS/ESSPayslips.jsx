@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { essRequests } from '../../utils/essRequests';
 import { useESS } from '../../context/ESSContext';
 import { useTabState } from '../../hooks/useTabState';
 import { printPayslipDocument } from '../../utils/printPayslip';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
 
 const fmtC = (n) => `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2 })}`;
@@ -23,17 +25,22 @@ export default function ESSPayslips() {
   const [loading,   setLoading]   = useState(true);
   const [selected,  setSelected]  = useState(null);
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     try {
       const { data } = await essRequests.get(`hr/ess/my/payslips?page=${page}&limit=12`);
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setPayslips(data.payslips || []);
       setTotal(data.total || 0);
       setTotalPages(data.totalPages || 1);
-    } catch {} finally { setLoading(false); }
+    } catch {} finally { if (requestId === loadReqRef.current) setLoading(false); }
   }, [page]);
 
   useEffect(() => { load(); }, [load]);
+  // loading without blanking: the last page stays faded while the next one loads
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(payslips, loading);
 
   const openPayslip = useCallback(async (ps) => {
     if (ps.payrollPeriod && typeof ps.payrollPeriod === 'object') {
@@ -85,9 +92,10 @@ export default function ESSPayslips() {
           <h2>Payslip History ({total} records)</h2>
         </div>
         <div className="ess-table-wrap">
-          {loading
-            ? <div className="ess-loading">Loading...</div>
-            : payslips.length === 0
+          {stale && <TableProgressBar />}
+          {showSpinner
+            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}>Loading...</div>
+            : displayRows.length === 0
               ? <div className="ess-empty">No payslips found</div>
               : (
                 <table className="ess-table">
@@ -101,8 +109,8 @@ export default function ESSPayslips() {
                       <th></th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {payslips.map((ps) => (
+                  <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+                    {displayRows.map((ps) => (
                       <tr key={ps._id}>
                         <td>{ps.payrollPeriod?.label || '—'}</td>
                         <td>{fmtC(ps.grossSalary)}</td>

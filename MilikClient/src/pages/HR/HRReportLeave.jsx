@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { useTabState } from '../../hooks/useTabState';
 import { useSelector } from 'react-redux';
 import { FaCalendarAlt, FaRedoAlt, FaPrint, FaFilter, FaTag, FaUsers } from 'react-icons/fa';
@@ -8,6 +8,8 @@ import PrintLetterhead from '../../components/HR/PrintLetterhead';
 import { selectCurrentCompany } from '../../redux/selectors';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import { printTabularList } from '../../utils/printKit';
 
 const currentYear = new Date().getFullYear();
@@ -22,7 +24,9 @@ export default function HRReportLeave() {
     adminRequests.get('/hr/leave-types').then((r) => setLeaveTypes(r.data || [])).catch(() => {});
   }, []);
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     try {
       const params = {};
@@ -30,15 +34,19 @@ export default function HRReportLeave() {
       if (filters.endDate)     params.endDate     = filters.endDate;
       if (filters.leaveTypeId) params.leaveTypeId = filters.leaveTypeId;
       const res = await adminRequests.get('/hr/reports/leave-summary', { params });
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setData(res.data);
     } catch {
       toast.error('Failed to load leave summary');
     } finally {
-      setLoading(false);
+      if (requestId === loadReqRef.current) setLoading(false);
     }
   }, [filters]);
 
   useEffect(() => { load(); }, [load]);
+  const reportRows = useMemo(() => (data ? [data] : undefined), [data]); // the whole report is the "row"
+  // loading without blanking: the last report stays faded while the next one loads
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(reportRows, loading);
 
   const set = (k) => (e) => setFilters((p) => ({ ...p, [k]: e.target.value }));
 
@@ -129,12 +137,13 @@ export default function HRReportLeave() {
           </div>
         </div>
 
+        {stale && <TableProgressBar />}
         {/* Content */}
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {loading ? (
-            <div className="flex h-40 items-center justify-center text-sm text-slate-400">Loading…</div>
+          {showSpinner ? (
+            <div className={`flex h-40 items-center justify-center text-sm text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}>Loading…</div>
           ) : !data ? null : (
-            <div className="employee-print-area space-y-4">
+            <div className={`employee-print-area space-y-4${stale ? ` ${STALE_BODY_CLASS}` : ''}`}>
 
               <PrintLetterhead
                 variant="print"

@@ -200,14 +200,17 @@ export default function EquityPaymentLinks() {
   const [deletingId,   setDeletingId]   = useState(null);
   const countdownRef = useRef(null);
 
-  const fetchData = useCallback(async (pg = 1) => {
+  const fetchDataReqRef = useRef(0);
+  const fetchData = useCallback(async (pg = 1, silent = false) => {
     if (!businessId) return;
-    setLoading(true);
+    const requestId = ++fetchDataReqRef.current;
+    if (!silent) setLoading(true); // the auto-reload is silent so current rows don't fade every cycle
     try {
       const params = { business: businessId, page: pg, limit: pageSize };
       if (statusFilter) params.status = statusFilter;
       if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
       const res = await adminRequests.get("/equity-payment-links", { params });
+      if (requestId !== fetchDataReqRef.current) return; // superseded by a newer request
       setItems(Array.isArray(res.data?.data) ? res.data.data : []);
       setTotal(res.data?.total || 0);
       setPages(res.data?.pages || 1);
@@ -216,24 +219,29 @@ export default function EquityPaymentLinks() {
     } catch {
       toast.error("Failed to load Equity payment links");
     } finally {
-      setLoading(false);
+      if (requestId === fetchDataReqRef.current) setLoading(false);
     }
   }, [businessId, statusFilter, debouncedSearch, pageSize]);
 
-  useEffect(() => { fetchData(1); }, [fetchData]);
+  // First load uses the remembered page (a tab revisit used to snap back to page 1); a later
+  // filter change (new fetchData identity) starts again from page 1.
+  const initialFetchRef = useRef(fetchData);
+  useEffect(() => {
+    fetchData(fetchData === initialFetchRef.current ? page : 1);
+  }, [fetchData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setCountdown(AUTO_RELOAD);
     countdownRef.current = setInterval(() => {
       setCountdown(prev => {
         if (prev <= 1) {
-          if (document.visibilityState === "visible") fetchData(page);
+          if (document.visibilityState === "visible") fetchData(page, true);
           return AUTO_RELOAD;
         }
         return prev - 1;
       });
     }, 1000);
-    const onVisible = () => { if (document.visibilityState === "visible") fetchData(page); };
+    const onVisible = () => { if (document.visibilityState === "visible") fetchData(page, true); };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(countdownRef.current);
@@ -379,7 +387,7 @@ export default function EquityPaymentLinks() {
           columns={tableColumns}
           rows={items}
           rowKey="_id"
-          loading={loading && items.length === 0}
+          loading={loading}
           empty='No Equity Bank payment links yet — click "Send Payment Link" to create one.'
           minWidth={1000}
           actionsWidth="130px"

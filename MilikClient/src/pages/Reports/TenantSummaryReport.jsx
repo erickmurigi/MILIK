@@ -305,7 +305,7 @@ const TenantSummaryReport = () => {
                 ]}
                 rows={paginatedRows}
                 rowKey="tenantId"
-                loading={loading && !filteredRows.length}
+                loading={loading}
                 empty={`No ${termTenants.toLowerCase()} found for the current filter selection.`}
                 renderRow={(row) => (
                   <>

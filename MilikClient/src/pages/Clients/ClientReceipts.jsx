@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useNavigate } from 'react-router-dom';
 import { FaPlus, FaSearch, FaPrint, FaFileExcel, FaSyncAlt } from 'react-icons/fa';
 import ClientsShell from './ClientsShell';
@@ -36,13 +37,13 @@ const ClientReceipts = () => {
   const { options: clientOptions } = useClientLookup(businessId);
   const debounceRef = useRef(null);
 
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [method, setMethod] = useState('');
-  const [view, setView] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [search, setSearch] = useTabState('/clients/receipts:search', '');
+  const [query, setQuery] = useTabState('/clients/receipts:query', '');
+  const [clientId, setClientId] = useTabState('/clients/receipts:clientId', '');
+  const [method, setMethod] = useTabState('/clients/receipts:method', '');
+  const [view, setView] = useTabState('/clients/receipts:view', '');
+  const [dateFrom, setDateFrom] = useTabState('/clients/receipts:dateFrom', '');
+  const [dateTo, setDateTo] = useTabState('/clients/receipts:dateTo', '');
   const [reloadKey, setReloadKey] = useState(0);
   const [summary, setSummary] = useState({ totals: null, count: 0 });
 

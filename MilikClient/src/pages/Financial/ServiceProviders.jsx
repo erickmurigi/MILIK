@@ -16,6 +16,7 @@ import {
 import { hasCompanyPermission } from "../../utils/permissions";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState } from "../../hooks/useTabState";
+import { useLocation } from "react-router-dom";
 import useDebounce from "../../hooks/useDebounce";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
@@ -25,6 +26,7 @@ import ListToolbar from '../../components/common/ListToolbar';
 import Modal from "../../components/common/Modal";
 import printTabularList from "../../utils/printList";
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const formatMoney = (value) =>
   Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -89,10 +91,13 @@ const ServiceProviders = () => {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [expenseAccounts, setExpenseAccounts] = useState([]);
-  const [search, setSearch] = useTabState("/accounts/service-providers:search", "");
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const { pathname: tabRoute } = useLocation();
+  const [search, setSearch] = useTabState(`${tabRoute}:search`, "");
   const debouncedSearch = useDebounce(search, 400);
-  const [categoryFilter, setCategoryFilter] = useTabState("/accounts/service-providers:categoryFilter", "");
-  const [activeFilter, setActiveFilter] = useTabState("/accounts/service-providers:activeFilter", "");
+  const [categoryFilter, setCategoryFilter] = useTabState(`${tabRoute}:categoryFilter`, "");
+  const [activeFilter, setActiveFilter] = useTabState(`${tabRoute}:activeFilter`, "");
   const [showModal, setShowModal] = useState(false);
   const [statementRow, setStatementRow] = useState(null);
   const [statement, setStatement] = useState(null);
@@ -103,8 +108,8 @@ const ServiceProviders = () => {
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState("");
   const [form, setForm] = useState(blankForm);
-  const [pageSize, setPageSize] = useTabState("/accounts/service-providers:pageSize", DEFAULT_PAGE_SIZE);
-  const [currentPage, setCurrentPage] = useTabState("/accounts/service-providers:currentPage", 1);
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
+  const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
   const [serverTotal, setServerTotal] = useState(0);
   const [serverPages, setServerPages] = useState(1);
 
@@ -174,7 +179,7 @@ const ServiceProviders = () => {
 
   const totalPages = Math.max(1, serverPages);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [search, categoryFilter, activeFilter, pageSize]);
 

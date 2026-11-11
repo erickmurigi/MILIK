@@ -115,7 +115,7 @@ const SaleUnits = () => {
   const debouncedSearch = useDebounce(search, 400);
   const debouncedBlock  = useDebounce(blockFilt, 400);
 
-  const { data: unitsData, isLoading: loading, isFetching } = useQuery({
+  const { data: unitsData, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-listings", biz, "units", debouncedSearch, projectFilt, statusFilt, debouncedBlock, agentFilt, page, pageSize],
     queryFn: () => saleApi.listListings({
       project: projectFilt ? undefined : "any",
@@ -335,6 +335,7 @@ const SaleUnits = () => {
             columns={UNIT_TABLE_COLS}
             rows={units}
             loading={loading}
+            refreshing={isPlaceholderData}
             empty={emptyState}
             minWidth={820}
             onRowClick={handleRowClick}

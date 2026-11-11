@@ -8,10 +8,13 @@ import PrintLetterhead from '../../components/HR/PrintLetterhead';
 import { selectCurrentCompany } from '../../redux/selectors';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import { printTabularList } from '../../utils/printKit';
 import AppSelect from "../../components/common/AppSelect";
 
 const currentYear = new Date().getFullYear();
+const NO_ROWS = [];
 const YEARS = Array.from({ length: 6 }, (_, i) => currentYear - 5 + i);
 
 const utilColor = (pct) => {
@@ -43,7 +46,7 @@ export default function LeaveBalances() {
   });
   const leaveTypes = useMemo(() => allLeaveTypes.filter((t) => t.daysPerYear > 0), [allLeaveTypes]);
 
-  const { data: rows = [], isLoading: loading, error, refetch } = useQuery({
+  const { data, isLoading: loading, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['hr-leave-balances', year, departmentId, leaveTypeId],
     queryFn: async () => {
       const params = { year };
@@ -52,7 +55,10 @@ export default function LeaveBalances() {
       const res = await adminRequests.get('/hr/leave-balances', { params });
       return res.data || [];
     },
+    placeholderData: (prev) => prev, // keep the last balances on screen (faded) while a filter loads
   });
+  const rows = data ?? NO_ROWS;
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(data, loading, isPlaceholderData);
 
   React.useEffect(() => { if (error) toast.error('Failed to load leave balances'); }, [error]);
 
@@ -137,10 +143,11 @@ export default function LeaveBalances() {
           </div>
         </div>
 
+        {stale && <TableProgressBar />}
         {/* Content */}
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          {loading ? (
-            <div className="flex h-40 items-center justify-center text-sm text-slate-400">Loading leave balances…</div>
+          {showSpinner ? (
+            <div className={`flex h-40 items-center justify-center text-sm text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}>Loading leave balances…</div>
           ) : rows.length === 0 ? (
             <div className="flex h-40 flex-col items-center justify-center gap-2 text-slate-400">
               <FaCalendarCheck size={28} />
@@ -148,7 +155,7 @@ export default function LeaveBalances() {
               <p className="text-xs">Add active leave types with days-per-year to see balances</p>
             </div>
           ) : (
-            <div className="employee-print-area space-y-4">
+            <div className={`employee-print-area space-y-4${stale ? ` ${STALE_BODY_CLASS}` : ''}`}>
 
               <PrintLetterhead
                 variant="print"

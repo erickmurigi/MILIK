@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTabState } from '../../hooks/useTabState';
+import { useLocation } from "react-router-dom";
 import { useEntityCache } from '../../hooks/useEntityCache';
 import { useDispatch, useSelector } from 'react-redux';
 import DashboardLayout from '../../components/Layout/DashboardLayout';
@@ -18,6 +19,8 @@ import AppSelect from '../../components/common/AppSelect';
 import { adminRequests } from '../../utils/requestMethods';
 import { fmtDate } from '../../utils/dates';
 import { formatMoney } from '../../utils/money';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import { useTerms } from '../../hooks/useTerm';
 import printTabularList from '../../utils/printList';
 
@@ -54,7 +57,10 @@ const RentalCollectionReport = () => {
   const [loading, setLoading] = useState(false);
   const filtersInitialized = useRef(false);
   const [zoneOptions, setZoneOptions] = useState([]);
-  const [filters, setFilters] = useTabState("/reports/rental-collection:filters", () => ({
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const { pathname: tabRoute } = useLocation();
+  const [filters, setFilters] = useTabState(`${tabRoute}:filters`, () => ({
     startDate: toDateInputValue(new Date(new Date().getFullYear(), new Date().getMonth(), 1)),
     endDate: toDateInputValue(new Date()),
     propertyId: '', tenantId: '', unitId: '', landlordId: '',
@@ -70,6 +76,8 @@ const RentalCollectionReport = () => {
     });
   };
   const [report, setReport] = useState({ summary: {}, byProperty: [], rows: [], allUtilityTypes: [] });
+  // loading without blanking: filter changes keep the last rows faded until the new ones arrive
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(report.rows, loading);
 
   useEffect(() => {
     if (!businessId) return;
@@ -85,11 +93,14 @@ const RentalCollectionReport = () => {
   }, []);
 
   const loadReportRef = useRef(null);
+  const loadReportReqRef = useRef(0);
   const loadReport = useCallback(async (signal, filterOverrides = {}) => {
     if (!businessId) return;
+    const requestId = ++loadReportReqRef.current;
     setLoading(true);
     try {
       const data = await getRentalCollectionReport({ business: businessId, ...filters, ...filterOverrides }, signal);
+      if (requestId !== loadReportReqRef.current) return; // superseded by a newer request
       if (signal?.aborted) return;
       setReport({
         summary: data?.summary || {},
@@ -101,7 +112,7 @@ const RentalCollectionReport = () => {
       if (error?.name === 'CanceledError' || error?.name === 'AbortError') return;
       toast.error(error?.response?.data?.error || error?.response?.data?.message || 'Failed to load rental collection report.');
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (requestId === loadReportReqRef.current) if (!signal?.aborted) setLoading(false);
     }
   }, [businessId, filters]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -346,11 +357,12 @@ const RentalCollectionReport = () => {
                           <th key={h} className={`whitespace-nowrap px-2 py-1.5 text-left font-bold text-[9px] tracking-wide ${i >= 5 && i <= arr.length - 2 ? 'text-right' : ''} ${i < arr.length - 1 ? 'border-r border-white/10' : ''}`}>{h}</th>
                         ))}
                       </tr>
+                      {stale && <TableProgressBar colSpan={10 + (hasUtilityBreakdown ? allUtilityTypes.length : 1)} />}
                     </thead>
-                    <tbody>
+                    <tbody className={stale ? STALE_BODY_CLASS : undefined}>
                       {detailGroups.length === 0 ? (
                         <tr><td colSpan={10 + (hasUtilityBreakdown ? allUtilityTypes.length : 1)} className="px-3 py-6 text-center text-slate-400 text-[11px]">
-                          {loading ? 'Loading...' : 'No receipts found for the selected filters.'}
+                          {showSpinner ? <span className={spinnerVisible ? '' : 'invisible'}>Loading...</span> : 'No receipts found for the selected filters.'}
                         </td></tr>
                       ) : detailGroups.map((group) => {
                         const gC = group.rows.reduce((s, r) => s + Number(r.amount || 0), 0);

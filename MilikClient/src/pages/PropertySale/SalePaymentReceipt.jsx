@@ -88,11 +88,14 @@ const SalePaymentReceipt = () => {
     return () => el.remove();
   }, []);
 
+  // Two receipt tabs share this route, so switching between them reuses the component: only the latest id's reply may land.
+  const reqRef = useRef(0);
   const load = useCallback(async () => {
+    const req = ++reqRef.current;
     setLoading(true); setError(null);
-    try { setPayment(await saleApi.getPayment(id)); }
-    catch (err) { setError(err?.response?.data?.message || err?.message || "Failed to load payment"); }
-    finally { setLoading(false); }
+    try { const p = await saleApi.getPayment(id); if (req === reqRef.current) setPayment(p); }
+    catch (err) { if (req === reqRef.current) setError(err?.response?.data?.message || err?.message || "Failed to load payment"); }
+    finally { if (req === reqRef.current) setLoading(false); }
   }, [id]);
 
   useEffect(() => { load(); }, [load]);

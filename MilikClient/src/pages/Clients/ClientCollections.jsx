@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useSearchParams } from 'react-router-dom';
 import ClientsShell from './ClientsShell';
 import { TabStrip } from '../../components/Clients/clientUi';
@@ -16,8 +17,13 @@ const TABS = [
 
 const ClientCollections = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = TABS.some((t) => t.key === searchParams.get('tab')) ? searchParams.get('tab') : 'today';
-  const setTab = (key) => setSearchParams({ tab: key }, { replace: true });
+  // ?tab= is dropped when the tab bar navigates back, so the last tab is also kept in tab state.
+  const [savedTab, setSavedTab] = useTabState('/clients/collections:tab', 'today');
+  const isTab = (key) => TABS.some((t) => t.key === key);
+  const urlTab = searchParams.get('tab');
+  const tab = isTab(urlTab) ? urlTab : isTab(savedTab) ? savedTab : 'today';
+  useEffect(() => { if (isTab(urlTab)) setSavedTab(urlTab); }, [urlTab, setSavedTab]);
+  const setTab = (key) => { setSavedTab(key); setSearchParams({ tab: key }, { replace: true }); };
 
   return (
     <ClientsShell>

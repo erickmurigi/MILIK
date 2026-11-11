@@ -12,6 +12,8 @@ import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import useCarWashPermission from "../../hooks/useCarWashPermission";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import AppSelect from "../../components/common/AppSelect";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { fmtDate } from "../../utils/dates";
@@ -255,7 +257,7 @@ const CarWashStaff = () => {
 
   const staffQueryKey = ["cw-staff", appliedFilters, page, pageSize];
 
-  const { data: staffData, isLoading: loading, error, refetch } = useQuery({
+  const { data: staffData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: staffQueryKey,
     queryFn: async () => {
       const [payload, cbRes] = await Promise.all([
@@ -271,7 +273,8 @@ const CarWashStaff = () => {
   useEffect(() => { if (error) toast.error("Failed to load staff"); }, [error]);
   useEffect(() => { setExpandedIds([]); }, [staffData]);
 
-  const rows = normalizeListPayload(staffData?.staffPayload, "staff");
+  const rows = useMemo(() => normalizeListPayload(staffData?.staffPayload, "staff"), [staffData]);
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading, isPlaceholderData);
   const pagination = staffData?.staffPayload?.pagination || { page, limit: pageSize, total: 0, pages: 1 };
   const cashbooks = normalizeListPayload(staffData?.cashbooksPayload, "accounts");
 
@@ -388,8 +391,12 @@ const CarWashStaff = () => {
           <span>Inactive: <strong className="text-[#FF8C00]">{rowStats.inactive}</strong></span>
         </div>
         {/* Mobile card list */}
-        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200">
-          {rows.length ? rows.map((row) => (
+        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
+          {stale && <TableProgressBar />}
+          <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
+          {showSpinner ? (
+            <p className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</p>
+          ) : displayRows.length ? displayRows.map((row) => (
             <div key={row._id} className="p-3 space-y-1.5">
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -413,6 +420,7 @@ const CarWashStaff = () => {
           )) : (
             <p className="px-3 py-10 text-center text-xs font-semibold text-slate-500">No Car Wash staff found.</p>
           )}
+          </div>
         </div>
         <div className="hidden sm:flex sm:flex-col sm:flex-1 sm:min-h-0 sm:overflow-hidden">
         <div className="flex-1 overflow-y-auto overflow-x-auto">
@@ -428,9 +436,12 @@ const CarWashStaff = () => {
               <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Commission</th>
               <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">Action</th>
             </tr>
+            {stale && <TableProgressBar colSpan={8} />}
           </thead>
-          <tbody>
-            {rows.length ? rows.map((row) => {
+          <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+            {showSpinner ? (
+              <tr><td colSpan={8} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+            ) : displayRows.length ? displayRows.map((row) => {
               const expanded = expandedIds.includes(row._id);
               return (
                 <React.Fragment key={row._id}>

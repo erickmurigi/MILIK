@@ -72,6 +72,14 @@ export const saleApi = {
   reverseOwnerStatementApproval: async (id) => unwrap(await adminRequests.post(`/sale/owner-statements/${id}/reverse`)),
   deleteOwnerStatementDraft: async (id) => (await adminRequests.delete(`/sale/owner-statements/${id}`))?.data,
 
+  // Buyer Statements
+  listBuyerStatements: async (params = {}) => unwrapPage(await adminRequests.get("/sale/buyer-statements", { params })),
+  getBuyerStatement: async (id) => unwrap(await adminRequests.get(`/sale/buyer-statements/${id}`)),
+  createBuyerStatementDraft: async (payload) => unwrap(await adminRequests.post("/sale/buyer-statements/draft", payload)),
+  approveBuyerStatement: async (id) => unwrap(await adminRequests.post(`/sale/buyer-statements/${id}/approve`)),
+  reverseBuyerStatementApproval: async (id) => unwrap(await adminRequests.post(`/sale/buyer-statements/${id}/reverse`)),
+  deleteBuyerStatementDraft: async (id) => (await adminRequests.delete(`/sale/buyer-statements/${id}`))?.data,
+
   // Owner Payouts
   listOwnerPayouts: async (params = {}) => unwrapPage(await adminRequests.get("/sale/owner-payouts", { params })),
   createOwnerPayout: async (payload) => unwrap(await adminRequests.post("/sale/owner-payouts", payload)),
@@ -120,6 +128,7 @@ export const saleApi = {
   createOffer: async (payload) => unwrap(await adminRequests.post("/sale/offers", payload)),
   updateOffer: async (id, payload) => unwrap(await adminRequests.put(`/sale/offers/${id}`, payload)),
   updateOfferStatus: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/status`, payload)),
+  releaseOfferReservation: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/reservation`, payload)),
   deleteOffer: async (id) => unwrap(await adminRequests.delete(`/sale/offers/${id}`)),
 
   // Deals
@@ -130,6 +139,7 @@ export const saleApi = {
   updateDeal: async (id, payload) => unwrap(await adminRequests.put(`/sale/deals/${id}`, payload)),
   closeDeal: async (id, payload = {}) => unwrap(await adminRequests.patch(`/sale/deals/${id}/close`, payload)),
   cancelDeal: async (id, payload = {}) => unwrap(await adminRequests.patch(`/sale/deals/${id}/cancel`, payload)),
+  updateDealLegalStatus: async (id, payload) => unwrap(await adminRequests.patch(`/sale/deals/${id}/legal-status`, payload)),
   deleteDeal: async (id) => unwrap(await adminRequests.delete(`/sale/deals/${id}`)),
   sendDealSms:   async (id, payload) => unwrap(await adminRequests.post(`/sale/deals/${id}/sms`,   payload)),
   sendDealEmail: async (id, payload) => unwrap(await adminRequests.post(`/sale/deals/${id}/email`, payload)),

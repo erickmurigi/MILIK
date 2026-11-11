@@ -22,6 +22,8 @@ import Modal from "../../components/common/Modal";
 import CwSmsModal from "./CwSmsModal";
 import useCarWashPermission from "../../hooks/useCarWashPermission";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
@@ -372,7 +374,7 @@ export default function CarWashCustomers() {
   const [page, setPage]           = useTabState("/carwash/customers:page", 1);
   const [limit, setLimit]         = useTabState("/carwash/customers:limit", 50);
   const [search, setSearch]       = useTabState("/carwash/customers:search", "");
-  const [debouncedSearch, setDebouncedSearch] = useTabState("/carwash/customers:debouncedSearch", "");
+  const [debouncedSearch, setDebouncedSearch] = useState(search) // starts at the remembered search: a pending debounce dies with the page, so a revisit must not query a stale term;
   const searchRef  = useRef(null);
   const debounceRef = useRef(null);
 
@@ -461,7 +463,7 @@ export default function CarWashCustomers() {
     minSpend, maxSpend, sortBy, sortDir,
   ];
 
-  const { data: customersData, isLoading: loading, error } = useQuery({
+  const { data: customersData, isLoading: loading, error, isPlaceholderData } = useQuery({
     queryKey: customerQueryKey,
     queryFn: () => carWashApi.listCustomersEnriched({
       page, limit,
@@ -493,6 +495,8 @@ export default function CarWashCustomers() {
   const cashbooks = cashbooksRaw ?? [];
 
   const displayed = customers;
+  // mobile cards follow the table's loading-without-blanking rule (MilikTable handles the desktop table)
+  const { displayRows: mobileRows, stale: mobileStale, showSpinner: mobileSpinner, spinnerVisible: mobileSpinnerVisible } = useStaleRows(displayed, loading, isPlaceholderData);
   const displayedIds = useMemo(() => displayed.map((c) => String(c._id)), [displayed]);
 
   // Clear stale selections whenever the page/filter result set changes
@@ -968,16 +972,18 @@ export default function CarWashCustomers() {
       <div className="flex flex-col flex-1 min-h-0 border border-slate-200 bg-white shadow-sm">
 
           {/* Mobile cards */}
-          <div className="sm:hidden flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
-            {loading && !customers.length ? (
-              <p className="py-16 text-center text-sm text-slate-400">Loading…</p>
-            ) : !displayed.length ? (
+          <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
+            {mobileStale && <TableProgressBar />}
+            <div className={`divide-y divide-slate-100 ${mobileStale ? STALE_BODY_CLASS : ""}`}>
+            {mobileSpinner ? (
+              <p className={`py-16 text-center text-sm text-slate-400 ${mobileSpinnerVisible ? "" : "invisible"}`}>Loading…</p>
+            ) : !mobileRows.length ? (
               <div className="py-16 text-center px-6">
                 <FaUser className="mx-auto mb-2 text-slate-300" size={28} />
                 <p className="text-sm font-semibold text-slate-500">{search ? "No customers match" : "No customers yet"}</p>
                 <p className="text-xs text-slate-400 mt-1">Customers are created automatically when jobs are opened</p>
               </div>
-            ) : displayed.map((c) => {
+            ) : mobileRows.map((c) => {
               const isExpanded = expandedId === String(c._id);
               const hasOutstanding = c.outstanding > 0.01;
               const hasCreditBal   = (c.creditBalance || 0) > 0.01;
@@ -1049,6 +1055,7 @@ export default function CarWashCustomers() {
                 </div>
               );
             })}
+            </div>
           </div>
 
           {/* Desktop table */}
@@ -1057,6 +1064,7 @@ export default function CarWashCustomers() {
               columns={CUSTOMER_COLUMNS}
               rows={displayed}
               loading={loading && !customers.length}
+              refreshing={isPlaceholderData}
               empty={search ? "No customers match your search." : "No customers yet."}
               minWidth="900px"
               checkboxes

@@ -52,7 +52,7 @@ const SaleOwnerPayouts = () => {
   const [pageSize,  setPageSize]  = useTabState("/sale/owner-payouts:pageSize", PAGE_SIZE);
   const [showRecord, setShowRecord] = useState(false);
 
-  const { data, isLoading: loading, isFetching } = useQuery({
+  const { data, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-owner-payouts-all", biz, ownerFilt, page, pageSize],
     queryFn: () => saleApi.listOwnerPayouts({ business: biz, owner: ownerFilt || undefined, page, limit: pageSize }),
     enabled: !!biz,
@@ -128,7 +128,7 @@ const SaleOwnerPayouts = () => {
         </SaleFilterBar>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">
-          <MilikTable columns={payoutCols} rows={payouts} rowKey="_id" loading={loading} empty="No payouts recorded yet." minWidth={880} renderRow={renderPayoutRow} />
+          <MilikTable columns={payoutCols} rows={payouts} rowKey="_id" loading={loading} refreshing={isPlaceholderData} empty="No payouts recorded yet." minWidth={880} renderRow={renderPayoutRow} />
           <PaginationBar page={page} pages={totalPages} total={total} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} loading={isFetching} label="payouts" />
         </div>
       </div>

@@ -1,12 +1,17 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
+import { useTabState } from "../../hooks/useTabState";
 import { useQuery } from "@tanstack/react-query";
 import { FaBoxes, FaRedoAlt } from "react-icons/fa";
 import InventoryShell from "./InventoryShell";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { inventoryApi, formatMoney } from "../../services/inventoryApi";
 import AppSelect from "../../components/common/AppSelect";
 
+const EMPTY_ROWS = [];
+
 const InvStockValuation = () => {
-  const [locFilter, setLocFilter] = useState("");
+  const [locFilter, setLocFilter] = useTabState("/inventory/valuation:locFilter", "");
 
   const { data: locations = [] } = useQuery({
     queryKey: ['inv-locations-ref'],
@@ -27,16 +32,18 @@ const InvStockValuation = () => {
     },
   });
 
-  const rows = valuationData?.rows ?? [];
+  const rows = valuationData?.rows ?? EMPTY_ROWS;
+  // a location change empties `rows` while it loads: the last location's rows stay on screen, faded
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading);
   const grandTotal = valuationData?.grandTotal ?? 0;
 
-  const grouped = useMemo(() => rows.reduce((acc, row) => {
+  const grouped = useMemo(() => displayRows.reduce((acc, row) => {
     const key = row.location?._id || "unknown";
     if (!acc[key]) acc[key] = { name: row.location?.name || "Unknown", rows: [], subtotal: 0 };
     acc[key].rows.push(row);
     acc[key].subtotal += row.totalValue || 0;
     return acc;
-  }, {}), [rows]);
+  }, {}), [displayRows]);
 
   return (
     <InventoryShell lockScroll>
@@ -66,11 +73,12 @@ const InvStockValuation = () => {
                 <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Unit Cost</th>
                 <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Total Value</th>
               </tr>
+              {stale && <TableProgressBar colSpan={6} />}
             </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={6} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !rows.length ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
+                <tr><td colSpan={6} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              ) : !displayRows.length ? (
                 <tr>
                   <td colSpan={6} className="px-3 py-14 text-center">
                     <FaBoxes className="mx-auto mb-2 text-3xl text-slate-300" />

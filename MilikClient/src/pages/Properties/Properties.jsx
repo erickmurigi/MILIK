@@ -23,10 +23,11 @@ import {
   FaPrint,
 } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { getProperties, deleteProperty, archiveProperty, restoreProperty } from "../../redux/propertyRedux";
+import { deleteProperty, archiveProperty, restoreProperty } from "../../redux/propertyRedux";
+import { usePagedList } from "../../hooks/usePagedList";
 import { getLandlords } from "../../redux/apiCalls";
 import { useEntityCache } from "../../hooks/useEntityCache";
-import { selectCurrentCompany, selectCurrentUser, selectAllLandlords, selectAllProperties, selectPropertyPagination, selectPropertyError } from "../../redux/selectors";
+import { selectCurrentCompany, selectCurrentUser, selectAllLandlords } from "../../redux/selectors";
 import { hasCompanyPermission } from "../../utils/permissions";
 import MilikConfirmDialog from "../../components/Modals/MilikConfirmDialog";
 import ImportModal from "../../components/Modals/ImportModal";
@@ -96,9 +97,6 @@ const Properties = () => {
   const termInvoice = useTerm("invoice");
 
   // Redux state
-  const properties = useSelector(selectAllProperties);
-  const pagination = useSelector(selectPropertyPagination);
-  const error      = useSelector(selectPropertyError);
   const landlords  = useSelector(selectAllLandlords);
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
@@ -195,31 +193,36 @@ const Properties = () => {
     }
   }, [applySearch]);
 
-  // Fetch properties when applied filters or page changes
-  useEffect(() => {
-    if (!currentCompany?._id) return;
-
-    const params = {
-      page: currentPage,
-      limit: pageSize,
-      search: "",
-      status: appliedFilters.status,
-      zone: appliedFilters.zone,
-      category: appliedFilters.category,
-      code: appliedFilters.code,
-      name: appliedFilters.name,
-      lrNumber: appliedFilters.lr,
-      landlord: appliedFilters.landlord,
-      location: appliedFilters.location,
-    };
-
-    dispatch(getProperties(params));
-  }, [dispatch, currentPage, pageSize, appliedFilters, currentCompany?._id]);
-
-  // Show error toast
-  useEffect(() => {
-    if (error) toast.error(error);
-  }, [error]);
+  // The page's own rows (not the shared property slice other pages also load into), so a tab
+  // revisit always shows exactly the filtered page the toolbar and pager display.
+  const propertyListParams = useMemo(() => ({
+    business: currentCompany?._id,
+    page: currentPage,
+    limit: pageSize,
+    status: appliedFilters.status,
+    zone: appliedFilters.zone,
+    category: appliedFilters.category,
+    code: appliedFilters.code,
+    name: appliedFilters.name,
+    lrNumber: appliedFilters.lr,
+    landlord: appliedFilters.landlord,
+    location: appliedFilters.location,
+  }), [currentCompany?._id, currentPage, pageSize, appliedFilters]);
+  const fetchPropertyPage = useCallback(async (params, { signal } = {}) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") query.append(k, v); });
+    const { data: body } = await adminRequests.get(`/properties?${query}`, { signal });
+    const data = Array.isArray(body) ? body : body?.data || [];
+    return { data, total: body?.pagination?.total ?? data.length };
+  }, []);
+  const onPropertyListError = useCallback(
+    (err) => toast.error(err?.response?.data?.message || `Failed to load ${termProperties.toLowerCase()}`),
+    [termProperties]
+  );
+  const {
+    rows: properties, total: propertyTotal, blank: propertiesBlank, reload: reloadProperties, prefetchPage,
+  } = usePagedList("/properties", propertyListParams, fetchPropertyPage, { onError: onPropertyListError });
+  const pagination = useMemo(() => ({ total: propertyTotal }), [propertyTotal]);
 
   // Selection
   const handleSelectProperty = useCallback((id) => {
@@ -254,19 +257,6 @@ const Properties = () => {
     [properties, expandedRows]
   );
 
-  const buildFetchParams = useCallback(() => ({
-    page: currentPage,
-    limit: pageSize,
-    search: "",
-    status: appliedFilters.status,
-    zone: appliedFilters.zone,
-    category: appliedFilters.category,
-    code: appliedFilters.code,
-    name: appliedFilters.name,
-    lrNumber: appliedFilters.lr,
-    landlord: appliedFilters.landlord,
-    location: appliedFilters.location,
-  }), [currentPage, pageSize, appliedFilters]);
 
   // Delete
   const handleDelete = (propertyId) => {
@@ -281,7 +271,7 @@ const Properties = () => {
         try {
           const result = await dispatch(deleteProperty(propertyId)).unwrap();
           toast.success(result?.message || `${termProperty} deleted successfully.`);
-          dispatch(getProperties(buildFetchParams()));
+          reloadProperties();
         } catch (err) {
           toast.error(typeof err === 'string' ? err : getErrorMessage(err, `Failed to delete ${termProperty.toLowerCase()}`));
         }
@@ -329,7 +319,7 @@ const Properties = () => {
         }
         if (deletedCount === 0 && archivedCount === 1 && responseMessages[0]) toast.info(responseMessages[0]);
         if (failed > 0) toast.error(`${failed} ${termProperties.toLowerCase()} could not be deleted.`);
-        dispatch(getProperties(buildFetchParams()));
+        reloadProperties();
       },
     });
   };
@@ -345,21 +335,7 @@ const Properties = () => {
       business: currentCompany._id
     });
 
-    // Refresh properties list
-    const params = {
-      page: currentPage,
-      limit: pageSize,
-      search: "",
-      status: appliedFilters.status,
-      zone: appliedFilters.zone,
-      category: appliedFilters.category,
-      code: appliedFilters.code,
-      name: appliedFilters.name,
-      lrNumber: appliedFilters.lr,
-      landlord: appliedFilters.landlord,
-      location: appliedFilters.location,
-    };
-    dispatch(getProperties(params));
+    reloadProperties();
 
     return response.data?.data || { successful: [], failed: [] };
   };
@@ -408,6 +384,11 @@ const Properties = () => {
 
   const totalPages = Math.max(1, Math.ceil((pagination?.total || 0) / pageSize));
 
+  // A delete/archive can leave the remembered page past the last one — step back to it.
+  useEffect(() => {
+    if (!propertiesBlank && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [propertiesBlank, currentPage, totalPages, setCurrentPage]);
+
   // Archive/Restore properties
   const archiveSelected = () => {
     if (selectedProperties.length === 0) {
@@ -433,7 +414,7 @@ const Properties = () => {
         const archFail = archResults.filter((r) => r.status === 'rejected').length;
         if (archOk > 0) toast.success(`${archOk} ${termProperties.toLowerCase()} archived successfully.`);
         if (archFail > 0) toast.error(`${archFail} ${termProperties.toLowerCase()} could not be archived.`);
-        dispatch(getProperties(buildFetchParams()));
+        reloadProperties();
       },
     });
   };
@@ -462,7 +443,7 @@ const Properties = () => {
         const restFail = restResults.filter((r) => r.status === 'rejected').length;
         if (restOk > 0) toast.success(`${restOk} ${termProperties.toLowerCase()} restored successfully.`);
         if (restFail > 0) toast.error(`${restFail} ${termProperties.toLowerCase()} could not be restored.`);
-        dispatch(getProperties(buildFetchParams()));
+        reloadProperties();
       },
     });
   };
@@ -580,6 +561,7 @@ const Properties = () => {
                 { label: "Status" },
               ]}
               rows={properties || []}
+              loading={propertiesBlank}
               rowKey="_id"
               empty={`No ${termProperties.toLowerCase()} found. Use the filter fields above, then click Search.`}
               checkboxes
@@ -774,6 +756,7 @@ const Properties = () => {
             />
 
             <PaginationBar
+              onPrefetch={prefetchPage}
               page={currentPage}
               pages={totalPages}
               total={pagination?.total}

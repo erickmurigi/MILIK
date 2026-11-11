@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { clearDraft, readDraft, writeDraft } from "../../hooks/useFormDraft";
 import { useSelector } from "react-redux";
@@ -291,7 +293,7 @@ const CarWashExpenses = () => {
 
   // ── Expenses query ───────────────────────────────────────────────────────────
   const expensesQueryKey = ["cw-expenses", applied, page, pageSize];
-  const { data: expensesData, isLoading: loading, error: expensesError, refetch } = useQuery({
+  const { data: expensesData, isLoading: loading, error: expensesError, refetch, isPlaceholderData } = useQuery({
     queryKey: expensesQueryKey,
     queryFn: () => carWashApi.listExpenses({ ...applied, limit: pageSize, page }),
     placeholderData: (prev) => prev,
@@ -300,7 +302,8 @@ const CarWashExpenses = () => {
   useEffect(() => { if (expensesError) toast.error("Failed to load expenses"); }, [expensesError]);
   useEffect(() => { setExpandedIds([]); }, [expensesData]); // eslint-disable-line react-hooks/set-state-in-effect -- collapse rows on new data, same pattern as CarWashStaff.jsx
 
-  const rows       = normalizeListPayload(expensesData, "expenses");
+  const rows       = useMemo(() => normalizeListPayload(expensesData, "expenses"), [expensesData]);
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading, isPlaceholderData);
   const pagination = expensesData?.pagination || { page, limit: pageSize, total: 0, pages: 1 };
   const summary    = expensesData?.summary || { draft: {}, approved: {}, paid: {}, cancelled: {}, totalAmount: 0 };
 
@@ -524,10 +527,14 @@ const CarWashExpenses = () => {
         </div>
 
         {/* Mobile */}
-        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200">
-          {rows.length === 0 ? (
+        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
+          {stale && <TableProgressBar />}
+          <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
+          {showSpinner ? (
+            <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
+          ) : displayRows.length === 0 ? (
             <div className="py-10 text-center text-xs font-semibold text-slate-500">No expenses found for the selected filters.</div>
-          ) : rows.map((row) => {
+          ) : displayRows.map((row) => {
             const expanded = expandedIds.includes(row._id);
             return (
               <div key={row._id} className="p-3">
@@ -584,6 +591,7 @@ const CarWashExpenses = () => {
               </div>
             );
           })}
+          </div>
         </div>
 
         {/* Desktop table */}
@@ -603,11 +611,14 @@ const CarWashExpenses = () => {
                   <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Status</th>
                   <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">Amount</th>
                 </tr>
+                {stale && <TableProgressBar colSpan={colSpan} />}
               </thead>
-              <tbody>
-                {rows.length === 0 ? (
+              <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+                {showSpinner ? (
+                  <tr><td colSpan={colSpan} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+                ) : displayRows.length === 0 ? (
                   <tr><td colSpan={colSpan} className="px-3 py-10 text-center text-xs font-semibold text-slate-500">No expenses found for the selected filters.</td></tr>
-                ) : rows.map((row) => {
+                ) : displayRows.map((row) => {
                   const expanded = expandedIds.includes(row._id);
                   return (
                     <React.Fragment key={row._id}>

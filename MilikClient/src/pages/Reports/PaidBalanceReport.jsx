@@ -16,6 +16,8 @@ import { fmtDate } from '../../utils/dates';
 import { formatMoney } from '../../utils/money';
 import useDebounce from '../../hooks/useDebounce';
 import printTabularList from '../../utils/printList';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 
 const POPUP_BLOCKED = 'Pop-up blocked — allow pop-ups for this site to print';
 const toDateInputValue = (value) => new Date(value).toISOString().split('T')[0];
@@ -171,6 +173,8 @@ const PaidBalanceReport = () => {
     });
   }, [setFilters]);
   const [report, setReport] = useState({ summary: {}, rows: [], allUtilityTypes: [] });
+  // loading without blanking: filter changes keep the last rows faded until the new ones arrive
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(report.rows, loading);
 
   const { propertiesLoaded } = useEntityCache(businessId);
   useEffect(() => {
@@ -180,11 +184,14 @@ const PaidBalanceReport = () => {
   }, [businessId, dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadReportRef = useRef(null);
+  const loadReportReqRef = useRef(0);
   const loadReport = useCallback(async (signal, filterOverrides = {}) => {
     if (!businessId) return;
+    const requestId = ++loadReportReqRef.current;
     setLoading(true);
     try {
       const data = await getTenantPaidBalanceReport({ business: businessId, ...filters, ...filterOverrides }, signal);
+      if (requestId !== loadReportReqRef.current) return; // superseded by a newer request
       if (signal?.aborted) return;
       setReport({
         summary: data?.summary || {},
@@ -195,7 +202,7 @@ const PaidBalanceReport = () => {
       if (error?.name === 'CanceledError' || error?.name === 'AbortError') return;
       toast.error(error?.response?.data?.error || error?.response?.data?.message || 'Failed to load paid and balance report.');
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (requestId === loadReportReqRef.current) if (!signal?.aborted) setLoading(false);
     }
   }, [businessId, filters]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -471,12 +478,13 @@ const PaidBalanceReport = () => {
                           </th>
                         ))}
                       </tr>
+                      {stale && <TableProgressBar colSpan={COLS.length} />}
                     </thead>
-                    <tbody>
+                    <tbody className={stale ? STALE_BODY_CLASS : undefined}>
                       {enrichedPropertyGroups.length === 0 ? (
                         <tr>
                           <td colSpan={COLS.length} className="px-3 py-6 text-center text-slate-400 text-[11px]">
-                            {loading ? 'Loading...' : 'No tenants matched the selected filters.'}
+                            {showSpinner ? <span className={spinnerVisible ? '' : 'invisible'}>Loading...</span> : 'No tenants matched the selected filters.'}
                           </td>
                         </tr>
                       ) : enrichedPropertyGroups.map((group) => {

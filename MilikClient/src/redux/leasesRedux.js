@@ -5,6 +5,9 @@ export const leaseSlice = createSlice({
     name: "lease",
     initialState: {
         leases: [],
+        // company whose COMPLETE lease list is in `leases` right now; null after any partial load
+        // (status/tenant/unit-scoped list or a single lease). Edits keep it; only a full load sets it.
+        fullFor: null,
         loadedFor: null,
         loadedAt: 0,
         isFetching: false,
@@ -16,6 +19,7 @@ export const leaseSlice = createSlice({
         setLeaseLoadMeta: (state, action) => {
             state.loadedFor = action.payload.loadedFor;
             state.loadedAt  = action.payload.loadedAt;
+            state.fullFor   = action.payload.loadedFor;
         },
 
         // Get all leases
@@ -26,6 +30,11 @@ export const leaseSlice = createSlice({
         getLeasesSuccess: (state, action) => {
             state.isFetching = false
             state.leases = action.payload
+            // partial until getLeases re-stamps a full company-wide load right after this
+            // (getLease puts a single lease here, which used to keep the "full list fresh" stamp)
+            state.fullFor = null
+            state.loadedFor = null
+            state.loadedAt = 0
         },
         getLeasesFailure: (state) => {
             state.isFetching = false

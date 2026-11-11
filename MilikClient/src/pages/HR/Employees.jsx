@@ -39,6 +39,7 @@ const TYPE_OPTIONS   = ["Permanent", "Contract", "Casual", "Intern"].map((t) => 
 
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 export default function Employees() {
   const navigate = useNavigate();
@@ -48,11 +49,11 @@ export default function Employees() {
   const [statusFilter, setStatusFilter] = useTabState('/hr/employees:statusFilter', '');
   const [typeFilter, setTypeFilter] = useTabState('/hr/employees:typeFilter', '');
   const [page, setPage] = useTabState('/hr/employees:page', 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState('/hr/employees:pageSize', 50);
   const [confirm, setConfirm] = useState({ isOpen: false });
   const debouncedSearch = useDebounce(search, 350);
 
-  const { data: empData, isLoading: loading, error, refetch } = useQuery({
+  const { data: empData, isLoading: loading, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['hr-employees', page, pageSize, debouncedSearch, deptFilter, statusFilter, typeFilter],
     queryFn: async () => {
       const params = { page, limit: pageSize };
@@ -73,7 +74,7 @@ export default function Employees() {
   });
 
   useEffect(() => { if (error) toast.error('Failed to load employees'); }, [error]);
-  useEffect(() => { setPage(1); }, [debouncedSearch, deptFilter, statusFilter, typeFilter]);
+  useChangeEffect(() => { setPage(1); }, [debouncedSearch, deptFilter, statusFilter, typeFilter]);
 
   const employees = empData?.employees ?? [];
   const total = empData?.total ?? 0;
@@ -223,6 +224,7 @@ export default function Employees() {
           ]}
           rows={employees}
           loading={loading}
+          refreshing={isPlaceholderData}
           empty="No employees match the current filters."
           minWidth="700px"
           renderRow={(emp) => (

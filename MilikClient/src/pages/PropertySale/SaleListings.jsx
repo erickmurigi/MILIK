@@ -176,7 +176,7 @@ const SaleListings = () => {
     { value: "any", label: `In ${T.saleProjects.toLowerCase()} only` },
   ], [T.saleProjects]);
 
-  const { data: listingsData, isLoading: loading, isFetching } = useQuery({
+  const { data: listingsData, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-listings", biz, debouncedSearch, statusFilt, typeFilt, agentFilt, page, pageSize, scope],
     queryFn:  () => saleApi.listListings({ business: biz, search: debouncedSearch, status: statusFilt, propertyType: typeFilt, agentId: agentFilt, page, limit: pageSize, ...(scope && { project: scope }) }),
     enabled:  !!biz,
@@ -361,6 +361,7 @@ const SaleListings = () => {
             columns={LISTING_TABLE_COLS}
             rows={listings}
             loading={loading}
+            refreshing={isPlaceholderData}
             empty={`No ${T.saleListings.toLowerCase()} found. Create your first ${T.saleListing.toLowerCase()}.`}
             minWidth={720}
             onRowClick={handleRowClick}

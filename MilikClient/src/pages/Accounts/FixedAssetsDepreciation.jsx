@@ -146,6 +146,7 @@ const FixedAssetsDepreciation = () => {
                 { label: "Will Post", align: "center" },
               ]}
               rows={[...activeRows, ...skippedRows]}
+              loading={previewLoading}
               rowClassName={(p) => (p.amountDue > 0 ? "" : "opacity-35")}
               empty="No active assets with depreciation to preview."
               renderFooter={activeRows.length > 0 ? () => (

@@ -9,7 +9,7 @@ import {
   getWorkspaceFromRoute,
 } from '../../utils/workspaceRoutes';
 import { isModuleVisibleToUser } from '../../utils/moduleVisibility';
-import { clearAllTabCache } from '../../hooks/useTabState';
+import { clearAllTabCache, clearTabCacheWhere } from '../../hooks/useTabState';
 import { useTerm } from '../../hooks/useTerm';
 
 const MODULES = {
@@ -167,6 +167,13 @@ const ModuleTabManager = ({ darkMode }) => {
   const pendingRouteRef = useRef(null);
   const [isNavigating, setIsNavigating] = useState(false);
 
+  // Where the user last was inside each module, so switching back lands on that page (with its
+  // query string) instead of the module's dashboard.
+  const lastLocationRef = useRef({});
+  useEffect(() => {
+    if (currentModule) lastLocationRef.current[currentModule] = location.pathname + location.search;
+  }, [currentModule, location.pathname, location.search]);
+
   const [openModules, setOpenModules] = useState(() => readOpenModules(currentCompanyKey, currentUser, currentCompany));
   const [activeModule, setActiveModule] = useState(() =>
     readActiveModule(currentCompanyKey, currentUser, currentCompany, readOpenModules(currentCompanyKey, currentUser, currentCompany))
@@ -181,6 +188,7 @@ const ModuleTabManager = ({ darkMode }) => {
     if (previousCompanyKeyRef.current === currentCompanyKey) return;
 
     clearAllTabCache();
+    lastLocationRef.current = {};
     setOpenModules([]);
     setActiveModule(null);
 
@@ -212,8 +220,8 @@ const ModuleTabManager = ({ darkMode }) => {
     if (!config) return;
     if (!isCompanyWorkspaceAllowed(currentUser, currentCompany, moduleId)) return;
 
-    const route = config.route || getWorkspaceDefaultRoute(moduleId);
-    if (route !== location.pathname) {
+    const route = lastLocationRef.current[moduleId] || config.route || getWorkspaceDefaultRoute(moduleId);
+    if (route !== location.pathname + location.search) {
       pendingRouteRef.current = route;
       setIsNavigating(true);
     }
@@ -223,7 +231,9 @@ const ModuleTabManager = ({ darkMode }) => {
 
   const closeModule = (moduleId) => {
     if (!MODULES[moduleId]?.closable) return;
-    clearAllTabCache();
+    // forget only this module's remembered pages — the other open modules keep theirs
+    clearTabCacheWhere((route) => getWorkspaceFromRoute(route) === moduleId);
+    delete lastLocationRef.current[moduleId];
 
     const nextModules = openModules.filter((id) => id !== moduleId);
     setOpenModules(nextModules);

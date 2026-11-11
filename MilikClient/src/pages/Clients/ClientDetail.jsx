@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
@@ -61,6 +62,8 @@ const StatementTab = ({ client, activeContracts }) => {
   const [to, setTo] = useState(todayISO());
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [statement, setStatement] = useState(null);
+  const rangeKey = `${from}|${to}`;
+  const [loadedKey, setLoadedKey] = useState(rangeKey); // range the shown statement belongs to
 
   // The server computes the opening balance for `from` and the running
   // balance, so the ledger component never has to re-derive it.
@@ -68,7 +71,8 @@ const StatementTab = ({ client, activeContracts }) => {
     let alive = true;
     clientsCollectionsApi.statement(client._id, { from: from === '2000-01-01' ? undefined : from, to })
       .then((res) => { if (alive) setStatement(unwrap(res)); })
-      .catch((err) => toast.error(apiError(err, 'Failed to load statement')));
+      .catch((err) => toast.error(apiError(err, 'Failed to load statement')))
+      .finally(() => { if (alive) setLoadedKey(`${from}|${to}`); });
     return () => { alive = false; };
   }, [client._id, from, to]);
 
@@ -122,6 +126,7 @@ const StatementTab = ({ client, activeContracts }) => {
       <div className="min-h-0 flex-1 overflow-auto">
         <StatementLedgerTab
           statementData={statementData}
+          refreshing={loadedKey !== rangeKey}
           extraKpi={{ label: 'Active Contracts', value: String(activeContracts || 0), color: 'text-white' }}
           typeOptions={STATEMENT_TYPE_OPTIONS}
           typeMeta={STATEMENT_TYPE_META}
@@ -235,7 +240,7 @@ const COLLECTION_TABS = [
   { key: 'interest', label: 'Late interest' },
 ];
 const ClientCollectionsTab = ({ clientId }) => {
-  const [tab, setTab] = useState('disputes');
+  const [tab, setTab] = useTabState(`/clients/${clientId}:collectionsTab`, 'disputes');
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <TabStrip tabs={COLLECTION_TABS} active={tab} onChange={setTab} />
@@ -287,7 +292,7 @@ const ClientDetail = () => {
   const [client, setClient] = useState(cached?.client || null);
   const [summary, setSummary] = useState(cached?.summary || null);
   const [error, setError] = useState(null);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useTabState(`/clients/${id}:tab`, 'overview');
   const [contracts, setContracts] = useState(null);
   const [modal, setModal] = useState(null);
   const [receiptsReload, setReceiptsReload] = useState(0);

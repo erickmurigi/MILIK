@@ -2,7 +2,7 @@ import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import {
   cancelDeal, closeDeal, createDeal, createDealFromOffer, deleteDeal, getDeal,
-  listDeals, updateDeal, sendDealSms, sendDealEmail,
+  listDeals, updateDeal, updateLegalStatus, sendDealSms, sendDealEmail,
   uploadDealDocument, deleteDealDocument,
 } from "../controllers/dealsController.js";
 import { dealDocumentUpload } from "../middleware/dealDocumentUpload.js";
@@ -17,6 +17,7 @@ router.get("/:id", requireCompanyPermission("sale-deals", "view", "propertySale"
 router.post("/", requireCompanyPermission("sale-deals", "create", "propertySale"), createDeal);
 router.post("/from-offer/:offerId", requireCompanyPermission("sale-deals", "create", "propertySale"), createDealFromOffer);
 router.put("/:id", requireCompanyPermission("sale-deals", "update", "propertySale"), updateDeal);
+router.patch("/:id/legal-status", requireCompanyPermission("sale-deals", "update", "propertySale"), updateLegalStatus);
 router.patch("/:id/close", requireCompanyPermission("sale-deals", "process", "propertySale"), closeDeal);
 router.patch("/:id/cancel", requireCompanyPermission("sale-deals", "process", "propertySale"), cancelDeal);
 router.delete("/:id", requireCompanyPermission("sale-deals", "delete", "propertySale"), deleteDeal);

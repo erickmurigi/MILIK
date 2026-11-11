@@ -14,7 +14,8 @@ import {
   postPropertySalePaymentLedger,
   reversePropertySalePaymentLedger,
 } from "../services/propertySaleAccountingService.js";
-import { sumPaidForDeal, percentPaid } from "../services/dealProgress.js";
+import { sumPaidForDeal, sumPaidByChargeType, percentPaid } from "../services/dealProgress.js";
+import { sanitizePaymentAllocations, chargeCapForDeal, chargeLabelForDeal } from "../services/chargeTypes.js";
 import { applyTierCrossings } from "../services/commissionReleaseService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { voucherReferenceKey } from "../../../utils/voucherReference.js";
@@ -67,6 +68,9 @@ const sanitizePaymentBody = (body) => {
   if ("paymentDate" in out) out.paymentDate = out.paymentDate || null;
   // Normalize so an empty/omitted value lands on the documented default rather than tripping enum validation
   if ("collectionMethod" in out) out.collectionMethod = out.collectionMethod === "advocate_trust" ? "advocate_trust" : "direct";
+  // allocations needs the deal's own additionalCharges to validate against — handled separately by
+  // createPayment/updatePayment via sanitizePaymentAllocations, not here.
+  delete out.allocations;
   return out;
 };
 
@@ -84,8 +88,8 @@ const resolveCashbook = async (businessId, cashbookId) => {
 const OVERPAY_TOLERANCE = 0.01;
 const LOCKED_DEAL_STATUSES = ["closed", "cancelled"];
 
-const overpaymentError = (amount, remaining) =>
-  createError(400, `Payment of ${Number(amount).toLocaleString()} exceeds remaining balance of ${remaining.toLocaleString("en-KE", { minimumFractionDigits: 2 })}`);
+const overpaymentError = (amount, remaining, label = "remaining balance") =>
+  createError(400, `Payment of ${Number(amount).toLocaleString()} exceeds ${label} of ${remaining.toLocaleString("en-KE", { minimumFractionDigits: 2 })}`);
 
 // Payments on a closed/cancelled deal cannot be voided or edited: closing/cancelling posts separate
 // deposit-transfer / forfeit GL entries that payment-level reversal does not touch.
@@ -160,17 +164,40 @@ export const createPayment = async (req, res, next) => {
     if (!deal) return next(createError(400, "Deal not found"));
     if (deal.status !== "active") return next(createError(400, "Payments can only be recorded for active deals"));
 
-    // Resolve cashbook in parallel with the deal's paid-to-date total — independent lookups.
+    // Only present when this payment is split across the deal's purchase price AND/OR its additional
+    // charges (SaleDeal.additionalCharges) — validated against what THIS deal actually has. Absent
+    // (every payment on every deal that never uses additional charges, and every payment that
+    // predates this feature) means "the whole amount is the purchase price," exactly today's
+    // behavior, and nothing below this point changes for that case.
+    const { allocations, error: allocError } = sanitizePaymentAllocations(req.body.allocations, req.body.amount, deal.additionalCharges);
+    if (allocError) return next(createError(400, allocError));
+
+    // Resolve cashbook in parallel with the deal's paid-to-date total(s) — independent lookups.
     // cashbook is still validated/stored even for an advocate_trust payment (kept for consistency with the
     // existing field and in case the record is later corrected to "direct") — the accounting service simply
     // ignores it for the debit side while collectionMethod stays "advocate_trust".
-    const [totalPaid, cashbookAcc] = await Promise.all([
+    const [totalPaid, cashbookAcc, paidByChargeType] = await Promise.all([
       sumPaidForDeal(business, deal._id),
       resolveCashbook(business, req.body.cashbook),
+      allocations ? sumPaidByChargeType(business, deal._id) : Promise.resolve(null),
     ]);
-    const remaining  = round2(deal.agreedPrice - totalPaid);
-    if (Number(req.body.amount) > remaining + OVERPAY_TOLERANCE) {
-      return next(overpaymentError(req.body.amount, remaining));
+
+    if (allocations) {
+      // Each allocation line is checked against ITS OWN obligation's cap — a water-deposit line can
+      // never overpay using headroom from the purchase price, or vice versa.
+      for (const a of allocations) {
+        const cap = chargeCapForDeal(a.chargeType, deal);
+        const already = paidByChargeType.get(a.chargeType) || 0;
+        if (round2(already + a.amount) > round2(cap) + OVERPAY_TOLERANCE) {
+          const label = chargeLabelForDeal(a.chargeType, deal);
+          return next(overpaymentError(a.amount, round2(cap - already), `the remaining "${label}" balance`));
+        }
+      }
+    } else {
+      const remaining  = round2(deal.agreedPrice - totalPaid);
+      if (Number(req.body.amount) > remaining + OVERPAY_TOLERANCE) {
+        return next(overpaymentError(req.body.amount, remaining));
+      }
     }
 
     if (req.body.cashbook && !cashbookAcc) {
@@ -200,6 +227,7 @@ export const createPayment = async (req, res, next) => {
       listing:  deal.listing,
       buyer:    deal.buyer,
       status:   "paid",
+      allocations: allocations || [],
       createdBy: userId,
       updatedBy: userId,
     });
@@ -220,6 +248,20 @@ export const createPayment = async (req, res, next) => {
       await SalePayment.deleteOne({ _id: payment._id });
       await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
       return next(overpaymentError(payment.amount, round2(deal.agreedPrice - (totalAfter - payment.amount))));
+    }
+    // Same race re-check as above, one per allocated charge type — totalAfter above only re-verifies
+    // the purchase-price slice (sumPaidForDeal counts nothing else).
+    if (allocations) {
+      const paidByChargeTypeAfter = await sumPaidByChargeType(business, deal._id);
+      for (const a of allocations) {
+        const cap = chargeCapForDeal(a.chargeType, deal);
+        if (round2(paidByChargeTypeAfter.get(a.chargeType) || 0) > round2(cap) + OVERPAY_TOLERANCE) {
+          await SalePayment.deleteOne({ _id: payment._id });
+          await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
+          const label = chargeLabelForDeal(a.chargeType, deal);
+          return next(overpaymentError(payment.amount, round2(cap - (paidByChargeTypeAfter.get(a.chargeType) - a.amount)), `the remaining "${label}" balance`));
+        }
+      }
     }
 
     try {
@@ -270,7 +312,7 @@ export const updatePayment = async (req, res, next) => {
     if (!old) return next(createError(404, "Payment not found"));
     if (old.status === "cancelled") return next(createError(400, "Cannot edit a voided payment"));
 
-    const dealForUpdate = await SaleDeal.findOne({ _id: old.deal, business }).select("status agreedPrice").lean();
+    const dealForUpdate = await SaleDeal.findOne({ _id: old.deal, business }).select("status agreedPrice additionalCharges").lean();
 
     const {
       business: _b, paymentNumber: _n, createdBy: _c,
@@ -278,6 +320,22 @@ export const updatePayment = async (req, res, next) => {
       ...rawUpdates
     } = req.body;
     const updates = sanitizePaymentBody(rawUpdates);
+
+    // A payment that already carries allocations can't have its amount changed without resubmitting
+    // a matching split — there's no way to infer how the new total should divide across charges.
+    // A payment with no allocations keeps today's exact behavior unless this update introduces some.
+    const oldAllocations = old.allocations || [];
+    let allocations; // stays undefined when allocations aren't involved in this update at all
+    if (rawUpdates.allocations !== undefined) {
+      const effectiveAmount = updates.amount !== undefined ? Number(updates.amount) : Number(old.amount);
+      const { allocations: validated, error: allocError } = sanitizePaymentAllocations(rawUpdates.allocations, effectiveAmount, dealForUpdate?.additionalCharges);
+      if (allocError) return next(createError(400, allocError));
+      allocations = validated;
+    } else if (oldAllocations.length && updates.amount !== undefined && Number(updates.amount) !== Number(old.amount)) {
+      return next(createError(400, "This payment is split across multiple charges — resubmit allocations that add up to the new amount"));
+    }
+    const allocationsChanged = rawUpdates.allocations !== undefined;
+    if (allocationsChanged) updates.allocations = allocations;
 
     // Resolve new cashbook if changed
     const newCashbookId = updates.cashbook !== undefined ? updates.cashbook : String(old.cashbook || "");
@@ -297,24 +355,51 @@ export const updatePayment = async (req, res, next) => {
     // The debit side depends on collectionMethod (1314 vs cashbook/1311), so a method change needs the
     // same reverse-and-repost as an amount/date/cashbook change even if nothing else moved.
     const collectionMethodChanged = updates.collectionMethod !== undefined && updates.collectionMethod !== (old.collectionMethod || "direct");
-    const glCorrectionNeeded = amountChanged || dateChanged || cashbookChanged || collectionMethodChanged;
+    // A re-split (allocationsChanged) can move money between charge types without changing the total —
+    // still needs the same reverse-and-repost as an amount change, since each allocation line posts to
+    // its own GL account.
+    const glCorrectionNeeded = amountChanged || dateChanged || cashbookChanged || collectionMethodChanged || allocationsChanged;
 
-    // Only edits that rewrite GL (amount/date/cashbook) are unsafe on a closed/cancelled deal;
-    // descriptive fields (reference, notes) stay editable.
+    // Only edits that rewrite GL (amount/date/cashbook/allocations) are unsafe on a closed/cancelled
+    // deal; descriptive fields (reference, notes) stay editable.
     const updateLockErr = glCorrectionNeeded && dealForUpdate && lockedDealError(dealForUpdate.status, "edit");
     if (updateLockErr) return next(updateLockErr);
 
-    // Amount edits must keep the deal's total paid within the agreed price (same rule as createPayment)
+    // The portion of an amount that counts toward the purchase price — matches
+    // PURCHASE_PRICE_PAID_EXPR's own fallback (no allocations = the whole amount is the price).
+    const pricePortionOf = (amount, allocs) =>
+      allocs?.length ? (allocs.find((a) => a.chargeType === "purchase_price")?.amount || 0) : Number(amount);
+
+    // Amount/split edits must keep the deal's total paid within the agreed price, AND keep every
+    // individual charge type within ITS OWN cap (same rules as createPayment).
     let previousPctPaid = null, newPctPaid = null;
-    if (amountChanged && dealForUpdate && old.status === "paid") {
-      const otherPaid = await sumPaidForDeal(business, old.deal, old._id);
-      const remaining = round2(dealForUpdate.agreedPrice - otherPaid);
-      if (Number(updates.amount) > remaining + OVERPAY_TOLERANCE) {
-        return next(overpaymentError(updates.amount, remaining));
+    if ((amountChanged || allocationsChanged) && dealForUpdate && old.status === "paid") {
+      const effectiveAmount = updates.amount !== undefined ? Number(updates.amount) : Number(old.amount);
+      // Purchase-price-only total from every OTHER payment on this deal — reused for both the
+      // simple-path remaining-balance check and the tier %paid calc below.
+      const otherPricePaid = await sumPaidForDeal(business, old.deal, old._id);
+
+      if (allocations) {
+        const paidByChargeType = await sumPaidByChargeType(business, old.deal, old._id);
+        for (const a of allocations) {
+          const cap = chargeCapForDeal(a.chargeType, dealForUpdate);
+          const already = paidByChargeType.get(a.chargeType) || 0;
+          if (round2(already + a.amount) > round2(cap) + OVERPAY_TOLERANCE) {
+            const label = chargeLabelForDeal(a.chargeType, dealForUpdate);
+            return next(overpaymentError(a.amount, round2(cap - already), `the remaining "${label}" balance`));
+          }
+        }
+      } else {
+        const remaining = round2(dealForUpdate.agreedPrice - otherPricePaid);
+        if (effectiveAmount > remaining + OVERPAY_TOLERANCE) {
+          return next(overpaymentError(effectiveAmount, remaining));
+        }
       }
-      // Tiers key off cumulative %paid — an amount edit can cross a threshold forward or backward.
-      previousPctPaid = percentPaid(otherPaid + Number(old.amount), dealForUpdate.agreedPrice);
-      newPctPaid       = percentPaid(otherPaid + Number(updates.amount), dealForUpdate.agreedPrice);
+      // Tiers key off cumulative %paid of the PURCHASE PRICE specifically — an edit that only moves
+      // money between charge types (same total) can still cross a threshold if it changes how much of
+      // that total counted as purchase price.
+      previousPctPaid = percentPaid(otherPricePaid + pricePortionOf(old.amount, oldAllocations), dealForUpdate.agreedPrice);
+      newPctPaid       = percentPaid(otherPricePaid + pricePortionOf(effectiveAmount, allocations), dealForUpdate.agreedPrice);
     }
 
     // Reference change — claim the new one before any GL work, so a duplicate never leaves GL to unwind.

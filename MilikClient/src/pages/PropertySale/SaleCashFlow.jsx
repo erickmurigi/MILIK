@@ -9,6 +9,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
+import { useTabState } from "../../hooks/useTabState";
 import { fmtDate } from "../../utils/dates";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
@@ -37,7 +38,7 @@ export default function SaleCashFlow() {
   const navigate = useNavigate();
   const biz = useSelector((s) => s.company?.currentCompany?._id);
   const company = useSelector((s) => s.company?.currentCompany);
-  const [periodFilter, setPeriodFilter] = useState(""); // "" = all periods
+  const [periodFilter, setPeriodFilter] = useTabState("/sale/reports/cash-flow:period", ""); // "" = all periods
   const [showPeriodMenu, setShowPeriodMenu] = useState(false);
   const periodBtnRef = useRef(null);
 

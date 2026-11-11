@@ -166,6 +166,11 @@ const FinancialLedgerEntrySchema = new mongoose.Schema(
       saleDeal:    { type: mongoose.Schema.Types.ObjectId, ref: "SaleDeal", default: null },
       saleListing: { type: mongoose.Schema.Types.ObjectId, ref: "SaleListing", default: null },
       saleAgent:   { type: mongoose.Schema.Types.ObjectId, ref: "SaleAgent", default: null },
+      // The specific charge-type code (e.g. "water_deposit") a property-sale payment allocation
+      // leg was posted for — "purchase_price" for the deal's own price. Lets Profit by Tag break
+      // down the two shared control accounts (2160/4440) per charge type without a dedicated
+      // ChartOfAccount per type. Null for every entry outside that one posting path.
+      saleChargeType: { type: String, default: null },
       costCentre:  { type: mongoose.Schema.Types.ObjectId, ref: "CostCentre", default: null },
     },
     sourceTransactionType: {

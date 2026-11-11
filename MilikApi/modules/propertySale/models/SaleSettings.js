@@ -22,6 +22,21 @@ const customFieldSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// A company-defined extra financial obligation on a deal/offer beyond the purchase price itself
+// (e.g. a Water Deposit, Survey Fee) — see models/SaleDeal.js's additionalCharges and
+// models/SalePayment.js's allocations, which reference a charge type by its stable `code`.
+// "purchase_price" is a reserved code (rejected in the controller) since that obligation is always
+// the existing offerAmount/agreedPrice field, never a row in this collection.
+const chargeTypeSchema = new mongoose.Schema({
+  _id: mongoose.Schema.Types.ObjectId,
+  code: { type: String, required: true, trim: true },
+  name: { type: String, required: true, trim: true },
+  // "deposit_liability": held on the buyer's behalf, not revenue (posts to 2160, see
+  // propertySaleAccountingService.js). "fee_income": earned immediately on receipt (posts to 4440).
+  treatment: { type: String, enum: ["deposit_liability", "fee_income"], default: "deposit_liability" },
+  isActive: { type: Boolean, default: true },
+});
+
 const propertyTypeSchema = new mongoose.Schema({
   _id: mongoose.Schema.Types.ObjectId,
   name: { type: String, required: true, trim: true },
@@ -54,6 +69,7 @@ const saleSettingsSchema = new mongoose.Schema(
     pipelineStages: { type: [stageSchema],        default: [] },
     leadSources:    { type: [simpleSchema],        default: [] },
     propertyTypes:  { type: [propertyTypeSchema],  default: [] },
+    saleChargeTypes:{ type: [chargeTypeSchema],    default: [] },
     commTemplates:  { type: [commTemplateSchema],  default: [] },
     // Whether agent-linked users see only their own records ("own") or the whole business ("all")
     agentVisibility: { type: String, enum: ["own", "all"], default: "own" },

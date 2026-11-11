@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { FaPlus, FaSearch, FaTimes, FaEye, FaEdit, FaPrint, FaFileExcel } from 'react-icons/fa';
@@ -54,15 +55,15 @@ const ClientsList = () => {
   const { options: managerOptions } = useCompanyUsers(businessId);
   const debounceRef = useRef(null);
 
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState('');
-  const [clientType, setClientType] = useState('');
-  const [tag, setTag] = useState('');
-  const [manager, setManager] = useState('');
-  const [creditHold, setCreditHold] = useState('');
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [search, setSearch] = useTabState('/clients:search', '');
+  const [query, setQuery] = useTabState('/clients:query', '');
+  const [status, setStatus] = useTabState('/clients:status', '');
+  const [clientType, setClientType] = useTabState('/clients:clientType', '');
+  const [tag, setTag] = useTabState('/clients:tag', '');
+  const [manager, setManager] = useTabState('/clients:manager', '');
+  const [creditHold, setCreditHold] = useTabState('/clients:creditHold', '');
+  const [page, setPage] = useTabState('/clients:page', 1);
+  const [limit, setLimit] = useTabState('/clients:limit', PAGE_SIZE);
 
   const params = useMemo(() => {
     const p = { page, limit };

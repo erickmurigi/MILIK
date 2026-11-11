@@ -215,9 +215,11 @@ export default function CoopCollections() {
   const [ignoreTarget, setIgnoreTarget] = useState(null);
   const [deletingId,   setDeletingId]   = useState(null);
   const [unignoringId, setUnignoringId] = useState(null);
+  const fetchDataReqRef = useRef(0);
   const fetchData = useCallback(async (pg = 1, { silent = false } = {}) => {
     if (!businessId) return;
     if (!silent) setLoading(true);
+    const requestId = ++fetchDataReqRef.current;
     try {
       const params = { business: businessId, page: pg, limit: pageSize };
       if (statusFilter) params.status = statusFilter;
@@ -225,6 +227,7 @@ export default function CoopCollections() {
       if (dateFrom) params.dateFrom = dateFrom;
       if (dateTo)   params.dateTo   = dateTo;
       const res = await adminRequests.get("/coop-collections", { params });
+      if (requestId !== fetchDataReqRef.current) return; // superseded by a newer request
       setItems(Array.isArray(res.data?.data) ? res.data.data : []);
       setTotal(res.data?.total  || 0);
       setPages(res.data?.pages  || 1);
@@ -233,11 +236,16 @@ export default function CoopCollections() {
     } catch {
       if (!silent) toast.error("Failed to load Co-op collections");
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === fetchDataReqRef.current) setLoading(false);
     }
   }, [businessId, statusFilter, debouncedSearch, dateFrom, dateTo, pageSize]);
 
-  useEffect(() => { fetchData(1); }, [fetchData]);
+  // First load uses the remembered page (a tab revisit used to snap back to page 1); a later
+  // filter change (new fetchData identity) starts again from page 1.
+  const initialFetchRef = useRef(fetchData);
+  useEffect(() => {
+    fetchData(fetchData === initialFetchRef.current ? page : 1);
+  }, [fetchData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Stable poll/refresh callbacks for CountdownButton (read latest fetchData/page via refs so
   // the button's timers aren't torn down and restarted on every page/filter change). The
@@ -431,7 +439,7 @@ export default function CoopCollections() {
           columns={tableColumns}
           rows={items}
           rowKey="_id"
-          loading={loading && items.length === 0}
+          loading={loading}
           empty="No Co-op Bank B2B collections yet. Payments will appear here automatically."
           minWidth={1100}
           actionsWidth="210px"

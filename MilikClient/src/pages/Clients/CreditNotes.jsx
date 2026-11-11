@@ -1,6 +1,7 @@
 // Credit & debit notes register: filter, print, reverse (with reason), and raise late-payment
 // interest debit notes. Notes themselves are raised from an invoice (NoteModal).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
@@ -86,13 +87,13 @@ const CreditNotes = () => {
   const canCreate = hasCompanyPermission(user, company, 'clients', 'create');
   const { clients, options: clientOptions } = useBillingClients(businessId);
 
-  const [searchInput, setSearchInput] = useState('');
+  const [searchInput, setSearchInput] = useTabState('/clients/notes:searchInput', '');
   const search = useDebounce(searchInput.trim(), 400);
-  const [noteType, setNoteType] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [includeReversed, setIncludeReversed] = useState(false);
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(50);
+  const [noteType, setNoteType] = useTabState('/clients/notes:noteType', '');
+  const [clientId, setClientId] = useTabState('/clients/notes:clientId', '');
+  const [includeReversed, setIncludeReversed] = useTabState('/clients/notes:includeReversed', false);
+  const [page, setPage] = useTabState('/clients/notes:page', 1);
+  const [limit, setLimit] = useTabState('/clients/notes:limit', 50);
   const [modal, setModal] = useState(null);
 
   const filterKey = `${search}|${noteType}|${clientId}|${includeReversed}`;

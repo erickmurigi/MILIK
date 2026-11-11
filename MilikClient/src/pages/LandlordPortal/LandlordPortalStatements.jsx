@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { landlordPortalRequests, LANDLORD_PORTAL_TOKEN_KEY } from '../../utils/landlordPortalRequests';
 import { useTabState } from '../../hooks/useTabState';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import './LandlordPortal.css';
 
 const fmtC = (n) => `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2 })}`;
@@ -20,8 +22,8 @@ const _snapshotCache = new Map();
 
 function LiveSnapshot() {
   const [properties, setProperties] = useState([]);
-  const [propertyId, setPropertyId] = useState('');
-  const [period,     setPeriod]     = useState('this_month');
+  const [propertyId, setPropertyId] = useTabState('/landlord-portal/statements:liveProperty', '');
+  const [period,     setPeriod]     = useTabState('/landlord-portal/statements:livePeriod', 'this_month');
   const [snapshot,   setSnapshot]   = useState(null);
   const [loading,    setLoading]    = useState(true);
   const [error,      setError]      = useState(false);
@@ -35,7 +37,7 @@ function LiveSnapshot() {
         if (list.length) setPropertyId((prev) => prev || list[0]._id);
       })
       .catch(() => {});
-  }, []);
+  }, [setPropertyId]);
 
   const requestSeqRef = useRef(0);
   const loadSnapshot = useCallback(async () => {
@@ -168,17 +170,22 @@ export default function LandlordPortalStatements() {
   const [loading,    setLoading]    = useState(true);
   const [downloadingId, setDownloadingId] = useState(null);
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     try {
       const { data } = await landlordPortalRequests.get(`landlord-portal/statements?page=${page}&limit=12`);
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setStatements(data.data?.statements || []);
       setTotal(data.data?.pagination?.total || 0);
       setTotalPages(data.data?.pagination?.totalPages || 1);
-    } catch {} finally { setLoading(false); }
+    } catch {} finally { if (requestId === loadReqRef.current) setLoading(false); }
   }, [page]);
 
   useEffect(() => { load(); }, [load]);
+  // loading without blanking: the last page stays faded while the next one loads
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(statements, loading);
 
   const downloadPdf = useCallback(async (statement) => {
     setDownloadingId(statement._id);
@@ -206,9 +213,10 @@ export default function LandlordPortalStatements() {
           <h2>Statement History ({total} records)</h2>
         </div>
         <div className="lp-table-wrap">
-          {loading
-            ? <div className="lp-loading">Loading...</div>
-            : statements.length === 0
+          {stale && <TableProgressBar />}
+          {showSpinner
+            ? <div className={`lp-loading${spinnerVisible ? '' : ' invisible'}`}>Loading...</div>
+            : displayRows.length === 0
               ? <div className="lp-empty">No statements found</div>
               : (
                 <table className="lp-table">
@@ -223,8 +231,8 @@ export default function LandlordPortalStatements() {
                       <th></th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {statements.map((s) => (
+                  <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+                    {displayRows.map((s) => (
                       <tr key={s._id}>
                         <td>{fmtD(s.periodStart)} – {fmtD(s.periodEnd)}</td>
                         <td>{s.property?.propertyCode ? `${s.property.propertyCode} – ${s.property.propertyName}` : '—'}</td>

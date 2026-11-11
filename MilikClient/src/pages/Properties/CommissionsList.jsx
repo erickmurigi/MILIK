@@ -14,6 +14,7 @@ import AppSelect from '../../components/common/AppSelect';
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const MILIK_GREEN = "#0B3B2E";
 const MILIK_GREEN_BG = "bg-[#0B3B2E]";
@@ -33,9 +34,9 @@ const CommissionsList = () => {
 
   const [searchTerm, setSearchTerm] = useTabState('/properties/commissions-list:searchTerm', '');
   const [filterMode, setFilterMode] = useTabState('/properties/commissions-list:filterMode', 'all');
-  const [, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => !propertiesLoaded); // no "no rows" flash before the first load
   const [currentPage, setCurrentPage] = useTabState('/properties/commissions-list:currentPage', 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState('/properties/commissions-list:pageSize', 50);
   const [editingId, setEditingId] = useState(null);
   const [editFormData, setEditFormData] = useState(null);
 
@@ -45,7 +46,6 @@ const CommissionsList = () => {
   useEffect(() => {
     const businessId = currentCompany?._id || currentUser?.company?._id || currentUser?.company;
     if (!businessId || propertiesLoaded) return;
-    setLoading(true);
     dispatch(getProperties({ business: businessId }))
       .finally(() => setLoading(false));
   }, [currentCompany?._id, currentUser?.company, dispatch, propertiesLoaded]);
@@ -72,13 +72,13 @@ const CommissionsList = () => {
     [filteredProperties, startIndex, endIndex]
   );
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [searchTerm, filterMode]);
 
   useEffect(() => {
-    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-  }, [currentPage, safeCurrentPage]);
+    if (filteredProperties.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); // not while (re)loading: an empty list would reset the remembered page
+  }, [currentPage, safeCurrentPage, filteredProperties.length]);
 
   const resetFilters = () => {
     setSearchTerm('');
@@ -181,7 +181,7 @@ const CommissionsList = () => {
               ]}
               rows={paginatedProperties}
               rowKey="_id"
-              loading={false}
+              loading={loading}
               empty="No commission rows matched the current filters."
               minWidth="980px"
               renderRow={(property) => {

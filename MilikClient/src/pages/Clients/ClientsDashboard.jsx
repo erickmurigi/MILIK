@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { FaPlus, FaReceipt, FaSyncAlt } from 'react-icons/fa';
@@ -55,7 +56,7 @@ const TopList = ({ rows, valueKey, tone, onOpen, empty }) => {
 const ClientsDashboard = () => {
   const navigate = useNavigate();
   const { businessId, canCreate } = useClientsAccess();
-  const [period, setPeriod] = useState('month');
+  const [period, setPeriod] = useTabState('/clients/dashboard:period', 'month');
   const range = useMemo(() => periodRange(period), [period]);
   const key = `${businessId}:${range.from}:${range.to}`;
   const [state, setState] = useState(() => cache.peek(key) || { kpis: null, forecast: null });

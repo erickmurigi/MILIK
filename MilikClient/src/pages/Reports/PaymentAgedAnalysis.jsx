@@ -77,7 +77,7 @@ const PaymentAgedAnalysis = () => {
   const currentCompany = useSelector((s) => s.company?.currentCompany);
   const businessId = currentCompany?._id;
 
-  const [asOf, setAsOf] = useState(todayString());
+  const [asOf, setAsOf] = useTabState("/accounts/payment-aged-analysis:asOf", todayString);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useTabState("/accounts/payment-aged-analysis:search", "");
@@ -342,7 +342,7 @@ const PaymentAgedAnalysis = () => {
             ]}
             rows={filteredRows}
             rowKey={(row) => row.reference || row._id}
-            loading={loading && !allRows.length}
+            loading={loading}
             empty={isFiltered ? "No records match your filters" : "No pending payment vouchers"}
             renderFooter={filteredRows.length > 0 ? () => (
               <>

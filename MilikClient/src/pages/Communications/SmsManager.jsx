@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useSelector } from "react-redux";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   FaSms, FaSearch, FaSyncAlt, FaPaperPlane,
   FaTimesCircle, FaPlus, FaTimes, FaUsers, FaCheckCircle,
@@ -406,7 +406,6 @@ const ComposePanel = ({ open, onClose, businessId, hasPM, hasCarWash, hasHR, has
 const SmsManager = () => {
   const navigate    = useNavigate();
   const confirm     = useConfirm();
-  const [searchParams, setSearchParams] = useSearchParams();
 
   const { currentUser }    = useSelector(s => s.auth || {});
   const { currentCompany } = useSelector(s => s.company || {});
@@ -421,15 +420,16 @@ const SmsManager = () => {
   const hasInventory    = hasCompanyModule(currentCompany, "inventory");
 
   // ── URL-driven state ──────────────────────────────────────────────────────
-  const activeStatus = searchParams.get("status") || "";
-  const urlPage      = Math.max(Number(searchParams.get("page") || 1), 1);
-
-  const setStatus = (s) => setSearchParams({ status: s, page: "1" }, { replace: true });
-  const setPage   = (p) => setSearchParams({ status: activeStatus, page: String(p) }, { replace: true });
+  // Status tab + page live in tab state: they used to sit in the URL query, which the tab bar drops
+  // when it navigates back (it restores the pathname only), so a revisit reset them while the
+  // remembered search text stayed — a toolbar that no longer matched the rows.
+  const [activeStatus, setActiveStatus] = useTabState("/communications/sms:status", "");
+  const [urlPage, setPage] = useTabState("/communications/sms:page", 1);
+  const setStatus = (s) => { setActiveStatus(s); setPage(1); };
 
   // ── Local state ───────────────────────────────────────────────────────────
   const [search,         setSearch]         = useTabState("/communications/sms:search", "");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
   const [compose,        setCompose]        = useState(false);
   const [,               setExpanded]       = useState(null);
   const [loading,        setLoading]        = useState(false);
@@ -446,20 +446,23 @@ const SmsManager = () => {
   useEffect(() => {
     const t = setTimeout(() => {
       setDebouncedSearch(search);
-      if (search !== debouncedSearch) setSearchParams({ status: activeStatus, page: "1" }, { replace: true });
+      if (search !== debouncedSearch) setPage(1);
     }, 400);
     return () => clearTimeout(t);
   }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch ─────────────────────────────────────────────────────────────────
+  const fetchLogsReqRef = useRef(0);
   const fetchLogs = useCallback(async () => {
     if (!businessId) return;
+    const requestId = ++fetchLogsReqRef.current;
     setLoading(true);
     try {
       const params = new URLSearchParams({ business: businessId, channel: "sms", limit: pageSize, page: urlPage });
       if (activeStatus)    params.set("status", activeStatus);
       if (debouncedSearch) params.set("search", debouncedSearch);
       const res = await adminRequests.get(`/communications/sms-logs?${params}`);
+      if (requestId !== fetchLogsReqRef.current) return; // superseded by a newer request
       const payload = res?.data;
       if (payload?.logs && payload?.pagination) {
         setData(payload);
@@ -471,7 +474,7 @@ const SmsManager = () => {
     } catch {
       toast.error("Failed to load SMS logs");
     } finally {
-      setLoading(false);
+      if (requestId === fetchLogsReqRef.current) setLoading(false);
     }
   }, [businessId, urlPage, activeStatus, debouncedSearch, pageSize]);
 
@@ -682,7 +685,7 @@ const SmsManager = () => {
           total={total}
           pageSize={pageSize}
           onPageChange={setPage}
-          onPageSizeChange={(n) => { setPageSize(n); setSearchParams({ status: activeStatus, page: "1" }, { replace: true }); }}
+          onPageSizeChange={(n) => { setPageSize(n); setPage(1); }}
           loading={loading}
           label="messages"
         />

@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import BankDetailsFields from "../../components/common/BankDetailsFields";
 import { printDocument, printTabularList } from "../../utils/printKit";
 import { useEntityCache } from "../../hooks/useEntityCache";
@@ -48,6 +48,7 @@ import { useTabState } from "../../hooks/useTabState";
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const DEFAULT_PAGE_SIZE = 50;
 const isRawObjectId = (s) => /^[a-f\d]{24}$/i.test(String(s || ""));
@@ -217,8 +218,11 @@ const PaymentVouchers = () => {
   const [saleOwnersList, setSaleOwnersList] = useState([]);
   const [saleProjectsList, setSaleProjectsList] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
-  const [pageSize, setPageSize] = useTabState("/accounts/payment-vouchers:pageSize", DEFAULT_PAGE_SIZE);
-  const [currentPage, setCurrentPage] = useTabState("/accounts/payment-vouchers:currentPage", 1);
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const tabRoute = location.pathname;
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
+  const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
   const [serverTotal, setServerTotal] = useState(0);
   const [serverPages, setServerPages] = useState(1);
   const [pendingPayVoucher, setPendingPayVoucher] = useState(null);
@@ -549,8 +553,10 @@ const PaymentVouchers = () => {
     return base;
   }, [categories, form.category]);
 
+  const loadVouchersReqRef = useRef(0);
   const loadVouchers = useCallback(async () => {
     if (!currentCompany?._id) return;
+    const requestId = ++loadVouchersReqRef.current;
     setLoading(true);
     try {
       // "All statuses" means the working list (reversed vouchers hidden); "Everything" adds them back
@@ -565,13 +571,14 @@ const PaymentVouchers = () => {
         page: currentPage,
         limit: pageSize,
       });
+      if (requestId !== loadVouchersReqRef.current) return; // superseded by a newer request
       setVouchers((Array.isArray(rows) ? rows : []).map(normalizeVoucher));
       setServerTotal(total ?? 0);
       setServerPages(pages ?? 1);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to load payment vouchers");
     } finally {
-      setLoading(false);
+      if (requestId === loadVouchersReqRef.current) setLoading(false);
     }
   }, [currentCompany?._id, debouncedSearch, filters.category, filters.status, filters.propertyId, filters.startDate, filters.endDate, currentPage, pageSize]);
 
@@ -684,7 +691,7 @@ const PaymentVouchers = () => {
 
   const totalPages = Math.max(1, serverPages);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [debouncedSearch, filters.category, filters.status, filters.propertyId, filters.startDate, filters.endDate, pageSize]);
 
@@ -1524,7 +1531,7 @@ const PaymentVouchers = () => {
               ]}
               rows={filtered}
               rowKey="_id"
-              loading={loading && filtered.length === 0}
+              loading={loading}
               empty="No payment vouchers found."
               minWidth="1200px"
               checkboxes

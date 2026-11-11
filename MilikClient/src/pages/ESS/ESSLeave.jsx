@@ -1,9 +1,11 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { essRequests } from '../../utils/essRequests';
 import { useTabState } from '../../hooks/useTabState';
 import AppSelect from '../../components/common/AppSelect';
 import { useConfirm } from '../../context/ConfirmContext';
 import { fmtDate } from '../../utils/dates';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
 
 const STATUS_BADGE = {
@@ -36,7 +38,9 @@ export default function ESSLeave() {
     reason:    '',
   });
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     try {
       const [appsRes, balRes, ltRes] = await Promise.all([
@@ -44,15 +48,18 @@ export default function ESSLeave() {
         essRequests.get('hr/ess/my/leave-balances'),
         essRequests.get('hr/ess/my/leave-types'),
       ]);
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setApplications(appsRes.data.applications || []);
       setTotal(appsRes.data.total || 0);
       setTotalPages(appsRes.data.totalPages || 1);
       setBalances(balRes.data.balances || []);
       setLeaveTypes(ltRes.data.types || []);
-    } catch {} finally { setLoading(false); }
+    } catch {} finally { if (requestId === loadReqRef.current) setLoading(false); }
   }, [page]);
 
   useEffect(() => { load(); }, [load]);
+  // loading without blanking: the last page stays faded while the next one loads
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(applications, loading);
 
   const set = (f) => (e) => setForm((p) => ({ ...p, [f]: e.target.value }));
 
@@ -132,7 +139,7 @@ export default function ESSLeave() {
         <div className="ess-card-header"><h2>Leave Balances ({new Date().getFullYear()})</h2></div>
         <div className="ess-table-wrap">
           {balances.length === 0
-            ? <div className="ess-empty">No leave types configured</div>
+            ? <div className={`ess-empty${loading ? ' invisible' : ''}`}>No leave types configured</div>
             : (
               <table className="ess-table">
                 <thead>
@@ -171,9 +178,10 @@ export default function ESSLeave() {
           <h2>My Applications ({total})</h2>
         </div>
         <div className="ess-table-wrap">
-          {loading
-            ? <div className="ess-loading">Loading...</div>
-            : applications.length === 0
+          {stale && <TableProgressBar />}
+          {showSpinner
+            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}>Loading...</div>
+            : displayRows.length === 0
               ? <div className="ess-empty">No leave applications found</div>
               : (
                 <table className="ess-table">
@@ -188,8 +196,8 @@ export default function ESSLeave() {
                       <th></th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {applications.map((app) => (
+                  <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+                    {displayRows.map((app) => (
                       <tr key={app._id}>
                         <td>{app.leaveType?.name || '—'}</td>
                         <td>{fmtDate(app.startDate)}</td>

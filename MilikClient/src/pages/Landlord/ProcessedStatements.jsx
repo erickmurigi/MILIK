@@ -85,8 +85,8 @@ const ProcessedStatements = () => {
     canExportProcessedStatement: hasCompanyPermission(currentUser || {}, currentCompany, "processedStatements", "export", "accounts"),
     canSendCommunications: hasCompanyPermission(currentUser || {}, currentCompany, "processedStatements", "send", "accounts"),
   }), [currentUser, currentCompany]);
-  const [pageSize, setPageSize] = useState(50);
-  const pageSizeRef = useRef(50);
+  const [pageSize, setPageSize] = useTabState("/landlord/processed-statements:pageSize", 50);
+  const pageSizeRef = useRef(pageSize);
   const [statements, setStatements] = useState([]);
   const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1, limit: 50 });
   const [loading, setLoading] = useState(false);
@@ -120,14 +120,17 @@ const ProcessedStatements = () => {
     [currentCompany?._id, currentUser?.company, currentUser?.businessId]
   );
 
+  const loadStatementsReqRef = useRef(0);
   const loadStatements = useCallback(async (page = 1) => {
     if (!businessId) return;
+    const requestId = ++loadStatementsReqRef.current;
     setLoading(true);
     try {
       const params = { tab: tabRef.current, page, limit: pageSizeRef.current, sortBy: sortByRef.current };
       if (searchRef.current) params.search = searchRef.current;
       if (periodYearRef.current && periodMonthRef.current) params.month = `${periodYearRef.current}-${periodMonthRef.current}`;
       const res = await adminRequests.get(`/processed-statements/business/${businessId}`, { params });
+      if (requestId !== loadStatementsReqRef.current) return; // superseded by a newer request
       setStatements(res.data.statements || []);
       setPagination({
         total: res.data.total ?? 0,
@@ -139,14 +142,15 @@ const ProcessedStatements = () => {
     } catch {
       toast.error("Failed to load processed statements");
     } finally {
-      setLoading(false);
+      if (requestId === loadStatementsReqRef.current) setLoading(false);
     }
   }, [businessId]);
 
   useEffect(() => {
     if (!businessId) return;
-    // Run both in parallel — previously two sequential useEffect waterfalls
-    loadStatements(1);
+    // Run both in parallel — previously two sequential useEffect waterfalls. Opens on the
+    // remembered page (it used to reload page 1 under a restored tab/search/period).
+    loadStatements(currentPage);
     getChartOfAccounts({ business: businessId, type: "asset" }).then((chartAccounts) => {
       const options = (Array.isArray(chartAccounts) ? chartAccounts : []).filter((account) => {
         const name = String(account?.name || "").toLowerCase();
@@ -577,7 +581,7 @@ const ProcessedStatements = () => {
                 ]}
                 rows={paginatedStatements}
                 rowKey="_id"
-                loading={loading && paginatedStatements.length === 0}
+                loading={loading}
                 empty={`No ${activeTab} statements found`}
                 minWidth="1260px"
                 renderRow={(statement) => {

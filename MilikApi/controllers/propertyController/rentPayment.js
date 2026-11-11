@@ -3382,18 +3382,20 @@ export const getPayments = async (req, res, next) => {
     const tenantSearchRegex = tenantSearch ? new RegExp(escapeRegex(String(tenantSearch)), "i") : null;
     const tenantIdsForSearch = [];
 
+    // tenant-name matches, the free-text search's tenant (code / phone) and unit/property matches are
+    // independent lookups — ask for all of them at once
+    let searchUnitIds = [];
     if (tenantSearchRegex || searchRegex) {
       const tenantOr = [];
       if (tenantSearchRegex) tenantOr.push({ name: tenantSearchRegex });
       if (searchRegex) tenantOr.push({ name: searchRegex });
-      if (tenantOr.length > 0) {
-        const matchedTenants = await Tenant.find({ business, $or: tenantOr }).select("_id").lean();
-        tenantIdsForSearch.push(...matchedTenants.map((row) => row._id));
-      }
-      // the free-text search also finds a receipt by the tenant's code / phone, and by its unit or property
-      if (search) {
-        tenantIdsForSearch.push(...(await matchTenantIds(business, search)));
-      }
+      const [matchedTenants, codePhoneTenantIds, unitIds] = await Promise.all([
+        tenantOr.length > 0 ? Tenant.find({ business, $or: tenantOr }).select("_id").lean() : [],
+        search ? matchTenantIds(business, search) : [],
+        searchRegex ? matchUnitIds(business, search) : [],
+      ]);
+      tenantIdsForSearch.push(...matchedTenants.map((row) => row._id), ...codePhoneTenantIds);
+      searchUnitIds = unitIds;
     }
 
     const orFilters = [];
@@ -3401,7 +3403,6 @@ export const getPayments = async (req, res, next) => {
       orFilters.push({ receiptNumber: searchRegex });
       orFilters.push({ referenceNumber: searchRegex });
       orFilters.push({ description: searchRegex });
-      const searchUnitIds = await matchUnitIds(business, search);
       if (searchUnitIds.length > 0) orFilters.push({ unit: { $in: searchUnitIds } });
     }
     if (tenantIdsForSearch.length > 0) {
@@ -3424,21 +3425,16 @@ export const getPayments = async (req, res, next) => {
 
     const parsedPage = Math.max(1, Number.parseInt(page || "1", 10) || 1);
     const parsedLimit = Math.min(200, Math.max(1, Number.parseInt(limit || "50", 10) || 50));
-    const [totalItems, items] = await Promise.all([
+    const wantsTotals = String(includeTotals || "").toLowerCase() === "true";
+    const aggregateFilter = {
+      ...filter,
+      business: isValidObjectId(business) ? new mongoose.Types.ObjectId(String(business)) : business,
+    };
+    // count, the page and the totals summary don't depend on each other: one parallel round
+    const [totalItems, items, totalsRows] = await Promise.all([
       RentPayment.countDocuments(filter),
       populateReceiptListQuery(query.clone().skip((parsedPage - 1) * parsedLimit).limit(parsedLimit)),
-    ]);
-    const totalPages = Math.max(1, Math.ceil(totalItems / parsedLimit));
-    const safePage = Math.min(parsedPage, totalPages);
-
-    let summary = null;
-    if (String(includeTotals || "").toLowerCase() === "true") {
-      const aggregateFilter = {
-        ...filter,
-        business: isValidObjectId(business) ? new mongoose.Types.ObjectId(String(business)) : business,
-      };
-
-      const [totalsRow] = await RentPayment.aggregate([
+      wantsTotals ? RentPayment.aggregate([
         { $match: aggregateFilter },
         {
           $group: {
@@ -3466,8 +3462,14 @@ export const getPayments = async (req, res, next) => {
             },
           },
         },
-      ]);
+      ]) : null,
+    ]);
+    const totalPages = Math.max(1, Math.ceil(totalItems / parsedLimit));
+    const safePage = Math.min(parsedPage, totalPages);
 
+    let summary = null;
+    if (wantsTotals) {
+      const totalsRow = totalsRows?.[0];
       summary = {
         rowCount: Number(totalsRow?.rowCount || 0),
         totalReceiptAmount: round2(Number(totalsRow?.totalReceiptAmount || 0)),

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useTabState } from "../../hooks/useTabState";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -67,8 +68,13 @@ const MyAccount = () => {
   const { currentUser } = useSelector(s => s.auth || {});
   const { currentCompany } = useSelector(s => s.company || {});
 
-  const activeTab = VALID_TABS.has(searchParams.get("tab")) ? searchParams.get("tab") : "profile";
-  const switchTab = (key) => setSearchParams({ tab: key }, { replace: true });
+  // ?tab= is dropped when the tab bar navigates back (it restores the pathname only), so the last
+  // shown tab is also kept in tab state and used when the URL has none.
+  const [savedTab, setSavedTab] = useTabState("/my-account:tab", "profile");
+  const urlTab = searchParams.get("tab");
+  const activeTab = VALID_TABS.has(urlTab) ? urlTab : VALID_TABS.has(savedTab) ? savedTab : "profile";
+  useEffect(() => { if (VALID_TABS.has(urlTab)) setSavedTab(urlTab); }, [urlTab, setSavedTab]);
+  const switchTab = (key) => { setSavedTab(key); setSearchParams({ tab: key }, { replace: true }); };
 
   // ── Profile state ─────────────────────────────────────────────────────────
   const [profile, setProfile] = useState({

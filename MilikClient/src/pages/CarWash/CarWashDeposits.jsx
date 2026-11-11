@@ -5,6 +5,8 @@ import { useSelector } from "react-redux";
 import { selectCurrentCompany } from "../../redux/selectors";
 import useCarWashPermission from "../../hooks/useCarWashPermission";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { FaChevronDown, FaChevronRight, FaPlus, FaRedoAlt, FaSearch, FaTv } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { carWashApi, formatMoney, getActiveBranchId, normalizeListPayload, todayISO } from "../../services/carWashApi";
@@ -67,7 +69,7 @@ const CarWashDeposits = () => {
 
   const depositsQueryKey = ["cw-deposits", appliedFilters, page, pageSize];
 
-  const { data: depositsData, isLoading: loading, error, refetch } = useQuery({
+  const { data: depositsData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: depositsQueryKey,
     queryFn: () => carWashApi.listDeposits({ ...appliedFilters, limit: pageSize, page }),
     placeholderData: (prev) => prev,
@@ -98,7 +100,8 @@ const CarWashDeposits = () => {
   useEffect(() => { setExpandedIds([]); }, [depositsData]);
 
   const cashbooks = cashbooksRaw ?? [];
-  const rows = normalizeListPayload(depositsData, "deposits");
+  const rows = useMemo(() => normalizeListPayload(depositsData, "deposits"), [depositsData]);
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading, isPlaceholderData);
   const pagination = depositsData?.pagination || { page, limit: pageSize, total: rows.length, pages: 1 };
   const summary = depositsData?.summary || { pending: {}, confirmed: {}, cancelled: {}, totalAmount: 0, totalCount: 0 };
 
@@ -244,8 +247,12 @@ const CarWashDeposits = () => {
 
         {/* Mobile card list */}
         {!isDesktop && (
-        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200">
-          {rows.length ? rows.map((row) => {
+        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
+          {stale && <TableProgressBar />}
+          <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
+          {showSpinner ? (
+            <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
+          ) : displayRows.length ? displayRows.map((row) => {
             const expanded = expandedIds.includes(row._id);
             return (
               <React.Fragment key={row._id}>
@@ -291,6 +298,7 @@ const CarWashDeposits = () => {
           }) : (
             <div className="py-10 text-center text-xs font-semibold text-slate-500">No Car Wash deposits found for the selected filters.</div>
           )}
+          </div>
         </div>
         )}
 
@@ -311,9 +319,12 @@ const CarWashDeposits = () => {
               <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Status</th>
               <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">Amount</th>
             </tr>
+            {stale && <TableProgressBar colSpan={isConsolidated ? 9 : 8} />}
           </thead>
-          <tbody>
-            {rows.length ? rows.map((row) => {
+          <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+            {showSpinner ? (
+              <tr><td colSpan={isConsolidated ? 9 : 8} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+            ) : displayRows.length ? displayRows.map((row) => {
               const expanded = expandedIds.includes(row._id);
               return (
                 <React.Fragment key={row._id}>

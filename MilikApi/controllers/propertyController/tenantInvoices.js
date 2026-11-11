@@ -2659,12 +2659,11 @@ export const getTenantInvoicesList = async (req, res, next) => {
     const skip = (page - 1) * limit;
     const businessId = ensureBusinessAccess(req, resolveAuthorizedBusinessId(req, business));
 
-    const { query, empty } = await buildTenantInvoiceListQuery({
-      businessId,
-      requestQuery: req.query || {},
-    });
-
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    // independent lookups: ask for both at once
+    const [{ query, empty }, foPropertyIds] = await Promise.all([
+      buildTenantInvoiceListQuery({ businessId, requestQuery: req.query || {} }),
+      getFieldOfficerPropertyIds(req),
+    ]);
     if (!empty && query && foPropertyIds !== null) {
       if (query.property) {
         const foSet = new Set(foPropertyIds.map(String));
@@ -2720,20 +2719,6 @@ export const getTenantInvoicesList = async (req, res, next) => {
     ]);
 
     const invoiceIds = invoices.map((invoice) => invoice._id);
-    const notes =
-      invoiceIds.length > 0
-        ? await TenantInvoiceNote.find({
-            business: businessId,
-            sourceInvoice: { $in: invoiceIds },
-            status: { $nin: ["cancelled", "reversed"] },
-          })
-            .select("sourceInvoice noteType amount")
-            .lean()
-        : [];
-
-    const adjustedInvoices = attachNoteTotalsToInvoices(invoices, notes);
-
-    let hydratedInvoices = adjustedInvoices;
 
     // Tenant ids for the snapshot batch: from the fetched invoices (existing behaviour) PLUS
     // whatever tenant the request was actually scoped to. A tenant whose only charge so far
@@ -2747,16 +2732,36 @@ export const getTenantInvoicesList = async (req, res, next) => {
           : [normalizeEntityId(query.tenant)].filter(Boolean))
       : [];
 
-    if (includeSnapshots && (adjustedInvoices.length > 0 || queriedTenantIds.length > 0)) {
-      const tenantIds = [...new Set([
-        ...adjustedInvoices.map((invoice) => normalizeEntityId(invoice?.tenant)).filter(Boolean),
-        ...queriedTenantIds,
-      ])];
+    // The page's credit/debit notes, the tenants' balance snapshots and the last SMS/email dates
+    // all only need the fetched invoices (ids / tenant ids) — fetch them in one parallel round.
+    const needSnapshots = includeSnapshots && (invoices.length > 0 || queriedTenantIds.length > 0);
+    const [notes, snapshotMap, lastSmsByInvoice] = await Promise.all([
+      invoiceIds.length > 0
+        ? TenantInvoiceNote.find({
+            business: businessId,
+            sourceInvoice: { $in: invoiceIds },
+            status: { $nin: ["cancelled", "reversed"] },
+          })
+            .select("sourceInvoice noteType amount")
+            .lean()
+        : [],
+      needSnapshots
+        ? computeTenantInvoiceSnapshotsBatch({
+            businessId,
+            tenantIds: [...new Set([
+              ...invoices.map((invoice) => normalizeEntityId(invoice?.tenant)).filter(Boolean),
+              ...queriedTenantIds,
+            ])],
+          })
+        : null,
+      getLastSentByRecord({ businessId, contextTypes: ["invoice", "penalty_invoice"], recordIds: invoiceIds }),
+    ]);
 
-      const snapshotMap = await computeTenantInvoiceSnapshotsBatch({
-        businessId,
-        tenantIds,
-      });
+    const adjustedInvoices = attachNoteTotalsToInvoices(invoices, notes);
+
+    let hydratedInvoices = adjustedInvoices;
+
+    if (needSnapshots) {
 
       const snapshotByInvoiceId = new Map();
       const receiptApplicationsByInvoiceId = new Map();
@@ -2874,11 +2879,14 @@ export const getTenantInvoicesList = async (req, res, next) => {
       ),
     };
 
-    const lastSmsByInvoice = await getLastSentByRecord({
-      businessId,
-      contextTypes: ["invoice", "penalty_invoice"],
-      recordIds: hydratedInvoices.map((invoice) => invoice._id),
-    });
+    // Debit-note rows appended from the snapshots weren't in the first SMS lookup — fetch theirs too
+    // (only happens on open-item requests, e.g. Add Receipt).
+    const fetchedIds = new Set(invoiceIds.map(String));
+    const extraIds = hydratedInvoices.map((invoice) => invoice._id).filter((id) => !fetchedIds.has(String(id)));
+    if (extraIds.length > 0) {
+      const extraSms = await getLastSentByRecord({ businessId, contextTypes: ["invoice", "penalty_invoice"], recordIds: extraIds });
+      extraSms.forEach((value, key) => lastSmsByInvoice.set(key, value));
+    }
     const itemsWithSms = hydratedInvoices.map((invoice) => ({ ...invoice, lastSmsAt: lastSmsByInvoice.get(String(invoice._id))?.sms || null, lastEmailAt: lastSmsByInvoice.get(String(invoice._id))?.email || null }));
 
     return res.status(200).json(

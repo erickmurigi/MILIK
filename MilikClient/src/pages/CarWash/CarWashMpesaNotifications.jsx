@@ -885,7 +885,7 @@ export default function CarWashMpesaNotifications() {
 
   const queryClient = useQueryClient();
   const notifQueryKey = ["cw-mpesa-notifications", applied, page, pageSize];
-  const { data: notifData, isLoading: loading, error: notifError, refetch } = useQuery({
+  const { data: notifData, isLoading: loading, error: notifError, refetch, isPlaceholderData } = useQuery({
     queryKey: notifQueryKey,
     queryFn: () => carWashApi.listMpesaNotifications({
       status:    applied.status    || undefined,
@@ -1189,6 +1189,7 @@ export default function CarWashMpesaNotifications() {
           rows={notifications}
           rowKey="_id"
           loading={loading}
+          refreshing={isPlaceholderData}
           empty="No notifications found for the selected filters."
           minWidth="1000px"
           rowClassName={notifRowClassName}

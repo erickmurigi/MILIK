@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useTerms } from "../../hooks/useTerm";
 import { useSelector } from "react-redux";
@@ -17,6 +17,7 @@ import { formatMoney } from "../../utils/money";
 import useDebounce from "../../hooks/useDebounce";
 import PaginationBar from "../../components/PaginationBar";
 import printTabularList from "../../utils/printList";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const normalizeArray = (value) => (Array.isArray(value) ? value : Array.isArray(value?.data) ? value.data : []);
 
@@ -45,7 +46,7 @@ const RentalAgedAnalysisReport = () => {
   const [filters, setFilters] = useTabState("/reports/rental-aged-analysis:filters", { propertyId: "", category: "", search: "", zone: "" });
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }));
   const [currentPage, setCurrentPage] = useTabState("/reports/rental-aged-analysis:currentPage", 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/reports/rental-aged-analysis:pageSize", 50);
 
   // Fetch properties once for the filter dropdown — cached per business
   useEffect(() => {
@@ -88,8 +89,10 @@ const RentalAgedAnalysisReport = () => {
   // business+filter combination so switching back to a filter combo already seen in
   // the last 30s renders instantly instead of re-running the report. `force: true`
   // (Refresh button) always hits the server.
+  const loadDataReqRef = useRef(0);
   const loadData = useCallback(async (signal, { force = false } = {}) => {
     if (!businessId) return;
+    const requestId = ++loadDataReqRef.current;
     const cacheKey = [businessId, filters.propertyId, filters.category, filters.zone].join("|");
     const cached = reportCache.get(cacheKey);
     if (!force && cached && Date.now() - cached.loadedAt < STALE_MS) {
@@ -107,6 +110,7 @@ const RentalAgedAnalysisReport = () => {
         },
         signal
       );
+      if (requestId !== loadDataReqRef.current) return; // superseded by a newer request
       const nextRows = data.rows || [];
       setRows(nextRows);
       reportCache.set(cacheKey, { rows: nextRows, loadedAt: Date.now() });
@@ -114,7 +118,7 @@ const RentalAgedAnalysisReport = () => {
       if (error?.name === "CanceledError" || error?.name === "AbortError" || error?.code === "ERR_CANCELED") return;
       toast.error(error?.response?.data?.message || "Failed to load rental aged analysis.");
     } finally {
-      setLoading(false);
+      if (requestId === loadDataReqRef.current) setLoading(false);
     }
   }, [businessId, filters.propertyId, filters.category, filters.zone]);
 
@@ -143,13 +147,13 @@ const RentalAgedAnalysisReport = () => {
   const endIndex = startIndex + pageSize;
   const paginatedRows = filteredRows.slice(startIndex, endIndex);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [filters]);
 
   useEffect(() => {
-    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-  }, [currentPage, safeCurrentPage]);
+    if (filteredRows.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); // not while (re)loading: an empty list would reset the remembered page
+  }, [currentPage, safeCurrentPage, filteredRows.length]);
 
   const totals = useMemo(
     () =>
@@ -374,7 +378,7 @@ const RentalAgedAnalysisReport = () => {
                 ]}
                 rows={paginatedRows}
                 rowKey="tenantId"
-                loading={loading && paginatedRows.length === 0}
+                loading={loading}
                 empty="No aged receivables found for the current filters."
                 renderRow={(row) => (
                   <>

@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fmtDate } from "../../utils/dates";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useTabState } from "../../hooks/useTabState";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { useDispatch, useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import {
@@ -38,8 +41,9 @@ const isPropertyGL = (p) => {
 const StatCard = DashboardStatCard;
 const Card     = DashboardCard;
 
-const Spinner = () => (
-  <div className="flex justify-center items-center py-16">
+// `visible` false keeps the space but hides it, so a fast load shows no spinner (see useStaleRows)
+const Spinner = ({ visible = true }) => (
+  <div className={`flex justify-center items-center py-16 ${visible ? "" : "invisible"}`}>
     <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#0B3B2E] border-t-transparent" />
   </div>
 );
@@ -197,7 +201,7 @@ const OverviewTab = ({ propertyId, property, navigate }) => {
 
 // ─── Tab: Trial Balance ───────────────────────────────────────────────────────
 const TrialBalanceTab = ({ propertyId, asOfDate }) => {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // loads on mount — no "no data" flash first
   const [report, setReport]   = useState(null);
 
   const load = useCallback(async () => {
@@ -208,14 +212,17 @@ const TrialBalanceTab = ({ propertyId, asOfDate }) => {
   }, [propertyId, asOfDate]);
 
   useEffect(() => { load(); }, [load]);
+  // loading without blanking: the last report stays faded while a new date loads
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(report?.rows, loading);
 
-  if (loading) return <Spinner />;
+  if (showSpinner) return <Spinner visible={spinnerVisible} />;
   const rows = report?.rows || [];
   if (rows.length === 0) return <Empty />;
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-[11px]">
+      {stale && <TableProgressBar />}
+      <table className={`w-full text-[11px]${stale ? ` ${STALE_BODY_CLASS}` : ""}`}>
         <THead cols={[{ label: "Code" }, { label: "Account" }, { label: "Type" }, { label: "Debit Balance", right: true }, { label: "Credit Balance", right: true }]} />
         <tbody>
           {rows.map((row, i) => (
@@ -247,7 +254,7 @@ const TrialBalanceTab = ({ propertyId, asOfDate }) => {
 
 // ─── Tab: Income Statement ────────────────────────────────────────────────────
 const IncomeStatementTab = ({ propertyId, startDate, endDate }) => {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // loads on mount — no "no data" flash first
   const [report, setReport]   = useState(null);
 
   const load = useCallback(async () => {
@@ -258,8 +265,11 @@ const IncomeStatementTab = ({ propertyId, startDate, endDate }) => {
   }, [propertyId, startDate, endDate]);
 
   useEffect(() => { load(); }, [load]);
+  // loading without blanking: the last report stays faded while a new date loads
+  const reportRows = useMemo(() => (report ? [report] : undefined), [report]);
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(reportRows, loading);
 
-  if (loading) return <Spinner />;
+  if (showSpinner) return <Spinner visible={spinnerVisible} />;
   if (!report) return <Empty />;
 
   const { income, expenses, summary } = report;
@@ -294,11 +304,14 @@ const IncomeStatementTab = ({ propertyId, startDate, endDate }) => {
 
   return (
     <div>
+      {stale && <TableProgressBar />}
+      <div className={stale ? STALE_BODY_CLASS : undefined}>
       <Section title="Income"   rows={incRows} total={income?.total   || 0} th="text-emerald-700 border-emerald-100 bg-emerald-50/50" />
       <Section title="Expenses" rows={expRows} total={expenses?.total || 0} th="text-red-700 border-red-100 bg-red-50/50" />
       <div className={`flex items-center justify-between border-t-2 px-4 py-3 ${net >= 0 ? "border-emerald-200 bg-emerald-50" : "border-red-200 bg-red-50"}`}>
         <span className={`font-bold ${net >= 0 ? "text-emerald-800" : "text-red-800"}`}>{summary?.resultLabel || "Net Profit"}</span>
         <span className={`font-mono font-bold ${net >= 0 ? "text-emerald-800" : "text-red-800"}`}>KES {fmt(net)}</span>
+      </div>
       </div>
     </div>
   );
@@ -306,7 +319,7 @@ const IncomeStatementTab = ({ propertyId, startDate, endDate }) => {
 
 // ─── Tab: Balance Sheet ───────────────────────────────────────────────────────
 const BalanceSheetTab = ({ propertyId, asOfDate }) => {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // loads on mount — no "no data" flash first
   const [report, setReport]   = useState(null);
 
   const load = useCallback(async () => {
@@ -317,8 +330,11 @@ const BalanceSheetTab = ({ propertyId, asOfDate }) => {
   }, [propertyId, asOfDate]);
 
   useEffect(() => { load(); }, [load]);
+  // loading without blanking: the last report stays faded while a new date loads
+  const reportRows = useMemo(() => (report ? [report] : undefined), [report]);
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(reportRows, loading);
 
-  if (loading) return <Spinner />;
+  if (showSpinner) return <Spinner visible={spinnerVisible} />;
   if (!report) return <Empty />;
 
   const { assets, liabilities, equity, summary } = report;
@@ -351,6 +367,8 @@ const BalanceSheetTab = ({ propertyId, asOfDate }) => {
 
   return (
     <div>
+      {stale && <TableProgressBar />}
+      <div className={stale ? STALE_BODY_CLASS : undefined}>
       <Section title="Assets"      rows={(assets?.sections     || []).flatMap((s) => s.accounts || [])} total={assets?.total      || 0} th="text-sky-700 border-sky-100 bg-sky-50/50" />
       <Section title="Liabilities" rows={(liabilities?.sections || []).flatMap((s) => s.accounts || [])} total={liabilities?.total || 0} th="text-orange-700 border-orange-100 bg-orange-50/50" />
       <Section title="Equity"      rows={(equity?.sections      || []).flatMap((s) => s.accounts || [])} total={equity?.total      || 0} th="text-purple-700 border-purple-100 bg-purple-50/50" />
@@ -360,45 +378,53 @@ const BalanceSheetTab = ({ propertyId, asOfDate }) => {
         </span>
         {!balanced && <span className="font-mono font-bold text-red-800">Diff: KES {fmt(summary?.difference)}</span>}
       </div>
+      </div>
     </div>
   );
 };
 
 // ─── Tab: Journal Entries ─────────────────────────────────────────────────────
 const JournalsTab = ({ propertyId, startDate, endDate }) => {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // loads on mount — no "no data" flash first
   const [entries, setEntries] = useState([]);
   const [total, setTotal]     = useState(0);
-  const [page,     setPage]     = useState(1);
-  const [pageSize, setPageSize] = useState(30);
+  // same keys as the page's other tab state (/properties/:id/ledger) so closing the tab clears them
+  const [page,     setPage]     = useTabState(`/properties/${propertyId}/ledger:journalsPage`, 1);
+  const [pageSize, setPageSize] = useTabState(`/properties/${propertyId}/ledger:journalsPageSize`, 30);
   const pages = Math.max(1, Math.ceil(total / pageSize));
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     try {
       const data = await getPropertyLedgerJournals(propertyId, { startDate, endDate, page, limit: pageSize });
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setEntries(data.data || []);
       setTotal(data.total || 0);
     } catch (e) {
       toast.error(e?.response?.data?.message || "Failed to load journal entries.");
     } finally {
-      setLoading(false);
+      if (requestId === loadReqRef.current) setLoading(false);
     }
   }, [propertyId, startDate, endDate, page, pageSize]);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setPage(1); }, [startDate, endDate]);
+  useChangeEffect(() => { setPage(1); }, [startDate, endDate]);
+  // loading without blanking: the last page stays faded (pager still visible) while the next one loads
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(entries, loading);
 
-  if (loading) return <Spinner />;
-  if (entries.length === 0) return <Empty />;
+  if (showSpinner) return <Spinner visible={spinnerVisible} />;
+  if (displayRows.length === 0) return <Empty />;
 
   return (
     <div>
       <div className="overflow-x-auto">
+        {stale && <TableProgressBar />}
         <table className="w-full text-[11px]">
           <THead cols={[{ label: "Date" }, { label: "Account" }, { label: "Narration" }, { label: "Debit", right: true }, { label: "Credit", right: true }]} />
-          <tbody>
-            {entries.map((entry, i) =>
+          <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+            {displayRows.map((entry, i) =>
               (entry.lines || []).map((line, li) => (
                 <tr key={`${entry._id || i}-${li}`} className={`border-b border-slate-50 hover:bg-slate-50/80 ${li === 0 && i > 0 ? "border-t border-slate-100" : ""}`}>
                   <td className="px-3 py-1.5 text-slate-500">{li === 0 ? fmtDate(entry.date) : ""}</td>

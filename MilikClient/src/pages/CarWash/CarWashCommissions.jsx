@@ -177,7 +177,7 @@ const CarWashCommissions = () => {
   // Reversal modal state — notes/submitting state now live in ReversalModal itself
   const [reverseTarget, setReverseTarget] = useState(null);
 
-  const { data: commData, isLoading: loading, error, refetch } = useQuery({
+  const { data: commData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ["cw-commissions", applied, page, pageSize],
     queryFn: () => carWashApi.listCommissions({
       status:   applied.status   || undefined,
@@ -301,6 +301,7 @@ const CarWashCommissions = () => {
           columns={COMMISSIONS_COLUMNS}
           rows={commissions}
           loading={loading}
+          refreshing={isPlaceholderData}
           empty="No commissions found for the selected filters."
           minWidth="800px"
           rowClassName={rowClassName}

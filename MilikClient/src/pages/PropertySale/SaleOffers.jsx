@@ -21,6 +21,7 @@ import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import DealFormModal from "./SaleDealFormModal";
 import { blankScheduleGeneratorFields } from "./SaleScheduleGenerator";
+import ChargesEditor from "./ChargesEditor";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -39,8 +40,8 @@ const STATUS_BADGE = {
   withdrawn: "bg-slate-100 text-slate-500 border-slate-200",
 };
 
-const EMPTY_FORM = { listing: "", buyer: "", agent: "", offerAmount: "", validityDate: "", notes: "" };
-const EMPTY_STATUS = { status: "", counterOfferAmount: "", negotiationNotes: "" };
+const EMPTY_FORM = { listing: "", buyer: "", agent: "", offerAmount: "", additionalCharges: [], validityDate: "", notes: "" };
+const EMPTY_STATUS = { status: "", counterOfferAmount: "", negotiationNotes: "", reservationAmount: "", reservationExpiryDate: "" };
 const LIMIT = 50;
 
 const OFFER_STATUS_FILTER_OPTIONS = ["pending", "negotiating", "accepted", "rejected", "expired", "withdrawn"].map((s) => ({
@@ -107,6 +108,16 @@ const offerRowRenderer = (T) => (o) => {
         <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${STATUS_BADGE[o.status] || "border-slate-200 bg-slate-100 text-slate-600"}`}>
           {isCounterActive ? "Counter Active" : o.status}
         </span>
+        {isAccepted && o.reservationAmount > 0 && (
+          <span
+            className={`ml-1 border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+              o.reservationReleaseStatus === "held" ? "border-amber-200 bg-amber-50 text-amber-700" : "border-slate-200 bg-slate-100 text-slate-500"
+            }`}
+            title={o.reservationExpiryDate ? `Reserved until ${new Date(o.reservationExpiryDate).toLocaleDateString("en-KE")}` : "Reservation held"}
+          >
+            {o.reservationReleaseStatus === "held" ? `Reserved ${fmtKES(o.reservationAmount)}` : o.reservationReleaseStatus}
+          </span>
+        )}
       </td>
     </>
   );
@@ -146,7 +157,7 @@ const offerExpandedRenderer = (T) => (o) => {
 // Modals below own their form state so keystrokes never re-render the page or its table.
 // Submit handlers stay in the page (they own the shared `saving`/`converting` in-flight guards).
 
-function CreateOfferModal({ saving, listingFormOptions, buyerFormOptions, activeAgentOptions, onClose, onSubmit }) {
+function CreateOfferModal({ saving, listingFormOptions, buyerFormOptions, activeAgentOptions, chargeTypeOptions, onClose, onSubmit }) {
   const T = useTerms("saleOffer", "saleListing", "saleBuyer", "saleAgent");
   const [form, setForm] = useState(EMPTY_FORM);
   return (
@@ -184,6 +195,13 @@ function CreateOfferModal({ saving, listingFormOptions, buyerFormOptions, active
               required
             />
           </div>
+          <div className="md:col-span-2">
+            <ChargesEditor
+              charges={form.additionalCharges}
+              onChange={(next) => setForm((f) => ({ ...f, additionalCharges: next }))}
+              chargeTypeOptions={chargeTypeOptions}
+            />
+          </div>
           <div>
             <label className={labelClass}>Validity Date</label>
             <input type="date" value={form.validityDate}
@@ -210,7 +228,12 @@ function CreateOfferModal({ saving, listingFormOptions, buyerFormOptions, active
 function OfferStatusModal({ offer, saving, onClose, onSubmit }) {
   const T = useTerms("saleOffer", "saleBuyer", "saleDeal");
   const statusUpdateOptions = useMemo(() => offerStatusUpdateOptions(T), [T]);
-  const [statusForm, setStatusForm] = useState(() => ({ ...EMPTY_STATUS, counterOfferAmount: offer.counterOfferAmount || "" }));
+  const [statusForm, setStatusForm] = useState(() => ({
+    ...EMPTY_STATUS,
+    counterOfferAmount: offer.counterOfferAmount || "",
+    reservationAmount: offer.reservationAmount || "",
+    reservationExpiryDate: offer.reservationExpiryDate ? String(offer.reservationExpiryDate).slice(0, 10) : "",
+  }));
   return (
     <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); onSubmit(statusForm); }} onClick={(e) => e.stopPropagation()} className="flex w-full max-w-md flex-col bg-white shadow-2xl sm:border sm:border-slate-200 max-h-[92dvh] rounded-t-2xl sm:rounded-none">
@@ -263,12 +286,34 @@ function OfferStatusModal({ offer, saving, onClose, onSubmit }) {
           )}
 
           {statusForm.status === "accepted" && (
-            <div className="border border-emerald-200 bg-emerald-50 px-3 py-2 text-[10px] text-emerald-800">
-              <span className="font-black">Accepted price: </span>
-              <span className="font-bold">{fmtKES(offer.counterOfferAmount || offer.offerAmount)}</span>
-              {offer.counterOfferAmount && <span className="ml-1 opacity-70">(counter {T.saleOffer.toLowerCase()})</span>}
-              <div className="mt-1 opacity-80">After accepting, use the <strong>{T.saleDeal}</strong> button to convert this {T.saleOffer.toLowerCase()} into a transaction.</div>
-            </div>
+            <>
+              <div className="border border-emerald-200 bg-emerald-50 px-3 py-2 text-[10px] text-emerald-800">
+                <span className="font-black">Accepted price: </span>
+                <span className="font-bold">{fmtKES(offer.counterOfferAmount || offer.offerAmount)}</span>
+                {offer.counterOfferAmount && <span className="ml-1 opacity-70">(counter {T.saleOffer.toLowerCase()})</span>}
+                <div className="mt-1 opacity-80">After accepting, use the <strong>{T.saleDeal}</strong> button to convert this {T.saleOffer.toLowerCase()} into a transaction.</div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-0.5 block text-xs font-semibold text-slate-700">Reservation Amount (KES)</label>
+                  <AmountInput
+                    value={statusForm.reservationAmount}
+                    onChange={(v) => setStatusForm((f) => ({ ...f, reservationAmount: v }))}
+                    className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-[#0B3B2E] focus:outline-none"
+                    placeholder="Optional"
+                  />
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-xs font-semibold text-slate-700">Reservation Expiry</label>
+                  <input
+                    type="date"
+                    value={statusForm.reservationExpiryDate}
+                    onChange={(e) => setStatusForm((f) => ({ ...f, reservationExpiryDate: e.target.value }))}
+                    className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-[#0B3B2E] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </>
           )}
 
           <div>
@@ -314,7 +359,7 @@ const SaleOffers = () => {
   const [converting, setConverting] = useState(false);
 
   // ── Queries ────────────────────────────────────────────────────────────────
-  const { data: offersPage, isFetching } = useQuery({
+  const { data: offersPage, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-offers", biz, debouncedSearch, statusFilter, listingFilt, buyerFilt, page, pageSize],
     queryFn: () => saleApi.listOffers({
       business: biz, limit: pageSize, page,
@@ -362,6 +407,19 @@ const SaleOffers = () => {
   });
   const advocates = useMemo(() => advocatesPage?.data ?? [], [advocatesPage]);
   const advocateFormOptions = useMemo(() => advocates.map((a) => ({ value: a._id, label: a.firm ? `${a.fullName} (${a.firm})` : a.fullName })), [advocates]);
+
+  // Same key as every other page's Sale Settings query (DashboardLayout.jsx, SaleAgents.jsx, etc.) —
+  // shares the cache, no extra fetch.
+  const { data: saleSettings } = useQuery({
+    queryKey: ["sale-settings", biz],
+    queryFn: () => saleApi.getSettings(),
+    enabled: !!biz,
+    staleTime: 10 * 60_000,
+  });
+  const chargeTypeOptions = useMemo(
+    () => (saleSettings?.saleChargeTypes ?? []).filter((c) => c.isActive !== false).map((c) => ({ value: c.code, label: c.name })),
+    [saleSettings]
+  );
 
   const activeAgentOptions  = useMemo(() => agents.filter((a) => a.status === "active").map((a) => ({ value: a._id, label: `${a.agentNumber} — ${a.fullName}` })), [agents]);
   const listingFilterOptions= useMemo(() => listings.map((l) => ({ value: l._id, label: `${l.listingNumber} — ${l.title}` })), [listings]);
@@ -680,6 +738,7 @@ const SaleOffers = () => {
             columns={offerCols}
             rows={offers}
             loading={isFetching && offers.length === 0}
+            refreshing={isPlaceholderData}
             empty={`No ${T.saleOffers.toLowerCase()} found.`}
             rowClassName={offerRowClassName}
             renderRow={renderOfferRow}
@@ -692,7 +751,7 @@ const SaleOffers = () => {
 
       {/* Create Offer Modal */}
       {showCreate && (
-        <CreateOfferModal saving={saving} listingFormOptions={listingFormOptions} buyerFormOptions={buyerFormOptions} activeAgentOptions={activeAgentOptions} onClose={() => setShowCreate(false)} onSubmit={handleCreate} />
+        <CreateOfferModal saving={saving} listingFormOptions={listingFormOptions} buyerFormOptions={buyerFormOptions} activeAgentOptions={activeAgentOptions} chargeTypeOptions={chargeTypeOptions} onClose={() => setShowCreate(false)} onSubmit={handleCreate} />
       )}
 
       {/* Status Update Modal */}
@@ -717,6 +776,7 @@ const SaleOffers = () => {
               return suggested && advocateFormOptions.some((o) => o.value === suggested) ? suggested : "";
             })(),
             agreedPrice: String(showConvertDeal.counterOfferAmount || showConvertDeal.offerAmount || ""),
+            additionalCharges: showConvertDeal.additionalCharges || [],
             paymentPlan: "installment",
             dealDate: todayISO(),
             expectedClosingDate: "",
@@ -730,6 +790,7 @@ const SaleOffers = () => {
           agentFormOptions={activeAgentOptions}
           agents={agents}
           advocateFormOptions={advocateFormOptions}
+          saleSettings={saleSettings}
           onClose={() => setShowConvertDeal(null)}
           onSubmit={handleConvertDeal}
         />

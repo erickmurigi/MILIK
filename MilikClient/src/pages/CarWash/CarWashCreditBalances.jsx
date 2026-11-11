@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import {
@@ -384,13 +386,14 @@ export default function CarWashCreditBalances() {
 
   // Search / sort
   const [search, setSearch]               = useTabState("/carwash/customers/credit-balances:search", "");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  // starts at the remembered search so a tab revisit queries what the search box shows
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
   const debounceRef                       = useRef(null);
   const [sortBy, setSortBy]               = useTabState("/carwash/customers/credit-balances:sortBy", "createdAt");
   const [sortDir, setSortDir]             = useTabState("/carwash/customers/credit-balances:sortDir", "desc");
 
   // View toggles
-  const [grouped, setGrouped]   = useState(false);
+  const [grouped, setGrouped]   = useTabState("/carwash/customers/credit-balances:grouped", false);
 
   // Action modals
   const [applyTarget, setApplyTarget]   = useState(null);
@@ -428,8 +431,8 @@ export default function CarWashCreditBalances() {
   );
 
   // ── Data ──
-  const queryKey = ["cw-customer-credits", tab, dormantDays, debouncedSearch, sortBy, sortDir, page];
-  const { data, isLoading } = useQuery({
+  const queryKey = ["cw-customer-credits", tab, dormantDays, debouncedSearch, sortBy, sortDir, page, businessId];
+  const { data, isLoading, isPlaceholderData } = useQuery({
     queryKey,
     queryFn: () => carWashApi.listCustomerCredits({ status: tab, dormantDays, search: debouncedSearch || undefined, sortBy, sortDir, page, limit }),
     placeholderData: (prev) => prev,
@@ -437,6 +440,7 @@ export default function CarWashCreditBalances() {
   });
 
   const credits  = useMemo(() => data?.data || [], [data]);
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(credits, isLoading, isPlaceholderData);
   const total    = data?.total    || 0;
   const totalAmt = data?.totalAmount || 0;
   const pages    = data?.pages    || 1;
@@ -684,17 +688,19 @@ export default function CarWashCreditBalances() {
         {/* ── Content ── */}
         <div className="min-h-0 flex-1 overflow-auto">
           {grouped ? (
-            <div className="p-3">
-              {isLoading ? (
-                <div className="py-12 text-center text-slate-400 text-sm">Loading…</div>
-              ) : credits.length === 0 ? (
+            <div>
+              {stale && <TableProgressBar />}
+              <div className={`p-3 ${stale ? STALE_BODY_CLASS : ""}`}>
+              {showSpinner ? (
+                <div className={`py-12 text-center text-slate-400 text-sm ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
+              ) : displayRows.length === 0 ? (
                 <div className="py-12 text-center">
                   <FaPiggyBank className="mx-auto mb-2 text-slate-200" size={28} />
                   <div className="text-sm text-slate-400">{debouncedSearch ? "No credits match your search" : `No ${tab === "written_off" ? "written-off" : "active"} credits`}</div>
                 </div>
               ) : (
                 <GroupedCredits
-                  credits={credits}
+                  credits={displayRows}
                   canManage={canManage}
                   tab={tab}
                   onApply={handleApply}
@@ -703,6 +709,7 @@ export default function CarWashCreditBalances() {
                   onRefund={handleRefund}
                 />
               )}
+              </div>
             </div>
           ) : (
             <table className="w-full min-w-[860px] text-xs">
@@ -742,11 +749,12 @@ export default function CarWashCreditBalances() {
                   )}
                   {canManage && <th className="w-44 px-3 py-2 text-right font-semibold text-slate-600">Actions</th>}
                 </tr>
+                {stale && <TableProgressBar colSpan={9} />}
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {isLoading ? (
-                  <tr><td colSpan={9} className="py-10 text-center text-slate-400">Loading…</td></tr>
-                ) : credits.length === 0 ? (
+              <tbody className={`divide-y divide-slate-100 ${stale ? STALE_BODY_CLASS : ""}`}>
+                {showSpinner ? (
+                  <tr><td colSpan={9} className={`py-10 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+                ) : displayRows.length === 0 ? (
                   <tr><td colSpan={9} className="py-14 text-center">
                     <FaPiggyBank className="mx-auto mb-2 text-slate-200" size={28} />
                     <div className="text-sm text-slate-400">
@@ -756,7 +764,7 @@ export default function CarWashCreditBalances() {
                       <div className="mt-1 text-[11px] text-slate-400">Credits are created automatically from overpayments</div>
                     )}
                   </td></tr>
-                ) : credits.map((cr) => {
+                ) : displayRows.map((cr) => {
                   const days     = daysSince(cr.createdAt);
                   const ageClass = days >= 90 ? "bg-red-100 text-red-700" : days >= 30 ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600";
                   return (

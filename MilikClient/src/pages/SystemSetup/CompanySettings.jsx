@@ -242,6 +242,12 @@ const TAB_CONFIG = {
     requiredModules: ["propertySale"],
     module: "propertySale",
   },
+  saleChargeTypes: {
+    label: "Charge Types",
+    icon: FaCog,
+    requiredModules: ["propertySale"],
+    module: "propertySale",
+  },
   invPOSSettings: {
     label: "POS & Receipt",
     icon: FaReceipt,
@@ -325,7 +331,7 @@ const SIDEBAR_GROUPS = [
   { label: "Accounting Defaults",      items: ["accounting"] },
   { label: "Expense Setup",            items: ["expenseCategories", "expenses"] },
   { label: "Pipeline & Leads",         items: ["saleStages", "saleSources"] },
-  { label: "Listings & Commission",    items: ["salePropertyTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleCommTemplates"] },
+  { label: "Listings & Commission",    items: ["salePropertyTypes", "saleChargeTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleCommTemplates"] },
   { label: "Access & Mode",            items: ["saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode"] },
   { label: "POS & Receipts",           items: ["invPOSSettings"] },
   { label: "Operations",               items: ["cwOperations"] },
@@ -358,6 +364,7 @@ const emptyForms = {
   saleSources:       { name: "" },
   salePropertyTypes: { name: "", fields: [], hiddenFields: [] },
   saleCommTemplates: { name: "", channel: "sms", context: "lead", subject: "", body: "", isActive: true },
+  saleChargeTypes:   { code: "", name: "", treatment: "deposit_liability", isActive: true },
 };
 
 const SALE_TAB_ENDPOINTS = {
@@ -365,12 +372,13 @@ const SALE_TAB_ENDPOINTS = {
   saleSources:       "lead-sources",
   salePropertyTypes: "property-types",
   saleCommTemplates: "comm-templates",
+  saleChargeTypes:   "charge-types",
 };
 
 // Subset of SALE_TAB_ENDPOINTS that also has a seed-from-defaults endpoint on the backend
 // (loadDefaults' ENDPOINT_TO_KEY) — comm-templates has no defaults to seed, so it's excluded here
 // to avoid showing a "Load Defaults" button that would always 400.
-const SALE_SEEDABLE_TABS = new Set(["saleStages", "saleSources", "salePropertyTypes"]);
+const SALE_SEEDABLE_TABS = new Set(["saleStages", "saleSources", "salePropertyTypes", "saleChargeTypes"]);
 
 const SALE_COMM_CHANNEL_OPTIONS = [
   { value: "sms", label: "SMS" },
@@ -696,6 +704,7 @@ const COLLECTION_COLUMNS = {
   saleSources:       ["Source Name", "Status", "Actions"],
   salePropertyTypes: ["Type Name", "Extra Fields", "Status", "Actions"],
   saleCommTemplates: ["Name", "Channel", "Context", "Status", "Actions"],
+  saleChargeTypes:   ["Name", "Code", "Treatment", "Status", "Actions"],
 };
 
 const DEFAULT_UNIT_TYPES_SEED = [
@@ -1409,7 +1418,14 @@ const CompanySettings = () => {
   // does NOT recreate loadChartAccounts on every successful load.
   const loadedChartAccountCompanyIdRef = React.useRef("");
   const requestedTab = searchParams.get("tab");
-  const activeTab = (requestedTab && visibleTabKeys.has(requestedTab)) ? requestedTab : firstVisibleTab;
+  // The tab bar restores only the pathname, so ?tab= is gone on a revisit — fall back to the tab
+  // this page last showed rather than the first one.
+  const [lastTab, setLastTab] = useTabState("/settings:tab", "");
+  const fallbackTab = (lastTab && visibleTabKeys.has(lastTab)) ? lastTab : firstVisibleTab;
+  const activeTab = (requestedTab && visibleTabKeys.has(requestedTab)) ? requestedTab : fallbackTab;
+  useEffect(() => {
+    if (requestedTab && visibleTabKeys.has(requestedTab)) setLastTab(requestedTab);
+  }, [requestedTab, visibleTabKeys, setLastTab]);
   const activeModule = TAB_CONFIG[activeTab]?.module || visibleModuleTabs[0]?.key;
   const [showInactive, setShowInactive] = useTabState("/settings:showInactive", false);
   const [loading, setLoading] = useState(false);
@@ -1445,10 +1461,10 @@ const CompanySettings = () => {
     const requested = searchParams.get("tab");
     if (!requested || !visibleTabKeys.has(requested)) {
       const nextParams = new URLSearchParams(searchParams);
-      nextParams.set("tab", firstVisibleTab);
+      nextParams.set("tab", fallbackTab);
       setSearchParams(nextParams, { replace: true });
     }
-  }, [visibleTabKeys, firstVisibleTab, searchParams, setSearchParams]);
+  }, [visibleTabKeys, fallbackTab, searchParams, setSearchParams]);
 
   const switchTab = useCallback((tabKey) => {
     if (!Object.prototype.hasOwnProperty.call(TAB_CONFIG, tabKey)) return;
@@ -1786,6 +1802,7 @@ const CompanySettings = () => {
       saleSources:       (saleSettings?.leadSources    || []).filter((i) => i.isActive !== false).length,
       salePropertyTypes: (saleSettings?.propertyTypes  || []).filter((i) => i.isActive !== false).length,
       saleCommTemplates: (saleSettings?.commTemplates  || []).filter((i) => i.isActive !== false).length,
+      saleChargeTypes:   (saleSettings?.saleChargeTypes || []).filter((i) => i.isActive !== false).length,
     }),
     [settings, saleSettings]
   );
@@ -1878,6 +1895,7 @@ const CompanySettings = () => {
     saleSources:       saleSettings?.leadSources    || [],
     salePropertyTypes: saleSettings?.propertyTypes  || [],
     saleCommTemplates: saleSettings?.commTemplates  || [],
+    saleChargeTypes:   saleSettings?.saleChargeTypes || [],
   }), [settings, saleSettings]);
 
   const expenseCategoryNameById = useMemo(
@@ -1910,6 +1928,17 @@ const CompanySettings = () => {
           context: formData.context,
           subject: formData.channel === "email" ? String(formData.subject || "").trim() : "",
           body: String(formData.body || "").trim(),
+          isActive: formData.isActive !== false,
+        };
+      } else if (modalTab === "saleChargeTypes") {
+        const code = String(formData.code || "").trim().toLowerCase();
+        if (!editingItem?._id && !code) { toast.error("Code is required."); return; }
+        body = {
+          name,
+          // Code is immutable once created (see settingsController.js's addChargeType comment) —
+          // only sent when creating a new row, never on an edit.
+          ...(editingItem?._id ? {} : { code }),
+          treatment: formData.treatment === "fee_income" ? "fee_income" : "deposit_liability",
           isActive: formData.isActive !== false,
         };
       }
@@ -2256,6 +2285,16 @@ const CompanySettings = () => {
           <>
             <td className="px-3 py-1.5 border-r border-gray-100 uppercase text-slate-600">{item.channel || "—"}</td>
             <td className="px-3 py-1.5 border-r border-gray-100 capitalize text-slate-600">{item.context || "—"}</td>
+          </>
+        )}
+        {tabKey === "saleChargeTypes" && (
+          <>
+            <td className="px-3 py-1.5 border-r border-gray-100 font-mono text-slate-600">{item.code || "—"}</td>
+            <td className="px-3 py-1.5 border-r border-gray-100">
+              <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-black ${item.treatment === "fee_income" ? "border-blue-200 bg-blue-100 text-blue-700" : "border-amber-200 bg-amber-100 text-amber-700"}`}>
+                {item.treatment === "fee_income" ? "Fee Income" : "Deposit Held"}
+              </span>
+            </td>
           </>
         )}
         <td className="px-3 py-1.5 border-r border-gray-100">
@@ -4547,6 +4586,47 @@ const CompanySettings = () => {
             onChange={(e) => setFormData((prev) => ({ ...prev, isActive: e.target.checked }))}
             title="Active"
             description="Inactive templates are kept for history but not offered when sending."
+          />
+        </div>
+      );
+    }
+
+    if (tabKey === "saleChargeTypes") {
+      return (
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
+            <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. Water Deposit" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Code *</label>
+            <Input
+              value={formData.code || ""}
+              onChange={(e) => setFormData((prev) => ({ ...prev, code: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") }))}
+              placeholder="e.g. water_deposit"
+              disabled={Boolean(editingItem?._id)}
+            />
+            <p className="mt-1 text-[10px] text-slate-400">
+              {editingItem?._id
+                ? "Code can't be changed once created — deals and payments already reference it."
+                : "Stored permanently on any deal/payment that uses this charge — can't be changed later."}
+            </p>
+          </div>
+          <AppSelect
+            label="Treatment"
+            value={formData.treatment || "deposit_liability"}
+            onChange={(v) => setFormData((prev) => ({ ...prev, treatment: v ?? "deposit_liability" }))}
+            options={[
+              { value: "deposit_liability", label: "Deposit Held (refundable, not revenue)" },
+              { value: "fee_income", label: "Fee Income (earned immediately)" },
+            ]}
+            size="md"
+          />
+          <ToggleRow
+            checked={formData.isActive !== false}
+            onChange={(e) => setFormData((prev) => ({ ...prev, isActive: e.target.checked }))}
+            title="Active"
+            description="Inactive charge types are kept for history but not offered on new offers/deals."
           />
         </div>
       );

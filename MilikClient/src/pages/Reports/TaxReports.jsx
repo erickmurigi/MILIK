@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTabState } from '../../hooks/useTabState';
+import { useLocation } from "react-router-dom";
 import { useDispatch, useSelector } from 'react-redux';
 import { selectCurrentCompany, selectCurrentUser, selectAllProperties } from '../../redux/selectors';
 import { FaFileDownload, FaFilter, FaPrint, FaReceipt } from 'react-icons/fa';
@@ -16,6 +17,7 @@ import { formatMoney } from '../../utils/money';
 import PaginationBar from '../../components/PaginationBar';
 import { useTerms } from '../../hooks/useTerm';
 import printTabularList from '../../utils/printList';
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const DEFAULT_RATE = 16;
 
@@ -50,7 +52,10 @@ const TaxReports = () => {
   const canExportReports = hasCompanyPermission(currentUser || {}, currentCompany, "financialReports", "export", "accounts");
   const properties = useSelector(selectAllProperties);
 
-  const [filters, setFilters] = useTabState("/accounts/tax-reports:filters", () => ({
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const { pathname: tabRoute } = useLocation();
+  const [filters, setFilters] = useTabState(`${tabRoute}:filters`, () => ({
     startDate: toDateInput(new Date(new Date().getFullYear(), new Date().getMonth(), 1)),
     endDate: toDateInput(new Date()),
     propertyId: '',
@@ -61,8 +66,8 @@ const TaxReports = () => {
   const [loading, setLoading] = useState(false);
   const [invoices, setInvoices] = useState([]);
   const [processedStatements, setProcessedStatements] = useState([]);
-  const [currentPage, setCurrentPage] = useTabState("/accounts/tax-reports:currentPage", 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, 50);
 
   const { property: termProperty } = useTerms("property");
 
@@ -196,13 +201,13 @@ const TaxReports = () => {
   const endIndex = startIndex + pageSize;
   const paginatedRows = useMemo(() => rows.slice(startIndex, endIndex), [rows, startIndex, endIndex]);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [filters.startDate, filters.endDate, filters.propertyId]);
 
   useEffect(() => {
-    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-  }, [currentPage, safeCurrentPage]);
+    if (rows.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); // not while (re)loading: an empty list would reset the remembered page
+  }, [currentPage, safeCurrentPage, rows.length]);
 
   const handleExportCSV = () => {
     if (!canExportReports) {
@@ -389,7 +394,7 @@ const TaxReports = () => {
                 ]}
                 rows={paginatedRows}
                 rowKey="id"
-                loading={loading && rows.length === 0}
+                loading={loading}
                 empty="No tax rows found for the selected period."
                 renderRow={(row) => (
                   <>

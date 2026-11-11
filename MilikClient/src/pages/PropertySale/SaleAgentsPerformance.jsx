@@ -32,8 +32,8 @@ const SaleAgentsPerformance = () => {
   const STATUS_OPTS    = useMemo(() => statusOpts(T), [T]);
 
   const [statusFilter, setStatusFilter] = useTabState("/sale/agents/performance:status", "active");
-  const [sortCol,      setSortCol]      = useState("totalRevenue");
-  const [sortDir,      setSortDir]      = useState("desc");
+  const [sortCol,      setSortCol]      = useTabState("/sale/agents/performance:sortCol", "totalRevenue");
+  const [sortDir,      setSortDir]      = useTabState("/sale/agents/performance:sortDir", "desc");
 
   const { data: agentsData, isLoading: loadingAgents, error: agentsError } = useQuery({
     queryKey: ["sale-agents-perf-list", biz, statusFilter],

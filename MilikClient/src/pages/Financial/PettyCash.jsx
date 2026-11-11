@@ -1,7 +1,7 @@
 ﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import { useDispatch, useSelector } from "react-redux";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { selectAllProperties } from "../../redux/selectors";
 import { toast } from "react-toastify";
 import {
@@ -159,7 +159,10 @@ const PettyCash = () => {
   const { propertiesLoaded } = useEntityCache(currentCompany?._id);
 
   const [accounts, setAccounts] = useState([]);
-  const [selectedAccountId, setSelectedAccountId] = useTabState("/accounts/petty-cash:selectedAccountId", "");
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const { pathname: tabRoute } = useLocation();
+  const [selectedAccountId, setSelectedAccountId] = useTabState(`${tabRoute}:selectedAccountId`, "");
   const [ledgerRows, setLedgerRows] = useState([]);
   const [ledgerAccount, setLedgerAccount] = useState(null);
   const [coas, setCoas] = useState([]);
@@ -174,12 +177,12 @@ const PettyCash = () => {
   const [draftFrom, setDraftFrom] = useState("");
   const [draftTo, setDraftTo] = useState("");
   // applied filters
-  const [search, setSearch] = useTabState("/accounts/petty-cash:search", "");
-  const [filterType, setFilterType] = useTabState("/accounts/petty-cash:filterType", "any");
-  const [filterCategory, setFilterCategory] = useTabState("/accounts/petty-cash:filterCategory", "any");
-  const [filterStatus, setFilterStatus] = useTabState("/accounts/petty-cash:filterStatus", "any");
-  const [filterFrom, setFilterFrom] = useTabState("/accounts/petty-cash:filterFrom", "");
-  const [filterTo, setFilterTo] = useTabState("/accounts/petty-cash:filterTo", "");
+  const [search, setSearch] = useTabState(`${tabRoute}:search`, "");
+  const [filterType, setFilterType] = useTabState(`${tabRoute}:filterType`, "any");
+  const [filterCategory, setFilterCategory] = useTabState(`${tabRoute}:filterCategory`, "any");
+  const [filterStatus, setFilterStatus] = useTabState(`${tabRoute}:filterStatus`, "any");
+  const [filterFrom, setFilterFrom] = useTabState(`${tabRoute}:filterFrom`, "");
+  const [filterTo, setFilterTo] = useTabState(`${tabRoute}:filterTo`, "");
 
   // Modals
   const [showNewDisbursement, setShowNewDisbursement] = useState(false);
@@ -187,8 +190,8 @@ const PettyCash = () => {
   const [showVoidModal, setShowVoidModal] = useState(null);
   const [showRejectModal, setShowRejectModal] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  const [pageSize, setPageSize] = useTabState("/accounts/petty-cash:pageSize", DEFAULT_PAGE_SIZE);
-  const [page, setPage] = useTabState("/accounts/petty-cash:page", 1);
+  const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
+  const [page, setPage] = useTabState(`${tabRoute}:page`, 1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
 
@@ -232,8 +235,10 @@ const PettyCash = () => {
 
   useEffect(() => { loadAccounts(); }, [loadAccounts]);
 
+  const loadLedgerReqRef = useRef(0);
   const loadLedger = useCallback(async () => {
     if (!businessId || !selectedAccountId) return;
+    const requestId = ++loadLedgerReqRef.current;
     setLoading(true);
     try {
       const res = await getPettyCashLedger(selectedAccountId, {
@@ -247,12 +252,13 @@ const PettyCash = () => {
         page,
         limit: pageSize,
       });
+      if (requestId !== loadLedgerReqRef.current) return; // superseded by a newer request
       setLedgerRows(res.data);
       setTotal(res.total);
       setPages(res.pages);
       setLedgerAccount(res.account);
     } catch { toast.error("Failed to load petty cash ledger"); }
-    finally { setLoading(false); }
+    finally { if (requestId === loadLedgerReqRef.current) setLoading(false); }
   }, [businessId, selectedAccountId, filterType, filterCategory, filterStatus, filterFrom, filterTo, search, page, pageSize]);
 
   useEffect(() => { loadLedger(); }, [loadLedger]);
@@ -556,7 +562,7 @@ const PettyCash = () => {
                   ]}
                   rows={ledgerRows}
                   rowKey="_id"
-                  loading={loading && ledgerRows.length === 0}
+                  loading={loading}
                   empty="No transactions found"
                   rowClassName={(row) => (row.status === "void" || row.status === "rejected") ? "opacity-40" : ""}
                   renderRow={(row) => (

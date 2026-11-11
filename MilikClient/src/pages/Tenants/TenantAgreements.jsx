@@ -1,5 +1,5 @@
 ﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import PaginationBar from '../../components/PaginationBar';
 import { useEntityCache } from "../../hooks/useEntityCache";
 import AppSelect from "../../components/common/AppSelect";
@@ -53,12 +53,14 @@ import {
   updateLease,
 } from "../../redux/apiCalls";
 import MilikTable from "../../components/common/MilikTable";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
 const MILIK_ORANGE = "bg-[#FF8C00]";
 const MILIK_ORANGE_HOVER = "hover:bg-[#e67e00]";
 
+const NO_LEASES = [];
 const TERMINATED_STATUSES = new Set(["terminated", "moved_out", "evicted", "inactive"]);
 const isActiveTenant = (tenant) =>
   !TERMINATED_STATUSES.has(String(tenant?.status || "active").trim().toLowerCase());
@@ -156,7 +158,7 @@ const buildInitialForm = () => ({
 });
 
 const TenantAgreements = () => {
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/agreements:pageSize", 50);
   const confirm = useConfirm();
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -164,7 +166,14 @@ const TenantAgreements = () => {
   const queryTenantId = useMemo(() => new URLSearchParams(location.search).get("tenant") || "", [location.search]);
 
   const currentCompany = useSelector(selectCurrentCompany);
-  const leases = useSelector(selectAllLeases);
+  // This page filters the COMPLETE lease list client-side. Other pages put partial lists in the
+  // shared slice (active-only, one tenant's, a single lease), so rows are only shown while the
+  // slice holds this company's full list; otherwise the page reloads it (see effect below).
+  const store = useStore();
+  const allLeasesInSlice = useSelector(selectAllLeases);
+  const leaseError = useSelector((state) => state.lease?.error || false);
+  const hasFullLeases = useSelector((state) => !!currentCompany?._id && state.lease?.fullFor === String(currentCompany._id));
+  const leases = hasFullLeases ? allLeasesInSlice : NO_LEASES;
   const tenants = useSelector(selectAllTenants);
   const entityCache = useEntityCache(currentCompany?._id);
   const entityCacheRef = useRef(entityCache);
@@ -217,9 +226,20 @@ const TenantAgreements = () => {
     });
   }, [loadData]);
 
+  // Another page's partial lease load replaced the full list while this page is open (or landed
+  // after this page's own full load): fetch the full list again. Reads isFetching from the store
+  // itself so the mount fetch above (already in flight) isn't duplicated; skipped after an error
+  // so a failing request can't loop.
   useEffect(() => {
-    setCurrentPage(1);
-  }, [filters.status, filters.property, filters.search, filters.expiringOnly, queryTenantId]);
+    if (!currentCompany?._id || hasFullLeases) return;
+    const { isFetching, error } = store.getState().lease || {};
+    if (isFetching || error) return;
+    getLeases(dispatch, currentCompany._id).catch(() => {});
+  }, [hasFullLeases, isFetchingLeases, currentCompany?._id, dispatch, store]);
+
+  // Filter handlers reset the page themselves; only a change of the ?tenant= scope does it here
+  // (running on mount reset the remembered page on every tab revisit).
+  useChangeEffect(() => { setCurrentPage(1); }, [queryTenantId]);
 
   const tenantsById = useMemo(() => {
     const map = new Map();
@@ -761,7 +781,7 @@ const TenantAgreements = () => {
               ]}
               rows={pagedRows}
               rowKey="id"
-              loading={isFetchingLeases && pagedRows.length === 0}
+              loading={(!hasFullLeases && !leaseError) || (isFetchingLeases && pagedRows.length === 0)}
               empty="No tenant agreements found for the selected filters."
               groupBy={(row) => toListingCaps(row.propertyName)}
               checkboxes

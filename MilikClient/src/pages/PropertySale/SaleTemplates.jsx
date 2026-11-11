@@ -10,6 +10,7 @@ import AppSelect from "../../components/common/AppSelect";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { saleApi } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
+import { useTabState } from "../../hooks/useTabState";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportToExcel, printNow } from "./salePrint";
@@ -107,7 +108,7 @@ export default function SaleTemplates() {
   const queryClient = useQueryClient();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
   const biz     = currentCompany?._id;
-  const [showInactive, setShowInactive] = useState(false);
+  const [showInactive, setShowInactive] = useTabState("/sale/templates:showInactive", false);
   const [showModal,    setShowModal]    = useState(false);
   const [editingId,    setEditingId]    = useState(null);
   const [form,         setForm]         = useState(blankForm);

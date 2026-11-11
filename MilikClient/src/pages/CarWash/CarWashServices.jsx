@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { clearDraft, readDraft, writeDraft } from "../../hooks/useFormDraft";
 import { FaChevronDown, FaChevronRight, FaCopy, FaEdit, FaMinus, FaPlus, FaRedoAlt, FaSearch, FaTv } from "react-icons/fa";
@@ -46,7 +48,7 @@ const CarWashServices = () => {
 
   const servicesQueryKey = ["cw-services", appliedFilters, page, pageSize];
 
-  const { data: servicesData, isLoading: loading, error, refetch } = useQuery({
+  const { data: servicesData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: servicesQueryKey,
     queryFn: () => carWashApi.listServices({
       limit: pageSize, page,
@@ -66,7 +68,9 @@ const CarWashServices = () => {
   useEffect(() => { if (error) toast.error("Failed to load services"); }, [error]);
   useEffect(() => { setExpandedIds(new Set()); }, [servicesData]);
 
-  const rows = normalizeListPayload(servicesData, "services");
+  const rows = useMemo(() => normalizeListPayload(servicesData, "services"), [servicesData]);
+  // mobile cards follow the table's loading-without-blanking rule (MilikTable handles the desktop table)
+  const { displayRows: mobileRows, stale: mobileStale, showSpinner: mobileSpinner, spinnerVisible: mobileSpinnerVisible } = useStaleRows(rows, loading, isPlaceholderData);
   const pagination = servicesData?.pagination || { page, limit: pageSize, total: rows.length, pages: 1 };
   const categories = Array.isArray(categoriesData) ? categoriesData : Array.isArray(categoriesData?.categories) ? categoriesData.categories : [];
 
@@ -365,8 +369,12 @@ const CarWashServices = () => {
 
       <div className="flex flex-col flex-1 min-h-0 border border-slate-200 bg-white shadow-sm">
         {/* Mobile card list */}
-        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto divide-y divide-slate-200">
-          {rows.length ? rows.map((row) => {
+        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
+          {mobileStale && <TableProgressBar />}
+          <div className={`divide-y divide-slate-200 ${mobileStale ? STALE_BODY_CLASS : ""}`}>
+          {mobileSpinner ? (
+            <p className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${mobileSpinnerVisible ? "" : "invisible"}`}>Loading…</p>
+          ) : mobileRows.length ? mobileRows.map((row) => {
             const tiers = Array.isArray(row.pricingTiers) ? row.pricingTiers : [];
             const expanded = expandedIds.has(row._id);
             return (
@@ -426,6 +434,7 @@ const CarWashServices = () => {
           }) : (
             <p className="px-3 py-10 text-center text-xs font-semibold text-slate-500">No Car Wash services found.</p>
           )}
+          </div>
         </div>
         <div className="hidden sm:flex sm:flex-col sm:flex-1 sm:min-h-0 sm:overflow-hidden">
           <MilikTable
@@ -441,6 +450,7 @@ const CarWashServices = () => {
             minWidth="800px"
             empty="No Car Wash services found."
             loading={loading}
+            refreshing={isPlaceholderData}
             renderRow={renderServiceRow}
             renderActions={renderServiceActions}
             renderExpanded={renderServiceExpanded}

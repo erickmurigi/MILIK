@@ -604,15 +604,28 @@ export const getUnits = async (req, res, next) => {
 
     const filter = { business: businessId };
 
-    if (property) {
-      const propertyDoc = await Property.findOne({ _id: property, business: businessId }).select(
-        "_id"
-      ).lean();
+    // The property check, tenant-name lookup and field-officer scope don't depend on each other:
+    // ask the database for all three at once (one round trip of waiting instead of three).
+    const [propertyDoc, matchingTenants, foPropertyIds] = await Promise.all([
+      property
+        ? Property.findOne({ _id: property, business: businessId }).select("_id").lean()
+        : null,
+      tenantName
+        ? Tenant.find({
+            business: businessId,
+            name: { $regex: tenantName, $options: "i" },
+            status: { $in: OCCUPYING_TENANT_STATUSES },
+          })
+            .select("unit additionalUnits")
+            .lean()
+        : null,
+      getFieldOfficerPropertyIds(req),
+    ]);
 
+    if (property) {
       if (!propertyDoc) {
         return next(createError(404, "Selected property was not found."));
       }
-
       filter.property = property;
     }
 
@@ -620,17 +633,8 @@ export const getUnits = async (req, res, next) => {
     if (unitType) filter.unitType = unitType;
     if (unitNumber) filter.unitNumber = { $regex: unitNumber, $options: "i" };
 
-    // tenant name search: resolve matching unit IDs first
+    // tenant name search: only units those tenants occupy
     if (tenantName) {
-      const tenantRegex = { $regex: tenantName, $options: "i" };
-      const matchingTenants = await Tenant.find({
-        business: businessId,
-        name: tenantRegex,
-        status: { $in: OCCUPYING_TENANT_STATUSES },
-      })
-        .select("unit additionalUnits")
-        .lean();
-
       const unitIds = new Set();
       for (const t of matchingTenants) {
         if (t.unit) unitIds.add(String(t.unit));
@@ -641,7 +645,6 @@ export const getUnits = async (req, res, next) => {
       filter._id = { $in: [...unitIds] };
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
     if (foPropertyIds !== null) {
       if (property) {
         const foSet = new Set(foPropertyIds.map(String));
@@ -699,26 +702,25 @@ export const getUnits = async (req, res, next) => {
     const total = sortedStubIds.length;
     const pagedIds = sortedStubIds.slice((pageNum - 1) * limitNum, pageNum * limitNum);
 
-    // Phase 2: fetch full data for this page's IDs, then restore sort order.
-    const rawUnits = pagedIds.length
-      ? await Unit.find({ _id: { $in: pagedIds } })
-          .select("-images")
-          .populate("property", "propertyName propertyCode address")
-          .populate("lastTenant", "name phone status")
-          .lean()
-      : [];
+    // Phase 2: this page's full unit docs and their occupying tenants, fetched together (both only
+    // need the page's ids), then restore sort order.
+    const [rawUnits, occupyingTenants] = pagedIds.length
+      ? await Promise.all([
+          Unit.find({ _id: { $in: pagedIds } })
+            .select("-images")
+            .populate("property", "propertyName propertyCode address")
+            .populate("lastTenant", "name phone status")
+            .lean(),
+          Tenant.find({
+            $or: [{ unit: { $in: pagedIds } }, { additionalUnits: { $in: pagedIds } }],
+            status: { $in: OCCUPYING_TENANT_STATUSES },
+          })
+            .select("name phone status unit additionalUnits")
+            .lean(),
+        ])
+      : [[], []];
     const unitById = new Map(rawUnits.map((u) => [String(u._id), u]));
     const units = pagedIds.map((id) => unitById.get(String(id))).filter(Boolean);
-
-    const unitIds = units.map((unit) => unit._id);
-    const occupyingTenants = unitIds.length
-      ? await Tenant.find({
-          $or: [{ unit: { $in: unitIds } }, { additionalUnits: { $in: unitIds } }],
-          status: { $in: OCCUPYING_TENANT_STATUSES },
-        })
-          .select("name phone status unit additionalUnits")
-          .lean()
-      : [];
 
     const tenantMap = new Map();
     occupyingTenants.forEach((tenant) => {
@@ -772,22 +774,26 @@ export const getUnits = async (req, res, next) => {
       }
     }
 
-    if (bulkOps.length > 0) {
-      await Unit.bulkWrite(bulkOps, { ordered: false });
-      await Promise.all([...dirtyPropertyIds].map((pid) => updatePropertyUnitCounts(pid)));
-    }
-
     const unitsWithExtras = unitPayloads.map(({ unit, currentTenant, totalMonthlyAmount }) =>
       buildEffectiveUnitPayload({ unitDoc: unit, currentTenant, totalMonthlyAmount })
     );
 
-    return res.status(200).json({
+    res.status(200).json({
       success: true,
       data: unitsWithExtras,
       total,
       page: pageNum,
       pages: Math.ceil(total / limitNum),
     });
+
+    // The stale-status repair doesn't change this response (the payload above is already built from
+    // the live tenant data), so it runs after the reply instead of making the user wait for it.
+    if (bulkOps.length > 0) {
+      Unit.bulkWrite(bulkOps, { ordered: false })
+        .then(() => Promise.all([...dirtyPropertyIds].map((pid) => updatePropertyUnitCounts(pid))))
+        .catch((repairErr) => console.error("[units] background status repair failed:", repairErr?.message || repairErr));
+    }
+    return undefined;
   } catch (err) {
     next(err);
   }

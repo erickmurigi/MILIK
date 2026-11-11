@@ -55,6 +55,7 @@ import AppSelect from "../../components/common/AppSelect";
 import StatusBadge from "../../components/common/StatusBadge";
 import { fmtDate } from "../../utils/dates";
 import PaginationBar from "../../components/PaginationBar";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const DEFAULT_PAGE_SIZE = 50;
 const SECTION_ALIASES = { rights: "users", database: "overview", sessions: "trials" };
@@ -443,7 +444,7 @@ const CompaniesPanel = ({ companies, companyReadiness, companyUserCounts, pendin
   const safePage = Math.min(page, totalPages);
   const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  useEffect(() => { setPage(1); }, [search, statusFilter, modeFilter, pageSize]);
+  useChangeEffect(() => { setPage(1); }, [search, statusFilter, modeFilter, pageSize]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -611,7 +612,7 @@ const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelecte
   const safePage = Math.min(page, totalPages);
   const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  useEffect(() => { setPage(1); }, [search, statusFilter, selectedCompanyId, pageSize]);
+  useChangeEffect(() => { setPage(1); }, [search, statusFilter, selectedCompanyId, pageSize]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -841,7 +842,7 @@ const AuditPanel = ({ companies, users, companyMap }) => {
   const safePage = Math.min(page, totalPages);
   const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  useEffect(() => { setPage(1); }, [search, typeFilter, pageSize]);
+  useChangeEffect(() => { setPage(1); }, [search, typeFilter, pageSize]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -916,7 +917,9 @@ export default function SystemSetupPage() {
   const rawSection = location.pathname.split("/")[2] || "overview";
   const activeSection = SECTION_ALIASES[rawSection] || rawSection;
   const companyFilterFromQuery = new URLSearchParams(location.search).get("company") || "";
-  const [selectedCompanyId, setSelectedCompanyId] = useState(companyFilterFromQuery);
+  // Kept in tab state: the ?company= query is dropped when the tab bar navigates back (pathname
+  // only), which used to clear the company filter while the users list's search/page stayed.
+  const [selectedCompanyId, setSelectedCompanyId] = useTabState("/system-setup/users:companyId", companyFilterFromQuery);
   const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, title: "", message: "", isDangerous: false, confirmText: "Confirm", onConfirm: null });
   const [pendingId, setPendingId] = useState(null);
   const [resetCompany, setResetCompany] = useState(null);
@@ -952,7 +955,7 @@ export default function SystemSetupPage() {
   const refreshCompanies = useCallback(() => dispatch(getCompanies({ includeDemo: true, limit: 200 })), [dispatch]);
   useEffect(() => { if (isSystemAdmin) refreshCompanies(); }, [isSystemAdmin, refreshCompanies]);
   useEffect(() => { if (isSystemAdmin) dispatch(getUsers(selectedCompanyId || undefined, { limit: 500 })); }, [dispatch, isSystemAdmin, selectedCompanyId]);
-  useEffect(() => { setSelectedCompanyId(companyFilterFromQuery); }, [companyFilterFromQuery]);
+  useEffect(() => { if (companyFilterFromQuery) setSelectedCompanyId(companyFilterFromQuery); }, [companyFilterFromQuery, setSelectedCompanyId]);
 
   const goToSection = (section, nextQuery = "") => navigate(`/system-setup/${section}${nextQuery}`);
 

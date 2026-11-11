@@ -1113,18 +1113,29 @@ export const getTenants = async (req, res, next) => {
       }
     }
 
+    const search = rawSearch ? rawSearch.trim() : "";
+    const tenantName = rawTenantName ? rawTenantName.trim() : "";
+    const tenantCode = rawTenantCode ? rawTenantCode.trim() : "";
+    const byProperty = !unit && propertyId && mongoose.Types.ObjectId.isValid(String(propertyId));
+
+    // The unit check / property's units, the field-officer scope and the search's unit matches don't
+    // depend on each other: ask for them together (one round trip of waiting instead of up to four).
+    const [unitDoc, propertyUnits, foPropertyIds, searchUnitIds] = await Promise.all([
+      unit ? Unit.findOne({ _id: unit, business: businessId }).select("_id").lean() : null,
+      byProperty ? Unit.find({ property: propertyId, business: businessId }).select("_id").limit(5000).lean() : null,
+      getFieldOfficerPropertyIds(req),
+      search ? matchUnitIds(businessId, search) : null,
+    ]);
+
     if (unit) {
-      const unitDoc = await Unit.findOne({ _id: unit, business: businessId }).select("_id").lean();
       if (!unitDoc) {
         return next(createError(404, "Selected unit was not found"));
       }
       filter.unit = unit;
-    } else if (propertyId && mongoose.Types.ObjectId.isValid(String(propertyId))) {
-      const propertyUnits = await Unit.find({ property: propertyId, business: businessId }).select("_id").limit(5000).lean();
+    } else if (byProperty) {
       filter.unit = { $in: propertyUnits.map((u) => u._id) };
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
     if (foPropertyIds !== null) {
       const foUnits = foPropertyIds.length > 0
         ? await Unit.find({ property: { $in: foPropertyIds }, business: businessId }, { _id: 1 }).limit(5000).lean()
@@ -1142,14 +1153,10 @@ export const getTenants = async (req, res, next) => {
       }
     }
 
-    const search = rawSearch ? rawSearch.trim() : "";
-    const tenantName = rawTenantName ? rawTenantName.trim() : "";
-    const tenantCode = rawTenantCode ? rawTenantCode.trim() : "";
-
     if (search) {
       const re = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-      // also find a tenant by the unit they live in or its property, and by a phone number typed in any format
-      const searchUnitIds = await matchUnitIds(businessId, search);
+      // also find a tenant by the unit they live in or its property (searchUnitIds, fetched above),
+      // and by a phone number typed in any format
       // Only match the phone field when the term actually looks phone-like (phoneSearchRegex requires
       // 6+ digits) — otherwise a short numeric search (e.g. a receipt/unit fragment like "1105") becomes
       // a substring match against every tenant's raw phone digits and pulls in unrelated tenants.
@@ -1244,58 +1251,52 @@ export const getTenants = async (req, res, next) => {
     const sortedPageIds = sortedIds.slice(skip, skip + limit);
     const pageOrder = new Map(sortedPageIds.map((id, index) => [String(id), index]));
 
-    const tenants = sortedPageIds.length
-      ? (
-          await populateTenantQuery(
+    // The page's full tenant docs, its invoice/payment/note counts, deposit positions and last
+    // SMS/email dates all only need this page's ids — fetch them in one parallel round instead of
+    // waiting for the tenant docs first and the extras after.
+    const businessObjectId = new mongoose.Types.ObjectId(String(businessId));
+    const hasPage = sortedPageIds.length > 0;
+    const countBy = (Model, match) => Model.aggregate([
+      { $match: { business: businessObjectId, tenant: { $in: sortedPageIds }, ...match } },
+      { $group: { _id: "$tenant", count: { $sum: 1 } } },
+    ]);
+    const [rawTenants, invCounts, paymentCounts, noteCounts, depositPositions, lastSmsByTenant] = hasPage
+      ? await Promise.all([
+          populateTenantQuery(
             Tenant.find({ _id: { $in: sortedPageIds } })
               // Keep only the most recent transfer entry — enough for the list/menu to know
               // whether a "Rollback Transfer" action is available, without shipping the tenant's
               // full transfer history on every row.
               .select({ unitTransferHistory: { $slice: -1 } })
-          ).lean()
-        ).sort((a, b) => pageOrder.get(String(a._id)) - pageOrder.get(String(b._id)))
-      : [];
+          ).lean(),
+          countBy(TenantInvoice, { status: { $nin: ["cancelled", "reversed"] } }),
+          countBy(RentPayment, { isReversed: { $ne: true }, isCancelled: { $ne: true } }),
+          countBy(TenantInvoiceNote, { status: { $nin: ["cancelled", "reversed"] } }),
+          computeTenantDepositPositions(businessId, sortedPageIds),
+          getLastSentByRecord({ businessId, contextTypes: ["tenant_bulk"], recordIds: sortedPageIds }),
+        ])
+      : [[], [], [], [], new Map(), new Map()];
 
-    const enrichedTenants = tenants.map((tenantDoc) => ({
-      ...tenantDoc,
-      status: computeOperationalTenantStatus({ tenant: tenantDoc }),
-    }));
+    const tenants = rawTenants.sort((a, b) => pageOrder.get(String(a._id)) - pageOrder.get(String(b._id)));
+    const invCountMap = new Map(invCounts.map((r) => [String(r._id), r.count]));
+    const payCountMap = new Map(paymentCounts.map((r) => [String(r._id), r.count]));
+    const noteCountMap = new Map(noteCounts.map((r) => [String(r._id), r.count]));
 
-    // Count invoices and payments for current-page tenants only
-    const pageIds = tenants.map((t) => t._id);
-    if (pageIds.length > 0) {
-      const [invCounts, paymentCounts, noteCounts, depositPositions] = await Promise.all([
-        TenantInvoice.aggregate([
-          { $match: { business: new mongoose.Types.ObjectId(String(businessId)), tenant: { $in: pageIds }, status: { $nin: ["cancelled", "reversed"] } } },
-          { $group: { _id: "$tenant", count: { $sum: 1 } } },
-        ]),
-        RentPayment.aggregate([
-          { $match: { business: new mongoose.Types.ObjectId(String(businessId)), tenant: { $in: pageIds }, isReversed: { $ne: true }, isCancelled: { $ne: true } } },
-          { $group: { _id: "$tenant", count: { $sum: 1 } } },
-        ]),
-        TenantInvoiceNote.aggregate([
-          { $match: { business: new mongoose.Types.ObjectId(String(businessId)), tenant: { $in: pageIds }, status: { $nin: ["cancelled", "reversed"] } } },
-          { $group: { _id: "$tenant", count: { $sum: 1 } } },
-        ]),
-        computeTenantDepositPositions(businessId, pageIds),
-      ]);
-      const invCountMap = new Map(invCounts.map((r) => [String(r._id), r.count]));
-      const payCountMap = new Map(paymentCounts.map((r) => [String(r._id), r.count]));
-      const noteCountMap = new Map(noteCounts.map((r) => [String(r._id), r.count]));
-      enrichedTenants.forEach((t) => {
-        t.invoiceCount = invCountMap.get(String(t._id)) || 0;
-        t.paymentCount = payCountMap.get(String(t._id)) || 0;
-        t.invoiceNoteCount = noteCountMap.get(String(t._id)) || 0;
-        const deposit = depositPositions.get(String(t._id));
-        t.depositReceipted = deposit?.collected || 0;
-        t.depositAvailable = deposit?.available || 0;
-      });
-    }
-
-    const lastSmsByTenant = await getLastSentByRecord({ businessId, contextTypes: ["tenant_bulk"], recordIds: enrichedTenants.map((t) => t._id) });
-    enrichedTenants.forEach((t) => {
-      t.lastSmsAt = lastSmsByTenant.get(String(t._id))?.sms || null;
-      t.lastEmailAt = lastSmsByTenant.get(String(t._id))?.email || null;
+    const enrichedTenants = tenants.map((tenantDoc) => {
+      const id = String(tenantDoc._id);
+      const deposit = depositPositions.get(id);
+      const lastSent = lastSmsByTenant.get(id);
+      return {
+        ...tenantDoc,
+        status: computeOperationalTenantStatus({ tenant: tenantDoc }),
+        invoiceCount: invCountMap.get(id) || 0,
+        paymentCount: payCountMap.get(id) || 0,
+        invoiceNoteCount: noteCountMap.get(id) || 0,
+        depositReceipted: deposit?.collected || 0,
+        depositAvailable: deposit?.available || 0,
+        lastSmsAt: lastSent?.sms || null,
+        lastEmailAt: lastSent?.email || null,
+      };
     });
 
     return res.status(200).json({

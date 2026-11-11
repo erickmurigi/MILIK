@@ -100,19 +100,24 @@ const SaleDealStatement = () => {
     return () => el.remove();
   }, []);
 
+  // Two deal tabs share this route, so switching between them reuses the component: only the latest id's reply may land.
+  const reqRef = useRef(0);
   const load = useCallback(async () => {
+    const req = ++reqRef.current;
     setLoading(true); setError(null);
     try {
       const [d, pmtsData] = await Promise.all([
         saleApi.getDeal(id),
         saleApi.listAllDealPayments(id),
       ]);
+      if (req !== reqRef.current) return;
       setDeal(d);
       setPayments(pmtsData ?? []);
     } catch (err) {
+      if (req !== reqRef.current) return;
       setError(err?.response?.data?.message || err?.message || `Failed to load ${T.saleDeal.toLowerCase()}`);
     } finally {
-      setLoading(false);
+      if (req === reqRef.current) setLoading(false);
     }
   }, [id, T.saleDeal]);
 

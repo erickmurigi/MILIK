@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { useSelector } from "react-redux";
 import { FaPrint, FaRedoAlt, FaSearch, FaTv } from "react-icons/fa";
 import { carWashApi, formatMoney, getActiveBranchId } from "../../services/carWashApi";
@@ -37,17 +39,22 @@ const CarWashExpensesReport = () => {
   const [to,      setTo]      = useTabState("/carwash/reports/expenses:to", () => todayISO());
   const [applied, setApplied] = useTabState("/carwash/reports/expenses:applied", () => ({ from: monthStart(), to: todayISO() }));
   const [data,    setData]    = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // true until the first reply, so a revisit never flashes "no data"
+  const reqRef = useRef(0); // latest request wins: an older range's slow reply must not overwrite a newer one
+  // the last range's report stays on screen, faded, while the next loads; delayed spinner only when there's none
+  const reportRows = useMemo(() => (data ? [data] : []), [data]);
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(reportRows, loading);
 
   const load = useCallback(async () => {
+    const req = ++reqRef.current;
     setLoading(true);
     try {
       const res = await carWashApi.getExpensesReport({ startDate: applied.from, endDate: applied.to });
-      setData(res?.data || res);
+      if (req === reqRef.current) setData(res?.data || res);
     } catch {
-      setData(null);
+      if (req === reqRef.current) setData(null);
     } finally {
-      setLoading(false);
+      if (req === reqRef.current) setLoading(false);
     }
   }, [applied]);
 
@@ -157,12 +164,13 @@ const CarWashExpensesReport = () => {
       </form>
 
       <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
-        {loading && !data && (
-          <div className="py-12 text-center text-xs font-semibold text-slate-500">Loading report…</div>
+        {showSpinner && (
+          <div className={`py-12 text-center text-xs font-semibold text-slate-500 ${spinnerVisible ? "" : "invisible"}`}>Loading report…</div>
         )}
 
+        {stale && <TableProgressBar />}
         {data && (
-          <>
+          <div className={`space-y-3 ${stale ? STALE_BODY_CLASS : ""}`}>
             {/* Summary cards */}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="border border-slate-200 bg-white p-4 shadow-sm">
@@ -391,7 +399,7 @@ const CarWashExpensesReport = () => {
                 No paid expenses found for the selected period.
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
     </CarWashShell>

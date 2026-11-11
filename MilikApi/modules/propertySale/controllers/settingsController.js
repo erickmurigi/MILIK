@@ -30,7 +30,17 @@ const DEFAULT_SEEDS = {
     { name: "Plot" }, { name: "House" }, { name: "Apartment" },
     { name: "Commercial" }, { name: "Land" }, { name: "Other" },
   ],
+  saleChargeTypes: [
+    { code: "water_deposit",       name: "Water Deposit",         treatment: "deposit_liability" },
+    { code: "electricity_deposit", name: "Electricity Deposit",   treatment: "deposit_liability" },
+    { code: "survey_fee",          name: "Survey Fee",            treatment: "fee_income" },
+    { code: "service_charge_deposit", name: "Service Charge Deposit", treatment: "deposit_liability" },
+  ],
 };
+
+// Reserved — this obligation is always the deal/offer's own price field (agreedPrice/offerAmount),
+// never a row in SaleSettings.saleChargeTypes.
+const RESERVED_CHARGE_TYPE_CODE = "purchase_price";
 
 export const getSettings = async (req, res, next) => {
   try {
@@ -132,6 +142,53 @@ export const updatePropertyType = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 export const archivePropertyType = makeArchive("propertyTypes");
+
+// Charge types also carry a `code` (stable, immutable once created — referenced by
+// SaleDeal.additionalCharges/SalePayment.allocations) and a `treatment`, so they get the same
+// custom add/update propertyTypes has rather than the generic name-only makeAdd/makeUpdate.
+// Archive-only (makeArchive below), never a hard delete, so a historical deal/payment's stored
+// `code` string never goes stale or ambiguous.
+export const addChargeType = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const code = String(req.body?.code || "").trim().toLowerCase();
+    const name = String(req.body?.name || "").trim();
+    const treatment = req.body?.treatment === "fee_income" ? "fee_income" : "deposit_liability";
+    if (!code) return next(createError(400, "Code is required"));
+    if (!name) return next(createError(400, "Name is required"));
+    if (code === RESERVED_CHARGE_TYPE_CODE) return next(createError(400, `"${RESERVED_CHARGE_TYPE_CODE}" is reserved for the purchase price and can't be used as a charge type code`));
+    const settings = await ensureSettings(business);
+    // Checked against EVERY row, active or archived — a code is permanent once issued, so it can
+    // never be reused for a different charge type even after the original is archived.
+    if (settings.saleChargeTypes.some((i) => i.code === code)) {
+      return next(createError(400, `Code "${code}" already exists`));
+    }
+    settings.saleChargeTypes.push({ _id: new mongoose.Types.ObjectId(), code, name, treatment, isActive: true });
+    await settings.save();
+    res.status(201).json({ settings });
+  } catch (err) { next(err); }
+};
+
+export const updateChargeType = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const settings = await SaleSettings.findOne({ business });
+    if (!settings) return next(createError(404, "Settings not found"));
+    const item = settings.saleChargeTypes.id(req.params.itemId);
+    if (!item) return next(createError(404, "Item not found"));
+    // code is deliberately not editable here — see the comment above addChargeType.
+    if (req.body?.name !== undefined) {
+      const name = String(req.body.name || "").trim();
+      if (!name) return next(createError(400, "Name is required"));
+      item.name = name;
+    }
+    if (req.body?.treatment !== undefined) item.treatment = req.body.treatment === "fee_income" ? "fee_income" : "deposit_liability";
+    if (req.body?.isActive !== undefined) item.isActive = Boolean(req.body.isActive);
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+export const archiveChargeType = makeArchive("saleChargeTypes");
 
 export const updateCommissionDefaults = async (req, res, next) => {
   try {
@@ -411,6 +468,7 @@ const ENDPOINT_TO_KEY = {
   "pipeline-stages": "pipelineStages",
   "lead-sources":    "leadSources",
   "property-types":  "propertyTypes",
+  "charge-types":    "saleChargeTypes",
 };
 
 export const loadDefaults = async (req, res, next) => {

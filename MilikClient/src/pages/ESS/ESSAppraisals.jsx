@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { essRequests } from '../../utils/essRequests';
 import { useTabState } from '../../hooks/useTabState';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
 import { fmtDate } from '../../utils/dates';
 
@@ -120,14 +122,17 @@ export default function ESSAppraisals() {
   }, []);
 
   useEffect(() => { load(1); }, [load]);
+  // loading without blanking: the last page stays faded while the next one loads
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(appraisals, loading);
 
   return (
     <div>
       <h1 className="ess-page-title">My Appraisals</h1>
 
-      {loading ? (
-        <div className="ess-loading">Loading…</div>
-      ) : appraisals.length === 0 ? (
+      {stale && <TableProgressBar />}
+      {showSpinner ? (
+        <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}>Loading…</div>
+      ) : displayRows.length === 0 ? (
         <div className="ess-card">
           <div className="ess-card-body">
             <div className="ess-empty">No appraisal records found</div>
@@ -135,8 +140,8 @@ export default function ESSAppraisals() {
         </div>
       ) : (
         <>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            {appraisals.map((a) => {
+          <div className={stale ? STALE_BODY_CLASS : undefined} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            {displayRows.map((a) => {
               const pct   = a.overallScore ?? 0;
               const color = pct >= 80 ? '#0B3B2E' : pct >= 60 ? '#d97706' : '#dc2626';
               const badge = STATUS_BADGE[a.status] || { cls: 'ess-badge', label: a.status };

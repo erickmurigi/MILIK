@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTabState } from "../../hooks/useTabState";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import { hasCompanyPermission } from "../../utils/permissions";
@@ -67,10 +67,15 @@ const TrialBalanceReport = () => {
     asOfDate: new Date().toISOString(),
     count: 0,
   });
-  const [filters, setFilters] = useTabState("/accounts/trial-balance:filters", { asOfDate: todayString(), includeZeroBalances: false });
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const { pathname: tabRoute } = useLocation();
+  const [filters, setFilters] = useTabState(`${tabRoute}:filters`, { asOfDate: todayString(), includeZeroBalances: false });
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }));
 
+  const loadReportReqRef = useRef(0);
   const loadReport = useCallback(async () => {
+    const requestId = ++loadReportReqRef.current;
     if (!businessId) {
       setReport((prev) => ({
         ...prev,
@@ -88,6 +93,7 @@ const TrialBalanceReport = () => {
         asOfDate: filters.asOfDate,
         includeZeroBalances: filters.includeZeroBalances,
       });
+      if (requestId !== loadReportReqRef.current) return; // superseded by a newer request
       setReport(
         data || {
           rows: [],
@@ -100,7 +106,7 @@ const TrialBalanceReport = () => {
         error?.response?.data?.error || error?.message || "Failed to load trial balance"
       );
     } finally {
-      setLoading(false);
+      if (requestId === loadReportReqRef.current) setLoading(false);
     }
   }, [businessId, filters.asOfDate, filters.includeZeroBalances]);
 

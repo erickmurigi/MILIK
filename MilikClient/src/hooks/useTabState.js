@@ -11,6 +11,14 @@ export const clearTabCache = (routePrefix) => {
 
 export const clearAllTabCache = () => _cache.clear();
 
+// Clears every key whose route part ("<route>:<name>") matches — e.g. all tabs of one module.
+export const clearTabCacheWhere = (routeMatches) => {
+  for (const key of [..._cache.keys()]) {
+    const i = key.indexOf(":");
+    if (i > 0 && routeMatches(key.slice(0, i))) _cache.delete(key);
+  }
+};
+
 export const getTabCache = (key) => _cache.get(key);
 export const setTabCache = (key, value) => _cache.set(key, value);
 

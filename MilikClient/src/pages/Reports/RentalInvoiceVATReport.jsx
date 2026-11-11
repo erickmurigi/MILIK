@@ -16,6 +16,7 @@ import { fmtDate } from "../../utils/dates";
 import { formatMoney } from "../../utils/money";
 import PaginationBar from "../../components/PaginationBar";
 import printTabularList from "../../utils/printList";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 
 // This page's data (every taxable rent/utility/late-penalty invoice ever created, plus
@@ -40,7 +41,7 @@ const RentalInvoiceVATReport = () => {
   const [filters, setFilters] = useTabState("/invoices/vat:filters", { propertyId: "", category: "", search: "" });
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }));
   const [currentPage, setCurrentPage] = useTabState("/invoices/vat:currentPage", 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/invoices/vat:pageSize", 50);
 
   // Stable option array — avoids busting AppSelect's internal useMemo on every render
   const propertyOptions = useMemo(() => properties.map((p) => ({ value: p._id, label: p.propertyName || p.name })), [properties]);
@@ -112,13 +113,13 @@ const RentalInvoiceVATReport = () => {
   const endIndex = startIndex + pageSize;
   const paginatedRows = filteredRows.slice(startIndex, endIndex);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [filters]);
 
   useEffect(() => {
-    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage);
-  }, [currentPage, safeCurrentPage]);
+    if (filteredRows.length > 0 && currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage); // not while (re)loading: an empty list would reset the remembered page
+  }, [currentPage, safeCurrentPage, filteredRows.length]);
 
   const totals = useMemo(
     () =>
@@ -342,6 +343,7 @@ const RentalInvoiceVATReport = () => {
                   { label: "Status" },
                 ]}
                 rows={paginatedRows}
+                loading={loading}
                 rowKey="_id"
                 empty="No taxable rental invoices found for the current filter selection."
                 renderRow={(row) => (

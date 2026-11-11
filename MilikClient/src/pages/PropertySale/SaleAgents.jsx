@@ -142,7 +142,7 @@ const SaleAgents = () => {
   const biz = currentCompany?._id;
   const AGENT_COLUMNS = useMemo(() => agentColumns(T), [T]);
 
-  const { data: agentsData, isLoading: loading, isFetching, error } = useQuery({
+  const { data: agentsData, isLoading: loading, isFetching, error, isPlaceholderData } = useQuery({
     queryKey: ["sale-agents", biz, debouncedSearch, statusFilter, commTypeFilt, page, pageSize],
     queryFn:  () => saleApi.listAgents({ business: biz, search: debouncedSearch, status: statusFilter || undefined, commissionType: commTypeFilt, page, limit: pageSize }),
     enabled:  !!biz,
@@ -316,6 +316,7 @@ const SaleAgents = () => {
           rows={agents}
           rowKey="_id"
           loading={loading}
+          refreshing={isPlaceholderData}
           empty={`No ${T.saleAgents.toLowerCase()} found.`}
           minWidth={640}
           renderRow={renderAgentRow}

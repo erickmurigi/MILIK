@@ -651,7 +651,7 @@ export default function GLIntegrityReport() {
               columns={checkColumns}
               rows={checks}
               rowKey="key"
-              loading={loading && !report}
+              loading={loading}
               tableFixed
               minWidth={800}
               empty="Run Check to audit the general ledger: totals, every transaction, sub-ledgers, closed periods and more."

@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
+import { useTabState } from '../../hooks/useTabState';
 import { FaArrowLeft, FaPrint, FaRedoAlt, FaFileAlt, FaEnvelope } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
@@ -33,8 +34,8 @@ const COLOR = {
 export default function HRRemittance() {
   const navigate   = useNavigate();
   const [periods, setPeriods]     = useState([]);
-  const [periodId, setPeriodId]   = useState('');
-  const [reportType, setReportType] = useState('paye');
+  const [periodId, setPeriodId]   = useTabState('/hr/reports/remittance:periodId', '');
+  const [reportType, setReportType] = useTabState('/hr/reports/remittance:reportType', 'paye');
   const [data, setData]           = useState(null);
   const [loading, setLoading]     = useState(false);
   const [showEmail, setShowEmail] = useState(false);
@@ -44,22 +45,26 @@ export default function HRRemittance() {
       .then((r) => {
         const list = (r.data || []).filter((p) => p.status !== 'Draft');
         setPeriods(list);
-        if (list.length) setPeriodId(String(list[0]._id));
+        // keep the remembered period on a tab revisit; default to the latest only when none/unknown
+        if (list.length) setPeriodId((prev) => (prev && list.some((p) => String(p._id) === prev) ? prev : String(list[0]._id)));
       })
       .catch(() => {});
-  }, []);
+  }, [setPeriodId]);
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
     if (!periodId) return;
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     setData(null);
     try {
       const res = await adminRequests.get(`/hr/reports/remittance/${reportType}`, { params: { periodId } });
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setData(res.data);
     } catch (e) {
       toast.error(e?.response?.data?.message || 'Failed to load remittance data');
     } finally {
-      setLoading(false);
+      if (requestId === loadReqRef.current) setLoading(false);
     }
   }, [periodId, reportType]);
 

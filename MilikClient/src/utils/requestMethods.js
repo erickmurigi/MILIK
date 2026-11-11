@@ -1,6 +1,7 @@
 import axios from "axios";
 import { clearClientSessionStorage } from "./sessionCleanup";
 import { markSessionActivity } from "./sessionTimeout";
+import { bumpDataVersion } from "./dataVersion";
 
 const STORAGE_KEY = import.meta.env.VITE_STORAGE_KEY || "MilikPropertyManagement2026";
 const EXTRA_SESSION_KEYS = ["milik_active_company_id"];
@@ -85,9 +86,25 @@ adminRequests.interceptors.request.use(
 let redirectingToLogin = false;
 
 // Response interceptor - handle common errors
+// Writes that never change business data (token refresh, login, notification read-marks, previews)
+// must not invalidate the cached list views, or a periodic token refresh would defeat the cache.
+const NON_DATA_WRITE = /^\/?(auth|notifications|push)(\/|$)|\/preview$/;
+const isWrite = (config) => {
+  if (!config?.method || config.method.toLowerCase() === "get") return false;
+  const path = String(config.url || "").split("?")[0];
+  return !NON_DATA_WRITE.test(path);
+};
+
 adminRequests.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (isWrite(response.config)) bumpDataVersion();
+    return response;
+  },
   (error) => {
+    // a failed write may still have changed something (partial bulk results), so count it too
+    if (isWrite(error?.config)) bumpDataVersion();
+    // a request the page cancelled itself (tab switch / newer filter) is not an error
+    if (axios.isCancel(error)) return Promise.reject(error);
     if (error.response) {
       // Server responded with error status
       switch (error.response.status) {

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 
 const OFFER_STATUSES = ["pending", "negotiating", "accepted", "rejected", "expired", "withdrawn"];
+const RESERVATION_RELEASE_STATUSES = ["held", "released", "forfeited"];
 
 const saleOfferSchema = new mongoose.Schema(
   {
@@ -16,6 +17,23 @@ const saleOfferSchema = new mongoose.Schema(
     status: { type: String, enum: OFFER_STATUSES, default: "pending", index: true },
     negotiationNotes: { type: String, trim: true, default: "" },
     notes: { type: String, trim: true, default: "" },
+    // Company-defined obligations beyond the purchase price (offerAmount) — Water Deposit, Survey
+    // Fee, etc. (see services/chargeTypes.js and SaleSettings.saleChargeTypes). Empty for every
+    // existing offer and every company that never configures charge types.
+    additionalCharges: [{
+      _id: false,
+      chargeType: { type: String, required: true, trim: true },
+      label:      { type: String, required: true, trim: true },
+      amount:     { type: Number, required: true, min: 0 },
+    }],
+    // Set once this offer is accepted and a reservation amount/expiry is agreed — independent of the
+    // deal itself, since the reservation is a property of the accepted offer that precedes the sale
+    // agreement. Default amount 0 / status "held" means no existing offer is affected.
+    reservationAmount:        { type: Number, default: 0, min: 0 },
+    reservationExpiryDate:    { type: Date, default: null },
+    reservationReleaseStatus: { type: String, enum: RESERVATION_RELEASE_STATUSES, default: "held" },
+    reservationReleasedBy:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    reservationReleasedAt:    { type: Date, default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },

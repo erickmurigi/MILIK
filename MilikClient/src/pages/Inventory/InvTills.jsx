@@ -3,18 +3,23 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FaCashRegister, FaPlus, FaRedoAlt, FaTimes, FaToggleOff, FaToggleOn, FaTrash } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { useConfirm } from "../../context/ConfirmContext";
+import { useTabState } from "../../hooks/useTabState";
 import InventoryShell from "./InventoryShell";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { inventoryApi } from "../../services/inventoryApi";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import { inputClass, labelClass } from "../../utils/formStyles";
+
+const EMPTY_ROWS = [];
 
 const emptyForm = () => ({ location: "", name: "", description: "" });
 
 const InvTills = () => {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const [locFilter, setLocFilter] = useState("");
+  const [locFilter, setLocFilter] = useTabState("/inventory/tills:locFilter", "");
   const [showModal, setShowModal] = useState(false);
   const [editing,   setEditing]   = useState(null);
   const [form,      setForm]      = useState(emptyForm());
@@ -31,7 +36,7 @@ const InvTills = () => {
     staleTime: 5 * 60_000,
   });
 
-  const { data: tills = [], isLoading: loading, error, refetch } = useQuery({
+  const { data: tills = EMPTY_ROWS, isLoading: loading, error, refetch } = useQuery({
     queryKey: ['inv-tills', locFilter],
     queryFn: async () => {
       const t = await inventoryApi.listTills(locFilter ? { location: locFilter } : {});
@@ -43,6 +48,8 @@ const InvTills = () => {
 
   // Selection
   const allPageIds  = useMemo(() => tills.map((t) => t._id), [tills]);
+  // a location change empties `tills` while it loads: the last location's tills stay on screen, faded
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(tills, loading);
   const allSelected = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
   const someSelected = allPageIds.some((id) => selectedIds.has(id));
   const selCount    = selectedIds.size;
@@ -210,11 +217,12 @@ const InvTills = () => {
                 <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
                 <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Actions</th>
               </tr>
+              {stale && <TableProgressBar colSpan={6} />}
             </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={6} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !tills.length ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
+                <tr><td colSpan={6} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              ) : !displayRows.length ? (
                 <tr>
                   <td colSpan={6} className="px-3 py-14 text-center">
                     <FaCashRegister className="mx-auto mb-2 text-3xl text-slate-300" />
@@ -222,7 +230,7 @@ const InvTills = () => {
                     <p className="mt-0.5 text-xs text-slate-400">Add a till for each physical cash register at your locations.</p>
                   </td>
                 </tr>
-              ) : tills.map((till) => {
+              ) : displayRows.map((till) => {
                 const isSelected = selectedIds.has(till._id);
                 return (
                   <tr key={till._id}

@@ -44,6 +44,7 @@ import { postEntry, postEntries, postReversal } from "../../../services/ledgerPo
 import { resolveWhtPayableAccount } from "../../../services/withholdingTaxService.js";
 import { round2 } from "../../../utils/math.js";
 import { dealAdvocateTrustBalance } from "./dealProgress.js";
+import { loadChargeTypesByCode } from "./chargeTypes.js";
 
 const PS_ACCOUNT_TEMPLATES = {
   "1311": { name: "Property Sale Receipts Control",  type: "asset",     group: "assets",      subGroup: "Current Assets" },
@@ -60,6 +61,13 @@ const PS_ACCOUNT_TEMPLATES = {
   "1313": { name: "Owner Expense Recoverable",         type: "asset",     group: "assets",       subGroup: "Current Assets" },
   "1314": { name: "Advocate Trust Receivable",         type: "asset",     group: "assets",       subGroup: "Current Assets" },
   "2186": { name: "Agency Commission Payable (Unremitted)", type: "liability", group: "liabilities", subGroup: "Owner Payables" },
+  // Shared control accounts for company-defined charge types beyond the purchase price (see
+  // SaleSettings.saleChargeTypes) — one of these two per charge type's `treatment`, NOT a
+  // dedicated ChartOfAccount per type (which saleChargeTypes being user-defined at runtime would
+  // make impossible to pre-register here). The specific charge type is instead carried as the
+  // ledger entry's dimensions.saleChargeType, same role costCentre/saleAgent already play.
+  "2160": { name: "Other Customer Charges Held", type: "liability", group: "liabilities", subGroup: "Buyer Deposits" },
+  "4440": { name: "Other Sale Fee Income",       type: "income",    group: "income",      subGroup: "Property Sales" },
 };
 
 
@@ -219,8 +227,19 @@ export const resolveWhtHandler = async (businessId, advocateDoc) => {
 
 // ─── Payment received ─────────────────────────────────────────────────────────
 //
-// Deposits:  Dr Cashbook (or 1311) / Cr 2150 Buyer Deposit Held
-// All other: Dr Cashbook (or 1311) / Cr 4410 Property Sale Revenue
+// purchase_price allocation (or the whole payment, when unallocated — every payment that predates
+// this feature, and every payment on a deal with no additionalCharges):
+//   Deposits:  Dr Cashbook (or 1311) / Cr 2150 Buyer Deposit Held
+//   All other: Dr Cashbook (or 1311) / Cr 4410 Property Sale Revenue
+// Any OTHER charge-type allocation (SaleSettings.saleChargeTypes):
+//   treatment "deposit_liability": Dr Cashbook (or 1311/1314) / Cr 2160 Other Customer Charges Held
+//   treatment "fee_income":        Dr Cashbook (or 1311/1314) / Cr 4440 Other Sale Fee Income
+//
+// One payment can carry several allocations at once (payment.allocations) — each gets its OWN
+// balanced Dr/Cr leg pair (debit sized to that allocation's amount, not the whole payment), so the
+// ledger shows exactly what each slice of the money was for. All pairs share the same
+// sourceTransactionType/sourceTransactionId, so reversePropertySalePaymentLedger (below) needs no
+// changes at all to correctly reverse every leg regardless of how many allocations there were.
 
 export const postPropertySalePaymentLedger = async ({ businessId, payment, userId, cashbookAccountId }) => {
   const amount = round2(Number(payment.amount || 0));
@@ -238,25 +257,32 @@ export const postPropertySalePaymentLedger = async ({ businessId, payment, userI
   const isDeposit = payment.paymentType === "deposit";
   const isAdvocateTrust = payment.collectionMethod === "advocate_trust";
   const { start, end } = dayRange(payment.paymentDate || payment.createdAt);
-  const journalGroupId = new mongoose.Types.ObjectId();
+
+  // This fallback — a single implicit purchase_price allocation for the full amount — is the entire
+  // backward-compatibility mechanism: every payment ever created before this feature (and every
+  // payment on a deal that never configures additional charges) has an empty/absent `allocations`,
+  // so it posts byte-identically to the single-leg-pair behavior this function always had.
+  const allocations = payment.allocations?.length ? payment.allocations : [{ chargeType: "purchase_price", amount }];
+
+  // Only resolved when at least one allocation is for something other than the purchase price —
+  // the common case (every existing client) never touches SaleSettings for this at all.
+  const needsChargeTypeLookup = allocations.some((a) => a.chargeType !== "purchase_price");
+  const chargeTypesByCode = needsChargeTypeLookup ? await loadChargeTypesByCode(businessId) : null;
 
   // Money collected into an advocate's own trust account never touches the company's cashbook until
   // remitted — the debit side is the 1314 receivable, regardless of whatever cashbook was chosen.
-  const [debitAcc, creditAcc] = await Promise.all([
-    isAdvocateTrust
-      ? resolvePSAccount(businessId, "1314")
-      : cashbookAccountId
-        ? ChartOfAccount.findById(cashbookAccountId).lean()
-        : resolvePSAccount(businessId, "1311"),
-    resolvePSAccount(businessId, isDeposit ? "2150" : "4410"),
-  ]);
-
+  // Resolved once: every allocation leg of the same physical payment debits the same account.
+  const debitAcc = isAdvocateTrust
+    ? await resolvePSAccount(businessId, "1314")
+    : cashbookAccountId
+      ? await ChartOfAccount.findById(cashbookAccountId).lean()
+      : await resolvePSAccount(businessId, "1311");
   if (!debitAcc) throw new Error("Cashbook account not found — GL posting aborted");
 
   const typeLabel = payment.paymentType ? payment.paymentType.replace(/_/g, " ") : "payment";
   const ref = payment.paymentNumber || String(payment._id);
 
-  const base = {
+  const baseFor = (journalGroupId) => ({
     business: businessId,
     sourceTransactionType: "property_sale_payment",
     sourceTransactionId: String(payment._id),
@@ -267,15 +293,31 @@ export const postPropertySalePaymentLedger = async ({ businessId, payment, userI
     category: "PROPERTY_SALE_PAYMENT",
     createdBy: userId,
     allowUnscoped: true,
-    dimensions: dealDimensions(payment),
-  };
+  });
 
-  // Both legs posted sequentially inside ONE transaction — was `Promise.all([postEntry, postEntry])`
-  // with no transaction and no rollback attempt at all: a failure on either leg left the other
-  // (if it had already written) as a permanent orphan with nothing offsetting it.
+  // Sequential inside ONE transaction, across every allocation's leg pair — see withGLTransaction's
+  // comment for why concurrent, un-transacted postEntry calls are unsafe; the same reasoning extends
+  // to posting N pairs instead of 1.
   await withGLTransaction(async (session) => {
-    await postEntry({ ...base, accountId: debitAcc._id,  direction: "debit",  amount, notes: `Property sale ${typeLabel} received — ${ref}`, session });
-    await postEntry({ ...base, accountId: creditAcc._id, direction: "credit", amount, notes: isDeposit ? `Buyer deposit held — ${ref}` : `Property sale ${typeLabel} revenue — ${ref}`, session });
+    for (const alloc of allocations) {
+      const legAmount = round2(Number(alloc.amount || 0));
+      if (legAmount <= 0) continue;
+
+      let creditAcc; let notes;
+      if (alloc.chargeType === "purchase_price") {
+        creditAcc = await resolvePSAccount(businessId, isDeposit ? "2150" : "4410");
+        notes = isDeposit ? `Buyer deposit held — ${ref}` : `Property sale ${typeLabel} revenue — ${ref}`;
+      } else {
+        const def = chargeTypesByCode?.get(alloc.chargeType);
+        creditAcc = await resolvePSAccount(businessId, def?.treatment === "fee_income" ? "4440" : "2160");
+        notes = `${def?.name || alloc.chargeType} ${def?.treatment === "fee_income" ? "received" : "held"} — ${ref}`;
+      }
+
+      const base = baseFor(new mongoose.Types.ObjectId());
+      const dimensions = { ...dealDimensions(payment), saleChargeType: alloc.chargeType };
+      await postEntry({ ...base, accountId: debitAcc._id,  direction: "debit",  amount: legAmount, notes: `Property sale ${typeLabel} received — ${ref}`, dimensions, session });
+      await postEntry({ ...base, accountId: creditAcc._id, direction: "credit", amount: legAmount, notes, dimensions, session });
+    }
   });
 };
 

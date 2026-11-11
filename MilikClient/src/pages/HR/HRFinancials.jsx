@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
@@ -86,8 +86,10 @@ export default function HRFinancials() {
   const debouncedSearch = useDebounce(search, 350);
 
   // ── Data loaders ───────────────────────────────────────────────────────────
+  const loadJournalsReqRef = useRef(0);
   const loadJournals = useCallback(async () => {
     if (!currentCompany?._id) return;
+    const requestId = ++loadJournalsReqRef.current;
     setJournalsLoading(true);
     try {
       const { data: rows } = await getJournalEntries({
@@ -98,11 +100,12 @@ export default function HRFinancials() {
         endDate:      endDate   || undefined,
         search:       debouncedSearch || undefined,
       });
+      if (requestId !== loadJournalsReqRef.current) return; // superseded by a newer request
       setJournals(Array.isArray(rows) ? rows : []);
     } catch {
       toast.error("Failed to load HR payroll journals");
     } finally {
-      setJournalsLoading(false);
+      if (requestId === loadJournalsReqRef.current) setJournalsLoading(false);
     }
   }, [currentCompany?._id, statusFilter, startDate, endDate, debouncedSearch]);
 

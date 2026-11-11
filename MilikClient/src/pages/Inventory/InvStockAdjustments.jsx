@@ -4,11 +4,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FaArrowDown, FaArrowUp, FaClipboardCheck, FaPlus, FaRedoAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import InventoryShell from "./InventoryShell";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { inventoryApi, formatMoney } from "../../services/inventoryApi";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import Modal from "../../components/common/Modal";
 import { inputClass, labelClass } from "../../utils/formStyles";
+
+const EMPTY_ROWS = [];
 
 const ADJ_TYPES = {
   adjustment: {
@@ -68,7 +72,7 @@ const InvStockAdjustments = () => {
     queryFn: async () => { const d = await inventoryApi.listProducts({ active: true, limit: 500 }); return Array.isArray(d) ? d : (d?.data ?? []); },
     staleTime: 5 * 60_000,
   });
-  const { data: adjData, isLoading: loading, error, refetch } = useQuery({
+  const { data: adjData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ['inv-stock-adjustments', locFilter, typeFilter, page, pageSize],
     queryFn: async () => {
       const res = await inventoryApi.listMovements({ location: locFilter || undefined, type: typeFilter || MANUAL_TYPE_CSV, page, limit: pageSize });
@@ -80,7 +84,8 @@ const InvStockAdjustments = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load adjustments"); }, [error]);
 
-  const entries = adjData?.entries ?? [];
+  const entries = adjData?.entries ?? EMPTY_ROWS;
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(entries, loading, isPlaceholderData);
   const total = adjData?.total ?? 0;
   const pages = Math.ceil(total / pageSize) || 1;
 
@@ -148,11 +153,12 @@ const InvStockAdjustments = () => {
                 <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Reason / Notes</th>
                 <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Posted By</th>
               </tr>
+              {stale && <TableProgressBar colSpan={8} />}
             </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={8} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !entries.length ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
+                <tr><td colSpan={8} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              ) : !displayRows.length ? (
                 <tr>
                   <td colSpan={8} className="px-3 py-14 text-center">
                     <FaClipboardCheck className="mx-auto mb-2 text-3xl text-slate-300" />
@@ -160,7 +166,7 @@ const InvStockAdjustments = () => {
                     <p className="mt-0.5 text-xs text-slate-400">Manual corrections, write-offs, opening entries and customer returns appear here.</p>
                   </td>
                 </tr>
-              ) : entries.map((entry) => {
+              ) : displayRows.map((entry) => {
                 const isIn = Number(entry.qty) > 0;
                 return (
                   <tr key={entry._id} className="border-b border-slate-100 hover:bg-slate-50">

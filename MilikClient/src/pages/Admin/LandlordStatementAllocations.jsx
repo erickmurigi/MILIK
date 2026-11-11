@@ -19,6 +19,9 @@ import {
   FaUser, FaPlus, FaChevronDown, FaChevronUp, FaWrench,
 } from "react-icons/fa";
 import { fmtDate } from "../../utils/dates";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 
 // Cache Intl instances — creating them on every render/call is expensive
 const _numFmt  = new Intl.NumberFormat("en-KE");
@@ -435,6 +438,8 @@ export default function LandlordStatementAllocations() {
   }, [tenantGroups]);
 
   const totalLedgerRows = useMemo(() => tenantGroups.reduce((s, g) => s + g.rows.length, 0), [tenantGroups]);
+  // a re-search (or the refresh after an adjustment) keeps the last results faded instead of blanking
+  const { stale: resultsStale, showSpinner: resultsSpinner, spinnerVisible: resultsSpinnerVisible } = useStaleRows(results, loading);
 
   // Print/export the currently filtered ledger — everything already loaded in tenantGroups
   // (the full search result, not just the paginated on-screen slice), one section per
@@ -506,7 +511,7 @@ export default function LandlordStatementAllocations() {
   const histTotalPages = Math.max(1, Math.ceil(histTotal / 50));
 
   // Reset to page 1 on tab switch or new search result; safePage already caps for shrinking result sets
-  useEffect(() => { setCurrentPage(1); }, [activeTab, results, groupsPerPage]);
+  useChangeEffect(() => { setCurrentPage(1); }, [activeTab, results, groupsPerPage]);
 
   useEffect(() => {
     if (!openActionRow) return;
@@ -1013,7 +1018,7 @@ export default function LandlordStatementAllocations() {
                     ]}
                     rows={history}
                     rowKey="_id"
-                    loading={histLoading && history.length === 0}
+                    loading={histLoading}
                     empty="No adjustments recorded yet"
                     renderRow={(h) => (
                       <>
@@ -1056,8 +1061,8 @@ export default function LandlordStatementAllocations() {
                     <p className="mt-1 text-xs text-slate-400">Select a property, pick a tenant, or enter a ref number and date range</p>
                   </div>
                 </div>
-              ) : loading ? (
-                <div className="flex flex-1 items-center justify-center p-12">
+              ) : resultsSpinner ? (
+                <div className={`flex flex-1 items-center justify-center p-12 ${resultsSpinnerVisible ? "" : "invisible"}`}>
                   <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#0B3B2E] border-t-transparent" />
                 </div>
               ) : totalLedgerRows === 0 ? (
@@ -1085,8 +1090,9 @@ export default function LandlordStatementAllocations() {
                         <th className="px-2 py-1.5 text-center font-bold border-r border-white/10 w-24">Status</th>
                         <th className="px-2 py-1.5 text-center font-bold w-28">Actions</th>
                       </tr>
+                      {resultsStale && <TableProgressBar colSpan={11} />}
                     </thead>
-                    <tbody>
+                    <tbody className={resultsStale ? STALE_BODY_CLASS : undefined}>
                       {paginatedGroups.flatMap((group) => {
                         const balance = round2(group.totals.bill - group.totals.paid);
                         return [

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { FaArrowLeft, FaPrint, FaRedoAlt, FaFileAlt, FaEnvelope } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
@@ -10,6 +10,8 @@ import EmailSendModal from '../../components/HR/EmailSendModal';
 import { selectCurrentCompany } from '../../redux/selectors';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
+import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
+import TableProgressBar from '../../components/common/TableProgressBar';
 import { printTabularList } from '../../utils/printKit';
 
 const fmtKES = (n) =>
@@ -40,21 +42,26 @@ export default function HRPayrollRegister() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const loadReqRef = useRef(0);
   const load = useCallback(async () => {
     if (!periodId) return;
+    const requestId = ++loadReqRef.current;
     setLoading(true);
     try {
       const res = await adminRequests.get('/hr/reports/payroll-register', { params: { periodId } });
+      if (requestId !== loadReqRef.current) return; // superseded by a newer request
       setData(res.data);
     } catch (e) {
       toast.error(e?.response?.data?.message || 'Failed to load payroll register');
       setData(null);
     } finally {
-      setLoading(false);
+      if (requestId === loadReqRef.current) setLoading(false);
     }
   }, [periodId]);
 
   useEffect(() => { load(); }, [load]);
+  // loading without blanking: the last report stays faded while the next one loads
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(data?.rows, loading);
 
   const period = data?.period;
   const rows   = data?.rows || [];
@@ -145,6 +152,7 @@ export default function HRPayrollRegister() {
           </div>
         </div>
 
+        {stale && <TableProgressBar />}
         {/* Content */}
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
           {!periodId ? (
@@ -152,15 +160,15 @@ export default function HRPayrollRegister() {
               <FaFileAlt size={32} />
               <p className="text-sm font-black">No payroll periods found</p>
             </div>
-          ) : loading ? (
-            <div className="flex h-40 items-center justify-center text-sm text-slate-400">Loading payroll register…</div>
+          ) : showSpinner ? (
+            <div className={`flex h-40 items-center justify-center text-sm text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}>Loading payroll register…</div>
           ) : !data || rows.length === 0 ? (
             <div className="flex h-40 flex-col items-center justify-center gap-2 text-slate-400">
               <FaFileAlt size={24} />
               <p className="text-sm font-semibold">No payslips found for this period</p>
             </div>
           ) : (
-            <div className="employee-print-area">
+            <div className={`employee-print-area${stale ? ` ${STALE_BODY_CLASS}` : ''}`}>
               <PrintLetterhead
                 variant="document"
                 docLabel="Human Resource · Payroll Register"

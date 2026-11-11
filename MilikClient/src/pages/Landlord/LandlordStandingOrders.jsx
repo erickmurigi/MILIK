@@ -48,6 +48,7 @@ import AppSelect from "../../components/common/AppSelect";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const todayIso = () => new Date().toISOString().split("T")[0];
 
@@ -229,7 +230,7 @@ const LandlordStandingOrders = () => {
   const cashbookOptions = useMemo(() => cashbooks.map((account) => ({ value: account._id, label: account.name || account.accountName || account.code || account.accountCode })), [cashbooks]);
   const [reversingRunId, setReversingRunId] = useState("");
   const [currentPage, setCurrentPage] = useTabState("/landlords/standing-orders:currentPage", 1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/landlords/standing-orders:pageSize", 50);
 
   useEffect(() => {
     if (!currentCompany?._id) return;
@@ -254,8 +255,10 @@ const LandlordStandingOrders = () => {
     };
   }, [dispatch, currentCompany?._id]);
 
+  const loadRowsReqRef = useRef(0);
   const loadRows = useCallback(async () => {
     if (!currentCompany?._id) return;
+    const requestId = ++loadRowsReqRef.current;
     setLoading(true);
     try {
       const result = await getLandlordStandingOrders({
@@ -266,13 +269,14 @@ const LandlordStandingOrders = () => {
         page: currentPage,
         limit: pageSize,
       });
+      if (requestId !== loadRowsReqRef.current) return; // superseded by a newer request
       setRows(Array.isArray(result.data) ? result.data : []);
       setServerTotal(result.total ?? 0);
       setServerPages(result.pages ?? 1);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to load standing orders");
     } finally {
-      setLoading(false);
+      if (requestId === loadRowsReqRef.current) setLoading(false);
     }
   }, [currentCompany?._id, debouncedSearch, filters.status, filters.landlordId, filters.propertyId, currentPage, pageSize]);
 
@@ -381,7 +385,7 @@ const LandlordStandingOrders = () => {
 
   const safeCurrentPage = Math.min(currentPage, serverPages);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
   }, [debouncedSearch, filters.status, filters.landlordId, filters.propertyId]);
 
@@ -768,7 +772,7 @@ const LandlordStandingOrders = () => {
               ]}
               rows={rows}
               rowKey="_id"
-              loading={loading && rows.length === 0}
+              loading={loading}
               empty="No standing orders found."
               minWidth="1340px"
               checkboxes

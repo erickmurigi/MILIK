@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useEntityCache } from "../../hooks/useEntityCache";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import { hasCompanyPermission } from "../../utils/permissions";
@@ -10,6 +10,8 @@ import AppSelect from "../../components/common/AppSelect";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { printTabularList } from "../../utils/printList";
 import { getIncomeStatementReport } from "../../redux/apiCalls";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { getProperties } from "../../redux/propertyRedux";
 import { selectAllProperties } from "../../redux/selectors";
 
@@ -155,6 +157,14 @@ const WaterfallRow = React.memo(({ label, value, color, isTotal, barPct }) => (
 ));
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
+const EMPTY_REPORT = {
+  income:   { sections: [], total: 0, count: 0 },
+  expenses: { sections: [], total: 0, count: 0 },
+  summary:  { totalIncome: 0, totalExpenses: 0, netProfit: 0, resultLabel: "Net Profit" },
+  exclusions:  [],
+  reportBasis: "",
+};
+
 const IncomeStatementReport = () => {
   const navigate        = useNavigate();
   const dispatch       = useDispatch();
@@ -177,14 +187,11 @@ const IncomeStatementReport = () => {
   const businessName = currentCompany?.companyName || currentUser?.company?.companyName || "Active company";
 
   const [loading, setLoading] = useState(false);
-  const [report, setReport]   = useState({
-    income:   { sections: [], total: 0, count: 0 },
-    expenses: { sections: [], total: 0, count: 0 },
-    summary:  { totalIncome: 0, totalExpenses: 0, netProfit: 0, resultLabel: "Net Profit" },
-    exclusions:  [],
-    reportBasis: "",
-  });
-  const [filters, setFilters] = useTabState("/accounts/income-statement:filters", () => ({ startDate: firstDayOfMonth(), endDate: todayString(), propertyId: "" }));
+  const [report, setReport]   = useState(EMPTY_REPORT);
+  // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
+  // and lets closing a tab clear its own state.
+  const { pathname: tabRoute } = useLocation();
+  const [filters, setFilters] = useTabState(`${tabRoute}:filters`, () => ({ startDate: firstDayOfMonth(), endDate: todayString(), propertyId: "" }));
 
   // Stable option array — avoids busting AppSelect's internal useMemo on every render
   const propertyOptions = useMemo(() => properties.map((p) => ({ value: p._id, label: `${p.propertyCode} – ${p.propertyName}` })), [properties]);
@@ -206,21 +213,28 @@ const IncomeStatementReport = () => {
     [properties]
   );
 
+  const loadReportReqRef = useRef(0);
   const loadReport = useCallback(async () => {
     if (!businessId) return;
+    const requestId = ++loadReportReqRef.current;
     setLoading(true);
     try {
       const params = { business: businessId, startDate: filters.startDate, endDate: filters.endDate };
       if (filters.propertyId) params.propertyId = filters.propertyId;
-      setReport(await getIncomeStatementReport(params));
+      const data = await getIncomeStatementReport(params);
+      if (requestId !== loadReportReqRef.current) return; // superseded by a newer request
+      setReport(data);
     } catch (err) {
       toast.error(err?.response?.data?.error || err?.message || "Failed to load income statement");
     } finally {
-      setLoading(false);
+      if (requestId === loadReportReqRef.current) setLoading(false);
     }
   }, [businessId, filters.startDate, filters.endDate, filters.propertyId]);
 
   useEffect(() => { loadReport(); }, [loadReport]);
+  // loading without blanking: a new range keeps the last report faded until the new one arrives
+  const reportRows = useMemo(() => (report === EMPTY_REPORT ? undefined : [report]), [report]);
+  const { stale, showSpinner, spinnerVisible } = useStaleRows(reportRows, loading);
 
   // ── Export CSV ────────────────────────────────────────────────────────────
   const handleExportCSV = () => {
@@ -433,14 +447,15 @@ const IncomeStatementReport = () => {
           </div>
         </div>
 
+        {stale && <TableProgressBar />}
         {/* ── Scrollable body ───────────────────────────────────────────────── */}
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {loading ? (
-            <div className="flex h-40 items-center justify-center text-[11px] font-semibold text-slate-400">
+          {showSpinner ? (
+            <div className={`flex h-40 items-center justify-center text-[11px] font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>
               Loading income statement…
             </div>
           ) : (
-            <>
+            <div className={stale ? STALE_BODY_CLASS : undefined}>
               {/* ── Two-column layout ───────────────────────────────────────── */}
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
 
@@ -549,7 +564,7 @@ const IncomeStatementReport = () => {
                   </ul>
                 </div>
               )}
-            </>
+            </div>
           )}
         </div>
       </div>

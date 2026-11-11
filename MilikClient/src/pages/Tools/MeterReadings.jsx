@@ -57,6 +57,7 @@ import {
   voidMeterReading,
 } from "../../redux/apiCalls";
 import { useTerms } from "../../hooks/useTerm";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 
@@ -193,7 +194,7 @@ const getStatusLabel = (reading) => {
 };
 
 const MeterReadings = () => {
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useTabState("/meter-readings:pageSize", 50);
   const confirm = useConfirm();
   const dispatch = useDispatch();
   const currentCompany = useSelector(selectCurrentCompany);
@@ -839,9 +840,9 @@ const MeterReadings = () => {
     });
   }, [readings, appliedFilters]);
 
-  useEffect(() => {
+  useChangeEffect(() => {
     setCurrentPage(1);
-  }, [appliedFilters, readings]);
+  }, [appliedFilters]);
 
   const totalPages = Math.max(1, Math.ceil(filteredReadings.length / pageSize));
   const currentSafePage = Math.min(currentPage, totalPages);

@@ -163,13 +163,13 @@ const ChartOfAccounts = () => {
   const [loading,             setLoading]           = useState(false);
   const [refreshing,          setRefreshing]        = useState(false);
   const [saving,              setSaving]            = useState(false);
-  const [showControlAccounts, setShowControlAccounts] = useState(true);
-  const [typeFilter,          setTypeFilter]        = useState("");
-  const [statusFilter,        setStatusFilter]      = useState("");
+  const [showControlAccounts, setShowControlAccounts] = useTabState(`${activityBase}:showControlAccounts`, true);
+  const [typeFilter,          setTypeFilter]        = useTabState(`${activityBase}:typeFilter`, "");
+  const [statusFilter,        setStatusFilter]      = useTabState(`${activityBase}:statusFilter`, "");
   // Hides zero-balance accounts by default — most of a fresh/system-seeded Chart of Accounts is unused
   // stub accounts; "With Balances Only" shows what's actually in use, "All Accounts" shows the full
   // structure for anyone managing it.
-  const [balanceFilter,       setBalanceFilter]     = useState("withBalances");
+  const [balanceFilter,       setBalanceFilter]     = useTabState(`${activityBase}:balanceFilter`, "withBalances");
   const [selectedIds,         setSelectedIds]       = useState([]);
   const [showForm,            setShowForm]          = useState(false);
   const [editingAccountId,    setEditingAccountId]  = useState(null);

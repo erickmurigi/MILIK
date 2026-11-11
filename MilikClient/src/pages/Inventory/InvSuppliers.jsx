@@ -6,12 +6,16 @@ import { FaEdit, FaPlus, FaRedoAlt, FaSearch, FaTimes, FaTrash, FaTruck, FaSyncA
 import { toast } from "react-toastify";
 import { useConfirm } from "../../context/ConfirmContext";
 import InventoryShell from "./InventoryShell";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import TableProgressBar from "../../components/common/TableProgressBar";
 import { inventoryApi } from "../../services/inventoryApi";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import { inputClass, labelClass } from "../../utils/formStyles";
+
+const EMPTY_ROWS = [];
 
 const emptyForm = () => ({ name: "", contactName: "", phone: "", email: "", kraPin: "", address: "", notes: "" });
 
@@ -30,7 +34,7 @@ const InvSuppliers = () => {
   const [bulkWorking, setBulkWorking] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
 
-  const { data: suppData, isLoading: loading, error, refetch } = useQuery({
+  const { data: suppData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: ['inv-suppliers', debSearch, page, pageSize],
     queryFn: async () => {
       const res = await inventoryApi.listSuppliers({ search: debSearch, page, limit: pageSize });
@@ -42,7 +46,8 @@ const InvSuppliers = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load suppliers"); }, [error]);
 
-  const suppliers = suppData?.suppliers ?? [];
+  const suppliers = suppData?.suppliers ?? EMPTY_ROWS;
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(suppliers, loading, isPlaceholderData);
   const total = suppData?.total ?? 0;
 
   // Selection
@@ -181,11 +186,12 @@ const InvSuppliers = () => {
                 <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
                 <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Action</th>
               </tr>
+              {stale && <TableProgressBar colSpan={8} />}
             </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={8} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !suppliers.length ? (
+            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
+              {showSpinner ? (
+                <tr><td colSpan={8} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              ) : !displayRows.length ? (
                 <tr>
                   <td colSpan={8} className="px-3 py-14 text-center">
                     <FaTruck className="mx-auto mb-2 text-3xl text-slate-300" />
@@ -197,7 +203,7 @@ const InvSuppliers = () => {
                     )}
                   </td>
                 </tr>
-              ) : suppliers.map((s) => {
+              ) : displayRows.map((s) => {
                 const isSelected = selectedIds.has(s._id);
                 return (
                   <tr key={s._id}

@@ -17,6 +17,7 @@ import StatusBadge from "../../components/common/StatusBadge";
 import { saleApi, fmtKES } from "../../services/propertySaleApi";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTerms } from "../../hooks/useTerm";
+import { useTabState } from "../../hooks/useTabState";
 import { blankListingForm, listingFormFromRow } from "../../utils/saleListingForm";
 import SaleListingFormModal from "./SaleListingFormModal";
 import SaleProjectFormModal from "./SaleProjectFormModal";
@@ -99,13 +100,15 @@ const SaleProjectDetail = () => {
   const UNIT_COLS = useMemo(() => unitTableCols(T, usesAdvocates), [T, usesAdvocates]);
   const renderUnitRowBound = useCallback((row) => renderUnitRow(row, usesAdvocates), [usesAdvocates]);
 
-  const [tab, setTab] = useState("units");
+  // view + filters survive a tab switch; keyed by this project's own route so closing the tab clears them
+  const tabKey = `/sale/projects/${id}`;
+  const [tab, setTab] = useTabState(`${tabKey}:tab`, "units");
   const [photoBusy, setPhotoBusy] = useState(false);
-  const [view, setView] = useState("grid");
-  const [statusFilt, setStatusFilt] = useState("");
-  const [blockFilt, setBlockFilt] = useState("");
-  const [search, setSearch] = useState("");
-  const [selectedId, setSelectedId] = useState(null);
+  const [view, setView] = useTabState(`${tabKey}:view`, "grid");
+  const [statusFilt, setStatusFilt] = useTabState(`${tabKey}:statusFilt`, "");
+  const [blockFilt, setBlockFilt] = useTabState(`${tabKey}:blockFilt`, "");
+  const [search, setSearch] = useTabState(`${tabKey}:search`, "");
+  const [selectedId, setSelectedId] = useTabState(`${tabKey}:selectedId`, null);
   const [modal, setModal] = useState(null); // "project" | "generate" | "bulk" | "assign"
   const [unitModal, setUnitModal] = useState(null); // { editingId, initial } while the create/edit unit modal is open
   const [busy, setBusy] = useState(false);
@@ -150,8 +153,8 @@ const SaleProjectDetail = () => {
 
   const selected = useMemo(() => (selectedId ? units.find((u) => u._id === selectedId) || null : null), [units, selectedId]);
   const isSelected = useCallback((row) => row._id === selectedId, [selectedId]);
-  const handleSelect = useCallback((uid) => setSelectedId((prev) => (prev === uid ? null : uid)), []);
-  const handleRowClick = useCallback((row) => setSelectedId((prev) => (prev === row._id ? null : row._id)), []);
+  const handleSelect = useCallback((uid) => setSelectedId((prev) => (prev === uid ? null : uid)), [setSelectedId]);
+  const handleRowClick = useCallback((row) => setSelectedId((prev) => (prev === row._id ? null : row._id)), [setSelectedId]);
   const closeModal = useCallback(() => setModal(null), []);
 
   const archived = project?.status === "archived";
@@ -259,7 +262,7 @@ const SaleProjectDetail = () => {
     } finally {
       setBusy(false);
     }
-  }, [confirm, invalidate, id, T.saleUnit, T.saleProject, T.saleListing, T.saleOffers, T.saleDeals]);
+  }, [confirm, invalidate, id, setSelectedId, T.saleUnit, T.saleProject, T.saleListing, T.saleOffers, T.saleDeals]);
 
   const backLink = (
     <Link to="/sale/projects" className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0B3B2E] hover:underline">

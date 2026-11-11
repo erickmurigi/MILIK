@@ -539,7 +539,7 @@ const CarWashLoyalty = () => {
   // ── View state ───────────────────────────────────────────────────────────
   const [tab, setTab]             = useTabState("/carwash/loyalty:tab", "customers");
   const [search, setSearch]       = useTabState("/carwash/loyalty:search", "");
-  const [debouncedSearch, setDebouncedSearch] = useTabState("/carwash/loyalty:debouncedSearch", "");
+  const [debouncedSearch, setDebouncedSearch] = useState(search) // starts at the remembered search: a pending debounce dies with the page, so a revisit must not query a stale term;
   const [page, setPage]           = useTabState("/carwash/loyalty:page", 1);
   const [pageSize, setPageSize]   = useTabState("/carwash/loyalty:pageSize", 50);
   const [dormantDays, setDormantDays] = useTabState("/carwash/loyalty:dormantDays", 0);
@@ -590,7 +590,7 @@ const CarWashLoyalty = () => {
     () => ["cw-loyalty-customers", businessId, debouncedSearch, page, pageSize, dormantDays],
     [businessId, debouncedSearch, page, pageSize, dormantDays]
   );
-  const { data: custData, isLoading, error, refetch } = useQuery({
+  const { data: custData, isLoading, error, refetch, isPlaceholderData } = useQuery({
     queryKey: customersKey,
     queryFn: () => carWashApi.listLoyaltyCustomers({
       search: debouncedSearch || undefined,
@@ -930,6 +930,7 @@ const CarWashLoyalty = () => {
                 rows={customers}
                 rowKey="_id"
                 loading={isLoading}
+                refreshing={isPlaceholderData}
                 empty={error ? "Failed to load customers" : debouncedSearch ? "Try a different search term" : "Register a customer or create a job — plates enrol automatically"}
                 minWidth="760px"
                 checkboxes
