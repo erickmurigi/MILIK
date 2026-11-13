@@ -428,11 +428,18 @@ const SaleListings = () => {
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["sale-listings", biz] }),
             queryClient.invalidateQueries({ queryKey: ["sale-listings-ref", biz] }),
+            // units imported into a project change its unit counts and unit list
+            ...(rows.some((r) => r.project) ? [
+              queryClient.invalidateQueries({ queryKey: ["sale-projects", biz] }),
+              queryClient.invalidateQueries({ queryKey: ["sale-project", biz] }),
+              queryClient.invalidateQueries({ queryKey: ["sale-project-units", biz] }),
+            ] : []),
           ]);
           return res;
         }}
         previewCols={[
-          { header: "Title",        render: (r) => <span className="font-semibold">{r.title}</span> },
+          { header: "Title",        render: (r) => <span className="font-semibold">{r.title || (r.project ? `${r.project} – ${r.unitNumber}` : "")}</span> },
+          { header: "Project / Unit", render: (r) => (r.project ? [r.project, r.block, r.unitNumber].filter(Boolean).join(" · ") : "Standalone") },
           { header: "Type",         render: (r) => r.propertyType },
           { header: "Location",     render: (r) => [r.town, r.county].filter(Boolean).join(", ") || "—" },
           { header: "Asking Price", render: (r) => <span className="font-mono">{Number(r.askingPrice).toLocaleString()}</span> },

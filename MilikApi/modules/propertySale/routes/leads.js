@@ -1,6 +1,7 @@
 import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { listLeads, getPipeline, getLead, createLead, updateLead, deleteLead, convertLead, convertLeadToOffer, sendLeadSms, sendLeadEmail } from "../controllers/leadsController.js";
+import { bulkImportLeads } from "../controllers/bulkImportController.js";
 import { attachAgentScope } from "../middleware/agentScope.js";
 
 const router = express.Router();
@@ -11,6 +12,7 @@ router.get("/pipeline", requireCompanyPermission("sale-crm-leads", "view",   "pr
 router.get("/",         requireCompanyPermission("sale-crm-leads", "view",   "propertySale"), listLeads);
 router.get("/:id",      requireCompanyPermission("sale-crm-leads", "view",   "propertySale"), getLead);
 router.post("/",        requireCompanyPermission("sale-crm-leads", "create", "propertySale"), createLead);
+router.post("/bulk",    requireCompanyPermission("sale-crm-leads", "create", "propertySale"), bulkImportLeads);
 router.put("/:id",      requireCompanyPermission("sale-crm-leads", "update", "propertySale"), updateLead);
 router.delete("/:id",   requireCompanyPermission("sale-crm-leads", "update", "propertySale"), deleteLead);
 router.patch("/:id/convert",          requireCompanyPermission("sale-crm-leads", "update", "propertySale"), convertLead);

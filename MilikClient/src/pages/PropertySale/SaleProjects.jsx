@@ -12,6 +12,7 @@ import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import StatusBadge from "../../components/common/StatusBadge";
 import { saleApi, fmtKES } from "../../services/propertySaleApi";
+import SaleImportButton from "./SaleImportButton";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTerms } from "../../hooks/useTerm";
@@ -23,6 +24,15 @@ import SaleProjectFormModal from "./SaleProjectFormModal";
 import SaleProjectPanel from "./SaleProjectPanel";
 import SaleProjectProgressBar from "./SaleProjectProgressBar";
 import { PROJECT_STATUS_MAP, errorMessage, fmtPct } from "./SaleProjectShared";
+
+// Import preview: the first rows of the file, before anything is saved
+const PROJECT_IMPORT_PREVIEW = [
+  { header: "Project", render: (r) => <span className="font-semibold">{r.name}</span> },
+  { header: "Location", render: (r) => [r.location, r.town].filter(Boolean).join(", ") || "—" },
+  { header: "Owner", render: (r) => r.owner || "—" },
+  { header: "Agent", render: (r) => r.agent || "—" },
+  { header: "Target Units", render: (r) => (r.targetUnits === "" ? "—" : r.targetUnits) },
+];
 
 const PAGE_SIZE = 50;
 const DEFAULT_STATUS = "active";
@@ -261,6 +271,15 @@ const SaleProjects = () => {
             >
               <FaRedoAlt size={7} className={isFetching ? "animate-spin" : ""} /> Refresh
             </ListToolbar.Button>
+            <SaleImportButton
+              kind="projects"
+              title={`Import ${T.saleProjects}`}
+              entityName={T.saleProject.toLowerCase()}
+              importFn={saleApi.bulkImportProjects}
+              onImported={invalidate}
+              previewCols={PROJECT_IMPORT_PREVIEW}
+              labelField="name"
+            />
             <ListToolbar.Button icon={FaPlus} onClick={() => setFormModal({ project: null })}>
               New {T.saleProject}
             </ListToolbar.Button>

@@ -9,6 +9,7 @@ import {
   getProject, listProjects, listProjectUnits, removeProjectImage, setProjectArchived, updateProject, updateUnitPrices,
   uploadProjectImages,
 } from "../controllers/projectsController.js";
+import { bulkImportProjects } from "../controllers/bulkImportController.js";
 
 const router = express.Router();
 
@@ -22,6 +23,7 @@ const update = requireCompanyPermission("sale-listings", "update", "propertySale
 
 router.get("/",    view,   listProjects);
 router.post("/",   create, createProject);
+router.post("/bulk", create, bulkImportProjects);
 router.get("/:id", view,   getProject);
 router.put("/:id", update, updateProject);
 router.patch("/:id/archive", update, setProjectArchived);

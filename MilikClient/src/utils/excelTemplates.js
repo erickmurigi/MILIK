@@ -2088,7 +2088,7 @@ export const downloadSaleListingsTemplate = ({ types = [], extraColumns = [] } =
   const BUILT_IN_TYPES = ["plot", "house", "apartment", "commercial", "land", "other"];
   const allTypes = [...BUILT_IN_TYPES, ...types.filter((t) => !BUILT_IN_TYPES.includes(t))];
   const headers = [
-    "Title *", "Property Type", "Size", "Size Unit", "Location", "Town",
+    "Title *", "Project", "Unit Number", "Block", "Agent", "Property Type", "Size", "Size Unit", "Location", "Town",
     "County", "Country", "Asking Price *", "Negotiable", "Status",
     "Title Deed Available", "Title Deed Number", "Amenities", "Notes",
     ...extraColumns,
@@ -2096,7 +2096,7 @@ export const downloadSaleListingsTemplate = ({ types = [], extraColumns = [] } =
 
   const dataSheet = XLSX.utils.aoa_to_sheet([headers]);
   dataSheet["!cols"] = [
-    { wch: 30 }, { wch: 16 }, { wch: 10 }, { wch: 12 }, { wch: 25 }, { wch: 18 },
+    { wch: 30 }, { wch: 24 }, { wch: 12 }, { wch: 10 }, { wch: 20 }, { wch: 16 }, { wch: 10 }, { wch: 12 }, { wch: 25 }, { wch: 18 },
     { wch: 18 }, { wch: 14 }, { wch: 16 }, { wch: 12 }, { wch: 18 },
     { wch: 20 }, { wch: 22 }, { wch: 35 }, { wch: 40 },
     ...extraColumns.map(() => ({ wch: 20 })),
@@ -2106,10 +2106,15 @@ export const downloadSaleListingsTemplate = ({ types = [], extraColumns = [] } =
     ["SALE LISTINGS IMPORT INSTRUCTIONS"],
     [""],
     ["REQUIRED FIELDS (marked with *)"],
-    ["• Title: Listing title, e.g. 'Prime 50x100 Plot - Kitengela'"],
+    ["• Title: Listing title, e.g. 'Prime 50x100 Plot - Kitengela' (optional for a unit inside a project: defaults to '<Project> – <Unit Number>')"],
     ["• Asking Price: KES amount — numbers only, no currency symbols"],
     [""],
     ["OPTIONAL FIELDS (leave blank or use – if not available)"],
+    ["• Project: for a unit inside a development — the project's name or number (e.g. PRJ001). The project must already exist (import it first)"],
+    ["• Unit Number: required when Project is filled; must be unique inside the project (e.g. A12, Plot 7)"],
+    ["• Block: optional block/phase inside the project"],
+    ["• Agent: the agent's full name or agent number (e.g. AGT001) — must already exist and be active"],
+    ["  (leave Project / Unit Number / Block blank for a standalone listing; units take the project's location if Location is blank)"],
     [`• Property Type: ${allTypes.join(", ")} (default: plot)`],
     ["• Size: numeric value only (e.g. 50 or 0.5)"],
     ["• Size Unit: sqm, sqft, acres, hectares (default: sqm)"],
@@ -2118,7 +2123,7 @@ export const downloadSaleListingsTemplate = ({ types = [], extraColumns = [] } =
     ["• County: Kenya county"],
     ["• Country: defaults to Kenya"],
     ["• Negotiable: Yes or No (default: Yes)"],
-    ["• Status: available, reserved, under_contract, sold, withdrawn (default: available)"],
+    ["• Status: available or withdrawn (default: available) — reserved / under contract / sold come from offers and deals"],
     ["• Title Deed Available: Yes or No (default: No)"],
     ["• Title Deed Number: LR No. or title deed reference"],
     ["• Amenities: comma-separated — e.g. Borehole, Electricity, Tarmac Road"],
@@ -2131,21 +2136,21 @@ export const downloadSaleListingsTemplate = ({ types = [], extraColumns = [] } =
     [""],
     headers,
     [
-      "Prime 50x100 Plot - Kitengela", "plot", "5000", "sqm", "Acacia Estate", "Kitengela",
+      "Prime 50x100 Plot - Kitengela", "", "", "", "", "plot", "5000", "sqm", "Acacia Estate", "Kitengela",
       "Kajiado", "Kenya", "850000", "Yes", "available",
       "Yes", "LR/12345/678", "Borehole, Electricity, Tarmac Road", "Corner plot",
       ...extraColumns.map(() => ""),
     ],
     [
-      "3BR House - Ruiru", "house", "120", "sqm", "Greenpark", "Ruiru",
-      "Kiambu", "Kenya", "5500000", "No", "available",
-      "No", "", "Parking, Borehole", "Gated community",
+      "", "Kitengela Phase 2", "A12", "Block A", "AGT001", "plot", "450", "sqm", "", "",
+      "", "", "850000", "Yes", "available",
+      "Yes", "", "", "Unit inside a project",
       ...extraColumns.map(() => ""),
     ],
     [""],
     ["IMPORTANT NOTES"],
     ["• Do not rename columns in the Data sheet"],
-    ["• Title and Asking Price are the only required fields"],
+    ["• Title and Asking Price are required (Title is optional for project units)"],
     ["• Maximum 1000 listings per import"],
     ["• Images can be added after import from the listing detail panel"],
   ]);
@@ -2158,7 +2163,7 @@ export const downloadSaleListingsTemplate = ({ types = [], extraColumns = [] } =
     [""],
     ["Size Unit:"], ["sqm"], ["sqft"], ["acres"], ["hectares"],
     [""],
-    ["Status:"], ["available"], ["reserved"], ["under_contract"], ["sold"], ["withdrawn"],
+    ["Status:"], ["available"], ["withdrawn"],
     [""],
     ["Negotiable / Title Deed Available:"], ["Yes"], ["No"],
   ]);
@@ -2199,20 +2204,29 @@ export const parseSaleListingsExcel = (file) =>
           "title", "title *", "property type", "propertytype", "size", "size unit", "sizeunit", "location", "town", "county",
           "country", "asking price", "asking price *", "askingprice", "negotiable", "status", "title deed available",
           "titledeedavailable", "title deed number", "titledeednumber", "amenities", "notes",
+          "project", "unit number", "unitnumber", "block", "agent",
         ]);
-        const VALID_STATUSES = ["available", "reserved", "under_contract", "sold", "withdrawn"];
+        // reserved / under_contract / sold are set by offers and deals, never imported (the server refuses them too)
+        const VALID_STATUSES = ["available", "withdrawn"];
 
         const seenTitles = new Set();
         const valid = [], errors = [];
 
         rows.forEach((row, i) => {
           const get   = (...keys) => { for (const k of keys) { const v = strip(row[k]); if (v) return v; } return ""; };
+          const project    = get("Project", "project");
+          const unitNumber = get("Unit Number", "unitNumber");
+          const block      = get("Block", "block");
+          const agent      = get("Agent", "agent");
+          // a project unit's title defaults on the server to "<Project> – <Unit Number>"
           const title = get("Title *", "Title", "title");
           const priceRaw = get("Asking Price *", "Asking Price", "askingPrice");
           const price    = num(priceRaw);
           const rowErrors = [];
 
-          if (!title) rowErrors.push("Title is required");
+          if (!title && !(project && unitNumber)) rowErrors.push("Title is required (or a Project and Unit Number)");
+          if (project && !unitNumber) rowErrors.push("Unit Number is required when Project is filled");
+          if (!project && (unitNumber || block)) rowErrors.push("Unit Number / Block need a Project");
           if (!priceRaw) rowErrors.push("Asking Price is required");
           else if (price === null || price < 0) rowErrors.push("Asking Price must be a valid number ≥ 0");
 
@@ -2226,12 +2240,14 @@ export const parseSaleListingsExcel = (file) =>
           if (!VALID_STATUSES.includes(status))       rowErrors.push(`Invalid Status: ${status}`);
           if (sizeRaw && sizeVal === null)             rowErrors.push("Size must be a number when provided");
 
-          if (title && seenTitles.has(title.toLowerCase()))
-            rowErrors.push("Duplicate Title within file");
-          if (title) seenTitles.add(title.toLowerCase());
+          // in-file duplicates: a project unit by project + unit number, a standalone listing by title
+          const dupKey = project ? `u:${project.toLowerCase()}|${unitNumber.toLowerCase()}` : title ? `t:${title.toLowerCase()}` : "";
+          if (dupKey && seenTitles.has(dupKey))
+            rowErrors.push(project ? "Duplicate Project + Unit Number within file" : "Duplicate Title within file");
+          if (dupKey) seenTitles.add(dupKey);
 
           if (rowErrors.length) {
-            errors.push({ row: i + 2, title, errors: rowErrors });
+            errors.push({ row: i + 2, title: title || (project ? `${project} ${unitNumber}` : ""), errors: rowErrors });
           } else {
             const amenitiesRaw = get("Amenities", "amenities");
             const extra = {};
@@ -2242,6 +2258,8 @@ export const parseSaleListingsExcel = (file) =>
             });
             valid.push({
               title,
+              ...(project && { project, unitNumber, block }),
+              ...(agent && { agent }),
               propertyType,
               size:               sizeVal,
               sizeUnit,

@@ -8,6 +8,7 @@ import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
 import PaginationBar from "../../components/PaginationBar";
 import { saleApi } from "../../services/propertySaleApi";
+import SaleImportButton from "./SaleImportButton";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
@@ -19,6 +20,15 @@ import { useTerms } from "../../hooks/useTerm";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
+
+// Import preview: the first rows of the file, before anything is saved
+const OWNER_IMPORT_PREVIEW = [
+  { header: "Full Name", render: (r) => <span className="font-semibold">{r.fullName}</span> },
+  { header: "Phone", render: (r) => r.phone || "—" },
+  { header: "ID / Passport", render: (r) => r.idNumber || "—" },
+  { header: "Bank", render: (r) => [r.bankName, r.accountNumber].filter(Boolean).join(" · ") || "—" },
+  { header: "Status", render: (r) => r.status || "active" },
+];
 
 const PAGE_SIZE = 50;
 
@@ -270,6 +280,14 @@ const SaleOwners = () => {
             <button type="button" onClick={() => queryClient.invalidateQueries({ queryKey: ["sale-owners", biz] })} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
               <FaRedoAlt size={8} className={isFetching ? "animate-spin" : ""} /> Refresh
             </button>
+            <SaleImportButton
+              kind="owners"
+              title={`Import ${T.saleOwners}`}
+              entityName={T.saleOwner.toLowerCase()}
+              importFn={saleApi.bulkImportOwners}
+              onImported={invalidate}
+              previewCols={OWNER_IMPORT_PREVIEW}
+            />
             <button type="button" onClick={openCreate} className="inline-flex h-7 items-center gap-1 bg-[#0B3B2E] px-3 text-xs font-bold text-white hover:bg-[#0A3127]">
               <FaPlus size={8} /> New {T.saleOwner}
             </button>

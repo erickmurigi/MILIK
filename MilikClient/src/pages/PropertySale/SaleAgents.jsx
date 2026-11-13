@@ -9,6 +9,7 @@ import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
 import PaginationBar from "../../components/PaginationBar";
 import { saleApi, fmtKES } from "../../services/propertySaleApi";
+import SaleImportButton from "./SaleImportButton";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
@@ -22,6 +23,14 @@ import { selectAllUsers } from "../../redux/selectors";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
+
+// Import preview: the first rows of the file, before anything is saved
+const AGENT_IMPORT_PREVIEW = [
+  { header: "Full Name", render: (r) => <span className="font-semibold">{r.fullName}</span> },
+  { header: "Phone", render: (r) => r.phone || "—" },
+  { header: "Commission", render: (r) => (r.commissionRate === "" || r.commissionRate == null ? "Default" : `${r.commissionRate}${(r.commissionType || "percentage") === "percentage" ? "%" : " flat"}`) },
+  { header: "Status", render: (r) => r.status || "active" },
+];
 
 const PAGE_SIZE = 50;
 
@@ -298,6 +307,14 @@ const SaleAgents = () => {
             <button type="button" onClick={() => queryClient.invalidateQueries({ queryKey: ["sale-agents", biz] })} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
               <FaRedoAlt size={8} className={isFetching ? "animate-spin" : ""} /> Refresh
             </button>
+            <SaleImportButton
+              kind="agents"
+              title={`Import ${T.saleAgents}`}
+              entityName={T.saleAgent.toLowerCase()}
+              importFn={saleApi.bulkImportAgents}
+              onImported={invalidate}
+              previewCols={AGENT_IMPORT_PREVIEW}
+            />
             <button type="button" onClick={openCreate} className="inline-flex h-7 items-center gap-1 bg-[#0B3B2E] px-3 text-xs font-bold text-white hover:bg-[#0A3127]">
               <FaPlus size={8} /> New {T.saleAgent}
             </button>

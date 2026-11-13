@@ -943,12 +943,24 @@ const AddReceipt = () => {
     }
   }, [isSaving, canSaveReceipt, currentCompany, formData, isDirectToLandlord, isDepositApplied, depositInfo, isCompanyLandlordMode, selectedTenant, allocationPreview, derivedPaymentType, refRequired, refLabel, manualSelectionMode, priorityInvoiceKeys, prepaymentLines, creditOnAccountMode, prefilledCollectionId, prefilledAccountReference, prefilledMsisdn, prefilledPayerName, isInstantMode, dispatch, clearReceiptDraft, navigate, backToPath]);
 
+  // The tenant's true NET position — same authoritative field the Customers list shows (computed
+  // server-side from scratch every time: outstanding invoices minus any unapplied/floating credit).
+  // balanceSummary.balance, by contrast, is only ever a sum of this tenant's open invoices' own
+  // outstanding amounts (each floored at 0, so the total can never go negative) — correct for driving
+  // the Receipt Allocation Preview below (which invoice gets how much of THIS payment), but wrong to
+  // show as "what this tenant owes," since it's blind to an existing credit sitting unapplied on
+  // their account. Without this, a tenant whose invoice shows "partially paid, 170 outstanding" but
+  // who already has an unapplied 170 credit elsewhere would show "Amount Due: Ksh 170" here while the
+  // Customers list correctly shows them as fully settled — exactly the mismatch that must never happen.
+  // Falls back to balanceSummary.balance only if the tenant record hasn't loaded yet.
+  const netAmountDue = Number(selectedTenant?.balance ?? balanceSummary.balance);
+
   const amountDueColor =
     !formData.tenantId
       ? "border-slate-200 bg-slate-50 text-slate-400"
-      : balanceSummary.balance > 0.009
+      : netAmountDue > 0.009
       ? "border-red-200 bg-red-50 text-red-700"
-      : balanceSummary.balance < -0.009
+      : netAmountDue < -0.009
       ? "border-emerald-200 bg-emerald-50 text-emerald-700"
       : "border-slate-200 bg-slate-50 text-slate-500";
 
@@ -1057,11 +1069,11 @@ const AddReceipt = () => {
                   {/* Amount Due — read-only */}
                   <div>
                     <label className={labelClass}>Amount Due</label>
-                    <div className="flex h-7 items-center border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-900">
+                    <div className={`flex h-7 items-center border px-2.5 text-xs font-bold ${amountDueColor}`}>
                       {formData.tenantId
-                        ? balanceSummary.balance < -0.009
-                          ? `Ksh ${Math.abs(balanceSummary.balance).toLocaleString()} CR`
-                          : `Ksh ${balanceSummary.balance.toLocaleString()}`
+                        ? netAmountDue < -0.009
+                          ? `Ksh ${Math.abs(netAmountDue).toLocaleString()} CR`
+                          : `Ksh ${netAmountDue.toLocaleString()}`
                         : <span className="text-[12px] font-normal">Select tenant</span>}
                     </div>
                   </div>
@@ -1257,13 +1269,18 @@ const AddReceipt = () => {
                 </div>
               </div>
 
-              {/* ── EXISTING CREDIT BANNER ── */}
-              {formData.tenantId && balanceSummary.balance < -0.009 && !creditOnAccountMode && (
+              {/* ── EXISTING CREDIT BANNER ──
+                  Was keyed off balanceSummary.balance, which is a sum of per-invoice outstanding
+                  amounts (each floored at 0) — structurally incapable of ever going negative, so this
+                  banner could never actually render regardless of whether the tenant genuinely had an
+                  unapplied credit sitting on their account. netAmountDue (the server-computed net
+                  balance, same field the Customers list uses) is the real signal for that. */}
+              {formData.tenantId && netAmountDue < -0.009 && !creditOnAccountMode && (
                 <div className="mb-3 flex items-start gap-3 border border-emerald-200 bg-emerald-50 px-4 py-3">
                   <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center bg-emerald-200 text-emerald-800 font-bold text-xs">CR</div>
                   <div className="flex-1">
                     <p className="text-sm font-bold text-emerald-800">
-                      This tenant has KES {Math.abs(balanceSummary.balance).toLocaleString("en-KE", { minimumFractionDigits: 2 })} credit on account
+                      This tenant has KES {Math.abs(netAmountDue).toLocaleString("en-KE", { minimumFractionDigits: 2 })} credit on account
                     </p>
                     <p className="mt-0.5 text-xs text-emerald-700">
                       The credit is held in 2130 Unallocated Receipts and will be applied to open invoices. New receipt will be allocated after the credit is consumed.

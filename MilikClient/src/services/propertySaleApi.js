@@ -22,6 +22,7 @@ export const saleApi = {
   listProjects: async (params = {}) => unwrapPage(await adminRequests.get("/sale/projects", { params })),
   getProject: async (id) => unwrap(await adminRequests.get(`/sale/projects/${id}`)),
   createProject: async (payload) => unwrap(await adminRequests.post("/sale/projects", payload)),
+  bulkImportProjects: async (rows) => (await adminRequests.post("/sale/projects/bulk", rows))?.data,
   updateProject: async (id, payload) => unwrap(await adminRequests.put(`/sale/projects/${id}`, payload)),
   archiveProject: async (id, archived) => unwrap(await adminRequests.patch(`/sale/projects/${id}/archive`, { archived })),
   deleteProject: async (id) => (await adminRequests.delete(`/sale/projects/${id}`))?.data,
@@ -54,6 +55,7 @@ export const saleApi = {
   listAgents: async (params = {}) => unwrapPage(await adminRequests.get("/sale/agents", { params })),
   getAgent: async (id, params = {}) => unwrap(await adminRequests.get(`/sale/agents/${id}`, { params })),
   createAgent: async (payload) => unwrap(await adminRequests.post("/sale/agents", payload)),
+  bulkImportAgents: async (rows) => (await adminRequests.post("/sale/agents/bulk", rows))?.data,
   updateAgent: async (id, payload) => unwrap(await adminRequests.put(`/sale/agents/${id}`, payload)),
   deleteAgent: async (id) => unwrap(await adminRequests.delete(`/sale/agents/${id}`)),
 
@@ -61,6 +63,7 @@ export const saleApi = {
   listOwners: async (params = {}) => unwrapPage(await adminRequests.get("/sale/owners", { params })),
   getOwner: async (id, params = {}) => unwrap(await adminRequests.get(`/sale/owners/${id}`, { params })),
   createOwner: async (payload) => unwrap(await adminRequests.post("/sale/owners", payload)),
+  bulkImportOwners: async (rows) => (await adminRequests.post("/sale/owners/bulk", rows))?.data,
   updateOwner: async (id, payload) => unwrap(await adminRequests.put(`/sale/owners/${id}`, payload)),
   deleteOwner: async (id) => unwrap(await adminRequests.delete(`/sale/owners/${id}`)),
 
@@ -211,6 +214,7 @@ export const saleApi = {
   listLeads:           async (params = {}) => unwrapPage(await adminRequests.get("/sale/leads",                   { params })),
   getLead:             async (id, params = {}) => unwrap(await adminRequests.get(`/sale/leads/${id}`,              { params })),
   createLead:          async (payload)    => unwrap(await adminRequests.post("/sale/leads",                       payload)),
+  bulkImportLeads:     async (rows)       => (await adminRequests.post("/sale/leads/bulk", rows))?.data,
   updateLead:          async (id, payload) => unwrap(await adminRequests.put(`/sale/leads/${id}`,                 payload)),
   deleteLead:          async (id)         => unwrap(await adminRequests.delete(`/sale/leads/${id}`)),
   convertLead:         async (id, payload) => unwrap(await adminRequests.patch(`/sale/leads/${id}/convert`,       payload)),

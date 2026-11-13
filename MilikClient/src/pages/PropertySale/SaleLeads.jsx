@@ -11,6 +11,7 @@ import { toast } from "react-toastify";
 import PropertySaleShell from "./PropertySaleShell";
 import PaginationBar from "../../components/PaginationBar";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
+import SaleImportButton from "./SaleImportButton";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
@@ -28,6 +29,15 @@ import { exportAfterFetch, fetchAllPages, printAfterFetch, shortDate } from "./s
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
 // SaleActivityFormModal.jsx / AppSelect.jsx's label and selected-value weight).
+// Import preview: the first rows of the file, before anything is saved
+const LEAD_IMPORT_PREVIEW = [
+  { header: "Full Name", render: (r) => <span className="font-semibold">{r.fullName}</span> },
+  { header: "Phone / Email", render: (r) => r.phone || r.email || "—" },
+  { header: "Source", render: (r) => r.source || "walk_in" },
+  { header: "Status", render: (r) => r.status || "new" },
+  { header: "Agent", render: (r) => r.agent || "—" },
+];
+
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
 
@@ -719,6 +729,14 @@ export default function SaleLeads() {
               <>
                 <SalePrintButton onClick={printReport} busy={printing} disabled={isLoading || total === 0} />
                 <SaleExportButton onClick={exportReport} busy={exporting} disabled={isLoading || total === 0} />
+                <SaleImportButton
+                  kind="leads"
+                  title={`Import ${T.saleLeads}`}
+                  entityName={T.saleLead.toLowerCase()}
+                  importFn={saleApi.bulkImportLeads}
+                  onImported={invalidate}
+                  previewCols={LEAD_IMPORT_PREVIEW}
+                />
                 <ListToolbar.Button icon={FaPlus} onClick={openCreate}>
                   Add {T.saleLead}
                 </ListToolbar.Button>
