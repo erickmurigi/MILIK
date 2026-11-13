@@ -8,6 +8,16 @@ import SaleProject from "../models/SaleProject.js";
 import SaleLead, { LEAD_STATUSES } from "../models/SaleLead.js";
 import { cleanAttributes } from "../services/listingAttributes.js";
 import { resolveActiveBusinessId, currentUserId, reserveSequentialNumberBlock } from "../services/businessScope.js";
+import { resolvePhone } from "../../../utils/phone.js";
+
+// Phone cells: Excel drops the leading 0 (712345678), people type 254… / +254… — all become 0712345678
+// before validation and duplicate matching. Buyers and leads may be abroad, so a +country number is
+// accepted for them; owners and agents follow the Kenyan rule used for tenants and landlords.
+const takePhone = (row, field, label, options) => {
+  const { value, error } = resolvePhone(row[field], options);
+  if (error) throw new Error(`${label}: ${error}`);
+  row[field] = value;
+};
 
 const LISTING_PROPERTY_TYPES = ["plot", "house", "apartment", "commercial", "land", "other"];
 const LISTING_SIZE_UNITS     = ["sqm", "sqft", "acres", "hectares"];
@@ -409,6 +419,7 @@ const bulkImportBuyersHandler = async (req, res, next) => {
       try {
         if (isBlank(row.fullName))
           throw new Error("Full Name is required");
+        takePhone(row, "phone", "Phone", { allowInternational: true });
         if (!isBlank(row.source)) {
           const src = sourceValue(row.source);
           if (!allowedSources.has(src)) throw new Error(`Invalid Source: ${row.source} (add it in Sale Settings first)`);
@@ -524,6 +535,8 @@ const bulkImportOwnersHandler = async (req, res, next) => {
       const row = raw && typeof raw === "object" ? raw : {};
       try {
         if (isBlank(row.fullName)) throw new Error("Full Name is required");
+        takePhone(row, "phone", "Phone");
+        takePhone(row, "mobileNumber", "M-Pesa Number");
         const status = norm(row.status) || "active";
         if (!OWNER_STATUSES.includes(status)) throw new Error(`Invalid Status: ${row.status} (active or inactive)`);
         row.status = status;
@@ -583,6 +596,7 @@ const bulkImportAgentsHandler = async (req, res, next) => {
       const row = raw && typeof raw === "object" ? raw : {};
       try {
         if (isBlank(row.fullName)) throw new Error("Full Name is required");
+        takePhone(row, "phone", "Phone");
         const commissionType = norm(row.commissionType) || "percentage";
         if (!AGENT_COMMISSION_TYPES.includes(commissionType)) throw new Error(`Invalid Commission Type: ${row.commissionType} (percentage or flat)`);
         const commissionRate = optionalNonNegative(row.commissionRate, "Commission Rate");
@@ -739,6 +753,7 @@ const bulkImportLeadsHandler = async (req, res, next) => {
       const row = raw && typeof raw === "object" ? raw : {};
       try {
         if (isBlank(row.fullName)) throw new Error("Full Name is required");
+        takePhone(row, "phone", "Phone", { allowInternational: true });
         if (isBlank(row.phone) && isBlank(row.email)) throw new Error("Phone or Email is required to follow up a lead");
         const source = isBlank(row.source) ? "walk_in" : sourceValue(row.source);
         if (!allowedSources.has(source)) throw new Error(`Invalid Source: ${row.source} (add it in Sale Settings first)`);

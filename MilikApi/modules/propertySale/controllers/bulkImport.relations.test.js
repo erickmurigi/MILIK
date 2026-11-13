@@ -23,10 +23,11 @@ describe("property sales imports with linked records", () => {
   it("imports owners and agents, skipping duplicates by ID / phone / email", async () => {
     const { company, run } = await setup();
     const owners = await run(bulkImportOwners, [
-      { fullName: "Grace Njeri", idNumber: "111", phone: "0711000111", bankName: "KCB", accountNumber: "123" },
+      { fullName: "Grace Njeri", idNumber: "111", phone: "711000111", bankName: "KCB", accountNumber: "123", mobileNumber: "+254 711 000 111" },
       { fullName: "Grace N. (again)", idNumber: "111" },
       { fullName: "" },
       { fullName: "Peter Otieno", status: "retired" },
+      { fullName: "Bad Phone", phone: "12345" },
     ]);
     expect(owners.successful).toHaveLength(1);
     expect(owners.successful[0].ownerNumber).toMatch(/^OWN-/);
@@ -34,17 +35,20 @@ describe("property sales imports with linked records", () => {
       "Duplicate of row 1 in this file",
       "Full Name is required",
       "Invalid Status: retired (active or inactive)",
+      "Phone: Enter one valid mobile number, e.g. 0712 345 678, or - for none",
     ]);
     const saved = await SaleOwner.findOne({ business: company._id }).lean();
-    expect(saved.payeeBank).toMatchObject({ bankName: "KCB", accountNumber: "123" });
+    // Excel dropped the leading 0 and the payout number was typed with +254: both stored as 07…
+    expect(saved.phone).toBe("0711000111");
+    expect(saved.payeeBank).toMatchObject({ bankName: "KCB", accountNumber: "123", mobileNumber: "0711000111" });
 
     // a second import of the same person is recognised as already existing
-    const again = await run(bulkImportOwners, [{ fullName: "Grace Njeri", phone: "0711000111" }]);
+    const again = await run(bulkImportOwners, [{ fullName: "Grace Njeri", phone: "254711000111" }]); // same number, other format
     expect(again.successful).toHaveLength(0);
     expect(again.failed[0].error).toMatch(/already exists as OWN-/);
 
     const agents = await run(bulkImportAgents, [
-      { fullName: "Jane Wanjiru", phone: "0722", commissionRate: "3", commissionType: "percentage" },
+      { fullName: "Jane Wanjiru", phone: "0722000001", commissionRate: "3", commissionType: "percentage" },
       { fullName: "Brian Mutua", commissionType: "flat", commissionRate: "50,000" },
       { fullName: "Over Rate", commissionRate: "150" },
     ]);
@@ -56,12 +60,12 @@ describe("property sales imports with linked records", () => {
 
   it("links projects to owners and agents by name or number, rejecting unknown, ambiguous and inactive ones", async () => {
     const { company, run } = await setup();
-    await run(bulkImportOwners, [{ fullName: "Grace Njeri", phone: "1" }]);
+    await run(bulkImportOwners, [{ fullName: "Grace Njeri", phone: "0711000001" }]);
     const agents = await run(bulkImportAgents, [
-      { fullName: "Jane Wanjiru", phone: "2" },
-      { fullName: "Sam Kip", phone: "3" },
-      { fullName: "Sam Kip", phone: "4" }, // same name, different person
-      { fullName: "Old Agent", phone: "5", status: "inactive" },
+      { fullName: "Jane Wanjiru", phone: "0722000002" },
+      { fullName: "Sam Kip", phone: "0722000003" },
+      { fullName: "Sam Kip", phone: "0722000004" }, // same name, different person
+      { fullName: "Old Agent", phone: "0722000005", status: "inactive" },
     ]);
     const janeNumber = agents.successful.find((a) => a.fullName === "Jane Wanjiru").agentNumber;
 
@@ -90,7 +94,7 @@ describe("property sales imports with linked records", () => {
 
   it("imports units into a project: default title, project location, unique unit numbers, archived projects refused", async () => {
     const { company, run } = await setup();
-    await run(bulkImportAgents, [{ fullName: "Jane Wanjiru", phone: "2" }]);
+    await run(bulkImportAgents, [{ fullName: "Jane Wanjiru", phone: "0722000002" }]);
     const projects = await run(bulkImportProjects, [
       { name: "Kitengela Phase 2", location: "Acacia", town: "Kitengela", county: "Kajiado" },
       { name: "Closed Estate", status: "archived" },
@@ -130,17 +134,18 @@ describe("property sales imports with linked records", () => {
 
   it("imports leads: needs a way to reach them, refuses converted, validates sources and budgets", async () => {
     const { company, run } = await setup();
-    await run(bulkImportAgents, [{ fullName: "Jane Wanjiru", phone: "2" }]);
+    await run(bulkImportAgents, [{ fullName: "Jane Wanjiru", phone: "0722000002" }]);
     const res = await run(bulkImportLeads, [
       { fullName: "Samuel Kiptoo", phone: "0700111222", source: "Referral", status: "Contacted", agent: "Jane Wanjiru", budgetMin: "800,000", budgetMax: "1200000", nextFollowUpDate: "2026-12-05" },
       { fullName: "Aisha Mohamed", email: "AISHA@email.com" },
       { fullName: "No Contact" },
-      { fullName: "Already Bought", phone: "0700999", status: "converted" },
-      { fullName: "Weird Source", phone: "0700888", source: "billboard" },
-      { fullName: "Upside Down", phone: "0700777", budgetMin: "5", budgetMax: "1" },
-      { fullName: "Samuel again", phone: "0700111222" },
+      { fullName: "Already Bought", phone: "0700999999", status: "converted" },
+      { fullName: "Weird Source", phone: "0700888888", source: "billboard" },
+      { fullName: "Upside Down", phone: "0700777777", budgetMin: "5", budgetMax: "1" },
+      { fullName: "Samuel again", phone: "700111222" }, // Excel dropped the 0 - still recognised as Samuel
+      { fullName: "Diaspora Buyer", phone: "+44 7700 900123" },
     ]);
-    expect(res.successful).toHaveLength(2);
+    expect(res.successful).toHaveLength(3);
     expect(res.failed.map((f) => f.error)).toEqual([
       "Phone or Email is required to follow up a lead",
       "Status cannot be converted - import the person as a buyer instead",
@@ -154,5 +159,7 @@ describe("property sales imports with linked records", () => {
     expect(samuel.assignedAgent.fullName).toBe("Jane Wanjiru");
     const aisha = await SaleLead.findOne({ business: company._id, fullName: "Aisha Mohamed" }).lean();
     expect(aisha).toMatchObject({ email: "aisha@email.com", status: "new", source: "walk_in" });
+    const diaspora = await SaleLead.findOne({ business: company._id, fullName: "Diaspora Buyer" }).lean();
+    expect(diaspora.phone).toBe("+447700900123");
   });
 });

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { normalizePhoneForStorage } from "../../../utils/phone.js"; // 712345678 / +254… → 0712345678
 
 export const LEAD_STATUSES = ["new", "contacted", "qualified", "site_visited", "proposal_sent", "negotiating", "converted", "lost"];
 
@@ -7,7 +8,7 @@ const saleLeadSchema = new mongoose.Schema(
     business:           { type: mongoose.Schema.Types.ObjectId, ref: "Company",    required: true },
     leadNumber:         { type: String,  required: true, trim: true },
     fullName:           { type: String,  required: true, trim: true },
-    phone:              { type: String,  trim: true, default: "" },
+    phone:              { type: String,  trim: true, set: normalizePhoneForStorage, default: "" },
     email:              { type: String,  trim: true, lowercase: true, default: "" },
     source:             { type: String,  trim: true,          default: "walk_in" }, // admin-configurable in Sale Settings
     status:             { type: String,  trim: true,          default: "new" }, // fixed set + the business's own Sale Settings pipeline stages (validated in leadsController)

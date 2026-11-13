@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { normalizePhoneForStorage } from "../../../utils/phone.js"; // 712345678 / +254… → 0712345678
 
 const ADVOCATE_STATUSES = ["active", "inactive"];
 
@@ -14,7 +15,7 @@ const saleAdvocateSchema = new mongoose.Schema(
     advocateNumber: { type: String, required: true, trim: true },
     fullName: { type: String, required: true, trim: true },
     firm: { type: String, trim: true, default: "" },
-    phone: { type: String, trim: true, default: "" },
+    phone: { type: String, trim: true, set: normalizePhoneForStorage, default: "" },
     email: { type: String, trim: true, lowercase: true, default: "" },
     idNumber: { type: String, trim: true, default: "" },
     status: { type: String, enum: ADVOCATE_STATUSES, default: "active", index: true },

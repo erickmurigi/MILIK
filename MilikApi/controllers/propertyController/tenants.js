@@ -27,6 +27,7 @@ import { logAuditEvent } from "../../utils/auditLogger.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { createError } from "../../utils/error.js";
 import { computeTenantDepositPositions, resolveTenantDepositAvailable, syncTenantDepositRefundState } from "../../services/tenantDepositService.js";
+import { resolvePhone } from "../../utils/phone.js";
 
 
 const ACTIVE_TENANT_STATUSES = ["active", "overdue"];
@@ -203,15 +204,11 @@ const isPlaceholder = (value) => {
   const s = String(value).trim().toLowerCase();
   return s === "" || s === "-" || s === "--" || s === "n/a" || s === "na" || s === "none";
 };
-const TENANT_PHONE_ERROR = "Enter one valid mobile number, e.g. 0712 345 678, or - for none";
-
+// Shared phone rule (utils/phone.js): 712345678 / 254… / +254… → 0712345678, "-" → no number.
+// Tenants store "no number" as null.
 const resolveTenantPhone = (raw) => {
-  if (isPlaceholder(raw)) return { value: null };
-  const digits = String(raw).replace(/\D/g, "");
-  let local = digits;
-  if (digits.length === 12 && digits.startsWith("254")) local = `0${digits.slice(3)}`;
-  else if (digits.length === 9) local = `0${digits}`;
-  return /^0[17]\d{8}$/.test(local) ? { value: local } : { error: TENANT_PHONE_ERROR };
+  const result = resolvePhone(raw);
+  return result.error ? result : { value: result.value || null };
 };
 
 const normalizeLower = (value) =>

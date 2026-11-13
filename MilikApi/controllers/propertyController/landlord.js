@@ -13,6 +13,7 @@ import { resolveBusinessId } from "../../utils/requestContext.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { createError } from "../../utils/error.js";
 import { sendLandlordPortalInviteEmail } from "../../utils/landlordPortalMailer.js";
+import { resolvePhone, toKenyanMobile } from "../../utils/phone.js";
 
 // Generate unique landlord code within a company
 const generateLandlordCode = async (companyId) => {
@@ -54,27 +55,12 @@ const normalizeImportEmail = (value) => {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Kenyan mobile, stored as 0XXXXXXXXX (the same format tenants use). Accepts 0712…, 712…,
-// 254712… and +254 712…. Returns null when the value is not a valid mobile number.
-const toKenyanMobile = (value) => {
-  const digits = String(value ?? "").replace(/\D/g, "");
-  let local = digits;
-  if (digits.length === 12 && digits.startsWith("254")) local = `0${digits.slice(3)}`;
-  else if (digits.length === 9) local = `0${digits}`;
-  return /^0[17]\d{8}$/.test(local) ? local : null;
-};
-
-const PHONE_ERROR = "Enter one valid mobile number, e.g. 0712 345 678, or - for none";
-
+// Kenyan mobile, stored as 0XXXXXXXXX — the shared rule in utils/phone.js (toKenyanMobile / resolvePhone).
 // A placeholder ("-", blank, omitted, etc. — see isPlaceholder) means the landlord has no
 // phone on record, the same as every other optional identifier field in this file. It is
 // stored as an empty phone. Only a non-placeholder value that still fails to parse as a
 // real Kenyan mobile number is rejected.
-const resolveLandlordPhone = (raw) => {
-  if (isPlaceholder(raw)) return { value: "" };
-  const mobile = toKenyanMobile(String(raw).trim());
-  return mobile ? { value: mobile } : { error: PHONE_ERROR };
-};
+const resolveLandlordPhone = (raw) => resolvePhone(raw);
 const EMAIL_REQUIRED_ERROR = "Email is required. Enter - if the landlord has no email.";
 const EMAIL_INVALID_ERROR = "Enter a valid email address, or - if there is none.";
 

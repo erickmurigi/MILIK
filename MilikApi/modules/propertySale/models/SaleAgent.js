@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { normalizePhoneForStorage } from "../../../utils/phone.js"; // 712345678 / +254… → 0712345678
 
 const COMMISSION_TYPES = ["percentage", "flat"];
 const AGENT_STATUSES = ["active", "inactive"];
@@ -8,7 +9,7 @@ const saleAgentSchema = new mongoose.Schema(
     business: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
     agentNumber: { type: String, required: true, trim: true },
     fullName: { type: String, required: true, trim: true },
-    phone: { type: String, trim: true, default: "" },
+    phone: { type: String, trim: true, set: normalizePhoneForStorage, default: "" },
     email: { type: String, trim: true, lowercase: true, default: "" },
     idNumber: { type: String, trim: true, default: "" },
     commissionRate: { type: Number, min: 0, default: 3 },

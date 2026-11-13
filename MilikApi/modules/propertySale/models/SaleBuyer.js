@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { normalizePhoneForStorage } from "../../../utils/phone.js"; // 712345678 / +254… → 0712345678
 
 const KYC_STATUSES = ["pending", "verified", "rejected"];
 
@@ -8,7 +9,7 @@ const saleBuyerSchema = new mongoose.Schema(
     buyerNumber: { type: String, required: true, trim: true },
     fullName: { type: String, required: true, trim: true },
     idNumber: { type: String, trim: true, default: "" },
-    phone: { type: String, trim: true, default: "" },
+    phone: { type: String, trim: true, set: normalizePhoneForStorage, default: "" },
     email: { type: String, trim: true, lowercase: true, default: "" },
     address: { type: String, trim: true, default: "" },
     nationality: { type: String, trim: true, default: "Kenyan" },
