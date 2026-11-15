@@ -5,6 +5,7 @@ import {
   listDeals, updateDeal, updateLegalStatus, sendDealSms, sendDealEmail,
   uploadDealDocument, deleteDealDocument,
 } from "../controllers/dealsController.js";
+import { confirmDealDeposit, voidDealDepositConfirmation } from "../controllers/depositOnlyController.js";
 import { dealDocumentUpload } from "../middleware/dealDocumentUpload.js";
 import { attachAgentScope } from "../middleware/agentScope.js";
 import { attachAdvocateScope } from "../middleware/advocateScope.js";
@@ -21,6 +22,9 @@ router.patch("/:id/legal-status", requireCompanyPermission("sale-deals", "update
 router.patch("/:id/close", requireCompanyPermission("sale-deals", "process", "propertySale"), closeDeal);
 router.patch("/:id/cancel", requireCompanyPermission("sale-deals", "process", "propertySale"), cancelDeal);
 router.delete("/:id", requireCompanyPermission("sale-deals", "delete", "propertySale"), deleteDeal);
+// Deposit-only deals: the buyer pays the programme; the company confirms the deposit (no cash posting)
+router.post("/:id/deposit-confirmations", requireCompanyPermission("sale-deals", "update", "propertySale"), confirmDealDeposit);
+router.post("/:id/deposit-confirmations/:confirmationId/void", requireCompanyPermission("sale-deals", "process", "propertySale"), voidDealDepositConfirmation);
 router.post("/:id/sms",   requireCompanyPermission("sale-deals", "view", "propertySale"), sendDealSms);
 router.post("/:id/email", requireCompanyPermission("sale-deals", "view", "propertySale"), sendDealEmail);
 router.post("/:id/documents", requireCompanyPermission("sale-deals", "update", "propertySale"), dealDocumentUpload, uploadDealDocument);

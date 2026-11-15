@@ -23,7 +23,7 @@ import { useTabState } from "../../hooks/useTabState";
 import SaleProjectFormModal from "./SaleProjectFormModal";
 import SaleProjectPanel from "./SaleProjectPanel";
 import SaleProjectProgressBar from "./SaleProjectProgressBar";
-import { PROJECT_STATUS_MAP, errorMessage, fmtPct } from "./SaleProjectShared";
+import { PROJECT_STATUS_MAP, DEPOSIT_ONLY_BADGE_CLASS, errorMessage, fmtPct } from "./SaleProjectShared";
 
 // Import preview: the first rows of the file, before anything is saved
 const PROJECT_IMPORT_PREVIEW = [
@@ -57,7 +57,10 @@ const renderProjectRow = (row) => (
   <>
     <td className="px-3 py-1.5 font-mono font-bold text-[#0B3B2E] border-r border-gray-100">{row.projectNumber}</td>
     <td className="px-3 py-1.5 border-r border-gray-100">
-      <span className="block max-w-[220px] truncate font-semibold text-slate-900">{row.name}</span>
+      <span className="flex items-center gap-1.5">
+        <span className="block max-w-[220px] truncate font-semibold text-slate-900">{row.name}</span>
+        {row.collectionMode === "deposit_only" && <span className={DEPOSIT_ONLY_BADGE_CLASS}>Deposit only</span>}
+      </span>
     </td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600 max-w-[160px] truncate">
       {[row.town, row.county].filter(Boolean).join(", ") || row.location || "—"}

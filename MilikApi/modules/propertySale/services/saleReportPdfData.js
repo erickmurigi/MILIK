@@ -66,6 +66,7 @@ const describeFilters = async (business, req) => {
 const receivablesReport = async (business, req) => {
   const asOf = asOfDate(req);
   const dealFilter = await buildDealFilter(req, business, { statuses: ["active", "closed"] });
+  dealFilter.collectionMode = { $ne: "deposit_only" }; // same rule as the on-screen receivables report
   assertWithinCap(await SaleDeal.countDocuments(dealFilter), "Receivables Aging");
   const deals = await SaleDeal.find(dealFilter)
     .select("dealNumber buyer listing agent agreedPrice dealDate status").lean();
@@ -139,14 +140,15 @@ const registerReport = async (business, req) => {
   }
   assertWithinCap(await SaleDeal.countDocuments(filter), "Sales Register");
   const deals = await SaleDeal.find(filter).sort({ dealDate: -1, _id: -1 })
-    .select("dealNumber buyer listing agent agreedPrice dealDate status actualClosingDate titleTransferDate").lean();
+    .select("dealNumber buyer listing agent agreedPrice dealDate status actualClosingDate titleTransferDate collectionMode").lean();
   const [paid, names] = await Promise.all([paidByDeal(business, deals.map((d) => d._id)), loadNames(business, deals)]);
 
   let agreedC = 0, paidC = 0, balanceC = 0, cancelled = 0;
   const rows = deals.map((d) => {
     const listing = names.listings.get(String(d.listing));
     const thisPaidC = cents(paid.get(String(d._id)));
-    const thisBalanceC = d.status === "cancelled" ? 0 : Math.max(cents(d.agreedPrice) - thisPaidC, 0);
+    // a deposit-only deal's balance is paid to the programme, never owed to the company
+    const thisBalanceC = d.status === "cancelled" || d.collectionMode === "deposit_only" ? 0 : Math.max(cents(d.agreedPrice) - thisPaidC, 0);
     paidC += thisPaidC;
     if (d.status === "cancelled") cancelled += 1; else { agreedC += cents(d.agreedPrice); balanceC += thisBalanceC; }
     return {

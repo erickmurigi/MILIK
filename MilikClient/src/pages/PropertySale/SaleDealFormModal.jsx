@@ -1,9 +1,11 @@
 import React, { useState } from "react";
+import { useSelector } from "react-redux";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "react-toastify";
 import Modal from "../../components/common/Modal";
 import AppSelect from "../../components/common/AppSelect";
-import AmountInput from "./AmountInput";
-import { fmtKES } from "../../services/propertySaleApi";
+import CurrencyInput from "../../components/common/CurrencyInput";
+import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import { useTerms, prefixedTerm } from "../../hooks/useTerm";
 import { useConfirm } from "../../context/ConfirmContext";
 import {
@@ -28,6 +30,30 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
   const confirm = useConfirm();
   const [form, setForm] = useState(initial);
   const chargeTypeOptions = (saleSettings?.saleChargeTypes ?? []).filter((c) => c.isActive !== false).map((c) => ({ value: c.code, label: c.name }));
+
+  // Deposit-only: decided by the picked listing's project (same cache entry as the project detail page).
+  // While editing, the deal's own saved mode stands in until the project loads.
+  const biz = useSelector((s) => s.company?.currentCompany?._id);
+  const projectId = listingFormOptions.find((o) => o.value === form.listing)?.project
+    || offer?.listing?.project?._id || offer?.listing?.project || "";
+  const { data: project } = useQuery({
+    queryKey: ["sale-project", biz, projectId],
+    queryFn: () => saleApi.getProject(projectId),
+    enabled: !!biz && !!projectId,
+    staleTime: 5 * 60_000,
+  });
+  const depositOnly = project ? project.collectionMode === "deposit_only" : (!!editingId && initial.collectionMode === "deposit_only");
+  const effectiveDepositPct = form.depositPct === "" || form.depositPct == null ? (project?.defaultDepositPct ?? initial.depositPct ?? 5) : form.depositPct;
+  const depositAmount = round2(((Number(form.agreedPrice) || 0) * (Number(effectiveDepositPct) || 0)) / 100);
+  const depositLocked = Boolean(initial.depositCompletedAt);
+  // Deposit-only deals have no payment plan/schedule/expected closing (they close themselves once the deposit
+  // is confirmed); full-price deals never send the deposit fields.
+  const submit = () => {
+    const { depositPct: _pct, programmeReference, collectionMode: _mode, depositCompletedAt: _done, ...rest } = form;
+    onSubmit(depositOnly
+      ? { ...rest, depositPct: Number(effectiveDepositPct), programmeReference: programmeReference || "", expectedClosingDate: "", scheduleRows: [], releaseScheduleOverrideEnabled: false }
+      : rest);
+  };
 
   // A deposit/count/frequency/first-due-date edit, made AFTER a schedule already exists, asks before
   // touching it — silently regenerating would wipe any rows the user has since hand-edited, and silently
@@ -62,7 +88,7 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
       footer={
         <>
           <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button type="button" onClick={() => onSubmit(form)} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+          <button type="button" onClick={submit} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
             {saving ? "Saving…" : editingId ? `Update ${T.saleDeal}` : `Create ${T.saleDeal}`}
           </button>
         </>
@@ -93,12 +119,25 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
             <AppSelect
               value={form.listing}
               onChange={(v) => setForm((p) => {
-                // Prefill the listing's effective advocate (its own, else its project's) — but only
-                // when the advocate field is still empty, so a manual override is never clobbered by
-                // picking a different listing afterwards.
-                const suggested = listingFormOptions.find((o) => o.value === v)?.advocate;
-                const usable = suggested && advocateFormOptions.some((o) => o.value === suggested);
-                return { ...p, listing: v ?? "", ...(!p.advocate && usable && { advocate: suggested }) };
+                // Prefill from the listing: its effective agent and advocate (its own, else its project's)
+                // and its asking price — each only while that field is still empty (or still holds what the
+                // previously picked listing filled in), so a manual choice is never clobbered.
+                const prev = listingFormOptions.find((o) => o.value === p.listing);
+                const opt = listingFormOptions.find((o) => o.value === v);
+                const advocateOk = opt?.advocate && advocateFormOptions.some((o) => o.value === opt.advocate);
+                const agentOk = opt?.agent && agentFormOptions.some((o) => o.value === opt.agent);
+                const agentWasAuto = !p.agent || p.agent === prev?.agent;
+                const priceWasAuto = !p.agreedPrice || Number(p.agreedPrice) === Number(prev?.askingPrice);
+                return {
+                  ...p,
+                  listing: v ?? "",
+                  ...(!p.advocate && advocateOk && { advocate: opt.advocate }),
+                  ...(agentWasAuto && {
+                    agent: agentOk ? opt.agent : "",
+                    commOverrideEnabled: false, commissionRateOverride: "", commissionTypeOverride: "", commissionAmountOverride: "",
+                  }),
+                  ...(priceWasAuto && opt?.askingPrice != null && { agreedPrice: opt.askingPrice }),
+                };
               })}
               options={listingFormOptions}
               placeholder={`Select ${T.saleListing.toLowerCase()}…`}
@@ -148,7 +187,7 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
             </div>
           );
         })()}
-        {!editingId && (
+        {!editingId && !depositOnly && (
           <div className="md:col-span-3">
             <label className="flex cursor-pointer items-center gap-1.5">
               <input
@@ -205,7 +244,7 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
         </div>
         <div>
           <label className={labelClass}>Agreed Price (KES)</label>
-          <AmountInput value={form.agreedPrice} onChange={(v) => setForm((p) => ({ ...p, agreedPrice: v }))} className={inputClass} placeholder="e.g. 8,500,000" />
+          <CurrencyInput value={form.agreedPrice} onChange={(e) => setForm((p) => ({ ...p, agreedPrice: e.target.value }))} inputClassName={inputClass} prefix="" placeholder="e.g. 8,500,000" disabled={depositOnly && depositLocked} />
           {offer && <p className="mt-1 text-[10px] text-slate-400">Pre-filled from the accepted price — adjust if a final verbal agreement was reached.</p>}
         </div>
         <div className="md:col-span-3">
@@ -215,6 +254,28 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
             chargeTypeOptions={chargeTypeOptions}
           />
         </div>
+        {depositOnly && (
+          <>
+            <div>
+              <label className={labelClass}>Deposit %</label>
+              <input
+                type="number" min="0" max="100" step="0.01"
+                value={effectiveDepositPct}
+                onChange={(e) => setForm((p) => ({ ...p, depositPct: e.target.value }))}
+                className={inputClass}
+                disabled={depositLocked}
+              />
+              <p className="mt-1 text-[10px] text-slate-500">
+                Deposit: <span className="font-bold text-slate-800">{fmtKES(depositAmount)}</span> — paid by the {T.saleBuyer.toLowerCase()} to the programme, not the company.
+              </p>
+            </div>
+            <div>
+              <label className={labelClass}>Programme allocation no.</label>
+              <input value={form.programmeReference || ""} onChange={(e) => setForm((p) => ({ ...p, programmeReference: e.target.value }))} className={inputClass} placeholder="Allocation / application no." />
+            </div>
+          </>
+        )}
+        {!depositOnly && (
         <div>
           <AppSelect
             label="Payment Plan"
@@ -224,17 +285,18 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
             size="sm"
           />
         </div>
+        )}
         <div>
           <label className={labelClass}>{T.saleDeal} Date</label>
           <input type="date" value={form.dealDate} onChange={(e) => setForm((p) => ({ ...p, dealDate: e.target.value }))} className={inputClass} />
         </div>
-        {form.paymentPlan !== "cash" && (
+        {!depositOnly && form.paymentPlan !== "cash" && (
           <div>
             <label className={labelClass}>Expected Closing Date</label>
             <input type="date" value={form.expectedClosingDate} onChange={(e) => setForm((p) => ({ ...p, expectedClosingDate: e.target.value }))} className={inputClass} />
           </div>
         )}
-        {!editingId && form.paymentPlan !== "cash" && (
+        {!editingId && !depositOnly && form.paymentPlan !== "cash" && (
           <div className="md:col-span-3 border border-slate-200 bg-slate-50 px-3 py-2.5">
             <div className="mb-2 text-[11px] font-extrabold uppercase tracking-wide text-slate-600">Payment Schedule</div>
             <div className="grid items-end gap-3 sm:grid-cols-5">

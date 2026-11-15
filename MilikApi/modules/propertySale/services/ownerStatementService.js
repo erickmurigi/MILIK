@@ -59,7 +59,8 @@ export const generateOwnerStatementData = async ({ businessId, ownerId, projectI
       business: businessId, deal: { $in: dealIds }, status: "paid",
       paymentDate: { $gte: start, $lte: end },
     }).select("amount paymentDate deal paymentNumber").lean(),
-    SaleOwnerCommission.find({ business: businessId, owner: ownerId, deal: { $in: dealIds } }).select("tierReleases commissionNumber commissionRate commissionType status deal").lean(),
+    // Deposit-only commissions are owed BY the owner (a receivable), never deducted from owner money we hold
+    SaleOwnerCommission.find({ business: businessId, owner: ownerId, deal: { $in: dealIds }, collectionMode: { $ne: "deposit_only" } }).select("tierReleases commissionNumber commissionRate commissionType status deal").lean(),
     SaleCommission.find({ business: businessId, owner: ownerId, deal: { $in: dealIds } }).select("tierReleases commissionNumber commissionAmount commissionRate commissionType releaseSchedule status paidOutAmount updatedAt deal").lean(),
     // A rechargeable owner expense is a real cost the owner owes from the moment the company pays it on
     // their behalf — it shows (and reduces net balance) immediately, same as every other cost line here.

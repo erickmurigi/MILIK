@@ -46,6 +46,7 @@ const unitTableCols = (T, withAdvocate) => [
   { label: `${T.saleUnit} No.` },
   { label: T.saleProject },
   { label: "Block" },
+  { label: "Floor" },
   { label: "Type" },
   { label: "Size" },
   { label: "Asking Price", align: "right" },
@@ -73,13 +74,19 @@ const renderUnitRow = (row, withAdvocate) => (
       ) : "—"}
     </td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{row.block || "—"}</td>
+    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{row.floor || "—"}</td>
     <td className="px-3 py-1.5 border-r border-gray-100">
       <span className="capitalize text-slate-500">{(row.propertyType || "—").replace(/_/g, " ")}</span>
     </td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600 whitespace-nowrap">
       {row.size ? `${row.size} ${row.sizeUnit ?? ""}`.trim() : "—"}
     </td>
-    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold tabular-nums text-slate-900">{fmtKES(row.askingPrice)}</td>
+    <td className="px-3 py-1.5 border-r border-gray-100 text-right">
+      <span className="font-bold tabular-nums text-slate-900">{fmtKES(row.askingPrice)}</span>
+      {row.approvedPrice != null && row.approvedPrice < row.askingPrice && (
+        <p className="text-[9px] font-bold tabular-nums text-amber-600">Approved: {fmtKES(row.approvedPrice)}</p>
+      )}
+    </td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">
       <SaleListingAgent row={row} />
     </td>
@@ -104,6 +111,7 @@ const SaleUnits = () => {
   const [projectFilt, setProjectFilt] = useTabState("/sale/units:projectFilt", "");
   const [statusFilt,  setStatusFilt]  = useTabState("/sale/units:statusFilt", "");
   const [blockFilt,   setBlockFilt]   = useTabState("/sale/units:blockFilt", "");
+  const [floorFilt,   setFloorFilt]   = useTabState("/sale/units:floorFilt", "");
   const [agentFilt,   setAgentFilt]   = useTabState("/sale/units:agentFilt", "");
   const [page,        setPage]        = useTabState("/sale/units:page", 1);
   const [pageSize,    setPageSize]    = useTabState("/sale/units:pageSize", PAGE_SIZE);
@@ -114,14 +122,16 @@ const SaleUnits = () => {
 
   const debouncedSearch = useDebounce(search, 400);
   const debouncedBlock  = useDebounce(blockFilt, 400);
+  const debouncedFloor  = useDebounce(floorFilt, 400);
 
   const { data: unitsData, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
-    queryKey: ["sale-listings", biz, "units", debouncedSearch, projectFilt, statusFilt, debouncedBlock, agentFilt, page, pageSize],
+    queryKey: ["sale-listings", biz, "units", debouncedSearch, projectFilt, statusFilt, debouncedBlock, debouncedFloor, agentFilt, page, pageSize],
     queryFn: () => saleApi.listListings({
       project: projectFilt ? undefined : "any",
       projectId: projectFilt || undefined,
       status: statusFilt || undefined,
       block: (projectFilt && debouncedBlock) || undefined,
+      floor: (projectFilt && debouncedFloor) || undefined,
       search: debouncedSearch || undefined,
       agentId: agentFilt || undefined,
       page,
@@ -231,7 +241,7 @@ const SaleUnits = () => {
     </div>
   ), [stats]);
 
-  const resetFilters = () => { setSearch(""); setProjectFilt(""); setStatusFilt(""); setBlockFilt(""); setAgentFilt(""); setPage(1); };
+  const resetFilters = () => { setSearch(""); setProjectFilt(""); setStatusFilt(""); setBlockFilt(""); setFloorFilt(""); setAgentFilt(""); setPage(1); };
 
   const buildReportFilters = () => ({
     business: biz,
@@ -239,6 +249,7 @@ const SaleUnits = () => {
     projectId: projectFilt || undefined,
     status: statusFilt || undefined,
     block: (projectFilt && debouncedBlock) || undefined,
+    floor: (projectFilt && debouncedFloor) || undefined,
     search: debouncedSearch || undefined,
     agentId: agentFilt || undefined,
   });
@@ -246,9 +257,11 @@ const SaleUnits = () => {
     { label: `${T.saleUnit} No.`, value: (r) => r.unitNumber || "—" },
     { label: T.saleProject, value: (r) => r.project?.name || "—" },
     { label: "Block", value: (r) => r.block || "—" },
+    { label: "Floor", value: (r) => r.floor || "—" },
     { label: "Type", value: (r) => (r.propertyType || "—").replace(/_/g, " ") },
     { label: "Size", value: (r) => (r.size ? `${r.size} ${r.sizeUnit ?? ""}`.trim() : "—") },
-    { label: "Asking Price (KES)", align: "right", value: (r) => fmtKES(r.askingPrice) },
+    { label: "Standard Price (KES)", align: "right", value: (r) => fmtKES(r.askingPrice) },
+    { label: "Approved Price (KES)", align: "right", value: (r) => (r.approvedPrice != null && r.approvedPrice < r.askingPrice ? fmtKES(r.approvedPrice) : "—") },
     { label: T.saleAgent, value: (r) => r.assignedAgent?.fullName || "—" },
     ...(usesAdvocates ? [{ label: T.saleAdvocate, value: (r) => r.assignedAdvocate?.fullName || "—" }] : []),
     { label: "Status", value: (r) => r.status },
@@ -289,7 +302,7 @@ const SaleUnits = () => {
       <SaleFilterBar
         leading={statsStrip}
         onReset={resetFilters}
-        activeCount={[search, projectFilt, statusFilt, blockFilt, agentFilt].filter(Boolean).length}
+        activeCount={[search, projectFilt, statusFilt, blockFilt, floorFilt, agentFilt].filter(Boolean).length}
         trailing={
           <>
             <SalePrintButton onClick={printReport} busy={printing} disabled={loading || total === 0} />
@@ -310,7 +323,7 @@ const SaleUnits = () => {
         />
         <AppSelect
           value={projectFilt}
-          onChange={(v) => { setProjectFilt(v ?? ""); setBlockFilt(""); setPage(1); }}
+          onChange={(v) => { setProjectFilt(v ?? ""); setBlockFilt(""); setFloorFilt(""); setPage(1); }}
           options={projectOptions}
           placeholder={`All ${T.saleProjects}`}
           clearable compact searchable
@@ -323,6 +336,15 @@ const SaleUnits = () => {
           onChange={(e) => { setBlockFilt(e.target.value); setPage(1); }}
           placeholder="Block"
           title={projectFilt ? undefined : `Choose a ${T.saleProject.toLowerCase()} to filter by block`}
+          className="disabled:cursor-not-allowed disabled:bg-slate-50"
+        />
+        <ListToolbar.Input
+          width="w-[90px]"
+          value={floorFilt}
+          disabled={!projectFilt}
+          onChange={(e) => { setFloorFilt(e.target.value); setPage(1); }}
+          placeholder="Floor"
+          title={projectFilt ? undefined : `Choose a ${T.saleProject.toLowerCase()} to filter by floor`}
           className="disabled:cursor-not-allowed disabled:bg-slate-50"
         />
         <AppSelect value={agentFilt} onChange={(v) => { setAgentFilt(v ?? ""); setPage(1); }} options={agentFilterOptions} placeholder={`All ${T.saleAgents}`} clearable compact searchable />
@@ -364,9 +386,14 @@ const SaleUnits = () => {
                 </button>
               ) : null],
               ["Block", selected.block],
+              ["Floor", selected.floor],
               ["Type", String(selected.propertyType || "").replace(/_/g, " ")],
-              ["Price", fmtKES(selected.askingPrice)],
+              ["Standard Price", fmtKES(selected.askingPrice)],
+              ...(selected.approvedPrice != null && selected.approvedPrice < selected.askingPrice
+                ? [["Approved Price", fmtKES(selected.approvedPrice)]] : []),
               ["Size", selected.size ? `${selected.size} ${selected.sizeUnit ?? ""}`.trim() : null],
+              ["Net Area", selected.netArea != null ? `${selected.netArea} ${selected.sizeUnit ?? ""}`.trim() : null],
+              ["Gross Area", selected.grossArea != null ? `${selected.grossArea} ${selected.sizeUnit ?? ""}`.trim() : null],
               ["Location", [selected.town, selected.county].filter(Boolean).join(", ") || selected.location],
               [T.saleAgent, listingAgentText(selected, T.saleProject.toLowerCase())],
               ...(usesAdvocates ? [[T.saleAdvocate, listingAdvocateText(selected, T.saleProject.toLowerCase())]] : []),

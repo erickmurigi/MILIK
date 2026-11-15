@@ -4,7 +4,9 @@
 
 export const FIELD_KINDS = ["text", "number", "select", "date", "boolean"];
 // Standard listing fields a type may hide: they are simply not asked for on the form
-export const HIDEABLE_GROUPS = ["size", "location", "titleDeed", "amenities"];
+// "size" = the legacy single-figure area (plots/land). "areaBreakdown" = Net/Balcony/Gross Area
+// (apartments/units) — a type hides whichever one doesn't apply to it, never both.
+export const HIDEABLE_GROUPS = ["size", "areaBreakdown", "location", "titleDeed", "amenities"];
 
 const MAX_FIELDS = 20;
 const MAX_OPTIONS = 30;

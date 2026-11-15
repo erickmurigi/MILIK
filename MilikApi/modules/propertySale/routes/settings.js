@@ -9,6 +9,7 @@ import {
   updateCommissionDefaults,
   updateOwnerCommissionDefaults,
   updateCommissionReleaseSchedule,
+  updateCommissionReceiptDefaults,
   updateAgentVisibility,
   updateUseProjects,
   updateUseOwners,
@@ -43,6 +44,7 @@ router.delete("/charge-types/:itemId",    archiveChargeType);
 router.put("/commission-defaults",        updateCommissionDefaults);
 router.put("/owner-commission-defaults",  updateOwnerCommissionDefaults);
 router.put("/commission-release-schedule", updateCommissionReleaseSchedule);
+router.put("/commission-receipt-defaults", updateCommissionReceiptDefaults);
 router.put("/agent-visibility",           updateAgentVisibility);
 router.put("/use-projects",               updateUseProjects);
 router.put("/use-owners",                 updateUseOwners);

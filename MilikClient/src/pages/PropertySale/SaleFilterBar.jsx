@@ -2,6 +2,15 @@ import React from "react";
 import { FaRedoAlt, FaSearch } from "react-icons/fa";
 import AppSelect from "../../components/common/AppSelect";
 import ListToolbar from "../../components/common/ListToolbar";
+import CurrencyInput from "../../components/common/CurrencyInput";
+
+// Same toolbar-input sizing as ListToolbar.Input, applied to CurrencyInput (prefix="" — a
+// toolbar-sized filter has no room for "KES") so a money filter looks identical to every other
+// filter control but gets the one shared money format used everywhere else in the app
+// (components/common/CurrencyInput.jsx — 2dp, format-on-blur). Never a module-local
+// reimplementation of money formatting.
+const amountFilterClass = (active) =>
+  `h-[22px] w-full shrink-0 border px-2 text-[10px] text-right tabular-nums focus:outline-none focus:ring-1 focus:ring-[#0B3B2E] ${active ? "border-[#0B3B2E] bg-[#F1F6F3] text-[#0B3B2E]" : "border-slate-200 bg-white"}`;
 
 export const FilterSearch = ({ value, onChange, placeholder, width = 160 }) => (
   <div className="relative shrink-0" style={{ width }}>
@@ -31,6 +40,31 @@ export const FilterDateRange = ({ from, to, onFromChange, onToChange }) => (
     <FilterDate value={from} onChange={onFromChange} title="From date" />
     <span className="text-[9px] font-semibold text-slate-400">—</span>
     <FilterDate value={to} onChange={onToChange} title="To date" />
+  </div>
+);
+
+// Same shape as FilterDateRange, for a plain (non-money) numeric range — area, counts, etc.
+// `width` matches ListToolbar.Input's own prop so callers can size it like any other toolbar input.
+// For a MONEY range (price, amount, balance, …) use FilterAmountRange below instead — never this
+// one — so every money filter in the app shares the same thousand-separator formatting as CurrencyInput.
+export const FilterNumberRange = ({ from, to, onFromChange, onToChange, minPlaceholder = "Min", maxPlaceholder = "Max", width = "w-[80px]" }) => (
+  <div className="flex shrink-0 items-center gap-1">
+    <ListToolbar.Input type="number" value={from} onChange={onFromChange} placeholder={minPlaceholder} width={width} className={from !== "" && from != null ? "border-[#0B3B2E] bg-[#F1F6F3] text-[#0B3B2E]" : ""} />
+    <span className="text-[9px] font-semibold text-slate-400">—</span>
+    <ListToolbar.Input type="number" value={to} onChange={onToChange} placeholder={maxPlaceholder} width={width} className={to !== "" && to != null ? "border-[#0B3B2E] bg-[#F1F6F3] text-[#0B3B2E]" : ""} />
+  </div>
+);
+
+// The money equivalent of FilterNumberRange — reuses CurrencyInput, the one money-formatting
+// component shared across the whole app, so a price/amount filter always matches how that same
+// value would be typed on a form. onFromChange/onToChange fire like a normal input's onChange
+// (e.target.value is the raw numeric string) — same event shape as every other Filter* control
+// here, since CurrencyInput itself normalizes to that shape.
+export const FilterAmountRange = ({ from, to, onFromChange, onToChange, minPlaceholder = "Min", maxPlaceholder = "Max", width = "w-[90px]" }) => (
+  <div className="flex shrink-0 items-center gap-1">
+    <CurrencyInput value={from} onChange={onFromChange} prefix="" placeholder={minPlaceholder} className={`shrink-0 ${width}`} inputClassName={amountFilterClass(from !== "" && from != null)} />
+    <span className="text-[9px] font-semibold text-slate-400">—</span>
+    <CurrencyInput value={to} onChange={onToChange} prefix="" placeholder={maxPlaceholder} className={`shrink-0 ${width}`} inputClassName={amountFilterClass(to !== "" && to != null)} />
   </div>
 );
 

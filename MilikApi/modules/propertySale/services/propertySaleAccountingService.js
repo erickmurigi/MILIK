@@ -42,6 +42,7 @@ import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
 import SaleSettings from "../models/SaleSettings.js";
 import { postEntry, postEntries, postReversal } from "../../../services/ledgerPostingService.js";
 import { resolveWhtPayableAccount } from "../../../services/withholdingTaxService.js";
+import { resolveOutputVatAccount } from "../../../services/taxCalculationService.js";
 import { round2 } from "../../../utils/math.js";
 import { dealAdvocateTrustBalance } from "./dealProgress.js";
 import { loadChargeTypesByCode } from "./chargeTypes.js";
@@ -61,6 +62,12 @@ const PS_ACCOUNT_TEMPLATES = {
   "1313": { name: "Owner Expense Recoverable",         type: "asset",     group: "assets",       subGroup: "Current Assets" },
   "1314": { name: "Advocate Trust Receivable",         type: "asset",     group: "assets",       subGroup: "Current Assets" },
   "2186": { name: "Agency Commission Payable (Unremitted)", type: "liability", group: "liabilities", subGroup: "Owner Payables" },
+  // Deposit-only deals (a programme / financier collects the buyer's money): the company's agency commission
+  // is owed BY the owner. 1315 = what owners owe us; 1316 = tax they withheld when paying (claimable against
+  // income tax); 5330 = commission that will never be paid, written off.
+  "1315": { name: "Agency Commission Receivable",      type: "asset",     group: "assets",      subGroup: "Current Assets" },
+  "1316": { name: "WHT Recoverable — Agency Commission", type: "asset",   group: "assets",      subGroup: "Current Assets" },
+  "5330": { name: "Bad Debts — Agency Commission",     type: "expense",   group: "expenses",    subGroup: "Sale Costs" },
   // Shared control accounts for company-defined charge types beyond the purchase price (see
   // SaleSettings.saleChargeTypes) — one of these two per charge type's `treatment`, NOT a
   // dedicated ChartOfAccount per type (which saleChargeTypes being user-defined at runtime would
@@ -792,6 +799,9 @@ export const reversePropertySaleCommissionTierRelease = async ({ businessId, com
 export const postPropertySaleOwnerCommissionTierRelease = async ({ businessId, ownerCommission, tierRelease, userId }) => {
   const amount = round2(Number(tierRelease.amount || 0));
   if (amount <= 0) return;
+  if (ownerCommission.collectionMode === "deposit_only") {
+    return postDepositOnlyCommissionEarned({ businessId, ownerCommission, tierRelease, userId, amount });
+  }
 
   // Deferral only applies to a STAGED commission (a releaseSchedule), where a tier fires AFTER real
   // payment progress — by then, the deal's trust balance (if any) genuinely reflects what's been
@@ -830,6 +840,123 @@ export const postPropertySaleOwnerCommissionTierRelease = async ({ businessId, o
   await postEntries([
     { ...base, accountId: clearingAcc._id, direction: "debit",  amount, notes: `Owner commission tier recognized (${tierRelease.thresholdPct}% paid) — ${ref}` },
     { ...base, accountId: creditAcc._id,   direction: "credit", amount, notes: isDeferred ? `Commission income deferred pending advocate payout — ${ref}` : `Commission income — ${ref}` },
+  ]);
+};
+
+// ─── Deposit-only deals: agency commission as a receivable from the owner ─────────────────────────────
+//
+// Earned (the deal's deposit is complete) — same source type/id as an ordinary owner-commission tier, so
+// the existing cancellation path (reversePropertySaleOwnerCommissionTierRelease) reverses it unchanged:
+//   Dr 1315 Agency Commission Receivable   [commission + VAT]
+//   Cr 4430 Commission Income — Agency Fees [commission]
+//   Cr Output VAT (company tax settings)    [VAT]            — only when the owner's terms charge VAT
+const postDepositOnlyCommissionEarned = async ({ businessId, ownerCommission, tierRelease, userId, amount }) => {
+  tierRelease.deferred = false; // never advocate-trust money: the company holds none of the buyer's cash
+  const sourceTransactionType = "property_sale_owner_commission_tier";
+  const sourceTransactionId = `${ownerCommission._id}:tier:${tierRelease._id}`;
+  const existing = await FinancialLedgerEntry.countDocuments({
+    business: businessId, sourceTransactionType, sourceTransactionId,
+    status: { $ne: "reversed" }, category: { $ne: "REVERSAL" },
+  });
+  if (existing > 0) return;
+
+  const vat = round2(Number(ownerCommission.vatAmount || 0));
+  const [receivableAcc, incomeAcc, vatAcc] = await Promise.all([
+    resolvePSAccount(businessId, "1315"),
+    resolvePSAccount(businessId, "4430"),
+    vat > 0 ? resolveOutputVatAccount({ businessId }) : null,
+  ]);
+  const { start, end } = dayRange(tierRelease.accruedAt);
+  const ref = ownerCommission.commissionNumber || String(ownerCommission._id);
+  const base = {
+    business: businessId, sourceTransactionType, sourceTransactionId,
+    transactionDate: tierRelease.accruedAt || new Date(),
+    statementPeriodStart: start, statementPeriodEnd: end, journalGroupId: new mongoose.Types.ObjectId(),
+    category: "PROPERTY_SALE_OWNER_COMMISSION_TIER_RELEASE", createdBy: userId, allowUnscoped: true,
+    dimensions: dealDimensions(ownerCommission),
+  };
+  await postEntries([
+    { ...base, accountId: receivableAcc._id, direction: "debit",  amount: round2(amount + vat), notes: `Agency commission earned, deposit complete — owed by owner — ${ref}` },
+    { ...base, accountId: incomeAcc._id,     direction: "credit", amount, notes: `Commission income — ${ref}` },
+    ...(vat > 0 ? [{ ...base, accountId: vatAcc._id, direction: "credit", amount: vat, notes: `Output VAT on agency commission — ${ref}` }] : []),
+  ]);
+};
+
+// Owner pays (any time, any breakdown). Matching to commissions later never posts again.
+//   Dr [cashbook]                    [amount received]
+//   Dr 1316 WHT Recoverable          [tax withheld by the owner]
+//   Cr 1315 Agency Commission Receivable [gross]
+export const postCommissionReceipt = async ({ businessId, receipt, userId }) => {
+  const gross = round2(Number(receipt.grossAmount || 0));
+  if (gross <= 0) return;
+  const sourceTransactionType = "property_sale_commission_receipt";
+  const sourceTransactionId = String(receipt._id);
+  const existing = await FinancialLedgerEntry.countDocuments({
+    business: businessId, sourceTransactionType, sourceTransactionId,
+    status: { $ne: "reversed" }, category: { $ne: "REVERSAL" },
+  });
+  if (existing > 0) return;
+
+  const received = round2(Number(receipt.amountReceived || 0));
+  const wht = round2(Number(receipt.whtAmount || 0));
+  const [cashAcc, whtAcc, receivableAcc] = await Promise.all([
+    ChartOfAccount.findOne({ _id: receipt.cashbook, business: businessId }).lean(),
+    wht > 0 ? resolvePSAccount(businessId, "1316") : null,
+    resolvePSAccount(businessId, "1315"),
+  ]);
+  if (!cashAcc) throw new Error("Cashbook account not found — GL posting aborted");
+  const { start, end } = dayRange(receipt.date);
+  const ref = receipt.receiptNumber || sourceTransactionId;
+  const base = {
+    business: businessId, sourceTransactionType, sourceTransactionId,
+    transactionDate: receipt.date || new Date(),
+    statementPeriodStart: start, statementPeriodEnd: end, journalGroupId: new mongoose.Types.ObjectId(),
+    category: "PROPERTY_SALE_COMMISSION_RECEIPT", createdBy: userId, allowUnscoped: true,
+  };
+  await postEntries([
+    { ...base, accountId: cashAcc._id, direction: "debit", amount: received, notes: `Agency commission received — ${ref}` },
+    ...(wht > 0 ? [{ ...base, accountId: whtAcc._id, direction: "debit", amount: wht, notes: `WHT withheld by payer — ${ref}` }] : []),
+    { ...base, accountId: receivableAcc._id, direction: "credit", amount: gross, notes: `Agency commission receivable cleared — ${ref}` },
+  ]);
+};
+
+export const reverseCommissionReceipt = async ({ businessId, receipt, userId, reason }) =>
+  reverseEntriesFor({
+    businessId,
+    sourceTransactionType: "property_sale_commission_receipt",
+    sourceTransactionId: String(receipt._id),
+    userId,
+    reason: reason || `Commission receipt voided — ${receipt.receiptNumber || receipt._id}`,
+  });
+
+// Commission that will never be paid:  Dr 5330 Bad Debts / Cr 1315 Receivable  [unpaid balance]
+export const postCommissionWriteOff = async ({ businessId, ownerCommission, amount, userId, reason }) => {
+  const value = round2(Number(amount || 0));
+  if (value <= 0) return;
+  const sourceTransactionType = "property_sale_commission_write_off";
+  const sourceTransactionId = String(ownerCommission._id);
+  const existing = await FinancialLedgerEntry.countDocuments({
+    business: businessId, sourceTransactionType, sourceTransactionId,
+    status: { $ne: "reversed" }, category: { $ne: "REVERSAL" },
+  });
+  if (existing > 0) return;
+  const [badDebtAcc, receivableAcc] = await Promise.all([
+    resolvePSAccount(businessId, "5330"),
+    resolvePSAccount(businessId, "1315"),
+  ]);
+  const now = new Date();
+  const { start, end } = dayRange(now);
+  const ref = ownerCommission.commissionNumber || sourceTransactionId;
+  const msg = `Agency commission written off — ${ref}${reason ? `: ${reason}` : ""}`;
+  const base = {
+    business: businessId, sourceTransactionType, sourceTransactionId,
+    transactionDate: now, statementPeriodStart: start, statementPeriodEnd: end, journalGroupId: new mongoose.Types.ObjectId(),
+    category: "PROPERTY_SALE_COMMISSION_WRITE_OFF", createdBy: userId, allowUnscoped: true,
+    dimensions: dealDimensions(ownerCommission),
+  };
+  await postEntries([
+    { ...base, accountId: badDebtAcc._id,    direction: "debit",  amount: value, notes: msg },
+    { ...base, accountId: receivableAcc._id, direction: "credit", amount: value, notes: msg },
   ]);
 };
 

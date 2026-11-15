@@ -36,8 +36,12 @@ const PAGE_SIZE = 50;
 
 const blankForm = {
   fullName: "", phone: "", email: "", idNumber: "", userId: "",
-  commissionRate: 3, commissionType: "percentage", status: "active", notes: "",
+  commissionRate: 3, commissionType: "percentage", agentType: "broker", status: "active", notes: "",
 };
+const AGENT_TYPE_OPTIONS = [
+  { value: "broker", label: "Broker (outside agent)" },
+  { value: "employee", label: "Employee (staff on commission)" },
+];
 
 
 const STATUS_OPTIONS         = [{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }];
@@ -51,7 +55,10 @@ const salesAgentLabel = (agent) => (agent === TERM_DEFAULTS.saleAgent ? `Sales $
 const renderAgentRow = (row) => (
   <>
     <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-black text-[#0B3B2E]">{row.agentNumber}</td>
-    <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{row.fullName}</td>
+    <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">
+      {row.fullName}
+      {row.agentType === "employee" && <span className="ml-1.5 border border-sky-200 bg-sky-50 px-1 py-0.5 text-[9px] font-bold uppercase text-sky-700">Employee</span>}
+    </td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{row.phone || "—"}</td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{row.email || "—"}</td>
     <td className="px-3 py-1.5 border-r border-gray-100 font-black text-[#0B3B2E]">
@@ -112,6 +119,14 @@ function AgentFormModal({ editingId, initial, saving, onClose, onSubmit, company
         </div>
         <div>
           <AppSelect label="Status" value={form.status} onChange={(v) => setForm((p) => ({ ...p, status: v ?? "" }))} options={STATUS_OPTIONS} size="md" />
+        </div>
+        <div className="md:col-span-2">
+          <AppSelect label="Type" value={form.agentType || "broker"} onChange={(v) => setForm((p) => ({ ...p, agentType: v || "broker" }))} options={AGENT_TYPE_OPTIONS} size="md" />
+          <p className="mt-1 text-[10px] text-slate-400">
+            {form.agentType === "employee"
+              ? "Commission is part of salary: no withholding tax is deducted here — it is taxed through PAYE when paid via payroll."
+              : "Withholding tax is deducted from each commission at the company's default rate (changeable per deal)."}
+          </p>
         </div>
         <div>
           <AppSelect label="Commission Type" value={form.commissionType} onChange={(v) => setForm((p) => ({ ...p, commissionType: v ?? "" }))} options={COMM_TYPE_FORM_OPTIONS} size="md" />
@@ -195,7 +210,7 @@ const SaleAgents = () => {
       initial: {
         fullName: row.fullName || "", phone: row.phone || "", email: row.email || "",
         idNumber: row.idNumber || "", commissionRate: row.commissionRate ?? 3,
-        commissionType: row.commissionType || "percentage", status: row.status || "active", notes: row.notes || "",
+        commissionType: row.commissionType || "percentage", agentType: row.agentType || "broker", status: row.status || "active", notes: row.notes || "",
         userId: row.userId || row.user?._id || "",
       },
     });

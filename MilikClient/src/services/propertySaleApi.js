@@ -13,6 +13,8 @@ export const saleApi = {
   createListing: async (payload) => unwrap(await adminRequests.post("/sale/listings", payload)),
   updateListing: async (id, payload) => unwrap(await adminRequests.put(`/sale/listings/${id}`, payload)),
   updateListingStatus: async (id, status) => unwrap(await adminRequests.patch(`/sale/listings/${id}/status`, { status })),
+  // payload: { approvedPrice, reason } — approvedPrice === askingPrice clears a prior discount
+  approveListingPrice: async (id, payload) => unwrap(await adminRequests.patch(`/sale/listings/${id}/approve-price`, payload)),
   deleteListing: async (id) => unwrap(await adminRequests.delete(`/sale/listings/${id}`)),
   bulkImportListings: async (rows) => (await adminRequests.post("/sale/listings/bulk", rows))?.data,
   uploadListingImages: async (id, formData) => (await adminRequests.post(`/sale/listings/${id}/images`, formData))?.data,
@@ -28,7 +30,8 @@ export const saleApi = {
   deleteProject: async (id) => (await adminRequests.delete(`/sale/projects/${id}`))?.data,
   // -> { data: [units], total, truncated }
   listProjectUnits: async (id, params = {}) => (await adminRequests.get(`/sale/projects/${id}/units`, { params }))?.data,
-  // payload: { prefix, from, to, pad, block, propertyType, size, sizeUnit, askingPrice, titleDeedAvailable, negotiable, assignedAgent, description } -> { created, skipped, requested }
+  // payload: { prefix, from, to, pad, block, floor, floorPlan?: [{floor, count}], propertyType, size, sizeUnit, netArea, balconyArea, askingPrice, titleDeedAvailable, negotiable, assignedAgent, description } -> { created, skipped, requested }
+  // floorPlan (optional) replaces the single `floor` value and `to`: each row's `count` units, in range order, get that row's floor.
   generateProjectUnits: async (id, payload) => (await adminRequests.post(`/sale/projects/${id}/units/generate`, payload))?.data,
   // items: [{ listingId, unitNumber, block }] -> { assigned, failed: [{ listingId, error }] }
   assignProjectUnits: async (id, items) => (await adminRequests.post(`/sale/projects/${id}/units/assign`, { items }))?.data,
@@ -132,6 +135,8 @@ export const saleApi = {
   updateOffer: async (id, payload) => unwrap(await adminRequests.put(`/sale/offers/${id}`, payload)),
   updateOfferStatus: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/status`, payload)),
   releaseOfferReservation: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/reservation`, payload)),
+  // payload: { reason } — clears the discount-approval gate so the offer can then be accepted
+  approveOfferDiscount: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/approve-discount`, payload)),
   deleteOffer: async (id) => unwrap(await adminRequests.delete(`/sale/offers/${id}`)),
 
   // Deals
@@ -148,6 +153,9 @@ export const saleApi = {
   sendDealEmail: async (id, payload) => unwrap(await adminRequests.post(`/sale/deals/${id}/email`, payload)),
   uploadDealDocument: async (id, formData) => unwrap(await adminRequests.post(`/sale/deals/${id}/documents`, formData)),
   deleteDealDocument: async (id, docId) => unwrap(await adminRequests.delete(`/sale/deals/${id}/documents/${docId}`)),
+  // Deposit-only deals: the company confirms what the buyer paid the programme -> updated deal (with totals)
+  confirmDealDeposit: async (id, payload) => unwrap(await adminRequests.post(`/sale/deals/${id}/deposit-confirmations`, payload)),
+  voidDealDepositConfirmation: async (id, confirmationId, payload) => unwrap(await adminRequests.post(`/sale/deals/${id}/deposit-confirmations/${confirmationId}/void`, payload)),
 
   // Payments
   listPayments: async (params = {}) => unwrapPage(await adminRequests.get("/sale/payments", { params })),
@@ -185,6 +193,8 @@ export const saleApi = {
   getOwnerCommission: async (id, params = {}) => unwrap(await adminRequests.get(`/sale/owner-commissions/${id}`, { params })),
   recalculateOwnerCommission: async (id, params = {}) => unwrap(await adminRequests.patch(`/sale/owner-commissions/${id}/recalculate`, params)),
   setOwnerCommissionReleaseScheduleOverride: async (id, payload) => unwrap(await adminRequests.patch(`/sale/owner-commissions/${id}/release-schedule`, payload)),
+  // Deposit-only: the programme won't pay the rest of an earned commission -> commission
+  writeOffOwnerCommission: async (id, payload) => unwrap(await adminRequests.post(`/sale/owner-commissions/${id}/write-off`, payload)),
 
   // Cashbook accounts (for payment recording)
   listCashbookAccounts: async (params = {}) => {
@@ -209,6 +219,18 @@ export const saleApi = {
   getAgentsPerformance: async (params = {}) => unwrap(await adminRequests.get("/sale/reports/agents-performance", { params })),
   // Reports Center: fetches a real rendered PDF (Puppeteer, server-side) as a blob for in-browser preview.
   getReportPdf: async (reportId, params = {}) => (await adminRequests.get(`/sale/reports/pdf/${reportId}`, { params, responseType: "blob" }))?.data,
+
+  // Commission receipts (deposit-only deals): agency commission paid later by the payer (programme / developer owner)
+  listCommissionReceipts: async (params = {}) => unwrapPage(await adminRequests.get("/sale/commission-receipts", { params })),
+  getCommissionReceipt: async (id) => unwrap(await adminRequests.get(`/sale/commission-receipts/${id}`)),
+  listOpenOwnerCommissions: async (owner) => (await adminRequests.get("/sale/commission-receipts/open-commissions", { params: { owner } }))?.data ?? [],
+  createCommissionReceipt: async (payload) => unwrap(await adminRequests.post("/sale/commission-receipts", payload)),
+  allocateCommissionReceipt: async (id, payload) => unwrap(await adminRequests.post(`/sale/commission-receipts/${id}/allocate`, payload)),
+  voidCommissionReceipt: async (id, reason) => unwrap(await adminRequests.post(`/sale/commission-receipts/${id}/void`, { reason })),
+  // These three return their own { totals, ... } envelopes, so no unwrap
+  getCommissionReceivable: async (params = {}) => (await adminRequests.get("/sale/reports/commission-receivable", { params }))?.data,
+  getDepositsPending: async (params = {}) => (await adminRequests.get("/sale/reports/deposits-pending", { params }))?.data,
+  getCommissionEarnedVsReceived: async (params = {}) => (await adminRequests.get("/sale/reports/commission-earned-vs-received", { params }))?.data,
 
   // CRM — Leads
   listLeads:           async (params = {}) => unwrapPage(await adminRequests.get("/sale/leads",                   { params })),

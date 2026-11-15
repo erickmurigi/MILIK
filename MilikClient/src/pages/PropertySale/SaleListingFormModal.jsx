@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { toast } from "react-toastify";
-import { saleApi } from "../../services/propertySaleApi";
+import { saleApi, fmtKES } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
 import useSalePhotoDraft from "../../hooks/useSalePhotoDraft";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 import SaleCustomField from "./SaleCustomField";
 import SalePhotosField from "./SalePhotosField";
-import AmountInput from "./AmountInput";
+import SaleListingPriceApprovalModal from "./SaleListingPriceApprovalModal";
+import CurrencyInput from "../../components/common/CurrencyInput";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import { SIZE_UNIT_OPTIONS } from "../../utils/saleListingConstants";
@@ -28,6 +29,10 @@ export default function SaleListingFormModal({ initialEditingId, initialForm, li
   const [justCreated, setJustCreated] = useState(false);
   const [form,        setForm]        = useState(initialForm);
   const [saving,      setSaving]      = useState(false);
+  const [priceApprovalOpen, setPriceApprovalOpen] = useState(false);
+  // Approved Price is display-only here (and only once the listing exists) — set/changed only
+  // through its own elevated-permission action, never the generic Save button above.
+  const currentRow = listings.find((l) => l._id === editingId);
 
   // The property type decides which extra fields are asked for and which standard ones are left out
   const { propertyTypeDefs } = useSaleFormOptions(biz);
@@ -61,6 +66,8 @@ export default function SaleListingFormModal({ initialEditingId, initialForm, li
         ...form, business: biz,
         askingPrice: Number(form.askingPrice),
         size: form.size ? Number(form.size) : null,
+        netArea: form.netArea !== "" && form.netArea != null ? Number(form.netArea) : null,
+        balconyArea: form.balconyArea !== "" && form.balconyArea != null ? Number(form.balconyArea) : 0,
         amenities: form.amenities ? form.amenities.split(",").map((s) => s.trim()).filter(Boolean) : [],
         assignedAgent: form.assignedAgent || undefined,
         assignedAdvocate: form.assignedAdvocate || undefined,
@@ -89,6 +96,7 @@ export default function SaleListingFormModal({ initialEditingId, initialForm, li
   };
 
   return (
+    <>
     <Modal
       title={editingId ? `Edit ${project ? T.saleUnit : T.saleListing}` : `New ${project ? T.saleUnit : T.saleListing}`}
       extraWide
@@ -125,16 +133,57 @@ export default function SaleListingFormModal({ initialEditingId, initialForm, li
               <label className={labelClass}>Block / Phase</label>
               <input value={form.block ?? ""} onChange={(e) => setForm((p) => ({ ...p, block: e.target.value }))} className={inputClass} placeholder="Optional" />
             </div>
+            <div>
+              <label className={labelClass}>Floor</label>
+              <input value={form.floor ?? ""} onChange={(e) => setForm((p) => ({ ...p, floor: e.target.value }))} className={inputClass} placeholder="e.g. 3, Ground, PH" />
+            </div>
           </>
         )}
         <div>
           <AppSelect label="Property Type" value={form.propertyType} onChange={(v) => setForm((p) => ({ ...p, propertyType: v ?? "" }))} options={propertyTypeOptions} size="md" />
         </div>
         <div>
-          <label className={labelClass}>Asking Price (KES)</label>
-          <AmountInput value={form.askingPrice} onChange={(v) => setForm((p) => ({ ...p, askingPrice: v }))} className={inputClass} placeholder="e.g. 8,500,000" />
+          <label className={labelClass}>Standard Selling Price (KES)</label>
+          <CurrencyInput value={form.askingPrice} onChange={(e) => setForm((p) => ({ ...p, askingPrice: e.target.value }))} inputClassName={inputClass} prefix="" placeholder="e.g. 8,500,000" />
         </div>
-        {!hides("size") && (
+        {editingId && (
+          <div>
+            <label className={labelClass}>Approved Selling Price</label>
+            {currentRow?.approvedPrice != null && currentRow.approvedPrice < currentRow.askingPrice ? (
+              <div className="flex h-8 items-center justify-between border border-amber-200 bg-amber-50 px-3">
+                <span className="text-xs font-black text-amber-700">Ksh {fmtKES(currentRow.approvedPrice)}</span>
+                <button type="button" onClick={() => setPriceApprovalOpen(true)} className="text-[10px] font-bold text-amber-700 underline hover:text-amber-900">Change</button>
+              </div>
+            ) : (
+              <div className="flex h-8 items-center justify-between border border-slate-200 bg-slate-50 px-3">
+                <span className="text-xs font-semibold text-slate-500">Standard price applies</span>
+                <button type="button" onClick={() => setPriceApprovalOpen(true)} className="text-[10px] font-bold text-[#0B3B2E] underline hover:text-[#0A3127]">Approve discount</button>
+              </div>
+            )}
+          </div>
+        )}
+        {!hides("areaBreakdown") ? (
+        <div className="md:col-span-2 xl:col-span-1">
+          <label className={labelClass}>Net / Gross Area</label>
+          <div className="flex items-end gap-1.5">
+            <div className="flex-1">
+              <span className="mb-0.5 block text-[9px] font-semibold text-slate-400">Net (internal)</span>
+              <input type="number" value={form.netArea} onChange={(e) => setForm((p) => ({ ...p, netArea: e.target.value }))} className="h-8 w-full border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0B3B2E] focus:outline-none" placeholder="e.g. 45" />
+            </div>
+            <div className="flex-1">
+              <span className="mb-0.5 block text-[9px] font-semibold text-slate-400">Balcony</span>
+              <input type="number" value={form.balconyArea} onChange={(e) => setForm((p) => ({ ...p, balconyArea: e.target.value }))} className="h-8 w-full border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0B3B2E] focus:outline-none" placeholder="0" />
+            </div>
+            <div className="flex-1">
+              <span className="mb-0.5 block text-[9px] font-semibold text-slate-400">Gross</span>
+              <div className="flex h-8 w-full items-center border border-slate-100 bg-slate-50 px-3 text-xs font-bold text-slate-500">
+                {form.netArea !== "" && form.netArea != null ? (Number(form.netArea) + Number(form.balconyArea || 0)).toLocaleString() : "—"}
+              </div>
+            </div>
+            <AppSelect value={form.sizeUnit} onChange={(v) => setForm((p) => ({ ...p, sizeUnit: v ?? "" }))} options={SIZE_UNIT_OPTIONS} size="md" />
+          </div>
+        </div>
+        ) : !hides("size") && (
         <div>
           <label className={labelClass}>Size</label>
           <div className="flex gap-1.5">
@@ -227,5 +276,13 @@ export default function SaleListingFormModal({ initialEditingId, initialForm, li
         </div>
       </div>
     </Modal>
+    {priceApprovalOpen && currentRow && (
+      <SaleListingPriceApprovalModal
+        listing={currentRow}
+        onClose={() => setPriceApprovalOpen(false)}
+        onApproved={invalidate}
+      />
+    )}
+    </>
   );
 }

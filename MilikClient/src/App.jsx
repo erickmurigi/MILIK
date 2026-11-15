@@ -267,6 +267,7 @@ const SaleListings          = lazy(() => import("./pages/PropertySale/SaleListin
 const SaleProjects          = lazy(() => import("./pages/PropertySale/SaleProjects"));
 const SaleProjectDetail     = lazy(() => import("./pages/PropertySale/SaleProjectDetail"));
 const SaleUnits             = lazy(() => import("./pages/PropertySale/SaleUnits"));
+const SaleAvailabilitySearch = lazy(() => import("./pages/PropertySale/SaleAvailabilitySearch"));
 const SaleBuyers            = lazy(() => import("./pages/PropertySale/SaleBuyers"));
 const SaleAgents            = lazy(() => import("./pages/PropertySale/SaleAgents"));
 const SaleOwners            = lazy(() => import("./pages/PropertySale/SaleOwners"));
@@ -281,6 +282,10 @@ const SalePayments          = lazy(() => import("./pages/PropertySale/SalePaymen
 const SaleCommissions       = lazy(() => import("./pages/PropertySale/SaleCommissions"));
 const SaleAgencyCommissions = lazy(() => import("./pages/PropertySale/SaleAgencyCommissions"));
 const SaleCommissionPayouts = lazy(() => import("./pages/PropertySale/SaleCommissionPayouts"));
+const SaleCommissionReceipts = lazy(() => import("./pages/PropertySale/SaleCommissionReceipts"));
+const SaleCommissionReceivable = lazy(() => import("./pages/PropertySale/SaleCommissionReceivable"));
+const SaleDepositsPending   = lazy(() => import("./pages/PropertySale/SaleDepositsPending"));
+const SaleCommissionEarnedVsReceived = lazy(() => import("./pages/PropertySale/SaleCommissionEarnedVsReceived"));
 const SaleReports           = lazy(() => import("./pages/PropertySale/SaleReports"));
 const SaleReportsHub        = lazy(() => import("./pages/PropertySale/SaleReportsHub"));
 const SaleMonthlyDetail     = lazy(() => import("./pages/PropertySale/SaleMonthlyDetail"));
@@ -877,6 +882,7 @@ function App() {
             <Route path="/sale/projects"                     element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleProjects /></Guard>} />
             <Route path="/sale/projects/:id"                 element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleProjectDetail /></Guard>} />
             <Route path="/sale/units"                        element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleUnits /></Guard>} />
+            <Route path="/sale/availability"                 element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleAvailabilitySearch /></Guard>} />
             <Route path="/sale/buyers"                       element={<Guard moduleKey="propertySale" resource="sale-buyers"><SaleBuyers /></Guard>} />
             <Route path="/sale/agents"                       element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgents /></Guard>} />
             <Route path="/sale/owners"                       element={<Guard moduleKey="propertySale" resource="sale-owners"><SaleOwners /></Guard>} />
@@ -891,6 +897,10 @@ function App() {
             <Route path="/sale/commissions"                  element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissions /></Guard>} />
             <Route path="/sale/agency-commissions"           element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleAgencyCommissions /></Guard>} />
             <Route path="/sale/commission-payouts"           element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissionPayouts /></Guard>} />
+            <Route path="/sale/commission-receipts"          element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissionReceipts /></Guard>} />
+            <Route path="/sale/reports/commission-receivable" element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleCommissionReceivable /></Guard>} />
+            <Route path="/sale/reports/deposits-pending"     element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleDepositsPending /></Guard>} />
+            <Route path="/sale/reports/commission-earned-vs-received"    element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleCommissionEarnedVsReceived /></Guard>} />
             <Route path="/sale/reports"                      element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleReportsHub /></Guard>} />
             <Route path="/sale/reports/sales"                element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleReports /></Guard>} />
             <Route path="/sale/reports/monthly/:year/:month" element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleMonthlyDetail /></Guard>} />

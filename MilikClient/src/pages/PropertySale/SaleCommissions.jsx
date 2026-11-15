@@ -13,7 +13,7 @@ import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
 import { useTerms } from "../../hooks/useTerm";
-import AmountInput from "./AmountInput";
+import CurrencyInput from "../../components/common/CurrencyInput";
 import SalePrintButton from "./SalePrintButton";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch, printSaleDocument } from "./salePrint";
 import { printCommissionStatementById } from "./SaleCommissionStatement";
@@ -236,10 +236,11 @@ function PayoutModal({ commission, cashbookOptions, saving, onClose, onSubmit })
       <div className="flex flex-col gap-3">
         <div>
           <label className={labelClass}>Amount to Pay Now<Required /></label>
-          <AmountInput
+          <CurrencyInput
             value={payoutForm.amount}
-            onChange={(v) => setPayoutForm((f) => ({ ...f, amount: v }))}
-            className={inputClass}
+            onChange={(e) => setPayoutForm((f) => ({ ...f, amount: e.target.value }))}
+            inputClassName={inputClass}
+            prefix=""
           />
           {isPartial && (
             <p className="mt-1 text-[10px] font-semibold text-amber-600">

@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import {
-  FaBan, FaBuilding, FaCalendarAlt, FaCheck, FaEdit, FaEnvelope, FaFileAlt, FaLink, FaMoneyBillWave,
+  FaBan, FaBuilding, FaCalendarAlt, FaCheck, FaCheckDouble, FaEdit, FaEnvelope, FaFileAlt, FaLink, FaMoneyBillWave,
   FaPlus, FaPrint, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTrash, FaUpload, FaUser,
 } from "react-icons/fa";
 import CwSmsModal from "../CarWash/CwSmsModal";
@@ -14,7 +14,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import { saleApi, fmtKES, todayISO } from "../../services/propertySaleApi";
 import { fmtDate } from "../../utils/dates";
-import AmountInput from "./AmountInput";
+import CurrencyInput from "../../components/common/CurrencyInput";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState } from "../../hooks/useTabState";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch, printSaleDocument } from "./salePrint";
@@ -31,6 +31,8 @@ import StatusBadge from "../../components/common/StatusBadge";
 import MilikTable from "../../components/common/MilikTable";
 import DealFormModal from "./SaleDealFormModal";
 import { PAYMENT_PLAN_LABEL, ScheduleRowsEditor, blankScheduleGeneratorFields, round2 } from "./SaleScheduleGenerator";
+import { DEPOSIT_ONLY_BADGE_CLASS } from "./SaleProjectShared";
+import { ConfirmDepositModal, DepositPanel } from "./SaleDepositOnly";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -114,13 +116,26 @@ const blankCloseForm = () => ({ actualClosingDate: todayISO(), titleTransferDate
 // Module scope so MilikTable's React.memo isn't defeated by a fresh function identity each parent render.
 // Listing No. / Buyer No. get their own columns (not a subtext line) so every cell stays single-line —
 // the Agreed Price progress bar is the one deliberate exception, same as Projects' own Progress column.
+// Deposit-only deals: the server's totalPaid/balance already mean deposit confirmed / still to confirm.
+const isDepositOnly = (d) => d?.collectionMode === "deposit_only";
+const collectedPct = (d) => {
+  const target = isDepositOnly(d) ? d.depositAmount : d?.agreedPrice;
+  return target > 0 ? Math.min(100, Math.round(((d.totalPaid || 0) / target) * 100)) : 0;
+};
+
 const renderDealRow = (row, withAdvocate) => {
   const balance = dealBalance(row);
-  const pct = row.agreedPrice > 0 ? Math.min(100, Math.round(((row.totalPaid || 0) / row.agreedPrice) * 100)) : 0;
+  const pct = collectedPct(row);
+  const depositOnly = isDepositOnly(row);
   return (
     <>
       <td className="px-3 py-1.5 font-mono font-bold text-[#0B3B2E] border-r border-gray-100">{row.dealNumber}</td>
-      <td className="px-3 py-1.5 border-r border-gray-100 max-w-[220px] truncate font-semibold text-slate-800">{row.listing?.title || "—"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 max-w-[220px]">
+        <div className="flex items-center gap-1.5">
+          <span className="truncate font-semibold text-slate-800">{row.listing?.title || "—"}</span>
+          {depositOnly && <span className={DEPOSIT_ONLY_BADGE_CLASS} title={`Buyer pays a ${row.depositPct ?? ""}% deposit to the programme — Paid/Balance show the deposit`}>Deposit</span>}
+        </div>
+      </td>
       <td className="px-3 py-1.5 border-r border-gray-100 max-w-[220px] truncate font-semibold text-slate-800" title={row.buyer?.fullName || ""}>{row.buyer?.fullName || "—"}</td>
       <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{row.agent?.fullName || <span className="italic text-slate-400">None</span>}</td>
       {withAdvocate && (
@@ -132,7 +147,7 @@ const renderDealRow = (row, withAdvocate) => {
           <div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
         </div>
       </td>
-      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-emerald-700">{fmtKES(row.totalPaid || 0)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-emerald-700" title={depositOnly ? `Deposit confirmed of ${fmtKES(row.depositAmount || 0)}` : undefined}>{fmtKES(row.totalPaid || 0)}</td>
       <td className={`px-3 py-1.5 border-r border-gray-100 text-right font-black ${balance > 0 ? "text-rose-700" : "text-emerald-700"}`}>{fmtKES(balance)}</td>
       <td className="px-3 py-1.5">
         <StatusBadge status={row.status} map={DEAL_STATUS_MAP} />
@@ -140,6 +155,32 @@ const renderDealRow = (row, withAdvocate) => {
     </>
   );
 };
+
+// The deal's broker (agent) commission summary in the detail panel
+function DealCommissionBlock({ comm }) {
+  return (
+    <>
+      <div className="flex-shrink-0 flex items-center border-t border-slate-200 px-4 py-1.5 mt-1">
+        <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Commission</span>
+      </div>
+      <div className="px-4 py-2 text-xs space-y-1">
+        <div className="flex items-center justify-between">
+          <span className="text-slate-500">{comm.agent?.fullName || "—"}</span>
+          <span className="font-black text-slate-900">{fmtKES(comm.commissionAmount)}</span>
+        </div>
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="text-slate-400">Rate: {comm.commissionRate}{comm.commissionType === "percentage" ? "%" : " KES flat"}</span>
+          <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+            comm.status === "paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+            : comm.status === "approved" ? "border-[#B7C9C0] bg-[#F1F6F3] text-[#0B3B2E]"
+            : "border-amber-200 bg-amber-50 text-amber-700"
+          }`}>{comm.status}</span>
+        </div>
+        {comm.payoutDate && <div className="text-[10px] text-slate-400">Paid: {fmtDate(comm.payoutDate)}</div>}
+      </div>
+    </>
+  );
+}
 
 // ── Modals / inputs below own their form state so keystrokes never re-render the page, table or detail panel. ──
 // Submit handlers stay in the page (they own the in-flight guards); each modal hands its current form up on submit.
@@ -217,7 +258,7 @@ function CloseDealModal({ deal, cashbookOptions, actionKey, onClose, onConfirm }
           <div className="grid gap-3 md:grid-cols-2">
             <div>
               <label className={labelClass}>Amount (KES)</label>
-              <AmountInput value={closeForm.stampDutyAmount} onChange={(v) => setCloseForm((p) => ({ ...p, stampDutyAmount: v }))} className={inputClass} placeholder="0.00 — leave blank if none" />
+              <CurrencyInput value={closeForm.stampDutyAmount} onChange={(e) => setCloseForm((p) => ({ ...p, stampDutyAmount: e.target.value }))} inputClassName={inputClass} prefix="" placeholder="0.00 — leave blank if none" />
             </div>
             <div>
               <AppSelect
@@ -350,7 +391,7 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
         </div>
         <div>
           <label className={labelClass}>Amount (KES)</label>
-          <AmountInput value={payForm.amount} onChange={setAmount} className={inputClass} placeholder="e.g. 500,000" />
+          <CurrencyInput value={payForm.amount} onChange={(e) => setAmount(e.target.value)} inputClassName={inputClass} prefix="" placeholder="e.g. 500,000" />
         </div>
         <div>
           <label className={labelClass}>Payment Date</label>
@@ -371,7 +412,7 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
                   <div key={o.chargeType} className="flex items-center gap-2">
                     <div className="w-32 shrink-0 text-[11px] font-bold text-slate-700">{o.label}</div>
                     <div className="flex-1">
-                      <AmountInput value={row?.amount ?? ""} onChange={(v) => setAllocationAmount(o.chargeType, v)} className={inputClass} placeholder="0" />
+                      <CurrencyInput value={row?.amount ?? ""} onChange={(e) => setAllocationAmount(o.chargeType, e.target.value)} inputClassName={inputClass} prefix="" placeholder="0" />
                     </div>
                     <div className="w-28 shrink-0 text-right text-[10px] text-slate-400">of {fmtKES(o.remaining)} left</div>
                   </div>
@@ -778,6 +819,7 @@ const SaleDeals = () => {
   const [pageSize,       setPageSize]       = useTabState("/sale/deals:pageSize", PAGE_SIZE);
 
   const [payingDeal,     setPayingDeal]     = useState(null);
+  const [confirmingDeal, setConfirmingDeal] = useState(null); // deposit-only: "Confirm deposit" from the row
   const [legalStatusDeal, setLegalStatusDeal] = useState(null);
   const [savingLegalStatus, setSavingLegalStatus] = useState(false);
   const [buyerStatementDeal, setBuyerStatementDeal] = useState(null);
@@ -837,7 +879,7 @@ const SaleDeals = () => {
   const { data: dealPmtsData, isLoading: loadingDealPmts } = useQuery({
     queryKey: ["deal-detail-payments", selected?._id],
     queryFn:  () => saleApi.listPayments({ deal: selected._id, limit: 200 }),
-    enabled:  !!selected?._id,
+    enabled:  !!selected?._id && !isDepositOnly(selected),
     staleTime: 30_000,
   });
   const { data: dealCommData } = useQuery({
@@ -847,10 +889,18 @@ const SaleDeals = () => {
     staleTime: 30_000,
   });
 
+  const selectedDepositOnly = isDepositOnly(selected);
   const { data: dealScheduleData } = useQuery({
     queryKey: ["deal-detail-schedule", selected?._id],
     queryFn:  () => saleApi.listSchedule({ dealId: selected._id }),
-    enabled:  !!selected?._id,
+    enabled:  !!selected?._id && !selectedDepositOnly,
+    staleTime: 30_000,
+  });
+  // Deposit-only: the deal's agency commission (owed by the programme) for its collection status
+  const { data: dealOwnerCommData } = useQuery({
+    queryKey: ["deal-detail-owner-commission", selected?._id],
+    queryFn:  () => saleApi.listOwnerCommissions({ business: biz, dealId: selected._id, limit: 1 }),
+    enabled:  !!selected?._id && selectedDepositOnly,
     staleTime: 30_000,
   });
 
@@ -873,10 +923,18 @@ const SaleDeals = () => {
   const agentFilterOptions  = useMemo(() => agents.map((a)  => ({ value: a._id, label: `${a.fullName}${a.agentNumber ? ` (${a.agentNumber})` : ""}` })), [agents]);
   const agentFormOptions    = useMemo(() => agents.map((a)  => ({ value: a._id, label: `${a.fullName} (${a.agentNumber})` })), [agents]);
   const listingFilterOptions= useMemo(() => listings.map((l) => ({ value: l._id, label: `${l.listingNumber} — ${l.title}` })), [listings]);
-  const listingFormOptions  = useMemo(() => listings.filter((l) => ["available", "reserved", "under_contract"].includes(l.status)).map((l) => ({ value: l._id, label: `${l.listingNumber} — ${l.title}`, advocate: l.effectiveAdvocate?._id ?? null })), [listings]);
+  // agent / advocate = the listing's effective ones (its own, else its project's); askingPrice prefills the price
+  const listingFormOptions  = useMemo(() => listings.filter((l) => ["available", "reserved", "under_contract"].includes(l.status)).map((l) => ({
+    value: l._id, label: `${l.listingNumber} — ${l.title}`,
+    agent: l.effectiveAgent?._id ?? l.assignedAgent?._id ?? l.assignedAgent ?? null,
+    advocate: l.effectiveAdvocate?._id ?? null,
+    project: l.project?._id ?? l.project ?? null,
+    askingPrice: l.askingPrice ?? null,
+  })), [listings]);
 
   const dealPmts    = useMemo(() => (dealPmtsData?.data ?? []).filter((p) => p.status === "paid"), [dealPmtsData]);
   const dealComm    = dealCommData?.data?.[0] ?? null;
+  const dealOwnerComm = dealOwnerCommData?.data?.[0] ?? null;
   const dealSchedule= dealScheduleData?.data ?? [];
   const dealDocs    = dealDetail?.documents ?? [];
 
@@ -888,6 +946,8 @@ const SaleDeals = () => {
     if (row) return row;
     return dealDetail?._id === selected._id ? { ...selected, ...dealDetail } : selected;
   }, [deals, dealDetail, selected]);
+
+  const liveDepositOnly = isDepositOnly(liveSelected);
 
   const invalidate = useCallback(() => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["sale-deals", biz] }),
@@ -906,6 +966,16 @@ const SaleDeals = () => {
     queryClient.invalidateQueries({ queryKey: ["deal-detail-payments", dealId] }),
     queryClient.invalidateQueries({ queryKey: ["deal-detail-commission", dealId] }),
     queryClient.invalidateQueries({ queryKey: ["deal-detail-schedule", dealId] }),
+    queryClient.invalidateQueries({ queryKey: ["deal-detail-owner-commission", dealId] }),
+  ]);
+
+  // A deposit confirmation/void can earn or un-earn the agency commission and close/reopen the deal
+  const refreshDepositDeal = () => Promise.all([
+    invalidate(),
+    invalidateDeal(selected?._id),
+    queryClient.invalidateQueries({ queryKey: ["sale-owner-commissions", biz] }),
+    queryClient.invalidateQueries({ queryKey: ["sale-projects", biz] }),
+    queryClient.invalidateQueries({ queryKey: ["sale-project", biz] }),
   ]);
 
   const openScheduleBuilder = () => {
@@ -981,6 +1051,12 @@ const SaleDeals = () => {
         dealDate:            row.dealDate ? new Date(row.dealDate).toISOString().split("T")[0] : todayISO(),
         expectedClosingDate: row.expectedClosingDate ? new Date(row.expectedClosingDate).toISOString().split("T")[0] : "",
         notes:               row.notes || "",
+        ...(isDepositOnly(row) && {
+          collectionMode:     "deposit_only",
+          depositPct:         row.depositPct ?? "",
+          programmeReference: row.programmeReference || "",
+          depositCompletedAt: row.depositCompletedAt || null,
+        }),
       },
     });
   }, []);
@@ -1237,15 +1313,25 @@ const SaleDeals = () => {
       </button>
       {row.status === "active" && (
         <>
-          <button type="button" onClick={() => setPayingDeal(row)} title="Record Payment" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
-            <FaMoneyBillWave className="text-[9px]" />
-          </button>
+          {isDepositOnly(row) ? (
+            Number(row.balance) > 0 && (
+              <button type="button" onClick={() => setConfirmingDeal(row)} title="Confirm deposit" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
+                <FaCheckDouble className="text-[9px]" />
+              </button>
+            )
+          ) : (
+            <button type="button" onClick={() => setPayingDeal(row)} title="Record Payment" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
+              <FaMoneyBillWave className="text-[9px]" />
+            </button>
+          )}
           <button type="button" onClick={() => openEdit(row)} title="Edit" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
             <FaEdit className="text-[9px]" />
           </button>
-          <button type="button" onClick={() => setClosingDeal(row)} title={`Close ${T.saleDeal}`} className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
-            <FaCheck className="text-[9px]" />
-          </button>
+          {!isDepositOnly(row) && (
+            <button type="button" onClick={() => setClosingDeal(row)} title={`Close ${T.saleDeal}`} className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
+              <FaCheck className="text-[9px]" />
+            </button>
+          )}
           <button type="button" onClick={() => setCancellingDeal(row)} title={`Cancel ${T.saleDeal}`} className="border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-600 hover:bg-rose-100">
             <FaBan className="text-[9px]" />
           </button>
@@ -1334,6 +1420,7 @@ const SaleDeals = () => {
               <div className="font-black text-sm leading-tight font-mono">{liveSelected.dealNumber}</div>
               <div className="flex items-center gap-2 mt-1">
                 <StatusBadge status={liveSelected.status} map={DEAL_STATUS_MAP} />
+                {liveDepositOnly && <span className="border border-white/40 px-1 py-px text-[9px] font-black uppercase tracking-wide text-white">Deposit only</span>}
                 <span className="text-[10px] text-white/60">{fmtDate(liveSelected.dealDate)}</span>
               </div>
             </div>
@@ -1355,7 +1442,7 @@ const SaleDeals = () => {
             {liveSelected.listing?.listingNumber && <div className="pl-4 text-[10px] font-mono text-slate-400">{liveSelected.listing.listingNumber}</div>}
             {liveSelected.agent && <div className="text-[10px] text-slate-500 pt-0.5">{T.saleAgent}: <span className="font-semibold text-slate-700">{liveSelected.agent.fullName}</span></div>}
             {usesAdvocates && liveSelected.advocate && <div className="text-[10px] text-slate-500 pt-0.5">{T.saleAdvocate}: <span className="font-semibold text-slate-700">{liveSelected.advocate.fullName}</span></div>}
-            {liveSelected.paymentPlan && (
+            {!liveDepositOnly && liveSelected.paymentPlan && (
               <span className="mt-1 inline-block w-fit border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-black uppercase text-slate-500">
                 {PAYMENT_PLAN_LABEL[liveSelected.paymentPlan] || fmtLabel(liveSelected.paymentPlan)}
               </span>
@@ -1365,20 +1452,24 @@ const SaleDeals = () => {
           {/* Financial summary */}
           <div className="flex-shrink-0 border-b border-slate-100">
             <div className="grid grid-cols-3 border-b border-slate-100">
-              {[
+              {(liveDepositOnly ? [
+                { label: "Price", value: fmtKES(liveSelected.agreedPrice), cls: "text-slate-800" },
+                { label: `Deposit ${liveSelected.depositPct ?? ""}%`, value: fmtKES(liveSelected.depositAmount || 0), cls: "text-slate-800" },
+                { label: "To confirm", value: fmtKES(dealBalance(liveSelected)), cls: dealBalance(liveSelected) > 0 ? "text-rose-700" : "text-emerald-700" },
+              ] : [
                 { label: "Agreed", value: fmtKES(liveSelected.agreedPrice), cls: "text-slate-800" },
                 { label: "Paid", value: fmtKES(liveSelected.totalPaid || 0), cls: "text-emerald-700" },
                 { label: "Balance", value: fmtKES(dealBalance(liveSelected)), cls: dealBalance(liveSelected) > 0 ? "text-rose-700" : "text-emerald-700" },
-              ].map(({ label, value, cls }) => (
+              ]).map(({ label, value, cls }) => (
                 <div key={label} className="px-3 py-2 text-center text-[10px] border-r border-slate-100 last:border-r-0">
                   <div className="font-black uppercase tracking-wide text-slate-400">{label}</div>
                   <div className={`mt-0.5 font-black text-xs ${cls}`}>{value}</div>
                 </div>
               ))}
             </div>
-            <div className="px-4 py-2">
+            {!liveDepositOnly && <div className="px-4 py-2">
               {(() => {
-                const pct = liveSelected.agreedPrice > 0 ? Math.min(100, Math.round(((liveSelected.totalPaid || 0) / liveSelected.agreedPrice) * 100)) : 0;
+                const pct = collectedPct(liveSelected);
                 return (
                   <div>
                     <div className="mb-1 flex justify-between text-[9px] text-slate-400"><span>Collected</span><span>{pct}%</span></div>
@@ -1386,7 +1477,7 @@ const SaleDeals = () => {
                   </div>
                 );
               })()}
-            </div>
+            </div>}
           </div>
 
           {/* Dates */}
@@ -1421,6 +1512,12 @@ const SaleDeals = () => {
             )}
           </div>
 
+          {liveDepositOnly ? (
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <DepositPanel deal={liveSelected} ownerComm={dealOwnerComm} onChanged={refreshDepositDeal} />
+            {dealComm && <DealCommissionBlock comm={dealComm} />}
+          </div>
+          ) : (<>
           {/* Payments */}
           <div className="flex-shrink-0 flex items-center justify-between border-b border-slate-100 px-4 py-1.5">
             <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Payments</span>
@@ -1466,28 +1563,7 @@ const SaleDeals = () => {
             )}
 
             {/* Commission */}
-            {dealComm && (
-              <>
-                <div className="flex-shrink-0 flex items-center border-t border-slate-200 px-4 py-1.5 mt-1">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Commission</span>
-                </div>
-                <div className="px-4 py-2 text-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">{dealComm.agent?.fullName || "—"}</span>
-                    <span className="font-black text-slate-900">{fmtKES(dealComm.commissionAmount)}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span className="text-slate-400">Rate: {dealComm.commissionRate}{dealComm.commissionType === "percentage" ? "%" : " KES flat"}</span>
-                    <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                      dealComm.status === "paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : dealComm.status === "approved" ? "border-[#B7C9C0] bg-[#F1F6F3] text-[#0B3B2E]"
-                      : "border-amber-200 bg-amber-50 text-amber-700"
-                    }`}>{dealComm.status}</span>
-                  </div>
-                  {dealComm.payoutDate && <div className="text-[10px] text-slate-400">Paid: {fmtDate(dealComm.payoutDate)}</div>}
-                </div>
-              </>
-            )}
+            {dealComm && <DealCommissionBlock comm={dealComm} />}
 
             {/* Payment Schedule */}
             <div className="flex-shrink-0 flex items-center justify-between border-t border-slate-200 px-4 py-1.5 mt-1">
@@ -1541,6 +1617,7 @@ const SaleDeals = () => {
               </div>
             )}
           </div>
+          </>)}
 
             {/* Documents */}
             <div className="flex-shrink-0 flex items-center justify-between border-t border-slate-200 px-4 py-1.5 mt-1">
@@ -1597,12 +1674,14 @@ const SaleDeals = () => {
                 <button onClick={() => openEdit(liveSelected)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
                   <FaEdit size={8} /> Edit
                 </button>
-                <button
-                  onClick={() => setClosingDeal(liveSelected)}
-                  className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
-                >
-                  <FaCheck size={8} /> Close
-                </button>
+                {!liveDepositOnly && (
+                  <button
+                    onClick={() => setClosingDeal(liveSelected)}
+                    className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
+                  >
+                    <FaCheck size={8} /> Close
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -1662,6 +1741,24 @@ const SaleDeals = () => {
       )}
 
       {/* Record Payment Modal */}
+      {confirmingDeal && (
+        <ConfirmDepositModal
+          deal={confirmingDeal}
+          remaining={Number(confirmingDeal.balance) || 0}
+          onClose={() => setConfirmingDeal(null)}
+          onSaved={() => {
+            setConfirmingDeal(null);
+            return Promise.all([
+              invalidate(),
+              invalidateDeal(confirmingDeal._id),
+              queryClient.invalidateQueries({ queryKey: ["sale-owner-commissions", biz] }),
+              queryClient.invalidateQueries({ queryKey: ["sale-projects", biz] }),
+              queryClient.invalidateQueries({ queryKey: ["sale-project", biz] }),
+            ]);
+          }}
+        />
+      )}
+
       {payingDeal && (
         <RecordPaymentModal deal={payingDeal} saving={payingSave} cashbookOptions={cashbookOptions} useAdvocates={Boolean(saleSettings?.useAdvocates)} advocateFormOptions={advocateFormOptions} onClose={() => setPayingDeal(null)} onSubmit={handleRecordPayment} />
       )}

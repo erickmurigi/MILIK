@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
-import { FaChevronDown, FaFilter, FaMoneyBillWave, FaRedoAlt } from "react-icons/fa";
+import { FaBan, FaChevronDown, FaFilter, FaMoneyBillWave, FaRedoAlt } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch, FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
@@ -20,6 +20,8 @@ import { fmtDate } from "../../utils/dates";
 import MilikTable from "../../components/common/MilikTable";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import CurrencyInput from "../../components/common/CurrencyInput";
+import { CollectionStatusChip, ReasonModal } from "./SaleDepositOnly";
+import { COLLECTION_STATUS_LABEL, commissionOutstanding, isDepositOnlyCommission } from "./SaleProjectShared";
 
 // The company's own agency commission for selling on an owner's behalf — structurally parallel to
 // Broker Commissions but simpler: no WHT, and no manual approve/pay/reverse action exists, since this
@@ -41,6 +43,11 @@ const AGENCY_STATUS_LABEL = { pending: "Accruing", approved: "Recognized", cance
 const PAGE_SIZE = 50;
 const fmtLabel = (s) => (s || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const AGENCY_STATUS_OPTIONS = ["pending", "approved", "cancelled"].map((s) => ({ value: s, label: AGENCY_STATUS_LABEL[s] }));
+// Deposit-only collection filter ("earned,partly_paid" = everything still owed by the payer)
+const COLLECTION_FILTER_OPTIONS = [
+  { value: "earned,partly_paid", label: "Still owed" },
+  ...["not_earned", "earned", "partly_paid", "paid", "written_off"].map((s) => ({ value: s, label: COLLECTION_STATUS_LABEL[s] })),
+];
 
 const tierProgress = (c) => {
   if (!c.releaseSchedule?.length) return null;
@@ -53,15 +60,19 @@ const tierProgress = (c) => {
 };
 
 const agencyCols = (T) => [
-  { label: "Comm. No.", width: "11%" },
-  { label: T.saleOwner, width: "14%" },
-  { label: T.saleDeal, width: "9%" },
-  { label: "Property", width: "14%" },
-  { label: "Rate", width: "7%" },
-  { label: "Amount", align: "right", width: "12%" },
-  { label: "Status", width: "15%" },
-  { label: "Advocate Payout", width: "16%" },
+  { label: "Comm. No.", width: "10%" },
+  { label: T.saleOwner, width: "13%" },
+  { label: T.saleDeal, width: "8%" },
+  { label: "Property", width: "12%" },
+  { label: "Rate", width: "6%" },
+  { label: "Amount", align: "right", width: "11%" },
+  { label: "Status", width: "13%" },
+  { label: "Collection", width: "14%" },
+  { label: "Advocate Payout", width: "11%" },
 ];
+
+// Deposit-only: an earned commission the programme still owes something on — the only kind that can be written off
+const canWriteOff = (c) => isDepositOnlyCommission(c) && ["earned", "partly_paid"].includes(c.collectionStatus) && commissionOutstanding(c) > 0.01;
 
 const renderAgencyRow = (c) => (
   <>
@@ -89,6 +100,18 @@ const renderAgencyRow = (c) => (
         })()}
       </div>
     </td>
+    <td className="px-3 py-1.5 border-r border-gray-100">
+      {isDepositOnlyCommission(c) ? (
+        <div className="inline-flex flex-nowrap items-center gap-1">
+          <CollectionStatusChip status={c.collectionStatus} />
+          {["earned", "partly_paid"].includes(c.collectionStatus) && (
+            <span className="whitespace-nowrap font-mono text-[10px] font-bold tabular-nums text-rose-700">{fmtKES(commissionOutstanding(c))}</span>
+          )}
+        </div>
+      ) : (
+        <span className="text-[10px] text-slate-300">—</span>
+      )}
+    </td>
     <td className="px-3 py-1.5">
       {/* Only a deal funded via advocate trust ever gets here (deferredAmount === 0 otherwise) — the
           company's own income recognition on it waits for the advocate to actually hand the cash over. */}
@@ -109,7 +132,26 @@ const renderAgencyRow = (c) => (
   </>
 );
 
+// Deposit-only: what the programme owes (commission + VAT), what it has paid, and any write-off
+const DepositOnlyCollectionDetail = ({ c }) => (
+  <div className="mb-2 grid max-w-3xl grid-cols-2 gap-x-6 gap-y-0.5 text-[10px] sm:grid-cols-4">
+    <div><span className="text-slate-400">Commission: </span><span className="font-bold text-slate-700">{fmtKES(c.commissionAmount)}</span></div>
+    <div><span className="text-slate-400">VAT{c.vatRate ? ` ${c.vatRate}%` : ""}: </span><span className="font-bold text-slate-700">{fmtKES(c.vatAmount || 0)}</span></div>
+    <div><span className="text-slate-400">Receivable: </span><span className="font-bold text-slate-900">{fmtKES(c.receivableAmount || 0)}</span></div>
+    <div><span className="text-slate-400">Received: </span><span className="font-bold text-emerald-700">{fmtKES(c.receivedAmount || 0)}</span></div>
+    {Number(c.writtenOffAmount || 0) > 0 && (
+      <div><span className="text-slate-400">Written off: </span><span className="font-bold text-rose-600">{fmtKES(c.writtenOffAmount)}</span></div>
+    )}
+    <div><span className="text-slate-400">Outstanding: </span><span className="font-bold text-slate-900">{fmtKES(commissionOutstanding(c))}</span></div>
+    <div><span className="text-slate-400">Earned: </span><span className="font-bold text-slate-700">{c.earnedAt ? fmtDate(c.earnedAt) : "Not yet — deposit not complete"}</span></div>
+    {c.writeOff?.reason && (
+      <div className="col-span-2 sm:col-span-4"><span className="text-slate-400">Won't be paid{c.writeOff.at ? ` (${fmtDate(c.writeOff.at)})` : ""}: </span><span className="text-slate-700">{c.writeOff.reason}</span></div>
+    )}
+  </div>
+);
+
 const renderAgencyExpanded = (c) => {
+  if (isDepositOnlyCommission(c)) return <DepositOnlyCollectionDetail c={c} />;
   if (!c.releaseSchedule?.length) {
     return <div className="text-[10px] text-slate-400">Single release — this commission has no staged tiers.</div>;
   }
@@ -217,6 +259,8 @@ const SaleAgencyCommissions = () => {
   const debouncedSearch = useDebounce(search, 400);
   const [ownerFilt,    setOwnerFilt]    = useTabState("/sale/agency-commissions:ownerFilt", "");
   const [dealFilt,     setDealFilt]     = useTabState("/sale/agency-commissions:dealFilt", "");
+  // deposit-only collection status ("" = all, including full-price commissions)
+  const [collectionFilt, setCollectionFilt] = useTabState("/sale/agency-commissions:collectionFilt", "");
   const [dateFrom,     setDateFrom]     = useTabState("/sale/agency-commissions:dateFrom", "");
   const [dateTo,       setDateTo]       = useTabState("/sale/agency-commissions:dateTo", "");
   const [page,         setPage]         = useTabState("/sale/agency-commissions:page", 1);
@@ -225,6 +269,8 @@ const SaleAgencyCommissions = () => {
   const statusBtnRef = useRef(null);
   const [showPayout, setShowPayout] = useState(null);
   const [paySaving, setPaySaving] = useState(false);
+  const [writingOff, setWritingOff] = useState(null);
+  const [writeOffSaving, setWriteOffSaving] = useState(false);
 
   const { data: ownersData } = useQuery({
     queryKey: ["sale-owners-ref", biz, "all"],
@@ -249,10 +295,11 @@ const SaleAgencyCommissions = () => {
   const dealsRef  = useMemo(() => dealsData?.data  ?? [], [dealsData]);
 
   const { data, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
-    queryKey: ["sale-owner-commissions", biz, statusFilter, debouncedSearch, ownerFilt, dealFilt, dateFrom, dateTo, page, pageSize],
+    queryKey: ["sale-owner-commissions", biz, statusFilter, debouncedSearch, ownerFilt, dealFilt, collectionFilt, dateFrom, dateTo, page, pageSize],
     queryFn:  () => saleApi.listOwnerCommissions({
       business: biz, limit: pageSize, page,
       ...(statusFilter && { status:  statusFilter }),
+      ...(collectionFilt && { collectionStatus: collectionFilt }),
       ...(debouncedSearch && { search: debouncedSearch }),
       ...(ownerFilt    && { ownerId: ownerFilt }),
       ...(dealFilt     && { dealId:  dealFilt }),
@@ -293,18 +340,49 @@ const SaleAgencyCommissions = () => {
     }
   };
 
+  const handleWriteOff = async (reason) => {
+    if (!writingOff) return;
+    setWriteOffSaving(true);
+    try {
+      await saleApi.writeOffOwnerCommission(writingOff._id, { reason });
+      await Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: ["deal-detail-owner-commission"] }),
+        queryClient.invalidateQueries({ queryKey: ["sale-dashboard"] }),
+      ]);
+      setWritingOff(null);
+      toast.success("Commission marked as won't be paid");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to write off commission");
+    } finally {
+      setWriteOffSaving(false);
+    }
+  };
+
   const renderAgencyActions = useCallback((c) => {
-    if (!(Number(c.deferredAmount || 0) > 0 && c.agencyOutstanding > 0.01)) return null;
+    const payout = Number(c.deferredAmount || 0) > 0 && c.agencyOutstanding > 0.01;
+    const writeOff = canWriteOff(c);
+    if (!payout && !writeOff) return null;
     return (
-      <button type="button" onClick={() => setShowPayout(c)} title="Record what the advocate has paid over" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-700 hover:bg-emerald-100">
-        <FaMoneyBillWave className="text-[8px]" />
-      </button>
+      <div className="inline-flex items-center gap-1">
+        {payout && (
+          <button type="button" onClick={() => setShowPayout(c)} title="Record what the advocate has paid over" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-700 hover:bg-emerald-100">
+            <FaMoneyBillWave className="text-[8px]" />
+          </button>
+        )}
+        {writeOff && (
+          <button type="button" onClick={() => setWritingOff(c)} title="Won't be paid — write off the unpaid balance" className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800">
+            <FaBan size={11} />
+          </button>
+        )}
+      </div>
     );
   }, []);
 
   const buildReportFilters = () => ({
     business: biz,
     ...(statusFilter && { status: statusFilter }),
+    ...(collectionFilt && { collectionStatus: collectionFilt }),
     ...(debouncedSearch && { search: debouncedSearch }),
     ...(ownerFilt && { ownerId: ownerFilt }),
     ...(dealFilt && { dealId: dealFilt }),
@@ -319,6 +397,7 @@ const SaleAgencyCommissions = () => {
     { label: "Rate", value: (c) => `${c.commissionRate}${c.commissionType === "percentage" ? "%" : " KES"}` },
     { label: "Amount (KES)", align: "right", value: (c) => money(c.commissionAmount) },
     { label: "Status", value: (c) => AGENCY_STATUS_LABEL[c.status] || c.status },
+    { label: "Collection", value: (c) => (isDepositOnlyCommission(c) ? `${COLLECTION_STATUS_LABEL[c.collectionStatus] || c.collectionStatus}${["earned", "partly_paid"].includes(c.collectionStatus) ? ` · ${money(commissionOutstanding(c))} due` : ""}` : "—") },
   ];
 
   const [printing, setPrinting] = useState(false);
@@ -338,7 +417,7 @@ const SaleAgencyCommissions = () => {
       summaryItems: ["pending", "approved", "cancelled"].map((k) => [AGENCY_STATUS_LABEL[k], `${money(commStats?.[k]?.amount)} (${commStats?.[k]?.count ?? 0})`]),
       columns: reportColumns,
       rows,
-      totalsRow: ["TOTAL", `${rows.length} commissions`, "", "", "", money(rows.reduce((s, c) => s + Number(c.commissionAmount || 0), 0)), ""],
+      totalsRow: ["TOTAL", `${rows.length} commissions`, "", "", "", money(rows.reduce((s, c) => s + Number(c.commissionAmount || 0), 0)), "", ""],
     }));
     setPrinting(false);
   };
@@ -354,8 +433,8 @@ const SaleAgencyCommissions = () => {
     setExporting(false);
   };
 
-  const resetFilters = () => { setSearch(""); setStatusFilter(""); setOwnerFilt(""); setDealFilt(""); setDateFrom(""); setDateTo(""); setPage(1); };
-  const activeFilterCount = [search, statusFilter, ownerFilt, dealFilt, dateFrom, dateTo].filter(Boolean).length;
+  const resetFilters = () => { setSearch(""); setStatusFilter(""); setOwnerFilt(""); setDealFilt(""); setCollectionFilt(""); setDateFrom(""); setDateTo(""); setPage(1); };
+  const activeFilterCount = [search, statusFilter, ownerFilt, dealFilt, collectionFilt, dateFrom, dateTo].filter(Boolean).length;
 
   const ownerFilterOptions = useMemo(() => ownersRef.map((o) => ({ value: o._id, label: `${o.fullName}${o.ownerNumber ? ` (${o.ownerNumber})` : ""}` })), [ownersRef]);
   const dealFilterOptions  = useMemo(() => dealsRef.map((d) => ({ value: d._id, label: `${d.dealNumber}${d.listing?.title ? ` — ${d.listing.title}` : ""}` })), [dealsRef]);
@@ -426,6 +505,12 @@ const SaleAgencyCommissions = () => {
             options={dealFilterOptions}
             placeholder={`All ${T.saleDeals}`} clearable compact searchable
           />
+          <AppSelect
+            value={collectionFilt}
+            onChange={(v) => { setCollectionFilt(v ?? ""); setPage(1); }}
+            options={COLLECTION_FILTER_OPTIONS}
+            placeholder="All collection" clearable compact
+          />
           <FilterDateRange
             from={dateFrom} to={dateTo}
             onFromChange={(e) => { setDateFrom(e.target.value); setPage(1); }}
@@ -459,6 +544,18 @@ const SaleAgencyCommissions = () => {
           />
         </div>
       </div>
+
+      {writingOff && (
+        <ReasonModal
+          title={`Won't Be Paid — ${writingOff.commissionNumber}`}
+          message={`Write off the ${fmtKES(commissionOutstanding(writingOff))} the ${T.saleOwner.toLowerCase()} still owes on this commission. Use this only when the programme will not pay it.`}
+          confirmText="Write Off"
+          placeholder="e.g. programme rejected the claim"
+          saving={writeOffSaving}
+          onClose={() => setWritingOff(null)}
+          onConfirm={handleWriteOff}
+        />
+      )}
 
       {showPayout && (
         <AgencyPayoutModal commission={showPayout} cashbookOptions={cashbookOptions} saving={paySaving} onClose={() => setShowPayout(null)} onSubmit={handlePayout} />

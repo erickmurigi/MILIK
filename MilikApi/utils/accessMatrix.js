@@ -67,7 +67,7 @@ const DEFINITIONS = [
   // moduleRolePresets.js) — NOT the earlier camelCase placeholder this replaced, which never matched
   // any real route and silently stripped every Property Sales permission grant on every user save.
   { resource: 'sale-dashboard',            moduleKey: 'propertySale', actions: ['view'] },
-  { resource: 'sale-listings',             moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
+  { resource: 'sale-listings',             moduleKey: 'propertySale', actions: ['view', 'create', 'update', 'approve'] },
   { resource: 'sale-buyers',               moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
   { resource: 'sale-agents',               moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
   { resource: 'sale-owners',               moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
@@ -77,7 +77,7 @@ const DEFINITIONS = [
   { resource: 'sale-advocates',            moduleKey: 'propertySale', actions: ['view', 'create', 'update', 'manage'] },
   { resource: 'sale-advocate-payments',    moduleKey: 'propertySale', actions: ['view', 'create'] },
   { resource: 'sale-advocate-remittances', moduleKey: 'propertySale', actions: ['view', 'create'] },
-  { resource: 'sale-offers',               moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
+  { resource: 'sale-offers',               moduleKey: 'propertySale', actions: ['view', 'create', 'update', 'approve'] },
   { resource: 'sale-deals',                moduleKey: 'propertySale', actions: ['view', 'create', 'update', 'process', 'delete'] },
   { resource: 'sale-payments',             moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
   { resource: 'sale-commissions',          moduleKey: 'propertySale', actions: ['view', 'process'] },

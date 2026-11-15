@@ -11,6 +11,8 @@ import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
 import SaleCommission from "../models/SaleCommission.js";
 import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SaleProject from "../models/SaleProject.js";
+import SaleOwner from "../models/SaleOwner.js";
+import { confirmedDepositTotal, depositAmountFor, depositOnlyCommissionFigures } from "../services/depositOnlyService.js";
 import { currentUserId, escapeRegex, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import {
   postPropertySaleCommissionAccrual,
@@ -49,13 +51,21 @@ export const defaultWhtRate = async (business) => {
   return clampWhtRate(settings?.commissionDefaults?.whtRate, DEFAULT_COMMISSION_WHT_RATE);
 };
 
-// Owner id for a listing, resolved via its project (null for standalone listings or projects with no owner —
-// every caller treats null as "legacy/self-sold deal", zero behavior change).
-const resolveListingOwner = async (business, listing) => {
+// A listing's project terms: the owner (null for standalone listings or projects with no owner — every caller
+// treats that as "legacy/self-sold deal", zero behavior change), how buyers pay (collectionMode), and the
+// project's own agency commission rate, if it has one.
+const PROJECT_TERMS = "owner collectionMode defaultDepositPct agencyCommissionRate agencyCommissionType agencyCommissionBasis name";
+const resolveListingProject = async (business, listing) => {
   if (!listing?.project) return null;
-  const project = await SaleProject.findOne({ business, _id: listing.project }).select("owner").lean();
-  return project?.owner || null;
+  return SaleProject.findOne({ business, _id: listing.project }).select(PROJECT_TERMS).lean();
 };
+
+// Display totals: a deposit-only deal's "paid" is the deposit confirmed so far and its "balance" the deposit
+// still to confirm — the rest of the price is paid to the programme and is never owed to the company.
+const dealTotals = (deal, totalPaid) =>
+  deal.collectionMode === "deposit_only"
+    ? { totalPaid: confirmedDepositTotal(deal), balance: round2(Number(deal.depositAmount || 0) - confirmedDepositTotal(deal)) }
+    : { totalPaid, balance: deal.agreedPrice - totalPaid };
 
 // Snapshot of the staged-release config at deal-creation time, so a later settings edit never retroactively
 // changes a deal already in progress. releaseMode disabled (the default) -> both tier lists come back empty,
@@ -97,19 +107,25 @@ const createCommissionForDeal = async ({ business, dealId, agent, listingId, buy
         ? (saleAmount * commissionRate) / 100
         : commissionRate
   );
-  // Store the rate actually applied so whtRate always agrees with whtAmount
+  // Store the rate actually applied so whtRate always agrees with whtAmount. An employee's commission is
+  // salary (taxed through PAYE/payroll), so no withholding tax unless the deal sets one explicitly.
+  const explicitWht = overrides.whtRate != null && overrides.whtRate !== "";
   const { whtRate, whtAmount, netAmount } = calcWithholding(
     commissionAmount,
-    overrides.whtRate != null && overrides.whtRate !== "" ? overrides.whtRate : await defaultWhtRate(business)
+    explicitWht ? overrides.whtRate : agent.agentType === "employee" ? 0 : await defaultWhtRate(business)
   );
+  // Deposit-only deal: the company holds none of the buyer's or owner's money, so the broker is the
+  // company's own cost (no owner to charge) and is earned in full when the deposit is complete
+  // (depositOnlyService), never by payment-progress tiers — those payments go to the programme.
+  const depositOnly = releaseContext.depositOnly === true;
   const commissionNumber = await generateSequentialNumber(SaleCommission, business, "COM");
   return SaleCommission.create({
     business, commissionNumber, deal: dealId, agent: agent._id,
-    listing: listingId, buyer: buyerId, owner: ownerId,
+    listing: listingId, buyer: buyerId, owner: depositOnly ? null : ownerId,
     saleAmount, commissionRate, commissionType, commissionAmount,
     whtRate, whtAmount, netAmount,
-    releaseSchedule: releaseContext.brokerTiers,
-    releaseScheduleOverridden: Boolean(releaseContext.brokerOverridden),
+    releaseSchedule: depositOnly ? [] : releaseContext.brokerTiers,
+    releaseScheduleOverridden: depositOnly ? false : Boolean(releaseContext.brokerOverridden),
     status: "pending", createdBy: userId,
   });
 };
@@ -120,10 +136,28 @@ const createCommissionForDeal = async ({ business, dealId, agent, listingId, buy
 // an external payable finance may want to review), the owner's commission is the company's own internal
 // revenue recognition with no external payout risk — so when there are no staged tiers configured, it's
 // recognized in full immediately rather than left to accrue with no trigger at all.
-const createOwnerCommissionForDeal = async ({ business, dealId, ownerId, listingId, buyerId, agreedPrice, userId, releaseContext }) => {
+const createOwnerCommissionForDeal = async ({ business, dealId, ownerId, listingId, buyerId, agreedPrice, userId, releaseContext, project, dealDoc }) => {
   const saleAmount = Number(agreedPrice);
-  const rate = releaseContext.ownerCommissionDefaults.rate ?? 3;
-  const commissionType = releaseContext.ownerCommissionDefaults.commissionType ?? "percentage";
+
+  // Deposit-only: a receivable from the owner, earned later when the deposit is complete (depositOnlyService)
+  if (dealDoc?.collectionMode === "deposit_only") {
+    const owner = await SaleOwner.findOne({ _id: ownerId, business }).select("commissionTerms").lean();
+    const figures = depositOnlyCommissionFigures({
+      agreedPrice: saleAmount, depositAmount: dealDoc.depositAmount, project, owner, companyDefaults: releaseContext.ownerCommissionDefaults,
+    });
+    if (figures.commissionAmount <= 0) return null;
+    return SaleOwnerCommission.create({
+      business, commissionNumber: await generateSequentialNumber(SaleOwnerCommission, business, "OWC"),
+      deal: dealId, owner: ownerId, listing: listingId, buyer: buyerId,
+      saleAmount, commissionRate: figures.rate, commissionType: figures.commissionType, commissionAmount: figures.commissionAmount,
+      collectionMode: "deposit_only", vatRate: figures.vatRate, vatAmount: figures.vatAmount, receivableAmount: figures.receivableAmount,
+      collectionStatus: "not_earned", releaseSchedule: [], status: "pending", createdBy: userId,
+    });
+  }
+
+  // The project's own rate wins over the company-wide default
+  const rate = project?.agencyCommissionRate ?? releaseContext.ownerCommissionDefaults.rate ?? 3;
+  const commissionType = project?.agencyCommissionType || releaseContext.ownerCommissionDefaults.commissionType || "percentage";
   const commissionAmount = round2(commissionType === "percentage" ? (saleAmount * rate) / 100 : rate);
   if (commissionAmount <= 0) return null;
   const commissionNumber = await generateSequentialNumber(SaleOwnerCommission, business, "OWC");
@@ -171,6 +205,13 @@ const sanitizeDealBody = (body) => {
   if ("dealDate" in out)            out.dealDate            = out.dealDate            || null;
   if ("expectedClosingDate" in out) out.expectedClosingDate = out.expectedClosingDate || null;
   if ("titleTransferDate" in out)   out.titleTransferDate   = out.titleTransferDate   || null;
+  if ("depositPct" in out)          out.depositPct          = out.depositPct !== "" && out.depositPct != null ? Number(out.depositPct) : null;
+  if ("programmeReference" in out)  out.programmeReference  = String(out.programmeReference ?? "").trim().slice(0, 80);
+  // Deposit-only bookkeeping is server-controlled: set from the project at creation and by confirmations
+  delete out.collectionMode;
+  delete out.depositAmount;
+  delete out.depositConfirmations;
+  delete out.depositCompletedAt;
   // additionalCharges needs an async DB lookup (applyAdditionalCharges, called separately by
   // createDeal/updateDeal) and legalStatus only ever changes via its own dedicated, audited action
   // (updateLegalStatus) — never a plain field edit here.
@@ -214,6 +255,18 @@ const isIdString = (v) => typeof v === "string" && mongoose.isValidObjectId(v);
  * listing/offer status restored) and the original error is rethrown.
  */
 const persistNewDeal = async ({ business, userId, dealDoc, listing, agent, offer, commissionArgs }) => {
+  const project = await resolveListingProject(business, listing);
+  if (project?.collectionMode === "deposit_only") {
+    if (!project.owner) throw createError(400, `Project "${project.name}" is deposit-only but has no owner (who pays the commission) — set one on the project first`);
+    const pct = dealDoc.depositPct != null ? Number(dealDoc.depositPct) : Number(project.defaultDepositPct ?? 5);
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) throw createError(400, "Deposit % must be more than 0 and at most 100");
+    dealDoc.collectionMode = "deposit_only";
+    dealDoc.depositPct = pct;
+    dealDoc.depositAmount = depositAmountFor(dealDoc.agreedPrice, pct);
+  } else {
+    dealDoc.depositPct = null;
+    dealDoc.programmeReference = "";
+  }
   await dealDoc.validate();
 
   const prevListing = await SaleListing.findOneAndUpdate(
@@ -223,18 +276,19 @@ const persistNewDeal = async ({ business, userId, dealDoc, listing, agent, offer
   if (!prevListing) throw createError(400, "This listing is already sold or has an active deal");
 
   // Resolved once and shared: owner-commission creation is independent of whether this deal has an agent.
-  const [ownerId, baseReleaseContext] = await Promise.all([
-    resolveListingOwner(business, listing),
-    resolveReleaseContext(business),
-  ]);
+  const ownerId = project?.owner || null;
+  const baseReleaseContext = await resolveReleaseContext(business);
   const { brokerTiersOverride, ownerTiersOverride, ...commissionArgsRest } = commissionArgs;
-  const releaseContext = applyReleaseOverrides(baseReleaseContext, { brokerTiersOverride, ownerTiersOverride });
+  const releaseContext = {
+    ...applyReleaseOverrides(baseReleaseContext, { brokerTiersOverride, ownerTiersOverride }),
+    depositOnly: dealDoc.collectionMode === "deposit_only",
+  };
 
   let offerFlipped = false;
   try {
     await dealDoc.save();
     if (agent) await createCommissionForDeal({ ...commissionArgsRest, business, dealId: dealDoc._id, agent, userId, ownerId, releaseContext });
-    if (ownerId) await createOwnerCommissionForDeal({ ...commissionArgsRest, business, dealId: dealDoc._id, ownerId, userId, releaseContext });
+    if (ownerId) await createOwnerCommissionForDeal({ ...commissionArgsRest, business, dealId: dealDoc._id, ownerId, userId, releaseContext, project, dealDoc });
     if (offer && offer.status !== "accepted") {
       await SaleOffer.updateOne({ _id: offer._id, business }, { status: "accepted", updatedBy: userId });
       offerFlipped = true;
@@ -304,8 +358,7 @@ export const listDeals = async (req, res, next) => {
       : [];
     const totalsMap = Object.fromEntries(paymentTotals.map((p) => [String(p._id), p.totalPaid]));
     const data = deals.map((d) => {
-      const totalPaid = totalsMap[String(d._id)] || 0;
-      const row = { ...d, totalPaid, balance: d.agreedPrice - totalPaid };
+      const row = { ...d, ...dealTotals(d, totalsMap[String(d._id)] || 0) };
       return req.saleAdvocateId ? hideCommissionFields(row) : row;
     });
     res.status(200).json({ data, total, page, pages: Math.ceil(total / limit) });
@@ -320,8 +373,8 @@ export const getDeal = async (req, res, next) => {
     const advocateScope = req.saleAdvocateId ? await advocateProjectFilter(req, business, "listing") : {};
     const deal = await populateDeal(SaleDeal.findOne({ _id: req.params.id, business, ...agentFilter(req), ...advocateScope })).lean();
     if (!deal) return next(createError(404, "Deal not found"));
-    const totalPaid = await computeTotals(business, deal._id);
-    let row = { ...deal, totalPaid, balance: deal.agreedPrice - totalPaid };
+    const totalPaid = deal.collectionMode === "deposit_only" ? 0 : await computeTotals(business, deal._id);
+    let row = { ...deal, ...dealTotals(deal, totalPaid) };
     // Per-charge-type paid breakdown — only meaningful (and only computed) once this deal actually
     // has additional charges; every deal without any looks exactly as it always has.
     if (deal.additionalCharges?.length) {
@@ -425,7 +478,7 @@ export const createDeal = async (req, res, next) => {
     });
 
     const populated = await populateDeal(SaleDeal.findById(dealDoc._id)).lean();
-    res.status(201).json({ ...populated, totalPaid: 0, balance: populated.agreedPrice });
+    res.status(201).json({ ...populated, ...dealTotals(populated, 0) });
   } catch (err) {
     next(err);
   }
@@ -456,6 +509,30 @@ export const updateDeal = async (req, res, next) => {
     }
 
     const updateAdvocateScope = req.saleAdvocateId ? await advocateProjectFilter(req, business, "listing") : {};
+
+    // Deposit-only: price / deposit % can change until the deposit is complete; the deposit amount and the
+    // not-yet-earned commission follow. Once earned (posted), both are locked.
+    let depositOnlyRecalc = null;
+    if ("agreedPrice" in updates || "depositPct" in updates) {
+      const current = await SaleDeal.findOne({ _id: req.params.id, business, ...agentFilter(req), ...updateAdvocateScope })
+        .select("collectionMode agreedPrice depositPct depositCompletedAt depositConfirmations listing").lean();
+      if (current?.collectionMode === "deposit_only") {
+        const price = "agreedPrice" in updates ? round2(updates.agreedPrice) : current.agreedPrice;
+        const pct = "depositPct" in updates && updates.depositPct != null ? Number(updates.depositPct) : current.depositPct;
+        if (price !== round2(current.agreedPrice) || pct !== current.depositPct) {
+          if (current.depositCompletedAt) return next(createError(400, "The deposit is complete and the commission earned, so the price and deposit % can no longer change"));
+          if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return next(createError(400, "Deposit % must be more than 0 and at most 100"));
+          const depositAmount = depositAmountFor(price, pct);
+          const confirmed = confirmedDepositTotal(current);
+          if (depositAmount < confirmed - 0.005) return next(createError(400, `The deposit can't be less than the KES ${confirmed.toLocaleString()} already confirmed`));
+          updates.depositPct = pct;
+          updates.depositAmount = depositAmount;
+          depositOnlyRecalc = { price, depositAmount, listing: current.listing };
+        }
+      } else {
+        delete updates.depositPct;
+      }
+    }
 
     // agreedPrice changes must be reconciled with payments already taken and any payment schedule
     let priceChange = null;
@@ -528,8 +605,31 @@ export const updateDeal = async (req, res, next) => {
       }));
     }
 
-    const totalPaid = await computeTotals(business, deal._id);
-    res.status(200).json({ ...deal, totalPaid, balance: deal.agreedPrice - totalPaid });
+    if (depositOnlyRecalc) {
+      const [pending, listingDoc] = await Promise.all([
+        SaleOwnerCommission.findOne({ business, deal: deal._id, collectionMode: "deposit_only", status: "pending" }),
+        SaleListing.findOne({ _id: depositOnlyRecalc.listing, business }).select("project").lean(),
+      ]);
+      if (pending) {
+        const [project, owner, releaseContext] = await Promise.all([
+          resolveListingProject(business, listingDoc),
+          SaleOwner.findOne({ _id: pending.owner, business }).select("commissionTerms").lean(),
+          resolveReleaseContext(business),
+        ]);
+        const figures = depositOnlyCommissionFigures({
+          agreedPrice: depositOnlyRecalc.price, depositAmount: depositOnlyRecalc.depositAmount, project, owner,
+          companyDefaults: releaseContext.ownerCommissionDefaults,
+        });
+        Object.assign(pending, {
+          saleAmount: depositOnlyRecalc.price, commissionAmount: figures.commissionAmount, vatAmount: figures.vatAmount,
+          receivableAmount: figures.receivableAmount, updatedBy: userId,
+        });
+        await pending.save();
+      }
+    }
+
+    const totalPaid = deal.collectionMode === "deposit_only" ? 0 : await computeTotals(business, deal._id);
+    res.status(200).json({ ...deal, ...dealTotals(deal, totalPaid) });
   } catch (err) {
     next(err);
   }
@@ -543,6 +643,9 @@ export const closeDeal = async (req, res, next) => {
     const deal = await SaleDeal.findOne({ _id: req.params.id, business, ...agentFilter(req), ...closeAdvocateScope });
     if (!deal) return next(createError(404, "Deal not found"));
     if (deal.status !== "active") return next(createError(400, `Deal is already ${deal.status}`));
+    if (deal.collectionMode === "deposit_only") {
+      return next(createError(400, "A deposit-only deal closes by itself once its deposit is fully confirmed"));
+    }
 
     const totalPaid = await computeTotals(business, deal._id);
     if (round2(totalPaid) < round2(deal.agreedPrice) - 0.01) {
@@ -670,6 +773,12 @@ export const cancelDeal = async (req, res, next) => {
     }
     if (paidCommissionCount > 0) {
       return next(createError(400, `${paidCommissionCount} commission(s) have already been paid out — reverse them before cancelling this deal`));
+    }
+    if (deal.collectionMode === "deposit_only") {
+      const collected = await SaleOwnerCommission.exists({
+        business, deal: deal._id, $or: [{ receivedAmount: { $gt: 0.005 } }, { writtenOffAmount: { $gt: 0.005 } }],
+      });
+      if (collected) return next(createError(400, "The payer has already paid (or the commission was written off) for this deal — void that receipt first"));
     }
 
     deal.status = "cancelled";
@@ -983,7 +1092,7 @@ export const createDealFromOffer = async (req, res, next) => {
     });
 
     const populated = await populateDeal(SaleDeal.findById(dealDoc._id)).lean();
-    res.status(201).json({ ...populated, totalPaid: 0, balance: populated.agreedPrice });
+    res.status(201).json({ ...populated, ...dealTotals(populated, 0) });
   } catch (err) {
     next(err);
   }

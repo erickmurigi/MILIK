@@ -31,7 +31,7 @@ import SalePhotoGallery from "./SalePhotoGallery";
 import SaleListingAgent from "./SaleListingAgent";
 import SaleListingAdvocate from "./SaleListingAdvocate";
 import SaleProjectProgressBar from "./SaleProjectProgressBar";
-import { PROJECT_STATUS_MAP, STATUS_SWATCH, errorMessage, fmtPct, useProjectInvalidate } from "./SaleProjectShared";
+import { PROJECT_STATUS_MAP, STATUS_SWATCH, DEPOSIT_ONLY_BADGE_CLASS, errorMessage, fmtPct, useProjectInvalidate } from "./SaleProjectShared";
 import { LISTING_STATUS_MAP, STATUS_LABEL, UNIT_STATUSES } from "../../utils/saleListingConstants";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 
@@ -309,6 +309,9 @@ const SaleProjectDetail = () => {
                 <h1 className="text-base font-black text-slate-900">{project.name}</h1>
                 <span className="font-mono text-[11px] font-bold text-[#0B3B2E]">{project.projectNumber}</span>
                 <StatusBadge status={project.status} map={PROJECT_STATUS_MAP} />
+                {project.collectionMode === "deposit_only" && (
+                  <span className={DEPOSIT_ONLY_BADGE_CLASS} title={`Buyers pay a ${project.defaultDepositPct ?? 5}% deposit to a programme or financier`}>Deposit only · {project.defaultDepositPct ?? 5}%</span>
+                )}
                 {isFetching && <FaRedoAlt size={9} className="animate-spin text-slate-400" />}
               </div>
               {location && <div className="mt-0.5 text-xs text-slate-500">{location}</div>}
@@ -473,7 +476,7 @@ const SaleProjectDetail = () => {
 
       {modal === "project" && <SaleProjectFormModal project={project} onSaved={invalidate} onClose={closeModal} />}
       {modal === "generate" && (
-        <SaleGenerateUnitsModal project={project} propertyTypeOptions={propertyTypeOptions} agentFormOptions={agentFormOptions} onDone={invalidate} onClose={closeModal} />
+        <SaleGenerateUnitsModal project={project} propertyTypeOptions={propertyTypeOptions} agentFormOptions={agentFormOptions} units={units} onDone={invalidate} onClose={closeModal} />
       )}
       {modal === "bulk" && <SaleBulkPriceModal project={project} units={units} onDone={invalidate} onClose={closeModal} />}
       {modal === "assign" && <SaleAssignListingsModal project={project} biz={biz} onDone={invalidate} onClose={closeModal} />}

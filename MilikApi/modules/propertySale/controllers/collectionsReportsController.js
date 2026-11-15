@@ -136,6 +136,9 @@ export const getReceivables = async (req, res, next) => {
     const asOf = asOfDate(req);
     const { page, limit } = paging(req);
     const dealFilter = await buildDealFilter(req, business, { statuses: ["active", "closed"] });
+    // Deposit-only deals owe the company nothing beyond the deposit, which the programme collects — they are
+    // followed in the Deposits Pending report instead
+    dealFilter.collectionMode = { $ne: "deposit_only" };
     // The aging/sort below needs every matching deal in memory (balance/overdue aren't stored fields to
     // $sort on directly) — this cap is what the PDF sibling report (saleReportPdfData.js) already
     // enforces before its own equivalent fetch; this JSON endpoint had no equivalent guard at all, so an
@@ -298,7 +301,7 @@ export const getSalesRegister = async (req, res, next) => {
     // cancelled deal is not a receivable, so cancelled deals add to "paid" but not to "agreed" or "balance".
     const [deals, total, totalsByStatus] = await Promise.all([
       SaleDeal.find(filter).sort({ dealDate: -1, _id: -1 }).skip((page - 1) * limit).limit(limit)
-        .select("dealNumber buyer listing agent agreedPrice dealDate status actualClosingDate titleTransferDate").lean(),
+        .select("dealNumber buyer listing agent agreedPrice dealDate status actualClosingDate titleTransferDate collectionMode").lean(),
       SaleDeal.countDocuments(filter),
       SaleDeal.aggregate([
         { $match: filter },
@@ -320,7 +323,8 @@ export const getSalesRegister = async (req, res, next) => {
             deals: { $sum: 1 },
             agreed: { $sum: "$agreedPrice" },
             paid: { $sum: "$paidAmount" },
-            balance: { $sum: { $max: [0, { $subtract: ["$agreedPrice", "$paidAmount"] }] } },
+            // a deposit-only deal's balance is paid to the programme, never owed to the company
+            balance: { $sum: { $cond: [{ $eq: ["$collectionMode", "deposit_only"] }, 0, { $max: [0, { $subtract: ["$agreedPrice", "$paidAmount"] }] }] } },
           },
         },
       ]),
@@ -346,7 +350,8 @@ export const getSalesRegister = async (req, res, next) => {
         agreedPrice: d.agreedPrice,
         discount: listing?.askingPrice != null ? money(cents(listing.askingPrice) - cents(d.agreedPrice)) : null,
         paid: money(paidC),
-        balance: d.status === "cancelled" ? 0 : money(Math.max(cents(d.agreedPrice) - paidC, 0)),
+        balance: d.status === "cancelled" || d.collectionMode === "deposit_only" ? 0 : money(Math.max(cents(d.agreedPrice) - paidC, 0)),
+        collectionMode: d.collectionMode || "full_price",
         closingDate: d.actualClosingDate,
         titleTransferDate: d.titleTransferDate,
       };

@@ -19,7 +19,7 @@ import {
   FaLayerGroup, FaThLarge, FaStar, FaCodeBranch,
   FaBoxes, FaWarehouse, FaCashRegister, FaEnvelope, FaSms, FaUserClock, FaUserFriends,
   FaArchive, FaShieldAlt, FaRulerCombined, FaPercent, FaMoneyCheckAlt,
-  FaUserShield, FaGavel, FaUserTie, FaFileContract,
+  FaUserShield, FaGavel, FaUserTie, FaFileContract, FaSearchLocation,
 } from "react-icons/fa";
 import "./dashboard.css";
 import TabManager from "../../components/Layout/TabManager";
@@ -175,6 +175,7 @@ const MENU_PERMISSION_MAP = {
   "sale-listings":        { resource: "sale-listings",        action: "view", moduleKey: "propertySale" },
   "sale-projects":        { resource: "sale-listings",        action: "view", moduleKey: "propertySale" },
   "sale-units":           { resource: "sale-listings",        action: "view", moduleKey: "propertySale" },
+  "sale-availability":    { resource: "sale-listings",        action: "view", moduleKey: "propertySale" },
   "sale-buyers":          { resource: "sale-buyers",          action: "view", moduleKey: "propertySale" },
   "sale-agents":          { resource: "sale-agents",          action: "view", moduleKey: "propertySale" },
   "sale-owners":          { resource: "sale-owners",          action: "view", moduleKey: "propertySale" },
@@ -188,6 +189,7 @@ const MENU_PERMISSION_MAP = {
   "sale-payments":        { resource: "sale-payments",        action: "view", moduleKey: "propertySale" },
   "sale-commissions":     { resource: "sale-commissions",     action: "view", moduleKey: "propertySale" },
   "sale-agency-commissions": { resource: "sale-commissions",  action: "view", moduleKey: "propertySale" },
+  "sale-commission-receipts": { resource: "sale-commissions", action: "view", moduleKey: "propertySale" },
   "sale-commission-payouts": { resource: "sale-commissions",  action: "view", moduleKey: "propertySale" },
   "sale-reports":         { resource: "sale-reports",         action: "view", moduleKey: "propertySale" },
   "sale-cash-flow":       { resource: "sale-reports",         action: "view", moduleKey: "propertySale" },
@@ -760,6 +762,7 @@ const TopToolbar = ({
         "sale-listings":       "/sale/listings",
         "sale-projects":       "/sale/projects",
         "sale-units":          "/sale/units",
+        "sale-availability":   "/sale/availability",
         "sale-buyers":         "/sale/buyers",
         "sale-agents":         "/sale/agents",
         "sale-owners":         "/sale/owners",
@@ -773,6 +776,7 @@ const TopToolbar = ({
         "sale-payments":       "/sale/payments",
         "sale-commissions":    "/sale/commissions",
         "sale-agency-commissions": "/sale/agency-commissions",
+        "sale-commission-receipts": "/sale/commission-receipts",
         "sale-commission-payouts": "/sale/commission-payouts",
         "sale-reports":        "/sale/reports",
         "sale-monthly":        "/sale/reports/sales",
@@ -1099,6 +1103,7 @@ const TopToolbar = ({
           icon: FaBuilding,
           submenu: [
             { id: "sale-listings", label: saleT.saleListings, icon: FaBuilding },
+            { id: "sale-availability", label: "Availability Search", icon: FaSearchLocation },
             ...(saleUsesProjects ? [
               { id: "sale-projects", label: saleT.saleProjects, icon: FaLayerGroup },
               { id: "sale-units",    label: saleT.saleUnits,    icon: FaThLarge },
@@ -1140,6 +1145,7 @@ const TopToolbar = ({
           submenu: [
             { id: "sale-commissions",         label: "Broker Commissions",  icon: FaChartLine },
             { id: "sale-agency-commissions",  label: "Agency Commissions",  icon: FaChartLine },
+            { id: "sale-commission-receipts", label: "Commission Receipts", icon: FaMoneyBillWave },
             { id: "sale-commission-payouts",  label: "Payouts",             icon: FaMoneyBillWave },
           ],
         },

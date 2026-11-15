@@ -4,7 +4,7 @@ import { toast } from "react-toastify";
 import { saleApi } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
 import Modal from "../../components/common/Modal";
-import AmountInput from "./AmountInput";
+import CurrencyInput from "../../components/common/CurrencyInput";
 import SalePhotosField from "./SalePhotosField";
 import useSalePhotoDraft from "../../hooks/useSalePhotoDraft";
 import AppSelect from "../../components/common/AppSelect";
@@ -22,6 +22,8 @@ const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>
 const blankForm = () => ({
   name: "", description: "", location: "", town: "", county: "", country: "Kenya",
   launchDate: "", targetUnits: "", targetValue: "", notes: "", assignedAgent: "", assignedAdvocate: "", owner: "",
+  collectionMode: "full_price", defaultDepositPct: 5,
+  agencyCommissionRate: "", agencyCommissionType: "", agencyCommissionBasis: "price",
 });
 
 const formFromProject = (p) => ({
@@ -32,14 +34,40 @@ const formFromProject = (p) => ({
   assignedAgent: p.assignedAgent?._id || p.assignedAgent || "",
   assignedAdvocate: p.assignedAdvocate?._id || p.assignedAdvocate || "",
   owner: p.owner?._id || p.owner || "",
+  collectionMode: p.collectionMode === "deposit_only" ? "deposit_only" : "full_price",
+  defaultDepositPct: p.defaultDepositPct ?? 5,
+  agencyCommissionRate: p.agencyCommissionRate ?? "",
+  agencyCommissionType: p.agencyCommissionType || "",
+  agencyCommissionBasis: p.agencyCommissionBasis === "deposit" ? "deposit" : "price",
 });
+
+const COLLECTION_MODES = [
+  { value: "full_price", label: "Full price", hint: "The buyer pays the price to the company" },
+  { value: "deposit_only", label: "Deposit only", hint: "The buyer pays a deposit to a programme or financier" },
+];
+const COMMISSION_TYPE_OPTIONS = [
+  { value: "percentage", label: "Percentage (%)" },
+  { value: "flat", label: "Flat amount (KES)" },
+];
+const COMMISSION_BASIS_OPTIONS = [
+  { value: "price", label: "The full price" },
+  { value: "deposit", label: "The deposit" },
+];
+const OWNER_REQUIRED_MSG = "A deposit-only project needs an owner — the programme or developer that pays the company's commission";
 
 // Create / edit a project. Owns its form state so typing never re-renders the page behind it.
 export default function SaleProjectFormModal({ project = null, onSaved, onClose }) {
   const T = useTerms("saleProject", "saleUnits", "saleAgent", "saleAdvocate", "saleOwner");
   const biz = useSelector((s) => s.company?.currentCompany?._id);
-  const { agentFormOptions, advocateFormOptions, ownerFormOptions, saleSettings } = useSaleFormOptions(biz);
   const [form, setForm] = useState(() => (project ? formFromProject(project) : blankForm()));
+  const depositOnly = form.collectionMode === "deposit_only";
+  const { agentFormOptions, advocateFormOptions, ownerFormOptions, saleSettings } = useSaleFormOptions(biz, { withOwners: depositOnly });
+  const showOwner = Boolean(saleSettings?.useOwners) || depositOnly;
+  const ownerMissing = depositOnly && !form.owner;
+  const companyAgencyRate = saleSettings?.ownerCommissionDefaults;
+  const companyRateHint = companyAgencyRate
+    ? `Blank = company default (${companyAgencyRate.commissionType === "flat" ? `KES ${Number(companyAgencyRate.rate || 0).toLocaleString()}` : `${companyAgencyRate.rate ?? 0}%`})`
+    : "Blank = company default";
   const [saving, setSaving] = useState(false);
 
   // Photos: staged until the project exists, then uploaded straight away (same behaviour as the listing form)
@@ -59,6 +87,9 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
 
   const handleSave = async () => {
     if (!form.name.trim()) return toast.warning(`${T.saleProject} name is required`);
+    if (ownerMissing) return toast.warning(OWNER_REQUIRED_MSG);
+    const depositPct = Number(form.defaultDepositPct);
+    if (depositOnly && !(depositPct > 0 && depositPct <= 100)) return toast.warning("Default deposit % must be between 0 and 100");
     setSaving(true);
     try {
       const payload = {
@@ -70,6 +101,10 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
         assignedAgent: form.assignedAgent || null,
         assignedAdvocate: form.assignedAdvocate || null,
         owner: form.owner || null,
+        defaultDepositPct: depositOnly ? depositPct : Number(form.defaultDepositPct) || 5,
+        agencyCommissionRate: form.agencyCommissionRate === "" ? null : Number(form.agencyCommissionRate),
+        agencyCommissionType: form.agencyCommissionType || null,
+        agencyCommissionBasis: depositOnly ? form.agencyCommissionBasis : "price",
       };
       const saved = project ? await saleApi.updateProject(project._id, payload) : await saleApi.createProject(payload);
       if (!project) await photos.uploadStaged(saved?._id);
@@ -132,7 +167,7 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
         </div>
         <div>
           <label className={labelClass}>Target Value (KES)</label>
-          <AmountInput value={form.targetValue} onChange={(v) => setForm((p) => ({ ...p, targetValue: v }))} className={inputClass} placeholder="Optional" />
+          <CurrencyInput value={form.targetValue} onChange={(e) => setForm((p) => ({ ...p, targetValue: e.target.value }))} inputClassName={inputClass} prefix="" placeholder="Optional" />
         </div>
         <div>
           <AppSelect
@@ -166,10 +201,11 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
             </p>
           </div>
         )}
-        {saleSettings?.useOwners && (
+        {showOwner && (
           <div>
             <AppSelect
               label={T.saleOwner}
+              required={depositOnly}
               value={form.owner}
               onChange={(v) => setForm((p) => ({ ...p, owner: v ?? "" }))}
               options={ownerFormOptions}
@@ -178,11 +214,71 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
               searchable
               clearable
             />
-            <p className="mt-1 text-[10px] text-slate-400">
-              Who this is sold on behalf of. Leave empty if the company sells for itself.
-            </p>
+            {ownerMissing ? (
+              <p className="mt-1 text-[10px] font-bold text-amber-700">{OWNER_REQUIRED_MSG}.</p>
+            ) : (
+              <p className="mt-1 text-[10px] text-slate-400">
+                {depositOnly ? "The programme or developer that pays the company's commission." : "Who this is sold on behalf of. Leave empty if the company sells for itself."}
+              </p>
+            )}
           </div>
         )}
+        <div className="md:col-span-3 border border-slate-200">
+          <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+            <span className="text-[11px] font-black uppercase tracking-wide text-slate-800">How buyers pay</span>
+            <div className="inline-flex border border-slate-300">
+              {COLLECTION_MODES.map((m) => (
+                <button
+                  key={m.value}
+                  type="button"
+                  title={m.hint}
+                  onClick={() => setForm((p) => ({ ...p, collectionMode: m.value }))}
+                  className={`px-3 py-1 text-[11px] font-bold ${form.collectionMode === m.value ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[10px] text-slate-500">{COLLECTION_MODES.find((m) => m.value === form.collectionMode)?.hint}</span>
+          </div>
+          <div className="grid gap-3 p-2.5 md:grid-cols-4">
+            {depositOnly && (
+              <div>
+                <label className={labelClass}>Default deposit %<Required /></label>
+                <input type="number" min="0" max="100" step="0.01" value={form.defaultDepositPct} onChange={set("defaultDepositPct")} className={inputClass} />
+                <p className="mt-1 text-[10px] text-slate-400">Prefilled on each deal; editable per deal.</p>
+              </div>
+            )}
+            <div>
+              <label className={labelClass}>Agency commission rate</label>
+              <input type="number" min="0" step="0.01" value={form.agencyCommissionRate} onChange={set("agencyCommissionRate")} className={inputClass} placeholder="Company default" />
+              <p className="mt-1 text-[10px] text-slate-400">{companyRateHint}</p>
+            </div>
+            <div>
+              <AppSelect
+                label="Commission type"
+                value={form.agencyCommissionType}
+                onChange={(v) => setForm((p) => ({ ...p, agencyCommissionType: v ?? "" }))}
+                options={COMMISSION_TYPE_OPTIONS}
+                placeholder="Company default"
+                size="md"
+                clearable
+              />
+            </div>
+            {depositOnly && (
+              <div>
+                <AppSelect
+                  label="Commission based on"
+                  value={form.agencyCommissionBasis}
+                  onChange={(v) => setForm((p) => ({ ...p, agencyCommissionBasis: v || "price" }))}
+                  options={COMMISSION_BASIS_OPTIONS}
+                  size="md"
+                />
+                <p className="mt-1 text-[10px] text-slate-400">What a percentage rate applies to.</p>
+              </div>
+            )}
+          </div>
+        </div>
         <div className="md:col-span-3">
           <label className={labelClass}>Internal Notes</label>
           <textarea rows={2} value={form.notes} onChange={set("notes")} className={textareaClass} />

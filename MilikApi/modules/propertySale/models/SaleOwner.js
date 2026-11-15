@@ -21,6 +21,18 @@ const saleOwnerSchema = new mongoose.Schema(
       mobileNumber: { type: String, trim: true, set: normalizePhoneForStorage, default: "" },
     },
     status: { type: String, enum: OWNER_STATUSES, default: "active", index: true },
+    // How this owner pays the company's agency commission on deposit-only projects (they hold no buyer money
+    // with us, so the commission is a receivable). VAT is charged on top unless vatInclusive; WHT is what the
+    // owner deducts when paying; expectedPayment only drives how the receivables report ages the balance.
+    commissionTerms: {
+      vatApplies:          { type: Boolean, default: false },
+      vatRate:             { type: Number, min: 0, max: 100, default: 16 },
+      vatInclusive:        { type: Boolean, default: false },
+      // null = use the company rate (Sale Settings → commissionReceiptDefaults.whtRate)
+      whtRate:             { type: Number, min: 0, max: 100, default: null },
+      expectedPayment:     { type: String, enum: ["none", "days", "on_buyer_completion"], default: "none" },
+      expectedPaymentDays: { type: Number, min: 0, default: 30 },
+    },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
     notes: { type: String, trim: true, default: "" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },

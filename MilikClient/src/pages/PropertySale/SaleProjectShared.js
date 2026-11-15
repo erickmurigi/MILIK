@@ -21,6 +21,31 @@ export const STATUS_SWATCH = {
 
 export const errorMessage = (err, fallback) => err?.response?.data?.message || fallback;
 
+// Small neutral marker for deposit-only projects/deals (buyer pays a deposit to a programme, not the company)
+export const DEPOSIT_ONLY_BADGE_CLASS = "inline-flex shrink-0 items-center border border-[#0B3B2E]/30 bg-[#0B3B2E]/5 px-1 py-px text-[9px] font-black uppercase tracking-wide text-[#0B3B2E]";
+
+// Agency commission collection on deposit-only deals (owed by the programme)
+export const COLLECTION_STATUS_LABEL = {
+  not_earned:  "Not earned",
+  earned:      "Earned",
+  partly_paid: "Partly paid",
+  paid:        "Paid",
+  written_off: "Written off",
+};
+export const COLLECTION_STATUS_BADGE = {
+  not_earned:  "border-slate-200 bg-slate-50 text-slate-500",
+  earned:      "border-amber-200 bg-amber-50 text-amber-700",
+  partly_paid: "border-blue-200 bg-blue-50 text-blue-700",
+  paid:        "border-emerald-200 bg-emerald-50 text-emerald-700",
+  written_off: "border-rose-200 bg-rose-50 text-rose-600",
+};
+
+export const isDepositOnlyCommission = (c) => c?.collectionMode === "deposit_only" && c?.collectionStatus && c.collectionStatus !== "none";
+
+// What the programme still owes on an agency commission: receivable − received − written off
+export const commissionOutstanding = (c) =>
+  Math.max(0, Math.round((Number(c?.receivableAmount || 0) - Number(c?.receivedAmount || 0) - Number(c?.writtenOffAmount || 0)) * 100) / 100);
+
 export const fmtPct = (n) => (n == null || !Number.isFinite(Number(n)) ? "—" : `${Number(n).toFixed(1).replace(/\.0$/, "")}%`);
 
 // Refreshes everything a project change can touch

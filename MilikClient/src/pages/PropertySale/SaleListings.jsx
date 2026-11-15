@@ -18,7 +18,6 @@ import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTerms } from "../../hooks/useTerm";
 import { useTabState } from "../../hooks/useTabState";
-import AmountInput from "./AmountInput";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
@@ -50,10 +49,10 @@ const STATUS_OPTIONS    = STATUSES.map((s) => ({ value: s, label: s.replace(/_/g
 const listingTableCols = (T, withProject, withAdvocate) => [
   { label: `${T.saleListing} No.` },
   { label: "Title" },
-  ...(withProject ? [{ label: `${T.saleProject} / ${T.saleUnit}` }] : []),
+  ...(withProject ? [{ label: `${T.saleProject} / ${T.saleUnit}` }, { label: "Block" }, { label: "Floor" }] : []),
   { label: "Type" },
   { label: "Location" },
-  { label: "Asking Price", align: "right" },
+  { label: "Standard Price", align: "right" },
   { label: T.saleAgent },
   ...(withAdvocate ? [{ label: T.saleAdvocate }] : []),
   { label: "Status" },
@@ -85,7 +84,12 @@ const renderListingTail = (row, withAdvocate) => (
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600 max-w-[140px] truncate">
       {[row.town, row.county].filter(Boolean).join(", ") || row.location || "—"}
     </td>
-    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold tabular-nums text-slate-900">{fmtKES(row.askingPrice)}</td>
+    <td className="px-3 py-1.5 border-r border-gray-100 text-right">
+      <span className="font-bold tabular-nums text-slate-900">{fmtKES(row.askingPrice)}</span>
+      {row.approvedPrice != null && row.approvedPrice < row.askingPrice && (
+        <p className="text-[9px] font-bold tabular-nums text-amber-600">Approved: {fmtKES(row.approvedPrice)}</p>
+      )}
+    </td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">
       <SaleListingAgent row={row} />
     </td>
@@ -120,6 +124,8 @@ const renderListingRowWithProject = (row, withAdvocate) => (
         </Link>
       ) : <span className="text-slate-300">—</span>}
     </td>
+    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{row.block || "—"}</td>
+    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{row.floor || "—"}</td>
     {renderListingTail(row, withAdvocate)}
   </>
 );
@@ -138,6 +144,8 @@ const SaleListings = () => {
   const [typeFilt,   setTypeFilt]   = useTabState("/sale/listings:typeFilt", "");
   const [scopeFilt,  setScopeFilt]  = useTabState("/sale/listings:scopeFilt", ""); // "" all | "none" standalone | "any" in a project
   const [agentFilt,  setAgentFilt]  = useTabState("/sale/listings:agentFilt", "");
+  const [blockFilt,  setBlockFilt]  = useTabState("/sale/listings:blockFilt", "");
+  const [floorFilt,  setFloorFilt]  = useTabState("/sale/listings:floorFilt", "");
   const [page,       setPage]       = useTabState("/sale/listings:page", 1);
   const [pageSize,   setPageSize]   = useTabState("/sale/listings:pageSize", PAGE_SIZE);
   const [selected,   setSelected]   = useTabState("/sale/listings:selected", null);
@@ -145,6 +153,8 @@ const SaleListings = () => {
   const statusInFlight = useRef(new Set());
 
   const debouncedSearch = useDebounce(search, 400);
+  const debouncedBlock  = useDebounce(blockFilt, 400);
+  const debouncedFloor  = useDebounce(floorFilt, 400);
   const biz = currentCompany?._id;
 
   const { saleSettings, propertyTypeOptions: PROPERTY_TYPE_OPTIONS, propertyTypeDefs, agentFormOptions, agentFilterOptions, advocateFormOptions } = useSaleFormOptions(biz);
@@ -177,8 +187,8 @@ const SaleListings = () => {
   ], [T.saleProjects]);
 
   const { data: listingsData, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
-    queryKey: ["sale-listings", biz, debouncedSearch, statusFilt, typeFilt, agentFilt, page, pageSize, scope],
-    queryFn:  () => saleApi.listListings({ business: biz, search: debouncedSearch, status: statusFilt, propertyType: typeFilt, agentId: agentFilt, page, limit: pageSize, ...(scope && { project: scope }) }),
+    queryKey: ["sale-listings", biz, debouncedSearch, statusFilt, typeFilt, agentFilt, debouncedBlock, debouncedFloor, page, pageSize, scope],
+    queryFn:  () => saleApi.listListings({ business: biz, search: debouncedSearch, status: statusFilt, propertyType: typeFilt, agentId: agentFilt, block: debouncedBlock, floor: debouncedFloor, page, limit: pageSize, ...(scope && { project: scope }) }),
     enabled:  !!biz,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey?.[1] === biz ? prev : undefined),
     staleTime: 30_000,
@@ -271,14 +281,17 @@ const SaleListings = () => {
 
   const buildReportFilters = () => ({
     business: biz, search: debouncedSearch, status: statusFilt, propertyType: typeFilt, agentId: agentFilt,
+    block: debouncedBlock, floor: debouncedFloor,
     ...(scope && { project: scope }),
   });
   const reportColumns = [
     { label: `${T.saleListing} No.`, value: (r) => r.listingNumber },
     { label: "Title", value: (r) => r.title },
+    ...(usesProjects ? [{ label: "Block", value: (r) => r.block || "—" }, { label: "Floor", value: (r) => r.floor || "—" }] : []),
     { label: "Type", value: (r) => (r.propertyType || "—").replace(/_/g, " ") },
     { label: "Location", value: (r) => [r.town, r.county].filter(Boolean).join(", ") || r.location || "—" },
-    { label: "Asking Price (KES)", align: "right", value: (r) => money(r.askingPrice) },
+    { label: "Standard Price (KES)", align: "right", value: (r) => money(r.askingPrice) },
+    { label: "Approved Price (KES)", align: "right", value: (r) => (r.approvedPrice != null && r.approvedPrice < r.askingPrice ? money(r.approvedPrice) : "—") },
     { label: T.saleAgent, value: (r) => r.assignedAgent?.fullName || "—" },
     ...(usesAdvocates ? [{ label: T.saleAdvocate, value: (r) => r.assignedAdvocate?.fullName || "—" }] : []),
     { label: "Status", value: (r) => r.status },
@@ -314,14 +327,14 @@ const SaleListings = () => {
     setExporting(false);
   };
 
-  const resetFilters = () => { setSearch(""); setStatusFilt(""); setTypeFilt(""); setAgentFilt(""); setScopeFilt(""); setPage(1); };
+  const resetFilters = () => { setSearch(""); setStatusFilt(""); setTypeFilt(""); setAgentFilt(""); setScopeFilt(""); setBlockFilt(""); setFloorFilt(""); setPage(1); };
 
   return (
     <PropertySaleShell>
       {/* Filter bar */}
       <SaleFilterBar
         onReset={resetFilters}
-        activeCount={[search, statusFilt, typeFilt, agentFilt, scope].filter(Boolean).length}
+        activeCount={[search, statusFilt, typeFilt, agentFilt, scope, blockFilt, floorFilt].filter(Boolean).length}
         trailing={
           <>
             <SalePrintButton onClick={printReport} busy={printing} disabled={loading || total === 0} />
@@ -350,7 +363,11 @@ const SaleListings = () => {
         <AppSelect value={typeFilt} onChange={(v) => { setTypeFilt(v ?? ""); setPage(1); }} options={PROPERTY_TYPE_OPTIONS} placeholder="All Types" clearable compact />
         <AppSelect value={agentFilt} onChange={(v) => { setAgentFilt(v ?? ""); setPage(1); }} options={agentFilterOptions} placeholder={`All ${T.saleAgents}`} clearable compact searchable />
         {usesProjects && (
-          <AppSelect value={scopeFilt} onChange={(v) => { setScopeFilt(v ?? ""); setPage(1); }} options={SCOPE_OPTIONS} placeholder="All items" clearable compact />
+          <>
+            <AppSelect value={scopeFilt} onChange={(v) => { setScopeFilt(v ?? ""); setPage(1); }} options={SCOPE_OPTIONS} placeholder="All items" clearable compact />
+            <ListToolbar.Input width="w-[90px]" value={blockFilt} onChange={(e) => { setBlockFilt(e.target.value); setPage(1); }} placeholder="Block" />
+            <ListToolbar.Input width="w-[90px]" value={floorFilt} onChange={(e) => { setFloorFilt(e.target.value); setPage(1); }} placeholder="Floor" />
+          </>
         )}
       </SaleFilterBar>
 
@@ -384,8 +401,13 @@ const SaleListings = () => {
             detailsTitle="Property Details"
             detailRows={[
               ["Type", String(selected.propertyType || "").replace(/_/g, " ")],
-              ["Price", fmtKES(selected.askingPrice)],
+              ...(usesProjects ? [["Block", selected.block || null], ["Floor", selected.floor || null]] : []),
+              ["Standard Price", fmtKES(selected.askingPrice)],
+              ...(selected.approvedPrice != null && selected.approvedPrice < selected.askingPrice
+                ? [["Approved Price", fmtKES(selected.approvedPrice)]] : []),
               ["Size", selected.size ? `${selected.size} ${selected.sizeUnit}` : null],
+              ["Net Area", selected.netArea != null ? `${selected.netArea} ${selected.sizeUnit}` : null],
+              ["Gross Area", selected.grossArea != null ? `${selected.grossArea} ${selected.sizeUnit}` : null],
               ["Location", [selected.town, selected.county].filter(Boolean).join(", ") || selected.location],
               [T.saleAgent, listingAgentText(selected, T.saleProject.toLowerCase())],
               ...(usesAdvocates ? [[T.saleAdvocate, listingAdvocateText(selected, T.saleProject.toLowerCase())]] : []),

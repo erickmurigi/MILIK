@@ -18,6 +18,8 @@ import SaleDeal from "../models/SaleDeal.js";
 import SaleCommission from "../models/SaleCommission.js";
 import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SalePayment from "../models/SalePayment.js";
+import SaleProject from "../models/SaleProject.js";
+import SaleListing from "../models/SaleListing.js";
 import { sumPaidForDeal, percentPaid, PURCHASE_PRICE_PAID_EXPR } from "./dealProgress.js";
 import { newlyCrossedTiers, maybeAutoApproveOwnerCommission } from "./commissionReleaseService.js";
 import {
@@ -234,7 +236,16 @@ export const recalculateCommissionsForAgent = async ({ businessId, agentId, comm
 // (settingsController.js's updateOwnerCommissionDefaults), company-wide (the rate that changed is a
 // single company-wide default, unlike the broker side's per-agent rate).
 export const recalculateOwnerCommissionsForBusiness = async ({ businessId, rate, commissionType, userId }) => {
-  const commissions = await SaleOwnerCommission.find({ business: businessId, status: { $in: [...RECALC_ELIGIBLE_STATUSES] } });
+  // The company-wide rate only governs commissions that actually use it: never deposit-only commissions
+  // (a receivable with its own terms) nor deals in a project that sets its own agency commission rate.
+  const ownRateProjects = await SaleProject.find({ business: businessId, agencyCommissionRate: { $ne: null } }).select("_id").lean();
+  const ownRateListings = ownRateProjects.length
+    ? await SaleListing.distinct("_id", { business: businessId, project: { $in: ownRateProjects.map((p) => p._id) } })
+    : [];
+  const commissions = await SaleOwnerCommission.find({
+    business: businessId, status: { $in: [...RECALC_ELIGIBLE_STATUSES] }, collectionMode: { $ne: "deposit_only" },
+    ...(ownRateListings.length && { listing: { $nin: ownRateListings } }),
+  });
   const dealDataCache = await buildDealDataCache(businessId, commissions);
   const recalculated = [];
   const failed = [];

@@ -2,7 +2,7 @@ import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { attachAgentScope } from "../middleware/agentScope.js";
 import { attachAdvocateScope } from "../middleware/advocateScope.js";
-import { createOffer, deleteOffer, getOffer, listOffers, releaseReservation, updateOffer, updateOfferStatus } from "../controllers/offersController.js";
+import { approveOfferDiscount, createOffer, deleteOffer, getOffer, listOffers, releaseReservation, updateOffer, updateOfferStatus } from "../controllers/offersController.js";
 
 const router = express.Router();
 
@@ -15,6 +15,7 @@ router.patch("/:id/status", requireCompanyPermission("sale-offers", "update", "p
 // Same permission level as updateOfferStatus (accept/reject/withdraw already just require "update" —
 // releasing a reservation is no more sensitive than those transitions already are).
 router.patch("/:id/reservation", requireCompanyPermission("sale-offers", "update", "propertySale"), releaseReservation);
+router.patch("/:id/approve-discount", requireCompanyPermission("sale-offers", "approve", "propertySale"), approveOfferDiscount);
 router.delete("/:id", requireCompanyPermission("sale-offers", "update", "propertySale"), deleteOffer);
 
 export default router;

@@ -8,7 +8,8 @@ import { FALLBACK_PROPERTY_TYPES } from "../utils/saleListingConstants";
  * Settings, with a built-in fallback) and active agents. One place for the queries and option lists, so every sales
  * page shares the same cache entries ("sale-settings", "sale-agents-ref") and never builds them twice.
  */
-export default function useSaleFormOptions(biz) {
+// `withOwners`: load the owners list even when Owners are off company-wide (a deposit-only project always needs one).
+export default function useSaleFormOptions(biz, { withOwners = false } = {}) {
   const { data: saleSettings, isPending: settingsPending } = useQuery({
     queryKey: ["sale-settings", biz],
     queryFn: () => saleApi.getSettings(),
@@ -24,7 +25,7 @@ export default function useSaleFormOptions(biz) {
   const { data: ownersData } = useQuery({
     queryKey: ["sale-owners-ref", biz, "active"],
     queryFn: () => saleApi.listOwners({ business: biz, status: "active", limit: 200 }),
-    enabled: !!biz && Boolean(saleSettings?.useOwners),
+    enabled: !!biz && (withOwners || Boolean(saleSettings?.useOwners)),
     staleTime: 5 * 60_000,
   });
   const { data: advocatesData } = useQuery({

@@ -81,6 +81,12 @@ const saleSettingsSchema = new mongoose.Schema(
     // Whether this company routes buyer payments through conveyancing advocates' trust accounts: shows
     // the Advocates page and the advocate-trust/remittance features. Default false — no behavior change.
     useAdvocates: { type: Boolean, default: false },
+    // A listing's effective price is approvedPrice ?? askingPrice. An offer whose offerAmount/
+    // counterOfferAmount undercuts that effective price by more than this % cannot be accepted
+    // until a sale-offers:approve user calls approveOfferDiscount. Default 0 = every discount
+    // needs approval until the company explicitly raises this — safe-by-default, same idiom as
+    // this module's other financial ceilings (see WHT_MAX_RATE).
+    maxUnapprovedDiscountPercent: { type: Number, min: 0, max: 100, default: 0 },
     commissionDefaults: {
       rate:           { type: Number, default: 3,           min: 0 },
       commissionType: { type: String, enum: ["percentage", "flat"], default: "percentage" },
@@ -99,6 +105,12 @@ const saleSettingsSchema = new mongoose.Schema(
       enabled: { type: Boolean, default: false },
       ownerCommissionTiers:  { type: [releaseTierSchema], default: [] },
       brokerCommissionTiers: { type: [releaseTierSchema], default: [] },
+    },
+    // Agency commission the company RECEIVES from payers (programmes / developers on deposit-only deals):
+    // the withholding tax % they usually deduct. Fills the commission receipt form; a payer can override it
+    // (SaleOwner.commissionTerms.whtRate) and each receipt can still be changed.
+    commissionReceiptDefaults: {
+      whtRate: { type: Number, default: 0, min: 0, max: 100 },
     },
     // Company-wide default for who withholds/remits WHT when an advocate pays a broker's commission
     // out of trust funds. Overridable per-advocate (SaleAdvocate.whtHandledBy). "agent" (default) is

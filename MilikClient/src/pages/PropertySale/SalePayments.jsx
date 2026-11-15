@@ -8,7 +8,7 @@ import SaleFilterBar, { FilterSearch, FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import { fmtKES, saleApi, todayISO } from "../../services/propertySaleApi";
-import AmountInput from "./AmountInput";
+import CurrencyInput from "../../components/common/CurrencyInput";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
@@ -151,7 +151,7 @@ function EditPaymentModal({ target, cashbookOptions, hasCashbooks, saving, onClo
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className={labelClass}>Amount (KES)<Required /></label>
-            <AmountInput value={editForm.amount} onChange={(v) => setEditForm((f) => ({ ...f, amount: v }))} className={inputClass} />
+            <CurrencyInput value={editForm.amount} onChange={(e) => setEditForm((f) => ({ ...f, amount: e.target.value }))} inputClassName={inputClass} prefix="" />
           </div>
           <div>
             <label className={labelClass}>Date<Required /></label>
@@ -294,7 +294,7 @@ function RecordPaymentModal({ deals, activeDealOptions, cashbookOptions, hasCash
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className={labelClass}>Amount (KES)<Required /></label>
-            <AmountInput value={form.amount} onChange={(v) => setForm((f) => ({ ...f, amount: v }))} className={inputClass} placeholder="e.g. 500,000" required />
+            <CurrencyInput value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} inputClassName={inputClass} prefix="" placeholder="e.g. 500,000" required />
           </div>
           <div>
             <label className={labelClass}>Date<Required /></label>

@@ -163,6 +163,9 @@ export const createPayment = async (req, res, next) => {
     const deal = await SaleDeal.findOne({ _id: req.body.deal, business, ...agentFilter(req), ...advocateScopeFilter }).lean();
     if (!deal) return next(createError(400, "Deal not found"));
     if (deal.status !== "active") return next(createError(400, "Payments can only be recorded for active deals"));
+    if (deal.collectionMode === "deposit_only") {
+      return next(createError(400, "The buyer pays the programme directly on a deposit-only deal — confirm the deposit on the deal instead of recording a payment"));
+    }
 
     // Only present when this payment is split across the deal's purchase price AND/OR its additional
     // charges (SaleDeal.additionalCharges) — validated against what THIS deal actually has. Absent

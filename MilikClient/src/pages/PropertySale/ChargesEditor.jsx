@@ -1,7 +1,7 @@
 import React from "react";
 import { FaPlus, FaTrash } from "react-icons/fa";
 import AppSelect from "../../components/common/AppSelect";
-import AmountInput from "./AmountInput";
+import CurrencyInput from "../../components/common/CurrencyInput";
 
 const inputClass = "h-7 w-full border border-slate-200 bg-white px-2.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20 text-right";
 
@@ -62,7 +62,7 @@ const ChargesEditor = ({ charges, onChange, chargeTypeOptions }) => {
                     />
                   </td>
                   <td className="px-2 py-1.5">
-                    <AmountInput value={row.amount} onChange={(v) => updateRow(row.key, { amount: v })} className={inputClass} placeholder="0" />
+                    <CurrencyInput value={row.amount} onChange={(e) => updateRow(row.key, { amount: e.target.value })} inputClassName={inputClass} prefix="" placeholder="0" />
                   </td>
                   <td className="px-2 py-1.5 text-center">
                     <button type="button" onClick={() => removeRow(row.key)} className="text-rose-500 hover:text-rose-700">

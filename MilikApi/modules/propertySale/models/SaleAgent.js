@@ -15,6 +15,9 @@ const saleAgentSchema = new mongoose.Schema(
     commissionRate: { type: Number, min: 0, default: 3 },
     commissionType: { type: String, enum: COMMISSION_TYPES, default: "percentage" },
     status: { type: String, enum: AGENT_STATUSES, default: "active", index: true },
+    // "broker" = outside agent (commission has withholding tax deducted); "employee" = staff paid commission
+    // as part of salary, so no withholding tax — it is taxed through PAYE when paid via payroll.
+    agentType: { type: String, enum: ["broker", "employee"], default: "broker" },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
     notes: { type: String, trim: true, default: "" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },

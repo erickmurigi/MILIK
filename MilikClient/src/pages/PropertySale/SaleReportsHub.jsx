@@ -40,6 +40,9 @@ const buildGroups = (T) => [
     items: [
       { id: "receivables", label: "Receivables Aging", fields: [{ type: "project" }, { type: "agent" }, { type: "asOf" }] },
       { id: "cash-flow", label: "Cash Flow Forecast", to: "/sale/reports/cash-flow" },
+      { id: "commission-receivable", label: "Commission Owed by Payer", to: "/sale/reports/commission-receivable" },
+      { id: "deposits-pending", label: "Deposits Pending", to: "/sale/reports/deposits-pending" },
+      { id: "commission-earned", label: "Commission Earned vs Received", to: "/sale/reports/commission-earned-vs-received" },
     ],
   },
   {

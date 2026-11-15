@@ -115,7 +115,7 @@ describe("property sales imports with linked records", () => {
       "Duplicate of row 1 in this file",
       "Unit Number is required for a unit inside a project",
       'Project "Closed Estate" is archived - restore it before adding units',
-      "Unit Number / Block need a Project - leave them blank for a standalone listing",
+      "Unit Number / Block / Floor need a Project - leave them blank for a standalone listing",
     ]);
 
     const a1 = await SaleListing.findOne({ business: company._id, unitNumber: "A1" }).populate("assignedAgent").lean();

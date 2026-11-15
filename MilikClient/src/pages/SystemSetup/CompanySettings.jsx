@@ -1345,6 +1345,9 @@ const CompanySettings = () => {
   const [savingSaleOwnerComm, setSavingSaleOwnerComm] = useState(false);
   const [releaseScheduleForm, setReleaseScheduleForm] = useState({ enabled: false, ownerCommissionTiers: [], brokerCommissionTiers: [] });
   const [savingReleaseSchedule, setSavingReleaseSchedule] = useState(false);
+  // WHT % payers deduct from agency commission they pay the company (fills the commission receipt form)
+  const [receiptWhtRate, setReceiptWhtRate] = useState(0);
+  const [savingReceiptWht, setSavingReceiptWht] = useState(false);
   const [saleAccountTemplates, setSaleAccountTemplates] = useState([]);
   const [saleAccountingDefaults, setSaleAccountingDefaults] = useState({});
   const [loadingSaleAccountTemplates, setLoadingSaleAccountTemplates] = useState(false);
@@ -1576,6 +1579,7 @@ const CompanySettings = () => {
           commissionType: s.ownerCommissionDefaults.commissionType ?? "percentage",
         });
       }
+      setReceiptWhtRate(Number(s?.commissionReceiptDefaults?.whtRate ?? 0));
       if (s?.commissionReleaseSchedule) {
         setReleaseScheduleForm({
           enabled:               Boolean(s.commissionReleaseSchedule.enabled),
@@ -3575,6 +3579,30 @@ const CompanySettings = () => {
   ];
   const renderSaleReleaseScheduleTab = () => (
     <div className="space-y-4">
+      <Card
+        title="Commission Received from Payers"
+        subtitle="Deposit-only projects: the agency commission a programme or developer pays the company."
+        action={
+          <ActionButton variant="primary" onClick={async () => {
+            setSavingReceiptWht(true);
+            try {
+              await adminRequests.put("/sale/settings/commission-receipt-defaults", { whtRate: receiptWhtRate });
+              toast.success("Tax withheld rate saved.");
+              await loadSaleSettings();
+            } catch (err) { toast.error(extractErrorMessage(err)); }
+            finally { setSavingReceiptWht(false); }
+          }} disabled={savingReceiptWht}>
+            {savingReceiptWht ? <Spinner size="sm" /> : <FaSave />} Save
+          </ActionButton>
+        }
+      >
+        <div className="max-w-sm">
+          <label htmlFor="receipt-wht-rate" className="mb-1 block text-xs font-bold text-slate-700">Tax Withheld by Payers (%)</label>
+          <Input id="receipt-wht-rate" type="number" min="0" max="99" step="0.1" value={receiptWhtRate}
+            onChange={(e) => setReceiptWhtRate(Number(e.target.value || 0))} />
+          <p className="mt-1 text-[10px] text-slate-400">The withholding tax payers usually deduct when they pay the company's commission. It fills the commission receipt form automatically; a payer can have its own rate (Owners → Commission terms) and each receipt can still be changed. Posted to WHT Recoverable — claimable against income tax.</p>
+        </div>
+      </Card>
       <Card title="Release Mode" subtitle="How commission is recognized as a deal's buyer pays.">
         {renderSaleChoiceCards(
           RELEASE_MODE_OPTIONS,

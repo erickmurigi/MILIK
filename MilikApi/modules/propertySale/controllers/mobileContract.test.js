@@ -240,7 +240,8 @@ describe("mobile contract: leads", () => {
       },
     });
     expect(statusCode).toBe(201);
-    expect(payload).toMatchObject({ fullName: "Grace Njeri", phone: "0712 345 678", source: "referral", status: "new", budgetMin: 1_500_000, budgetMax: 3_000_000, notes: "Wants a corner plot" });
+    // phones are stored in the one standard form (utils/phone.js), whatever spacing the app sends
+    expect(payload).toMatchObject({ fullName: "Grace Njeri", phone: "0712345678", source: "referral", status: "new", budgetMin: 1_500_000, budgetMax: 3_000_000, notes: "Wants a corner plot" });
     expect(payload.leadNumber).toMatch(/^LDR/);
     expect(String(payload.assignedAgent)).toBe(String(agent._id));
     expect(new Date(payload.nextFollowUpDate).toISOString().slice(0, 10)).toBe("2026-10-05");

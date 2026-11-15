@@ -254,10 +254,11 @@ const bulkImportListingsHandler = async (req, res, next) => {
           row.projectId = project._id;
           row.unitNumber = clean(row.unitNumber);
           row.block = clean(row.block);
+          row.floor = clean(row.floor);
           projectById.set(String(project._id), project);
           if (isBlank(row.title)) row.title = `${project.name} – ${row.unitNumber}`;
-        } else if (!isBlank(row.unitNumber) || !isBlank(row.block)) {
-          throw new Error("Unit Number / Block need a Project - leave them blank for a standalone listing");
+        } else if (!isBlank(row.unitNumber) || !isBlank(row.block) || !isBlank(row.floor)) {
+          throw new Error("Unit Number / Block / Floor need a Project - leave them blank for a standalone listing");
         }
         if (!isBlank(row.agent)) {
           const { doc: agent, error } = resolveRef(agentRefs, row.agent, "Agent", "agent number (e.g. AGT001)");
@@ -270,6 +271,10 @@ const bulkImportListingsHandler = async (req, res, next) => {
           throw new Error("Asking Price must be a valid non-negative number");
         if (!isBlank(row.size) && (!Number.isFinite(Number(row.size)) || Number(row.size) < 0))
           throw new Error("Size must be a valid non-negative number");
+        if (!isBlank(row.netArea) && (!Number.isFinite(Number(row.netArea)) || Number(row.netArea) < 0))
+          throw new Error("Net Area must be a valid non-negative number");
+        if (!isBlank(row.balconyArea) && (!Number.isFinite(Number(row.balconyArea)) || Number(row.balconyArea) < 0))
+          throw new Error("Balcony Area must be a valid non-negative number");
         if (!isBlank(row.propertyType)) {
           const pt = typeValue(row.propertyType);
           if (!allowedTypes.has(pt)) throw new Error(`Invalid Property Type: ${row.propertyType} (add it in Sale Settings first)`);
@@ -360,12 +365,15 @@ const bulkImportListingsHandler = async (req, res, next) => {
         project:            row.projectId          || null,
         unitNumber:         row.projectId ? row.unitNumber : "",
         block:              row.projectId ? row.block : "",
+        floor:              row.projectId ? row.floor : "",
         assignedAgent:      row.agentId            || null,
         title:              String(row.title).trim(),
         propertyType:       row.propertyType      || "plot",
         attributes:         row.attributes         || {},
         size:               !isBlank(row.size) ? Number(row.size) : null,
         sizeUnit:           row.sizeUnit           || "sqm",
+        netArea:            !isBlank(row.netArea) ? Number(row.netArea) : null,
+        balconyArea:        !isBlank(row.balconyArea) ? Number(row.balconyArea) : 0,
         location:           row.location           || project?.location || "",
         town:               row.town               || project?.town     || "",
         county:             row.county             || project?.county   || "",
@@ -604,7 +612,9 @@ const bulkImportAgentsHandler = async (req, res, next) => {
           throw new Error("Commission Rate cannot be more than 100%");
         const status = norm(row.status) || "active";
         if (!AGENT_STATUSES.includes(status)) throw new Error(`Invalid Status: ${row.status} (active or inactive)`);
-        Object.assign(row, { commissionType, commissionRate, status });
+        const agentType = norm(row.agentType) || "broker";
+        if (!["broker", "employee"].includes(agentType)) throw new Error(`Invalid Agent Type: ${row.agentType} (broker or employee)`);
+        Object.assign(row, { commissionType, commissionRate, status, agentType });
         validRows.push({ row, rowNo: i + 1, key: contactKey(row), label: clean(row.fullName) });
       } catch (err) {
         failed.push({ row: i + 1, fullName: row.fullName || "", error: err.message });
@@ -623,6 +633,7 @@ const bulkImportAgentsHandler = async (req, res, next) => {
         idNumber:       clean(row.idNumber),
         commissionType: row.commissionType,
         ...(row.commissionRate != null && { commissionRate: row.commissionRate }), // else the model default
+        agentType:      row.agentType,
         status:         row.status,
         notes:          clean(row.notes),
         createdBy:      userId,

@@ -35,7 +35,19 @@ const PAGE_SIZE = 50;
 const blankForm = {
   fullName: "", phone: "", email: "", idNumber: "", status: "active", notes: "",
   payeeBank: { bankName: "", branchName: "", accountName: "", accountNumber: "", mobileNumber: "" },
+  commissionTerms: { vatApplies: false, vatRate: 16, vatInclusive: false, whtRate: "", expectedPayment: "none", expectedPaymentDays: 30 },
 };
+
+// whtRate "" = no rate of its own: the company rate applies
+const termsFromOwner = (t = {}) => ({
+  vatApplies: Boolean(t.vatApplies), vatRate: t.vatRate ?? 16, vatInclusive: Boolean(t.vatInclusive),
+  whtRate: t.whtRate ?? "", expectedPayment: t.expectedPayment || "none", expectedPaymentDays: t.expectedPaymentDays ?? 30,
+});
+const EXPECTED_PAYMENT_OPTIONS = [
+  { value: "none", label: "No fixed timing" },
+  { value: "days", label: "After a number of days" },
+  { value: "on_buyer_completion", label: "When the buyer completes" },
+];
 
 const STATUS_OPTIONS = [{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }];
 const ownerColumns = (T) => [{ label: `${T.saleOwner} No.` }, { label: "Name" }, { label: "Phone" }, { label: "Email" }, { label: T.saleProjects, align: "right" }, { label: "Status" }];
@@ -58,10 +70,12 @@ const renderOwnerRow = (row) => (
 
 // Modal owns its form state so keystrokes never re-render the page or its rows.
 function OwnerFormModal({ editingId, initial, saving, onClose, onSubmit }) {
-  const T = useTerms("saleOwner");
+  const T = useTerms("saleOwner", "saleProjects");
   const [form, setForm] = useState(initial);
   const f = (key) => (e) => setForm((p) => ({ ...p, [key]: e.target.value }));
   const bank = (key) => (e) => setForm((p) => ({ ...p, payeeBank: { ...p.payeeBank, [key]: e.target.value } }));
+  const setTerm = (key, value) => setForm((p) => ({ ...p, commissionTerms: { ...p.commissionTerms, [key]: value } }));
+  const terms = form.commissionTerms;
   return (
     <Modal
       title={editingId ? `Edit ${T.saleOwner}` : `New ${T.saleOwner}`}
@@ -120,6 +134,44 @@ function OwnerFormModal({ editingId, initial, saving, onClose, onSubmit }) {
           <input value={form.payeeBank.mobileNumber} onChange={bank("mobileNumber")} className={inputClass} />
         </div>
 
+        <div className="md:col-span-2 mt-1 border-t border-slate-100 pt-3 text-[10px] font-black uppercase tracking-wide text-slate-400">
+          Commission terms (deposit-only {T.saleProjects.toLowerCase()})
+        </div>
+        <div className="md:col-span-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+            <input type="checkbox" checked={terms.vatApplies} onChange={(e) => setTerm("vatApplies", e.target.checked)} className="accent-[#0B3B2E]" />
+            Charge VAT
+          </label>
+          {terms.vatApplies && (
+            <>
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                VAT rate %
+                <input type="number" min="0" max="100" step="0.01" value={terms.vatRate} onChange={(e) => setTerm("vatRate", e.target.value)} className={`${inputClass} !w-20`} />
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                <input type="checkbox" checked={terms.vatInclusive} onChange={(e) => setTerm("vatInclusive", e.target.checked)} className="accent-[#0B3B2E]" />
+                Commission includes VAT
+              </label>
+            </>
+          )}
+        </div>
+        <div>
+          <label className={labelClass}>Tax the payer withholds (WHT %)</label>
+          <input type="number" min="0" max="100" step="0.01" value={terms.whtRate ?? ""} onChange={(e) => setTerm("whtRate", e.target.value)} className={inputClass} placeholder="Company rate" />
+          <p className="mt-0.5 text-[10px] text-slate-400">Leave blank to use the company rate (Operational Settings → Commission Release).</p>
+        </div>
+        <div className="flex items-end gap-2">
+          <div className="flex-1">
+            <AppSelect label="Expected payment" value={terms.expectedPayment} onChange={(v) => setTerm("expectedPayment", v || "none")} options={EXPECTED_PAYMENT_OPTIONS} size="md" />
+          </div>
+          {terms.expectedPayment === "days" && (
+            <div className="w-20">
+              <label className={labelClass}>Days</label>
+              <input type="number" min="0" value={terms.expectedPaymentDays} onChange={(e) => setTerm("expectedPaymentDays", e.target.value)} className={inputClass} />
+            </div>
+          )}
+        </div>
+
         <div className="md:col-span-2">
           <label className={labelClass}>Notes</label>
           <textarea rows={2} value={form.notes} onChange={f("notes")} className="w-full border border-slate-200 bg-white px-3 py-2 text-xs focus:border-[#0B3B2E] focus:outline-none" />
@@ -165,7 +217,7 @@ const SaleOwners = () => {
   ]), [queryClient, biz]);
 
   const editingId = ownerModal?.editingId || "";
-  const openCreate = () => setOwnerModal({ editingId: "", initial: { ...blankForm } });
+  const openCreate = () => setOwnerModal({ editingId: "", initial: { ...blankForm, commissionTerms: { ...blankForm.commissionTerms } } });
   const openEdit   = useCallback((row) => {
     setOwnerModal({
       editingId: row._id,
@@ -177,6 +229,7 @@ const SaleOwners = () => {
           accountName: row.payeeBank?.accountName || "", accountNumber: row.payeeBank?.accountNumber || "",
           mobileNumber: row.payeeBank?.mobileNumber || "",
         },
+        commissionTerms: termsFromOwner(row.commissionTerms),
       },
     });
   }, []);
@@ -185,7 +238,18 @@ const SaleOwners = () => {
     if (!form.fullName.trim()) return toast.warning("Full name is required");
     setSaving(true);
     try {
-      const payload = { ...form, business: biz };
+      const t = form.commissionTerms;
+      const num = (v, fallback) => (v === "" || v == null || !Number.isFinite(Number(v)) ? fallback : Number(v));
+      const payload = {
+        ...form,
+        business: biz,
+        commissionTerms: {
+          ...t,
+          vatRate: num(t.vatRate, 16),
+          whtRate: num(t.whtRate, null), // blank = use the company rate
+          expectedPaymentDays: num(t.expectedPaymentDays, 30),
+        },
+      };
       if (editingId) await saleApi.updateOwner(editingId, payload);
       else await saleApi.createOwner(payload);
       invalidate();

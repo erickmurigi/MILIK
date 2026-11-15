@@ -1,7 +1,7 @@
 import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import {
-  createListing, deleteListing, getListing, listListings,
+  approveListingPrice, createListing, deleteListing, getListing, listListings,
   removeListingImage, updateListing, updateListingStatus, uploadListingImages,
 } from "../controllers/listingsController.js";
 import { bulkImportListings } from "../controllers/bulkImportController.js";
@@ -18,6 +18,7 @@ router.post("/",      requireCompanyPermission("sale-listings", "create", "prope
 router.post("/bulk", requireCompanyPermission("sale-listings", "create", "propertySale"), bulkImportListings);
 router.put("/:id", requireCompanyPermission("sale-listings", "update", "propertySale"), updateListing);
 router.patch("/:id/status", requireCompanyPermission("sale-listings", "update", "propertySale"), updateListingStatus);
+router.patch("/:id/approve-price", requireCompanyPermission("sale-listings", "approve", "propertySale"), approveListingPrice);
 router.delete("/:id",       requireCompanyPermission("sale-listings", "update", "propertySale"), deleteListing);
 
 router.post(

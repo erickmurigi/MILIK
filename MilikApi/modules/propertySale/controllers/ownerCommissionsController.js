@@ -4,6 +4,8 @@ import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SaleAgencyCommissionPayout from "../models/SaleAgencyCommissionPayout.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SaleSettings from "../models/SaleSettings.js";
+import SaleListing from "../models/SaleListing.js";
+import SaleProject from "../models/SaleProject.js";
 import { round2 } from "../../../utils/math.js";
 import { currentUserId, resolveActiveBusinessId } from "../services/businessScope.js";
 import { recalculateOwnerCommission, RECALC_ELIGIBLE_STATUSES } from "../services/commissionRecalculateService.js";
@@ -85,6 +87,12 @@ export const listOwnerCommissions = async (req, res, next) => {
       filter.status = { $ne: "cancelled" };
     }
     if (dealId) filter.deal = dealId;
+    // deposit-only collection: earned | partly_paid | paid | written_off | not_earned (comma list allowed)
+    const collectionStatus = String(req.query?.collectionStatus || "").trim();
+    if (collectionStatus) {
+      const wanted = collectionStatus.split(",").map((s) => s.trim()).filter((s) => ["not_earned", "earned", "partly_paid", "paid", "written_off"].includes(s));
+      if (wanted.length) filter.collectionStatus = { $in: wanted };
+    }
     if (search.trim()) filter.commissionNumber = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
     if (dateFrom || dateTo) {
       filter.createdAt = {};
@@ -95,7 +103,12 @@ export const listOwnerCommissions = async (req, res, next) => {
     const advocateFilter = req.saleAdvocateId ? await advocateDealScopeFilter(req, business) : null;
     if (advocateFilter) andInto(filter, advocateFilter);
 
-    const statsMatch = { business: toObjectId(business), ...(filter.owner && { owner: toObjectId(filter.owner) }), ...(filter.deal && { deal: toObjectId(filter.deal) }) };
+    const statsMatch = {
+      business: toObjectId(business),
+      ...(filter.owner && { owner: toObjectId(filter.owner) }),
+      ...(filter.deal && { deal: toObjectId(filter.deal) }),
+      ...(filter.collectionStatus && { collectionStatus: filter.collectionStatus }),
+    };
     if (advocateFilter) andInto(statsMatch, advocateFilter);
 
     const [commissions, total, statsRaw] = await Promise.all([
@@ -151,10 +164,18 @@ export const recalculateOwnerCommissionRate = async (req, res, next) => {
     if (!RECALC_ELIGIBLE_STATUSES.has(commission.status)) {
       return next(createError(400, `Only a pending or approved agency commission can be recalculated (this one is "${commission.status}")`));
     }
+    if (commission.collectionMode === "deposit_only") {
+      return next(createError(400, "A deposit-only commission follows the deal's price and deposit — edit the deal instead"));
+    }
 
-    const settings = await SaleSettings.findOne({ business }).select("ownerCommissionDefaults").lean();
-    const rate = Number(settings?.ownerCommissionDefaults?.rate ?? 3);
-    const commissionType = settings?.ownerCommissionDefaults?.commissionType || "percentage";
+    // The deal's project rate wins over the company default (same rule as at deal creation)
+    const [settings, listing] = await Promise.all([
+      SaleSettings.findOne({ business }).select("ownerCommissionDefaults").lean(),
+      commission.listing ? SaleListing.findOne({ _id: commission.listing, business }).select("project").lean() : null,
+    ]);
+    const project = listing?.project ? await SaleProject.findOne({ _id: listing.project, business }).select("agencyCommissionRate agencyCommissionType").lean() : null;
+    const rate = Number(project?.agencyCommissionRate ?? settings?.ownerCommissionDefaults?.rate ?? 3);
+    const commissionType = project?.agencyCommissionType || settings?.ownerCommissionDefaults?.commissionType || "percentage";
 
     try {
       await recalculateOwnerCommission({ businessId: business, commission, rate, commissionType, userId });
@@ -181,6 +202,9 @@ export const updateOwnerCommissionReleaseScheduleOverride = async (req, res, nex
     if (!commission) return next(createError(404, "Agency commission not found"));
     if (!["pending", "approved"].includes(commission.status)) {
       return next(createError(400, `Only a pending or approved agency commission can have its release schedule changed (this one is "${commission.status}")`));
+    }
+    if (commission.collectionMode === "deposit_only") {
+      return next(createError(400, "A deposit-only commission is earned in full when the deposit is complete — it has no release schedule"));
     }
     if (commission.tierReleases.length > 0) {
       return next(createError(400, "This commission has already released at least one tier — its schedule can no longer be changed"));

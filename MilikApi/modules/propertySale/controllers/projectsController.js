@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { createError } from "../../../utils/error.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 import SaleProject, { PROJECT_STATUSES } from "../models/SaleProject.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleDeal from "../models/SaleDeal.js";
@@ -20,6 +21,10 @@ import SaleSettings from "../models/SaleSettings.js";
 
 const MAX_UNITS_PER_REQUEST = 500;
 const MAX_UNITS_LISTED = 2000;
+// generateUnits: the numbered from..to span may legitimately be much wider than what gets created
+// (e.g. restating "1..547" to add a few units at the tail of an already-populated project) — this
+// only bounds how large a number range/query we're willing to build, not how many units are created
+const MAX_RANGE_SPAN = 5000;
 const DAY_MS = 86_400_000;
 const NUMERIC_ORDER = { locale: "en", numericOrdering: true };
 const UNIT_STATUSES = ["available", "reserved", "under_contract", "sold", "withdrawn"];
@@ -30,7 +35,12 @@ const toObjectId = (v) => new mongoose.Types.ObjectId(String(v));
 const optionalNumber = (v) => (v === "" || v == null ? null : Number(v));
 
 // Fields an admin can set on a project (status only changes through archive, numbers only through the sequence)
-const PROJECT_FIELDS = ["name", "description", "location", "town", "county", "country", "currency", "assignedAgent", "owner", "assignedAdvocate", "launchDate", "targetUnits", "targetValue", "notes"];
+const PROJECT_FIELDS = [
+  "name", "description", "location", "town", "county", "country", "currency", "assignedAgent", "owner", "assignedAdvocate",
+  "launchDate", "targetUnits", "targetValue", "notes",
+  // collection + agency commission terms (deals snapshot them at creation, so a change only affects new deals)
+  "collectionMode", "defaultDepositPct", "agencyCommissionRate", "agencyCommissionType", "agencyCommissionBasis",
+];
 const AGENT_FIELDS = "fullName agentNumber phone";
 const OWNER_FIELDS = "fullName ownerNumber phone";
 const ADVOCATE_FIELDS = "fullName advocateNumber firm phone";
@@ -45,6 +55,11 @@ const pickProjectBody = (body = {}) => {
   if ("launchDate" in out) out.launchDate = out.launchDate || null;
   if ("targetUnits" in out) out.targetUnits = optionalNumber(out.targetUnits);
   if ("targetValue" in out) out.targetValue = optionalNumber(out.targetValue);
+  if ("collectionMode" in out) out.collectionMode = out.collectionMode === "deposit_only" ? "deposit_only" : "full_price";
+  if ("defaultDepositPct" in out) out.defaultDepositPct = optionalNumber(out.defaultDepositPct) ?? 5;
+  if ("agencyCommissionRate" in out) out.agencyCommissionRate = optionalNumber(out.agencyCommissionRate);
+  if ("agencyCommissionType" in out) out.agencyCommissionType = ["percentage", "flat"].includes(out.agencyCommissionType) ? out.agencyCommissionType : null;
+  if ("agencyCommissionBasis" in out) out.agencyCommissionBasis = out.agencyCommissionBasis === "deposit" ? "deposit" : "price";
   return out;
 };
 
@@ -52,8 +67,23 @@ const validateTargets = (data) => {
   for (const key of ["targetUnits", "targetValue"]) {
     if (data[key] != null && (!Number.isFinite(data[key]) || data[key] < 0)) return `${key === "targetUnits" ? "Target units" : "Target value"} must be a number of 0 or more`;
   }
+  if (data.defaultDepositPct != null && (!Number.isFinite(data.defaultDepositPct) || data.defaultDepositPct <= 0 || data.defaultDepositPct > 100)) {
+    return "Default deposit % must be more than 0 and at most 100";
+  }
+  if (data.agencyCommissionRate != null && (!Number.isFinite(data.agencyCommissionRate) || data.agencyCommissionRate < 0)) {
+    return "Agency commission rate must be a number of 0 or more";
+  }
+  if (data.agencyCommissionRate != null && (data.agencyCommissionType || "percentage") === "percentage" && data.agencyCommissionRate > 100) {
+    return "A percentage agency commission can't be more than 100%";
+  }
   return null;
 };
+
+// A deposit-only project needs an owner: the owner is who owes (and pays) the agency commission
+const depositOnlyProblem = (merged) =>
+  merged.collectionMode === "deposit_only" && !merged.owner
+    ? "A deposit-only project needs an owner — the programme or developer that pays the company's commission"
+    : null;
 
 // A project's default agent must be an active agent of the same company
 const agentProblem = async (business, agentId) => {
@@ -278,6 +308,8 @@ export const createProject = async (req, res, next) => {
     if (!data.name) return next(createError(400, "Project name is required"));
     const targetError = validateTargets(data);
     if (targetError) return next(createError(400, targetError));
+    const depositError = depositOnlyProblem(data);
+    if (depositError) return next(createError(400, depositError));
     if (await nameTaken(business, data.name)) return next(createError(409, "A project with this name already exists"));
     const agentError = await agentProblem(business, data.assignedAgent);
     if (agentError) return next(createError(400, agentError));
@@ -306,6 +338,11 @@ export const updateProject = async (req, res, next) => {
 
     const project = await findProject(business, req.params.id);
     if (!project) return next(createError(404, "Project not found"));
+    const depositError = depositOnlyProblem({
+      collectionMode: "collectionMode" in data ? data.collectionMode : project.collectionMode,
+      owner: "owner" in data ? data.owner : project.owner,
+    });
+    if (depositError) return next(createError(400, depositError));
     if (data.name && (await nameTaken(business, data.name, project._id))) return next(createError(409, "A project with this name already exists"));
     // Only a newly chosen agent has to be active: keeping the current one is always allowed
     if (data.assignedAgent && String(data.assignedAgent) !== String(project.assignedAgent || "")) {
@@ -466,7 +503,7 @@ export const generateUnits = async (req, res, next) => {
     const to = Number(b.to);
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) return next(createError(400, "Enter a valid unit range (from must be a whole number, and to must not be less than from)"));
     const count = to - from + 1;
-    if (count > MAX_UNITS_PER_REQUEST) return next(createError(400, `You can generate at most ${MAX_UNITS_PER_REQUEST} units at a time`));
+    if (count > MAX_RANGE_SPAN) return next(createError(400, `Enter a smaller range (at most ${MAX_RANGE_SPAN} numbers)`));
     const price = Number(b.askingPrice);
     if (b.askingPrice === "" || b.askingPrice == null || !Number.isFinite(price) || price < 0) return next(createError(400, "Asking price must be a number of 0 or more"));
     const pad = Math.min(Math.max(parseInt(b.pad, 10) || 0, 0), 6);
@@ -478,14 +515,41 @@ export const generateUnits = async (req, res, next) => {
       if (!agent) return next(createError(400, "Assigned agent not found or inactive"));
     }
 
-    const wanted = [];
-    for (let n = from; n <= to; n++) wanted.push(`${prefix}${pad ? String(n).padStart(pad, "0") : n}`);
-
-    // Units that already exist in this project are skipped, so re-running a range is safe
-    const existing = await SaleListing.find({ business, project: project._id, unitNumber: { $in: wanted } }).select("unitNumber").lean();
+    // Units that already exist in this project are skipped, so re-running a range is safe — and
+    // the Floor Plan (below) only has to describe the units actually being created in THIS call,
+    // not the whole range's history, so growing a project in batches never means retyping old floors.
+    const unitNumbers = [];
+    for (let n = from; n <= to; n++) unitNumbers.push(`${prefix}${pad ? String(n).padStart(pad, "0") : n}`);
+    const existing = await SaleListing.find({ business, project: project._id, unitNumber: { $in: unitNumbers } }).select("unitNumber").lean();
     const taken = new Set(existing.map((e) => e.unitNumber));
-    const toCreate = wanted.filter((u) => !taken.has(u));
-    if (!toCreate.length) return res.status(200).json({ created: 0, skipped: wanted.length, requested: wanted.length });
+    const newUnitNumbers = unitNumbers.filter((u) => !taken.has(u));
+    // The per-call cap is about how many documents get created, not the span of the range typed in —
+    // a wide range that's mostly already-existing units (re-stated out of habit) is fine
+    if (newUnitNumbers.length > MAX_UNITS_PER_REQUEST) {
+      return next(createError(400, `You can generate at most ${MAX_UNITS_PER_REQUEST} new units at a time — this range has ${newUnitNumbers.length} new ones. Narrow the range or split it into smaller runs.`));
+    }
+    if (!newUnitNumbers.length) return res.status(200).json({ created: 0, skipped: unitNumbers.length, requested: unitNumbers.length });
+
+    // Floor Plan (optional): a list of { floor, count } rows instead of one shared floor for the
+    // units this call creates — row 1's `count` units (in creation order) get its floor, the next
+    // row's `count` continue from there, and so on. Falls back to the single b.floor value when
+    // absent, so a plain single-floor batch (today's exact behavior) needs no floorPlan at all.
+    let floorQueue = null;
+    if (Array.isArray(b.floorPlan) && b.floorPlan.length) {
+      const rows = b.floorPlan.map((r) => ({ floor: String(r?.floor ?? "").trim(), count: parseInt(r?.count, 10) }));
+      if (rows.some((r) => !r.floor)) return next(createError(400, "Every floor plan row needs a floor"));
+      if (rows.some((r) => !Number.isInteger(r.count) || r.count <= 0)) return next(createError(400, "Every floor plan row needs a valid number of units"));
+      const planTotal = rows.reduce((s, r) => s + r.count, 0);
+      if (planTotal !== newUnitNumbers.length) {
+        const alreadyExist = unitNumbers.length - newUnitNumbers.length;
+        const hint = alreadyExist ? ` (${alreadyExist} of ${unitNumbers.length} in this range already exist)` : "";
+        return next(createError(400, `Floor plan totals ${planTotal} units, but ${newUnitNumbers.length} new unit(s) will be created${hint} — they must match`));
+      }
+      floorQueue = [];
+      rows.forEach((r) => { for (let i = 0; i < r.count; i++) floorQueue.push(r.floor); });
+    }
+
+    const toCreate = newUnitNumbers.map((unitNumber, i) => ({ unitNumber, floor: floorQueue ? floorQueue[i] : undefined }));
 
     // Custom field values (same for every generated unit; required fields are not enforced here since units differ)
     const propertyType = String(b.propertyType || "plot").trim();
@@ -494,14 +558,18 @@ export const generateUnits = async (req, res, next) => {
     const cleaned = cleanAttributes(typeDef?.fields ?? [], b.attributes, { enforceRequired: false });
     if (cleaned.error) return next(createError(400, cleaned.error));
 
+    const floor = String(b.floor ?? "").trim();
     const base = {
       business,
       project: project._id,
       block,
+      floor,
       attributes: cleaned.attributes,
       propertyType,
       size: optionalNumber(b.size),
       sizeUnit: b.sizeUnit || "sqm",
+      netArea: optionalNumber(b.netArea),
+      balconyArea: optionalNumber(b.balconyArea) ?? 0,
       description: String(b.description ?? "").trim(),
       location: project.location,
       town: project.town,
@@ -516,13 +584,14 @@ export const generateUnits = async (req, res, next) => {
       updatedBy: userId,
     };
     // One schema check on a sample unit so a bad size unit or type gives a clear 400 instead of a silent skip
-    const sample = new SaleListing({ ...base, listingNumber: "SAMPLE", title: "sample", unitNumber: toCreate[0] });
+    const sample = new SaleListing({ ...base, floor: toCreate[0].floor ?? floor, listingNumber: "SAMPLE", title: "sample", unitNumber: toCreate[0].unitNumber });
     const invalid = sample.validateSync();
     if (invalid) return next(createError(400, Object.values(invalid.errors)[0]?.message || "Invalid unit details"));
 
     const numbers = await reserveSequentialNumberBlock(business, "LST", toCreate.length);
-    const docs = toCreate.map((unitNumber, i) => ({
+    const docs = toCreate.map(({ unitNumber, floor: unitFloor }, i) => ({
       ...base,
+      floor: unitFloor ?? floor,
       listingNumber: numbers[i],
       unitNumber,
       title: `${project.name} – ${unitNumber}`,
@@ -536,7 +605,7 @@ export const generateUnits = async (req, res, next) => {
       if (err?.code === 11000 || err?.writeErrors) created = err.insertedDocs?.length ?? err.result?.insertedCount ?? 0;
       else throw err;
     }
-    res.status(201).json({ created, skipped: wanted.length - created, requested: wanted.length });
+    res.status(201).json({ created, skipped: unitNumbers.length - created, requested: unitNumbers.length });
   } catch (err) {
     next(err);
   }
@@ -632,6 +701,23 @@ export const updateUnitPrices = async (req, res, next) => {
     if (block) filter.block = String(block);
     const result = await SaleListing.updateMany(filter, [{ $set: { askingPrice: newPrice, updatedBy: { $literal: currentUserId(req) } } }]);
     const updated = result.modifiedCount;
+
+    // updateMany bypasses Mongoose hooks/middleware entirely, so this is logged explicitly here —
+    // one summary event per batch (not one per listing) to keep the audit trail readable.
+    if (updated > 0) {
+      await logAuditEvent({
+        req, company: business,
+        action: "propertySale.listings.bulk_reprice",
+        category: "propertySale",
+        severity: "important",
+        targetType: "SaleProject",
+        targetId: project._id,
+        targetName: project.name,
+        message: `Bulk repriced ${updated} unit(s) in ${project.name} (${mode} ${amount}${block ? `, block ${block}` : ""})`,
+        metadata: { mode, value: amount, block: block || null, updated },
+      });
+    }
+
     res.status(200).json({ updated });
   } catch (err) {
     next(err);

@@ -1,18 +1,21 @@
 import { createError } from "../../../utils/error.js";
+import { logAuditEvent, diffFields } from "../../../utils/auditLogger.js";
 import SaleOffer from "../models/SaleOffer.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SaleBuyer from "../models/SaleBuyer.js";
 import SaleAgent from "../models/SaleAgent.js";
+import SaleSettings from "../models/SaleSettings.js";
 import { currentUserId, escapeRegex, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { agentFilter } from "../middleware/agentScope.js";
 import { ownListingIds } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
 import { applyAdditionalCharges } from "../services/chargeTypes.js";
+import { effectiveListingPrice } from "./listingsController.js";
 
 const populateOffer = (query) =>
   query
-    .populate("listing", "title listingNumber propertyType askingPrice location status")
+    .populate("listing", "title listingNumber propertyType askingPrice approvedPrice location status")
     .populate("buyer", "fullName buyerNumber phone email")
     .populate("agent", "fullName agentNumber phone");
 
@@ -31,8 +34,16 @@ const sanitizeOfferBody = (body) => {
   delete out.reservationReleaseStatus;
   delete out.reservationReleasedBy;
   delete out.reservationReleasedAt;
+  // Discount approval is only ever set through approveOfferDiscount's own gated endpoint.
+  delete out.discountApprovedBy;
+  delete out.discountApprovedAt;
+  delete out.discountApprovedReason;
+  // reservationDate is only ever auto-stamped on the pending/negotiating -> accepted transition
+  // (see updateOfferStatus) — never a plain field update.
+  delete out.reservationDate;
   if ("reservationAmount" in out) out.reservationAmount = out.reservationAmount !== "" && out.reservationAmount != null ? Number(out.reservationAmount) : 0;
   if ("reservationExpiryDate" in out) out.reservationExpiryDate = out.reservationExpiryDate || null;
+  if ("specialConditions" in out) out.specialConditions = String(out.specialConditions ?? "").trim();
   return out;
 };
 
@@ -210,7 +221,7 @@ export const updateOfferStatus = async (req, res, next) => {
   try {
     business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const { status, counterOfferAmount, negotiationNotes, reservationAmount, reservationExpiryDate } = req.body;
+    const { status, counterOfferAmount, negotiationNotes, reservationAmount, reservationExpiryDate, reservationPaymentStatus, specialConditions } = req.body;
 
     const statusAdvocateScope = req.saleAdvocateId ? { listing: { $in: await ownListingIds(req, business) } } : null;
     const existingFilter = { _id: req.params.id, business, ...agentFilter(req) };
@@ -240,12 +251,40 @@ export const updateOfferStatus = async (req, res, next) => {
     // a reservation amount shortly after acceptance, before a deal exists.
     if (reservationAmount !== undefined && reservationAmount !== "") update.reservationAmount = Number(reservationAmount) || 0;
     if (reservationExpiryDate !== undefined) update.reservationExpiryDate = reservationExpiryDate || null;
+    if (reservationPaymentStatus !== undefined) {
+      if (!["pending", "paid"].includes(reservationPaymentStatus)) {
+        return next(createError(400, 'reservationPaymentStatus must be "pending" or "paid"'));
+      }
+      update.reservationPaymentStatus = reservationPaymentStatus;
+    }
+    if (specialConditions !== undefined) update.specialConditions = String(specialConditions ?? "").trim();
+    // The reservation begins the moment this offer is first accepted — stamped once, never moved
+    // by a later correction (e.g. a reservationAmount edit after the fact, or re-accepting after
+    // a withdrawn back-out) unless it was never set in the first place.
+    if (status === "accepted" && !existingOffer.reservationDate) update.reservationDate = new Date();
 
     // Backing out of an accepted offer is blocked once a live deal exists — the deal must be cancelled first.
     if (existingOffer.status === "accepted" && status === "withdrawn") {
       const liveDeal = await SaleDeal.exists({ business, offer: existingOffer._id, status: { $ne: "cancelled" } });
       if (liveDeal) {
         return next(createError(400, "This offer has a deal linked to it — cancel the deal first before withdrawing the offer"));
+      }
+    }
+
+    // Accepting: gate on the discount, then atomically claim the listing so only one offer per
+    // listing can be accepted. Evaluated against whichever amount will actually bind once this
+    // same request's own counterOfferAmount (if any) is applied, not just the pre-request value.
+    if (status === "accepted") {
+      const effectiveAmount = (update.counterOfferAmount !== undefined ? update.counterOfferAmount : existingOffer.counterOfferAmount) ?? existingOffer.offerAmount;
+      const listingForPrice = await SaleListing.findOne({ _id: existingOffer.listing, business }).select("askingPrice approvedPrice").lean();
+      const floorPrice = effectiveListingPrice(listingForPrice);
+      const discountPct = floorPrice > 0 ? Math.max(0, ((floorPrice - effectiveAmount) / floorPrice) * 100) : 0;
+      if (discountPct > 0.005 && !existingOffer.discountApprovedAt) {
+        const settings = await SaleSettings.findOne({ business }).select("maxUnapprovedDiscountPercent").lean();
+        const threshold = settings?.maxUnapprovedDiscountPercent ?? 0;
+        if (discountPct > threshold) {
+          return next(createError(400, `This offer is Ksh ${Math.round(floorPrice - effectiveAmount).toLocaleString()} (${discountPct.toFixed(1)}%) below the approved selling price — it needs management approval before it can be accepted`));
+        }
       }
     }
 
@@ -375,6 +414,50 @@ export const releaseReservation = async (req, res, next) => {
     ).lean();
     if (!offer) return next(createError(404, "Offer not found, or its reservation was already released/forfeited"));
     res.status(200).json(offer);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Approves the discount on a pending/negotiating offer so it can then be accepted — a separate,
+// elevated-permission step, never reachable through the generic updateOffer body. Does not itself
+// accept the offer; it only clears the gate updateOfferStatus checks on the accept transition.
+export const approveOfferDiscount = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const { reason } = req.body;
+
+    const filter = { _id: req.params.id, business, ...agentFilter(req) };
+    if (req.saleAdvocateId) andInto(filter, { listing: { $in: await ownListingIds(req, business) } });
+    const offer = await SaleOffer.findOne(filter);
+    if (!offer) return next(createError(404, "Offer not found"));
+    if (!["pending", "negotiating"].includes(offer.status)) {
+      return next(createError(400, `Cannot approve a discount on an offer that is already ${offer.status}`));
+    }
+
+    const before = { discountApprovedAt: offer.discountApprovedAt };
+    offer.discountApprovedBy = userId;
+    offer.discountApprovedAt = new Date();
+    offer.discountApprovedReason = String(reason || "").trim();
+    offer.updatedBy = userId;
+    await offer.save();
+
+    await logAuditEvent({
+      req, company: business,
+      action: "propertySale.offers.approve_discount",
+      category: "propertySale",
+      severity: "critical",
+      targetType: "SaleOffer",
+      targetId: offer._id,
+      targetName: offer.offerNumber,
+      message: `Approved discounted price on offer ${offer.offerNumber}`,
+      changes: diffFields(before, { discountApprovedAt: offer.discountApprovedAt }, ["discountApprovedAt"]),
+      metadata: { reason: offer.discountApprovedReason },
+    });
+
+    const populated = await populateOffer(SaleOffer.findById(offer._id)).lean();
+    res.status(200).json(populated);
   } catch (err) {
     next(err);
   }

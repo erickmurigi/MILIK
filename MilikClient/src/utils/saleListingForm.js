@@ -2,17 +2,20 @@ import { todayISO } from "../services/propertySaleApi";
 
 export const blankListingForm = (propertyType = "plot") => ({
   title: "", propertyType, description: "", size: "", sizeUnit: "sqm",
+  netArea: "", balconyArea: "",
   location: "", town: "", county: "", country: "Kenya", askingPrice: "",
   negotiable: true, titleDeedAvailable: false, titleDeedNumber: "",
   assignedAgent: "", assignedAdvocate: "", listedDate: todayISO(), amenities: "", notes: "",
-  unitNumber: "", block: "", attributes: {},
+  unitNumber: "", block: "", floor: "", attributes: {},
 });
 
 // Form values for editing an existing listing or unit
 export const listingFormFromRow = (row) => ({
   title: row.title || "", propertyType: row.propertyType || "plot",
   description: row.description || "", size: row.size || "",
-  sizeUnit: row.sizeUnit || "sqm", location: row.location || "",
+  sizeUnit: row.sizeUnit || "sqm",
+  netArea: row.netArea ?? "", balconyArea: row.balconyArea || "",
+  location: row.location || "",
   town: row.town || "", county: row.county || "", country: row.country || "Kenya",
   askingPrice: row.askingPrice || "", negotiable: row.negotiable !== false,
   titleDeedAvailable: row.titleDeedAvailable || false,
@@ -22,7 +25,7 @@ export const listingFormFromRow = (row) => ({
   listedDate: row.listedDate ? new Date(row.listedDate).toISOString().split("T")[0] : todayISO(),
   amenities: Array.isArray(row.amenities) ? row.amenities.join(", ") : "",
   notes: row.notes || "",
-  unitNumber: row.unitNumber || "", block: row.block || "", attributes: row.attributes || {},
+  unitNumber: row.unitNumber || "", block: row.block || "", floor: row.floor || "", attributes: row.attributes || {},
 });
 
 // The property type's definition (extra fields + hidden standard fields) for a listing, from useSaleFormOptions().propertyTypeDefs

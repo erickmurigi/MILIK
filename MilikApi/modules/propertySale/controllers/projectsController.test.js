@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import { callController } from "../../../test/callController.js";
 import { createTestCompany, createTestUser } from "../../../test/factories.js";
 import SaleListing from "../models/SaleListing.js";
+import AuditLog from "../../../models/AuditLog.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SalePayment from "../models/SalePayment.js";
 import SaleAgent from "../models/SaleAgent.js";
@@ -55,6 +56,72 @@ describe("projects", () => {
     const unit = await SaleListing.findOne({ project: project._id, unitNumber: "A-1" }).lean();
     expect(unit).toMatchObject({ title: "Sunrise Estate – A-1", location: "Kitengela", county: "Kajiado", status: "available", askingPrice: 1000000 });
     expect(new Set((await SaleListing.find({ project: project._id }).lean()).map((u) => u.listingNumber)).size).toBe(7);
+  });
+
+  it("generates units with a shared floor and Net/Balcony/Gross area, derived via insertMany's own validation", async () => {
+    const { call, project } = await setup();
+    await generate(call, project, { prefix: "B-", floor: "3", netArea: 45, balconyArea: 5 });
+    const unit = await SaleListing.findOne({ project: project._id, unitNumber: "B-1" }).lean();
+    expect(unit).toMatchObject({ floor: "3", netArea: 45, balconyArea: 5, grossArea: 50 });
+  });
+
+  it("assigns floor per Floor Plan row instead of one shared floor across the whole range", async () => {
+    const { call, project } = await setup();
+    // 3 rows totalling 7 units, matching generate()'s default range (1..5) plus an override to 7
+    const res = await generate(call, project, {
+      prefix: "C-", to: 7,
+      floorPlan: [{ floor: "Ground", count: 2 }, { floor: "1", count: 3 }, { floor: "2", count: 2 }],
+    });
+    expect(res.payload.created).toBe(7);
+    const units = await SaleListing.find({ project: project._id, unitNumber: { $regex: /^C-/ } }).sort({ unitNumber: 1 }).collation({ locale: "en", numericOrdering: true }).lean();
+    expect(units.map((u) => u.floor)).toEqual(["Ground", "Ground", "1", "1", "1", "2", "2"]);
+  });
+
+  it("rejects a Floor Plan whose total doesn't match the number of units being created", async () => {
+    const { call, project } = await setup();
+    await expect(generate(call, project, {
+      prefix: "D-", to: 5,
+      floorPlan: [{ floor: "1", count: 2 }, { floor: "2", count: 2 }], // sums to 4, 5 units will be created
+    })).rejects.toThrow(/totals 4 units, but 5 new unit\(s\) will be created/);
+  });
+
+  it("Floor Plan only needs to cover the NEW units on a re-run — not units already created earlier", async () => {
+    const { call, project } = await setup();
+    await generate(call, project, { prefix: "E-", to: 4, floorPlan: [{ floor: "1", count: 2 }, { floor: "2", count: 2 }] });
+    // Re-running a wider range: E-1..E-4 already exist (skipped), only E-5..E-6 are new —
+    // the floor plan below covers just those 2, not the 4 that already exist
+    const res = await generate(call, project, {
+      prefix: "E-", to: 6,
+      floorPlan: [{ floor: "3", count: 2 }],
+    });
+    expect(res.payload).toMatchObject({ created: 2, skipped: 4 });
+    const units = await SaleListing.find({ project: project._id, unitNumber: { $regex: /^E-/ } }).sort({ unitNumber: 1 }).collation({ locale: "en", numericOrdering: true }).lean();
+    expect(units.map((u) => u.floor)).toEqual(["1", "1", "2", "2", "3", "3"]);
+  });
+
+  it("rejects a Floor Plan sized for the full range instead of just the new units on a re-run", async () => {
+    const { call, project } = await setup();
+    await generate(call, project, { prefix: "F-", to: 4, floorPlan: [{ floor: "1", count: 2 }, { floor: "2", count: 2 }] });
+    // Only F-5..F-6 are new (2 units), so a plan totalling 6 (as if restating the whole range) must fail
+    await expect(generate(call, project, {
+      prefix: "F-", to: 6,
+      floorPlan: [{ floor: "1", count: 2 }, { floor: "2", count: 2 }, { floor: "3", count: 2 }],
+    })).rejects.toThrow(/totals 6 units, but 2 new unit\(s\) will be created \(4 of 6 in this range already exist\)/);
+  });
+
+  it("lets a wide range be restated as long as the NEW units stay within the per-call cap", async () => {
+    const { call, project } = await setup();
+    await generate(call, project, { prefix: "G-", to: 500 });
+    await generate(call, project, { prefix: "G-", from: 501, to: 510 });
+    // Re-stating the whole project's span (1..520, well past the old 500-unit cap) is fine —
+    // only 10 of these are actually new, so the per-call cap never comes into it
+    const res = await generate(call, project, { prefix: "G-", to: 520 });
+    expect(res.payload).toMatchObject({ created: 10, skipped: 510 });
+  }, 30000);
+
+  it("rejects a range span too large to even check, regardless of how many would be new", async () => {
+    const { call, project } = await setup();
+    await expect(generate(call, project, { to: 6000 })).rejects.toThrow(/smaller range/);
   });
 
   it("validates the generate request", async () => {
@@ -152,6 +219,20 @@ describe("projects", () => {
     expect((await SaleListing.findOne({ project: project._id, unitNumber: "A-1" }).lean()).askingPrice).toBe(1000);
     await expect(call(updateUnitPrices, { params: { id: String(project._id) }, body: { mode: "percent", value: -100 } })).rejects.toThrow(/less than 100/);
     await expect(call(updateUnitPrices, { params: { id: String(project._id) }, body: { mode: "bogus", value: 1 } })).rejects.toThrow(/mode must be/);
+  });
+
+  it("logs one summary audit event per bulk reprice batch (updateMany bypasses Mongoose hooks entirely)", async () => {
+    const { company, call, project } = await setup();
+    await generate(call, project, { to: 3, block: "Phase 1", askingPrice: 1000 });
+
+    await call(updateUnitPrices, { params: { id: String(project._id) }, body: { mode: "percent", value: 10 } });
+    const logs = await AuditLog.find({ company: company._id, action: "propertySale.listings.bulk_reprice" }).lean();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ targetType: "SaleProject", metadata: { mode: "percent", value: 10, updated: 3 } });
+
+    // A batch that changes nothing (every unit already at that price) logs nothing new.
+    await call(updateUnitPrices, { params: { id: String(project._id) }, body: { mode: "percent", value: 0 } });
+    expect(await AuditLog.countDocuments({ company: company._id, action: "propertySale.listings.bulk_reprice" })).toBe(1);
   });
 
   it("copies edited project details to unsold units only", async () => {

@@ -47,6 +47,28 @@ const saleDealSchema = new mongoose.Schema(
       label:      { type: String, required: true, trim: true },
       amount:     { type: Number, required: true, min: 0 },
     }],
+    // ── Deposit-only deals (project.collectionMode "deposit_only", snapshotted here at creation) ──
+    // The buyer pays the deposit to a programme / financier, never to the company: the company only confirms
+    // it (depositConfirmations — no cash posting). When the confirmed total reaches depositAmount the agency
+    // commission is earned and the deal closes. The balance of the price is the programme's business, so it
+    // is never shown as owed. Empty / "full_price" for every other deal.
+    collectionMode:     { type: String, enum: ["full_price", "deposit_only"], default: "full_price" },
+    depositPct:         { type: Number, min: 0, max: 100, default: null },
+    depositAmount:      { type: Number, min: 0, default: null },
+    programmeReference: { type: String, trim: true, default: "" }, // allocation / application number on the programme portal
+    depositConfirmations: [{
+      date:        { type: Date, required: true },
+      amount:      { type: Number, required: true, min: 0.01 },
+      reference:   { type: String, trim: true, default: "" },  // the programme's receipt reference
+      notes:       { type: String, trim: true, default: "" },
+      confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      confirmedAt: { type: Date, default: Date.now },
+      voided:      { type: Boolean, default: false },
+      voidedAt:    { type: Date, default: null },
+      voidedBy:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      voidReason:  { type: String, trim: true, default: "" },
+    }],
+    depositCompletedAt: { type: Date, default: null },
     legalStatus: {
       status:            { type: String, enum: LEGAL_STATUSES, default: "not_prepared" },
       documentReference: { type: String, trim: true, default: "" },
@@ -77,6 +99,8 @@ saleDealSchema.index({ business: 1, dealDate: -1 });
 saleDealSchema.index({ business: 1, actualClosingDate: 1 });
 saleDealSchema.index({ business: 1, listing: 1 });
 saleDealSchema.index({ business: 1, buyer: 1 });
+// Deposits-pending report: open deposit-only deals
+saleDealSchema.index({ business: 1, collectionMode: 1, status: 1 });
 // Agent-scoped deal list: filter by agent, newest first (supersedes the old { business, agent } prefix)
 saleDealSchema.index({ business: 1, agent: 1, createdAt: -1 });
 saleDealSchema.index({ business: 1, advocate: 1 });

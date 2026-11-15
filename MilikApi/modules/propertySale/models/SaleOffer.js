@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 const OFFER_STATUSES = ["pending", "negotiating", "accepted", "rejected", "expired", "withdrawn"];
 const RESERVATION_RELEASE_STATUSES = ["held", "released", "forfeited"];
+const RESERVATION_PAYMENT_STATUSES = ["pending", "paid"];
 
 const saleOfferSchema = new mongoose.Schema(
   {
@@ -30,10 +31,28 @@ const saleOfferSchema = new mongoose.Schema(
     // deal itself, since the reservation is a property of the accepted offer that precedes the sale
     // agreement. Default amount 0 / status "held" means no existing offer is affected.
     reservationAmount:        { type: Number, default: 0, min: 0 },
+    // Stamped automatically the moment this offer first transitions to "accepted" (see
+    // offersController.updateOfferStatus) — when the reservation itself began, distinct from
+    // offerDate (when the offer was first made) and reservationExpiryDate (when it lapses).
+    reservationDate:          { type: Date, default: null },
     reservationExpiryDate:    { type: Date, default: null },
+    // Whether the reservationAmount has actually been received — a plain, manually-set status
+    // (like reservationAmount itself), not derived from SalePayment records: the reservation is
+    // agreed before any formal payment/allocation machinery exists for this offer.
+    reservationPaymentStatus: { type: String, enum: RESERVATION_PAYMENT_STATUSES, default: "pending" },
     reservationReleaseStatus: { type: String, enum: RESERVATION_RELEASE_STATUSES, default: "held" },
     reservationReleasedBy:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     reservationReleasedAt:    { type: Date, default: null },
+    // Free-text conditions attached to the reservation (e.g. "subject to buyer's mortgage approval
+    // by 30 Nov") — distinct from negotiationNotes (pre-acceptance back-and-forth) and notes
+    // (general remarks), matching the doc's own named "Special Conditions" reservation field.
+    specialConditions:        { type: String, trim: true, default: "" },
+    // Set only via offersController.approveOfferDiscount — never through the generic update body.
+    // Gates the pending -> accepted transition whenever offerAmount/counterOfferAmount undercuts
+    // the listing's approved/standard price by more than SaleSettings.maxUnapprovedDiscountPercent.
+    discountApprovedBy:     { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    discountApprovedAt:     { type: Date, default: null },
+    discountApprovedReason: { type: String, trim: true, default: "" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },

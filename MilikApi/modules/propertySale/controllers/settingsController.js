@@ -300,6 +300,19 @@ export const updateCommissionReleaseSchedule = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Withholding tax % payers usually deduct from the agency commission they pay the company
+export const updateCommissionReceiptDefaults = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const rate = Number(req.body?.whtRate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) return next(createError(400, "Tax withheld must be a percentage from 0 to 100"));
+    const settings = await ensureSettings(business);
+    settings.commissionReceiptDefaults = { whtRate: Math.round(rate * 100) / 100 };
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+
 // Company-wide switch: agent-linked users see only their own records ("own") or the whole business ("all")
 export const updateAgentVisibility = async (req, res, next) => {
   try {

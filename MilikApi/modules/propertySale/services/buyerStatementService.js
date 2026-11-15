@@ -14,10 +14,33 @@ export const generateBuyerStatementData = async ({ businessId, dealId, periodSta
   const end = new Date(periodEnd);
 
   const deal = await SaleDeal.findOne({ _id: dealId, business: businessId })
-    .select("dealNumber agreedPrice additionalCharges buyer dealDate").lean();
+    .select("dealNumber agreedPrice additionalCharges buyer dealDate collectionMode depositPct depositAmount depositConfirmations").lean();
   if (!deal) return { deal: null, lines: [], totals: { totalObligation: 0, totalPaid: 0, netBalance: 0 } };
 
   const rawLines = [];
+
+  // Deposit-only deal: the buyer owes only the deposit (paid to the programme and confirmed here); the rest
+  // of the price is between the buyer and the programme, so it never appears as owed.
+  if (deal.collectionMode === "deposit_only") {
+    if (inPeriod(deal.dealDate, start, end)) {
+      rawLines.push({
+        transactionDate: deal.dealDate, category: "deposit_accrual", chargeType: "deposit",
+        direction: "debit", amount: round2(deal.depositAmount),
+        description: `Deposit (${deal.depositPct}% of KES ${round2(deal.agreedPrice).toLocaleString()}) — ${deal.dealNumber}`,
+        sourceTransactionType: "property_sale_deal", sourceTransactionId: String(deal._id),
+      });
+    }
+    for (const c of deal.depositConfirmations || []) {
+      if (c.voided || !inPeriod(c.date, start, end)) continue;
+      rawLines.push({
+        transactionDate: c.date, category: "deposit_confirmation", chargeType: "deposit",
+        direction: "credit", amount: round2(c.amount),
+        description: `Deposit paid to programme${c.reference ? ` · ${c.reference}` : ""}`,
+        sourceTransactionType: "property_sale_deposit_confirmation", sourceTransactionId: String(c._id),
+      });
+    }
+  }
+  if (deal.collectionMode !== "deposit_only") {
 
   // Both obligation types accrue the moment the deal itself was struck — same date for both, so a
   // same-day payment line (pushed after these in the array below) sorts after them in the stable sort.
@@ -57,6 +80,7 @@ export const generateBuyerStatementData = async ({ businessId, dealId, periodSta
         sourceTransactionType: "property_sale_payment", sourceTransactionId: String(payment._id),
       });
     }
+  }
   }
 
   rawLines.sort((a, b) => new Date(a.transactionDate) - new Date(b.transactionDate));

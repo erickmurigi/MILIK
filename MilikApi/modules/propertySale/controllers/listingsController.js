@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 import { createError } from "../../../utils/error.js";
+import { logAuditEvent, diffFields } from "../../../utils/auditLogger.js";
+import { round2 } from "../../../utils/math.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleAgent from "../models/SaleAgent.js";
 import SaleAdvocate from "../models/SaleAdvocate.js";
@@ -29,6 +31,7 @@ const checkUnitFields = async (body, business) => {
     body.project = null;
     body.unitNumber = "";
     body.block = "";
+    body.floor = "";
     return null;
   }
   if (!mongoose.isValidObjectId(String(body.project))) return createError(400, "Invalid project");
@@ -37,9 +40,15 @@ const checkUnitFields = async (body, business) => {
   if (project.status === "archived") return createError(400, "This project is archived — restore it before adding units");
   body.unitNumber = String(body.unitNumber ?? "").trim();
   body.block = String(body.block ?? "").trim();
+  body.floor = String(body.floor ?? "").trim();
   if (!body.unitNumber) return createError(400, "Unit number is required for a unit inside a project");
   return null;
 };
+
+// Discount-approval helper: a listing's effective selling price is its approved price if one has
+// been set, else its standard asking price. Shared by offersController's accept-offer gate too.
+export const effectiveListingPrice = (listing) =>
+  listing?.approvedPrice != null ? Number(listing.approvedPrice) : Number(listing?.askingPrice || 0);
 
 // Numeric-aware ordering so "Plot 2" sorts before "Plot 10" in a project's unit list
 const withUnitOrdering = (query, on) => (on ? query.collation({ locale: "en", numericOrdering: true }) : query);
@@ -53,7 +62,17 @@ const sanitizeListingBody = (body) => {
   if ("assignedAdvocate" in out) out.assignedAdvocate = out.assignedAdvocate || null;
   if ("askingPrice" in out)   out.askingPrice   = out.askingPrice   !== "" && out.askingPrice   != null ? Number(out.askingPrice)   : 0;
   if ("size" in out)          out.size          = out.size          !== "" && out.size          != null ? Number(out.size)          : null;
+  if ("netArea" in out)       out.netArea       = out.netArea       !== "" && out.netArea       != null ? Number(out.netArea)       : null;
+  if ("balconyArea" in out)   out.balconyArea   = out.balconyArea   !== "" && out.balconyArea   != null ? Number(out.balconyArea)   : 0;
+  if ("floor" in out)         out.floor         = String(out.floor ?? "").trim();
   if ("listedDate" in out)    out.listedDate    = out.listedDate    || null;
+  // grossArea is always derived (model pre-validate hook) and approvedPrice* is only ever set by
+  // approveListingPrice — never accepted through the generic create/update body.
+  delete out.grossArea;
+  delete out.approvedPrice;
+  delete out.approvedPriceBy;
+  delete out.approvedPriceAt;
+  delete out.approvedPriceReason;
   return out;
 };
 
@@ -61,11 +80,14 @@ export const listListings = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const bId = new mongoose.Types.ObjectId(String(business));
-    const { search = "", status = "", propertyType = "", agentId = "", projectId = "", project = "", block = "", page = 1, limit = 50 } = req.query;
+    const { search = "", status = "", statuses = "", propertyType = "", agentId = "", projectId = "", project = "", block = "", floor = "", minPrice = "", maxPrice = "", minArea = "", maxArea = "", page = 1, limit = 50 } = req.query;
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
     const filter = { business };
-    if (status) filter.status = status;
+    // `statuses` (comma-separated, for an "Available + Reserved" style multi-status view) takes
+    // precedence over the single `status` param when both are somehow sent.
+    if (statuses) filter.status = { $in: statuses.split(",").map((s) => s.trim()).filter(Boolean) };
+    else if (status) filter.status = status;
     if (propertyType) filter.propertyType = propertyType;
     // An agent's listings are those assigned to them plus units that inherit them from their project
     const andClauses = [];
@@ -80,6 +102,19 @@ export const listListings = async (req, res, next) => {
     }
     if (andClauses.length) filter.$and = andClauses;
     if (block) filter.block = block;
+    if (floor) filter.floor = floor;
+    if (minPrice || maxPrice) {
+      filter.askingPrice = {};
+      if (minPrice) filter.askingPrice.$gte = Number(minPrice);
+      if (maxPrice) filter.askingPrice.$lte = Number(maxPrice);
+    }
+    // Area range is checked against grossArea — scoped to listings with an area breakdown at all
+    // (plots/land using the legacy `size` field have no grossArea and are correctly excluded).
+    if (minArea || maxArea) {
+      filter.grossArea = {};
+      if (minArea) filter.grossArea.$gte = Number(minArea);
+      if (maxArea) filter.grossArea.$lte = Number(maxArea);
+    }
 
     // Project scope: a project id, "any" (units only), "none" (standalone only). Default: every sellable item,
     // so offer/deal pickers keep seeing units and standalone listings alike.
@@ -243,8 +278,8 @@ export const updateListing = async (req, res, next) => {
       }
     }
 
-    // unitNumber / block only make sense on a unit, and a unit must keep its number (looked up only when they change)
-    if ("unitNumber" in updates || "block" in updates) {
+    // unitNumber / block / floor only make sense on a unit, and a unit must keep its number (looked up only when they change)
+    if ("unitNumber" in updates || "block" in updates || "floor" in updates) {
       const existing = await SaleListing.findOne(scopeListing({ _id: req.params.id, business })).select("project").lean();
       if (!existing) return next(createError(404, "Listing not found"));
       if (existing.project) {
@@ -253,10 +288,31 @@ export const updateListing = async (req, res, next) => {
           if (!updates.unitNumber) return next(createError(400, "Unit number is required for a unit inside a project"));
         }
         if ("block" in updates) updates.block = String(updates.block ?? "").trim();
+        if ("floor" in updates) updates.floor = String(updates.floor ?? "").trim();
       } else {
         delete updates.unitNumber;
         delete updates.block;
+        delete updates.floor;
       }
+    }
+
+    // Captured before the update — "any change to the selling price must be recorded" (only
+    // askingPrice is audited here; approvedPrice has its own, separately-approved audit trail
+    // via approveListingPrice below).
+    const before = "askingPrice" in updates
+      ? await SaleListing.findOne(scopeListing({ _id: req.params.id, business })).select("askingPrice listingNumber").lean()
+      : null;
+
+    // grossArea is derived in a pre("validate") DOCUMENT hook on the model, which Mongoose never
+    // runs for a query-level findOneAndUpdate (only for .create()/.save()/insertMany) — so editing
+    // just one of netArea/balconyArea through this endpoint would otherwise leave grossArea stale.
+    // Resolved explicitly here instead, against whichever of the two isn't in this update.
+    if ("netArea" in updates || "balconyArea" in updates) {
+      const currentArea = await SaleListing.findOne(scopeListing({ _id: req.params.id, business })).select("netArea balconyArea").lean();
+      if (!currentArea) return next(createError(404, "Listing not found"));
+      const resolvedNet = "netArea" in updates ? updates.netArea : currentArea.netArea;
+      const resolvedBalcony = "balconyArea" in updates ? updates.balconyArea : currentArea.balconyArea;
+      updates.grossArea = resolvedNet == null ? null : round2(Number(resolvedNet) + Number(resolvedBalcony || 0));
     }
 
     const listing = await SaleListing.findOneAndUpdate(
@@ -270,9 +326,78 @@ export const updateListing = async (req, res, next) => {
       .populate(PROJECT_WITH_ADVOCATE)
       .lean();
     if (!listing) return next(createError(404, "Listing not found"));
+
+    if (before) {
+      const changes = diffFields(before, listing, ["askingPrice"]);
+      if (changes.length) {
+        await logAuditEvent({
+          req, company: business,
+          action: "propertySale.listings.update_price",
+          category: "propertySale",
+          severity: "important",
+          targetType: "SaleListing",
+          targetId: listing._id,
+          targetName: listing.listingNumber,
+          message: `Changed standard selling price for ${listing.listingNumber}`,
+          changes,
+        });
+      }
+    }
+
     res.status(200).json(withEffectiveAdvocate(withEffectiveAgent(listing)));
   } catch (err) {
     next(duplicateUnitError(err) || err);
+  }
+};
+
+// Approve a discounted selling price (Approved Selling Price below Standard Selling Price).
+// Separate, elevated-permission endpoint — never reachable through the generic updateListing body.
+export const approveListingPrice = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const { approvedPrice, reason } = req.body;
+
+    const filter = { _id: req.params.id, business };
+    if (req.saleAdvocateId) andInto(filter, { _id: { $in: await ownListingIds(req, business) } });
+    const listing = await SaleListing.findOne(filter);
+    if (!listing) return next(createError(404, "Listing not found"));
+
+    const price = Number(approvedPrice);
+    if (!Number.isFinite(price) || price < 0) return next(createError(400, "A valid approved price is required"));
+    // Equal to askingPrice is valid — it's how a previously-approved discount is cleared back to standard.
+    if (price > listing.askingPrice) return next(createError(400, "Approved price cannot exceed the standard selling price"));
+
+    const before = { approvedPrice: listing.approvedPrice };
+    listing.approvedPrice = price;
+    listing.approvedPriceBy = userId;
+    listing.approvedPriceAt = new Date();
+    listing.approvedPriceReason = String(reason || "").trim();
+    listing.updatedBy = userId;
+    await listing.save();
+
+    await logAuditEvent({
+      req, company: business,
+      action: "propertySale.listings.approve_price",
+      category: "propertySale",
+      severity: "critical",
+      targetType: "SaleListing",
+      targetId: listing._id,
+      targetName: listing.listingNumber,
+      message: `Approved selling price Ksh ${price.toLocaleString()} for ${listing.listingNumber}`,
+      changes: diffFields(before, { approvedPrice: price }, ["approvedPrice"]),
+      metadata: { reason: listing.approvedPriceReason },
+    });
+
+    const populated = await SaleListing.findById(listing._id)
+      .populate("assignedAgent", "fullName agentNumber phone")
+      .populate("assignedAdvocate", "fullName advocateNumber firm phone")
+      .populate(PROJECT_WITH_AGENT)
+      .populate(PROJECT_WITH_ADVOCATE)
+      .lean();
+    res.status(200).json(withEffectiveAdvocate(withEffectiveAgent(populated)));
+  } catch (err) {
+    next(err);
   }
 };
 
