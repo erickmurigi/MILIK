@@ -190,6 +190,12 @@ const TAB_CONFIG = {
     requiredModules: ["propertySale"],
     module: "propertySale",
   },
+  saleCustomerTypes: {
+    label: "Customer Types",
+    icon: FaCog,
+    requiredModules: ["propertySale"],
+    module: "propertySale",
+  },
   salePropertyTypes: {
     label: "Property Types",
     icon: FaCog,
@@ -1843,6 +1849,7 @@ const CompanySettings = () => {
       maintenanceCategories: (settings?.maintenanceCategories || []).filter((item) => item?.isActive !== false).length,
       saleStages:        (saleSettings?.pipelineStages || []).filter((i) => i.isActive !== false).length,
       saleSources:       (saleSettings?.leadSources    || []).filter((i) => i.isActive !== false).length,
+      saleCustomerTypes: (saleSettings?.customerTypes  || []).filter((i) => i.isActive !== false).length,
       salePropertyTypes: (saleSettings?.propertyTypes  || []).filter((i) => i.isActive !== false).length,
       saleCommTemplates: (saleSettings?.commTemplates  || []).filter((i) => i.isActive !== false).length,
       saleChargeTypes:   (saleSettings?.saleChargeTypes || []).filter((i) => i.isActive !== false).length,
@@ -1936,6 +1943,7 @@ const CompanySettings = () => {
     maintenanceCategories: settings?.maintenanceCategories || [],
     saleStages:        [...(saleSettings?.pipelineStages || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     saleSources:       saleSettings?.leadSources    || [],
+    saleCustomerTypes: saleSettings?.customerTypes  || [],
     salePropertyTypes: saleSettings?.propertyTypes  || [],
     saleCommTemplates: saleSettings?.commTemplates  || [],
     saleChargeTypes:   saleSettings?.saleChargeTypes || [],
