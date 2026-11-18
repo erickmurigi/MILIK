@@ -48,6 +48,8 @@ export const saleApi = {
   createBuyer: async (payload) => unwrap(await adminRequests.post("/sale/buyers", payload)),
   updateBuyer: async (id, payload) => unwrap(await adminRequests.put(`/sale/buyers/${id}`, payload)),
   deleteBuyer: async (id) => unwrap(await adminRequests.delete(`/sale/buyers/${id}`)),
+  // Managers: give the selected customers to one sales agent ({ ids, assignedAgent, reason })
+  assignBuyers: async (payload) => (await adminRequests.post("/sale/buyers/assign", payload))?.data,
   bulkImportBuyers: async (rows) => (await adminRequests.post("/sale/buyers/bulk", rows))?.data,
   sendBuyerSms:   async (id, payload) => unwrap(await adminRequests.post(`/sale/buyers/${id}/sms`,   payload)),
   sendBuyerEmail: async (id, payload) => unwrap(await adminRequests.post(`/sale/buyers/${id}/email`, payload)),
@@ -57,10 +59,14 @@ export const saleApi = {
   // Agents
   listAgents: async (params = {}) => unwrapPage(await adminRequests.get("/sale/agents", { params })),
   getAgent: async (id, params = {}) => unwrap(await adminRequests.get(`/sale/agents/${id}`, { params })),
+  // { agent, ownRecordsOnly } for the logged-in user — display only; the server enforces the scope
+  getMyAgentScope: async () => (await adminRequests.get("/sale/agents/me"))?.data,
   createAgent: async (payload) => unwrap(await adminRequests.post("/sale/agents", payload)),
   bulkImportAgents: async (rows) => (await adminRequests.post("/sale/agents/bulk", rows))?.data,
   updateAgent: async (id, payload) => unwrap(await adminRequests.put(`/sale/agents/${id}`, payload)),
   deleteAgent: async (id) => unwrap(await adminRequests.delete(`/sale/agents/${id}`)),
+  // Managers: move all of an agent's leads and customers to another agent ({ toAgent, reason })
+  transferAgentBook: async (id, payload) => (await adminRequests.post(`/sale/agents/${id}/transfer`, payload))?.data,
 
   // Owners
   listOwners: async (params = {}) => unwrapPage(await adminRequests.get("/sale/owners", { params })),
@@ -135,6 +141,7 @@ export const saleApi = {
   updateOffer: async (id, payload) => unwrap(await adminRequests.put(`/sale/offers/${id}`, payload)),
   updateOfferStatus: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/status`, payload)),
   releaseOfferReservation: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/reservation`, payload)),
+  updateOfferReservationDetails: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/reservation-details`, payload)),
   // payload: { reason } — clears the discount-approval gate so the offer can then be accepted
   approveOfferDiscount: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/approve-discount`, payload)),
   deleteOffer: async (id) => unwrap(await adminRequests.delete(`/sale/offers/${id}`)),
@@ -172,6 +179,14 @@ export const saleApi = {
   updatePayment: async (id, payload) => unwrap(await adminRequests.put(`/sale/payments/${id}`, payload)),
   voidPayment: async (id, payload = {}) => unwrap(await adminRequests.patch(`/sale/payments/${id}/void`, payload)),
   deletePayment: async (id) => unwrap(await adminRequests.delete(`/sale/payments/${id}`)),
+  uploadPaymentEvidence: async (id, formData) => unwrap(await adminRequests.post(`/sale/payments/${id}/evidence`, formData)),
+  deletePaymentEvidence: async (id, docId) => unwrap(await adminRequests.delete(`/sale/payments/${id}/evidence/${docId}`)),
+
+  // Invoices
+  listInvoices: async (params = {}) => unwrapPage(await adminRequests.get("/sale/invoices", { params })),
+  listDealInvoices: async (dealId) => unwrapPage(await adminRequests.get("/sale/invoices", { params: { deal: dealId, limit: 200 } })).data,
+  getInvoice: async (id) => unwrap(await adminRequests.get(`/sale/invoices/${id}`)),
+  createInvoice: async (payload) => unwrap(await adminRequests.post("/sale/invoices", payload)),
 
   // Commissions
   listCommissions: async (params = {}) => unwrapPage(await adminRequests.get("/sale/commissions", { params })),

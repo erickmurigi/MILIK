@@ -12,6 +12,8 @@ import PropertySaleShell from "./PropertySaleShell";
 import { useTerms } from "../../hooks/useTerm";
 import SaleListingAgent from "./SaleListingAgent";
 import DashboardCard, { DashboardStatCard } from "../../components/Dashboard/DashboardCard";
+import TargetBar from "./TargetBar";
+import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 
 const ACC = "#0B3B2E";
 
@@ -66,6 +68,20 @@ const PropertySaleDashboard = () => {
     staleTime: 5 * 60_000,
     enabled: !!biz,
   });
+
+  const { saleSettings } = useSaleFormOptions(biz);
+  const salesTargets = saleSettings?.salesTargets || {};
+  const hasSalesTargets = (salesTargets.monthlyRevenue > 0) || (salesTargets.annualRevenue > 0);
+
+  const currentYear = new Date().getFullYear();
+  const { data: salesReport } = useQuery({
+    queryKey: ["sale-report-sales", biz, currentYear],
+    queryFn:  () => saleApi.getSalesReport({ year: currentYear }),
+    staleTime: 60_000,
+    enabled: !!biz && hasSalesTargets,
+  });
+  const monthlyActualRevenue = salesReport?.months?.[new Date().getMonth()]?.revenue ?? 0;
+  const annualActualRevenue  = salesReport?.totals?.revenue ?? 0;
 
   const overdueInstallments = overdueScheduleData?.data ?? [];
   const overdueTotal        = overdueScheduleData?.total ?? overdueInstallments.length;
@@ -141,6 +157,20 @@ const PropertySaleDashboard = () => {
             ))}
           </div>
         </Card>
+
+        {/* ── Sales Target vs Actual (only shown once a target is set in Settings) ───────────── */}
+        {hasSalesTargets && (
+          <Card title="Sales Target">
+            <div className="flex flex-wrap gap-4">
+              {salesTargets.monthlyRevenue > 0 && (
+                <TargetBar label="Revenue this month vs target" actual={monthlyActualRevenue} target={salesTargets.monthlyRevenue} format={fmtKES} />
+              )}
+              {salesTargets.annualRevenue > 0 && (
+                <TargetBar label={`Revenue ${currentYear} vs target`} actual={annualActualRevenue} target={salesTargets.annualRevenue} format={fmtKES} />
+              )}
+            </div>
+          </Card>
+        )}
 
         {/* ── Main two-column area ────────────────────────────────────────── */}
         <div className="grid grid-cols-1 items-start gap-1.5 xl:grid-cols-[1fr_280px]">

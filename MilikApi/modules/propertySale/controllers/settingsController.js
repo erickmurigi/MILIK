@@ -41,6 +41,9 @@ const DEFAULT_SEEDS = {
 // Reserved — this obligation is always the deal/offer's own price field (agreedPrice/offerAmount),
 // never a row in SaleSettings.saleChargeTypes.
 const RESERVED_CHARGE_TYPE_CODE = "purchase_price";
+// Reserved — a payment's overflow beyond every current obligation (see chargeTypes.js's
+// UNAPPLIED_CHARGE_TYPE_CODE), never a row in SaleSettings.saleChargeTypes.
+const RESERVED_UNAPPLIED_CODE = "unapplied";
 
 export const getSettings = async (req, res, next) => {
   try {
@@ -102,6 +105,10 @@ export const addLeadSource    = makeAdd("leadSources");
 export const updateLeadSource = makeUpdate("leadSources");
 export const archiveLeadSource = makeArchive("leadSources");
 
+export const addCustomerType    = makeAdd("customerTypes");
+export const updateCustomerType = makeUpdate("customerTypes");
+export const archiveCustomerType = makeArchive("customerTypes");
+
 // Property types also carry extra field definitions and hidden standard fields (see services/listingAttributes.js)
 export const addPropertyType = async (req, res, next) => {
   try {
@@ -148,22 +155,31 @@ export const archivePropertyType = makeArchive("propertyTypes");
 // custom add/update propertyTypes has rather than the generic name-only makeAdd/makeUpdate.
 // Archive-only (makeArchive below), never a hard delete, so a historical deal/payment's stored
 // `code` string never goes stale or ambiguous.
+const CHARGE_CALC_METHODS = ["fixed", "percentage_of_price", "per_area", "monthly_fee_multiple"];
+
 export const addChargeType = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const code = String(req.body?.code || "").trim().toLowerCase();
     const name = String(req.body?.name || "").trim();
     const treatment = req.body?.treatment === "fee_income" ? "fee_income" : "deposit_liability";
+    const calcMethod = CHARGE_CALC_METHODS.includes(req.body?.calcMethod) ? req.body.calcMethod : "fixed";
+    const calcValue = calcMethod === "fixed" ? null : (Number.isFinite(Number(req.body?.calcValue)) ? Number(req.body.calcValue) : null);
     if (!code) return next(createError(400, "Code is required"));
     if (!name) return next(createError(400, "Name is required"));
     if (code === RESERVED_CHARGE_TYPE_CODE) return next(createError(400, `"${RESERVED_CHARGE_TYPE_CODE}" is reserved for the purchase price and can't be used as a charge type code`));
+    if (code === RESERVED_UNAPPLIED_CODE) return next(createError(400, `"${RESERVED_UNAPPLIED_CODE}" is reserved for unapplied/advance credit and can't be used as a charge type code`));
+    if (calcMethod !== "fixed" && calcValue === null) return next(createError(400, "A value is required for this calculation method"));
     const settings = await ensureSettings(business);
     // Checked against EVERY row, active or archived — a code is permanent once issued, so it can
     // never be reused for a different charge type even after the original is archived.
     if (settings.saleChargeTypes.some((i) => i.code === code)) {
       return next(createError(400, `Code "${code}" already exists`));
     }
-    settings.saleChargeTypes.push({ _id: new mongoose.Types.ObjectId(), code, name, treatment, isActive: true });
+    settings.saleChargeTypes.push({
+      _id: new mongoose.Types.ObjectId(), code, name, treatment, isActive: true,
+      calcMethod, calcValue, allowTBA: Boolean(req.body?.allowTBA),
+    });
     await settings.save();
     res.status(201).json({ settings });
   } catch (err) { next(err); }
@@ -184,6 +200,14 @@ export const updateChargeType = async (req, res, next) => {
     }
     if (req.body?.treatment !== undefined) item.treatment = req.body.treatment === "fee_income" ? "fee_income" : "deposit_liability";
     if (req.body?.isActive !== undefined) item.isActive = Boolean(req.body.isActive);
+    if (req.body?.calcMethod !== undefined) {
+      const calcMethod = CHARGE_CALC_METHODS.includes(req.body.calcMethod) ? req.body.calcMethod : "fixed";
+      const calcValue = calcMethod === "fixed" ? null : (Number.isFinite(Number(req.body?.calcValue)) ? Number(req.body.calcValue) : null);
+      if (calcMethod !== "fixed" && calcValue === null) return next(createError(400, "A value is required for this calculation method"));
+      item.calcMethod = calcMethod;
+      item.calcValue = calcValue;
+    }
+    if (req.body?.allowTBA !== undefined) item.allowTBA = Boolean(req.body.allowTBA);
     await settings.save();
     res.json({ settings });
   } catch (err) { next(err); }
@@ -308,6 +332,78 @@ export const updateCommissionReceiptDefaults = async (req, res, next) => {
     if (!Number.isFinite(rate) || rate < 0 || rate > 100) return next(createError(400, "Tax withheld must be a percentage from 0 to 100"));
     const settings = await ensureSettings(business);
     settings.commissionReceiptDefaults = { whtRate: Math.round(rate * 100) / 100 };
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+
+// Company-editable Offer Letter template — one continuous document (see SaleSettings.js's comment).
+// A non-empty body must still contain the {chargesTable} marker: without it the itemized charges and
+// total payable would never print at all, defeating the doc's "Critical System Requirement".
+export const updateOfferLetterTemplate = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const body = String(req.body?.body ?? "").trim().slice(0, 8000);
+    if (body && !body.includes("{chargesTable}")) {
+      return next(createError(400, "The template must include the {chargesTable} placeholder somewhere, so the itemized charges still print"));
+    }
+    const settings = await ensureSettings(business);
+    settings.offerLetterTemplate = { body };
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+
+export const updateSaleAgreementTemplate = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const body = String(req.body?.body ?? "").trim().slice(0, 12000);
+    if (body && !body.includes("{paymentScheduleTable}")) {
+      return next(createError(400, "The template must include the {paymentScheduleTable} placeholder somewhere, so the purchase price and charges still print"));
+    }
+    const settings = await ensureSettings(business);
+    settings.saleAgreementTemplate = { body };
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+
+// Company-wide revenue goals shown against reportsController.getSalesReport's actual figures on the
+// dashboard. Either value may be left blank (null) — the dashboard widget only renders once at least
+// one is set.
+const optionalNonNegative = (v) => {
+  if (v === "" || v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+};
+export const updateSalesTargets = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const monthlyRevenue = optionalNonNegative(req.body?.monthlyRevenue);
+    const annualRevenue = optionalNonNegative(req.body?.annualRevenue);
+    if (Number.isNaN(monthlyRevenue) || Number.isNaN(annualRevenue)) {
+      return next(createError(400, "Targets must be non-negative numbers, or blank"));
+    }
+    const settings = await ensureSettings(business);
+    settings.salesTargets = { monthlyRevenue, annualRevenue };
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+
+const REMINDER_CHANNELS = ["auto", "sms", "email", "both"];
+
+// Company-wide switch: an automatic daily reminder (SMS/email) for overdue schedule installments —
+// off by default, since this sends real messages to buyers (see services/overdueReminderService.js).
+// `channel` defaults to "auto" (send through whatever's actually configured) when omitted.
+export const updateAutoOverdueReminders = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    if (typeof req.body?.enabled !== "boolean") return next(createError(400, "enabled must be true or false"));
+    const channel = req.body?.channel ?? "auto";
+    if (!REMINDER_CHANNELS.includes(channel)) return next(createError(400, `channel must be one of: ${REMINDER_CHANNELS.join(", ")}`));
+    const settings = await ensureSettings(business);
+    settings.autoOverdueReminders = { enabled: req.body.enabled, channel };
     await settings.save();
     res.json({ settings });
   } catch (err) { next(err); }

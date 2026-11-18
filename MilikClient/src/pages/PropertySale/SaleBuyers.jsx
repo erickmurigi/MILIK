@@ -25,6 +25,7 @@ import SaleDocumentsField from "./SaleDocumentsField";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
+import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -52,7 +53,10 @@ const blankForm = {
   fullName: "", idNumber: "", phone: "", email: "",
   address: "", nationality: "Kenyan", source: "walk_in",
   kycStatus: "pending", kycDocuments: [], notes: "",
+  assignedAgent: "", assignmentReason: "",
 };
+
+const agentName = (row) => row?.assignedAgent?.fullName || "";
 
 
 // "walk_in" -> "Walk In" (matches the placeholder catalog's examples)
@@ -65,12 +69,13 @@ const SOURCE_FILTER_OPTIONS = SOURCES.map((s) => ({ value: s, label: s.replace(/
 const SOURCE_FORM_OPTIONS   = SOURCES.map((s) => ({ value: s, label: s.replace(/_/g, " ") }));
 const KYC_FORM_OPTIONS      = KYC_STATUSES.map((s) => ({ value: s, label: s }));
 const buyerColumns = (T) => [
-  { label: `${T.saleBuyer} No.`, width: "10%" },
-  { label: "Name", width: "22%" },
-  { label: "ID / Passport", width: "13%" },
-  { label: "Phone", width: "14%" },
-  { label: "Email", width: "19%" },
-  { label: "Source", width: "11%" },
+  { label: `${T.saleBuyer} No.`, width: "9%" },
+  { label: "Name", width: "19%" },
+  { label: "ID / Passport", width: "11%" },
+  { label: "Phone", width: "12%" },
+  { label: "Email", width: "16%" },
+  { label: T.saleAgent, width: "14%" },
+  { label: "Source", width: "10%" },
   { label: "KYC", width: "9%" },
 ];
 
@@ -82,6 +87,9 @@ const renderBuyerRow = (row) => (
     <td className="px-3 py-1.5 border-r border-gray-100 font-mono text-slate-600">{row.idNumber || "—"}</td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{row.phone || "—"}</td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{row.email || "—"}</td>
+    <td className="px-3 py-1.5 border-r border-gray-100 truncate">
+      {agentName(row) ? <span className="text-slate-700">{agentName(row)}</span> : <span className="font-bold text-amber-600">Unassigned</span>}
+    </td>
     <td className="px-3 py-1.5 border-r border-gray-100 capitalize text-slate-600">{String(row.source || "").replace(/_/g, " ")}</td>
     <td className="px-3 py-1.5">
       <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${kycBadge(row.kycStatus)}`}>{row.kycStatus}</span>
@@ -91,9 +99,11 @@ const renderBuyerRow = (row) => (
 
 // Modals / inputs below own their own text state so keystrokes never re-render the page, rows or detail panel.
 
-function BuyerFormModal({ editingId, initial, saving, invalidate, onClose, onSubmit }) {
-  const T = useTerms("saleBuyer");
+function BuyerFormModal({ editingId, initial, saving, invalidate, onClose, onSubmit, agentFormOptions, canAssign, myAgent }) {
+  const T = useTerms("saleBuyer", "saleAgent");
   const [form, setForm] = useState(initial);
+  // Moving a customer from one agent to another needs a reason (it goes on the audit log)
+  const needsReason = Boolean(editingId && initial.assignedAgent && form.assignedAgent !== initial.assignedAgent);
   const f = (key) => (e) => setForm((p) => ({ ...p, [key]: e.target.value }));
 
   // Real uploaded KYC files — only once the buyer exists (editingId), since there's nowhere to stage
@@ -119,7 +129,7 @@ function BuyerFormModal({ editingId, initial, saving, invalidate, onClose, onSub
       footer={
         <>
           <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button type="button" onClick={() => onSubmit(form)} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+          <button type="button" onClick={() => onSubmit(form, { needsReason })} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
             {saving ? "Saving…" : editingId ? `Update ${T.saleBuyer}` : `Register ${T.saleBuyer}`}
           </button>
         </>
@@ -156,6 +166,32 @@ function BuyerFormModal({ editingId, initial, saving, invalidate, onClose, onSub
           <label className={labelClass}>Address</label>
           <input value={form.address} onChange={f("address")} className={inputClass} />
         </div>
+        {canAssign ? (
+          <>
+            <div>
+              <AppSelect
+                label={`Responsible ${T.saleAgent}`}
+                value={form.assignedAgent}
+                onChange={(v) => setForm((p) => ({ ...p, assignedAgent: v ?? "" }))}
+                options={agentFormOptions}
+                placeholder="Unassigned"
+                clearable
+                size="md"
+              />
+            </div>
+            {needsReason && (
+              <div>
+                <label className={labelClass}>Reason for the change<Required /></label>
+                <input value={form.assignmentReason} onChange={f("assignmentReason")} placeholder="e.g. Agent left, customer asked for someone else" className={inputClass} />
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="md:col-span-2 text-[11px] text-slate-500">
+            Responsible {T.saleAgent.toLowerCase()}: <span className="font-bold text-slate-800">{editingId ? (initial.assignedAgentName || "Unassigned") : (myAgent?.fullName || "You")}</span>
+            <span className="ml-1 text-slate-400">· only a sales manager can change this</span>
+          </div>
+        )}
         <div className="md:col-span-2">
           {form.kycDocuments.length > 0 && (
             <div className="mb-2">
@@ -193,6 +229,46 @@ function BuyerFormModal({ editingId, initial, saving, invalidate, onClose, onSub
           <label className={labelClass}>Notes</label>
           <textarea rows={2} value={form.notes} onChange={f("notes")} className={textareaClass} />
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+// Managers: give the ticked customers to one sales agent. A reason is required when any of them already
+// belongs to someone else (it goes on each customer's ownership history).
+function AssignBuyersModal({ selectedRows, agentFormOptions, saving, onAssign, onClose }) {
+  const T = useTerms("saleBuyer", "saleBuyers", "saleAgent");
+  const [agent, setAgent] = useState("");
+  const [reason, setReason] = useState("");
+  const owned = selectedRows.filter((r) => agentName(r) && String(r.assignedAgent?._id) !== String(agent));
+  const needsReason = owned.length > 0;
+  return (
+    <Modal
+      title={`Assign ${selectedRows.length} ${selectedRows.length === 1 ? T.saleBuyer : T.saleBuyers}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+          <button
+            type="button"
+            disabled={saving || (needsReason && !reason.trim())}
+            onClick={() => onAssign({ assignedAgent: agent || null, reason: reason.trim() })}
+            className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60"
+          >
+            {saving ? "Assigning…" : agent ? "Assign" : "Unassign"}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <AppSelect label={T.saleAgent} value={agent} onChange={(v) => setAgent(v ?? "")} options={agentFormOptions} placeholder="Unassigned" clearable size="md" />
+        {needsReason && (
+          <div>
+            <label className={labelClass}>Reason for the change<Required /></label>
+            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Agent left, rebalancing the team" className={inputClass} />
+            <p className="mt-1 text-[10px] text-slate-500">{owned.length} of these already belong to another {T.saleAgent.toLowerCase()}.</p>
+          </div>
+        )}
       </div>
     </Modal>
   );
@@ -288,12 +364,23 @@ const SaleBuyers = () => {
   const [pageSize,      setPageSize]      = useTabState("/sale/buyers:pageSize", PAGE_SIZE);
   const [panelTab,      setPanelTab]      = useTabState("/sale/buyers:panelTab", "profile");
 
+  const [agentFilter,   setAgentFilter]   = useTabState("/sale/buyers:agentFilter", "");
+
   const biz = currentCompany?._id;
   const BUYER_COLUMNS = useMemo(() => buyerColumns(T), [T]);
+  // Managers assign customers; an own-records-only sales agent sees only their own and can't reassign
+  const { agentFormOptions, agentFilterOptions, ownRecordsOnly, myAgent } = useSaleFormOptions(biz);
+  const canAssign = !ownRecordsOnly;
+  const AGENT_FILTER_OPTIONS = useMemo(() => [{ value: "none", label: "Unassigned" }, ...agentFilterOptions], [agentFilterOptions]);
+  // Bulk assign: ticked rows on the current page (cleared whenever the page or filters change)
+  const [checked, setChecked] = useState(() => new Map());
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+  useEffect(() => { setChecked(new Map()); }, [page, pageSize, debouncedSearch, kycFilter, sourceFilter, agentFilter]);
 
   const { data: buyersData, isLoading: loading, isFetching, error, isPlaceholderData } = useQuery({
-    queryKey: ["sale-buyers", biz, debouncedSearch, kycFilter, sourceFilter, page, pageSize],
-    queryFn:  () => saleApi.listBuyers({ business: biz, search: debouncedSearch, kycStatus: kycFilter, source: sourceFilter, page, limit: pageSize }),
+    queryKey: ["sale-buyers", biz, debouncedSearch, kycFilter, sourceFilter, agentFilter, page, pageSize],
+    queryFn:  () => saleApi.listBuyers({ business: biz, search: debouncedSearch, kycStatus: kycFilter, source: sourceFilter, assignedAgent: agentFilter, page, limit: pageSize }),
     enabled:  !!biz,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey?.[1] === biz ? prev : undefined),
     staleTime: 30_000,
@@ -354,15 +441,21 @@ const SaleBuyers = () => {
         kycDocuments: Array.isArray(row.kycDocuments) ? [...row.kycDocuments] : [],
         kycFiles:     Array.isArray(row.kycFiles) ? [...row.kycFiles] : [],
         notes:        row.notes        || "",
+        assignedAgent:     row.assignedAgent?._id || row.assignedAgent || "",
+        assignedAgentName: agentName(row),
+        assignmentReason:  "",
       },
     });
   }, []);
 
-  const handleSave = async (form) => {
+  const handleSave = async (form, { needsReason = false } = {}) => {
     if (!form.fullName.trim()) return toast.warning("Full name is required");
+    if (needsReason && !form.assignmentReason.trim()) return toast.warning(`Give a reason for moving this ${T.saleBuyer.toLowerCase()} to another ${T.saleAgent.toLowerCase()}`);
     setSaving(true);
     try {
-      const payload = { ...form, business: biz };
+      const { assignedAgent, assignmentReason, assignedAgentName: _n, ...rest } = form;
+      // Only managers send ownership; the server sets a sales agent's own buyers to themselves
+      const payload = { ...rest, business: biz, ...(canAssign && { assignedAgent: assignedAgent || null, assignmentReason }) };
       if (editingId) await saleApi.updateBuyer(editingId, payload);
       else await saleApi.createBuyer(payload);
       invalidate();
@@ -411,6 +504,33 @@ const SaleBuyers = () => {
       toast.error(err?.response?.data?.message || "Failed to remove document");
     } finally {
       setKycSaving(false);
+    }
+  };
+
+  const isChecked  = useCallback((row) => checked.has(row._id), [checked]);
+  const onCheckRow = useCallback((row) => setChecked((prev) => {
+    const next = new Map(prev);
+    if (next.has(row._id)) next.delete(row._id); else next.set(row._id, row);
+    return next;
+  }), []);
+  const allChecked  = buyers.length > 0 && buyers.every((b) => checked.has(b._id));
+  const someChecked = checked.size > 0 && !allChecked;
+  const onCheckAll  = useCallback(() => setChecked((prev) => (
+    buyers.length && buyers.every((b) => prev.has(b._id)) ? new Map() : new Map(buyers.map((b) => [b._id, b]))
+  )), [buyers]);
+
+  const handleAssign = async ({ assignedAgent, reason }) => {
+    setAssigning(true);
+    try {
+      const res = await saleApi.assignBuyers({ ids: [...checked.keys()], assignedAgent, reason, business: biz });
+      toast.success(`${res?.updated ?? 0} ${T.saleBuyers.toLowerCase()} ${assignedAgent ? "assigned" : "unassigned"}${res?.unchanged ? ` · ${res.unchanged} already there` : ""}`);
+      setAssignOpen(false);
+      setChecked(new Map());
+      invalidate();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to assign");
+    } finally {
+      setAssigning(false);
     }
   };
 
@@ -478,7 +598,7 @@ const SaleBuyers = () => {
   ), [printBuyer, openEdit, handleDelete]);
 
   const buildReportFilters = () => ({
-    business: biz, search: debouncedSearch, kycStatus: kycFilter, source: sourceFilter,
+    business: biz, search: debouncedSearch, kycStatus: kycFilter, source: sourceFilter, assignedAgent: agentFilter,
   });
   const reportColumns = [
     { label: `${T.saleBuyer} No.`, value: (r) => r.buyerNumber },
@@ -486,6 +606,7 @@ const SaleBuyers = () => {
     { label: "ID / Passport", value: (r) => r.idNumber || "—" },
     { label: "Phone", value: (r) => r.phone || "—" },
     { label: "Email", value: (r) => r.email || "—" },
+    { label: T.saleAgent, value: (r) => agentName(r) || "Unassigned" },
     { label: "Source", value: (r) => humanize(r.source) },
     { label: "KYC", value: (r) => r.kycStatus },
   ];
@@ -522,8 +643,8 @@ const SaleBuyers = () => {
   return (
     <PropertySaleShell>
       <SaleFilterBar
-        onReset={() => { setSearch(""); setKycFilter(""); setSourceFilter(""); setPage(1); }}
-        activeCount={[search, kycFilter, sourceFilter].filter(Boolean).length}
+        onReset={() => { setSearch(""); setKycFilter(""); setSourceFilter(""); setAgentFilter(""); setPage(1); }}
+        activeCount={[search, kycFilter, sourceFilter, agentFilter].filter(Boolean).length}
         trailing={
           <>
             <SalePrintButton onClick={printReport} busy={printing} disabled={loading || total === 0} />
@@ -534,6 +655,11 @@ const SaleBuyers = () => {
             >
               <FaRedoAlt size={7} className={isFetching ? "animate-spin" : ""} /> Refresh
             </ListToolbar.Button>
+            {canAssign && checked.size > 0 && (
+              <ListToolbar.Button variant="outline" onClick={() => setAssignOpen(true)}>
+                Assign ({checked.size})
+              </ListToolbar.Button>
+            )}
             <ListToolbar.Button icon={FaFileImport} variant="outline" onClick={() => setShowImportModal(true)}>
               Import
             </ListToolbar.Button>
@@ -546,6 +672,9 @@ const SaleBuyers = () => {
         <FilterSearch value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Name, phone, ID…" />
         <AppSelect value={kycFilter} onChange={(v) => { setKycFilter(v ?? ""); setPage(1); }} options={KYC_FILTER_OPTIONS} placeholder="All KYC" clearable compact />
         <AppSelect value={sourceFilter} onChange={(v) => { setSourceFilter(v ?? ""); setPage(1); }} options={SOURCE_FILTER_OPTIONS} placeholder="All Sources" clearable compact />
+        {canAssign && (
+          <AppSelect value={agentFilter} onChange={(v) => { setAgentFilter(v ?? ""); setPage(1); }} options={AGENT_FILTER_OPTIONS} placeholder={`All ${T.saleAgent}s`} clearable compact />
+        )}
       </SaleFilterBar>
 
       {/* Table + KYC detail panel */}
@@ -560,6 +689,12 @@ const SaleBuyers = () => {
             minWidth={640}
             onRowClick={handleSelectRow}
             isSelected={isRowSelected}
+            checkboxes={canAssign}
+            allChecked={allChecked}
+            someChecked={someChecked}
+            onCheckAll={onCheckAll}
+            isChecked={isChecked}
+            onCheckRow={onCheckRow}
             renderRow={renderBuyerRow}
             renderActions={renderBuyerActions}
           />
@@ -625,6 +760,7 @@ const SaleBuyers = () => {
                         ["Email",         selected.email],
                         ["Nationality",   selected.nationality],
                         ["Source",        String(selected.source || "").replace(/_/g, " ")],
+                        [T.saleAgent,     agentName(selected) || "Unassigned"],
                         ["Address",       selected.address],
                       ].filter(([, v]) => v).map(([label, val]) => (
                         <div key={label} className="flex items-baseline gap-2">
@@ -866,9 +1002,14 @@ const SaleBuyers = () => {
         <BuyerEmailModal target={emailTarget} company={currentCompany} sending={emailSending} onSend={handleSendEmail} onClose={() => setEmailTarget(null)} />
       )}
 
+      {assignOpen && (
+        <AssignBuyersModal selectedRows={[...checked.values()]} agentFormOptions={agentFormOptions} saving={assigning} onAssign={handleAssign} onClose={() => setAssignOpen(false)} />
+      )}
+
       {/* New / Edit Buyer Modal */}
       {buyerModal && (
-        <BuyerFormModal editingId={buyerModal.editingId} initial={buyerModal.initial} saving={saving} invalidate={invalidate} onClose={() => setBuyerModal(null)} onSubmit={handleSave} />
+        <BuyerFormModal editingId={buyerModal.editingId} initial={buyerModal.initial} saving={saving} invalidate={invalidate} onClose={() => setBuyerModal(null)} onSubmit={handleSave}
+          agentFormOptions={agentFormOptions} canAssign={canAssign} myAgent={myAgent} />
       )}
 
       <ImportModal

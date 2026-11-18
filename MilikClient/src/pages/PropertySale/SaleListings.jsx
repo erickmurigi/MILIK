@@ -3,9 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import {
-  FaCamera, FaChevronLeft, FaChevronRight,
-  FaEdit, FaFileImport, FaPlus, FaPrint, FaRedoAlt,
-  FaTimes, FaTrash,
+  FaBan, FaCamera, FaChevronLeft, FaChevronRight,
+  FaEdit, FaFileImport, FaLock, FaPlus, FaPrint, FaRedoAlt,
+  FaTimes, FaTrash, FaUnlockAlt,
 } from "react-icons/fa";
 import ImportModal from "../../components/Modals/ImportModal";
 import { toast } from "react-toastify";
@@ -41,7 +41,7 @@ const parseSaleListingsExcel = (file) => import("../../utils/excelTemplates").th
 const downloadSaleListingsTemplate = (opts) => import("../../utils/excelTemplates").then((m) => m.downloadSaleListingsTemplate(opts));
 
 
-const STATUSES       = ["available", "reserved", "under_contract", "sold", "withdrawn"];
+const STATUSES       = ["available", "reserved", "blocked", "under_contract", "sold", "withdrawn"];
 const PAGE_SIZE      = 50;
 
 const STATUS_OPTIONS    = STATUSES.map((s) => ({ value: s, label: s.replace(/_/g, " ") }));
@@ -58,6 +58,10 @@ const listingTableCols = (T, withProject, withAdvocate) => [
   { label: "Status" },
 ];
 
+
+// Same compact icon-only action-button style as SaleProjects.jsx's `actionBtn` — kept consistent
+// across every Property Sale list page's Actions column.
+const actionBtn = "inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]";
 
 // Module scope so MilikTable's React.memo isn't defeated by a fresh function identity each parent render.
 const renderListingHead = (row) => (
@@ -257,23 +261,33 @@ const SaleListings = () => {
 
   const renderListingActions = useCallback((row) => (
     <div className="inline-flex items-center gap-1">
-      <button type="button" onClick={() => printListing(row)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-        <FaPrint className="text-[9px]" /> Print
+      <button type="button" onClick={() => printListing(row)} title="Print" className={actionBtn}>
+        <FaPrint className="text-[9px]" />
       </button>
-      <button type="button" onClick={() => openEdit(row)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-        <FaEdit className="text-[9px]" /> Edit
+      <button type="button" onClick={() => openEdit(row)} title="Edit" className={actionBtn}>
+        <FaEdit className="text-[9px]" />
       </button>
       {row.status === "available" && (
-        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "reserved")} className="border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed">
-          Reserve
+        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "reserved")} title="Reserve" className={`border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed`}>
+          <FaLock className="text-[9px]" />
         </button>
       )}
       {row.status === "reserved" && (
-        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "available")} className="border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed">
-          Release
+        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "available")} title="Release" className={`border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed`}>
+          <FaUnlockAlt className="text-[9px]" />
         </button>
       )}
-      <button type="button" onClick={() => handleDelete(row)} className="border border-red-200 bg-white px-2 py-0.5 text-[10px] font-bold text-red-600 hover:bg-red-50">
+      {["available", "reserved"].includes(row.status) && (
+        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "blocked")} title="Block (held by management)" className="border border-slate-400 bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed">
+          <FaBan className="text-[9px]" />
+        </button>
+      )}
+      {row.status === "blocked" && (
+        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "available")} title="Unblock" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed">
+          <FaUnlockAlt className="text-[9px]" />
+        </button>
+      )}
+      <button type="button" onClick={() => handleDelete(row)} title="Delete" className="border border-red-200 bg-white px-2 py-0.5 text-[10px] font-bold text-red-600 hover:bg-red-50">
         <FaTrash className="text-[9px]" />
       </button>
     </div>

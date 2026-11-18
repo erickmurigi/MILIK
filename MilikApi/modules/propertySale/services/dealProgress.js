@@ -31,6 +31,24 @@ export const PURCHASE_PRICE_PAID_EXPR = {
   ],
 };
 
+// Same shape as PURCHASE_PRICE_PAID_EXPR, for the "unapplied" bucket instead (a payment's overflow
+// beyond every current obligation — see propertySale/services/chargeTypes.js's
+// UNAPPLIED_CHARGE_TYPE_CODE). Used wherever a deal list needs this figure without an extra per-deal
+// round-trip (dealsController.js's listDeals groups both sums in the same aggregate pass).
+export const UNAPPLIED_PAID_EXPR = {
+  $reduce: {
+    input: { $ifNull: ["$allocations", []] },
+    initialValue: 0,
+    in: {
+      $cond: [
+        { $eq: ["$$this.chargeType", "unapplied"] },
+        { $add: ["$$value", "$$this.amount"] },
+        "$$value",
+      ],
+    },
+  },
+};
+
 // Sum of a deal's confirmed ("paid") payments, optionally excluding one payment — shared by
 // paymentsController.js and dealsController.js, which both used to keep their own copy of this
 // aggregate. Counts only the purchase-price-allocated portion of each payment (see

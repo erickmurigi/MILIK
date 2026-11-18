@@ -7,7 +7,7 @@ import SaleBuyer from "../models/SaleBuyer.js";
 import SaleAgent from "../models/SaleAgent.js";
 import SaleSettings from "../models/SaleSettings.js";
 import { currentUserId, escapeRegex, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
-import { agentFilter } from "../middleware/agentScope.js";
+import { agentFilter, canAccessBuyer } from "../middleware/agentScope.js";
 import { ownListingIds } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
 import { applyAdditionalCharges } from "../services/chargeTypes.js";
@@ -15,7 +15,7 @@ import { effectiveListingPrice } from "./listingsController.js";
 
 const populateOffer = (query) =>
   query
-    .populate("listing", "title listingNumber propertyType askingPrice approvedPrice location status")
+    .populate("listing", "title listingNumber unitNumber propertyType askingPrice approvedPrice location status size grossArea monthlyServiceCharge")
     .populate("buyer", "fullName buyerNumber phone email")
     .populate("agent", "fullName agentNumber phone");
 
@@ -108,6 +108,9 @@ export const createOffer = async (req, res, next) => {
       return next(createError(400, `Cannot create an offer on a listing that is ${listing.status}`));
     }
     if (!buyer) return next(createError(400, "Buyer not found"));
+    // A sales agent can only make offers for their own customers (else they could read another agent's
+    // buyer back through the offer). Same message as a missing buyer, so ids can't be probed.
+    if (!(await canAccessBuyer(req, business, buyer._id))) return next(createError(400, "Buyer not found"));
     if (body.agent && !agent) return next(createError(400, "Agent not found or inactive"));
 
     const offerNumber = await generateSequentialNumber(SaleOffer, business, "OFR");
@@ -454,6 +457,63 @@ export const approveOfferDiscount = async (req, res, next) => {
       message: `Approved discounted price on offer ${offer.offerNumber}`,
       changes: diffFields(before, { discountApprovedAt: offer.discountApprovedAt }, ["discountApprovedAt"]),
       metadata: { reason: offer.discountApprovedReason },
+    });
+
+    const populated = await populateOffer(SaleOffer.findById(offer._id)).lean();
+    res.status(200).json(populated);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Edits the reservation details on an already-accepted offer — reservationAmount/Expiry/PaymentStatus
+// and specialConditions. Deliberately separate from updateOfferStatus: "accepted" has no transition to
+// itself (OFFER_TRANSITIONS), so once an offer is accepted there was no way to later record that the
+// reservation payment arrived, extend an expiry, or amend a condition — this endpoint exists purely to
+// close that gap, and never changes the offer's status.
+export const updateOfferReservation = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const { reservationAmount, reservationExpiryDate, reservationPaymentStatus, specialConditions } = req.body;
+
+    const filter = { _id: req.params.id, business, ...agentFilter(req) };
+    if (req.saleAdvocateId) andInto(filter, { listing: { $in: await ownListingIds(req, business) } });
+    const offer = await SaleOffer.findOne(filter);
+    if (!offer) return next(createError(404, "Offer not found"));
+    if (offer.status !== "accepted") {
+      return next(createError(400, `Reservation details can only be edited on an accepted offer (this one is ${offer.status})`));
+    }
+
+    const before = {
+      reservationAmount: offer.reservationAmount, reservationExpiryDate: offer.reservationExpiryDate,
+      reservationPaymentStatus: offer.reservationPaymentStatus, specialConditions: offer.specialConditions,
+    };
+    if (reservationAmount !== undefined) offer.reservationAmount = Number(reservationAmount) || 0;
+    if (reservationExpiryDate !== undefined) offer.reservationExpiryDate = reservationExpiryDate || null;
+    if (reservationPaymentStatus !== undefined) {
+      if (!["pending", "paid"].includes(reservationPaymentStatus)) {
+        return next(createError(400, 'reservationPaymentStatus must be "pending" or "paid"'));
+      }
+      offer.reservationPaymentStatus = reservationPaymentStatus;
+    }
+    if (specialConditions !== undefined) offer.specialConditions = String(specialConditions ?? "").trim();
+    offer.updatedBy = userId;
+    await offer.save();
+
+    await logAuditEvent({
+      req, company: business,
+      action: "propertySale.offers.update_reservation",
+      category: "propertySale",
+      severity: "normal",
+      targetType: "SaleOffer",
+      targetId: offer._id,
+      targetName: offer.offerNumber,
+      message: `Updated reservation details on offer ${offer.offerNumber}`,
+      changes: diffFields(before, {
+        reservationAmount: offer.reservationAmount, reservationExpiryDate: offer.reservationExpiryDate,
+        reservationPaymentStatus: offer.reservationPaymentStatus, specialConditions: offer.specialConditions,
+      }, ["reservationAmount", "reservationExpiryDate", "reservationPaymentStatus", "specialConditions"]),
     });
 
     const populated = await populateOffer(SaleOffer.findById(offer._id)).lean();

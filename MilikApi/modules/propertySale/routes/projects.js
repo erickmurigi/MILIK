@@ -1,6 +1,6 @@
 import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
-import { attachAgentScope } from "../middleware/agentScope.js";
+import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js";
 import { attachAdvocateScope } from "../middleware/advocateScope.js";
 import { listingImageUpload } from "../middleware/listingImageUpload.js";
 import { createError } from "../../../utils/error.js";
@@ -17,9 +17,12 @@ const router = express.Router();
 // the projects and units they belong to. attachAgentScope only affects the money figures on GET /:id.
 router.use(verifyUser, requireCompanyModule("propertySale"), attachAgentScope, attachAdvocateScope);
 
+// Project inventory (phases, units, prices) is managed by managers, never by an own-records-only sales
+// agent — even one whose permission map allows listing writes. Agents still see every project and unit.
+const noScopedAgent = blockScopedAgent("Project inventory is managed by the sales manager — ask them to make this change");
 const view   = requireCompanyPermission("sale-listings", "view",   "propertySale");
-const create = requireCompanyPermission("sale-listings", "create", "propertySale");
-const update = requireCompanyPermission("sale-listings", "update", "propertySale");
+const create = [requireCompanyPermission("sale-listings", "create", "propertySale"), noScopedAgent];
+const update = [requireCompanyPermission("sale-listings", "update", "propertySale"), noScopedAgent];
 
 router.get("/",    view,   listProjects);
 router.post("/",   create, createProject);

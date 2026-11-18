@@ -17,7 +17,7 @@ import DashboardLayout from "../../components/Layout/DashboardLayout";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { buildTenantOption, getTenantName } from "../../utils/tenantUtils";
-import { createRentPayment, getTenantInvoices, getChartOfAccounts } from "../../redux/apiCalls";
+import { createRentPayment, getTenantInvoices, getChartOfAccounts, downloadReceiptPdf } from "../../redux/apiCalls";
 import { getProperties } from "../../redux/propertyRedux";
 import { adminRequests } from "../../utils/requestMethods";
 import { hasCompanyPermission } from "../../utils/permissions";
@@ -812,7 +812,7 @@ const AddReceipt = () => {
   };
 
 
-  const handleSubmit = useCallback(async () => {
+  const handleSubmit = useCallback(async (print = true) => {
     if (isSaving) return;
     if (!canSaveReceipt) {
       toast.error("You do not have permission to record receipts");
@@ -933,10 +933,13 @@ const AddReceipt = () => {
 
     setIsSaving(true);
     try {
-      await createRentPayment(dispatch, payload);
+      const created = await createRentPayment(dispatch, payload);
       toast.success("Receipt created successfully");
       clearReceiptDraft();
       navigate(backToPath);
+      if (print && created?._id) {
+        downloadReceiptPdf(created._id, { preview: true }).catch(() => toast.error("Failed to print receipt"));
+      }
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to create receipt");
       setIsSaving(false);
@@ -1623,15 +1626,26 @@ const AddReceipt = () => {
               Cancel
             </button>
             <button
-              onClick={handleSubmit}
+              onClick={() => handleSubmit(false)}
               disabled={!canSaveReceipt || isSaving}
               title={canSaveReceipt ? "Save receipt" : "You do not have permission to record receipts"}
+              className={`inline-flex h-7 items-center gap-1.5 border px-3 text-xs font-black transition ${
+                canSaveReceipt && !isSaving ? "border-[#0B3B2E] bg-white text-[#0B3B2E] hover:bg-[#F1F6F3]" : "cursor-not-allowed border-gray-300 bg-gray-100 text-gray-400"
+              }`}
+            >
+              {isSaving ? <Spinner size="sm" /> : <FaSave />}
+              {isSaving ? "Saving…" : "Save Only"}
+            </button>
+            <button
+              onClick={() => handleSubmit(true)}
+              disabled={!canSaveReceipt || isSaving}
+              title={canSaveReceipt ? "Save and print receipt" : "You do not have permission to record receipts"}
               className={`inline-flex h-7 items-center gap-1.5 px-3 text-xs font-black text-white transition ${
                 canSaveReceipt && !isSaving ? `${MILIK_GREEN} ${MILIK_GREEN_HOVER}` : "cursor-not-allowed bg-gray-400"
               }`}
             >
               {isSaving ? <Spinner size="sm" /> : <FaSave />}
-              {isSaving ? "Saving…" : "Save Receipt"}
+              {isSaving ? "Saving…" : "Save & Print Receipt"}
             </button>
           </div>
         </div>

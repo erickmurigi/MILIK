@@ -75,6 +75,10 @@ const PS_ACCOUNT_TEMPLATES = {
   // ledger entry's dimensions.saleChargeType, same role costCentre/saleAgent already play.
   "2160": { name: "Other Customer Charges Held", type: "liability", group: "liabilities", subGroup: "Buyer Deposits" },
   "4440": { name: "Other Sale Fee Income",       type: "income",    group: "income",      subGroup: "Property Sales" },
+  // A payment that exceeds every current obligation on the deal (purchase price + all additional
+  // charges) allocates the excess here instead of being blocked — a real liability (money held,
+  // owed back or to be applied against a future charge), not revenue, until it's actually applied.
+  "2165": { name: "Buyer Advance / Unapplied Receipts", type: "liability", group: "liabilities", subGroup: "Buyer Deposits" },
 };
 
 
@@ -314,6 +318,9 @@ export const postPropertySalePaymentLedger = async ({ businessId, payment, userI
       if (alloc.chargeType === "purchase_price") {
         creditAcc = await resolvePSAccount(businessId, isDeposit ? "2150" : "4410");
         notes = isDeposit ? `Buyer deposit held — ${ref}` : `Property sale ${typeLabel} revenue — ${ref}`;
+      } else if (alloc.chargeType === "unapplied") {
+        creditAcc = await resolvePSAccount(businessId, "2165");
+        notes = `Unapplied / advance credit held — ${ref}`;
       } else {
         const def = chargeTypesByCode?.get(alloc.chargeType);
         creditAcc = await resolvePSAccount(businessId, def?.treatment === "fee_income" ? "4440" : "2160");

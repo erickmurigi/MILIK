@@ -16,6 +16,17 @@ const saleLeadSchema = new mongoose.Schema(
     interestedListings: [{ type: mongoose.Schema.Types.ObjectId, ref: "SaleListing" }],
     budgetMin:          { type: Number,  default: 0 },
     budgetMax:          { type: Number,  default: 0 },
+    // Phileo's extra customer-profile fields (Sabaki Green Estate spec 1.2) — all optional, all carry
+    // over to the buyer on conversion (see leadsController.js's convertLead). customerType is a free
+    // string naming one of SaleSettings.customerTypes' admin-managed labels (not a ref, same reason
+    // `source` below isn't a ref to leadSources: the label itself is what's stored/shown, so an
+    // archived type never breaks an existing lead that already used it).
+    nationality:        { type: String,  trim: true, default: "" },
+    customerType:       { type: String,  trim: true, default: "" },
+    // Only meaningful for a company with useProjects on — left unset otherwise, zero behavior change.
+    interestedProject:  { type: mongoose.Schema.Types.ObjectId, ref: "SaleProject", default: null },
+    preferredUnitType:  { type: String,  trim: true, default: "" },
+    purchaseRequirements: { type: String, trim: true, default: "" },
     notes:              { type: String,  trim: true, default: "" },
     lostReason:         { type: String,  trim: true, default: "" },
     nextFollowUpDate:   { type: Date,    default: null },

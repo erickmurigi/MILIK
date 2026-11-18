@@ -5,7 +5,7 @@ import SaleDeal from "../models/SaleDeal.js";
 import SalePayment from "../models/SalePayment.js";
 import { round2 } from "../../../utils/math.js";
 import { currentUserId, parseLimit, parsePagination, resolveActiveBusinessId } from "../services/businessScope.js";
-import { sendAdHocSms, sendAdHocEmail } from "../../../services/communicationService.js";
+import { sendRemindersForItems } from "../services/overdueReminderService.js";
 import { agentFilter, ownDealIds } from "../middleware/agentScope.js";
 import { ownAdvocateDealIds } from "../middleware/advocateScope.js";
 
@@ -306,42 +306,8 @@ export const sendReminders = async (req, res, next) => {
       })
       .lean();
 
-    let sent = 0, failed = 0;
-    const errors = [];
-
-    const fmtKES = (n) => `KES ${Number(n || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    const fmtDate = (d) => new Date(d).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" });
-
-    await Promise.all(items.map(async (item) => {
-      const buyer    = item.deal?.buyer;
-      const dealNo   = item.deal?.dealNumber || "—";
-      const property = item.deal?.listing?.title || "property";
-      const amount   = fmtKES(item.expectedAmount);
-      const due      = fmtDate(item.dueDate);
-      const label    = item.description || `Installment ${item.installmentNumber}`;
-
-      const message = customMessage ||
-        `Dear ${buyer?.fullName || "Client"}, your payment of ${amount} for ${property} (Deal ${dealNo} — ${label}) was due on ${due}. Please contact us to arrange payment. Thank you.`;
-
-      try {
-        if ((channel === "sms" || channel === "both") && buyer?.phone) {
-          await sendAdHocSms({ businessId: business, phone: buyer.phone, body: message, templateKey: "sale_reminder" });
-        }
-        if ((channel === "email" || channel === "both") && buyer?.email) {
-          await sendAdHocEmail({
-            businessId: business, to: buyer.email,
-            subject: `Payment Reminder — ${dealNo}`,
-            bodyText: message,
-          });
-        }
-        sent++;
-      } catch (e) {
-        failed++;
-        errors.push({ itemId: item._id, error: e?.message });
-      }
-    }));
-
-    res.status(200).json({ sent, failed, total: items.length, errors });
+    const { sent, failed, total, errors } = await sendRemindersForItems(business, items, { channel, customMessage });
+    res.status(200).json({ sent, failed, total, errors });
   } catch (err) {
     next(err);
   }

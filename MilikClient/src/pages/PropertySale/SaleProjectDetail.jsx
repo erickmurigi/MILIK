@@ -23,6 +23,7 @@ import SaleListingFormModal from "./SaleListingFormModal";
 import SaleProjectFormModal from "./SaleProjectFormModal";
 import SaleGenerateUnitsModal from "./SaleGenerateUnitsModal";
 import SaleBulkPriceModal from "./SaleBulkPriceModal";
+import TargetBar from "./TargetBar";
 import SaleAssignListingsModal from "./SaleAssignListingsModal";
 import SaleProjectUnitGrid from "./SaleProjectUnitGrid";
 import SaleProjectUnitPanel from "./SaleProjectUnitPanel";
@@ -71,19 +72,6 @@ const Kpi = ({ label, value, sub, tone = "" }) => (
     {sub && <div className="truncate text-[10px] text-slate-400">{sub}</div>}
   </div>
 );
-
-const TargetBar = ({ label, actual, target, format }) => {
-  const pct = target > 0 ? Math.min(100, (actual / target) * 100) : 0;
-  return (
-    <div className="min-w-[200px] flex-1">
-      <div className="mb-0.5 flex items-baseline justify-between gap-2 text-[10px] font-semibold text-slate-500">
-        <span>{label}</span>
-        <span className="tabular-nums">{format(actual)} of {format(target)} ({Math.round((actual / target) * 100)}%)</span>
-      </div>
-      <div className="h-1.5 bg-slate-100"><div className="h-full bg-[#0B3B2E]" style={{ width: `${pct}%` }} /></div>
-    </div>
-  );
-};
 
 const btn = "inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-50 disabled:cursor-not-allowed";
 const btnPrimary = "inline-flex items-center gap-1 bg-[#0B3B2E] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#0A3127] disabled:opacity-50 disabled:cursor-not-allowed";

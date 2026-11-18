@@ -507,6 +507,8 @@ const bulkImportBuyersHandler = async (req, res, next) => {
         source:      row.source      || "walk_in",
         kycStatus:   row.kycStatus   || "pending",
         notes:       row.notes       || "",
+        // A sales agent's imported buyers are their own (agentScope) — otherwise they'd vanish from their list.
+        assignedAgent: req.saleAgentId || null,
         createdBy:   userId,
         updatedBy:   userId,
       }));
@@ -799,7 +801,8 @@ const bulkImportLeadsHandler = async (req, res, next) => {
         email:            clean(row.email).toLowerCase(),
         source:           row.source,
         status:           row.status,
-        assignedAgent:    row.agentId,
+        // An own-records-only sales agent's imported leads are always their own (same rule as createLead).
+        assignedAgent:    req.saleAgentId || row.agentId,
         budgetMin:        row.budgetMin,
         budgetMax:        row.budgetMax,
         nextFollowUpDate: row.nextFollowUpDate,

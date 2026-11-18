@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
-import { FaBan, FaEdit, FaPlus, FaPrint, FaRedoAlt, FaTimes } from "react-icons/fa";
+import { FaBan, FaEdit, FaFileAlt, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaTrash, FaUpload } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch, FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
@@ -22,6 +22,8 @@ import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { fmtDate } from "../../utils/dates";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
+import PaymentAllocationFields from "./PaymentAllocationFields";
+import { buildChargeObligations, computeAllocationState, distributeAmount } from "./paymentAllocation";
 
 const STATUS_BADGE = {
   paid:      "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -73,7 +75,7 @@ const EMPTY_FORM = {
   deal: "", amount: "", paymentType: "installment",
   paymentMethod: "bank_transfer", cashbook: "",
   reference: "", paymentDate: todayISO(), notes: "",
-  collectionMethod: "direct", advocate: "",
+  collectionMethod: "direct", advocate: "", allocations: [],
 };
 
 
@@ -109,6 +111,89 @@ const inputClass     = "h-7 w-full border border-slate-200 bg-white px-2.5 text-
 const textareaClass = "w-full border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
 
+// Bank slip / M-Pesa screenshot evidence — attaching a file never confirms the payment itself, it's
+// just proof kept alongside it. Same shape/behaviour as SaleDeals.jsx's DealDocUpload.
+function PaymentEvidenceUpload({ paymentId, attachments }) {
+  const queryClient = useQueryClient();
+  const [docLabel, setDocLabel] = useState("");
+  const [docFile, setDocFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const [deletingId, setDeletingId] = useState("");
+  const docFileRef = React.useRef(null);
+
+  const handleUpload = async (e) => {
+    e.preventDefault();
+    if (!docFile) return toast.warning("Select a file to upload");
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("document", docFile);
+      if (docLabel) fd.append("label", docLabel);
+      await saleApi.uploadPaymentEvidence(paymentId, fd);
+      queryClient.invalidateQueries({ queryKey: ["sale-payments"] });
+      setDocLabel("");
+      setDocFile(null);
+      if (docFileRef.current) docFileRef.current.value = "";
+      toast.success("Evidence uploaded");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDelete = async (docId) => {
+    setDeletingId(docId);
+    try {
+      await saleApi.deletePaymentEvidence(paymentId, docId);
+      queryClient.invalidateQueries({ queryKey: ["sale-payments"] });
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to delete");
+    } finally {
+      setDeletingId("");
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-2 mt-1">
+      <label className={labelClass}>Evidence (bank slip, M-Pesa screenshot…)</label>
+      {attachments?.length > 0 && (
+        <div className="flex flex-col gap-1">
+          {attachments.map((a) => (
+            <div key={a._id} className="flex items-center justify-between gap-2 border border-slate-200 bg-slate-50 px-2 py-1 text-[10px]">
+              <span className="inline-flex items-center gap-1 truncate text-slate-700"><FaFileAlt size={8} />{a.label || a.originalName}</span>
+              <button type="button" disabled={deletingId === a._id} onClick={() => handleDelete(a._id)} className="shrink-0 text-rose-600 hover:text-rose-700 disabled:opacity-50">
+                <FaTrash size={8} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <form onSubmit={handleUpload} className="flex flex-col gap-1.5">
+        <input
+          type="text"
+          placeholder="Label (e.g. Bank Slip)"
+          value={docLabel}
+          onChange={(e) => setDocLabel(e.target.value)}
+          className="h-7 w-full border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
+        />
+        <div className="flex gap-1.5">
+          <input
+            ref={docFileRef}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp"
+            onChange={(e) => setDocFile(e.target.files[0] || null)}
+            className="flex-1 text-[10px] text-slate-600 file:mr-2 file:border-0 file:bg-[#F1F6F3] file:px-2 file:py-0.5 file:text-[10px] file:font-bold file:text-[#0B3B2E]"
+          />
+          <button type="submit" disabled={uploading || !docFile} className="flex-shrink-0 inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-50">
+            <FaUpload size={8} />{uploading ? "…" : "Upload"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function EditPaymentModal({ target, cashbookOptions, hasCashbooks, saving, onClose, onSubmit }) {
   const [editForm, setEditForm] = useState(() => ({
     paymentType:   target.paymentType   || "installment",
@@ -118,7 +203,44 @@ function EditPaymentModal({ target, cashbookOptions, hasCashbooks, saving, onClo
     paymentDate:   target.paymentDate ? new Date(target.paymentDate).toISOString().slice(0, 10) : "",
     reference:     target.reference     || "",
     notes:         target.notes         || "",
+    allocations:   target.allocations   || [],
   }));
+
+  // Re-fetched fresh — the payments list's populated `deal` only carries dealNumber/agreedPrice/status
+  // (paymentsController.js's populatePayment), not additionalCharges/chargesPaid, so the allocation
+  // table below needs its own lookup, same as SaleDeals.jsx's RecordPaymentModal.
+  const dealId = target.deal?._id || target.deal;
+  const { data: freshDeal } = useQuery({
+    queryKey: ["sale-deal-detail-for-payment-edit", dealId],
+    queryFn: () => saleApi.getDeal(dealId),
+    enabled: !!dealId,
+    staleTime: 0,
+  });
+  const hasCharges = (freshDeal?.additionalCharges ?? []).length > 0;
+  const obligations = useMemo(
+    () => buildChargeObligations(freshDeal, freshDeal?.balance ?? ((freshDeal?.agreedPrice || 0) - (freshDeal?.totalPaid || 0))),
+    [freshDeal]
+  );
+  // Always kept current (not gated on hasCharges) so a plain deal's overpayment is caught here too —
+  // see SaleDeals.jsx's RecordPaymentModal for the same pattern and its fuller comment.
+  const setAmount = (v) => setEditForm((f) => ({ ...f, amount: v, allocations: distributeAmount(v, obligations) }));
+  const { allocationMismatch: rawMismatch } = computeAllocationState(editForm.amount, editForm.allocations, obligations);
+  const allocationRows = editForm.allocations.length ? editForm.allocations : distributeAmount(editForm.amount, obligations);
+  const hasOverflow = allocationRows.some((a) => a.chargeType === "unapplied" && Number(a.amount) > 0.009);
+  const needsAllocations = hasCharges || hasOverflow;
+  const allocationMismatch = needsAllocations && rawMismatch;
+
+  const handleSubmit = () => {
+    if (allocationMismatch) {
+      toast.error(`Allocations must add up to the payment amount (${fmtKES(editForm.amount)})`);
+      return;
+    }
+    // The backend treats an ABSENT `allocations` key as "whole amount = purchase price, reject
+    // anything beyond the balance" — only send it when there's actually something to split.
+    const { allocations: _ignored, ...rest } = editForm;
+    onSubmit(needsAllocations ? { ...rest, allocations: allocationRows } : rest);
+  };
+
   return (
     <Modal
       title="Edit Payment"
@@ -126,7 +248,7 @@ function EditPaymentModal({ target, cashbookOptions, hasCashbooks, saving, onClo
       footer={
         <>
           <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button type="button" onClick={() => onSubmit(editForm)} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+          <button type="button" onClick={handleSubmit} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
             {saving ? "Saving…" : "Save Changes"}
           </button>
         </>
@@ -151,13 +273,22 @@ function EditPaymentModal({ target, cashbookOptions, hasCashbooks, saving, onClo
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className={labelClass}>Amount (KES)<Required /></label>
-            <CurrencyInput value={editForm.amount} onChange={(e) => setEditForm((f) => ({ ...f, amount: e.target.value }))} inputClassName={inputClass} prefix="" />
+            <CurrencyInput value={editForm.amount} onChange={(e) => setAmount(e.target.value)} inputClassName={inputClass} prefix="" />
           </div>
           <div>
             <label className={labelClass}>Date<Required /></label>
             <input type="date" value={editForm.paymentDate} onChange={(e) => setEditForm((f) => ({ ...f, paymentDate: e.target.value }))} className={inputClass} />
           </div>
         </div>
+        {needsAllocations && (
+          <PaymentAllocationFields
+            obligations={obligations}
+            amount={editForm.amount}
+            allocations={editForm.allocations}
+            onChange={(rows) => setEditForm((f) => ({ ...f, allocations: rows }))}
+            inputClass={inputClass}
+          />
+        )}
         <div>
           <label className={labelClass}>Reference{REFERENCE_REQUIRED_METHODS.includes(editForm.paymentMethod) && <Required />}</label>
           <input type="text" value={editForm.reference} onChange={(e) => setEditForm((f) => ({ ...f, reference: e.target.value }))} className={`${inputClass} font-mono`} />
@@ -166,6 +297,7 @@ function EditPaymentModal({ target, cashbookOptions, hasCashbooks, saving, onClo
           <label className={labelClass}>Notes</label>
           <textarea rows={2} value={editForm.notes} onChange={(e) => setEditForm((f) => ({ ...f, notes: e.target.value }))} className={textareaClass} />
         </div>
+        <PaymentEvidenceUpload paymentId={target._id} attachments={target.attachments} />
       </div>
     </Modal>
   );
@@ -176,9 +308,45 @@ function RecordPaymentModal({ deals, activeDealOptions, cashbookOptions, hasCash
   const [form, setForm] = useState(EMPTY_FORM);
   const [selectedDeal, setSelectedDeal] = useState(null);
 
+  // Re-fetched fresh — `deals` (listDeals) carries additionalCharges but not the per-chargeType
+  // chargesPaid breakdown (only computed by getDeal), same reasoning as SaleDeals.jsx's own modal.
+  const { data: freshDeal } = useQuery({
+    queryKey: ["sale-deal-detail-for-payment", selectedDeal?._id],
+    queryFn: () => saleApi.getDeal(selectedDeal._id),
+    enabled: !!selectedDeal?._id,
+    staleTime: 0,
+  });
+  const hasCharges = (freshDeal?.additionalCharges ?? selectedDeal?.additionalCharges ?? []).length > 0;
+  const obligations = useMemo(() => {
+    const deal = freshDeal || selectedDeal;
+    if (!deal) return [];
+    return buildChargeObligations(deal, deal.balance ?? ((deal.agreedPrice || 0) - (deal.totalPaid || 0)));
+  }, [freshDeal, selectedDeal]);
+  const { allocationMismatch: rawMismatch } = computeAllocationState(form.amount, form.allocations || [], obligations);
+  const allocationRows = form.allocations?.length ? form.allocations : distributeAmount(form.amount, obligations);
+  const hasOverflow = allocationRows.some((a) => a.chargeType === "unapplied" && Number(a.amount) > 0.009);
+  // Always needed once there's a real charge or a genuine overpayment overflowing into "unapplied"
+  // credit — see SaleDeals.jsx's RecordPaymentModal for the fuller comment on this pattern.
+  const needsAllocations = hasCharges || hasOverflow;
+  const allocationMismatch = needsAllocations && rawMismatch;
+
   const handleDealSelect = (dealId) => {
-    setForm((f) => ({ ...f, deal: dealId }));
-    setSelectedDeal(deals.find((x) => x._id === dealId) || null);
+    const deal = deals.find((x) => x._id === dealId) || null;
+    setSelectedDeal(deal);
+    setForm((f) => ({ ...f, deal: dealId, allocations: [] }));
+  };
+
+  const setAmount = (v) => setForm((f) => ({ ...f, amount: v, allocations: distributeAmount(v, obligations) }));
+
+  const handleSubmit = (print) => {
+    if (allocationMismatch) {
+      toast.error(`Allocations must add up to the payment amount (${fmtKES(form.amount)})`);
+      return;
+    }
+    // The backend treats an ABSENT `allocations` key as "whole amount = purchase price, reject
+    // anything beyond the balance" — only send it when there's actually something to split.
+    const { allocations: _ignored, ...rest } = form;
+    onSubmit(needsAllocations ? { ...rest, allocations: allocationRows } : rest, print);
   };
 
   return (
@@ -189,8 +357,11 @@ function RecordPaymentModal({ deals, activeDealOptions, cashbookOptions, hasCash
       footer={
         <>
           <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button type="button" onClick={() => onSubmit(form)} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-            {saving ? "Saving…" : "Record Payment"}
+          <button type="button" onClick={() => handleSubmit(false)} disabled={saving} className="border border-[#B7C9C0] bg-white px-4 py-1.5 text-xs font-black text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-60">
+            {saving ? "Saving…" : "Record Only"}
+          </button>
+          <button type="button" onClick={() => handleSubmit(true)} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+            {saving ? "Saving…" : "Record & Print Receipt"}
           </button>
         </>
       }
@@ -234,6 +405,16 @@ function RecordPaymentModal({ deals, activeDealOptions, cashbookOptions, hasCash
               })()}
             </div>
           </div>
+        )}
+
+        {needsAllocations && (
+          <PaymentAllocationFields
+            obligations={obligations}
+            amount={form.amount}
+            allocations={form.allocations || []}
+            onChange={(rows) => setForm((f) => ({ ...f, allocations: rows }))}
+            inputClass={inputClass}
+          />
         )}
 
         {/* Type + Method */}
@@ -294,7 +475,7 @@ function RecordPaymentModal({ deals, activeDealOptions, cashbookOptions, hasCash
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className={labelClass}>Amount (KES)<Required /></label>
-            <CurrencyInput value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} inputClassName={inputClass} prefix="" placeholder="e.g. 500,000" required />
+            <CurrencyInput value={form.amount} onChange={(e) => setAmount(e.target.value)} inputClassName={inputClass} prefix="" placeholder="e.g. 500,000" required />
           </div>
           <div>
             <label className={labelClass}>Date<Required /></label>
@@ -400,7 +581,7 @@ const SalePayments = () => {
 
   const invalidate = useCallback(() => queryClient.invalidateQueries({ queryKey: ["sale-payments", biz] }), [queryClient, biz]);
 
-  const handleCreate = async (form) => {
+  const handleCreate = async (form, print = true) => {
     if (!form.deal || !form.amount || !form.paymentDate) {
       toast.warn(`${T.saleDeal}, amount and date are required`);
       return;
@@ -419,12 +600,15 @@ const SalePayments = () => {
     }
     setSaving(true);
     try {
-      await saleApi.createPayment({ ...form, business: biz });
+      const payment = await saleApi.createPayment({ ...form, business: biz });
       toast.success("Payment recorded");
       setShowCreate(false);
       invalidate();
       queryClient.invalidateQueries({ queryKey: ["sale-deals", biz] });
       queryClient.invalidateQueries({ queryKey: ["sale-dashboard"] });
+      if (print && payment?._id) {
+        printSaleDocument((win) => printPaymentReceiptById(payment._id, { company: currentCompany, T, win }));
+      }
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to record payment");
     } finally {

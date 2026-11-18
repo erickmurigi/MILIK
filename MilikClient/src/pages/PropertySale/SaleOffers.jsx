@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "react-toastify";
-import { FaCheck, FaEdit, FaHandshake, FaPlus, FaPrint, FaRedoAlt, FaTimes } from "react-icons/fa";
+import { FaBan, FaCheck, FaEdit, FaHandshake, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaUnlockAlt } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
@@ -15,7 +15,8 @@ import { useTerms, prefixedTerm } from "../../hooks/useTerm";
 import { useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
-import { printDocument } from "../../utils/printKit";
+import { printLegalDocument } from "../../utils/legalDocKit";
+import { OFFER_LETTER_DEFAULTS, fillOfferLetterPlaceholders, splitOnChargesTable } from "../../utils/saleOfferLetterTemplate";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch, shortDate } from "./salePrint";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
@@ -162,6 +163,10 @@ const offerExpandedRenderer = (T) => (o) => {
 function CreateOfferModal({ saving, listingFormOptions, buyerFormOptions, activeAgentOptions, chargeTypeOptions, onClose, onSubmit }) {
   const T = useTerms("saleOffer", "saleListing", "saleBuyer", "saleAgent");
   const [form, setForm] = useState(EMPTY_FORM);
+  const selectedListing = listingFormOptions.find((o) => o.value === form.listing);
+  // Prefer the offer amount being typed over the listing's standard price, once there's one to prefer —
+  // a "% of price" charge should track what's actually being offered, not always the sticker price.
+  const calcContext = { price: Number(form.offerAmount) || selectedListing?.askingPrice || null, size: selectedListing?.size, monthlyServiceCharge: selectedListing?.monthlyServiceCharge };
   return (
     <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); onSubmit(form); }} onClick={(e) => e.stopPropagation()} className="flex w-full max-w-lg flex-col bg-white shadow-2xl sm:border sm:border-slate-200 max-h-[92dvh] rounded-t-2xl sm:rounded-none">
@@ -203,6 +208,7 @@ function CreateOfferModal({ saving, listingFormOptions, buyerFormOptions, active
               charges={form.additionalCharges}
               onChange={(next) => setForm((f) => ({ ...f, additionalCharges: next }))}
               chargeTypeOptions={chargeTypeOptions}
+              calcContext={calcContext}
             />
           </div>
           <div>
@@ -397,6 +403,74 @@ function OfferStatusModal({ offer, saving, saleSettings, onClose, onSubmit, onAp
   );
 }
 
+// Lets a sales exec amend the reservation after an offer has already been accepted — reservation
+// payment status, expiry, amount, and special conditions. The status-update modal above can only set
+// these at the moment of accepting (status has no "accepted"→"accepted" transition), so without this,
+// a reservation payment arriving later, or an expiry/condition needing amendment, had no way in.
+function ReservationDetailsModal({ offer, saving, onClose, onSubmit }) {
+  const T = useTerms("saleOffer");
+  const [form, setForm] = useState(() => ({
+    reservationAmount: offer.reservationAmount || "",
+    reservationExpiryDate: offer.reservationExpiryDate ? String(offer.reservationExpiryDate).slice(0, 10) : "",
+    reservationPaymentStatus: offer.reservationPaymentStatus || "pending",
+    specialConditions: offer.specialConditions || "",
+  }));
+  return (
+    <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); onSubmit(form); }} onClick={(e) => e.stopPropagation()} className="flex w-full max-w-md flex-col bg-white shadow-2xl sm:border sm:border-slate-200 max-h-[92dvh] rounded-t-2xl sm:rounded-none">
+        <div className="flex-shrink-0 flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-800 px-4 py-3 text-white rounded-t-2xl sm:rounded-none">
+          <div>
+            <div className="text-sm font-extrabold uppercase tracking-wide">Reservation Details</div>
+            <div className="text-xs font-semibold text-white/70">{offer.offerNumber} — {offer.listing?.title || ""}</div>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 text-white/80 hover:bg-white/10"><FaTimes /></button>
+        </div>
+        <div className="grid gap-4 overflow-y-auto p-5">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-0.5 block text-xs font-semibold text-slate-700">Reservation Amount (KES)</label>
+              <CurrencyInput
+                value={form.reservationAmount}
+                onChange={(e) => setForm((f) => ({ ...f, reservationAmount: e.target.value }))}
+                inputClassName="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-[#0B3B2E] focus:outline-none"
+                prefix="" placeholder="Optional"
+              />
+            </div>
+            <div>
+              <label className="mb-0.5 block text-xs font-semibold text-slate-700">Reservation Expiry</label>
+              <input type="date" value={form.reservationExpiryDate}
+                onChange={(e) => setForm((f) => ({ ...f, reservationExpiryDate: e.target.value }))}
+                className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs focus:border-[#0B3B2E] focus:outline-none" />
+            </div>
+            <div>
+              <label className="mb-0.5 block text-xs font-semibold text-slate-700">Reservation Payment Status</label>
+              <AppSelect
+                value={form.reservationPaymentStatus}
+                onChange={(v) => setForm((f) => ({ ...f, reservationPaymentStatus: v ?? "pending" }))}
+                options={[{ value: "pending", label: "Pending" }, { value: "paid", label: "Paid" }]}
+                size="md"
+              />
+            </div>
+            <div className="col-span-2">
+              <label className="mb-0.5 block text-xs font-semibold text-slate-700">Special Conditions</label>
+              <textarea rows={2} value={form.specialConditions}
+                onChange={(e) => setForm((f) => ({ ...f, specialConditions: e.target.value }))}
+                className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#0B3B2E] focus:outline-none"
+                placeholder="e.g. Subject to buyer's mortgage approval by 30 Nov" />
+            </div>
+          </div>
+        </div>
+        <div className="flex-shrink-0 flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
+          <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+          <button type="submit" disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+            {saving ? "Saving…" : `Save ${T.saleOffer} Reservation`}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 const SaleOffers = () => {
   const T = useTerms("saleOffer", "saleOffers", "saleListing", "saleListings", "saleBuyer", "saleBuyers", "saleAgent", "saleDeal", "saleDeals", "saleModule");
   const offerCols = useMemo(() => offerTableCols(T), [T]);
@@ -417,6 +491,7 @@ const SaleOffers = () => {
 
   const [showCreate, setShowCreate] = useState(false);
   const [showStatus, setShowStatus] = useState(null);
+  const [showReservation, setShowReservation] = useState(null);
   const [showConvertDeal, setShowConvertDeal] = useState(null);
   const [saving, setSaving] = useState(false);
   const [converting, setConverting] = useState(false);
@@ -480,13 +555,18 @@ const SaleOffers = () => {
     staleTime: 10 * 60_000,
   });
   const chargeTypeOptions = useMemo(
-    () => (saleSettings?.saleChargeTypes ?? []).filter((c) => c.isActive !== false).map((c) => ({ value: c.code, label: c.name })),
+    () => (saleSettings?.saleChargeTypes ?? []).filter((c) => c.isActive !== false).map((c) => ({
+      value: c.code, label: c.name, calcMethod: c.calcMethod, calcValue: c.calcValue, allowTBA: c.allowTBA,
+    })),
     [saleSettings]
   );
 
   const activeAgentOptions  = useMemo(() => agents.filter((a) => a.status === "active").map((a) => ({ value: a._id, label: `${a.agentNumber} — ${a.fullName}` })), [agents]);
   const listingFilterOptions= useMemo(() => listings.map((l) => ({ value: l._id, label: `${l.listingNumber} — ${l.title}` })), [listings]);
-  const listingFormOptions  = useMemo(() => listings.filter((l) => ["available", "reserved", "under_contract"].includes(l.status)).map((l) => ({ value: l._id, label: `${l.listingNumber} — ${l.title}`, agent: l.effectiveAgent?._id ?? null, advocate: l.effectiveAdvocate?._id ?? null, project: l.project?._id ?? l.project ?? null })), [listings]);
+  const listingFormOptions  = useMemo(() => listings.filter((l) => ["available", "reserved", "under_contract"].includes(l.status)).map((l) => ({
+    value: l._id, label: `${l.listingNumber} — ${l.title}`, agent: l.effectiveAgent?._id ?? null, advocate: l.effectiveAdvocate?._id ?? null, project: l.project?._id ?? l.project ?? null,
+    askingPrice: l.askingPrice, size: l.grossArea ?? l.size ?? null, monthlyServiceCharge: l.monthlyServiceCharge ?? null,
+  })), [listings]);
   const buyerFilterOptions  = useMemo(() => buyers.map((b) => ({ value: b._id, label: `${b.fullName}${b.buyerNumber ? ` (${b.buyerNumber})` : ""}` })), [buyers]);
   const buyerFormOptions    = useMemo(() => buyers.map((b) => ({ value: b._id, label: `${b.buyerNumber} — ${b.fullName}` })), [buyers]);
 
@@ -529,6 +609,20 @@ const SaleOffers = () => {
       invalidateWithListings();
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to update status");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateReservation = async (form) => {
+    setSaving(true);
+    try {
+      await saleApi.updateOfferReservationDetails(showReservation._id, form);
+      toast.success("Reservation details updated");
+      setShowReservation(null);
+      invalidate();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to update reservation details");
     } finally {
       setSaving(false);
     }
@@ -594,6 +688,28 @@ const SaleOffers = () => {
       setSaving(false);
     }
   }, [confirm, biz, invalidateWithListings, T.saleOffer]);
+
+  const handleReleaseReservation = useCallback(async (offer, outcome) => {
+    const isForfeit = outcome === "forfeited";
+    if (!await confirm({
+      title: isForfeit ? "Forfeit Reservation" : "Release Reservation",
+      message: isForfeit
+        ? `Forfeit the ${fmtKES(offer.reservationAmount)} reservation held on ${offer.offerNumber}? This cannot be undone.`
+        : `Release the ${fmtKES(offer.reservationAmount)} reservation held on ${offer.offerNumber} back to the buyer? This cannot be undone.`,
+      confirmText: isForfeit ? "Forfeit" : "Release",
+      isDangerous: isForfeit,
+    })) return;
+    setSaving(true);
+    try {
+      await saleApi.releaseOfferReservation(offer._id, { outcome });
+      toast.success(isForfeit ? "Reservation forfeited" : "Reservation released");
+      invalidateWithListings();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to update the reservation");
+    } finally {
+      setSaving(false);
+    }
+  }, [confirm, invalidateWithListings]);
 
   const handleConvertDeal = async (dealForm) => {
     if (!dealForm.agreedPrice) { toast.warn("Agreed price is required"); return; }
@@ -669,49 +785,69 @@ const SaleOffers = () => {
     // since a sales exec legitimately prints drafts for internal/customer review before that gate
     // (enforced for real at offer-acceptance time, see offersController.updateOfferStatus).
     const pendingDiscount = purchasePrice < Number(listing.approvedPrice ?? listing.askingPrice ?? 0) && !offer.discountApprovedAt;
-    const printed = printDocument({
+    // Company-editable wording (Step 3's "standard company template" requirement) — ONE continuous
+    // document template, split on the {chargesTable} marker into what prints before vs. after the
+    // system-generated charges table/totals/signatures (which stay structured either way).
+    const tpl = saleSettings?.offerLetterTemplate || {};
+    const letterVars = {
+      buyerName: buyer.fullName || T.saleBuyer, listingTitle: listing.title || "", unitNumber: listing.unitNumber || "",
+      propertyType: listing.propertyType || "", companyName: co.companyName || co.name || "",
+      today: shortDate(Date.now()), offerNumber: offer.offerNumber || "",
+      validUntil: offer.validityDate ? shortDate(offer.validityDate) : "",
+      purchasePrice: money(purchasePrice), totalPayable: money(totalPayable),
+    };
+    const { before, after } = splitOnChargesTable(tpl.body || OFFER_LETTER_DEFAULTS.body);
+    const introText = fillOfferLetterPlaceholders(before, letterVars);
+    const closingText = fillOfferLetterPlaceholders(after, letterVars);
+    // Extra, offer-specific context folded into the body as its own labeled paragraphs — a formal
+    // document reads these as part of the letter, not as UI "note cards" bolted onto the side.
+    const extraParagraphs = [
+      pendingDiscount ? "IMPORTANT: This price is below the approved selling price and has not yet been approved by management — it cannot be accepted until approved." : "",
+      offer.negotiationNotes ? `Negotiation Notes: ${offer.negotiationNotes}` : "",
+      offer.notes ? `Additional Notes: ${offer.notes}` : "",
+      offer.specialConditions ? `Special Conditions: ${offer.specialConditions}` : "",
+    ].filter(Boolean).join("\n\n");
+    const bodyAfter = [closingText.trim(), extraParagraphs].filter(Boolean).join("\n\n");
+
+    const printed = printLegalDocument({
       company: co,
-      docType: "Offer Letter",
+      docTitle: "Offer Letter",
       docNumber: offer.offerNumber || "",
-      status: { label: status, tone: { accepted: "success", rejected: "danger", negotiating: "info", pending: "warning" }[status] || "neutral" },
-      meta: [["Dated", shortDate(offer.createdAt || Date.now())], ["Valid until", offer.validityDate ? shortDate(offer.validityDate) : "—"]],
-      parties: [
-        { heading: `${T.saleBuyer} information`, name: buyer.fullName || "—", lines: [buyer.buyerNumber ? `${T.saleBuyer} No.: ${buyer.buyerNumber}` : "", buyer.phone, buyer.email, buyer.idNumber ? `ID / Passport: ${buyer.idNumber}` : ""] },
-        { heading: "Property details", name: listing.title || "—", lines: [listing.listingNumber ? `${T.saleListing} No.: ${listing.listingNumber}` : "", listing.propertyType, [listing.location?.area, listing.location?.city].filter(Boolean).join(", ")] },
-        ...(agent ? [{ heading: `Sales ${T.saleAgent}`, name: agent.fullName || "—", lines: [agent.agentNumber ? `${T.saleAgent} No.: ${agent.agentNumber}` : "", `Commission: ${agent.commissionRate || 0}${agent.commissionType === "percentage" ? "%" : " KES (Flat)"}`] }] : []),
-      ],
-      // Each financial item its own line — never combined into a single property purchase price
-      // (the doc's own "Critical System Requirement" for this document).
+      date: offer.createdAt || Date.now(),
+      recipient: {
+        name: buyer.fullName || "—",
+        lines: [
+          buyer.buyerNumber ? `${T.saleBuyer} Ref: ${buyer.buyerNumber}` : "",
+          buyer.phone, buyer.email,
+          buyer.idNumber ? `ID / Passport: ${buyer.idNumber}` : "",
+        ],
+      },
+      subject: `RE: OFFER OF SALE — ${listing.title || listing.listingNumber || ""}${listing.unitNumber ? ` (${listing.unitNumber})` : ""}`,
+      bodyBefore: introText,
       table: {
         columns: [
           { label: "Item", value: (r) => r.label },
           { label: "Amount (KES)", align: "right", value: (r) => money(r.amount) },
         ],
+        // Each financial item its own line — never combined into a single property purchase price
+        // (the doc's own "Critical System Requirement" for this document).
         rows: [
           { label: "Property Purchase Price", amount: purchasePrice },
           ...charges.map((c) => ({ label: c.label, amount: c.amount })),
         ],
+        totalRow: ["Total Amount Payable", kes(totalPayable)],
       },
-      totals: [
-        { label: "Total Amount Payable", value: kes(totalPayable), hero: true },
-      ],
       amountWords: { amount: totalPayable, currency: "KES" },
-      notes: [
-        ...(pendingDiscount ? [{ heading: "Pending approval", text: "This price is below the approved selling price and has not yet been approved by management — it cannot be accepted until approved." }] : []),
-        ...(offer.negotiationNotes ? [{ heading: "Negotiation notes", text: offer.negotiationNotes }] : []),
-        ...(offer.notes ? [{ heading: "Additional notes", text: offer.notes }] : []),
-        ...(offer.specialConditions ? [{ heading: "Special conditions", text: offer.specialConditions }] : []),
-        { heading: "Disclaimer", text: "This document is a formal expression of interest and does not constitute a binding sale agreement until countersigned by all parties and a formal Sale Agreement is executed." },
-      ],
+      bodyAfter,
       signatures: [
-        { label: `${T.saleBuyer} signature`, name: buyer.fullName || "" },
-        { label: `Sales ${T.saleAgent}`, name: agent?.fullName || "Unassigned" },
-        { label: "Authorised officer", name: co.companyName || co.name || "" },
+        { label: "For and on behalf of the Company:", name: co.companyName || co.name || "", role: "Authorised Officer" },
+        { label: "Accepted and agreed by the Buyer:", name: buyer.fullName || "", role: buyer.idNumber ? `ID/Passport: ${buyer.idNumber}` : "" },
+        ...(agent ? [{ label: "Sales Agent:", name: agent.fullName || "", role: agent.agentNumber ? `Agent Ref: ${agent.agentNumber}` : "" }] : []),
       ],
-      stamp: true,
+      footerNote: status === "accepted" ? "Status: Accepted" : status === "rejected" ? "Status: Rejected" : status === "negotiating" ? "Status: Under negotiation" : "Status: Pending",
     });
     if (!printed) toast.warn(`Allow pop-ups to print the ${T.saleOffer.toLowerCase()}`);
-  }, [currentCompany, T.saleOffer, T.saleBuyer, T.saleListing, T.saleAgent]);
+  }, [currentCompany, saleSettings, T.saleOffer, T.saleBuyer, T.saleListing, T.saleAgent]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const overdueCount = useMemo(() => offers.filter((o) => isOfferOverdue(o.validityDate, o.status)).length, [offers]);
@@ -721,38 +857,53 @@ const SaleOffers = () => {
     const isCounterActive = o.status === "negotiating" && hasCounter;
     const isAccepted = o.status === "accepted";
     return (
-      <div className="inline-flex flex-wrap justify-end gap-1">
-        <button onClick={() => printOffer(o)} title="Print" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+      <div className="inline-flex flex-nowrap justify-end gap-0.5">
+        <button onClick={() => printOffer(o)} title="Print" className="shrink-0 border border-[#B7C9C0] bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
           <FaPrint size={9} />
         </button>
         {isCounterActive && (
           <>
-            <button onClick={() => handleAcceptCounter(o)} disabled={saving} title={`Accept Counter ${T.saleOffer}`} className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-40">
-              <FaCheck size={9} /> Accept
+            <button onClick={() => handleAcceptCounter(o)} disabled={saving} title={`Accept Counter ${T.saleOffer}`} className="inline-flex shrink-0 items-center gap-1 border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-40">
+              <FaCheck size={9} />
             </button>
-            <button onClick={() => handleRejectCounter(o)} disabled={saving} title={`Reject Counter ${T.saleOffer}`} className="inline-flex items-center gap-1 border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-40">
-              <FaTimes size={9} /> Reject
+            <button onClick={() => handleRejectCounter(o)} disabled={saving} title={`Reject Counter ${T.saleOffer}`} className="inline-flex shrink-0 items-center gap-1 border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-40">
+              <FaTimes size={9} />
             </button>
           </>
         )}
         {isAccepted && (
-          <button onClick={() => setShowConvertDeal(o)} title={`Convert to ${T.saleDeal}`} className="border border-[#B7C9C0] bg-[#F1F6F3] px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#B7C9C0]/40">
-            <FaHandshake size={9} />
-          </button>
+          <>
+            <button onClick={() => setShowReservation(o)} title="Edit Reservation Details" className="shrink-0 border border-[#B7C9C0] bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+              <FaEdit size={9} />
+            </button>
+            {o.reservationReleaseStatus === "held" && o.reservationAmount > 0 && (
+              <>
+                <button onClick={() => handleReleaseReservation(o, "released")} disabled={saving} title="Release Reservation" className="inline-flex shrink-0 items-center gap-1 border border-[#B7C9C0] bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-40">
+                  <FaUnlockAlt size={9} />
+                </button>
+                <button onClick={() => handleReleaseReservation(o, "forfeited")} disabled={saving} title="Forfeit Reservation" className="inline-flex shrink-0 items-center gap-1 border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-40">
+                  <FaBan size={9} />
+                </button>
+              </>
+            )}
+            <button onClick={() => setShowConvertDeal(o)} title={`Convert to ${T.saleDeal}`} className="shrink-0 border border-[#B7C9C0] bg-[#F1F6F3] px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#B7C9C0]/40">
+              <FaHandshake size={9} />
+            </button>
+          </>
         )}
         {["pending", "negotiating"].includes(o.status) && (
-          <button title={isCounterActive ? "Edit Counter / Change Status" : "Update Status"} onClick={() => setShowStatus(o)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-            <FaEdit />
+          <button title={isCounterActive ? "Edit Counter / Change Status" : "Update Status"} onClick={() => setShowStatus(o)} className="inline-flex shrink-0 items-center gap-1 border border-[#B7C9C0] bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+            <FaEdit size={9} />
           </button>
         )}
         {["pending", "rejected", "expired", "withdrawn"].includes(o.status) && (
-          <button onClick={() => handleDelete(o)} title="Delete" className="border border-red-200 bg-white px-2 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50">
-            <FaTimes />
+          <button onClick={() => handleDelete(o)} title="Delete" className="shrink-0 border border-red-200 bg-white px-1.5 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50">
+            <FaTimes size={9} />
           </button>
         )}
       </div>
     );
-  }, [printOffer, saving, handleAcceptCounter, handleRejectCounter, handleDelete, T.saleOffer, T.saleDeal]);
+  }, [printOffer, saving, handleAcceptCounter, handleRejectCounter, handleReleaseReservation, handleDelete, T.saleOffer, T.saleDeal]);
 
   const buildReportFilters = () => ({
     business: biz,
@@ -846,6 +997,7 @@ const SaleOffers = () => {
             renderRow={renderOfferRow}
             renderExpanded={renderOfferExpanded}
             renderActions={renderOfferActions}
+            actionsWidth="150px"
           />
           <PaginationBar page={page} pages={totalPages} total={total} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(s) => { setPageSize(s); setPage(1); }} loading={isFetching} label={T.saleOffers.toLowerCase()} />
         </div>
@@ -859,6 +1011,11 @@ const SaleOffers = () => {
       {/* Status Update Modal */}
       {showStatus && (
         <OfferStatusModal offer={showStatus} saving={saving} saleSettings={saleSettings} onClose={() => setShowStatus(null)} onSubmit={handleStatusUpdate} onApproveDiscount={handleApproveDiscount} />
+      )}
+
+      {/* Reservation Details Modal (accepted offers only) */}
+      {showReservation && (
+        <ReservationDetailsModal offer={showReservation} saving={saving} onClose={() => setShowReservation(null)} onSubmit={handleUpdateReservation} />
       )}
 
       {/* Convert to Deal — the same DealFormModal the Deals page itself uses, just pre-filled from the

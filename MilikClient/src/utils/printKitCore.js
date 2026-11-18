@@ -234,9 +234,10 @@ const DOC_CSS = `
   .words { border-left: 3px solid ${BRAND.gold}; background: #fbf8ef; padding: 8px 12px; margin-bottom: 14px; font-size: 10.5px; }
   .words b { display: block; font-size: 8.5px; letter-spacing: .16em; text-transform: uppercase; color: ${BRAND.gold}; margin-bottom: 2px; }
   .words i { font-style: normal; font-weight: 700; color: ${BRAND.ink}; }
+  .intro { font-size: 11px; color: ${BRAND.ink}; line-height: 1.6; margin-bottom: 12px; white-space: pre-line; }
   .notes { font-size: 10px; color: #475569; }
   .notes h4 { font-size: 8.5px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: ${BRAND.gold}; margin: 0 0 4px; }
-  .notes p, .notes li { margin-bottom: 3px; } .notes ul { margin-left: 14px; }
+  .notes p, .notes li { margin-bottom: 3px; white-space: pre-line; } .notes ul { margin-left: 14px; }
   .notes .block { margin-bottom: 10px; }
 
   .sigs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 26px; margin: 26px 0 8px; page-break-inside: avoid; }
@@ -262,6 +263,7 @@ const cellText = (col, row, colIndex, rowIndex) => {
  * spec: {
  *   company, docType ("Receipt"), docNumber, status: { label, tone: success|warning|danger|neutral|info }, watermark ("PAID"),
  *   meta: [[label, value]]           dates / reference shown under the title,
+ *   intro: string   an opening paragraph (e.g. a letter's greeting), shown above the party cards; plain text, line breaks kept,
  *   parties: [{ heading, name, lines: [] }]   up to three cards (Bill to / Received from / Property ...),
  *   details: [[label, value]] | { heading, rows }   a key-value card,
  *   table: { columns: [{ label, align, width, value(row), sub(row) }], rows, empty },
@@ -273,8 +275,9 @@ const cellText = (col, row, colIndex, rowIndex) => {
  * }
  */
 export const documentPageHtml = (spec) => {
-  const { company, docType = "Document", docNumber = "", status = null, watermark = "", meta = [], parties = [], details = null, table = null, totals = [], amountWords = null, notes = [], signatures = [], stamp = false, footerNote = "", preparedBy = "" } = spec;
+  const { company, docType = "Document", docNumber = "", status = null, watermark = "", meta = [], intro = "", parties = [], details = null, table = null, totals = [], amountWords = null, notes = [], signatures = [], stamp = false, footerNote = "", preparedBy = "" } = spec;
   const co = getCompanyDetails(company);
+  const introHtml = intro ? `<div class="intro">${escapeHtml(intro)}</div>` : "";
 
   const partyCards = parties.slice(0, 3).map((p) => `
     <div class="card">
@@ -320,6 +323,7 @@ export const documentPageHtml = (spec) => {
     ${watermark ? `<div class="watermark ${watermark === "VOID" || watermark === "CANCELLED" ? "danger" : ""}">${escapeHtml(watermark)}</div>` : ""}
     <div class="sec">
       ${letterheadHtml(company, { kicker: docType, title: docNumber || docType, status, meta, printed: false })}
+      ${introHtml}
       ${cardsHtml}
       ${tableHtml}
       ${totalsHtml || notesHtml !== "<div></div>" ? `<div class="lower">${notesHtml}${totalsHtml || "<div></div>"}</div>` : ""}

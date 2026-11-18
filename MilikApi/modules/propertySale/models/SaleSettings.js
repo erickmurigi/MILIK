@@ -35,6 +35,18 @@ const chargeTypeSchema = new mongoose.Schema({
   // propertySaleAccountingService.js). "fee_income": earned immediately on receipt (posts to 4440).
   treatment: { type: String, enum: ["deposit_liability", "fee_income"], default: "deposit_liability" },
   isActive: { type: Boolean, default: true },
+  // Optional auto-fill rule for this charge type's amount on a new offer/deal (see
+  // services/chargeTypes.js's calcChargeAmount) — "fixed" (the default) means no rule at all: staff
+  // always types the amount by hand, byte-identical to this feature not existing. The other three
+  // methods compute a suggested amount from the listing/offer's own price, area or monthly service
+  // charge; staff can still override the computed amount before saving.
+  calcMethod: { type: String, enum: ["fixed", "percentage_of_price", "per_area", "monthly_fee_multiple"], default: "fixed" },
+  // The %, the rate-per-area-unit, or the multiplier — meaning depends on calcMethod. Unused (and
+  // ignored) when calcMethod is "fixed".
+  calcValue: { type: Number, default: null },
+  // When true, this charge type's amount can be left blank ("To be advised") on a new offer instead
+  // of being required — filled in later by editing the offer/deal's additionalCharges as normal.
+  allowTBA: { type: Boolean, default: false },
 });
 
 const propertyTypeSchema = new mongoose.Schema({
@@ -68,6 +80,9 @@ const saleSettingsSchema = new mongoose.Schema(
     business:     { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true, unique: true },
     pipelineStages: { type: [stageSchema],        default: [] },
     leadSources:    { type: [simpleSchema],        default: [] },
+    // Admin-managed labels for a lead/buyer's "Customer Type" (Investor / End User / Agent, etc.) —
+    // same shape and lifecycle as leadSources (archive via isActive, never hard-delete).
+    customerTypes:  { type: [simpleSchema],        default: [] },
     propertyTypes:  { type: [propertyTypeSchema],  default: [] },
     saleChargeTypes:{ type: [chargeTypeSchema],    default: [] },
     commTemplates:  { type: [commTemplateSchema],  default: [] },
@@ -112,6 +127,21 @@ const saleSettingsSchema = new mongoose.Schema(
     commissionReceiptDefaults: {
       whtRate: { type: Number, default: 0, min: 0, max: 100 },
     },
+    // Company-editable wording for the printed Offer Letter (Step 3's "standard company template"
+    // requirement) — ONE continuous document template, plain text with {placeholder} tokens (same
+    // convention as commTemplates), read top to bottom like a real letter. The one special token,
+    // {chargesTable}, marks where the itemized charges table and total payable are inserted — those,
+    // and the signature block, always stay system-generated/structured (see SaleOffers.jsx's printOffer
+    // — the doc's own "Critical System Requirement" that charges are never combined into free text).
+    // Empty (the default for every company until they visit Settings) means "use the built-in wording".
+    offerLetterTemplate: {
+      body: { type: String, trim: true, default: "", maxlength: 8000 },
+    },
+    // Same design as offerLetterTemplate, for the Sale Agreement (see SaleDeals.jsx's
+    // printSaleAgreement). The {paymentScheduleTable} token stands in for {chargesTable} here.
+    saleAgreementTemplate: {
+      body: { type: String, trim: true, default: "", maxlength: 12000 },
+    },
     // Company-wide default for who withholds/remits WHT when an advocate pays a broker's commission
     // out of trust funds. Overridable per-advocate (SaleAdvocate.whtHandledBy). "agent" (default) is
     // today's exact behavior: the advocate forwards the withheld amount and the company remits it.
@@ -127,8 +157,43 @@ const saleSettingsSchema = new mongoose.Schema(
       of: { type: mongoose.Schema.Types.ObjectId, ref: "ChartOfAccount" },
       default: () => new Map(),
     },
+    // Company-wide revenue goals, compared against reportsController.getSalesReport's actual figures
+    // on the dashboard — same nullable/optional shape as SaleProject.targetUnits/targetValue, just at
+    // company scope instead of per-project. null/unset (every company until they set one) renders no
+    // widget at all, zero visual change.
+    salesTargets: {
+      monthlyRevenue: { type: Number, min: 0, default: null },
+      annualRevenue:  { type: Number, min: 0, default: null },
+    },
+    // Off by default — automatic SMS/email to real buyers is a visible, costed action that must not
+    // start firing for an existing company until they explicitly turn it on (see
+    // services/overdueReminderService.js and the daily cron in server.js). `channel: "auto"` (the
+    // default) sends through whatever channel(s) the company actually has configured (SMS profile
+    // enabled, email enabled) rather than blindly attempting both — a company with only email set up
+    // never wastes a cycle on an SMS send that was always going to no-op/fail. "sms"/"email"/"both"
+    // pin it to that channel regardless of what's configured (still a no-op per-item if that one
+    // specific channel isn't reachable for a given buyer, e.g. no phone on file).
+    autoOverdueReminders: {
+      enabled: { type: Boolean, default: false },
+      channel: { type: String, enum: ["auto", "sms", "email", "both"], default: "auto" },
+    },
   },
   { timestamps: true }
 );
+
+// Older records stored autoOverdueReminders as a bare boolean (or with a non-enum channel). Since every
+// save validates the whole document, one such legacy value made EVERY settings change on that company
+// fail ("autoOverdueReminders.channel: `false` is not a valid enum value"). Normalise it before
+// validation so the record heals itself on its next save, whatever setting is being changed.
+const REMINDER_CHANNELS = ["auto", "sms", "email", "both"];
+saleSettingsSchema.pre("validate", function normaliseAutoOverdueReminders() {
+  const raw = this.toObject({ depopulate: true }).autoOverdueReminders;
+  const legacyBool = typeof raw === "boolean" ? raw : null;
+  const enabled = legacyBool ?? (typeof raw?.enabled === "boolean" ? raw.enabled : false);
+  const channel = REMINDER_CHANNELS.includes(raw?.channel) ? raw.channel : "auto";
+  if (legacyBool !== null || raw?.enabled !== enabled || raw?.channel !== channel) {
+    this.set("autoOverdueReminders", { enabled, channel });
+  }
+});
 
 export default mongoose.model("SaleSettings", saleSettingsSchema);

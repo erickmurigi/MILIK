@@ -4,12 +4,17 @@ import {
   getSettings,
   addPipelineStage, updatePipelineStage, archivePipelineStage,
   addLeadSource,    updateLeadSource,    archiveLeadSource,
+  addCustomerType,  updateCustomerType,  archiveCustomerType,
   addPropertyType,  updatePropertyType,  archivePropertyType,
   addChargeType,    updateChargeType,    archiveChargeType,
   updateCommissionDefaults,
   updateOwnerCommissionDefaults,
   updateCommissionReleaseSchedule,
   updateCommissionReceiptDefaults,
+  updateOfferLetterTemplate,
+  updateSaleAgreementTemplate,
+  updateSalesTargets,
+  updateAutoOverdueReminders,
   updateAgentVisibility,
   updateUseProjects,
   updateUseOwners,
@@ -33,6 +38,10 @@ router.post("/lead-sources",              addLeadSource);
 router.put("/lead-sources/:itemId",       updateLeadSource);
 router.delete("/lead-sources/:itemId",    archiveLeadSource);
 
+router.post("/customer-types",            addCustomerType);
+router.put("/customer-types/:itemId",     updateCustomerType);
+router.delete("/customer-types/:itemId",  archiveCustomerType);
+
 router.post("/property-types",            addPropertyType);
 router.put("/property-types/:itemId",     updatePropertyType);
 router.delete("/property-types/:itemId",  archivePropertyType);
@@ -45,6 +54,10 @@ router.put("/commission-defaults",        updateCommissionDefaults);
 router.put("/owner-commission-defaults",  updateOwnerCommissionDefaults);
 router.put("/commission-release-schedule", updateCommissionReleaseSchedule);
 router.put("/commission-receipt-defaults", updateCommissionReceiptDefaults);
+router.put("/offer-letter-template",      updateOfferLetterTemplate);
+router.put("/sale-agreement-template",    updateSaleAgreementTemplate);
+router.put("/sales-targets",              updateSalesTargets);
+router.put("/auto-overdue-reminders",     updateAutoOverdueReminders);
 router.put("/agent-visibility",           updateAgentVisibility);
 router.put("/use-projects",               updateUseProjects);
 router.put("/use-owners",                 updateUseOwners);

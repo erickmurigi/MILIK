@@ -80,10 +80,14 @@ const DEFINITIONS = [
   { resource: 'sale-offers',               moduleKey: 'propertySale', actions: ['view', 'create', 'update', 'approve'] },
   { resource: 'sale-deals',                moduleKey: 'propertySale', actions: ['view', 'create', 'update', 'process', 'delete'] },
   { resource: 'sale-payments',             moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
+  { resource: 'sale-invoices',             moduleKey: 'propertySale', actions: ['view', 'create'] },
   { resource: 'sale-commissions',          moduleKey: 'propertySale', actions: ['view', 'process'] },
   { resource: 'sale-crm-leads',            moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
   { resource: 'sale-crm-activities',       moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
   { resource: 'sale-reports',              moduleKey: 'propertySale', actions: ['view'] },
+  // Lifts "own records only" for a login that is also a sales agent (a manager who sells) — see
+  // modules/propertySale/middleware/agentScope.js. Logins with no agent profile are never agent-scoped.
+  { resource: 'sale-records',              moduleKey: 'propertySale', actions: ['viewAll'] },
 
   // ─── Human Resource ───────────────────────────────────────────────────────
   { resource: 'hrEmployees',      moduleKey: 'hr',                  actions: ['view', 'create', 'update', 'terminate'] },

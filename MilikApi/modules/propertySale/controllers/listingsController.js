@@ -184,6 +184,11 @@ export const getListing = async (req, res, next) => {
       .populate(PROJECT_WITH_ADVOCATE)
       .lean();
     if (!listing) return next(createError(404, "Listing not found"));
+    // Another agent's commission terms aren't for an own-records-only sales agent to see
+    if (req.saleAgentId && listing.assignedAgent && String(listing.assignedAgent._id) !== String(req.saleAgentId)) {
+      const { commissionRate: _r, commissionType: _t, ...publicAgent } = listing.assignedAgent;
+      listing.assignedAgent = publicAgent;
+    }
     res.status(200).json(withEffectiveAdvocate(withEffectiveAgent(listing)));
   } catch (err) {
     next(err);
@@ -203,6 +208,12 @@ export const createListing = async (req, res, next) => {
       return next(createError(400, `A new listing can only be created as ${CREATE_STATUSES.join(" or ")}`));
     }
     const body = sanitizeListingBody(rawBody);
+    // A sales agent's own listing (a resale mandate they brought in) is assigned to them and stands alone —
+    // project units are created by managers through the project's Generate/Assign units.
+    if (req.saleAgentId) {
+      body.assignedAgent = req.saleAgentId;
+      if (body.project) return next(createError(403, "Project units are managed by the sales manager — create this as a standalone listing"));
+    }
     if (body.assignedAgent) {
       const agent = await SaleAgent.findOne({ _id: body.assignedAgent, business, status: "active" }).lean();
       if (!agent) return next(createError(400, "Assigned agent not found or inactive"));
@@ -253,6 +264,8 @@ export const updateListing = async (req, res, next) => {
     // has offers or deals would distort project figures).
     const { business: _b, listingNumber: _n, createdBy: _c, status: _s, acceptedOffer: _ao, images: _im, project: _p, ...rawUpdates } = req.body;
     const updates = sanitizeListingBody(rawUpdates);
+    // A sales agent can't hand their listing to someone else (routes/listings.js already limits them to it)
+    if (req.saleAgentId) delete updates.assignedAgent;
 
     if (updates.assignedAgent) {
       const agent = await SaleAgent.findOne({ _id: updates.assignedAgent, business, status: "active" }).lean();
@@ -473,7 +486,7 @@ export const updateListingStatus = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const VALID = ["available", "reserved", "under_contract", "sold", "withdrawn"];
+    const VALID = ["available", "reserved", "blocked", "under_contract", "sold", "withdrawn"];
     const { status } = req.body;
     if (!VALID.includes(status)) return next(createError(400, "Invalid listing status"));
 
@@ -502,7 +515,7 @@ export const updateListingStatus = async (req, res, next) => {
     if (status === "sold" && !hasClosedDeal) {
       return next(createError(400, "A listing can only be marked sold by closing its deal in the Deals workflow"));
     }
-    if (["available", "reserved"].includes(status) && (hasActiveDeal || hasClosedDeal)) {
+    if (["available", "reserved", "blocked"].includes(status) && (hasActiveDeal || hasClosedDeal)) {
       return next(createError(400, "This listing has an active or closed deal — cancel the deal instead of changing the listing status manually"));
     }
 

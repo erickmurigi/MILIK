@@ -16,6 +16,7 @@ import CarWashShell from "./CarWashShell";
 import ListToolbar from "../../components/common/ListToolbar";
 import { fmtDate } from "../../utils/dates";
 import { printDocument } from "../../utils/printKit";
+import { printJobReceipt } from "./carWashPrintReceipt";
 import { selectCurrentCompany } from "../../redux/selectors";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import Modal from "../../components/common/Modal";
@@ -369,6 +370,7 @@ export default function CarWashCustomers() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const canManage = useCarWashPermission("carwash-loyalty", "manage");
+  const currentCompany = useSelector(selectCurrentCompany);
 
   // ── Pagination / search ──
   const [page, setPage]           = useTabState("/carwash/customers:page", 1);
@@ -768,16 +770,17 @@ export default function CarWashCustomers() {
     );
   }, [viewJobs, canManage, openEdit, openSms, openSettle]);
 
-  const submitPayment = async (e) => {
-    e.preventDefault();
+  const submitPayment = async (e, print = true) => {
+    e?.preventDefault?.();
     if (!payForm.job)           { toast.error("Select a job"); return; }
     if (!payForm.cashbookAccount) { toast.error("Select a cashbook"); return; }
     setPaying(true);
     try {
-      await carWashApi.recordPayment({ job: payForm.job, amount: Number(payForm.amount || 0), method: payForm.method, cashbookAccount: payForm.cashbookAccount, paymentDate: payForm.paymentDate, reference: payForm.reference, discountAmount: 0 });
+      const res = await carWashApi.recordPayment({ job: payForm.job, amount: Number(payForm.amount || 0), method: payForm.method, cashbookAccount: payForm.cashbookAccount, paymentDate: payForm.paymentDate, reference: payForm.reference, discountAmount: 0 });
       toast.success("Payment recorded successfully");
       setPayTarget(null);
       queryClient.invalidateQueries({ queryKey: ["cw-customers"] });
+      if (print && res?.job) printJobReceipt(res.job, { currentCompany });
     } catch (err) { toast.error(err?.message || err?.response?.data?.message || "Failed to record payment"); }
     finally { setPaying(false); }
   };
@@ -1138,9 +1141,13 @@ export default function CarWashCustomers() {
             footer={
               <>
                 <button type="button" onClick={() => setPayTarget(null)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+                <button type="button" onClick={() => submitPayment(undefined, false)} disabled={paying || payJobsLoading || !payForm.job || !payForm.cashbookAccount}
+                  className="border border-[#0B3B2E] bg-white px-4 py-2 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-50">
+                  {paying ? "Recording…" : "Record Only"}
+                </button>
                 <button type="submit" form="cw-settle-form" disabled={paying || payJobsLoading || !payForm.job || !payForm.cashbookAccount}
                   className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127] disabled:opacity-50">
-                  {paying ? "Recording…" : "Record Payment"}
+                  {paying ? "Recording…" : "Record & Print Receipt"}
                 </button>
               </>
             }>

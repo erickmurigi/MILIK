@@ -12,7 +12,7 @@ export * from "./printKitCore";
 
 export const openPrintWindow = (target = null, size = "width=1200,height=800") => target || window.open("", "_blank", size);
 
-const writeAndPrint = (win, html) => {
+export const writeAndPrint = (win, html) => {
   win.document.open();
   win.document.write(html);
   win.document.close();

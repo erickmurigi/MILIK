@@ -617,8 +617,8 @@ const CarWashJobs = () => {
     } catch { /* modal already seeded from page jobs above */ }
   }, []);
 
-  const recordPayment = async (event) => {
-    event.preventDefault();
+  const recordPayment = async (event, print = true) => {
+    event?.preventDefault?.();
     if (submittingPayment) return;
     if (REFERENCE_REQUIRED_METHODS.includes(paymentForm.method) && !paymentForm.reference?.trim()) {
       toast.error(`A reference number is required for ${paymentForm.method.toUpperCase()} payments`);
@@ -649,6 +649,7 @@ const CarWashJobs = () => {
       closePaymentModal();
       await loadJobsRef.current?.();
       toast.success("Payment recorded");
+      if (print && res?.job) printJobReceipt(res.job);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Unable to record payment");
     } finally {
@@ -1410,9 +1411,14 @@ const CarWashJobs = () => {
                 Cancel
               </button>
               {canRecordPayment && (
-                <button type="submit" form="carwash-payment-form" disabled={submittingPayment} className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60">
-                  {submittingPayment ? "Saving…" : "Record Payment"}
-                </button>
+                <>
+                  <button type="button" onClick={() => recordPayment(undefined, false)} disabled={submittingPayment} className="border border-[#0B3B2E] bg-white px-4 py-2 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:cursor-not-allowed disabled:opacity-60">
+                    {submittingPayment ? "Saving…" : "Record Only"}
+                  </button>
+                  <button type="submit" form="carwash-payment-form" disabled={submittingPayment} className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60">
+                    {submittingPayment ? "Saving…" : "Record & Print Receipt"}
+                  </button>
+                </>
               )}
             </>
           }

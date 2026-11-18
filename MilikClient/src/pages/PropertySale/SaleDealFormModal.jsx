@@ -29,7 +29,15 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
   const T = useTerms("saleOffer", "saleDeal", "saleListing", "saleBuyer", "saleAgent", "saleAdvocate");
   const confirm = useConfirm();
   const [form, setForm] = useState(initial);
-  const chargeTypeOptions = (saleSettings?.saleChargeTypes ?? []).filter((c) => c.isActive !== false).map((c) => ({ value: c.code, label: c.name }));
+  const chargeTypeOptions = (saleSettings?.saleChargeTypes ?? []).filter((c) => c.isActive !== false).map((c) => ({
+    value: c.code, label: c.name, calcMethod: c.calcMethod, calcValue: c.calcValue, allowTBA: c.allowTBA,
+  }));
+  const selectedListingOpt = listingFormOptions.find((o) => o.value === form.listing);
+  const calcContext = {
+    price: Number(form.agreedPrice) || selectedListingOpt?.askingPrice || offer?.listing?.askingPrice || null,
+    size: selectedListingOpt?.size ?? (offer?.listing?.grossArea ?? offer?.listing?.size ?? null),
+    monthlyServiceCharge: selectedListingOpt?.monthlyServiceCharge ?? offer?.listing?.monthlyServiceCharge ?? null,
+  };
 
   // Deposit-only: decided by the picked listing's project (same cache entry as the project detail page).
   // While editing, the deal's own saved mode stands in until the project loads.
@@ -252,6 +260,7 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
             charges={form.additionalCharges}
             onChange={(next) => setForm((p) => ({ ...p, additionalCharges: next }))}
             chargeTypeOptions={chargeTypeOptions}
+            calcContext={calcContext}
           />
         </div>
         {depositOnly && (

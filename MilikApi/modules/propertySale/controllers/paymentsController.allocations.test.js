@@ -11,7 +11,7 @@ import SaleListing from "../models/SaleListing.js";
 import SaleCommission from "../models/SaleCommission.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
-import { createDeal, getDeal } from "./dealsController.js";
+import { createDeal, getDeal, listDeals } from "./dealsController.js";
 import { createPayment, updatePayment, voidPayment } from "./paymentsController.js";
 import { addChargeType, updateCommissionReleaseSchedule } from "./settingsController.js";
 
@@ -80,6 +80,13 @@ describe("payment allocation — purchase price + additional charges", () => {
     expect(deal2.totalPaid).toBe(450_000);
     expect(deal2.balance).toBe(550_000);
     expect(deal2.chargesPaid.water_deposit).toBe(50_000);
+
+    // The deals LIST endpoint must agree with getDeal's figures exactly — it must NOT fold the water
+    // deposit slice into totalPaid/balance just because it sums from a different aggregate.
+    const listRes = await call(listDeals, { query: {} });
+    const row = listRes.payload.data.find((d) => String(d._id) === String(deal._id));
+    expect(row.totalPaid).toBe(450_000);
+    expect(row.balance).toBe(550_000);
   });
 
   it("a split payment advances commission tiers by only its purchase-price portion", async () => {
@@ -157,5 +164,75 @@ describe("payment allocation — purchase price + additional charges", () => {
     // Every leg that was still live (the re-split's 4) must now be reversed — none left outstanding.
     const liveAfterVoid = (await ledgerFor(String(payment._id))).filter((e) => e.status !== "reversed" && e.category !== "REVERSAL");
     expect(liveAfterVoid.length).toBe(0);
+  });
+});
+
+describe("overpayment -> unapplied credit (instead of being rejected)", () => {
+  // A bare `amount` with NO `allocations` key at all must keep rejecting any overpayment beyond the 1
+  // cent rounding tolerance — unchanged, exactly as mobileContract.test.js's "record payment failures
+  // the sheet relies on" test already locks in (a bulk/mobile import flow has no way to express
+  // "this is a deliberate overpayment," so a mismatched amount there is far more likely a data-entry
+  // error than a real advance payment). "Unapplied" credit is only ever reached via an EXPLICIT
+  // allocations array — the Property Sales UI builds one once the typed amount exceeds the balance.
+  it("a bare overpayment with no allocations key is still rejected, not silently credited", async () => {
+    const { call, deal } = await setup(); // agreedPrice 1,000,000
+    await expect(
+      call(createPayment, { body: { deal: String(deal._id), amount: 1_200_000, paymentType: "installment" } })
+    ).rejects.toThrow(/exceeds remaining balance/);
+  });
+
+  it("explicit allocations split the price + overflow into 'unapplied' for a deal with no additional charges", async () => {
+    const { call, deal, dealTotals, ledgerFor } = await setup(); // agreedPrice 1,000,000
+
+    const payRes = await call(createPayment, {
+      body: {
+        deal: String(deal._id), amount: 1_200_000, paymentType: "installment",
+        allocations: [{ chargeType: "purchase_price", amount: 1_000_000 }, { chargeType: "unapplied", amount: 200_000 }],
+      },
+    });
+    expect(payRes.statusCode).toBe(201);
+
+    const deal2 = await dealTotals();
+    expect(deal2.totalPaid).toBe(1_000_000); // purchase-price-only — the credit never counts as sale-price progress
+    expect(deal2.balance).toBe(0);
+    expect(deal2.unappliedCredit).toBe(200_000);
+
+    const entries = await ledgerFor(String(payRes.payload._id));
+    const creditLeg = entries.find((e) => e.direction === "credit" && e.dimensions?.saleChargeType === "unapplied");
+    expect(creditLeg.amount).toBe(200_000);
+    const creditAcc = await ChartOfAccount.findById(creditLeg.accountId).lean();
+    expect(creditAcc.code).toBe("2165");
+  });
+
+  it("explicit allocations may include 'unapplied' alongside the price and a real charge type", async () => {
+    const { call, deal, dealTotals } = await setup();
+
+    const payRes = await call(createPayment, {
+      body: {
+        deal: String(deal._id), amount: 1_250_000, paymentType: "installment",
+        allocations: [
+          { chargeType: "purchase_price", amount: 1_000_000 },
+          { chargeType: "water_deposit", amount: 50_000 },
+          { chargeType: "unapplied", amount: 200_000 },
+        ],
+      },
+    });
+    expect(payRes.statusCode).toBe(201);
+
+    const deal2 = await dealTotals();
+    expect(deal2.chargesPaid.water_deposit).toBe(50_000);
+    expect(deal2.unappliedCredit).toBe(200_000);
+  });
+
+  it("a payment that overpays a single real charge type is still rejected — only the leftover beyond ALL obligations becomes unapplied", async () => {
+    const { call, deal } = await setup();
+    await expect(
+      call(createPayment, {
+        body: {
+          deal: String(deal._id), amount: 1_070_000, paymentType: "installment",
+          allocations: [{ chargeType: "purchase_price", amount: 1_000_000 }, { chargeType: "water_deposit", amount: 70_000 }],
+        },
+      })
+    ).rejects.toThrow(/water deposit/i);
   });
 });

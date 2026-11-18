@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import {
-  FaBan, FaBuilding, FaCalendarAlt, FaCheck, FaCheckDouble, FaEdit, FaEnvelope, FaFileAlt, FaLink, FaMoneyBillWave,
+  FaBan, FaBuilding, FaCalendarAlt, FaCheck, FaCheckDouble, FaEdit, FaEnvelope, FaFileAlt, FaFileInvoiceDollar, FaLink, FaMoneyBillWave,
   FaPlus, FaPrint, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTrash, FaUpload, FaUser,
 } from "react-icons/fa";
 import CwSmsModal from "../CarWash/CwSmsModal";
@@ -17,12 +17,15 @@ import { fmtDate } from "../../utils/dates";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState } from "../../hooks/useTabState";
-import { exportAfterFetch, fetchAllPages, money, printAfterFetch, printSaleDocument } from "./salePrint";
+import { exportAfterFetch, exportToExcel, fetchAllPages, money, printAfterFetch, printNow, printSaleDocument, shortDate } from "./salePrint";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { printPaymentReceiptById } from "./SalePaymentReceipt";
 import { printDealSummaryById } from "./SaleDealSummary";
 import { printDealStatementById } from "./SaleDealStatement";
+import { printInvoice, printInvoiceById } from "./SaleInvoicePrint";
+import { printLegalDocument } from "../../utils/legalDocKit";
+import { SALE_AGREEMENT_DEFAULTS, fillSaleAgreementPlaceholders, splitOnPaymentSchedule } from "../../utils/saleAgreementTemplate";
 import { useTerms } from "../../hooks/useTerm";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 import AppSelect from "../../components/common/AppSelect";
@@ -30,9 +33,11 @@ import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import MilikTable from "../../components/common/MilikTable";
 import DealFormModal from "./SaleDealFormModal";
-import { PAYMENT_PLAN_LABEL, ScheduleRowsEditor, blankScheduleGeneratorFields, round2 } from "./SaleScheduleGenerator";
+import { PAYMENT_PLAN_LABEL, ScheduleRowsEditor, blankScheduleGeneratorFields } from "./SaleScheduleGenerator";
 import { DEPOSIT_ONLY_BADGE_CLASS } from "./SaleProjectShared";
 import { ConfirmDepositModal, DepositPanel } from "./SaleDepositOnly";
+import PaymentAllocationFields from "./PaymentAllocationFields";
+import { buildChargeObligations, computeAllocationState, distributeAmount } from "./paymentAllocation";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -296,49 +301,37 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
   // statement will later show. `remaining` only reflects reality once freshDeal has loaded; until
   // then it falls back to the deal's own totals (close enough for the brief moment before the fetch
   // resolves, and never used for the actual overpayment gate — the backend is the real one).
-  const obligations = useMemo(() => {
-    const additionalCharges = freshDeal?.additionalCharges ?? deal.additionalCharges ?? [];
-    const chargesPaid = freshDeal?.chargesPaid ?? {};
-    return [
-      { chargeType: "purchase_price", label: "Purchase Price", remaining: round2(dealBalance(freshDeal || deal)) },
-      ...additionalCharges.map((c) => ({ chargeType: c.chargeType, label: c.label, remaining: round2(c.amount - (chargesPaid[c.chargeType] || 0)) })),
-    ];
-  }, [freshDeal, deal]);
+  const obligations = useMemo(
+    () => buildChargeObligations(freshDeal || deal, dealBalance(freshDeal || deal)),
+    [freshDeal, deal]
+  );
 
-  // Fills obligations in order (price first) until `amount` is exhausted — a sensible default that's
-  // still fully editable per row afterward, same "apply then let the user adjust" shape as the
-  // Tenant Receipts allocation preview.
-  const distribute = (amount) => {
-    let left = round2(Number(amount) || 0);
-    const next = [];
-    for (const o of obligations) {
-      if (left <= 0 || o.remaining <= 0) continue;
-      const take = Math.min(left, o.remaining);
-      next.push({ chargeType: o.chargeType, amount: take });
-      left = round2(left - take);
-    }
-    return next;
-  };
-
-  const setAmount = (v) => setPayForm((f) => ({ ...f, amount: v, allocations: hasCharges ? distribute(v) : f.allocations }));
-  const setAllocationAmount = (chargeType, value) => setPayForm((f) => ({
-    ...f,
-    allocations: (f.allocations.length ? f.allocations : distribute(f.amount)).map((a) => (a.chargeType === chargeType ? { ...a, amount: value } : a)),
-  }));
+  const distribute = (amount) => distributeAmount(amount, obligations);
+  // Always kept current (not gated on hasCharges) so a plain deal's overpayment is caught here too —
+  // buildChargeObligations always has at least the purchase_price row, and distributeAmount always
+  // appends an "unapplied" row once the amount exceeds every obligation.
+  const setAmount = (v) => setPayForm((f) => ({ ...f, amount: v, allocations: distribute(v) }));
+  const { allocatedTotal, allocationMismatch: rawMismatch } = computeAllocationState(payForm.amount, payForm.allocations, obligations);
   const allocationRows = payForm.allocations.length ? payForm.allocations : distribute(payForm.amount);
-  const allocatedTotal = round2(allocationRows.reduce((s, a) => s + (Number(a.amount) || 0), 0));
-  const allocationMismatch = hasCharges && Number(payForm.amount) > 0 && Math.abs(allocatedTotal - Number(payForm.amount)) > 0.01;
+  const hasOverflow = allocationRows.some((a) => a.chargeType === "unapplied" && Number(a.amount) > 0.009);
+  // An explicit allocations array is only actually needed (and only shown) when there's something to
+  // split — real additional charges, or a genuine overpayment overflowing into "unapplied" credit.
+  // Every ordinary payment on a plain deal keeps posting with no allocations field at all, byte-identical
+  // to before this feature existed.
+  const needsAllocations = hasCharges || hasOverflow;
+  const allocationMismatch = needsAllocations && rawMismatch;
 
-  const handleSubmit = () => {
+  const handleSubmit = (print) => {
     if (allocationMismatch) {
       toast.error(`Allocations (${fmtKES(allocatedTotal)}) must add up to the payment amount (${fmtKES(payForm.amount)})`);
       return;
     }
-    // The backend treats an ABSENT `allocations` key as "the whole amount is the purchase price" —
-    // an empty array is a different, invalid thing to it (sanitizePaymentAllocations rejects an
-    // empty list). So the key must be genuinely omitted, not just emptied, for a deal with no charges.
+    // The backend treats an ABSENT `allocations` key as "the whole amount is the purchase price,
+    // reject anything beyond the balance" — an empty array is a different, invalid thing to it
+    // (sanitizePaymentAllocations rejects an empty list). So the key must be genuinely omitted, not
+    // just emptied, whenever there's nothing to explicitly split.
     const { allocations: _ignored, ...rest } = payForm;
-    onSubmit(hasCharges ? { ...rest, allocations: allocationRows } : rest);
+    onSubmit(needsAllocations ? { ...rest, allocations: allocationRows } : rest, print);
   };
 
   return (
@@ -349,7 +342,10 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
       footer={
         <>
           <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button type="button" onClick={handleSubmit} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+          <button type="button" onClick={() => handleSubmit(false)} disabled={saving} className="border border-[#B7C9C0] bg-white px-4 py-1.5 text-xs font-black text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-60">
+            {saving ? "Saving…" : "Record Only"}
+          </button>
+          <button type="button" onClick={() => handleSubmit(true)} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
             {saving ? "Saving…" : "Record & Print Receipt"}
           </button>
         </>
@@ -397,33 +393,14 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
           <label className={labelClass}>Payment Date</label>
           <input type="date" value={payForm.paymentDate} onChange={(e) => setPayForm((f) => ({ ...f, paymentDate: e.target.value }))} className={inputClass} />
         </div>
-        {hasCharges && (
-          <div className="md:col-span-2 border border-slate-200 bg-slate-50 px-3 py-2.5">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Allocate This Payment</span>
-              <button type="button" onClick={() => setPayForm((f) => ({ ...f, allocations: distribute(f.amount) }))} className="text-[10px] font-bold text-[#0B3B2E] hover:underline">
-                Auto-fill
-              </button>
-            </div>
-            <div className="space-y-1.5">
-              {obligations.filter((o) => o.remaining > 0 || allocationRows.some((a) => a.chargeType === o.chargeType)).map((o) => {
-                const row = allocationRows.find((a) => a.chargeType === o.chargeType);
-                return (
-                  <div key={o.chargeType} className="flex items-center gap-2">
-                    <div className="w-32 shrink-0 text-[11px] font-bold text-slate-700">{o.label}</div>
-                    <div className="flex-1">
-                      <CurrencyInput value={row?.amount ?? ""} onChange={(e) => setAllocationAmount(o.chargeType, e.target.value)} inputClassName={inputClass} prefix="" placeholder="0" />
-                    </div>
-                    <div className="w-28 shrink-0 text-right text-[10px] text-slate-400">of {fmtKES(o.remaining)} left</div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className={`mt-2 flex justify-between text-[10px] font-bold ${allocationMismatch ? "text-rose-600" : "text-slate-500"}`}>
-              <span>Allocated: {fmtKES(allocatedTotal)}</span>
-              <span>Payment: {fmtKES(payForm.amount)}</span>
-            </div>
-          </div>
+        {needsAllocations && (
+          <PaymentAllocationFields
+            obligations={obligations}
+            amount={payForm.amount}
+            allocations={payForm.allocations}
+            onChange={(rows) => setPayForm((f) => ({ ...f, allocations: rows }))}
+            inputClass={inputClass}
+          />
         )}
         {useAdvocates && (
           <div className="md:col-span-2 grid grid-cols-2 gap-2">
@@ -532,11 +509,49 @@ const STATEMENT_LINE_LABEL = {
 };
 
 function BuyerStatementModal({ deal, onClose }) {
+  const currentCompany = useSelector((s) => s.company?.currentCompany);
   const [periodStart, setPeriodStart] = useState(() => (deal.dealDate ? new Date(deal.dealDate).toISOString().slice(0, 10) : todayISO()));
   const [periodEnd, setPeriodEnd] = useState(todayISO());
   const [statement, setStatement] = useState(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  // Step 6.5's "downloadable as PDF or Excel" requirement — same printTabularList/exportToExcel engine
+  // already used for the Owner Statement, with the debit/credit sense matching SaleBuyerStatementLine's
+  // own convention (debit = obligation accrued, credit = a payment).
+  const statementColumns = [
+    { label: "Date", value: (r) => fmtDate(r.transactionDate) },
+    { label: "Type", value: (r) => STATEMENT_LINE_LABEL[r.category] || r.category },
+    { label: "Description", value: (r) => r.description },
+    { label: "Debit (KES)", align: "right", value: (r) => (r.direction === "debit" ? money(r.amount) : "") },
+    { label: "Credit (KES)", align: "right", value: (r) => (r.direction === "credit" ? money(r.amount) : "") },
+    { label: "Balance (KES)", align: "right", value: (r) => money(r.runningBalance) },
+  ];
+
+  const handlePrint = () => {
+    if (!statement) return;
+    printNow({
+      title: `Buyer Statement — ${statement.statementNumber}`,
+      subtitle: `${statement.buyer?.fullName || ""} · ${shortDate(statement.periodStart)} to ${shortDate(statement.periodEnd)}`,
+      company: currentCompany,
+      summaryItems: [
+        ["Total Obligation", money(statement.totalObligation)],
+        ["Total Paid", money(statement.totalPaid)],
+        ["Balance Owed", money(statement.netBalance)],
+      ],
+      columns: statementColumns,
+      rows: statement.lines || [],
+      totalsRow: ["", "", "BALANCE OWED", "", "", money(statement.netBalance)],
+    });
+  };
+
+  const handleExport = async () => {
+    if (!statement) return;
+    setExporting(true);
+    await exportToExcel(statementColumns, statement.lines || [], `buyer-statement-${statement.statementNumber}`);
+    setExporting(false);
+  };
 
   const generate = async () => {
     setLoading(true);
@@ -588,7 +603,7 @@ function BuyerStatementModal({ deal, onClose }) {
       onClose={onClose}
       footer={
         <div className="flex w-full items-center justify-between">
-          <div>
+          <div className="flex items-center gap-2">
             {statement?.status === "draft" && (
               <button type="button" onClick={approve} disabled={busy} className="border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60">
                 Approve
@@ -598,6 +613,16 @@ function BuyerStatementModal({ deal, onClose }) {
               <button type="button" onClick={reverse} disabled={busy} className="border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100 disabled:opacity-60">
                 Reverse to Draft
               </button>
+            )}
+            {statement && (
+              <>
+                <button type="button" onClick={handlePrint} className="border border-[#B7C9C0] bg-white px-3 py-1.5 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+                  Print / PDF
+                </button>
+                <button type="button" onClick={handleExport} disabled={exporting} className="border border-[#B7C9C0] bg-white px-3 py-1.5 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-60">
+                  {exporting ? "Exporting…" : "Export Excel"}
+                </button>
+              </>
             )}
           </div>
           <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Close</button>
@@ -882,6 +907,12 @@ const SaleDeals = () => {
     enabled:  !!selected?._id && !isDepositOnly(selected),
     staleTime: 30_000,
   });
+  const { data: dealInvoicesData, isLoading: loadingDealInvoices } = useQuery({
+    queryKey: ["deal-detail-invoices", selected?._id],
+    queryFn:  () => saleApi.listInvoices({ deal: selected._id, limit: 200 }),
+    enabled:  !!selected?._id && !isDepositOnly(selected),
+    staleTime: 30_000,
+  });
   const { data: dealCommData } = useQuery({
     queryKey: ["deal-detail-commission", selected?._id],
     queryFn:  () => saleApi.listCommissions({ business: biz, deal: selected._id }),
@@ -930,9 +961,12 @@ const SaleDeals = () => {
     advocate: l.effectiveAdvocate?._id ?? null,
     project: l.project?._id ?? l.project ?? null,
     askingPrice: l.askingPrice ?? null,
+    size: l.grossArea ?? l.size ?? null,
+    monthlyServiceCharge: l.monthlyServiceCharge ?? null,
   })), [listings]);
 
   const dealPmts    = useMemo(() => (dealPmtsData?.data ?? []).filter((p) => p.status === "paid"), [dealPmtsData]);
+  const dealInvoices = dealInvoicesData?.data ?? [];
   const dealComm    = dealCommData?.data?.[0] ?? null;
   const dealOwnerComm = dealOwnerCommData?.data?.[0] ?? null;
   const dealSchedule= dealScheduleData?.data ?? [];
@@ -964,6 +998,7 @@ const SaleDeals = () => {
   const invalidateDeal = (dealId) => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["deal-detail-docs", dealId] }),
     queryClient.invalidateQueries({ queryKey: ["deal-detail-payments", dealId] }),
+    queryClient.invalidateQueries({ queryKey: ["deal-detail-invoices", dealId] }),
     queryClient.invalidateQueries({ queryKey: ["deal-detail-commission", dealId] }),
     queryClient.invalidateQueries({ queryKey: ["deal-detail-schedule", dealId] }),
     queryClient.invalidateQueries({ queryKey: ["deal-detail-owner-commission", dealId] }),
@@ -1163,7 +1198,7 @@ const SaleDeals = () => {
     }
   }, [confirm, queryClient, setSelected, invalidate, T.saleDeal]);
 
-  const handleRecordPayment = async (payForm) => {
+  const handleRecordPayment = async (payForm, print = true) => {
     if (!payingDeal) return;
     if (!payForm.amount || Number(payForm.amount) <= 0) return toast.warning("Valid amount required");
     if (payForm.collectionMethod === "advocate_trust" && !payForm.advocate) return toast.warning("Select which advocate collected this payment");
@@ -1182,11 +1217,27 @@ const SaleDeals = () => {
       queryClient.invalidateQueries({ queryKey: ["sale-payments", biz] });
       setPayingDeal(null);
       toast.success("Payment recorded");
-      printSaleDocument((win) => printPaymentReceiptById(payment._id, { company: currentCompany, T, win }));
+      if (print) printSaleDocument((win) => printPaymentReceiptById(payment._id, { company: currentCompany, T, win }));
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to record payment");
     } finally {
       setPayingSave(false);
+    }
+  };
+
+  const [creatingInvoice, setCreatingInvoice] = useState(false);
+  const handleCreateInvoice = async (deal) => {
+    if (!deal) return;
+    setCreatingInvoice(true);
+    try {
+      const invoice = await saleApi.createInvoice({ deal: deal._id });
+      invalidateDeal(deal._id);
+      toast.success("Invoice generated");
+      printSaleDocument((win) => printInvoice(currentCompany, invoice, T, win));
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to generate invoice");
+    } finally {
+      setCreatingInvoice(false);
     }
   };
 
@@ -1299,6 +1350,76 @@ const SaleDeals = () => {
     const id = e.currentTarget.dataset.id;
     printSaleDocument((win) => printDealStatementById(id, { company: currentCompany, T, win }));
   }, [currentCompany, T]);
+  // Formal, court-presentable Sale Agreement (legalDocKit.js) — distinct from "Print Agreement Cover"
+  // above, which is just an internal summary cover sheet (SaleDealSummary.jsx's old printKitCore style).
+  const handlePrintSaleAgreement = useCallback((e) => {
+    const id = e.currentTarget.dataset.id;
+    printSaleDocument(async (win) => {
+      const deal = await saleApi.getDeal(id);
+      const co = currentCompany || {};
+      const buyer = deal.buyer || {};
+      const listing = deal.listing || {};
+      const agent = deal.agent || null;
+      const purchasePrice = Number(deal.agreedPrice || 0);
+      const charges = Array.isArray(deal.additionalCharges) ? deal.additionalCharges : [];
+      const totalPayable = purchasePrice + charges.reduce((sum, c) => sum + Number(c.amount || 0), 0);
+
+      const tpl = saleSettings?.saleAgreementTemplate || {};
+      const vars = {
+        buyerName: buyer.fullName || T.saleBuyer, companyName: co.companyName || co.name || "",
+        listingTitle: listing.title || "", unitNumber: listing.unitNumber || "", propertyType: listing.propertyType || "",
+        location: [listing.location, listing.town].filter(Boolean).join(", "),
+        today: shortDate(Date.now()), dealNumber: deal.dealNumber || "",
+        dealDate: shortDate(deal.dealDate), expectedClosingDate: shortDate(deal.expectedClosingDate),
+        purchasePrice: money(purchasePrice), totalPayable: money(totalPayable),
+      };
+      const { before, after } = splitOnPaymentSchedule(tpl.body || SALE_AGREEMENT_DEFAULTS.body);
+      const bodyBefore = fillSaleAgreementPlaceholders(before, vars);
+      const bodyAfterTpl = fillSaleAgreementPlaceholders(after, vars);
+      const extra = [
+        deal.legalStatus?.status ? `Legal Status: ${fmtLabel(deal.legalStatus.status)}` : "",
+        deal.notes ? `Additional Notes: ${deal.notes}` : "",
+      ].filter(Boolean).join("\n\n");
+      const bodyAfter = [bodyAfterTpl.trim(), extra].filter(Boolean).join("\n\n");
+
+      printLegalDocument({
+        win,
+        company: co,
+        docTitle: "Sale Agreement",
+        docNumber: deal.dealNumber || "",
+        date: deal.dealDate || Date.now(),
+        recipient: {
+          name: buyer.fullName || "—",
+          lines: [
+            buyer.buyerNumber ? `${T.saleBuyer} Ref: ${buyer.buyerNumber}` : "",
+            buyer.phone, buyer.email,
+            buyer.idNumber ? `ID / Passport: ${buyer.idNumber}` : "",
+          ],
+        },
+        subject: `RE: SALE OF ${listing.title || listing.listingNumber || ""}${listing.unitNumber ? ` (${listing.unitNumber})` : ""}`,
+        bodyBefore,
+        table: {
+          columns: [
+            { label: "Item", value: (r) => r.label },
+            { label: "Amount (KES)", align: "right", value: (r) => money(r.amount) },
+          ],
+          rows: [
+            { label: "Property Purchase Price", amount: purchasePrice },
+            ...charges.map((c) => ({ label: c.label, amount: c.amount })),
+          ],
+          totalRow: ["Total Amount Payable", `KES ${money(totalPayable)}`],
+        },
+        amountWords: { amount: totalPayable, currency: "KES" },
+        bodyAfter,
+        signatures: [
+          { label: "For and on behalf of the Vendor:", name: co.companyName || co.name || "", role: "Authorised Officer" },
+          { label: "Accepted and agreed by the Purchaser:", name: buyer.fullName || "", role: buyer.idNumber ? `ID/Passport: ${buyer.idNumber}` : "" },
+          ...(agent ? [{ label: "Sales Agent:", name: agent.fullName || "", role: agent.agentNumber ? `Agent Ref: ${agent.agentNumber}` : "" }] : []),
+        ],
+        footerNote: `Status: ${fmtLabel(deal.status)}`,
+      });
+    });
+  }, [currentCompany, saleSettings, T]);
 
   const selectedId = selected?._id;
   const isRowSelected = useCallback((row) => selectedId === row._id, [selectedId]);
@@ -1307,6 +1428,9 @@ const SaleDeals = () => {
     <div className="inline-flex items-center gap-1">
       <button type="button" data-id={row._id} onClick={handlePrintSummary} title="Print Agreement Cover" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
         <FaPrint className="text-[9px]" />
+      </button>
+      <button type="button" data-id={row._id} onClick={handlePrintSaleAgreement} title="Print Sale Agreement" className="border border-[#B7C9C0] bg-[#F1F6F3] px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#B7C9C0]/40">
+        <FaFileAlt className="text-[9px]" />
       </button>
       <button type="button" data-id={row._id} onClick={handlePrintStatement} title="Statement of Account" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
         <FaFileAlt className="text-[9px]" />
@@ -1343,7 +1467,7 @@ const SaleDeals = () => {
         </button>
       )}
     </div>
-  ), [handlePrintSummary, handlePrintStatement, openEdit, handleDelete, actionKey]);
+  ), [handlePrintSummary, handlePrintSaleAgreement, handlePrintStatement, openEdit, handleDelete, actionKey]);
 
   return (
     <PropertySaleShell>
@@ -1467,6 +1591,12 @@ const SaleDeals = () => {
                 </div>
               ))}
             </div>
+            {liveSelected.unappliedCredit > 0 && (
+              <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-[10px]">
+                <span className="font-bold text-amber-700">Unapplied / Advance Credit</span>
+                <span className="font-mono font-black text-amber-700">{fmtKES(liveSelected.unappliedCredit)}</span>
+              </div>
+            )}
             {!liveDepositOnly && <div className="px-4 py-2">
               {(() => {
                 const pct = collectedPct(liveSelected);
@@ -1553,6 +1683,47 @@ const SaleDeals = () => {
                         onClick={() => printSaleDocument((win) => printPaymentReceiptById(p._id, { company: currentCompany, T, win }))}
                         className="border border-[#B7C9C0] bg-white p-0.5 text-[#0B3B2E] hover:bg-[#F1F6F3]"
                         title="Print Receipt"
+                      >
+                        <FaPrint size={8} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Invoices */}
+            <div className="flex-shrink-0 flex items-center justify-between border-t border-slate-200 px-4 py-1.5 mt-1">
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Invoices</span>
+              {liveSelected.status === "active" && (
+                <button
+                  type="button"
+                  disabled={creatingInvoice}
+                  onClick={() => handleCreateInvoice(liveSelected)}
+                  className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-[#F1F6F3] px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#B7C9C0]/40 disabled:opacity-50"
+                >
+                  <FaFileInvoiceDollar size={8} /> {creatingInvoice ? "Generating…" : "New Invoice"}
+                </button>
+              )}
+            </div>
+            {loadingDealInvoices ? (
+              <div className="py-3 text-center text-[10px] text-slate-400">Loading…</div>
+            ) : dealInvoices.length === 0 ? (
+              <div className="px-4 pb-3 text-[11px] text-slate-400">No invoices issued yet.</div>
+            ) : (
+              <div className="divide-y divide-slate-50">
+                {dealInvoices.map((inv) => (
+                  <div key={inv._id} className="flex items-center gap-2 px-4 py-2 hover:bg-slate-50">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-mono text-[10px] font-bold text-[#0B3B2E]">{inv.invoiceNumber}</span>
+                      <div className="text-[10px] text-slate-400 mt-0.5">{fmtDate(inv.issueDate || inv.createdAt)}</div>
+                    </div>
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <span className="font-black text-xs text-slate-900">{fmtKES(inv.totalAmount)}</span>
+                      <button
+                        onClick={() => printSaleDocument((win) => printInvoiceById(inv._id, { company: currentCompany, T, win }))}
+                        className="border border-[#B7C9C0] bg-white p-0.5 text-[#0B3B2E] hover:bg-[#F1F6F3]"
+                        title="Print Invoice"
                       >
                         <FaPrint size={8} />
                       </button>

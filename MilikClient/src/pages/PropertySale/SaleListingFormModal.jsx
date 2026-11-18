@@ -65,6 +65,7 @@ export default function SaleListingFormModal({ initialEditingId, initialForm, li
       const payload = {
         ...form, business: biz,
         askingPrice: Number(form.askingPrice),
+        monthlyServiceCharge: form.monthlyServiceCharge !== "" && form.monthlyServiceCharge != null ? Number(form.monthlyServiceCharge) : null,
         size: form.size ? Number(form.size) : null,
         netArea: form.netArea !== "" && form.netArea != null ? Number(form.netArea) : null,
         balconyArea: form.balconyArea !== "" && form.balconyArea != null ? Number(form.balconyArea) : 0,
@@ -145,6 +146,11 @@ export default function SaleListingFormModal({ initialEditingId, initialForm, li
         <div>
           <label className={labelClass}>Standard Selling Price (KES)</label>
           <CurrencyInput value={form.askingPrice} onChange={(e) => setForm((p) => ({ ...p, askingPrice: e.target.value }))} inputClassName={inputClass} prefix="" placeholder="e.g. 8,500,000" />
+        </div>
+        <div>
+          <label className={labelClass}>Monthly Service Charge (KES)</label>
+          <CurrencyInput value={form.monthlyServiceCharge ?? ""} onChange={(e) => setForm((p) => ({ ...p, monthlyServiceCharge: e.target.value }))} inputClassName={inputClass} prefix="" placeholder="e.g. 4,500" />
+          <p className="mt-1 text-[10px] text-slate-400">Used only to auto-suggest a charge type amount set to a multiple of this (e.g. Service Charge Deposit).</p>
         </div>
         {editingId && (
           <div>

@@ -145,6 +145,7 @@ import saleAgentRoutes from "./modules/propertySale/routes/agents.js";
 import saleOfferRoutes from "./modules/propertySale/routes/offers.js";
 import saleDealRoutes from "./modules/propertySale/routes/deals.js";
 import salePaymentRoutes from "./modules/propertySale/routes/payments.js";
+import saleInvoiceRoutes from "./modules/propertySale/routes/invoices.js";
 import saleCommissionRoutes from "./modules/propertySale/routes/commissions.js";
 import saleOwnerCommissionRoutes from "./modules/propertySale/routes/ownerCommissions.js";
 import saleCommissionReceiptRoutes from "./modules/propertySale/routes/commissionReceipts.js";
@@ -763,6 +764,7 @@ app.use("/api/sale/agents", saleAgentRoutes);
 app.use("/api/sale/offers", saleOfferRoutes);
 app.use("/api/sale/deals", saleDealRoutes);
 app.use("/api/sale/payments", salePaymentRoutes);
+app.use("/api/sale/invoices", saleInvoiceRoutes);
 app.use("/api/sale/commissions",  saleCommissionRoutes);
 app.use("/api/sale/owner-commissions", saleOwnerCommissionRoutes);
 app.use("/api/sale/commission-receipts", saleCommissionReceiptRoutes);
@@ -1037,6 +1039,29 @@ async function startServer() {
       console.log("[RenewalReminder Cron] Scheduled — daily at 08:30 EAT");
     } catch (cronErr) {
       console.error("[RenewalReminder Cron] Failed to schedule:", cronErr?.message || cronErr);
+    }
+
+    // ── Property Sale overdue schedule reminder cron ──────────────────────────
+    // Runs at 08:20 EAT daily. Sends the same SMS/email reminder the manual "Send Reminders" button
+    // sends, but automatically, and only for a business that has opted in (SaleSettings.
+    // autoOverdueReminders.enabled: true) — off by default, since this sends real messages to buyers.
+    // The channel actually attempted per business is resolved inside processAllOverdueReminders
+    // itself (autoOverdueReminders.channel, "auto" by default — whatever's actually configured).
+    try {
+      const cron = await import("node-cron");
+      const { processAllOverdueReminders } = await import("./modules/propertySale/services/overdueReminderService.js");
+      cron.default.schedule("20 8 * * *", async () => {
+        try {
+          const results = await processAllOverdueReminders();
+          const sent = results.reduce((s, r) => s + (r.sent || 0), 0);
+          if (sent) console.log(`[PS OverdueReminder Cron] Sent ${sent} reminder(s) across ${results.length} company(s)`);
+        } catch (err) {
+          console.error("[PS OverdueReminder Cron] Error:", err?.message || err);
+        }
+      }, { timezone: "Africa/Nairobi" });
+      console.log("[PS OverdueReminder Cron] Scheduled — daily at 08:20 EAT");
+    } catch (cronErr) {
+      console.error("[PS OverdueReminder Cron] Failed to schedule:", cronErr?.message || cronErr);
     }
 
     // ── Contract billing crons (Contract Management) ─────────────────────────

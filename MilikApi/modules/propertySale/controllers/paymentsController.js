@@ -16,6 +16,7 @@ import {
 } from "../services/propertySaleAccountingService.js";
 import { sumPaidForDeal, sumPaidByChargeType, percentPaid } from "../services/dealProgress.js";
 import { sanitizePaymentAllocations, chargeCapForDeal, chargeLabelForDeal } from "../services/chargeTypes.js";
+import { deleteDocumentFile } from "../middleware/dealDocumentUpload.js";
 import { applyTierCrossings } from "../services/commissionReleaseService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { voucherReferenceKey } from "../../../utils/voucherReference.js";
@@ -55,7 +56,9 @@ const resolveAdvocate = async (businessId, advocateId) => {
 const populatePayment = (query) =>
   query.populate({
     path: "deal",
-    select: "dealNumber agreedPrice status",
+    // additionalCharges is needed so a receipt can label each allocation row (Water Deposit, etc.)
+    // rather than just show the chargeType code.
+    select: "dealNumber agreedPrice status additionalCharges",
     populate: [
       { path: "listing", select: "title listingNumber propertyType" },
       { path: "buyer",   select: "fullName buyerNumber phone email" },
@@ -197,6 +200,13 @@ export const createPayment = async (req, res, next) => {
         }
       }
     } else {
+      // No explicit allocations sent at all — every deal with no additionalCharges, AND every caller
+      // that doesn't know about allocations (bulk/mobile import flows in particular — see
+      // mobileContract.test.js's "record payment failures the sheet relies on" test, which this exact
+      // guard backs). This stays a hard reject, unchanged: an overpayment becoming an "unapplied"
+      // credit (below) is a deliberate, explicit action the Property Sales UI now takes by sending a
+      // real `allocations` array (including "unapplied") once the typed amount exceeds the balance —
+      // never a silent fallback for a bare `amount` that could just as easily be a data-entry typo.
       const remaining  = round2(deal.agreedPrice - totalPaid);
       if (Number(req.body.amount) > remaining + OVERPAY_TOLERANCE) {
         return next(overpaymentError(req.body.amount, remaining));
@@ -573,6 +583,53 @@ export const deletePayment = async (req, res, next) => {
     });
 
     res.status(200).json({ message: "Payment deleted" });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ── Payment evidence (bank slip / M-Pesa screenshot) ─────────────────────────
+// Attached while a payment is still "pending" as proof it was received — the file alone never
+// confirms the payment, the same "evidence is not confirmation" discipline this module applies
+// everywhere else (see SalePayment.js's attachments field comment).
+export const uploadPaymentEvidence = async (req, res, next) => {
+  const discardUpload = () => { if (req.file?.filename) deleteDocumentFile(req.file.filename); };
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId   = currentUserId(req);
+    const payment  = await SalePayment.findOne({ _id: req.params.id, business, ...(await dealScope(req, business)) });
+    if (!payment) { discardUpload(); return next(createError(404, "Payment not found")); }
+    if (!req.file)  return next(createError(400, "No file uploaded"));
+
+    payment.attachments.push({
+      label:        String(req.body.label || "").trim() || req.file.originalname,
+      originalName: req.file.originalname,
+      filename:     req.file.filename,
+      mimetype:     req.file.mimetype,
+      size:         req.file.size,
+      uploadedAt:   new Date(),
+      uploadedBy:   userId,
+    });
+    await payment.save();
+    res.status(201).json(payment.attachments[payment.attachments.length - 1]);
+  } catch (err) {
+    discardUpload();
+    next(err);
+  }
+};
+
+export const deletePaymentEvidence = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const payment  = await SalePayment.findOne({ _id: req.params.id, business, ...(await dealScope(req, business)) });
+    if (!payment) return next(createError(404, "Payment not found"));
+    const doc = payment.attachments.id(req.params.docId);
+    if (!doc) return next(createError(404, "Attachment not found"));
+    const filename = doc.filename;
+    doc.deleteOne();
+    await payment.save();
+    deleteDocumentFile(filename);
+    res.json({ message: "Attachment deleted" });
   } catch (err) {
     next(err);
   }

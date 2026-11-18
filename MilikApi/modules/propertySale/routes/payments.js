@@ -2,7 +2,8 @@ import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { attachAgentScope } from "../middleware/agentScope.js";
 import { attachAdvocateScope } from "../middleware/advocateScope.js";
-import { createPayment, deletePayment, getPayment, listPayments, updatePayment, voidPayment } from "../controllers/paymentsController.js";
+import { createPayment, deletePayment, deletePaymentEvidence, getPayment, listPayments, updatePayment, uploadPaymentEvidence, voidPayment } from "../controllers/paymentsController.js";
+import { dealDocumentUpload } from "../middleware/dealDocumentUpload.js";
 
 const router = express.Router();
 
@@ -20,5 +21,7 @@ router.post("/", createPermission, createPayment);
 router.put("/:id", requireCompanyPermission("sale-payments", "update", "propertySale"), updatePayment);
 router.patch("/:id/void", requireCompanyPermission("sale-payments", "update", "propertySale"), voidPayment);
 router.delete("/:id", requireCompanyPermission("sale-payments", "update", "propertySale"), deletePayment);
+router.post("/:id/evidence", requireCompanyPermission("sale-payments", "update", "propertySale"), dealDocumentUpload, uploadPaymentEvidence);
+router.delete("/:id/evidence/:docId", requireCompanyPermission("sale-payments", "update", "propertySale"), deletePaymentEvidence);
 
 export default router;

@@ -13,6 +13,21 @@ const fmtLabel = (s) => String(s || "").replace(/_/g, " ").replace(/\b\w/g, (c) 
 
 const kes = (n) => `KES ${money(n)}`;
 
+// A payment's `allocations` splits its amount across the deal's purchase price and any additional
+// charges (Water Deposit, Survey Fee, etc.) — same idea as PMS's RentPayment.allocationSummary, and
+// the receipt should itemize it the same way PMS's receiptPdfService does (one row per charge type)
+// rather than a single lump "Payment for X" line that hides what was actually collected.
+const allocationRowsFor = (payment, propertyName) => {
+  const allocations = Array.isArray(payment.allocations) ? payment.allocations.filter((a) => Number(a.amount) > 0.009) : [];
+  if (!allocations.length) {
+    return [{ label: `Payment for ${propertyName}`, sub: payment.notes || "", amount: payment.amount }];
+  }
+  const deal = payment.deal || {};
+  const labelFor = (chargeType) =>
+    chargeType === "purchase_price" ? "Purchase Price" : (deal.additionalCharges || []).find((c) => c.chargeType === chargeType)?.label || fmtLabel(chargeType);
+  return allocations.map((a) => ({ label: labelFor(a.chargeType), sub: "", amount: a.amount }));
+};
+
 const printReceipt = (company, payment, T, win = null) => {
   const deal = payment.deal || {};
   const buyer = deal.buyer || {};
@@ -21,6 +36,7 @@ const printReceipt = (company, payment, T, win = null) => {
   const isVoid = payment.status === "cancelled";
   const isPending = payment.status === "pending";
   const propertyName = listing.title || listing.listingNumber || "Property";
+  const rows = allocationRowsFor(payment, propertyName);
   const printed = printDocument({
     win,
     company,
@@ -28,19 +44,17 @@ const printReceipt = (company, payment, T, win = null) => {
     docNumber: payment.paymentNumber || "",
     status: isVoid ? { label: "Void", tone: "danger" } : isPending ? { label: "Pending", tone: "warning" } : { label: "Paid", tone: "success" },
     watermark: isVoid ? "VOID" : isPending ? "NOT PAID" : "PAID",
-    meta: [["Date", fmtDate(payment.paymentDate)]],
+    meta: [["Date", fmtDate(payment.paymentDate)], ["Type", fmtLabel(payment.paymentType)], ["Method", fmtLabel(payment.paymentMethod)], ...(payment.reference ? [["Reference", payment.reference]] : [])],
     parties: [
       { heading: "Received from", name: buyer.fullName || "—", lines: [buyer.buyerNumber ? `Ref: ${buyer.buyerNumber}` : "", buyer.phone, buyer.email] },
       { heading: `Property / ${T.saleDeal}`, name: propertyName, lines: [listing.listingNumber && listing.title ? listing.listingNumber : "", deal.dealNumber ? `${T.saleDeal}: ${deal.dealNumber}` : "", listing.location ? `${listing.location}${listing.town ? `, ${listing.town}` : ""}` : ""] },
     ],
     table: {
       columns: [
-        { label: "Description", value: () => `Payment for ${propertyName}`, sub: (p) => p.notes || "" },
-        { label: "Type", value: (p) => fmtLabel(p.paymentType) },
-        { label: "Method", value: (p) => fmtLabel(p.paymentMethod), sub: (p) => (p.reference ? `Ref: ${p.reference}` : "") },
-        { label: "Amount (KES)", align: "right", value: (p) => money(p.amount) },
+        { label: "Description", value: (r) => r.label, sub: (r) => r.sub || "" },
+        { label: "Amount (KES)", align: "right", value: (r) => money(r.amount) },
       ],
-      rows: [payment],
+      rows,
     },
     totals: [
       ...(deal.agreedPrice ? [{ label: "Agreed sale price", value: kes(deal.agreedPrice) }] : []),
@@ -194,18 +208,20 @@ const SalePaymentReceipt = () => {
               </tr>
             </thead>
             <tbody>
-              <tr className="border-b border-slate-200">
-                <td className="px-4 py-3 text-slate-800">
-                  Payment for {listing.title || listing.listingNumber || "Property"}
-                  {payment.notes && <div className="text-[10px] text-slate-400 mt-0.5">{payment.notes}</div>}
-                </td>
-                <td className="px-4 py-3 text-slate-600">{fmtLabel(payment.paymentType)}</td>
-                <td className="px-4 py-3 text-slate-600">
-                  {fmtLabel(payment.paymentMethod)}
-                  {payment.reference && <div className="text-[10px] text-slate-400 mt-0.5">Ref: {payment.reference}</div>}
-                </td>
-                <td className={`px-4 py-3 text-right font-black text-slate-900 font-mono tabular-nums ${strike}`}>{fmtKES(payment.amount)}</td>
-              </tr>
+              {allocationRowsFor(payment, listing.title || listing.listingNumber || "Property").map((row, i) => (
+                <tr key={i} className="border-b border-slate-200">
+                  <td className="px-4 py-3 text-slate-800">
+                    {row.label}
+                    {row.sub && <div className="text-[10px] text-slate-400 mt-0.5">{row.sub}</div>}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">{fmtLabel(payment.paymentType)}</td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {fmtLabel(payment.paymentMethod)}
+                    {payment.reference && <div className="text-[10px] text-slate-400 mt-0.5">Ref: {payment.reference}</div>}
+                  </td>
+                  <td className={`px-4 py-3 text-right font-black text-slate-900 font-mono tabular-nums ${strike}`}>{fmtKES(row.amount)}</td>
+                </tr>
+              ))}
             </tbody>
             <tfoot>
               <tr className="bg-slate-50">

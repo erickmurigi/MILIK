@@ -6,9 +6,26 @@ import SaleDeal from "../models/SaleDeal.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { generateBuyerStatementData } from "../services/buyerStatementService.js";
 import { advocateProjectFilter } from "../middleware/advocateScope.js";
+import { agentFilter } from "../middleware/agentScope.js";
 
 const populateStatement = (query) =>
   query.populate("buyer", "fullName buyerNumber phone email").populate("deal", "dealNumber agreedPrice status");
+
+// Which deals the caller may see statements for: an advocate only their assigned projects' deals, an
+// own-records-only sales agent only their own deals; {} for everyone else.
+const dealScope = async (req, business) => ({
+  ...(req.saleAdvocateId ? await advocateProjectFilter(req, business, "listing") : {}),
+  ...agentFilter(req),
+});
+const isScoped = (req) => Boolean(req.saleAdvocateId || req.saleAgentId);
+// Loads a statement only if its deal is within the caller's scope — out-of-scope reads as not found.
+const findScopedStatement = async (req, business, id, { lean = false } = {}) => {
+  const query = SaleBuyerStatement.findOne({ _id: id, business });
+  const statement = lean ? await populateStatement(query).lean() : await query;
+  if (!statement || !isScoped(req)) return statement;
+  const ownDeal = await SaleDeal.exists({ _id: statement.deal?._id || statement.deal, business, ...(await dealScope(req, business)) });
+  return ownDeal ? statement : null;
+};
 
 // Builds (or, for an existing draft, rebuilds) the header + line rows for one deal/period. Freely
 // re-callable while draft; blocked once approved (the model's own pre-update/delete guards enforce
@@ -21,8 +38,7 @@ export const createDraftStatement = async (req, res, next) => {
     const { deal: dealId, periodStart, periodEnd } = req.body || {};
 
     if (!mongoose.isValidObjectId(String(dealId))) return next(createError(400, "Deal is required"));
-    const advocateScope = req.saleAdvocateId ? await advocateProjectFilter(req, business, "listing") : {};
-    const deal = await SaleDeal.findOne({ _id: dealId, business, ...advocateScope }).select("buyer").lean();
+    const deal = await SaleDeal.findOne({ _id: dealId, business, ...(await dealScope(req, business)) }).select("buyer").lean();
     if (!deal) return next(createError(404, "Deal not found"));
 
     if (!periodStart || !periodEnd) return next(createError(400, "periodStart and periodEnd are required"));
@@ -90,13 +106,8 @@ export const createDraftStatement = async (req, res, next) => {
 export const getStatement = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const statement = await populateStatement(SaleBuyerStatement.findOne({ _id: req.params.id, business })).lean();
+    const statement = await findScopedStatement(req, business, req.params.id, { lean: true });
     if (!statement) return next(createError(404, "Statement not found"));
-    if (req.saleAdvocateId) {
-      const scope = await advocateProjectFilter(req, business, "listing");
-      const ownDeal = await SaleDeal.exists({ _id: statement.deal?._id || statement.deal, business, ...scope });
-      if (!ownDeal) return next(createError(404, "Statement not found"));
-    }
     const lines = await SaleBuyerStatementLine.find({ statement: statement._id }).sort({ lineNumber: 1 }).lean();
     res.status(200).json({ ...statement, lines });
   } catch (err) {
@@ -114,9 +125,8 @@ export const listStatements = async (req, res, next) => {
     const filter = { business };
     if (dealId) filter.deal = dealId;
     if (status) filter.status = status;
-    if (req.saleAdvocateId) {
-      const scope = await advocateProjectFilter(req, business, "listing");
-      const ownDealIds = await SaleDeal.find({ business, ...scope }).distinct("_id");
+    if (isScoped(req)) {
+      const ownDealIds = await SaleDeal.find({ business, ...(await dealScope(req, business)) }).distinct("_id");
       filter.deal = dealId ? { $in: [dealId].filter((id) => ownDealIds.some((d) => String(d) === String(id))) } : { $in: ownDealIds };
     }
 
@@ -133,7 +143,7 @@ export const listStatements = async (req, res, next) => {
 export const deleteDraftStatement = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const statement = await SaleBuyerStatement.findOne({ _id: req.params.id, business });
+    const statement = await findScopedStatement(req, business, req.params.id);
     if (!statement) return next(createError(404, "Statement not found"));
     if (statement.status === "approved") return next(createError(400, "Approved statements cannot be deleted"));
 
@@ -149,7 +159,7 @@ export const approveStatement = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const statement = await SaleBuyerStatement.findOne({ _id: req.params.id, business });
+    const statement = await findScopedStatement(req, business, req.params.id);
     if (!statement) return next(createError(404, "Statement not found"));
     if (statement.status === "approved") return next(createError(400, "Statement is already approved"));
 
@@ -172,7 +182,7 @@ export const reverseStatementApproval = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const statement = await SaleBuyerStatement.findOne({ _id: req.params.id, business });
+    const statement = await findScopedStatement(req, business, req.params.id);
     if (!statement) return next(createError(404, "Statement not found"));
     if (statement.status !== "approved") return next(createError(400, "Only an approved statement can be reversed"));
 

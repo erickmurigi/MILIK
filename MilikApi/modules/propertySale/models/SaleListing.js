@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { round2 } from "../../../utils/math.js";
 
-const LISTING_STATUSES = ["available", "reserved", "under_contract", "sold", "withdrawn"];
+const LISTING_STATUSES = ["available", "reserved", "blocked", "under_contract", "sold", "withdrawn"];
 // propertyType is free-form: admins add their own types in Sale Settings
 const SIZE_UNITS = ["sqm", "sqft", "acres", "hectares"];
 
@@ -29,6 +29,10 @@ const saleListingSchema = new mongoose.Schema(
     country: { type: String, trim: true, default: "Kenya" },
     // Standard Selling Price (label only — field name kept to avoid a system-wide rename).
     askingPrice: { type: Number, required: true, min: 0 },
+    // Recurring monthly service/management charge for this unit — used only as an input to a charge
+    // type's "monthly_fee_multiple" calculation rule (see SaleSettings.js's chargeTypeSchema); has no
+    // other effect anywhere in the system.
+    monthlyServiceCharge: { type: Number, min: 0, default: null },
     // Approved Selling Price. null = no discount approved, i.e. the standard price is the
     // approved price (read everywhere as `approvedPrice ?? askingPrice`). Only ever written by
     // listingsController.approveListingPrice — never through the generic update body.

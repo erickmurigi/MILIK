@@ -82,6 +82,8 @@ export const getDashboardStats = async (req, res, next) => {
         .limit(5)
         .populate("listing", "title listingNumber propertyType")
         .populate("buyer", "fullName buyerNumber")
+        // The Recent Deals table shows each deal's agent — without this it always read "—"
+        .populate("agent", "fullName agentNumber")
         .lean(),
       SaleListing.find({ business, status: { $in: ["available", "reserved"] }, ...sc.listing })
         .sort({ createdAt: -1 })

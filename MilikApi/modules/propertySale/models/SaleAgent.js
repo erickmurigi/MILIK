@@ -28,6 +28,12 @@ const saleAgentSchema = new mongoose.Schema(
 
 saleAgentSchema.index({ business: 1, agentNumber: 1 }, { unique: true });
 saleAgentSchema.index({ business: 1, status: 1 });
+// One login ↔ one agent per company. Two agents on one login made the "own records" scope pick one of them
+// arbitrarily (attachAgentScope uses findOne), hiding the other agent's customers from that login.
+saleAgentSchema.index(
+  { business: 1, userId: 1 },
+  { unique: true, partialFilterExpression: { userId: { $type: "objectId" } } }
+);
 saleAgentSchema.index({ business: 1, createdAt: -1 });
 saleAgentSchema.index({ business: 1, fullName: "text", agentNumber: "text", phone: "text", email: "text" }, { default_language: "none" });
 

@@ -13,6 +13,7 @@ import { andInto, wordsSearchFilter } from "../services/saleSearch.js";
 import { sendAdHocSms, sendAdHocEmail } from "../../../services/communicationService.js";
 import SaleAgent from "../models/SaleAgent.js";
 import { sendPushToUsers } from "../../../utils/pushNotify.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const notifyAgentOfLead = (agentId, lead) => {
   if (!agentId) return;
@@ -49,6 +50,7 @@ const fillPlaceholders = (text, vars) =>
 const sanitizeLeadBody = (body = {}) => ({
   ...body,
   assignedAgent:    body.assignedAgent    || null,
+  interestedProject: body.interestedProject || null,
   nextFollowUpDate: body.nextFollowUpDate || null,
   lastContactDate:  body.lastContactDate  || null,
   budgetMin: body.budgetMin !== "" && body.budgetMin != null ? Number(body.budgetMin) || 0 : 0,
@@ -61,13 +63,14 @@ const sanitizeLeadBody = (body = {}) => ({
 export const listLeads = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const { search = "", status = "", source = "", agent = "", overdueOnly = "", createdFrom = "", createdTo = "", page = 1, limit = 50 } = req.query;
+    const { search = "", status = "", source = "", customerType = "", agent = "", overdueOnly = "", createdFrom = "", createdTo = "", page = 1, limit = 50 } = req.query;
     const pageNum  = Math.max(parseInt(page,  10) || 1, 1);
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
 
     const filter = { business };
     if (status) filter.status = status;
     if (source) filter.source = source;
+    if (customerType) filter.customerType = customerType;
     if (req.saleAgentId) filter.assignedAgent = req.saleAgentId;
     else if (agent) filter.assignedAgent = agent;
     if (overdueOnly === "1") {
@@ -174,6 +177,16 @@ export const updateLead = async (req, res, next) => {
     if (!lead) return next(createError(404, "Lead not found"));
     if ("assignedAgent" in updates && String(updates.assignedAgent || "") !== String(previousAgent || "")) {
       notifyAgentOfLead(lead.assignedAgent?._id || lead.assignedAgent, lead);
+      // Ownership history (who moved the lead, from whom, to whom, why) — same audit trail as buyers
+      const fromName = previousAgent ? (await SaleAgent.findById(previousAgent).select("fullName").lean())?.fullName : null;
+      const reason = String(req.body?.assignmentReason || "").trim();
+      await logAuditEvent({
+        req, company: business, action: "propertySale.leads.reassign", category: "propertySale",
+        targetType: "SaleLead", targetId: lead._id, targetName: lead.leadNumber,
+        message: `Moved lead ${lead.fullName} from ${fromName || "Unassigned"} to ${lead.assignedAgent?.fullName || "Unassigned"}${reason ? ` — ${reason}` : ""}`,
+        changes: [{ field: "assignedAgent", from: previousAgent ? String(previousAgent) : null, to: updates.assignedAgent ? String(updates.assignedAgent) : null }],
+        metadata: { reason },
+      });
     }
     res.status(200).json(lead);
   } catch (err) { next(err); }
@@ -243,6 +256,15 @@ export const convertLead = async (req, res, next) => {
         idNumber,
         notes:      lead.notes,
         kycStatus:  "pending",
+        // Phileo's extra customer-profile fields carry straight across (spec 1.2) — nationality only
+        // overrides the buyer's "Kenyan" default when the lead actually set one.
+        ...(lead.nationality ? { nationality: lead.nationality } : {}),
+        customerType:          lead.customerType || "",
+        interestedProject:     lead.interestedProject || null,
+        preferredUnitType:     lead.preferredUnitType || "",
+        purchaseRequirements:  lead.purchaseRequirements || "",
+        // The customer stays with the sales agent who owned the lead
+        assignedAgent: lead.assignedAgent || req.saleAgentId || null,
         createdBy:  userId,
         updatedBy:  userId,
       });
@@ -368,7 +390,14 @@ export const convertLeadToOffer = async (req, res, next) => {
           business, buyerNumber,
           fullName: lead.fullName, phone: lead.phone, email: lead.email,
           source: buyerSourceFor(lead.source), idNumber, notes: lead.notes,
+          assignedAgent: lead.assignedAgent || req.saleAgentId || null,
           kycStatus: "pending", createdBy: userId, updatedBy: userId,
+          // Phileo's extra customer-profile fields carry straight across (spec 1.2)
+          ...(lead.nationality ? { nationality: lead.nationality } : {}),
+          customerType:          lead.customerType || "",
+          interestedProject:     lead.interestedProject || null,
+          preferredUnitType:     lead.preferredUnitType || "",
+          purchaseRequirements:  lead.purchaseRequirements || "",
         });
         createdBuyerId = buyer._id;
         await SaleLead.updateOne({ _id: lead._id, business }, { $set: { convertedBuyer: buyer._id } });

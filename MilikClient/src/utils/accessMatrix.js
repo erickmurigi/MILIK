@@ -276,6 +276,8 @@ export const ACCESS_SECTIONS = [
       { resource: 'sale-buyer-statements', action: 'view',    label: 'View buyer statements',          moduleKey: 'propertySale' },
       { resource: 'sale-buyer-statements', action: 'create',  label: 'Generate buyer statements',      moduleKey: 'propertySale' },
       { resource: 'sale-buyer-statements', action: 'approve', label: 'Approve / reverse buyer statements', moduleKey: 'propertySale' },
+      { resource: 'sale-owner-payouts',    action: 'view',    label: 'View owner payouts',             moduleKey: 'propertySale' },
+      { resource: 'sale-owner-payouts',    action: 'create',  label: 'Record owner payouts',           moduleKey: 'propertySale' },
       { resource: 'sale-advocates',   action: 'view',    label: 'View conveyancing advocates',    moduleKey: 'propertySale' },
       { resource: 'sale-advocates',   action: 'create',  label: 'Add advocates',                  moduleKey: 'propertySale' },
       { resource: 'sale-advocates',   action: 'update',  label: 'Update / remove advocates',      moduleKey: 'propertySale' },
@@ -306,6 +308,7 @@ export const ACCESS_SECTIONS = [
       { resource: 'sale-crm-activities', action: 'update', label: 'Update / remove activities',   moduleKey: 'propertySale' },
       { resource: 'sale-dashboard',   action: 'view',    label: 'View Property Sales dashboard',  moduleKey: 'propertySale' },
       { resource: 'sale-reports',     action: 'view',    label: 'View / export sale reports',     moduleKey: 'propertySale' },
+      { resource: 'sale-records',     action: 'viewAll', label: "See every sales agent's leads, buyers, offers, deals and payments (for a login that is also a sales agent; others always see all)", moduleKey: 'propertySale' },
     ],
   },
 

@@ -62,7 +62,7 @@ const OUTCOME_COLORS = {
 };
 const ACT_ICONS = { call: "📞", email: "✉️", meeting: "🤝", site_visit: "🏠", whatsapp: "💬", note: "📝", follow_up: "🔔" };
 
-const blankLead      = { fullName: "", phone: "", email: "", source: "walk_in", status: "new", assignedAgent: "", budgetMin: "", budgetMax: "", notes: "", lostReason: "", nextFollowUpDate: "" };
+const blankLead      = { fullName: "", phone: "", email: "", source: "walk_in", status: "new", assignedAgent: "", budgetMin: "", budgetMax: "", notes: "", lostReason: "", nextFollowUpDate: "", nationality: "", customerType: "", interestedProject: "", preferredUnitType: "", purchaseRequirements: "" };
 const blankOfferForm = { listing: "", offerAmount: "", validityDate: "", agent: "", notes: "" };
 
 // "walk_in" -> "Walk In" (matches the placeholder catalog's examples)
@@ -90,7 +90,7 @@ const rowClassName = (row) => isOld(row.nextFollowUpDate, row.status) ? "border-
 // Modals below own their form state so keystrokes never re-render the page, table or detail panel.
 // Submit handlers stay in the page (they own the in-flight `saving` guards); each modal hands its current form up on submit.
 
-function LeadFormModal({ editingId, initial, saving, sourceOptions, statusOptions, agentOptions, onClose, onSubmit }) {
+function LeadFormModal({ editingId, initial, saving, sourceOptions, statusOptions, agentOptions, customerTypeOptions, projectOptions, useProjects, unitTypeOptions, onClose, onSubmit }) {
   const T = useTerms("saleLead", "saleAgent");
   const [form, setForm] = useState(initial);
   return (
@@ -163,6 +163,51 @@ function LeadFormModal({ editingId, initial, saving, sourceOptions, statusOption
               <input value={form.lostReason} onChange={(e) => setForm((f) => ({ ...f, lostReason: e.target.value }))} className={`${modalInputCls} h-8`} />
             </div>
           )}
+          <div>
+            <label className={labelClass}>Nationality</label>
+            <input value={form.nationality} onChange={(e) => setForm((f) => ({ ...f, nationality: e.target.value }))} className={`${modalInputCls} h-8`} />
+          </div>
+          <div>
+            <label className={labelClass}>Customer Type</label>
+            <AppSelect
+              value={form.customerType}
+              onChange={(v) => setForm((f) => ({ ...f, customerType: v ?? "" }))}
+              options={customerTypeOptions}
+              placeholder="— Select —"
+              clearable
+              size="md"
+            />
+          </div>
+          {useProjects && (
+            <div>
+              <label className={labelClass}>Interested Project</label>
+              <AppSelect
+                value={form.interestedProject}
+                onChange={(v) => setForm((f) => ({ ...f, interestedProject: v ?? "" }))}
+                options={projectOptions}
+                placeholder="— None —"
+                searchable
+                clearable
+                size="md"
+              />
+            </div>
+          )}
+          <div>
+            <label className={labelClass}>Preferred Unit Type</label>
+            <AppSelect
+              value={form.preferredUnitType}
+              onChange={(v) => setForm((f) => ({ ...f, preferredUnitType: v ?? "" }))}
+              options={unitTypeOptions}
+              placeholder="— Select —"
+              searchable
+              clearable
+              size="md"
+            />
+          </div>
+          <div className="col-span-2">
+            <label className={labelClass}>Purchase Requirements</label>
+            <textarea rows={2} value={form.purchaseRequirements} onChange={(e) => setForm((f) => ({ ...f, purchaseRequirements: e.target.value }))} className={`${modalInputCls} resize-none`} />
+          </div>
           <div className="col-span-2">
             <label className={labelClass}>Notes</label>
             <textarea rows={3} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} className={`${modalInputCls} resize-none`} />
@@ -316,6 +361,7 @@ export default function SaleLeads() {
   const debSearch                     = useDebounce(search, 400);
   const [statusFilter, setStatus]     = useTabState("/sale/crm/leads:statusFilter", "");
   const [sourceFilter, setSource]     = useTabState("/sale/crm/leads:sourceFilter", "");
+  const [customerTypeFilter, setCustomerTypeFilter] = useTabState("/sale/crm/leads:customerTypeFilter", "");
   const [agentFilter,  setAgent]      = useTabState("/sale/crm/leads:agentFilter", "");
   const [overdueOnly,  setOverdue]    = useTabState("/sale/crm/leads:overdueOnly", false);
   const [createdFrom,  setCreatedFrom] = useTabState("/sale/crm/leads:createdFrom", "");
@@ -345,8 +391,8 @@ export default function SaleLeads() {
   const [sendingEmail, setSendingEmail] = useState(false);
 
   const { data: leadsData, isLoading, isFetching, isPlaceholderData } = useQuery({
-    queryKey: ["sale-leads", biz, debSearch, statusFilter, sourceFilter, agentFilter, overdueOnly, createdFrom, createdTo, page, pageSize],
-    queryFn:  () => saleApi.listLeads({ business: biz, search: debSearch, status: statusFilter, source: sourceFilter, agent: agentFilter, overdueOnly: overdueOnly ? "1" : "", createdFrom, createdTo, page, limit: pageSize }),
+    queryKey: ["sale-leads", biz, debSearch, statusFilter, sourceFilter, customerTypeFilter, agentFilter, overdueOnly, createdFrom, createdTo, page, pageSize],
+    queryFn:  () => saleApi.listLeads({ business: biz, search: debSearch, status: statusFilter, source: sourceFilter, customerType: customerTypeFilter, agent: agentFilter, overdueOnly: overdueOnly ? "1" : "", createdFrom, createdTo, page, limit: pageSize }),
     enabled:  !!biz,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey?.[1] === biz ? prev : undefined),
     staleTime: 30_000,
@@ -363,6 +409,18 @@ export default function SaleLeads() {
 
   const settingStages  = useMemo(() => (saleSettings?.pipelineStages ?? []).filter((s) => s.isActive !== false).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [saleSettings]);
   const settingSources = useMemo(() => (saleSettings?.leadSources    ?? []).filter((s) => s.isActive !== false), [saleSettings]);
+  const settingCustomerTypes = useMemo(() => (saleSettings?.customerTypes ?? []).filter((s) => s.isActive !== false), [saleSettings]);
+  const settingPropertyTypes = useMemo(() => (saleSettings?.propertyTypes ?? []).filter((s) => s.isActive !== false), [saleSettings]);
+  const CUSTOMER_TYPE_OPTIONS = useMemo(() => settingCustomerTypes.map((s) => ({ value: s.name, label: s.name })), [settingCustomerTypes]);
+  const UNIT_TYPE_OPTIONS = useMemo(() => settingPropertyTypes.map((s) => ({ value: s.name, label: s.name })), [settingPropertyTypes]);
+
+  const { data: projectsData } = useQuery({
+    queryKey: ["sale-projects-ref", biz],
+    queryFn:  () => saleApi.listProjects({ business: biz, status: "active", limit: 200 }),
+    enabled:  !!biz && Boolean(saleSettings?.useProjects),
+    staleTime: 5 * 60_000,
+  });
+  const PROJECT_OPTIONS = useMemo(() => (projectsData?.data ?? []).map((p) => ({ value: p._id, label: p.name })), [projectsData]);
 
   const LEAD_STATUS_OPTIONS = useMemo(() => settingStages.length
     ? settingStages.map((s) => ({ value: nameToValue(s.name), label: s.name }))
@@ -449,6 +507,9 @@ export default function SaleLeads() {
         budgetMin: lead.budgetMin || "", budgetMax: lead.budgetMax || "",
         notes: lead.notes || "", lostReason: lead.lostReason || "",
         nextFollowUpDate: lead.nextFollowUpDate ? new Date(lead.nextFollowUpDate).toISOString().slice(0, 10) : "",
+        nationality: lead.nationality || "", customerType: lead.customerType || "",
+        interestedProject: lead.interestedProject?._id || lead.interestedProject || "",
+        preferredUnitType: lead.preferredUnitType || "", purchaseRequirements: lead.purchaseRequirements || "",
       },
     });
   }, []);
@@ -979,6 +1040,10 @@ export default function SaleLeads() {
           sourceOptions={LEAD_SOURCE_OPTIONS}
           statusOptions={LEAD_STATUS_FORM_OPTIONS}
           agentOptions={agentOptions}
+          customerTypeOptions={CUSTOMER_TYPE_OPTIONS}
+          projectOptions={PROJECT_OPTIONS}
+          useProjects={Boolean(saleSettings?.useProjects)}
+          unitTypeOptions={UNIT_TYPE_OPTIONS}
           onClose={() => setLeadModal(null)}
           onSubmit={handleSave}
         />

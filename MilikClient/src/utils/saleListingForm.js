@@ -3,7 +3,7 @@ import { todayISO } from "../services/propertySaleApi";
 export const blankListingForm = (propertyType = "plot") => ({
   title: "", propertyType, description: "", size: "", sizeUnit: "sqm",
   netArea: "", balconyArea: "",
-  location: "", town: "", county: "", country: "Kenya", askingPrice: "",
+  location: "", town: "", county: "", country: "Kenya", askingPrice: "", monthlyServiceCharge: "",
   negotiable: true, titleDeedAvailable: false, titleDeedNumber: "",
   assignedAgent: "", assignedAdvocate: "", listedDate: todayISO(), amenities: "", notes: "",
   unitNumber: "", block: "", floor: "", attributes: {},
@@ -17,7 +17,7 @@ export const listingFormFromRow = (row) => ({
   netArea: row.netArea ?? "", balconyArea: row.balconyArea || "",
   location: row.location || "",
   town: row.town || "", county: row.county || "", country: row.country || "Kenya",
-  askingPrice: row.askingPrice || "", negotiable: row.negotiable !== false,
+  askingPrice: row.askingPrice || "", monthlyServiceCharge: row.monthlyServiceCharge ?? "", negotiable: row.negotiable !== false,
   titleDeedAvailable: row.titleDeedAvailable || false,
   titleDeedNumber: row.titleDeedNumber || "",
   assignedAgent: row.assignedAgent?._id || row.assignedAgent || "",

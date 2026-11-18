@@ -18,7 +18,15 @@ router.get("/:id", requireCompanyPermission("sale-deals", "view", "propertySale"
 router.post("/", requireCompanyPermission("sale-deals", "create", "propertySale"), createDeal);
 router.post("/from-offer/:offerId", requireCompanyPermission("sale-deals", "create", "propertySale"), createDealFromOffer);
 router.put("/:id", requireCompanyPermission("sale-deals", "update", "propertySale"), updateDeal);
-router.patch("/:id/legal-status", requireCompanyPermission("sale-deals", "update", "propertySale"), updateLegalStatus);
+// Confirming "Signed/Executed — Lawyer Confirmed" needs the more sensitive "process" permission (same
+// tier as closing/cancelling a deal) — every other legal-status transition only needs ordinary
+// "update". The action resolves per-request from the body, same pattern requireCompanyPermission
+// already supports for expense requisitions' single submit/approve/reject/cancel route.
+router.patch(
+  "/:id/legal-status",
+  requireCompanyPermission("sale-deals", (req) => (req.body?.status === "signed_confirmed" ? "process" : "update"), "propertySale"),
+  updateLegalStatus
+);
 router.patch("/:id/close", requireCompanyPermission("sale-deals", "process", "propertySale"), closeDeal);
 router.patch("/:id/cancel", requireCompanyPermission("sale-deals", "process", "propertySale"), cancelDeal);
 router.delete("/:id", requireCompanyPermission("sale-deals", "delete", "propertySale"), deleteDeal);

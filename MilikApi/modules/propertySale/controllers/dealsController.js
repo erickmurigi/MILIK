@@ -25,7 +25,7 @@ import {
   forfeitDepositIncome,
   postStampDutyEntry,
 } from "../services/propertySaleAccountingService.js";
-import { sumPaidForDeal, sumPaidByChargeType } from "../services/dealProgress.js";
+import { sumPaidForDeal, sumPaidByChargeType, PURCHASE_PRICE_PAID_EXPR, UNAPPLIED_PAID_EXPR } from "../services/dealProgress.js";
 import { applyAdditionalCharges } from "../services/chargeTypes.js";
 import SaleSettings from "../models/SaleSettings.js";
 import { calcWithholding, clampWhtRate } from "../../../utils/withholdingTax.js";
@@ -34,7 +34,7 @@ import Company from "../../../models/Company.js";
 import { sendPushToUsers } from "../../../utils/pushNotify.js";
 import { sendAdHocSms, sendAdHocEmail } from "../../../services/communicationService.js";
 import { deleteDocumentFile } from "../middleware/dealDocumentUpload.js";
-import { agentFilter } from "../middleware/agentScope.js";
+import { agentFilter, canAccessBuyer } from "../middleware/agentScope.js";
 import { advocateProjectFilter } from "../middleware/advocateScope.js";
 import { andInto, searchWords, wordsSearchFilter } from "../services/saleSearch.js";
 import { round2 } from "../../../utils/math.js";
@@ -222,7 +222,7 @@ const sanitizeDealBody = (body) => {
 
 const populateDeal = (query) =>
   query
-    .populate("listing", "title listingNumber propertyType askingPrice location town county size sizeUnit status")
+    .populate("listing", "title listingNumber propertyType askingPrice location town county size sizeUnit status grossArea monthlyServiceCharge")
     .populate("buyer", "fullName buyerNumber phone email")
     .populate("agent", "fullName agentNumber phone commissionRate commissionType")
     .populate("advocate", "fullName advocateNumber firm phone")
@@ -350,15 +350,20 @@ export const listDeals = async (req, res, next) => {
       SaleDeal.countDocuments(filter),
     ]);
     const dealIds = deals.map((d) => d._id);
+    // Counts only the purchase-price-allocated portion of each payment (see PURCHASE_PRICE_PAID_EXPR's
+    // own comment) — must match sumPaidForDeal/computeTotals below, or a payment that also allocates to
+    // an additional charge (a deposit, a fee) would inflate this list's Paid/Balance beyond what the
+    // deal detail panel and every other screen already show for the exact same deal.
     const paymentTotals = dealIds.length
       ? await SalePayment.aggregate([
           { $match: { business: new mongoose.Types.ObjectId(String(business)), deal: { $in: dealIds }, status: "paid" } },
-          { $group: { _id: "$deal", totalPaid: { $sum: "$amount" } } },
+          { $group: { _id: "$deal", totalPaid: { $sum: PURCHASE_PRICE_PAID_EXPR }, unapplied: { $sum: UNAPPLIED_PAID_EXPR } } },
         ])
       : [];
-    const totalsMap = Object.fromEntries(paymentTotals.map((p) => [String(p._id), p.totalPaid]));
+    const totalsMap = Object.fromEntries(paymentTotals.map((p) => [String(p._id), p]));
     const data = deals.map((d) => {
-      const row = { ...d, ...dealTotals(d, totalsMap[String(d._id)] || 0) };
+      const totals = totalsMap[String(d._id)];
+      const row = { ...d, ...dealTotals(d, totals?.totalPaid || 0), unappliedCredit: round2(totals?.unapplied || 0) };
       return req.saleAdvocateId ? hideCommissionFields(row) : row;
     });
     res.status(200).json({ data, total, page, pages: Math.ceil(total / limit) });
@@ -375,13 +380,19 @@ export const getDeal = async (req, res, next) => {
     if (!deal) return next(createError(404, "Deal not found"));
     const totalPaid = deal.collectionMode === "deposit_only" ? 0 : await computeTotals(business, deal._id);
     let row = { ...deal, ...dealTotals(deal, totalPaid) };
-    // Per-charge-type paid breakdown — only meaningful (and only computed) once this deal actually
-    // has additional charges; every deal without any looks exactly as it always has.
-    if (deal.additionalCharges?.length) {
+    // Per-charge-type paid breakdown (only meaningful once this deal has additional charges — every
+    // deal without any looks exactly as it always has) and any "unapplied" credit a payment exceeding
+    // every current obligation was allocated to (see chargeTypes.js's UNAPPLIED_CHARGE_TYPE_CODE) —
+    // both read from the one aggregate, deposit-only deals excluded since they never record a payment
+    // through this flow at all.
+    if (deal.collectionMode !== "deposit_only") {
       const paidByChargeType = await sumPaidByChargeType(business, deal._id);
-      row.chargesPaid = Object.fromEntries(
-        deal.additionalCharges.map((c) => [c.chargeType, round2(paidByChargeType.get(c.chargeType) || 0)])
-      );
+      if (deal.additionalCharges?.length) {
+        row.chargesPaid = Object.fromEntries(
+          deal.additionalCharges.map((c) => [c.chargeType, round2(paidByChargeType.get(c.chargeType) || 0)])
+        );
+      }
+      row.unappliedCredit = round2(paidByChargeType.get("unapplied") || 0);
     }
     res.status(200).json(req.saleAdvocateId ? hideCommissionFields(row) : row);
   } catch (err) {
@@ -416,6 +427,8 @@ export const createDeal = async (req, res, next) => {
     if (listing.status === "sold") return next(createError(400, "This listing is already sold"));
     if (listing.status === "under_contract") return next(createError(400, "This listing already has an active deal"));
     if (!buyer) return next(createError(400, "Buyer not found"));
+    // A sales agent can only open deals for their own customers (see agentScope.canAccessBuyer)
+    if (!(await canAccessBuyer(req, business, buyer._id))) return next(createError(400, "Buyer not found"));
     if (agentId && !agent) return next(createError(400, "Agent not found"));
     if (advocateId && !advocate) return next(createError(400, "Advocate not found"));
     if (offerId) {

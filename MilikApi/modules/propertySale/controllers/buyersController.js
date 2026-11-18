@@ -1,34 +1,62 @@
+import mongoose from "mongoose";
 import { createError } from "../../../utils/error.js";
 import SaleBuyer from "../models/SaleBuyer.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SaleLead from "../models/SaleLead.js";
 import SaleOffer from "../models/SaleOffer.js";
+import SaleAgent from "../models/SaleAgent.js";
 import Company from "../../../models/Company.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { sendAdHocSms, sendAdHocEmail } from "../../../services/communicationService.js";
 import { deleteDocumentFile } from "../middleware/buyerDocumentUpload.js";
 import { ownAdvocateBuyerIds } from "../middleware/advocateScope.js";
+import { ownBuyerFilter } from "../middleware/agentScope.js";
 import { andInto } from "../services/saleSearch.js";
+import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const fillPlaceholders = (text, vars) =>
   String(text || "").replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => vars[k] ?? `{${k}}`);
 
+// Every buyer lookup goes through this: the caller's company, plus the advocate scope (only buyers on the
+// advocate's own deals) and the agent scope (only the sales agent's own customers — agentScope.ownBuyerFilter).
+// A buyer outside the scope behaves exactly like one that doesn't exist (404), so ids can't be probed.
+const scopedBuyerFilter = async (req, business, base = {}) => {
+  const filter = { business, ...base };
+  if (req.saleAdvocateId) andInto(filter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
+  if (req.saleAgentId) andInto(filter, await ownBuyerFilter(req, business));
+  return filter;
+};
+
+// Fields a client may write. KYC files have their own upload/remove endpoints; numbering and audit fields are
+// server-owned; assignedAgent is handled separately below.
+const BUYER_FIELDS = ["fullName", "idNumber", "phone", "email", "address", "nationality", "source", "kycStatus", "kycDocuments", "notes"];
+const pickBuyerFields = (body = {}) => Object.fromEntries(Object.entries(body).filter(([k]) => BUYER_FIELDS.includes(k)));
+
+const assertAgentInBusiness = async (business, agentId) => {
+  if (!agentId) return null;
+  if (!mongoose.Types.ObjectId.isValid(String(agentId))) return "Choose a valid sales agent";
+  const ok = await SaleAgent.exists({ _id: agentId, business });
+  return ok ? null : "That sales agent doesn't belong to this company";
+};
+
 export const listBuyers = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const { search = "", source = "", kycStatus = "", page = 1, limit = 50 } = req.query;
+    const { search = "", source = "", kycStatus = "", customerType = "", assignedAgent = "", page = 1, limit = 50 } = req.query;
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
-    const filter = { business };
-    if (source) filter.source = source;
-    if (kycStatus) filter.kycStatus = kycStatus;
-    if (search.trim()) {
-      filter.$text = { $search: search.trim() };
-    }
-    // advocate-scoped user (mandatory, ungated) can only see buyers reachable through their own deals
-    if (req.saleAdvocateId) andInto(filter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
+    const base = {};
+    if (source) base.source = source;
+    if (kycStatus) base.kycStatus = kycStatus;
+    if (customerType) base.customerType = customerType;
+    // "none" lists customers nobody owns yet, so a manager can work through and assign them
+    if (assignedAgent === "none") base.assignedAgent = null;
+    else if (assignedAgent && mongoose.Types.ObjectId.isValid(String(assignedAgent))) base.assignedAgent = assignedAgent;
+    if (search.trim()) base.$text = { $search: search.trim() };
+    const filter = await scopedBuyerFilter(req, business, base);
     const [buyers, total] = await Promise.all([
-      SaleBuyer.find(filter).sort({ createdAt: -1 }).skip((pageNum - 1) * limitNum).limit(limitNum).lean(),
+      SaleBuyer.find(filter).sort({ createdAt: -1 }).skip((pageNum - 1) * limitNum).limit(limitNum)
+        .populate("assignedAgent", "fullName agentNumber").lean(),
       SaleBuyer.countDocuments(filter),
     ]);
     res.status(200).json({ data: buyers, total, page: pageNum, pages: Math.ceil(total / limitNum) || 1 });
@@ -40,9 +68,8 @@ export const listBuyers = async (req, res, next) => {
 export const getBuyer = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const filter = { _id: req.params.id, business };
-    if (req.saleAdvocateId) andInto(filter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
-    const buyer = await SaleBuyer.findOne(filter).lean();
+    const buyer = await SaleBuyer.findOne(await scopedBuyerFilter(req, business, { _id: req.params.id }))
+      .populate("assignedAgent", "fullName agentNumber").lean();
     if (!buyer) return next(createError(404, "Buyer not found"));
     res.status(200).json(buyer);
   } catch (err) {
@@ -54,15 +81,21 @@ export const createBuyer = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
+    // A sales agent's new buyer is always their own; a manager may assign anyone (or leave it unassigned).
+    const assignedAgent = req.saleAgentId || req.body?.assignedAgent || null;
+    const agentErr = await assertAgentInBusiness(business, assignedAgent);
+    if (agentErr) return next(createError(400, agentErr));
     const buyerNumber = await generateSequentialNumber(SaleBuyer, business, "BYR");
     const buyer = await SaleBuyer.create({
-      ...req.body,
+      ...pickBuyerFields(req.body),
+      assignedAgent,
       business,
       buyerNumber,
       createdBy: userId,
       updatedBy: userId,
     });
-    res.status(201).json(buyer);
+    // Same shape as list/get/update (agent populated), so the client never handles two shapes
+    res.status(201).json(await SaleBuyer.findById(buyer._id).populate("assignedAgent", "fullName agentNumber").lean());
   } catch (err) {
     next(err);
   }
@@ -72,16 +105,87 @@ export const updateBuyer = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const { business: _b, buyerNumber: _n, createdBy: _c, ...updates } = req.body;
-    const updateFilter = { _id: req.params.id, business };
-    if (req.saleAdvocateId) andInto(updateFilter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
+    const updates = pickBuyerFields(req.body);
+    const current = await SaleBuyer.findOne(await scopedBuyerFilter(req, business, { _id: req.params.id }))
+      .select("_id buyerNumber fullName assignedAgent").lean();
+    if (!current) return next(createError(404, "Buyer not found"));
+
+    // Changing who owns a customer: managers only (a scoped sales agent can't hand customers around or
+    // take them), with a reason whenever a customer moves from one agent to another — it goes on the audit log.
+    let reassignment = null;
+    if ("assignedAgent" in (req.body || {})) {
+      const to = req.body.assignedAgent || null;
+      const from = current.assignedAgent || null;
+      if (String(to || "") !== String(from || "")) {
+        if (req.saleAgentId) return next(createError(403, "Only a sales manager can change a customer's sales agent"));
+        const agentErr = await assertAgentInBusiness(business, to);
+        if (agentErr) return next(createError(400, agentErr));
+        const reason = String(req.body.assignmentReason || "").trim();
+        if (from && !reason) return next(createError(400, "Give a reason for moving this customer to another sales agent"));
+        updates.assignedAgent = to;
+        reassignment = { from, to, reason };
+      }
+    }
+
     const buyer = await SaleBuyer.findOneAndUpdate(
-      updateFilter,
+      { _id: current._id, business },
       { ...updates, updatedBy: userId },
       { new: true, runValidators: true }
-    ).lean();
+    ).populate("assignedAgent", "fullName agentNumber").lean();
     if (!buyer) return next(createError(404, "Buyer not found"));
+
+    if (reassignment) {
+      const names = await SaleAgent.find({ _id: { $in: [reassignment.from, reassignment.to].filter(Boolean) } }).select("fullName").lean();
+      const nameOf = (id) => names.find((a) => String(a._id) === String(id))?.fullName || "Unassigned";
+      await logAuditEvent({
+        req, company: business, action: "propertySale.buyers.reassign", category: "propertySale",
+        targetType: "SaleBuyer", targetId: buyer._id, targetName: buyer.buyerNumber,
+        message: `Moved customer ${buyer.fullName} from ${nameOf(reassignment.from)} to ${nameOf(reassignment.to)}${reassignment.reason ? ` — ${reassignment.reason}` : ""}`,
+        changes: [{ field: "assignedAgent", from: reassignment.from ? String(reassignment.from) : null, to: reassignment.to ? String(reassignment.to) : null }],
+        metadata: { reason: reassignment.reason },
+      });
+    }
     res.status(200).json(buyer);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Bulk assign (managers only — the route blocks own-records-only agents): give the selected customers to one
+// sales agent, or unassign them. A reason is required whenever a customer already owned by a different agent
+// moves; every moved customer gets its own audit entry, so each buyer's ownership history stays complete.
+export const assignBuyers = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String))]
+      .filter((id) => mongoose.Types.ObjectId.isValid(id));
+    if (!ids.length) return next(createError(400, "Select at least one customer"));
+    if (ids.length > 500) return next(createError(400, "Assign at most 500 customers at a time"));
+    const to = req.body?.assignedAgent || null;
+    const agentErr = await assertAgentInBusiness(business, to);
+    if (agentErr) return next(createError(400, agentErr));
+    const reason = String(req.body?.reason || "").trim();
+
+    const buyers = await SaleBuyer.find({ _id: { $in: ids }, business }).select("_id buyerNumber fullName assignedAgent").lean();
+    const moving = buyers.filter((b) => String(b.assignedAgent || "") !== String(to || ""));
+    if (moving.some((b) => b.assignedAgent) && !reason) {
+      return next(createError(400, "Some of these customers already belong to another sales agent — give a reason for moving them"));
+    }
+    if (moving.length) {
+      await SaleBuyer.updateMany({ _id: { $in: moving.map((b) => b._id) }, business }, { $set: { assignedAgent: to, updatedBy: userId } });
+      const agentIds = [...new Set([to, ...moving.map((b) => b.assignedAgent)].filter(Boolean).map(String))];
+      const names = new Map((await SaleAgent.find({ _id: { $in: agentIds } }).select("fullName").lean()).map((a) => [String(a._id), a.fullName]));
+      const nameOf = (id) => (id ? names.get(String(id)) || "Unknown agent" : "Unassigned");
+      await Promise.all(moving.map((b) => logAuditEvent({
+        req, company: business, action: "propertySale.buyers.reassign", category: "propertySale",
+        targetType: "SaleBuyer", targetId: b._id, targetName: b.buyerNumber,
+        message: `Moved customer ${b.fullName} from ${nameOf(b.assignedAgent)} to ${nameOf(to)}${reason ? ` — ${reason}` : ""} (bulk assign)`,
+        changes: [{ field: "assignedAgent", from: b.assignedAgent ? String(b.assignedAgent) : null, to: to ? String(to) : null }],
+        metadata: { reason, bulk: true },
+      })));
+    }
+    res.status(200).json({ updated: moving.length, unchanged: buyers.length - moving.length, notFound: ids.length - buyers.length });
   } catch (err) {
     next(err);
   }
@@ -90,9 +194,7 @@ export const updateBuyer = async (req, res, next) => {
 export const deleteBuyer = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const deleteFilter = { _id: req.params.id, business };
-    if (req.saleAdvocateId) andInto(deleteFilter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
-    const buyer = await SaleBuyer.findOne(deleteFilter);
+    const buyer = await SaleBuyer.findOne(await scopedBuyerFilter(req, business, { _id: req.params.id }));
     if (!buyer) return next(createError(404, "Buyer not found"));
 
     const [deals, offers] = await Promise.all([
@@ -120,9 +222,7 @@ export const deleteBuyer = async (req, res, next) => {
 export const sendBuyerSms = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const smsFilter = { _id: req.params.id, business };
-    if (req.saleAdvocateId) andInto(smsFilter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
-    const buyer = await SaleBuyer.findOne(smsFilter).lean();
+    const buyer = await SaleBuyer.findOne(await scopedBuyerFilter(req, business, { _id: req.params.id })).lean();
     if (!buyer) return next(createError(404, "Buyer not found"));
     const phone = String(req.body.phone || buyer.phone || "").trim();
     const body  = String(req.body.body || "").trim();
@@ -138,10 +238,8 @@ export const sendBuyerSms = async (req, res, next) => {
 export const sendBuyerEmail = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const emailFilter = { _id: req.params.id, business };
-    if (req.saleAdvocateId) andInto(emailFilter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
     const [buyer, company] = await Promise.all([
-      SaleBuyer.findOne(emailFilter).lean(),
+      SaleBuyer.findOne(await scopedBuyerFilter(req, business, { _id: req.params.id })).lean(),
       Company.findById(business).select("companyName name phoneNo email").lean(),
     ]);
     if (!buyer) return next(createError(404, "Buyer not found"));
@@ -181,9 +279,7 @@ export const uploadBuyerDocuments = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
     if (!req.files?.length) return next(createError(400, "No valid documents uploaded"));
-    const docFilter = { _id: req.params.id, business };
-    if (req.saleAdvocateId) andInto(docFilter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
-    const buyer = await SaleBuyer.findOne(docFilter);
+    const buyer = await SaleBuyer.findOne(await scopedBuyerFilter(req, business, { _id: req.params.id }));
     if (!buyer) {
       discardUploads();
       return next(createError(404, "Buyer not found"));
@@ -211,9 +307,7 @@ export const removeBuyerDocument = async (req, res, next) => {
     const userId = currentUserId(req);
     const { url } = req.body;
     if (!url) return next(createError(400, "Document URL required"));
-    const removeDocFilter = { _id: req.params.id, business };
-    if (req.saleAdvocateId) andInto(removeDocFilter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
-    const buyer = await SaleBuyer.findOne(removeDocFilter);
+    const buyer = await SaleBuyer.findOne(await scopedBuyerFilter(req, business, { _id: req.params.id }));
     if (!buyer) return next(createError(404, "Buyer not found"));
     const before = buyer.kycFiles.length;
     buyer.kycFiles = buyer.kycFiles.filter((f) => f.url !== url);

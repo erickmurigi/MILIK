@@ -2,29 +2,38 @@ import React from "react";
 import { FaPlus, FaTrash } from "react-icons/fa";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
+import { calcChargeAmount } from "./chargeCalc";
 
 const inputClass = "h-7 w-full border border-slate-200 bg-white px-2.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20 text-right";
 
 // A row's `key` is for React only (stable across add/remove, unlike array index) — stripped by the
 // backend's own sanitizeAdditionalCharges, which only ever reads chargeType/label/amount per row.
-const newChargeLine = (chargeTypeOptions = [], seed = {}) => ({
-  key: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-  chargeType: chargeTypeOptions[0]?.value || "",
-  label: chargeTypeOptions[0]?.label || "",
-  amount: "",
-  ...seed,
-});
+// `calcContext` (the current listing/offer's price/size/monthlyServiceCharge) lets a charge type with
+// a calculation rule suggest its amount — see chargeCalc.js. A charge type with no rule (calcMethod
+// "fixed", the default for every charge type that existed before this feature) always returns no
+// suggestion, so the row starts blank exactly as it always has.
+const newChargeLine = (chargeTypeOptions = [], calcContext, seed = {}) => {
+  const def = chargeTypeOptions[0];
+  const suggested = def ? calcChargeAmount(def, calcContext) : null;
+  return {
+    key: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    chargeType: def?.value || "",
+    label: def?.label || "",
+    amount: suggested != null ? suggested : "",
+    ...seed,
+  };
+};
 
 // Controlled editor for a deal/offer's additionalCharges — Property Purchase Price stays its own
 // dedicated field wherever this is used; this only ever edits the EXTRA charges (Water Deposit,
 // Survey Fee, etc.) riding alongside it. Renders nothing when the business has no charge types
 // configured, so an agency-model company's offer/deal form looks exactly as it did before this
 // feature existed.
-const ChargesEditor = ({ charges, onChange, chargeTypeOptions }) => {
+const ChargesEditor = ({ charges, onChange, chargeTypeOptions, calcContext }) => {
   if (!chargeTypeOptions?.length) return null;
 
   const rows = charges?.length ? charges : [];
-  const addRow = () => onChange([...rows, newChargeLine(chargeTypeOptions)]);
+  const addRow = () => onChange([...rows, newChargeLine(chargeTypeOptions, calcContext)]);
   const removeRow = (key) => onChange(rows.filter((r) => r.key !== key));
   const updateRow = (key, patch) => onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const total = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
@@ -55,11 +64,20 @@ const ChargesEditor = ({ charges, onChange, chargeTypeOptions }) => {
                       value={row.chargeType}
                       onChange={(v) => {
                         const def = chargeTypeOptions.find((o) => o.value === v);
-                        updateRow(row.key, { chargeType: v ?? "", label: def?.label || row.label });
+                        // Suggest an amount for the newly-picked type when the row doesn't already have
+                        // one — never overwrites an amount the staff already typed.
+                        const suggested = row.amount === "" || row.amount == null ? calcChargeAmount(def, calcContext) : null;
+                        updateRow(row.key, {
+                          chargeType: v ?? "", label: def?.label || row.label,
+                          ...(suggested != null && { amount: suggested }),
+                        });
                       }}
                       options={chargeTypeOptions}
                       size="sm"
                     />
+                    {chargeTypeOptions.find((o) => o.value === row.chargeType)?.allowTBA && (row.amount === "" || Number(row.amount) === 0) && (
+                      <div className="mt-0.5 text-[10px] font-semibold text-amber-600">Can be left as "To be advised" and filled in later.</div>
+                    )}
                   </td>
                   <td className="px-2 py-1.5">
                     <CurrencyInput value={row.amount} onChange={(e) => updateRow(row.key, { amount: e.target.value })} inputClassName={inputClass} prefix="" placeholder="0" />

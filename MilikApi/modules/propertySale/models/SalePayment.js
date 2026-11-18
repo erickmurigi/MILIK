@@ -41,6 +41,18 @@ const salePaymentSchema = new mongoose.Schema(
       chargeType: { type: String, required: true, trim: true },
       amount:     { type: Number, required: true, min: 0.01 },
     }],
+    // Bank slip / M-Pesa screenshot etc. attached as proof while the payment is still "pending" —
+    // evidence alone never confirms a payment (same reuse-not-blind-trust discipline as everywhere
+    // else in this module). Same shape as SaleDeal.documents.
+    attachments: [{
+      label:        { type: String, trim: true, default: "" },
+      originalName: { type: String, trim: true },
+      filename:     { type: String, trim: true },
+      mimetype:     { type: String, trim: true },
+      size:         { type: Number, default: 0 },
+      uploadedAt:   { type: Date, default: Date.now },
+      uploadedBy:   { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    }],
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },

@@ -15,6 +15,12 @@ const saleBuyerSchema = new mongoose.Schema(
     nationality: { type: String, trim: true, default: "Kenyan" },
     // Free-form: lead sources are admin-configurable in Sale Settings and carry over on conversion
     source: { type: String, trim: true, default: "walk_in" },
+    // Phileo's extra customer-profile fields (Sabaki Green Estate spec 1.2) — carried over from the
+    // lead on conversion (see leadsController.js's convertLead); same shape as the lead's own fields.
+    customerType: { type: String, trim: true, default: "" },
+    interestedProject: { type: mongoose.Schema.Types.ObjectId, ref: "SaleProject", default: null },
+    preferredUnitType: { type: String, trim: true, default: "" },
+    purchaseRequirements: { type: String, trim: true, default: "" },
     kycStatus: { type: String, enum: KYC_STATUSES, default: "pending" },
     // Legacy: a free-text label with no file behind it (kept so existing buyers' entries keep showing).
     // New uploads go into kycFiles instead — an actual file on disk, retrievable in any session.
@@ -26,6 +32,10 @@ const saleBuyerSchema = new mongoose.Schema(
       uploadedAt: { type: Date, default: Date.now },
     }],
     notes: { type: String, trim: true, default: "" },
+    // The sales agent responsible for this customer. Carried over from the lead on conversion, set to the
+    // creator when a sales agent adds the buyer, and changed only by managers (audit-logged with a reason).
+    // Drives "own records only" visibility (agentScope.ownBuyerFilter).
+    assignedAgent: { type: mongoose.Schema.Types.ObjectId, ref: "SaleAgent", default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
@@ -34,6 +44,7 @@ const saleBuyerSchema = new mongoose.Schema(
 
 saleBuyerSchema.index({ business: 1, buyerNumber: 1 }, { unique: true });
 saleBuyerSchema.index({ business: 1, createdAt: -1 });
+saleBuyerSchema.index({ business: 1, assignedAgent: 1, createdAt: -1 });
 saleBuyerSchema.index({ business: 1, fullName: "text", buyerNumber: "text", phone: "text", email: "text", idNumber: "text" }, { default_language: "none" });
 
 export default mongoose.model("SaleBuyer", saleBuyerSchema);

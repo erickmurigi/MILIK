@@ -89,9 +89,10 @@ const setup = async () => {
   return { company, user, business, call, as, project, agent, mkListing, mkBuyer, mkDeal, mkLead, mkCashbook };
 };
 
-// an agent-linked user (SaleAgent.userId) - the company default keeps such users to their own records
+// an agent-linked user (SaleAgent.userId) - the company default keeps such users to their own records.
+// Not an admin: admin access (and an explicit sale-records.viewAll grant) lifts the scope by design.
 const agentUser = async (ctx, name = "Own Agent") => {
-  const user = await createTestUser({ company: ctx.company });
+  const user = await createTestUser({ company: ctx.company, adminAccess: false });
   const agent = await SaleAgent.create({ business: ctx.business, agentNumber: `AG-${++seq}`, fullName: name, userId: user._id });
   return { user, agent, call: ctx.as(user) };
 };
@@ -133,6 +134,7 @@ describe("mobile contract: sales dashboard", () => {
     const row = d.recentDeals.find((r) => r.status === "active");
     expect(row).toMatchObject({ agreedPrice: 500_000, status: "active" });
     expect(row._id).toBeTruthy();
+    expect(row.agent?.fullName).toBeTruthy(); // the Agent column (was always "—" before agent was populated)
     expect(row.dealNumber).toMatch(/^DL-/);
     expect(row.listing.title).toMatch(/^Plot/);
     expect(row.listing.listingNumber).toMatch(/^L-/);

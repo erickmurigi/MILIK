@@ -1,12 +1,58 @@
 import React, { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { FaEdit, FaPrint, FaTimes } from "react-icons/fa";
 import { toast } from "react-toastify";
 import StatusBadge from "../../components/common/StatusBadge";
-import { saleApi } from "../../services/propertySaleApi";
+import { saleApi, fmtKES } from "../../services/propertySaleApi";
+import { fmtDate } from "../../utils/dates";
 import { LISTING_STATUS_MAP } from "../../utils/saleListingConstants";
 import SalePhotoGallery from "./SalePhotoGallery";
 
 const errorMessage = (err, fallback) => err?.response?.data?.message || fallback;
+
+// Deal-status colors mirrored from SaleDeals.jsx's own DEAL_STATUS_MAP (kept local here rather than
+// shared/exported — this is the only other place a deal status badge is rendered).
+const DEAL_STATUS_MAP = {
+  active:    "border-[#B7C9C0] bg-[#F1F6F3] text-[#0B3B2E]",
+  closed:    "border-emerald-200 bg-emerald-50 text-emerald-700",
+  cancelled: "border-slate-200 bg-slate-50 text-slate-500",
+};
+
+// Every deal this unit has ever been part of — active, closed AND cancelled (listDeals hides
+// cancelled ones by default everywhere else; includeCancelled:true is what makes this the unit's
+// FULL history, not just its current state). Phileo acceptance test 2.9.
+function ListingDealHistory({ listingId }) {
+  const { data, isLoading } = useQuery({
+    queryKey: ["sale-listing-deal-history", listingId],
+    queryFn: () => saleApi.listDeals({ listingId, includeCancelled: true, limit: 50 }),
+    enabled: !!listingId,
+    staleTime: 30_000,
+  });
+  const deals = data?.data ?? [];
+
+  if (isLoading) return null;
+  if (!deals.length) return null;
+
+  return (
+    <div className="border-b border-slate-100 px-4 py-2.5">
+      <div className="mb-1.5 text-[9px] font-black uppercase tracking-widest text-slate-400">Deal History</div>
+      <div className="flex flex-col gap-1.5">
+        {deals.map((d) => (
+          <div key={d._id} className="flex items-center justify-between gap-2 border border-slate-200 bg-slate-50 px-2 py-1.5">
+            <div className="min-w-0">
+              <div className="font-mono text-[11px] font-black text-slate-800">{d.dealNumber}</div>
+              <div className="truncate text-[10px] text-slate-500">{d.buyer?.fullName || "—"} · {fmtDate(d.dealDate)}</div>
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-0.5">
+              <StatusBadge status={d.status} map={DEAL_STATUS_MAP} />
+              <span className="text-[9px] font-bold text-slate-400">{fmtKES(d.agreedPrice)}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Right-hand detail panel for a listing or a unit (same panel on the Listings and Units pages): header, details,
@@ -77,6 +123,8 @@ export default function SaleListingPanel({
             ))}
           </div>
         </div>
+
+        <ListingDealHistory listingId={row._id} />
 
         <SalePhotoGallery images={row.images || []} busy={busy} onUpload={upload} onDelete={remove} emptyHint={emptyHint} />
       </div>

@@ -17,6 +17,8 @@ import { adminRequests, getErrorMessage as extractErrorMessage } from "../../uti
 import { createLatePenaltyRule, getChartOfAccounts, getLatePenaltyRules, updateLatePenaltyRule } from "../../redux/apiCalls";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { hasCompanyModule } from "../../utils/companyModules";
+import { OFFER_LETTER_DEFAULTS, OFFER_LETTER_PLACEHOLDERS, CHARGES_TABLE_TOKEN, fillOfferLetterPlaceholders, splitOnChargesTable } from "../../utils/saleOfferLetterTemplate";
+import { SALE_AGREEMENT_DEFAULTS, SALE_AGREEMENT_PLACEHOLDERS, PAYMENT_SCHEDULE_TOKEN, fillSaleAgreementPlaceholders, splitOnPaymentSchedule } from "../../utils/saleAgreementTemplate";
 import { toast } from "react-toastify";
 import { inventoryApi } from "../../services/inventoryApi";
 import { carWashApi, normalizeListPayload } from "../../services/carWashApi";
@@ -242,6 +244,24 @@ const TAB_CONFIG = {
     requiredModules: ["propertySale"],
     module: "propertySale",
   },
+  saleOfferLetterTemplate: {
+    label: "Offer Letter Template",
+    icon: FaCog,
+    requiredModules: ["propertySale"],
+    module: "propertySale",
+  },
+  saleTargetsAndReminders: {
+    label: "Targets & Reminders",
+    icon: FaCog,
+    requiredModules: ["propertySale"],
+    module: "propertySale",
+  },
+  saleAgreementTemplate: {
+    label: "Sale Agreement Template",
+    icon: FaCog,
+    requiredModules: ["propertySale"],
+    module: "propertySale",
+  },
   saleChargeTypes: {
     label: "Charge Types",
     icon: FaCog,
@@ -331,7 +351,7 @@ const SIDEBAR_GROUPS = [
   { label: "Accounting Defaults",      items: ["accounting"] },
   { label: "Expense Setup",            items: ["expenseCategories", "expenses"] },
   { label: "Pipeline & Leads",         items: ["saleStages", "saleSources"] },
-  { label: "Listings & Commission",    items: ["salePropertyTypes", "saleChargeTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleCommTemplates"] },
+  { label: "Listings & Commission",    items: ["salePropertyTypes", "saleChargeTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleCommTemplates", "saleOfferLetterTemplate", "saleAgreementTemplate", "saleTargetsAndReminders"] },
   { label: "Access & Mode",            items: ["saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode"] },
   { label: "POS & Receipts",           items: ["invPOSSettings"] },
   { label: "Operations",               items: ["cwOperations"] },
@@ -364,8 +384,15 @@ const emptyForms = {
   saleSources:       { name: "" },
   salePropertyTypes: { name: "", fields: [], hiddenFields: [] },
   saleCommTemplates: { name: "", channel: "sms", context: "lead", subject: "", body: "", isActive: true },
-  saleChargeTypes:   { code: "", name: "", treatment: "deposit_liability", isActive: true },
+  saleChargeTypes:   { code: "", name: "", treatment: "deposit_liability", isActive: true, calcMethod: "fixed", calcValue: null, allowTBA: false },
 };
+
+const CHARGE_CALC_METHOD_OPTIONS = [
+  { value: "fixed", label: "Fixed — staff types the amount" },
+  { value: "percentage_of_price", label: "% of the offer/deal price" },
+  { value: "per_area", label: "Rate × unit area" },
+  { value: "monthly_fee_multiple", label: "Multiple of monthly service charge" },
+];
 
 const SALE_TAB_ENDPOINTS = {
   saleStages:        "pipeline-stages",
@@ -1348,6 +1375,12 @@ const CompanySettings = () => {
   // WHT % payers deduct from agency commission they pay the company (fills the commission receipt form)
   const [receiptWhtRate, setReceiptWhtRate] = useState(0);
   const [savingReceiptWht, setSavingReceiptWht] = useState(false);
+  const [offerLetterForm, setOfferLetterForm] = useState({ body: "" });
+  const [savingOfferLetterTemplate, setSavingOfferLetterTemplate] = useState(false);
+  const [salesTargetsForm, setSalesTargetsForm] = useState({ monthlyRevenue: "", annualRevenue: "" });
+  const [savingSalesTargets, setSavingSalesTargets] = useState(false);
+  const [saleAgreementForm, setSaleAgreementForm] = useState({ body: "" });
+  const [savingSaleAgreementTemplate, setSavingSaleAgreementTemplate] = useState(false);
   const [saleAccountTemplates, setSaleAccountTemplates] = useState([]);
   const [saleAccountingDefaults, setSaleAccountingDefaults] = useState({});
   const [loadingSaleAccountTemplates, setLoadingSaleAccountTemplates] = useState(false);
@@ -1580,6 +1613,12 @@ const CompanySettings = () => {
         });
       }
       setReceiptWhtRate(Number(s?.commissionReceiptDefaults?.whtRate ?? 0));
+      setOfferLetterForm({ body: s?.offerLetterTemplate?.body ?? "" });
+      setSalesTargetsForm({
+        monthlyRevenue: s?.salesTargets?.monthlyRevenue ?? "",
+        annualRevenue:  s?.salesTargets?.annualRevenue  ?? "",
+      });
+      setSaleAgreementForm({ body: s?.saleAgreementTemplate?.body ?? "" });
       if (s?.commissionReleaseSchedule) {
         setReleaseScheduleForm({
           enabled:               Boolean(s.commissionReleaseSchedule.enabled),
@@ -1937,6 +1976,8 @@ const CompanySettings = () => {
       } else if (modalTab === "saleChargeTypes") {
         const code = String(formData.code || "").trim().toLowerCase();
         if (!editingItem?._id && !code) { toast.error("Code is required."); return; }
+        const calcMethod = CHARGE_CALC_METHOD_OPTIONS.some((o) => o.value === formData.calcMethod) ? formData.calcMethod : "fixed";
+        if (calcMethod !== "fixed" && !String(formData.calcValue ?? "").trim()) { toast.error("A value is required for this calculation method."); return; }
         body = {
           name,
           // Code is immutable once created (see settingsController.js's addChargeType comment) —
@@ -1944,6 +1985,9 @@ const CompanySettings = () => {
           ...(editingItem?._id ? {} : { code }),
           treatment: formData.treatment === "fee_income" ? "fee_income" : "deposit_liability",
           isActive: formData.isActive !== false,
+          calcMethod,
+          calcValue: calcMethod === "fixed" ? null : Number(formData.calcValue),
+          allowTBA: Boolean(formData.allowTBA),
         };
       }
       if (body.fields?.some((f) => !String(f.label || "").trim())) { toast.error("Every extra field needs a name."); return; }
@@ -3654,6 +3698,239 @@ const CompanySettings = () => {
     </div>
   );
 
+  const offerLetterPreviewVars = {
+    buyerName: "Jane Buyer", listingTitle: "Sabaki Green Estate — Unit A-101", unitNumber: "A-101",
+    propertyType: "Apartment", companyName: currentCompany?.companyName || currentCompany?.name || "Your Company",
+    today: new Date().toLocaleDateString("en-KE", { day: "numeric", month: "long", year: "numeric" }),
+    offerNumber: "OFR-0001", validUntil: "30 days from issue", purchasePrice: "4,600,000.00", totalPayable: "4,643,500.00",
+  };
+
+  const offerLetterBody = offerLetterForm.body || OFFER_LETTER_DEFAULTS.body;
+  const offerLetterMissingToken = offerLetterForm.body.trim() !== "" && !offerLetterForm.body.includes(CHARGES_TABLE_TOKEN);
+  const offerLetterPreviewSplit = splitOnChargesTable(offerLetterBody);
+
+  const renderSaleOfferLetterTemplateTab = () => (
+    <div className="space-y-4">
+      <Card
+        title="Offer Letter Template"
+        subtitle="One continuous document, read top to bottom like a real letter. The itemized charges and total payable are always system-generated — the {chargesTable} marker just says where they go; move it anywhere, but don't delete it."
+        action={
+          <ActionButton variant="primary" onClick={async () => {
+            setSavingOfferLetterTemplate(true);
+            try {
+              await adminRequests.put("/sale/settings/offer-letter-template", offerLetterForm);
+              toast.success("Offer Letter template saved.");
+              await loadSaleSettings();
+            } catch (err) { toast.error(extractErrorMessage(err)); }
+            finally { setSavingOfferLetterTemplate(false); }
+          }} disabled={savingOfferLetterTemplate || offerLetterMissingToken}>
+            {savingOfferLetterTemplate ? <Spinner size="sm" /> : <FaSave />} Save
+          </ActionButton>
+        }
+      >
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-700">Document Body</label>
+              <button type="button" className="text-[10px] font-bold text-[#0B3B2E] hover:underline"
+                onClick={() => setOfferLetterForm({ body: OFFER_LETTER_DEFAULTS.body })}>
+                Reset to default
+              </button>
+            </div>
+            <textarea rows={20} value={offerLetterForm.body}
+              onChange={(e) => setOfferLetterForm({ body: e.target.value })}
+              placeholder={OFFER_LETTER_DEFAULTS.body}
+              className="w-full border border-slate-200 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-[#0B3B2E] focus:outline-none"
+              style={{ minHeight: 420 }} />
+            {offerLetterMissingToken && (
+              <p className="text-[10px] font-bold text-rose-600">
+                This template is missing the {CHARGES_TABLE_TOKEN} marker — add it somewhere, or the itemized charges will never print.
+              </p>
+            )}
+            <p className="text-[10px] text-slate-400">Blank uses the built-in document shown as the placeholder above. The letterhead, buyer/property details, signatures and "computer-generated" footer are always added automatically around this body.</p>
+            <div>
+              <div className="mb-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Placeholders</div>
+              <div className="flex flex-wrap gap-1">
+                {OFFER_LETTER_PLACEHOLDERS.map((p) => (
+                  <span key={p.key} title={p.desc} className="cursor-default border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                    {p.key}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Preview (sample data)</div>
+            <div className="border border-slate-200 bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-700" style={{ minHeight: 420 }}>
+              <div style={{ whiteSpace: "pre-line" }}>{fillOfferLetterPlaceholders(offerLetterPreviewSplit.before, offerLetterPreviewVars)}</div>
+              <div className="my-2 border border-dashed border-[#B7C9C0] bg-[#F1F6F3] px-2 py-3 text-center text-[9px] font-black uppercase tracking-widest text-[#0B3B2E]">
+                Itemized charges &amp; total payable (system-generated)
+              </div>
+              <div style={{ whiteSpace: "pre-line" }}>{fillOfferLetterPlaceholders(offerLetterPreviewSplit.after, offerLetterPreviewVars)}</div>
+            </div>
+          </div>
+        </div>
+      </Card>
+    </div>
+  );
+
+  const saleAgreementPreviewVars = {
+    buyerName: "Jane Buyer", companyName: currentCompany?.companyName || currentCompany?.name || "Your Company",
+    listingTitle: "Sabaki Green Estate — Unit A-101", unitNumber: "A-101", propertyType: "Apartment",
+    location: "Sabaki, Malindi",
+    today: new Date().toLocaleDateString("en-KE", { day: "numeric", month: "long", year: "numeric" }),
+    dealNumber: "DEAL-0001", dealDate: "1 January 2026", expectedClosingDate: "1 July 2026",
+    purchasePrice: "4,600,000.00", totalPayable: "4,643,500.00",
+  };
+
+  const saleAgreementBody = saleAgreementForm.body || SALE_AGREEMENT_DEFAULTS.body;
+  const saleAgreementMissingToken = saleAgreementForm.body.trim() !== "" && !saleAgreementForm.body.includes(PAYMENT_SCHEDULE_TOKEN);
+  const saleAgreementPreviewSplit = splitOnPaymentSchedule(saleAgreementBody);
+
+  const renderSaleAgreementTemplateTab = () => (
+    <div className="space-y-4">
+      <div className="border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
+        This default wording is a starting draft, not legal advice. Have your own advocate review and approve this
+        template before relying on it for a real signed Sale Agreement.
+      </div>
+      <Card
+        title="Sale Agreement Template"
+        subtitle="One continuous document, read top to bottom like a real contract. The itemized purchase price, charges and total payable are always system-generated — the {paymentScheduleTable} marker just says where they go; move it anywhere, but don't delete it."
+        action={
+          <ActionButton variant="primary" onClick={async () => {
+            setSavingSaleAgreementTemplate(true);
+            try {
+              await adminRequests.put("/sale/settings/sale-agreement-template", saleAgreementForm);
+              toast.success("Sale Agreement template saved.");
+              await loadSaleSettings();
+            } catch (err) { toast.error(extractErrorMessage(err)); }
+            finally { setSavingSaleAgreementTemplate(false); }
+          }} disabled={savingSaleAgreementTemplate || saleAgreementMissingToken}>
+            {savingSaleAgreementTemplate ? <Spinner size="sm" /> : <FaSave />} Save
+          </ActionButton>
+        }
+      >
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-700">Document Body</label>
+              <button type="button" className="text-[10px] font-bold text-[#0B3B2E] hover:underline"
+                onClick={() => setSaleAgreementForm({ body: SALE_AGREEMENT_DEFAULTS.body })}>
+                Reset to default
+              </button>
+            </div>
+            <textarea rows={20} value={saleAgreementForm.body}
+              onChange={(e) => setSaleAgreementForm({ body: e.target.value })}
+              placeholder={SALE_AGREEMENT_DEFAULTS.body}
+              className="w-full border border-slate-200 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-[#0B3B2E] focus:outline-none"
+              style={{ minHeight: 420 }} />
+            {saleAgreementMissingToken && (
+              <p className="text-[10px] font-bold text-rose-600">
+                This template is missing the {PAYMENT_SCHEDULE_TOKEN} marker — add it somewhere, or the purchase price and charges will never print.
+              </p>
+            )}
+            <p className="text-[10px] text-slate-400">Blank uses the built-in document shown as the placeholder above. The letterhead, parties, signatures and "computer-generated" footer are always added automatically around this body.</p>
+            <div>
+              <div className="mb-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Placeholders</div>
+              <div className="flex flex-wrap gap-1">
+                {SALE_AGREEMENT_PLACEHOLDERS.map((p) => (
+                  <span key={p.key} title={p.desc} className="cursor-default border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                    {p.key}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Preview (sample data)</div>
+            <div className="border border-slate-200 bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-700" style={{ minHeight: 420 }}>
+              <div style={{ whiteSpace: "pre-line" }}>{fillSaleAgreementPlaceholders(saleAgreementPreviewSplit.before, saleAgreementPreviewVars)}</div>
+              <div className="my-2 border border-dashed border-[#B7C9C0] bg-[#F1F6F3] px-2 py-3 text-center text-[9px] font-black uppercase tracking-widest text-[#0B3B2E]">
+                Purchase price, charges &amp; total payable (system-generated)
+              </div>
+              <div style={{ whiteSpace: "pre-line" }}>{fillSaleAgreementPlaceholders(saleAgreementPreviewSplit.after, saleAgreementPreviewVars)}</div>
+            </div>
+          </div>
+        </div>
+      </Card>
+    </div>
+  );
+
+  const SALE_REMINDER_OPTIONS = [
+    { value: false, title: "Manual only", body: "Staff send overdue-installment reminders by hand from the Schedule page, whenever they choose. Nothing changes from today's behavior." },
+    { value: true, title: "Automatic daily reminder", body: "Every day, buyers with an overdue schedule installment are sent an SMS/email automatically, using the same wording as the manual \"Send Reminders\" action." },
+  ];
+  const SALE_REMINDER_CHANNEL_OPTIONS = [
+    { value: "auto",  label: "Auto — send through whatever's configured (recommended)" },
+    { value: "sms",   label: "SMS only" },
+    { value: "email", label: "Email only" },
+    { value: "both",  label: "Both SMS and Email" },
+  ];
+  const renderSaleTargetsAndRemindersTab = () => (
+    <div className="space-y-4">
+      <Card
+        title="Sales Targets"
+        subtitle="Revenue goals shown against actual collections on the Property Sales dashboard. Leave either blank to hide that comparison."
+        action={
+          <ActionButton variant="primary" onClick={async () => {
+            setSavingSalesTargets(true);
+            try {
+              await adminRequests.put("/sale/settings/sales-targets", salesTargetsForm);
+              toast.success("Sales targets saved.");
+              await loadSaleSettings();
+            } catch (err) { toast.error(extractErrorMessage(err)); }
+            finally { setSavingSalesTargets(false); }
+          }} disabled={savingSalesTargets}>
+            {savingSalesTargets ? <Spinner size="sm" /> : <FaSave />} Save
+          </ActionButton>
+        }
+      >
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Monthly Revenue Target (KES)</label>
+            <Input type="number" min="0" step="1" placeholder="Leave blank for none" value={salesTargetsForm.monthlyRevenue}
+              onChange={(e) => setSalesTargetsForm((p) => ({ ...p, monthlyRevenue: e.target.value }))} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Annual Revenue Target (KES)</label>
+            <Input type="number" min="0" step="1" placeholder="Leave blank for none" value={salesTargetsForm.annualRevenue}
+              onChange={(e) => setSalesTargetsForm((p) => ({ ...p, annualRevenue: e.target.value }))} />
+          </div>
+        </div>
+      </Card>
+
+      <Card
+        title="Overdue Schedule Reminders"
+        subtitle="Choose whether overdue-installment reminders go out automatically, or only when staff trigger them."
+      >
+        {renderSaleChoiceCards(
+          SALE_REMINDER_OPTIONS,
+          Boolean(saleSettings?.autoOverdueReminders?.enabled),
+          (enabled) => saveSaleSwitch(
+            "/sale/settings/auto-overdue-reminders",
+            { enabled, channel: saleSettings?.autoOverdueReminders?.channel || "auto" },
+            enabled ? "Automatic overdue reminders enabled." : "Automatic overdue reminders turned off.",
+          ),
+        )}
+        <div className={saleSettings?.autoOverdueReminders?.enabled ? "mt-3" : "mt-3 opacity-50"}>
+          <AppSelect
+            label="Reminder channel"
+            hint="&quot;Auto&quot; only sends through a channel this company has actually configured (an enabled SMS profile and/or email) — it never wastes a cycle attempting one that isn't set up yet."
+            value={saleSettings?.autoOverdueReminders?.channel || "auto"}
+            onChange={(v) => saveSaleSwitch(
+              "/sale/settings/auto-overdue-reminders",
+              { enabled: Boolean(saleSettings?.autoOverdueReminders?.enabled), channel: v || "auto" },
+              "Reminder channel saved.",
+            )}
+            options={SALE_REMINDER_CHANNEL_OPTIONS}
+            getLabel={(o) => o.label}
+            disabled={!saleSettings?.autoOverdueReminders?.enabled || savingSaleSwitch}
+          />
+        </div>
+      </Card>
+    </div>
+  );
+
   const setInvPOS = (key) => (val) => { setInvPOSForm((f) => ({ ...f, [key]: val })); setDirtyInvPOS(true); };
   const setInvPOSVal = (key) => (e) => setInvPOS(key)(e.target.type === "checkbox" ? e.target.checked : e.target.value);
 
@@ -4650,6 +4927,38 @@ const CompanySettings = () => {
             ]}
             size="md"
           />
+          <AppSelect
+            label="Amount"
+            value={formData.calcMethod || "fixed"}
+            onChange={(v) => setFormData((prev) => ({ ...prev, calcMethod: v ?? "fixed" }))}
+            options={CHARGE_CALC_METHOD_OPTIONS}
+            size="md"
+          />
+          {formData.calcMethod && formData.calcMethod !== "fixed" && (
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
+                {formData.calcMethod === "percentage_of_price" ? "Percentage of Price (%) *"
+                  : formData.calcMethod === "per_area" ? "Rate per Area Unit (KES) *"
+                  : "Multiple of Monthly Service Charge *"}
+              </label>
+              <Input
+                type="number" value={formData.calcValue ?? ""}
+                onChange={(e) => setFormData((prev) => ({ ...prev, calcValue: e.target.value }))}
+                placeholder={formData.calcMethod === "percentage_of_price" ? "e.g. 2" : formData.calcMethod === "per_area" ? "e.g. 150" : "e.g. 3"}
+              />
+              <p className="mt-1 text-[10px] text-slate-400">
+                {formData.calcMethod === "percentage_of_price" && "Suggests this % of the offer/deal's own price — staff can still override it."}
+                {formData.calcMethod === "per_area" && "Suggests this rate × the unit's area (gross area, or size for a plot) — staff can still override it."}
+                {formData.calcMethod === "monthly_fee_multiple" && "Suggests this × the unit's monthly service charge — staff can still override it."}
+              </p>
+            </div>
+          )}
+          <ToggleRow
+            checked={Boolean(formData.allowTBA)}
+            onChange={(e) => setFormData((prev) => ({ ...prev, allowTBA: e.target.checked }))}
+            title='Allow "To Be Advised"'
+            description="Staff can leave this charge's amount blank on a new offer and fill it in later, instead of being required to enter it right away."
+          />
           <ToggleRow
             checked={formData.isActive !== false}
             onChange={(e) => setFormData((prev) => ({ ...prev, isActive: e.target.checked }))}
@@ -4805,7 +5114,7 @@ const CompanySettings = () => {
                         >
                           <Icon size={10} className="shrink-0" />
                           <span className="flex-1 truncate">{tab.label}</span>
-                          {!["tax", "accounting", "autoInvoicing", "autoReceiptSms", "incomeRules", "penaltyRules", "pmsNumbering", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule", "invPOSSettings", "cwOperations", "hrPayrollComponents", "hrStatutoryRates", "hrLeaveTypes", "hrAppraisalCycles", "hrKpiLibrary", "hrHolidays", "terminology", "communications", "roles"].includes(key) && (
+                          {!["tax", "accounting", "autoInvoicing", "autoReceiptSms", "incomeRules", "penaltyRules", "pmsNumbering", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleOfferLetterTemplate", "saleAgreementTemplate", "saleTargetsAndReminders", "invPOSSettings", "cwOperations", "hrPayrollComponents", "hrStatutoryRates", "hrLeaveTypes", "hrAppraisalCycles", "hrKpiLibrary", "hrHolidays", "terminology", "communications", "roles"].includes(key) && (
                             <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${isActive ? "bg-white/20 text-white" : "bg-slate-200 text-slate-500"}`}>
                               {activeCounts[key] ?? 0}
                             </span>
@@ -4862,6 +5171,12 @@ const CompanySettings = () => {
                 <div className="flex-1 overflow-auto px-4 py-4">{renderSaleOwnerCommDefaultsTab()}</div>
               ) : activeTab === "saleReleaseSchedule" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">{renderSaleReleaseScheduleTab()}</div>
+              ) : activeTab === "saleOfferLetterTemplate" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleOfferLetterTemplateTab()}</div>
+              ) : activeTab === "saleAgreementTemplate" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleAgreementTemplateTab()}</div>
+              ) : activeTab === "saleTargetsAndReminders" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleTargetsAndRemindersTab()}</div>
               ) : activeTab === "invPOSSettings" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">{renderInvPOSTab()}</div>
               ) : activeTab === "cwOperations" ? (
