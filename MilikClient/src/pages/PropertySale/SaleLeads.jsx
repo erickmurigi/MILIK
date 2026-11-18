@@ -725,7 +725,7 @@ export default function SaleLeads() {
   ), [openSms, openLogAct, openEdit, handleDelete]);
 
   const buildReportFilters = () => ({
-    business: biz, search, status: statusFilter, source: sourceFilter, agent: agentFilter,
+    business: biz, search, status: statusFilter, source: sourceFilter, customerType: customerTypeFilter, agent: agentFilter,
     overdueOnly: overdueOnly ? "1" : "", createdFrom, createdTo,
   });
   const reportColumns = [
@@ -735,6 +735,7 @@ export default function SaleLeads() {
     { label: "Email", value: (r) => r.email || "—" },
     { label: "Source", value: (r) => (r.source || "").replace(/_/g, " ") },
     { label: "Status", value: (r) => (r.status || "").replace(/_/g, " ") },
+    { label: "Customer Type", value: (r) => r.customerType || "—" },
     { label: T.saleAgent, value: (r) => r.assignedAgent?.fullName || "—" },
     { label: "Budget", value: (r) => (r.budgetMin || r.budgetMax ? `${r.budgetMin ? fmtKES(r.budgetMin) : "?"} – ${r.budgetMax ? fmtKES(r.budgetMax) : "?"}` : "—") },
     { label: "Next Follow-up", value: (r) => (r.nextFollowUpDate ? shortDate(r.nextFollowUpDate) : "—") },
@@ -784,8 +785,8 @@ export default function SaleLeads() {
               Negotiating/Converted/Lost all sat at 0. Replaces the plain "All Statuses" select — same
               filter, just with live counts attached. */}
           <SaleFilterBar
-            onReset={() => { setSearch(""); setStatus(""); setSource(""); setAgent(""); setOverdue(false); setCreatedFrom(""); setCreatedTo(""); setPage(1); }}
-            activeCount={[search, statusFilter, sourceFilter, agentFilter, overdueOnly ? "1" : "", createdFrom, createdTo].filter(Boolean).length}
+            onReset={() => { setSearch(""); setStatus(""); setSource(""); setCustomerTypeFilter(""); setAgent(""); setOverdue(false); setCreatedFrom(""); setCreatedTo(""); setPage(1); }}
+            activeCount={[search, statusFilter, sourceFilter, customerTypeFilter, agentFilter, overdueOnly ? "1" : "", createdFrom, createdTo].filter(Boolean).length}
             trailing={
               <>
                 <SalePrintButton onClick={printReport} busy={printing} disabled={isLoading || total === 0} />
@@ -840,6 +841,7 @@ export default function SaleLeads() {
               </ListToolbar.Menu>
             </div>
             <AppSelect value={sourceFilter} onChange={(v) => { setSource(v ?? ""); setPage(1); }} options={LEAD_SOURCE_OPTIONS} placeholder="All Sources" clearable compact />
+            <AppSelect value={customerTypeFilter} onChange={(v) => { setCustomerTypeFilter(v ?? ""); setPage(1); }} options={CUSTOMER_TYPE_OPTIONS} placeholder="All Customer Types" clearable compact />
             <AppSelect value={agentFilter} onChange={(v) => { setAgent(v ?? ""); setPage(1); }} options={agentOptions} placeholder={`All ${T.saleAgents}`} searchable clearable compact />
             <label className="flex shrink-0 items-center gap-1.5 text-[9px] font-semibold text-slate-600 cursor-pointer select-none whitespace-nowrap">
               <input type="checkbox" checked={overdueOnly} onChange={(e) => { setOverdue(e.target.checked); setPage(1); }} className="accent-[#0B3B2E]" />
@@ -912,6 +914,11 @@ export default function SaleLeads() {
               {(panelLead.budgetMin || panelLead.budgetMax) && (
                 <div className="text-slate-500">Budget: <span className="font-semibold text-slate-700">{panelLead.budgetMin ? fmtKES(panelLead.budgetMin) : "?"} – {panelLead.budgetMax ? fmtKES(panelLead.budgetMax) : "?"}</span></div>
               )}
+              {panelLead.customerType && <div className="text-slate-500">Customer Type: <span className="font-semibold text-slate-700">{panelLead.customerType}</span></div>}
+              {panelLead.nationality && <div className="text-slate-500">Nationality: <span className="font-semibold text-slate-700">{panelLead.nationality}</span></div>}
+              {panelLead.preferredUnitType && <div className="text-slate-500">Preferred Unit Type: <span className="font-semibold text-slate-700">{panelLead.preferredUnitType}</span></div>}
+              {panelLead.interestedProject && <div className="text-slate-500">Interested Project: <span className="font-semibold text-slate-700">{panelLead.interestedProject?.name || panelLead.interestedProject}</span></div>}
+              {panelLead.purchaseRequirements && <div className="text-slate-500">Requirements: <span className="font-semibold text-slate-700">{panelLead.purchaseRequirements}</span></div>}
               {panelLead.nextFollowUpDate && (
                 <div className={`flex items-center gap-1 ${isOld(panelLead.nextFollowUpDate, panelLead.status) ? "text-rose-600 font-semibold" : "text-slate-500"}`}>
                   <FaCalendarAlt size={9} />Next follow-up: {fmt(panelLead.nextFollowUpDate)}{isOld(panelLead.nextFollowUpDate, panelLead.status) ? " — overdue!" : ""}
