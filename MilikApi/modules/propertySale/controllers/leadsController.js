@@ -87,6 +87,7 @@ export const listLeads = async (req, res, next) => {
     const [leads, total] = await Promise.all([
       SaleLead.find(filter)
         .populate("assignedAgent", "fullName")
+        .populate("interestedProject", "name")
         .sort({ createdAt: -1 })
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum)
@@ -117,6 +118,7 @@ export const getLead = async (req, res, next) => {
     const lead = await SaleLead.findOne({ _id: req.params.id, business, ...agentFilter(req, "assignedAgent") })
       .populate("assignedAgent",     "fullName phone")
       .populate("interestedListings","listingNumber title")
+      .populate("interestedProject", "name")
       .populate("convertedBuyer",    "buyerNumber fullName")
       .lean();
     if (!lead) return next(createError(404, "Lead not found"));
