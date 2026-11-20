@@ -25,7 +25,15 @@ import { useTerms } from '../../hooks/useTerm';
 import printTabularList from '../../utils/printList';
 
 const formatPercent = (value) => (value === null || value === undefined ? '—' : `${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`);
-const toDateInputValue = (value) => new Date(value).toISOString().split('T')[0];
+// Builds the YYYY-MM-DD string from local date components, not toISOString() (which converts to
+// UTC first — local midnight shifts back to the previous day in any timezone ahead of UTC).
+const toDateInputValue = (value) => {
+  const d = new Date(value);
+  const y = d.getFullYear();
+  const m = `${d.getMonth() + 1}`.padStart(2, '0');
+  const day = `${d.getDate()}`.padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
 const formatMethod = (value) => (value ? String(value).replace(/_/g, ' ') : 'All methods');
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']

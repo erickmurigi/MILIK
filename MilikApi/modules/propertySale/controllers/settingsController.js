@@ -26,6 +26,9 @@ const DEFAULT_SEEDS = {
     { name: "Walk In" }, { name: "Referral" }, { name: "Online" },
     { name: "Social Media" }, { name: "Agent" }, { name: "Cold Call" }, { name: "Other" },
   ],
+  customerTypes: [
+    { name: "Investor" }, { name: "End User" }, { name: "Agent" },
+  ],
   propertyTypes: [
     { name: "Plot" }, { name: "House" }, { name: "Apartment" },
     { name: "Commercial" }, { name: "Land" }, { name: "Other" },
@@ -409,6 +412,23 @@ export const updateAutoOverdueReminders = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Company-wide switch: whether a newly recorded payment is confirmed (posted to the books)
+// immediately on save ("on_save", every existing company's exact current behavior) or starts
+// "pending" until someone with the separate sale-payments.process permission confirms it
+// ("on_review" — Phileo acceptance tests 6.4/6.6/6.7). Same name/shape as PMS's own
+// incomeRules.manualReceiptConfirmation, deliberately.
+export const updatePaymentConfirmation = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const { mode } = req.body;
+    if (!["on_save", "on_review"].includes(mode)) return next(createError(400, 'mode must be "on_save" or "on_review"'));
+    const settings = await ensureSettings(business);
+    settings.paymentConfirmation = mode;
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+
 // Company-wide switch: agent-linked users see only their own records ("own") or the whole business ("all")
 export const updateAgentVisibility = async (req, res, next) => {
   try {
@@ -576,6 +596,7 @@ export const deleteCommTemplate = async (req, res, next) => {
 const ENDPOINT_TO_KEY = {
   "pipeline-stages": "pipelineStages",
   "lead-sources":    "leadSources",
+  "customer-types":  "customerTypes",
   "property-types":  "propertyTypes",
   "charge-types":    "saleChargeTypes",
 };

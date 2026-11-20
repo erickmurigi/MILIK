@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
-import { FaBell, FaChevronDown, FaExternalLinkAlt, FaFilter, FaTimes } from "react-icons/fa";
+import { FaBell, FaChevronDown, FaExternalLinkAlt, FaFilter, FaRedoAlt, FaTimes } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
@@ -70,6 +70,7 @@ const SaleSchedule = () => {
   const T = useTerms("saleDeal", "saleBuyer");
   const scheduleCols = useMemo(() => scheduleTableCols(T), [T]);
   const navigate       = useNavigate();
+  const queryClient     = useQueryClient();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
   const biz            = currentCompany?._id;
 
@@ -228,6 +229,12 @@ const SaleSchedule = () => {
           <>
             <SalePrintButton onClick={printReport} busy={printing} disabled={isLoading || total === 0} />
             <SaleExportButton onClick={exportReport} busy={exporting} disabled={isLoading || total === 0} />
+            <ListToolbar.Button
+              variant="outline"
+              onClick={() => queryClient.invalidateQueries({ queryKey: ["sale-all-schedule", biz] })}
+            >
+              <FaRedoAlt size={7} className={isFetching ? "animate-spin" : ""} /> Refresh
+            </ListToolbar.Button>
             {selectedIds.size > 0 && (
               <ListToolbar.Button
                 icon={FaBell}
@@ -251,19 +258,19 @@ const SaleSchedule = () => {
             {statusFilter ? STATUS_OPTS.find((o) => o.value === statusFilter)?.label : "All Statuses"}
             <FaChevronDown size={7} />
           </ListToolbar.Button>
-          <ListToolbar.Menu open={showStatusMenu} onClose={() => setShowStatusMenu(false)} anchorRef={statusBtnRef} width="w-56">
+          <ListToolbar.Menu open={showStatusMenu} onClose={() => setShowStatusMenu(false)} anchorRef={statusBtnRef} width="w-72">
             <ListToolbar.MenuItem onClick={() => { setStatusFilter(""); setPage(1); setShowStatusMenu(false); }} className={!statusFilter ? "bg-[#F1F6F3] font-bold text-[#0B3B2E]" : ""}>
               All Statuses
             </ListToolbar.MenuItem>
-            <ListToolbar.MenuItem onClick={() => { setStatusFilter("overdue"); setPage(1); setShowStatusMenu(false); }} className={`justify-between ${statusFilter === "overdue" ? "bg-[#F1F6F3] font-bold text-[#0B3B2E]" : ""}`}>
+            <ListToolbar.MenuItem onClick={() => { setStatusFilter("overdue"); setPage(1); setShowStatusMenu(false); }} className={`justify-between whitespace-nowrap ${statusFilter === "overdue" ? "bg-[#F1F6F3] font-bold text-[#0B3B2E]" : ""}`}>
               <span>Overdue</span>
               <span className="font-mono text-rose-600">{fmtKES(overdueAmt)}</span>
             </ListToolbar.MenuItem>
-            <ListToolbar.MenuItem onClick={applyDue30Filter} className="justify-between">
+            <ListToolbar.MenuItem onClick={applyDue30Filter} className="justify-between whitespace-nowrap">
               <span>Due within 30 days</span>
               <span className="font-mono text-blue-600">{fmtKES(due30Amt)}</span>
             </ListToolbar.MenuItem>
-            <ListToolbar.MenuItem onClick={() => { setStatusFilter("upcoming"); setDateFrom(""); setDateTo(""); setPage(1); setShowStatusMenu(false); }} className={`justify-between ${statusFilter === "upcoming" ? "bg-[#F1F6F3] font-bold text-[#0B3B2E]" : ""}`}>
+            <ListToolbar.MenuItem onClick={() => { setStatusFilter("upcoming"); setDateFrom(""); setDateTo(""); setPage(1); setShowStatusMenu(false); }} className={`justify-between whitespace-nowrap ${statusFilter === "upcoming" ? "bg-[#F1F6F3] font-bold text-[#0B3B2E]" : ""}`}>
               <span>Upcoming</span>
               <span className="font-mono text-slate-500">{fmtKES(upcomingAmt)}</span>
             </ListToolbar.MenuItem>
@@ -291,6 +298,8 @@ const SaleSchedule = () => {
           loading={isLoading}
           refreshing={isPlaceholderData}
           empty="No schedule items found for the selected filter."
+          groupBy={(item) => item.deal?.buyer?.fullName || "Unknown Buyer"}
+          onRowClick={onCheckRow}
           checkboxes
           allChecked={allSelected}
           someChecked={selectedIds.size > 0 && !allSelected}

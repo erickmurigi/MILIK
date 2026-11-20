@@ -4,7 +4,7 @@ import { useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import {
   FaBan, FaCamera, FaChevronLeft, FaChevronRight,
-  FaEdit, FaFileImport, FaLock, FaPlus, FaPrint, FaRedoAlt,
+  FaEdit, FaEllipsisV, FaEye, FaFileImport, FaLock, FaPlus, FaPrint, FaRedoAlt,
   FaTimes, FaTrash, FaUnlockAlt,
 } from "react-icons/fa";
 import ImportModal from "../../components/Modals/ImportModal";
@@ -155,6 +155,9 @@ const SaleListings = () => {
   const [selected,   setSelected]   = useTabState("/sale/listings:selected", null);
   const [statusBusy, setStatusBusy] = useState({}); // { [listingId]: true } while a Reserve/Release call is in flight
   const statusInFlight = useRef(new Set());
+  const [selectedIds,    setSelectedIds]    = useState(() => new Set());
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const actionMenuBtnRef = useRef(null);
 
   const debouncedSearch = useDebounce(search, 400);
   const debouncedBlock  = useDebounce(blockFilt, 400);
@@ -259,13 +262,35 @@ const SaleListings = () => {
   const selectedId = selected?._id;
   const isRowSelected = useCallback((row) => selectedId === row._id, [selectedId]);
 
+  // Checkbox selection for the bulk "Actions ▾" menu — separate from `selected` (click-to-open-panel).
+  const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
+  const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    next.has(row._id) ? next.delete(row._id) : next.add(row._id);
+    return next;
+  }), []);
+  const allChecked  = listings.length > 0 && listings.every((l) => selectedIds.has(l._id));
+  const someChecked = selectedIds.size > 0 && !allChecked;
+  const onCheckAll  = useCallback(() => setSelectedIds((prev) =>
+    (listings.length > 0 && listings.every((l) => prev.has(l._id))) ? new Set() : new Set(listings.map((l) => l._id))
+  ), [listings]);
+
+  const menuListing   = selectedIds.size === 1 ? listings.find((l) => selectedIds.has(l._id)) : null;
+  const menuHasOneSel = !!menuListing;
+  const closeMenuAnd  = (fn) => () => { setActionMenuOpen(false); fn(menuListing); };
+
+  // Print + the status toggle (Reserve/Block/Unblock/Release) are the highest-frequency per-row
+  // actions and stay inline; Edit (already one click away via the detail panel) and the destructive
+  // Delete move to the bulk "Actions ▾" menu so the row itself stays short. The row itself now
+  // toggles checkbox selection (onRowClick={onCheckRow}), so the leading "View" icon is the only way
+  // to open the detail panel.
   const renderListingActions = useCallback((row) => (
     <div className="inline-flex items-center gap-1">
+      <button type="button" onClick={() => handleRowClick(row)} title="View" className={actionBtn}>
+        <FaEye className="text-[9px]" />
+      </button>
       <button type="button" onClick={() => printListing(row)} title="Print" className={actionBtn}>
         <FaPrint className="text-[9px]" />
-      </button>
-      <button type="button" onClick={() => openEdit(row)} title="Edit" className={actionBtn}>
-        <FaEdit className="text-[9px]" />
       </button>
       {row.status === "available" && (
         <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "reserved")} title="Reserve" className={`border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed`}>
@@ -287,11 +312,8 @@ const SaleListings = () => {
           <FaUnlockAlt className="text-[9px]" />
         </button>
       )}
-      <button type="button" onClick={() => handleDelete(row)} title="Delete" className="border border-red-200 bg-white px-2 py-0.5 text-[10px] font-bold text-red-600 hover:bg-red-50">
-        <FaTrash className="text-[9px]" />
-      </button>
     </div>
-  ), [printListing, openEdit, statusBusy, handleStatusChange, handleDelete]);
+  ), [handleRowClick, printListing, statusBusy, handleStatusChange]);
 
   const buildReportFilters = () => ({
     business: biz, search: debouncedSearch, status: statusFilt, propertyType: typeFilt, agentId: agentFilt,
@@ -362,6 +384,27 @@ const SaleListings = () => {
             <ListToolbar.Button icon={FaFileImport} variant="outline" onClick={() => setShowImportModal(true)}>
               Import
             </ListToolbar.Button>
+            {selectedIds.size > 0 && (
+              <span className="shrink-0 text-[10px] font-semibold text-slate-500 tabular-nums">{selectedIds.size} selected</span>
+            )}
+            <ListToolbar.Button ref={actionMenuBtnRef} icon={FaEllipsisV} variant="outline" onClick={() => setActionMenuOpen((open) => !open)}>
+              Actions
+            </ListToolbar.Button>
+            <ListToolbar.Menu open={actionMenuOpen} onClose={() => setActionMenuOpen(false)} anchorRef={actionMenuBtnRef} width="w-56">
+              <div className="border-b border-gray-100 bg-slate-50 px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  {menuListing ? menuListing.listingNumber : selectedIds.size > 1 ? `${selectedIds.size} selected` : `No ${T.saleListing.toLowerCase()} selected`}
+                </p>
+              </div>
+              <ListToolbar.MenuItem icon={FaEdit} disabled={!menuHasOneSel} onClick={closeMenuAnd(openEdit)}>
+                Edit
+                {!menuHasOneSel && <span className="ml-auto text-[10px] text-slate-400">select 1</span>}
+              </ListToolbar.MenuItem>
+              <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!menuHasOneSel} onClick={closeMenuAnd(handleDelete)}>
+                Delete
+                {!menuHasOneSel && <span className="ml-auto text-[10px] text-slate-400">select 1</span>}
+              </ListToolbar.MenuItem>
+            </ListToolbar.Menu>
             <ListToolbar.Button icon={FaPlus} onClick={openCreate}>
               New {T.saleListing}
             </ListToolbar.Button>
@@ -395,8 +438,14 @@ const SaleListings = () => {
             refreshing={isPlaceholderData}
             empty={`No ${T.saleListings.toLowerCase()} found. Create your first ${T.saleListing.toLowerCase()}.`}
             minWidth={720}
-            onRowClick={handleRowClick}
+            onRowClick={onCheckRow}
             isSelected={isRowSelected}
+            checkboxes
+            allChecked={allChecked}
+            someChecked={someChecked}
+            onCheckAll={onCheckAll}
+            isChecked={isChecked}
+            onCheckRow={onCheckRow}
             renderRow={renderRow}
             renderActions={renderListingActions}
           />

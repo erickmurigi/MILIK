@@ -1198,6 +1198,9 @@ async function startServer() {
       console.log(
         `CORS origins: ${allowedOrigins.length ? allowedOrigins.join(", ") : "No explicit production origins configured"}`
       );
+      // Start the shared Puppeteer browser launching now, not on the first PDF request —
+      // shaves the ~5s cold-launch cost off whoever prints/downloads first.
+      import("./services/browserService.js").then((m) => m.warmUp()).catch(() => {});
     });
   } catch (error) {
     console.error("Failed to start server:", error);

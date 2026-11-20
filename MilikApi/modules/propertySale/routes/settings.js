@@ -16,6 +16,7 @@ import {
   updateSalesTargets,
   updateAutoOverdueReminders,
   updateAgentVisibility,
+  updatePaymentConfirmation,
   updateUseProjects,
   updateUseOwners,
   updateUseAdvocates,
@@ -59,6 +60,7 @@ router.put("/sale-agreement-template",    updateSaleAgreementTemplate);
 router.put("/sales-targets",              updateSalesTargets);
 router.put("/auto-overdue-reminders",     updateAutoOverdueReminders);
 router.put("/agent-visibility",           updateAgentVisibility);
+router.put("/payment-confirmation",       updatePaymentConfirmation);
 router.put("/use-projects",               updateUseProjects);
 router.put("/use-owners",                 updateUseOwners);
 router.put("/use-advocates",              updateUseAdvocates);

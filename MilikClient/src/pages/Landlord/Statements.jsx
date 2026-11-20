@@ -559,7 +559,10 @@ const PdfPreviewModal = React.memo(function PdfPreviewModal({
     setPhase("loading");
     setIframeLoaded(false);
     adminRequests
-      .get(`/statements/${statementId}/pdf`, { responseType: "blob" })
+      // A cold Puppeteer launch + full-property render can take 30-40s+ under load — the
+      // client's default 30s timeout was cutting this off mid-render, so it gets its own
+      // longer allowance here rather than raising the shared default for every request.
+      .get(`/statements/${statementId}/pdf`, { responseType: "blob", timeout: 90000 })
       .then(({ data }) => {
         if (cancelled) return;
         // Revoke previous cached blob if different statement
@@ -820,6 +823,12 @@ const Statements = () => {
   yearRef.current = year;
 
   const todayIso = useMemo(() => toIsoDate(new Date()), []);
+  // The default close date for the selected month — today for the current/a future month,
+  // else that month's own last day, so a past month's default never bleeds into the next one.
+  const defaultPeriodEndIso = useMemo(() => {
+    const monthEndIso = toIsoDate(getMonthEndDate(month, year));
+    return monthEndIso < todayIso ? monthEndIso : todayIso;
+  }, [month, year, todayIso]);
 
   useEffect(() => {
     if (!currentCompany?._id) return;
@@ -1041,9 +1050,12 @@ const Statements = () => {
         todayIso,
       })
     );
-    setPeriodEnd(todayIso);
+    // Cap at the end of the selected month for a past period, so switching to e.g. October
+    // while today is in November doesn't silently pull November's dates into it — only the
+    // current (or a future) month's default end stays pinned to today.
+    setPeriodEnd(defaultPeriodEndIso);
     setDraftStatement(null);
-  }, [month, year, selectedPropertyId, processedContextLoaded, latestProcessedCutoffAt, selectedProperty?.dateAcquired, todayIso, periodStart, periodEnd]);
+  }, [month, year, selectedPropertyId, processedContextLoaded, latestProcessedCutoffAt, selectedProperty?.dateAcquired, todayIso, defaultPeriodEndIso, periodStart, periodEnd]);
 
   const workspace = draftStatement?.metadata?.workspace || null;
   const summary = workspace?.summary || {};
@@ -1567,7 +1579,9 @@ const Statements = () => {
     if (!draftStatement?._id || downloadingPdf) return;
     setDownloadingPdf(true);
     try {
-      const { data } = await adminRequests.get(`/statements/${draftStatement._id}/pdf`, { responseType: "blob" });
+      // Same longer allowance as the print preview — a cold Puppeteer render can exceed the
+      // client's default 30s timeout, especially under load.
+      const { data } = await adminRequests.get(`/statements/${draftStatement._id}/pdf`, { responseType: "blob", timeout: 90000 });
       const url = window.URL.createObjectURL(new Blob([data], { type: "application/pdf" }));
       const propName = selectedProperty?.propertyName || selectedProperty?.name || "Property";
       const period = periodStart ? periodStart.slice(0, 7) : "";
@@ -1688,11 +1702,11 @@ const Statements = () => {
               onChange={(e) => {
                 const v = e.target.value;
                 setPeriodEnd(v);
-                setPeriodEndIsCustom(v !== todayIso && v !== "");
+                setPeriodEndIsCustom(v !== defaultPeriodEndIso && v !== "");
               }}
-              title="Defaults to today — change to close the period earlier"
+              title="Defaults to today, or the month's last day for a past period — change to close the period earlier"
             />
-            {periodEnd && periodEnd !== todayIso && (
+            {periodEnd && periodEnd !== defaultPeriodEndIso && (
               <span className="shrink-0 border border-amber-200 bg-amber-50 px-1 text-[9px] font-bold uppercase text-amber-700">Custom</span>
             )}
             <ListToolbar.Button
@@ -2498,16 +2512,18 @@ const Statements = () => {
                         {Number(totals.expenses || 0) > 0 ? currency(totals.expenses) : "—"}
                       </p>
                     </div>
-                    {/* Net to Landlord */}
+                    {/* Net to Landlord — swaps to the "owes manager" label/amount when negative,
+                        so the tile itself states the direction instead of a generic heading
+                        with the direction buried in the subtext below. */}
                     <div className={`px-3 py-1.5 ${settlement.isNegative ? "bg-red-50" : "bg-slate-100"}`}>
                       <p className={`text-[9px] font-bold uppercase tracking-widest ${settlement.isNegative ? "text-red-500" : "text-slate-500"}`}>
-                        {isSelfManaged ? "Net Operating Income" : "Net to Landlord"}
+                        {isSelfManaged ? "Net Operating Income" : settlement.isNegative ? settlement.label : "Net to Landlord"}
                       </p>
                       <p className={`mt-0.5 text-base font-black ${settlement.isNegative ? "text-red-700" : "text-slate-900"}`}>
                         {currency(settlement.amount)}
                       </p>
                       <p className={`text-[9px] ${settlement.isNegative ? "text-red-400" : "text-slate-400"}`}>
-                        {settlement.isNegative ? settlement.label : "Incl. b/f balances"}
+                        Incl. b/f balances
                       </p>
                     </div>
                   </div>

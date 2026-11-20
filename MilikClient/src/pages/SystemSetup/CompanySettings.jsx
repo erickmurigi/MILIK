@@ -356,7 +356,7 @@ const SIDEBAR_GROUPS = [
   { label: "Billing Rules",            items: ["tax", "incomeRules", "penaltyRules", "autoInvoicing", "autoReceiptSms", "pmsNumbering"] },
   { label: "Accounting Defaults",      items: ["accounting"] },
   { label: "Expense Setup",            items: ["expenseCategories", "expenses"] },
-  { label: "Pipeline & Leads",         items: ["saleStages", "saleSources"] },
+  { label: "Pipeline & Leads",         items: ["saleStages", "saleSources", "saleCustomerTypes"] },
   { label: "Listings & Commission",    items: ["salePropertyTypes", "saleChargeTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleCommTemplates", "saleOfferLetterTemplate", "saleAgreementTemplate", "saleTargetsAndReminders"] },
   { label: "Access & Mode",            items: ["saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode"] },
   { label: "POS & Receipts",           items: ["invPOSSettings"] },
@@ -388,6 +388,7 @@ const emptyForms = {
   maintenanceCategories: { name: "", description: "", priority: "medium", isActive: true },
   saleStages:        { name: "" },
   saleSources:       { name: "" },
+  saleCustomerTypes: { name: "" },
   salePropertyTypes: { name: "", fields: [], hiddenFields: [] },
   saleCommTemplates: { name: "", channel: "sms", context: "lead", subject: "", body: "", isActive: true },
   saleChargeTypes:   { code: "", name: "", treatment: "deposit_liability", isActive: true, calcMethod: "fixed", calcValue: null, allowTBA: false },
@@ -403,6 +404,7 @@ const CHARGE_CALC_METHOD_OPTIONS = [
 const SALE_TAB_ENDPOINTS = {
   saleStages:        "pipeline-stages",
   saleSources:       "lead-sources",
+  saleCustomerTypes: "customer-types",
   salePropertyTypes: "property-types",
   saleCommTemplates: "comm-templates",
   saleChargeTypes:   "charge-types",
@@ -411,7 +413,7 @@ const SALE_TAB_ENDPOINTS = {
 // Subset of SALE_TAB_ENDPOINTS that also has a seed-from-defaults endpoint on the backend
 // (loadDefaults' ENDPOINT_TO_KEY) — comm-templates has no defaults to seed, so it's excluded here
 // to avoid showing a "Load Defaults" button that would always 400.
-const SALE_SEEDABLE_TABS = new Set(["saleStages", "saleSources", "salePropertyTypes", "saleChargeTypes"]);
+const SALE_SEEDABLE_TABS = new Set(["saleStages", "saleSources", "saleCustomerTypes", "salePropertyTypes", "saleChargeTypes"]);
 
 const SALE_COMM_CHANNEL_OPTIONS = [
   { value: "sms", label: "SMS" },
@@ -735,6 +737,7 @@ const COLLECTION_COLUMNS = {
   maintenanceCategories: ["Name", "Priority", "Description", "Status", "Actions"],
   saleStages:        ["#", "Stage Name", "Status", "Actions"],
   saleSources:       ["Source Name", "Status", "Actions"],
+  saleCustomerTypes: ["Type Name", "Status", "Actions"],
   salePropertyTypes: ["Type Name", "Extra Fields", "Status", "Actions"],
   saleCommTemplates: ["Name", "Channel", "Context", "Status", "Actions"],
   saleChargeTypes:   ["Name", "Code", "Treatment", "Status", "Actions"],
@@ -3487,6 +3490,10 @@ const CompanySettings = () => {
     { value: "own", title: "Only their own records", body: "Agents see just the leads, offers, deals, payments, schedules, activities, commissions and report figures that belong to them. Listings and buyers stay shared." },
     { value: "all", title: "Whole business", body: "Agents see every record in the company, like a manager would. They still cannot approve or pay their own commission, and they cannot reassign deals or leads." },
   ];
+  const SALE_PAYMENT_CONFIRMATION_OPTIONS = [
+    { value: "on_save", title: "Confirm immediately on save", body: "Every recorded payment is treated as confirmed right away and posts straight to the books. This is today's behavior." },
+    { value: "on_review", title: "Hold for review before confirming", body: "A newly recorded payment is saved as Pending — money already received, but nothing posts to the books and no valid receipt prints until someone with payment-confirmation rights reviews and confirms it." },
+  ];
   const renderSaleAgentVisibilityTab = () => (
     <div className="space-y-4">
       <Card
@@ -3499,6 +3506,16 @@ const CompanySettings = () => {
           (mode) => saveSaleSwitch("/sale/settings/agent-visibility", { mode }, "Agent visibility updated."),
         )}
         <p className="mt-3 text-[10px] text-slate-400">Changes apply within about 30 seconds for users who are already signed in.</p>
+      </Card>
+      <Card
+        title="Payment Confirmation"
+        subtitle="Whether a recorded payment posts to the books right away, or waits for a separate confirmation step."
+      >
+        {renderSaleChoiceCards(
+          SALE_PAYMENT_CONFIRMATION_OPTIONS,
+          saleSettings?.paymentConfirmation === "on_review" ? "on_review" : "on_save",
+          (mode) => saveSaleSwitch("/sale/settings/payment-confirmation", { mode }, "Payment confirmation setting updated."),
+        )}
       </Card>
     </div>
   );
@@ -4846,6 +4863,17 @@ const CompanySettings = () => {
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Source Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. Walk In" />
+          </div>
+        </div>
+      );
+    }
+
+    if (tabKey === "saleCustomerTypes") {
+      return (
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Type Name *</label>
+            <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. Investor" />
           </div>
         </div>
       );

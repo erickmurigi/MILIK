@@ -53,6 +53,7 @@ export const listSchedule = async (req, res, next) => {
 
     const items = await SalePaymentSchedule.find({ business, deal: dealId })
       .populate("linkedPayment", "paymentNumber amount paymentDate status")
+      .populate("linkedPayments.payment", "paymentNumber amount paymentDate status")
       .sort({ installmentNumber: 1 })
       .lean();
 
@@ -162,12 +163,65 @@ export const linkPaymentToSchedule = async (req, res, next) => {
     const payment = await SalePayment.findOne({ _id: paymentId, business, deal: item.deal, status: "paid" }).lean();
     if (!payment) return next(createError(404, "Payment not found or not confirmed"));
 
-    item.linkedPayment = payment._id;
-    item.status        = "paid";
-    item.updatedBy     = userId;
+    // Explicit amount lets a payment cover an installment only partly (test 6.3) — defaults to
+    // "as much as this installment still needs, capped at what the payment itself is worth" so the
+    // existing one-click "fully covers it" use is unchanged when the caller omits it.
+    const remaining = round2(Number(item.expectedAmount || 0) - Number(item.amountPaid || 0));
+    const amount = req.body.amount != null ? round2(Number(req.body.amount)) : Math.min(remaining, Number(payment.amount || 0));
+    if (!Number.isFinite(amount) || amount <= 0) return next(createError(400, "Invalid amount"));
+    if (amount > remaining + 0.01) {
+      return next(createError(400, `This installment only has KES ${remaining.toLocaleString()} left to cover — allocate the rest elsewhere`));
+    }
+
+    item.linkedPayments.push({ payment: payment._id, amount });
+    item.amountPaid    = round2(Number(item.amountPaid || 0) + amount);
+    item.linkedPayment = payment._id; // legacy "latest linked payment" field, kept in lockstep
+    // Only a FULL match flips the lifecycle status to "paid" — a partial amount leaves status exactly
+    // as it already was (upcoming/overdue, still following the due date); "Part Paid" is a display
+    // label the frontend derives from amountPaid vs expectedAmount, not a status value of its own.
+    if (item.amountPaid >= item.expectedAmount - 0.01) item.status = "paid";
+    item.updatedBy = userId;
     await item.save();
 
-    const populated = await SalePaymentSchedule.findById(item._id).populate("linkedPayment", "paymentNumber amount paymentDate status").lean();
+    const populated = await SalePaymentSchedule.findById(item._id)
+      .populate("linkedPayment", "paymentNumber amount paymentDate status")
+      .populate("linkedPayments.payment", "paymentNumber amount paymentDate status")
+      .lean();
+    res.status(200).json(populated);
+  } catch (err) { next(err); }
+};
+
+// Reverses one payment's contribution to this installment (test 6.3's necessary counterpart to
+// linking — a staff member who linked the wrong payment, or the wrong amount, needs a way to undo it
+// without going around the schedule entirely). Recomputes amountPaid and, if the item had been
+// flipped to "paid" by that contribution, drops it back to a date-driven upcoming/overdue status.
+export const unlinkPaymentFromSchedule = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId   = currentUserId(req);
+    const { paymentId } = req.params;
+
+    const item = await SalePaymentSchedule.findOne({ _id: req.params.id, business, ...(await dealScope(req, business)) });
+    if (!item) return next(createError(404, "Schedule item not found"));
+
+    const idx = item.linkedPayments.findIndex((l) => String(l.payment) === String(paymentId));
+    if (idx === -1) return next(createError(404, "That payment isn't linked to this installment"));
+
+    const [removed] = item.linkedPayments.splice(idx, 1);
+    item.amountPaid = round2(Math.max(0, Number(item.amountPaid || 0) - Number(removed.amount || 0)));
+    item.linkedPayment = item.linkedPayments.length
+      ? item.linkedPayments[item.linkedPayments.length - 1].payment
+      : null;
+    if (item.status === "paid" && item.amountPaid < item.expectedAmount - 0.01) {
+      item.status = item.dueDate < new Date() ? "overdue" : "upcoming";
+    }
+    item.updatedBy = userId;
+    await item.save();
+
+    const populated = await SalePaymentSchedule.findById(item._id)
+      .populate("linkedPayment", "paymentNumber amount paymentDate status")
+      .populate("linkedPayments.payment", "paymentNumber amount paymentDate status")
+      .lean();
     res.status(200).json(populated);
   } catch (err) { next(err); }
 };
@@ -237,13 +291,17 @@ export const getScheduleSummary = async (req, res, next) => {
     const ownDeals = req.saleAdvocateId ? await ownAdvocateDealIds(req, business) : await ownDealIds(req, business);
     const rows = await SalePaymentSchedule.aggregate([
       { $match: { business: new mongoose.Types.ObjectId(String(business)), status: { $in: ["overdue", "upcoming"] }, ...(ownDeals && { deal: { $in: ownDeals } }) } },
+      // outstanding = expectedAmount - amountPaid — a partially-linked installment (status stays
+      // upcoming/overdue, never flips to "paid" on a partial match) must only count what it still
+      // actually needs here, not its full original amount.
+      { $addFields: { outstanding: { $max: [0, { $subtract: ["$expectedAmount", { $ifNull: ["$amountPaid", 0] }] }] } } },
       {
         $group: {
           _id: "$status",
           count: { $sum: 1 },
-          amount: { $sum: "$expectedAmount" },
+          amount: { $sum: "$outstanding" },
           due30Count: { $sum: { $cond: [{ $lte: ["$dueDate", cutoff] }, 1, 0] } },
-          due30Amount: { $sum: { $cond: [{ $lte: ["$dueDate", cutoff] }, "$expectedAmount", 0] } },
+          due30Amount: { $sum: { $cond: [{ $lte: ["$dueDate", cutoff] }, "$outstanding", 0] } },
         },
       },
     ]);

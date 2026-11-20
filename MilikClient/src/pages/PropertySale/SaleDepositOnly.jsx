@@ -1,11 +1,12 @@
 import React, { useState } from "react";
 import { toast } from "react-toastify";
-import { FaBan, FaCheck, FaPlus } from "react-icons/fa";
+import { FaBan, FaCheck, FaMoneyBillWave, FaPlus } from "react-icons/fa";
 import Modal from "../../components/common/Modal";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { fmtKES, saleApi, todayISO } from "../../services/propertySaleApi";
 import { fmtDate } from "../../utils/dates";
 import { COLLECTION_STATUS_BADGE, COLLECTION_STATUS_LABEL, commissionOutstanding } from "./SaleProjectShared";
+import { PanelSectionHeader } from "./SaleDealPanelShared";
 
 // Deposit-only deals: the buyer pays a deposit to a programme (e.g. Boma Yangu), never to the company. The
 // company confirms the deposit here; once the confirmed total reaches the deposit, the agency commission is
@@ -165,14 +166,13 @@ export function DepositPanel({ deal, ownerComm, onChanged }) {
 
   return (
     <>
-      <div className="flex items-center justify-between border-b border-slate-100 px-4 py-1.5">
-        <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Deposit · {deal.depositPct ?? "—"}%</span>
+      <PanelSectionHeader icon={FaMoneyBillWave} label={`Deposit · ${deal.depositPct ?? "—"}%`}>
         {canConfirm && (
           <button type="button" onClick={() => setConfirming(true)} className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100">
             <FaPlus size={8} /> Confirm deposit
           </button>
         )}
-      </div>
+      </PanelSectionHeader>
       <div className="px-4 py-2 text-xs">
         <div className="mb-1 flex justify-between text-[10px] text-slate-500">
           <span><span className="font-black text-slate-800">{fmtKES(confirmed)}</span> of {fmtKES(depositAmount)} confirmed</span>

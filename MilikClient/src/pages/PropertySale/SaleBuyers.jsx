@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
-import { FaBan, FaCheck, FaEdit, FaEnvelope, FaFileAlt, FaFileImport, FaHandshake, FaHistory, FaMoneyBillWave, FaPlus, FaPrint, FaRedoAlt, FaSms, FaTimes, FaTrash } from "react-icons/fa";
+import { FaBan, FaCheck, FaEdit, FaEnvelope, FaEye, FaFileAlt, FaFileImport, FaHandshake, FaHistory, FaMoneyBillWave, FaPlus, FaPrint, FaRedoAlt, FaSms, FaTimes, FaTrash } from "react-icons/fa";
 import ImportModal from "../../components/Modals/ImportModal";
 import CwSmsModal from "../CarWash/CwSmsModal";
 import SaleEmailModal from "./SaleEmailModal";
@@ -589,13 +589,18 @@ const SaleBuyers = () => {
   const handleSelectRow = useCallback((row) => setSelected((prev) => (prev?._id === row._id ? null : row)), [setSelected]);
   const isRowSelected = useCallback((row) => selectedId === row._id, [selectedId]);
 
+  // When checkboxes are on (canAssign), the row itself toggles checkbox selection instead of opening
+  // the panel, so the leading "View" icon becomes the way to open it.
   const renderBuyerActions = useCallback((row) => (
     <div className="inline-flex gap-1">
+      {canAssign && (
+        <button type="button" onClick={() => handleSelectRow(row)} title="View" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]"><FaEye className="text-[9px]" /></button>
+      )}
       <button type="button" onClick={() => printBuyer(row)} className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]"><FaPrint className="text-[9px]" /></button>
       <button type="button" onClick={() => openEdit(row)} className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]"><FaEdit className="text-[9px]" /></button>
       <button type="button" onClick={() => handleDelete(row)} className="border border-red-200 bg-white px-2 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50"><FaTrash className="text-[9px]" /></button>
     </div>
-  ), [printBuyer, openEdit, handleDelete]);
+  ), [canAssign, handleSelectRow, printBuyer, openEdit, handleDelete]);
 
   const buildReportFilters = () => ({
     business: biz, search: debouncedSearch, kycStatus: kycFilter, source: sourceFilter, assignedAgent: agentFilter,
@@ -687,7 +692,7 @@ const SaleBuyers = () => {
             refreshing={isPlaceholderData}
             empty={`No ${T.saleBuyers.toLowerCase()} found.`}
             minWidth={640}
-            onRowClick={handleSelectRow}
+            onRowClick={canAssign ? onCheckRow : handleSelectRow}
             isSelected={isRowSelected}
             checkboxes={canAssign}
             allChecked={allChecked}

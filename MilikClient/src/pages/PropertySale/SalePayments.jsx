@@ -1,8 +1,8 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
-import { FaBan, FaEdit, FaFileAlt, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaTrash, FaUpload } from "react-icons/fa";
+import { FaBan, FaCheck, FaEdit, FaEllipsisV, FaFileAlt, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaTrash, FaUpload } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch, FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
@@ -375,17 +375,17 @@ function RecordPaymentModal({ deals, activeDealOptions, cashbookOptions, hasCash
         {/* Deal balance summary */}
         {selectedDeal && (
           <div className="grid grid-cols-3 gap-2 border border-slate-200 bg-slate-50 px-3 py-2 text-[10px]">
-            <div>
+            <div className="min-w-0">
               <div className="font-black uppercase tracking-wider text-slate-400">{T.saleDeal} Value</div>
-              <div className="mt-0.5 font-black text-slate-800">{fmtKES(selectedDeal.agreedPrice)}</div>
+              <div className="mt-0.5 truncate font-black text-slate-800" title={fmtKES(selectedDeal.agreedPrice)}>{fmtKES(selectedDeal.agreedPrice)}</div>
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="font-black uppercase tracking-wider text-slate-400">Paid So Far</div>
-              <div className="mt-0.5 font-black text-emerald-700">{fmtKES(selectedDeal.totalPaid || 0)}</div>
+              <div className="mt-0.5 truncate font-black text-emerald-700" title={fmtKES(selectedDeal.totalPaid || 0)}>{fmtKES(selectedDeal.totalPaid || 0)}</div>
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="font-black uppercase tracking-wider text-slate-400">Balance Due</div>
-              <div className={`mt-0.5 font-black ${(selectedDeal.agreedPrice - (selectedDeal.totalPaid || 0)) > 0 ? "text-rose-700" : "text-emerald-700"}`}>
+              <div className={`mt-0.5 truncate font-black ${(selectedDeal.agreedPrice - (selectedDeal.totalPaid || 0)) > 0 ? "text-rose-700" : "text-emerald-700"}`} title={fmtKES(selectedDeal.balance ?? (selectedDeal.agreedPrice - (selectedDeal.totalPaid || 0)))}>
                 {fmtKES(selectedDeal.balance ?? (selectedDeal.agreedPrice - (selectedDeal.totalPaid || 0)))}
               </div>
             </div>
@@ -524,8 +524,13 @@ const SalePayments = () => {
   const [saving,       setSaving]       = useState(false);
   const [voiding,      setVoiding]      = useState(null);
   const [deletingId,   setDeletingId]   = useState(null);
+  const [confirmingId, setConfirmingId] = useState(null);
   const [editTarget,   setEditTarget]   = useState(null);
   const [editSaving,   setEditSaving]   = useState(false);
+
+  const [selectedIds,    setSelectedIds]    = useState(() => new Set());
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const actionMenuBtnRef = useRef(null);
 
   const [dealFilter,   setDealFilter]   = useTabState("/sale/payments:dealFilter", "");
   const [typeFilter,   setTypeFilter]   = useTabState("/sale/payments:typeFilter", "");
@@ -578,6 +583,23 @@ const SalePayments = () => {
   const dealFilterOptions = useMemo(() => deals.map((d) => ({ value: d._id, label: `${d.dealNumber} — ${d.listing?.title || d.listing?.listingNumber || ""}` })), [deals]);
   const activeDealOptions = useMemo(() => deals.filter((d) => d.status === "active").map((d) => ({ value: d._id, label: `${d.dealNumber} — ${d.listing?.title || d.listing?.listingNumber || ""} (${d.buyer?.fullName || ""})` })), [deals]);
   const cashbookOptions   = useMemo(() => cashbookAccounts.map((a) => ({ value: a._id, label: a.name })), [cashbookAccounts]);
+
+  // Checkbox selection for the bulk "Actions ▾" menu.
+  const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
+  const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    next.has(row._id) ? next.delete(row._id) : next.add(row._id);
+    return next;
+  }), []);
+  const allChecked  = payments.length > 0 && payments.every((p) => selectedIds.has(p._id));
+  const someChecked = selectedIds.size > 0 && !allChecked;
+  const onCheckAll  = useCallback(() => setSelectedIds((prev) =>
+    (payments.length > 0 && payments.every((p) => prev.has(p._id))) ? new Set() : new Set(payments.map((p) => p._id))
+  ), [payments]);
+
+  const menuPayment    = selectedIds.size === 1 ? payments.find((p) => selectedIds.has(p._id)) : null;
+  const menuHasOneSel  = !!menuPayment;
+  const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuPayment); };
 
   const invalidate = useCallback(() => queryClient.invalidateQueries({ queryKey: ["sale-payments", biz] }), [queryClient, biz]);
 
@@ -656,6 +678,22 @@ const SalePayments = () => {
     }
   }, [confirm, biz, invalidate, queryClient]);
 
+  const handleConfirm = useCallback(async (payment) => {
+    if (!await confirm({ title: "Confirm Payment", message: `Confirm ${payment.paymentNumber} of ${fmtKES(payment.amount)}? This posts it to the books.`, confirmText: "Confirm" })) return;
+    setConfirmingId(payment._id);
+    try {
+      await saleApi.confirmPayment(payment._id);
+      toast.success(`${payment.paymentNumber} confirmed`);
+      invalidate();
+      queryClient.invalidateQueries({ queryKey: ["sale-deals", biz] });
+      queryClient.invalidateQueries({ queryKey: ["sale-dashboard"] });
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to confirm payment");
+    } finally {
+      setConfirmingId(null);
+    }
+  }, [confirm, biz, invalidate, queryClient]);
+
   const handleDelete = useCallback(async (payment) => {
     if (!await confirm({ title: "Delete Payment", message: `Permanently delete ${payment.paymentNumber}?`, confirmText: "Delete", isDangerous: true })) return;
     setDeletingId(payment._id);
@@ -670,28 +708,15 @@ const SalePayments = () => {
     }
   }, [confirm, invalidate]);
 
+  // Print is the highest-frequency per-row action (receipts get reprinted constantly) and stays
+  // inline; Edit/Confirm/Void/Delete move to the bulk "Actions ▾" menu so the row itself stays short.
   const renderPaymentActions = useCallback((p) => (
     <div className="inline-flex items-center gap-1">
       <button type="button" onClick={() => printSaleDocument((win) => printPaymentReceiptById(p._id, { company: currentCompany, T, win }))} className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]" title="Print Receipt">
         <FaPrint className="text-[9px]" />
       </button>
-      {p.status !== "cancelled" && (
-        <button type="button" onClick={() => setEditTarget(p)} className="border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-700 hover:bg-blue-100">
-          <FaEdit className="text-[9px]" />
-        </button>
-      )}
-      {p.status === "paid" && (
-        <button type="button" onClick={() => handleVoid(p)} disabled={voiding === p._id} className="border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-600 hover:bg-rose-100 disabled:opacity-40">
-          <FaBan className="text-[9px]" />
-        </button>
-      )}
-      {p.status === "cancelled" && (
-        <button type="button" onClick={() => handleDelete(p)} disabled={deletingId === p._id} className="border border-red-200 bg-white px-2 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-40">
-          <FaTimes className="text-[9px]" />
-        </button>
-      )}
     </div>
-  ), [handleVoid, handleDelete, voiding, deletingId, currentCompany, T]);
+  ), [currentCompany, T]);
 
   const buildReportFilters = () => ({
     business: biz,
@@ -771,6 +796,35 @@ const SalePayments = () => {
             >
               <FaRedoAlt size={7} className={isFetching ? "animate-spin" : ""} /> Refresh
             </ListToolbar.Button>
+            {selectedIds.size > 0 && (
+              <span className="shrink-0 text-[10px] font-semibold text-slate-500 tabular-nums">{selectedIds.size} selected</span>
+            )}
+            <ListToolbar.Button ref={actionMenuBtnRef} icon={FaEllipsisV} variant="outline" onClick={() => setActionMenuOpen((open) => !open)}>
+              Actions
+            </ListToolbar.Button>
+            <ListToolbar.Menu open={actionMenuOpen} onClose={() => setActionMenuOpen(false)} anchorRef={actionMenuBtnRef} width="w-56">
+              <div className="border-b border-gray-100 bg-slate-50 px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  {menuPayment ? menuPayment.paymentNumber : selectedIds.size > 1 ? `${selectedIds.size} selected` : "No payment selected"}
+                </p>
+              </div>
+              <ListToolbar.MenuItem icon={FaEdit} disabled={!menuHasOneSel || menuPayment?.status === "cancelled"} onClick={closeMenuAnd(setEditTarget)}>
+                Edit
+                {!menuHasOneSel ? <span className="ml-auto text-[10px] text-slate-400">select 1</span> : menuPayment?.status === "cancelled" && <span className="ml-auto text-[10px] text-slate-400">cancelled</span>}
+              </ListToolbar.MenuItem>
+              <ListToolbar.MenuItem icon={FaCheck} disabled={!menuHasOneSel || menuPayment?.status !== "pending" || confirmingId === menuPayment?._id} onClick={closeMenuAnd(handleConfirm)}>
+                Confirm
+                {!menuHasOneSel ? <span className="ml-auto text-[10px] text-slate-400">select 1</span> : menuPayment?.status !== "pending" && <span className="ml-auto text-[10px] text-slate-400">not pending</span>}
+              </ListToolbar.MenuItem>
+              <ListToolbar.MenuItem icon={FaBan} disabled={!menuHasOneSel || menuPayment?.status !== "paid" || voiding === menuPayment?._id} onClick={closeMenuAnd(handleVoid)}>
+                Void
+                {!menuHasOneSel ? <span className="ml-auto text-[10px] text-slate-400">select 1</span> : menuPayment?.status !== "paid" && <span className="ml-auto text-[10px] text-slate-400">not paid</span>}
+              </ListToolbar.MenuItem>
+              <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!menuHasOneSel || !["cancelled", "pending"].includes(menuPayment?.status) || deletingId === menuPayment?._id} onClick={closeMenuAnd(handleDelete)}>
+                Delete
+                {!menuHasOneSel ? <span className="ml-auto text-[10px] text-slate-400">select 1</span> : !["cancelled", "pending"].includes(menuPayment?.status) && <span className="ml-auto text-[10px] text-slate-400">paid</span>}
+              </ListToolbar.MenuItem>
+            </ListToolbar.Menu>
             <ListToolbar.Button icon={FaPlus} onClick={() => setShowCreate(true)}>
               Record Payment
             </ListToolbar.Button>
@@ -806,6 +860,13 @@ const SalePayments = () => {
           rowClassName={paymentRowClassName}
           renderRow={renderPaymentRow}
           renderActions={renderPaymentActions}
+          onRowClick={onCheckRow}
+          checkboxes
+          allChecked={allChecked}
+          someChecked={someChecked}
+          onCheckAll={onCheckAll}
+          isChecked={isChecked}
+          onCheckRow={onCheckRow}
         />
 
         <PaginationBar page={page} pages={totalPages} total={total} label="payments" pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(s) => { setPageSize(s); setPage(1); }} loading={isFetching} />

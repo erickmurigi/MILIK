@@ -42,11 +42,17 @@ import { verifyUser, verifySetupAccess, canAccessCompanyId } from "../controller
 
 const router = express.Router();
 
-// Invalidate the in-memory cache after any successful mutation
+// Invalidate the in-memory cache after any successful mutation. `req.params.businessId` must be read
+// INSIDE the "finish" callback, not at middleware-entry time — this `router.use` has no path pattern
+// of its own, so it runs before Express matches the specific `/:businessId/...` route and populates
+// that param; reading it eagerly here always captured `undefined`, so every add/update/delete that
+// relied solely on this generic hook (unit types, utility types, deposits, periods, maintenance
+// categories, expense categories/items — everything except the handful of functions that already
+// called invalidateSettingsCache() themselves) left the 5-minute settingsCache stale after a write.
 router.use((req, res, next) => {
   if (req.method !== "GET") {
-    const businessId = req.params.businessId;
     res.on("finish", () => {
+      const businessId = req.params.businessId;
       if (res.statusCode < 400 && businessId) invalidateSettingsCache(businessId);
     });
   }

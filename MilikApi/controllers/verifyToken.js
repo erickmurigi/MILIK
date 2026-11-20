@@ -106,7 +106,7 @@ const getRequestedCompanyIds = (req) => {
   return [...requested].filter(Boolean);
 };
 
-const getActiveCompanyIdFromRequest = (req) => {
+export const getActiveCompanyIdFromRequest = (req) => {
   const explicit =
     req.headers?.["x-active-company-id"] ||
     req.headers?.["x-company-id"] ||
@@ -343,7 +343,14 @@ export const enforceRequestedCompanyScope = (req, _res, next) => {
       return next();
     }
 
-    const activeCompanyId = normalizeCompanyId(req.user?.company);
+    // Same resolution attachResolvedCompany/getActiveCompanyIdFromRequest already use elsewhere
+    // (the client's asserted active-company header/body/query, but ONLY once canAccessCompanyId
+    // confirms this user may actually use it — otherwise it falls back to the JWT's own claim).
+    // This used to read req.user.company alone: a user who legitimately switches their active
+    // company (honored everywhere else via that header, the instant the switch happens) could
+    // still get a false "cross-company" rejection here for as long as the JWT's own company claim
+    // hadn't caught up yet — client state updates immediately, the token only on its next refresh.
+    const activeCompanyId = getActiveCompanyIdFromRequest(req);
     if (!activeCompanyId) {
       return next(createError(403, "No active company selected for this request"));
     }

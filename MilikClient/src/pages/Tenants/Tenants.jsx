@@ -698,7 +698,7 @@ const Tenants = ({ listingMode = "active" }) => {
   const [showAddUtilityModal, setShowAddUtilityModal] = useState(false);
   const [showRemoveUtilityModal, setShowRemoveUtilityModal] = useState(false);
   const [isTransferring, setIsTransferring] = useState(false);
-const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", effectiveDate: "", reason: "", filterProperty: "", filterSearch: "", depositTopUp: 0, depositTopUpDueDate: "", reduceDeposit: false });
+const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", effectiveDate: "", reason: "", filterProperty: "", filterSearch: "", depositTopUp: 0, depositTopUpDueDate: "", reduceDeposit: false, invoiceTopUpNow: true });
   const [showTerminateModal, setShowTerminateModal] = useState(false);
   const [isTerminating, setIsTerminating] = useState(false);
   const [terminationForm, setTerminationForm] = useState({ tenantId: "", effectiveDate: "", reason: "" });
@@ -1277,7 +1277,7 @@ const handleTransferUnit = useCallback(() => {
   setTransferForm({
     tenantId: selectedTenants[0], newUnit: "", effectiveDate: new Date().toISOString().slice(0, 10),
     reason: "", filterProperty: "", filterSearch: "", depositTopUp: 0,
-    depositTopUpDueDate: due.toISOString().slice(0, 10), reduceDeposit: false,
+    depositTopUpDueDate: due.toISOString().slice(0, 10), reduceDeposit: false, invoiceTopUpNow: true,
   });
   setShowTransferModal(true);
   setActionMenuOpen(false);
@@ -1286,7 +1286,7 @@ const handleTransferUnit = useCallback(() => {
 const confirmTransferUnit = useCallback(async () => {
   if (!canUpdateTenant) { toast.warning("You do not have permission to transfer tenant units"); return; }
   if (!transferForm.tenantId || !transferForm.newUnit) { toast.error("Choose the destination unit before transferring"); return; }
-  const topUp = Number(transferForm.depositTopUp || 0);
+  const topUp = transferForm.invoiceTopUpNow ? Number(transferForm.depositTopUp || 0) : 0;
   setIsTransferring(true);
   try {
     await adminRequests.post(`/tenants/${transferForm.tenantId}/transfer-unit`, {
@@ -2155,6 +2155,7 @@ const confirmTransferUnit = useCallback(async () => {
                             newUnit: uId,
                             depositTopUp: Math.max(0, uDeposit - currentDeposit),
                             reduceDeposit: false,
+                            invoiceTopUpNow: true,
                           }))}
                           className={`cursor-pointer border-t border-slate-100 transition ${isSelected ? "bg-[#0B3B2E]/5 font-semibold" : "hover:bg-slate-50"}`}>
                           <td className="px-3 py-2">
@@ -2211,35 +2212,52 @@ const confirmTransferUnit = useCallback(async () => {
                   <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 space-y-3">
                     <div className="flex items-center gap-2">
                       <div className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-white shrink-0"><span className="text-[9px] font-black">!</span></div>
-                      <p className="text-xs font-semibold text-amber-900">Deposit top-up required — new unit needs Ksh {fmtKES(depositDiff)} more</p>
+                      <p className="text-xs font-semibold text-amber-900">New unit needs Ksh {fmtKES(depositDiff)} more deposit</p>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="mb-0.5 block text-xs font-semibold text-slate-700">Top-up amount <span className="text-red-500">*</span></label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={transferForm.depositTopUp}
-                          onChange={(e) => setTransferForm((p) => ({ ...p, depositTopUp: Math.max(0, Number(e.target.value || 0)) }))}
-                          className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
-                        />
-                        <p className="mt-0.5 text-[10px] text-slate-400">Suggested: Ksh {fmtKES(depositDiff)}</p>
-                      </div>
-                      <div>
-                        <label className="mb-0.5 block text-xs font-semibold text-slate-700">Invoice due date <span className="text-red-500">*</span></label>
-                        <input
-                          type="date"
-                          value={transferForm.depositTopUpDueDate}
-                          onChange={(e) => setTransferForm((p) => ({ ...p, depositTopUpDueDate: e.target.value }))}
-                          className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
-                        />
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-amber-700">
-                      {Number(transferForm.depositTopUp) > 0
-                        ? `A Ksh ${fmtKES(transferForm.depositTopUp)} DEPOSIT_CHARGE invoice will be created for this tenant after the transfer.`
-                        : "Set the top-up amount above to auto-generate a deposit invoice, or leave at 0 to handle manually."}
-                    </p>
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={!!transferForm.invoiceTopUpNow}
+                        onChange={(e) => setTransferForm((p) => ({ ...p, invoiceTopUpNow: e.target.checked }))}
+                        className="mt-0.5 rounded border-slate-300 text-[#0B3B2E]"
+                      />
+                      <span className="text-xs text-amber-900">
+                        <span className="font-bold">Invoice the deposit top-up now</span> — generates a DEPOSIT_CHARGE invoice for the shortfall right after the transfer.
+                      </span>
+                    </label>
+                    {transferForm.invoiceTopUpNow ? (
+                      <>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="mb-0.5 block text-xs font-semibold text-slate-700">Top-up amount <span className="text-red-500">*</span></label>
+                            <input
+                              type="number"
+                              min="0"
+                              value={transferForm.depositTopUp}
+                              onChange={(e) => setTransferForm((p) => ({ ...p, depositTopUp: Math.max(0, Number(e.target.value || 0)) }))}
+                              className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                            />
+                            <p className="mt-0.5 text-[10px] text-slate-400">Suggested: Ksh {fmtKES(depositDiff)}</p>
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-xs font-semibold text-slate-700">Invoice due date <span className="text-red-500">*</span></label>
+                            <input
+                              type="date"
+                              value={transferForm.depositTopUpDueDate}
+                              onChange={(e) => setTransferForm((p) => ({ ...p, depositTopUpDueDate: e.target.value }))}
+                              className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                            />
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-amber-700">
+                          {Number(transferForm.depositTopUp) > 0
+                            ? `A Ksh ${fmtKES(transferForm.depositTopUp)} DEPOSIT_CHARGE invoice will be created for this tenant after the transfer.`
+                            : "Set the top-up amount above to auto-generate a deposit invoice, or uncheck above to handle manually."}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-amber-700">No invoice will be created — handle the Ksh {fmtKES(depositDiff)} top-up with the tenant manually.</p>
+                    )}
                   </div>
                 ) : depositDiff < 0 ? (
                   <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 space-y-2.5">

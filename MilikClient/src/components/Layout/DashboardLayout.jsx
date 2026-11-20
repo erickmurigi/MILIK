@@ -783,6 +783,7 @@ const TopToolbar = ({
         "sale-cash-flow":      "/sale/reports/cash-flow",
         "sale-funnel":         "/sale/reports/funnel",
         "sale-schedule":       "/sale/schedule",
+        "sale-invoices":       "/sale/invoices",
         "sale-agent-perf":     "/sale/agents/performance",
         "sale-crm-leads":      "/sale/crm/leads",
         "sale-crm-activities": "/sale/crm/activities",
@@ -1136,6 +1137,7 @@ const TopToolbar = ({
           submenu: [
             { id: "sale-payments", label: "Payments", icon: FaMoneyBillWave },
             { id: "sale-schedule", label: "Schedule",  icon: FaCalendarAlt },
+            { id: "sale-invoices", label: "Invoices",  icon: FaFileInvoice },
           ],
         },
         {

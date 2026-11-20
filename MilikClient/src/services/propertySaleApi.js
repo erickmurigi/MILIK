@@ -178,6 +178,7 @@ export const saleApi = {
   createPayment: async (payload) => unwrap(await adminRequests.post("/sale/payments", payload)),
   updatePayment: async (id, payload) => unwrap(await adminRequests.put(`/sale/payments/${id}`, payload)),
   voidPayment: async (id, payload = {}) => unwrap(await adminRequests.patch(`/sale/payments/${id}/void`, payload)),
+  confirmPayment: async (id) => unwrap(await adminRequests.patch(`/sale/payments/${id}/confirm`, {})),
   deletePayment: async (id) => unwrap(await adminRequests.delete(`/sale/payments/${id}`)),
   uploadPaymentEvidence: async (id, formData) => unwrap(await adminRequests.post(`/sale/payments/${id}/evidence`, formData)),
   deletePaymentEvidence: async (id, docId) => unwrap(await adminRequests.delete(`/sale/payments/${id}/evidence/${docId}`)),
@@ -268,6 +269,7 @@ export const saleApi = {
   setSchedule:          async (payload)     => unwrap(await adminRequests.post("/sale/schedule", payload)),
   updateScheduleItem:   async (id, payload) => unwrap(await adminRequests.patch(`/sale/schedule/${id}`, payload)),
   linkPaymentToSchedule:async (id, payload) => unwrap(await adminRequests.patch(`/sale/schedule/${id}/link`, payload)),
+  unlinkPaymentFromSchedule: async (id, paymentId) => unwrap(await adminRequests.delete(`/sale/schedule/${id}/link/${paymentId}`)),
   deleteScheduleItem:   async (id)          => unwrap(await adminRequests.delete(`/sale/schedule/${id}`)),
   sendReminders:        async (payload)     => unwrap(await adminRequests.post("/sale/schedule/send-reminders", payload)),
 

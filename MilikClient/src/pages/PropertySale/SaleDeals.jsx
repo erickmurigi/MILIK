@@ -1,9 +1,10 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
+import { Link } from "react-router-dom";
 import {
-  FaBan, FaBuilding, FaCalendarAlt, FaCheck, FaCheckDouble, FaEdit, FaEnvelope, FaFileAlt, FaFileInvoiceDollar, FaLink, FaMoneyBillWave,
-  FaPlus, FaPrint, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTrash, FaUpload, FaUser,
+  FaBalanceScale, FaBan, FaBuilding, FaCalendarAlt, FaCheck, FaCheckDouble, FaCoins, FaEdit, FaEllipsisV, FaEnvelope, FaEye, FaFileAlt, FaFileContract, FaFileInvoiceDollar, FaLink, FaMoneyBillWave,
+  FaPaperclip, FaPlus, FaPrint, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTrash, FaUpload,
 } from "react-icons/fa";
 import CwSmsModal from "../CarWash/CwSmsModal";
 import SaleEmailModal from "./SaleEmailModal";
@@ -36,6 +37,7 @@ import DealFormModal from "./SaleDealFormModal";
 import { PAYMENT_PLAN_LABEL, ScheduleRowsEditor, blankScheduleGeneratorFields } from "./SaleScheduleGenerator";
 import { DEPOSIT_ONLY_BADGE_CLASS } from "./SaleProjectShared";
 import { ConfirmDepositModal, DepositPanel } from "./SaleDepositOnly";
+import { PanelSectionHeader } from "./SaleDealPanelShared";
 import PaymentAllocationFields from "./PaymentAllocationFields";
 import { buildChargeObligations, computeAllocationState, distributeAmount } from "./paymentAllocation";
 
@@ -47,6 +49,12 @@ const inputClass = "h-7 w-full border border-slate-200 bg-white px-2.5 text-sm f
 const textareaClass = "w-full border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
 const REFERENCE_REQUIRED_METHODS = ["mpesa", "bank_transfer", "cheque"];
+
+// Shared header bar for every section of the Deal detail panel — one consistent look
+// (icon + label on the left, that section's own action on the right) instead of each
+// section hand-rolling its own bare uppercase label.
+// Two-letter initials for the small avatar chip beside the buyer's name.
+const initialsOf = (name) => (name || "").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
 
 const PAGE_SIZE = 50;
 
@@ -165,9 +173,7 @@ const renderDealRow = (row, withAdvocate) => {
 function DealCommissionBlock({ comm }) {
   return (
     <>
-      <div className="flex-shrink-0 flex items-center border-t border-slate-200 px-4 py-1.5 mt-1">
-        <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Commission</span>
-      </div>
+      <PanelSectionHeader icon={FaCoins} label="Commission" />
       <div className="px-4 py-2 text-xs space-y-1">
         <div className="flex items-center justify-between">
           <span className="text-slate-500">{comm.agent?.fullName || "—"}</span>
@@ -353,17 +359,17 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
     >
       {/* Balance summary */}
       <div className="mb-3 grid grid-cols-3 border border-slate-200">
-        <div className="border-r border-slate-200 px-3 py-2 text-center text-[10px]">
+        <div className="min-w-0 border-r border-slate-200 px-3 py-2 text-center text-[10px]">
           <div className="font-black uppercase tracking-wide text-slate-400">Agreed</div>
-          <div className="mt-0.5 font-black text-slate-800">{fmtKES(deal.agreedPrice)}</div>
+          <div className="mt-0.5 truncate font-black text-slate-800" title={fmtKES(deal.agreedPrice)}>{fmtKES(deal.agreedPrice)}</div>
         </div>
-        <div className="border-r border-slate-200 px-3 py-2 text-center text-[10px]">
+        <div className="min-w-0 border-r border-slate-200 px-3 py-2 text-center text-[10px]">
           <div className="font-black uppercase tracking-wide text-slate-400">Paid</div>
-          <div className="mt-0.5 font-black text-emerald-700">{fmtKES(deal.totalPaid || 0)}</div>
+          <div className="mt-0.5 truncate font-black text-emerald-700" title={fmtKES(deal.totalPaid || 0)}>{fmtKES(deal.totalPaid || 0)}</div>
         </div>
-        <div className="px-3 py-2 text-center text-[10px]">
+        <div className="min-w-0 px-3 py-2 text-center text-[10px]">
           <div className="font-black uppercase tracking-wide text-slate-400">Balance</div>
-          <div className="mt-0.5 font-black text-rose-700">{fmtKES(dealBalance(deal))}</div>
+          <div className="mt-0.5 truncate font-black text-rose-700" title={fmtKES(dealBalance(deal))}>{fmtKES(dealBalance(deal))}</div>
         </div>
       </div>
       {/* Progress bar */}
@@ -768,12 +774,16 @@ function DealEmailModal({ target, company, sending, onSend, onClose }) {
   );
 }
 
-function DealDocUpload({ dealId }) {
+// Collapsed behind a header button (like every other section's action) rather than always showing
+// the upload form — the file input/label fields only earn their space once the user asks to add one.
+function DealDocUpload({ dealId, expanded, onCollapse }) {
   const queryClient = useQueryClient();
   const [docLabel,     setDocLabel]     = useState("");
   const [docFile,      setDocFile]      = useState(null);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const docFileRef = React.useRef(null);
+
+  useEffect(() => { setDocLabel(""); setDocFile(null); }, [dealId, expanded]);
 
   const handleUploadDoc = async (e) => {
     e.preventDefault();
@@ -789,12 +799,15 @@ function DealDocUpload({ dealId }) {
       setDocFile(null);
       if (docFileRef.current) docFileRef.current.value = "";
       toast.success("Document uploaded");
+      onCollapse();
     } catch (err) {
       toast.error(err?.response?.data?.message || "Upload failed");
     } finally {
       setUploadingDoc(false);
     }
   };
+
+  if (!expanded) return null;
 
   return (
     <form onSubmit={handleUploadDoc} className="flex flex-col gap-1.5 pt-1 border-t border-slate-100 mt-1">
@@ -815,6 +828,9 @@ function DealDocUpload({ dealId }) {
         />
         <button type="submit" disabled={uploadingDoc || !docFile} className="flex-shrink-0 inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-50">
           <FaUpload size={8} />{uploadingDoc ? "…" : "Upload"}
+        </button>
+        <button type="button" onClick={onCollapse} className="flex-shrink-0 border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-50">
+          Cancel
         </button>
       </div>
     </form>
@@ -850,6 +866,9 @@ const SaleDeals = () => {
   const [buyerStatementDeal, setBuyerStatementDeal] = useState(null);
   const [payingSave,     setPayingSave]     = useState(false);
   const [selected,       setSelected]       = useTabState("/sale/deals:selected", null);
+  const [selectedIds,    setSelectedIds]    = useState(() => new Set());
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const actionMenuBtnRef = useRef(null);
   const [smsTarget,      setSmsTarget]      = useState(null);
   const [smsSending,     setSmsSending]     = useState(false);
   const [emailTarget,    setEmailTarget]    = useState(null);
@@ -859,6 +878,7 @@ const SaleDeals = () => {
   const [scheduleSaving,      setScheduleSaving]      = useState(false);
   const [linkingInstallment,  setLinkingInstallment]  = useState(null);
   const [linkingPaymentId,    setLinkingPaymentId]    = useState("");
+  const [linkAmount,          setLinkAmount]          = useState("");
 
   const biz = currentCompany?._id;
   const { saleSettings, advocateFormOptions } = useSaleFormOptions(biz);
@@ -983,6 +1003,9 @@ const SaleDeals = () => {
 
   const liveDepositOnly = isDepositOnly(liveSelected);
 
+  const [showDocUpload, setShowDocUpload] = useState(false);
+  useEffect(() => { setShowDocUpload(false); }, [liveSelected?._id]);
+
   const invalidate = useCallback(() => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["sale-deals", biz] }),
     queryClient.invalidateQueries({ queryKey: ["sale-deals-ref", biz] }),
@@ -1054,17 +1077,32 @@ const SaleDeals = () => {
     }
   };
 
-  const handleLinkPayment = async (scheduleItemId, paymentId) => {
+  const handleLinkPayment = async (scheduleItemId, paymentId, amount) => {
     if (linkingPaymentId) return;
     const dealId = selected?._id;
     setLinkingPaymentId(paymentId);
     try {
-      await saleApi.linkPaymentToSchedule(scheduleItemId, { paymentId });
+      await saleApi.linkPaymentToSchedule(scheduleItemId, { paymentId, ...(amount != null && { amount }) });
       queryClient.invalidateQueries({ queryKey: ["deal-detail-schedule", dealId] });
       setLinkingInstallment(null);
       toast.success("Payment linked to installment");
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to link payment");
+    } finally {
+      setLinkingPaymentId("");
+    }
+  };
+
+  const handleUnlinkPayment = async (scheduleItemId, paymentId) => {
+    if (!paymentId || linkingPaymentId) return;
+    const dealId = selected?._id;
+    setLinkingPaymentId(paymentId);
+    try {
+      await saleApi.unlinkPaymentFromSchedule(scheduleItemId, paymentId);
+      queryClient.invalidateQueries({ queryKey: ["deal-detail-schedule", dealId] });
+      toast.success("Payment unlinked from installment");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to unlink payment");
     } finally {
       setLinkingPaymentId("");
     }
@@ -1342,20 +1380,12 @@ const SaleDeals = () => {
   };
 
   const handleRowClick       = useCallback((row) => setSelected((prev) => prev?._id === row._id ? null : row), [setSelected]);
-  const handlePrintSummary   = useCallback((e) => {
-    const id = e.currentTarget.dataset.id;
-    printSaleDocument((win) => printDealSummaryById(id, { company: currentCompany, T, win }));
-  }, [currentCompany, T]);
-  const handlePrintStatement = useCallback((e) => {
-    const id = e.currentTarget.dataset.id;
-    printSaleDocument((win) => printDealStatementById(id, { company: currentCompany, T, win }));
-  }, [currentCompany, T]);
-  // Formal, court-presentable Sale Agreement (legalDocKit.js) — distinct from "Print Agreement Cover"
-  // above, which is just an internal summary cover sheet (SaleDealSummary.jsx's old printKitCore style).
-  const handlePrintSaleAgreement = useCallback((e) => {
-    const id = e.currentTarget.dataset.id;
+  // Formal, court-presentable Sale Agreement (legalDocKit.js) — distinct from the sidebar's own
+  // "Agreement" button, which prints the older internal summary cover sheet (SaleDealSummary.jsx's
+  // printKitCore style). Takes a plain id so it can be called from the detail panel footer.
+  const handlePrintSaleAgreement = useCallback((dealId) => {
     printSaleDocument(async (win) => {
-      const deal = await saleApi.getDeal(id);
+      const deal = await saleApi.getDeal(dealId);
       const co = currentCompany || {};
       const buyer = deal.buyer || {};
       const listing = deal.listing || {};
@@ -1424,50 +1454,49 @@ const SaleDeals = () => {
   const selectedId = selected?._id;
   const isRowSelected = useCallback((row) => selectedId === row._id, [selectedId]);
 
+  // Checkbox selection (for the bulk "Actions ▾" menu) — a separate concern from `selected`/
+  // `isRowSelected` above, which is the click-to-open-detail-panel selection.
+  const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
+  const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    next.has(row._id) ? next.delete(row._id) : next.add(row._id);
+    return next;
+  }), []);
+  const allChecked  = deals.length > 0 && deals.every((d) => selectedIds.has(d._id));
+  const someChecked = selectedIds.size > 0 && !allChecked;
+  const onCheckAll  = useCallback(() => setSelectedIds((prev) =>
+    (deals.length > 0 && deals.every((d) => prev.has(d._id))) ? new Set() : new Set(deals.map((d) => d._id))
+  ), [deals]);
+
+  const menuDeal      = selectedIds.size === 1 ? deals.find((d) => selectedIds.has(d._id)) : null;
+  const menuHasOneSel = !!menuDeal;
+  const closeMenuAnd  = (fn) => () => { setActionMenuOpen(false); fn(menuDeal); };
+
+  // Row actions are deliberately down to the single most-repeated per-deal action — everything
+  // else (Edit/Close/Cancel/Delete) already lives in both the detail panel footer and the new
+  // "Actions ▾" bulk menu, so keeping it here too would just duplicate it a third time. The row
+  // itself now toggles checkbox selection (onRowClick={onCheckRow}), so the leading "View" icon is
+  // the only way to open the detail panel.
   const renderDealActions = useCallback((row) => (
     <div className="inline-flex items-center gap-1">
-      <button type="button" data-id={row._id} onClick={handlePrintSummary} title="Print Agreement Cover" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-        <FaPrint className="text-[9px]" />
-      </button>
-      <button type="button" data-id={row._id} onClick={handlePrintSaleAgreement} title="Print Sale Agreement" className="border border-[#B7C9C0] bg-[#F1F6F3] px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#B7C9C0]/40">
-        <FaFileAlt className="text-[9px]" />
-      </button>
-      <button type="button" data-id={row._id} onClick={handlePrintStatement} title="Statement of Account" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-        <FaFileAlt className="text-[9px]" />
+      <button type="button" onClick={() => handleRowClick(row)} title="View" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+        <FaEye className="text-[9px]" />
       </button>
       {row.status === "active" && (
-        <>
-          {isDepositOnly(row) ? (
-            Number(row.balance) > 0 && (
-              <button type="button" onClick={() => setConfirmingDeal(row)} title="Confirm deposit" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
-                <FaCheckDouble className="text-[9px]" />
-              </button>
-            )
-          ) : (
-            <button type="button" onClick={() => setPayingDeal(row)} title="Record Payment" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
-              <FaMoneyBillWave className="text-[9px]" />
+        isDepositOnly(row) ? (
+          Number(row.balance) > 0 && (
+            <button type="button" onClick={() => setConfirmingDeal(row)} title="Confirm deposit" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
+              <FaCheckDouble className="text-[9px]" />
             </button>
-          )}
-          <button type="button" onClick={() => openEdit(row)} title="Edit" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-            <FaEdit className="text-[9px]" />
+          )
+        ) : (
+          <button type="button" onClick={() => setPayingDeal(row)} title="Record Payment" className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
+            <FaMoneyBillWave className="text-[9px]" />
           </button>
-          {!isDepositOnly(row) && (
-            <button type="button" onClick={() => setClosingDeal(row)} title={`Close ${T.saleDeal}`} className="border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100">
-              <FaCheck className="text-[9px]" />
-            </button>
-          )}
-          <button type="button" onClick={() => setCancellingDeal(row)} title={`Cancel ${T.saleDeal}`} className="border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-600 hover:bg-rose-100">
-            <FaBan className="text-[9px]" />
-          </button>
-        </>
-      )}
-      {row.status === "cancelled" && (
-        <button type="button" onClick={() => handleDelete(row)} disabled={!!actionKey} className="border border-red-200 bg-white px-2 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50">
-          <FaTimes className="text-[9px]" />
-        </button>
+        )
       )}
     </div>
-  ), [handlePrintSummary, handlePrintSaleAgreement, handlePrintStatement, openEdit, handleDelete, actionKey]);
+  ), [handleRowClick]);
 
   return (
     <PropertySaleShell>
@@ -1488,6 +1517,43 @@ const SaleDeals = () => {
             >
               <FaRedoAlt size={7} className={isFetching ? "animate-spin" : ""} /> Refresh
             </ListToolbar.Button>
+            {selectedIds.size > 0 && (
+              <span className="shrink-0 text-[10px] font-semibold text-slate-500 tabular-nums">{selectedIds.size} selected</span>
+            )}
+            <ListToolbar.Button ref={actionMenuBtnRef} icon={FaEllipsisV} variant="outline" onClick={() => setActionMenuOpen((open) => !open)}>
+              Actions
+            </ListToolbar.Button>
+            <ListToolbar.Menu open={actionMenuOpen} onClose={() => setActionMenuOpen(false)} anchorRef={actionMenuBtnRef} width="w-56">
+              <div className="border-b border-gray-100 bg-slate-50 px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  {menuDeal ? menuDeal.dealNumber : selectedIds.size > 1 ? `${selectedIds.size} selected` : `No ${T.saleDeal.toLowerCase()} selected`}
+                </p>
+              </div>
+              <ListToolbar.MenuItem icon={FaEdit} disabled={!menuHasOneSel || menuDeal?.status !== "active"} onClick={closeMenuAnd(openEdit)}>
+                Edit
+                {!menuHasOneSel && <span className="ml-auto text-[10px] text-slate-400">select 1</span>}
+              </ListToolbar.MenuItem>
+              {menuDeal?.status === "active" && !isDepositOnly(menuDeal) && (
+                <ListToolbar.MenuItem icon={FaCheck} onClick={closeMenuAnd(setClosingDeal)}>
+                  Close {T.saleDeal}
+                </ListToolbar.MenuItem>
+              )}
+              {menuDeal?.status === "active" && (
+                <ListToolbar.MenuItem icon={FaBan} className="text-rose-600" onClick={closeMenuAnd(setCancellingDeal)}>
+                  Cancel {T.saleDeal}
+                </ListToolbar.MenuItem>
+              )}
+              {menuDeal?.status === "cancelled" && (
+                <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!!actionKey} onClick={closeMenuAnd(handleDelete)}>
+                  Delete
+                </ListToolbar.MenuItem>
+              )}
+              {!menuHasOneSel && (
+                <div className="px-3 py-2 text-[10px] text-slate-400">
+                  {selectedIds.size > 1 ? "Select exactly one to edit/close/cancel/delete." : `Select a ${T.saleDeal.toLowerCase()} first.`}
+                </div>
+              )}
+            </ListToolbar.Menu>
             <ListToolbar.Button icon={FaPlus} onClick={openCreate}>
               New {T.saleDeal}
             </ListToolbar.Button>
@@ -1522,8 +1588,14 @@ const SaleDeals = () => {
           refreshing={isPlaceholderData}
           empty={`No ${T.saleDeals.toLowerCase()} found.`}
           minWidth={780}
-          onRowClick={handleRowClick}
+          onRowClick={onCheckRow}
           isSelected={isRowSelected}
+          checkboxes
+          allChecked={allChecked}
+          someChecked={someChecked}
+          onCheckAll={onCheckAll}
+          isChecked={isChecked}
+          onCheckRow={onCheckRow}
           renderRow={renderRow}
           renderActions={renderDealActions}
         />
@@ -1552,42 +1624,57 @@ const SaleDeals = () => {
           </div>
 
           {/* Buyer + Property */}
-          <div className="flex-shrink-0 border-b border-slate-100 px-4 py-3 space-y-1.5 text-xs">
-            <div className="flex items-center gap-2 text-slate-700">
-              <FaUser size={9} className="text-slate-400 flex-shrink-0" />
-              <span className="font-semibold">{liveSelected.buyer?.fullName || "—"}</span>
-              {liveSelected.buyer?.buyerNumber && <span className="text-slate-400 font-mono text-[10px]">{liveSelected.buyer.buyerNumber}</span>}
+          <div className="flex-shrink-0 border-b border-slate-200 px-4 py-3 space-y-2.5 text-xs">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center bg-[#0B3B2E]/10 text-[11px] font-black text-[#0B3B2E]">
+                {initialsOf(liveSelected.buyer?.fullName)}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate font-bold text-slate-900">{liveSelected.buyer?.fullName || "—"}</span>
+                  {liveSelected.buyer?.buyerNumber && <span className="flex-shrink-0 font-mono text-[10px] text-slate-400">{liveSelected.buyer.buyerNumber}</span>}
+                </div>
+                {liveSelected.buyer?.phone && <div className="text-[10px] text-slate-500">{liveSelected.buyer.phone}</div>}
+              </div>
             </div>
-            {liveSelected.buyer?.phone && <div className="pl-4 text-[10px] text-slate-500">{liveSelected.buyer.phone}</div>}
-            <div className="flex items-center gap-2 text-slate-700 mt-1">
-              <FaBuilding size={9} className="text-slate-400 flex-shrink-0" />
-              <span className="font-semibold truncate">{liveSelected.listing?.title || "—"}</span>
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center bg-slate-100 text-slate-500">
+                <FaBuilding size={11} />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate font-bold text-slate-900">{liveSelected.listing?.title || "—"}</div>
+                {liveSelected.listing?.listingNumber && <div className="font-mono text-[10px] text-slate-400">{liveSelected.listing.listingNumber}</div>}
+              </div>
             </div>
-            {liveSelected.listing?.listingNumber && <div className="pl-4 text-[10px] font-mono text-slate-400">{liveSelected.listing.listingNumber}</div>}
-            {liveSelected.agent && <div className="text-[10px] text-slate-500 pt-0.5">{T.saleAgent}: <span className="font-semibold text-slate-700">{liveSelected.agent.fullName}</span></div>}
-            {usesAdvocates && liveSelected.advocate && <div className="text-[10px] text-slate-500 pt-0.5">{T.saleAdvocate}: <span className="font-semibold text-slate-700">{liveSelected.advocate.fullName}</span></div>}
+            {(liveSelected.agent || (usesAdvocates && liveSelected.advocate)) && (
+              <div className="flex flex-wrap gap-x-4 gap-y-0.5 pl-[42px] text-[10px] text-slate-500">
+                {liveSelected.agent && <span>{T.saleAgent}: <span className="font-semibold text-slate-700">{liveSelected.agent.fullName}</span></span>}
+                {usesAdvocates && liveSelected.advocate && <span>{T.saleAdvocate}: <span className="font-semibold text-slate-700">{liveSelected.advocate.fullName}</span></span>}
+              </div>
+            )}
             {!liveDepositOnly && liveSelected.paymentPlan && (
-              <span className="mt-1 inline-block w-fit border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-black uppercase text-slate-500">
+              <span className="ml-[42px] inline-block w-fit border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-black uppercase text-slate-500">
                 {PAYMENT_PLAN_LABEL[liveSelected.paymentPlan] || fmtLabel(liveSelected.paymentPlan)}
               </span>
             )}
           </div>
 
-          {/* Financial summary */}
-          <div className="flex-shrink-0 border-b border-slate-100">
-            <div className="grid grid-cols-3 border-b border-slate-100">
+          {/* Financial summary — for deposit-only deals, the deposit target/percentage itself is
+              shown only once, down in the Deposit section's own progress line, so this row doesn't
+              restate the same number twice. */}
+          <div className="flex-shrink-0 border-b border-slate-200 bg-slate-50/60">
+            <div className={`grid ${liveDepositOnly ? "grid-cols-2" : "grid-cols-3"} border-b border-slate-200`}>
               {(liveDepositOnly ? [
                 { label: "Price", value: fmtKES(liveSelected.agreedPrice), cls: "text-slate-800" },
-                { label: `Deposit ${liveSelected.depositPct ?? ""}%`, value: fmtKES(liveSelected.depositAmount || 0), cls: "text-slate-800" },
                 { label: "To confirm", value: fmtKES(dealBalance(liveSelected)), cls: dealBalance(liveSelected) > 0 ? "text-rose-700" : "text-emerald-700" },
               ] : [
                 { label: "Agreed", value: fmtKES(liveSelected.agreedPrice), cls: "text-slate-800" },
                 { label: "Paid", value: fmtKES(liveSelected.totalPaid || 0), cls: "text-emerald-700" },
                 { label: "Balance", value: fmtKES(dealBalance(liveSelected)), cls: dealBalance(liveSelected) > 0 ? "text-rose-700" : "text-emerald-700" },
               ]).map(({ label, value, cls }) => (
-                <div key={label} className="px-3 py-2 text-center text-[10px] border-r border-slate-100 last:border-r-0">
+                <div key={label} className="min-w-0 px-3 py-2.5 text-center text-[10px] border-r border-slate-200 last:border-r-0">
                   <div className="font-black uppercase tracking-wide text-slate-400">{label}</div>
-                  <div className={`mt-0.5 font-black text-xs ${cls}`}>{value}</div>
+                  <div className={`mt-1 truncate font-black text-sm ${cls}`} title={value}>{value}</div>
                 </div>
               ))}
             </div>
@@ -1597,13 +1684,13 @@ const SaleDeals = () => {
                 <span className="font-mono font-black text-amber-700">{fmtKES(liveSelected.unappliedCredit)}</span>
               </div>
             )}
-            {!liveDepositOnly && <div className="px-4 py-2">
+            {!liveDepositOnly && <div className="px-4 py-2.5">
               {(() => {
                 const pct = collectedPct(liveSelected);
                 return (
                   <div>
-                    <div className="mb-1 flex justify-between text-[9px] text-slate-400"><span>Collected</span><span>{pct}%</span></div>
-                    <div className="h-1.5 w-full bg-slate-100"><div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
+                    <div className="mb-1 flex justify-between text-[9px] font-bold text-slate-400"><span>Collected</span><span>{pct}%</span></div>
+                    <div className="h-2 w-full border border-slate-200 bg-white"><div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
                   </div>
                 );
               })()}
@@ -1612,7 +1699,7 @@ const SaleDeals = () => {
 
           {/* Dates */}
           {(liveSelected.expectedClosingDate || liveSelected.actualClosingDate || liveSelected.titleTransferDate) && (
-            <div className="flex-shrink-0 border-b border-slate-100 px-4 py-2 grid grid-cols-2 gap-1 text-[10px]">
+            <div className="flex-shrink-0 border-b border-slate-200 px-4 py-2 grid grid-cols-2 gap-1 text-[10px]">
               {liveSelected.expectedClosingDate && <div><span className="text-slate-400">Expected Close: </span><span className="font-semibold text-slate-700">{fmtDate(liveSelected.expectedClosingDate)}</span></div>}
               {liveSelected.actualClosingDate && <div><span className="text-slate-400">Closed: </span><span className="font-semibold text-emerald-700">{fmtDate(liveSelected.actualClosingDate)}</span></div>}
               {liveSelected.titleTransferDate && <div><span className="text-slate-400">Title Transfer: </span><span className="font-semibold text-slate-700">{fmtDate(liveSelected.titleTransferDate)}</span></div>}
@@ -1621,17 +1708,16 @@ const SaleDeals = () => {
 
           {/* Legal Status — deliberately separate from the document-upload flag: the system must never
               infer "lawyer-confirmed" just because a reservation/deposit/upload happened. */}
-          <div className="flex-shrink-0 border-b border-slate-100 px-4 py-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Legal Status</span>
+          <div className="flex-shrink-0 border-b border-slate-200">
+            <PanelSectionHeader icon={FaBalanceScale} label="Legal Status">
               <button
                 onClick={() => setLegalStatusDeal(liveSelected)}
-                className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-[#F1F6F3] px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#B7C9C0]/40"
+                className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#F1F6F3]"
               >
                 Update
               </button>
-            </div>
-            <div className="mt-1 flex items-center gap-2">
+            </PanelSectionHeader>
+            <div className="flex items-center gap-2 px-4 py-2">
               <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${LEGAL_STATUS_BADGE[liveSelected.legalStatus?.status || "not_prepared"]}`}>
                 {LEGAL_STATUS_LABEL[liveSelected.legalStatus?.status || "not_prepared"]}
               </span>
@@ -1649,8 +1735,7 @@ const SaleDeals = () => {
           </div>
           ) : (<>
           {/* Payments */}
-          <div className="flex-shrink-0 flex items-center justify-between border-b border-slate-100 px-4 py-1.5">
-            <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Payments</span>
+          <PanelSectionHeader icon={FaMoneyBillWave} label="Payments">
             {liveSelected.status === "active" && (
               <button
                 onClick={() => setPayingDeal(liveSelected)}
@@ -1659,7 +1744,7 @@ const SaleDeals = () => {
                 <FaMoneyBillWave size={8} /> Record
               </button>
             )}
-          </div>
+          </PanelSectionHeader>
 
           <div className="flex-1 min-h-0 overflow-y-auto">
             {loadingDealPmts ? (
@@ -1667,9 +1752,9 @@ const SaleDeals = () => {
             ) : dealPmts.length === 0 ? (
               <div className="py-6 text-center text-[10px] text-slate-400">No payments recorded yet.</div>
             ) : (
-              <div className="divide-y divide-slate-50">
+              <div className="divide-y divide-slate-100">
                 {dealPmts.map((p) => (
-                  <div key={p._id} className="flex items-center gap-2 px-4 py-2 hover:bg-slate-50">
+                  <div key={p._id} className="flex items-center gap-2 px-4 py-2 hover:bg-[#EBF5EF]">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono text-[10px] font-bold text-[#0B3B2E]">{p.paymentNumber}</span>
@@ -1692,28 +1777,32 @@ const SaleDeals = () => {
               </div>
             )}
 
-            {/* Invoices */}
-            <div className="flex-shrink-0 flex items-center justify-between border-t border-slate-200 px-4 py-1.5 mt-1">
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Invoices</span>
-              {liveSelected.status === "active" && (
-                <button
-                  type="button"
-                  disabled={creatingInvoice}
-                  onClick={() => handleCreateInvoice(liveSelected)}
-                  className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-[#F1F6F3] px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#B7C9C0]/40 disabled:opacity-50"
-                >
-                  <FaFileInvoiceDollar size={8} /> {creatingInvoice ? "Generating…" : "New Invoice"}
-                </button>
-              )}
-            </div>
+            {/* Invoices — just a recent-few peek; the full list/filter/print lives on its own page now */}
+            <PanelSectionHeader icon={FaFileInvoiceDollar} label={`Invoices${dealInvoices.length > 0 ? ` (${dealInvoices.length})` : ""}`} divider>
+              <div className="flex items-center gap-2">
+                <Link to={`/sale/invoices?deal=${liveSelected._id}`} className="text-[9px] font-black uppercase text-[#0B3B2E] hover:underline">
+                  View all
+                </Link>
+                {liveSelected.status === "active" && (
+                  <button
+                    type="button"
+                    disabled={creatingInvoice}
+                    onClick={() => handleCreateInvoice(liveSelected)}
+                    className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-50"
+                  >
+                    <FaFileInvoiceDollar size={8} /> {creatingInvoice ? "Generating…" : "New Invoice"}
+                  </button>
+                )}
+              </div>
+            </PanelSectionHeader>
             {loadingDealInvoices ? (
               <div className="py-3 text-center text-[10px] text-slate-400">Loading…</div>
             ) : dealInvoices.length === 0 ? (
               <div className="px-4 pb-3 text-[11px] text-slate-400">No invoices issued yet.</div>
             ) : (
-              <div className="divide-y divide-slate-50">
-                {dealInvoices.map((inv) => (
-                  <div key={inv._id} className="flex items-center gap-2 px-4 py-2 hover:bg-slate-50">
+              <div className="divide-y divide-slate-100">
+                {dealInvoices.slice(0, 2).map((inv) => (
+                  <div key={inv._id} className="flex items-center gap-2 px-4 py-2 hover:bg-[#EBF5EF]">
                     <div className="min-w-0 flex-1">
                       <span className="font-mono text-[10px] font-bold text-[#0B3B2E]">{inv.invoiceNumber}</span>
                       <div className="text-[10px] text-slate-400 mt-0.5">{fmtDate(inv.issueDate || inv.createdAt)}</div>
@@ -1737,22 +1826,24 @@ const SaleDeals = () => {
             {dealComm && <DealCommissionBlock comm={dealComm} />}
 
             {/* Payment Schedule */}
-            <div className="flex-shrink-0 flex items-center justify-between border-t border-slate-200 px-4 py-1.5 mt-1">
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Payment Schedule</span>
+            <PanelSectionHeader icon={FaCalendarAlt} label="Payment Schedule" divider>
               {liveSelected.status === "active" && (
-                <button type="button" onClick={openScheduleBuilder} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-[#F1F6F3] px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#B7C9C0]/40">
+                <button type="button" onClick={openScheduleBuilder} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#F1F6F3]">
                   <FaCalendarAlt size={8} /> {dealSchedule.length > 0 ? "Edit" : "Set"} Schedule
                 </button>
               )}
-            </div>
+            </PanelSectionHeader>
             {dealSchedule.length === 0 ? (
               <div className="px-4 pb-3 text-[11px] text-slate-400">No schedule defined.</div>
             ) : (
               <div className="px-4 pb-3 space-y-1.5">
                 {dealSchedule.map((item) => {
+                  const partPaid = item.status !== "paid" && item.status !== "waived" && Number(item.amountPaid) > 0.009;
+                  const outstanding = Math.max(0, Number(item.expectedAmount || 0) - Number(item.amountPaid || 0));
                   return (
                     <div key={item._id} className={`border px-3 py-2 text-xs ${
                       item.status === "paid"    ? "border-emerald-200 bg-emerald-50"
+                      : partPaid ? "border-amber-200 bg-amber-50"
                       : item.status === "overdue" ? "border-rose-200 bg-rose-50"
                       : item.status === "waived"  ? "border-slate-200 bg-slate-50 opacity-60"
                       : "border-slate-200 bg-white"
@@ -1761,22 +1852,37 @@ const SaleDeals = () => {
                         <div>
                           <div className="font-black text-slate-900">#{item.installmentNumber} · {fmtKES(item.expectedAmount)}</div>
                           <div className="text-[10px] text-slate-500">{fmtDate(item.dueDate)} · {item.description || `Installment ${item.installmentNumber}`}</div>
-                          {item.linkedPayment && (
-                            <div className="text-[10px] text-emerald-700 mt-0.5">
-                              <FaCheck className="inline mr-0.5" size={8} />
-                              Linked: {item.linkedPayment.paymentNumber}
+                          {partPaid && (
+                            <div className="text-[10px] font-bold text-amber-700 mt-0.5">
+                              Paid {fmtKES(item.amountPaid)} · Outstanding {fmtKES(outstanding)}
                             </div>
                           )}
+                          {(item.linkedPayments?.length ? item.linkedPayments : item.linkedPayment ? [{ payment: item.linkedPayment, amount: item.amountPaid }] : []).map((l, i) => (
+                            <div key={l.payment?._id || i} className="flex items-center gap-1 text-[10px] text-emerald-700 mt-0.5">
+                              <FaCheck size={8} />
+                              <span>{l.payment?.paymentNumber} {l.amount ? `(${fmtKES(l.amount)})` : ""}</span>
+                              {item.status !== "paid" || item.linkedPayments?.length > 1 ? (
+                                <button type="button" title="Unlink" onClick={() => handleUnlinkPayment(item._id, l.payment?._id)} className="text-rose-500 hover:text-rose-700">
+                                  <FaTimes size={8} />
+                                </button>
+                              ) : null}
+                            </div>
+                          ))}
                         </div>
                         <div className="flex flex-col items-end gap-1">
                           <span className={`border px-1 py-0.5 text-[8px] font-black uppercase ${
                             item.status === "paid" ? "border-emerald-300 text-emerald-700"
+                            : partPaid ? "border-amber-300 text-amber-700"
                             : item.status === "overdue" ? "border-rose-300 text-rose-700"
                             : item.status === "waived" ? "border-slate-300 text-slate-400"
                             : "border-slate-300 text-slate-500"
-                          }`}>{item.status}</span>
+                          }`}>{partPaid ? "part paid" : item.status}</span>
                           {item.status !== "paid" && item.status !== "waived" && dealPmts.length > 0 && (
-                            <button type="button" onClick={() => setLinkingInstallment(item)} className="inline-flex items-center gap-0.5 text-[9px] font-bold text-[#0B3B2E] hover:underline">
+                            <button
+                              type="button"
+                              onClick={() => { setLinkingInstallment(item); setLinkAmount(String(Math.round((Number(item.expectedAmount || 0) - Number(item.amountPaid || 0)) * 100) / 100)); }}
+                              className="inline-flex items-center gap-0.5 text-[9px] font-bold text-[#0B3B2E] hover:underline"
+                            >
                               <FaLink size={7} /> Link
                             </button>
                           )}
@@ -1791,13 +1897,17 @@ const SaleDeals = () => {
           </>)}
 
             {/* Documents */}
-            <div className="flex-shrink-0 flex items-center justify-between border-t border-slate-200 px-4 py-1.5 mt-1">
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Documents</span>
-            </div>
-            <div className="px-4 pb-3 space-y-1.5">
-              {dealDocs.length === 0 && <div className="text-[10px] text-slate-400">No documents uploaded yet.</div>}
+            <PanelSectionHeader icon={FaPaperclip} label={`Documents${dealDocs.length > 0 ? ` (${dealDocs.length})` : ""}`} divider>
+              {!showDocUpload && (
+                <button type="button" onClick={() => setShowDocUpload(true)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#F1F6F3]">
+                  <FaUpload size={8} /> Add
+                </button>
+              )}
+            </PanelSectionHeader>
+            <div className="px-4 py-3 space-y-1.5">
+              {dealDocs.length === 0 && !showDocUpload && <div className="text-[10px] text-slate-400">No documents uploaded yet.</div>}
               {dealDocs.map((doc) => (
-                <div key={doc._id} className="flex items-center gap-2 border border-slate-100 bg-slate-50 px-2 py-1.5">
+                <div key={doc._id} className="flex items-center gap-2 border border-slate-200 bg-slate-50 px-2 py-1.5">
                   <FaFileAlt size={10} className="text-slate-400 flex-shrink-0" />
                   <div className="flex-1 min-w-0">
                     <div className="truncate text-[11px] font-semibold text-slate-700">{doc.label || doc.originalName}</div>
@@ -1816,32 +1926,15 @@ const SaleDeals = () => {
                 </div>
               ))}
               {/* Upload form */}
-              <DealDocUpload dealId={liveSelected._id} />
+              <DealDocUpload dealId={liveSelected._id} expanded={showDocUpload} onCollapse={() => setShowDocUpload(false)} />
             </div>
 
-          {/* Panel footer actions */}
-          <div className="flex-shrink-0 border-t border-slate-200 bg-slate-50 px-4 py-2 flex items-center gap-1.5">
-            <button onClick={() => printSaleDocument((win) => printDealSummaryById(liveSelected._id, { company: currentCompany, T, win }))} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-              <FaPrint size={8} /> Agreement
-            </button>
-            <button onClick={() => printSaleDocument((win) => printDealStatementById(liveSelected._id, { company: currentCompany, T, win }))} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-              <FaFileAlt size={8} /> Statement
-            </button>
-            <button onClick={() => setBuyerStatementDeal(liveSelected)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-              <FaFileAlt size={8} /> Statement of Account
-            </button>
-            {liveSelected.buyer?.phone && (
-              <button onClick={() => setSmsTarget(liveSelected)} className="inline-flex items-center gap-1 border border-teal-200 bg-teal-50 px-2.5 py-1 text-[10px] font-bold text-teal-700 hover:bg-teal-100">
-                <FaSms size={8} /> SMS {T.saleBuyer}
-              </button>
-            )}
-            {liveSelected.buyer?.email && (
-              <button onClick={() => setEmailTarget(liveSelected)} className="inline-flex items-center gap-1 border border-blue-200 bg-blue-50 px-2.5 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-100">
-                <FaEnvelope size={8} /> Email {T.saleBuyer}
-              </button>
-            )}
+          {/* Panel footer actions — primary workflow actions get labels and color; documents/
+              comms are icon-only so the whole group fits without the row overflowing or wrapping
+              mid-word at the panel's 360px width. */}
+          <div className="flex-shrink-0 border-t border-slate-200 bg-slate-50 px-4 py-2 space-y-1.5">
             {liveSelected.status === "active" && (
-              <>
+              <div className="flex items-center gap-1.5">
                 <button onClick={() => openEdit(liveSelected)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
                   <FaEdit size={8} /> Edit
                 </button>
@@ -1850,11 +1943,35 @@ const SaleDeals = () => {
                     onClick={() => setClosingDeal(liveSelected)}
                     className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
                   >
-                    <FaCheck size={8} /> Close
+                    <FaCheck size={8} /> Close {T.saleDeal}
                   </button>
                 )}
-              </>
+              </div>
             )}
+            <div className="flex items-center gap-1">
+              <button onClick={() => printSaleDocument((win) => printDealSummaryById(liveSelected._id, { company: currentCompany, T, win }))} title="Print Agreement Cover" className="border border-[#B7C9C0] bg-white p-1.5 text-[#0B3B2E] hover:bg-[#F1F6F3]">
+                <FaPrint size={10} />
+              </button>
+              <button onClick={() => handlePrintSaleAgreement(liveSelected._id)} title="Print Sale Agreement" className="border border-[#B7C9C0] bg-white p-1.5 text-[#0B3B2E] hover:bg-[#F1F6F3]">
+                <FaFileContract size={10} />
+              </button>
+              <button onClick={() => printSaleDocument((win) => printDealStatementById(liveSelected._id, { company: currentCompany, T, win }))} title="Print Statement" className="border border-[#B7C9C0] bg-white p-1.5 text-[#0B3B2E] hover:bg-[#F1F6F3]">
+                <FaFileAlt size={10} />
+              </button>
+              <button onClick={() => setBuyerStatementDeal(liveSelected)} title="Statement of Account" className="border border-[#B7C9C0] bg-white p-1.5 text-[#0B3B2E] hover:bg-[#F1F6F3]">
+                <FaFileInvoiceDollar size={10} />
+              </button>
+              {liveSelected.buyer?.phone && (
+                <button onClick={() => setSmsTarget(liveSelected)} title={`SMS ${T.saleBuyer}`} className="border border-teal-200 bg-teal-50 p-1.5 text-teal-700 hover:bg-teal-100">
+                  <FaSms size={10} />
+                </button>
+              )}
+              {liveSelected.buyer?.email && (
+                <button onClick={() => setEmailTarget(liveSelected)} title={`Email ${T.saleBuyer}`} className="border border-blue-200 bg-blue-50 p-1.5 text-blue-700 hover:bg-blue-100">
+                  <FaEnvelope size={10} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1959,12 +2076,17 @@ const SaleDeals = () => {
             <div className="py-6 text-center text-xs text-slate-400">No confirmed payments to link.</div>
           ) : (
             <div className="space-y-2">
-              <div className="mb-3 text-xs text-slate-500">Select the payment that fulfils installment #{linkingInstallment.installmentNumber}:</div>
+              <div className="mb-1 text-xs text-slate-500">Select the payment that covers installment #{linkingInstallment.installmentNumber}:</div>
+              <div className="mb-3 flex items-center gap-2">
+                <label className="text-[10px] font-bold text-slate-500">Amount to apply</label>
+                <CurrencyInput value={linkAmount} onChange={(e) => setLinkAmount(e.target.value)} inputClassName={inputClass} prefix="" className="w-40" />
+                <span className="text-[10px] text-slate-400">of {fmtKES(linkingInstallment.expectedAmount)} total — the rest can be linked separately, partly covering it is fine</span>
+              </div>
               {dealPmts.map((p) => (
                 <button
                   key={p._id}
                   type="button"
-                  onClick={() => handleLinkPayment(linkingInstallment._id, p._id)}
+                  onClick={() => handleLinkPayment(linkingInstallment._id, p._id, Number(linkAmount) || undefined)}
                   disabled={!!linkingPaymentId}
                   className="w-full border border-slate-200 px-3 py-2.5 text-left hover:bg-[#F1F6F3] text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                 >

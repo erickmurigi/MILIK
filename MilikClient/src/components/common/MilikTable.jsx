@@ -135,7 +135,7 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
           <tr
             className={`border-b border-gray-100 text-[11px] uppercase transition-colors
               ${onRowClick && !checkDisabled ? "cursor-pointer" : ""}
-              ${sel
+              ${sel || checked
                 ? "bg-[#C8E6D4] shadow-[inset_4px_0_0_0_#0B3B2E] font-medium"
                 : `${zebra} hover:bg-[#EBF5EF]`}
               ${extra}`}

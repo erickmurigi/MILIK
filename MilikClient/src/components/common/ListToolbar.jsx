@@ -64,12 +64,18 @@ ListToolbar.Button = React.forwardRef(function ToolbarButton({
 // measure-on-open + click-outside-to-close boilerplate every bulk "Actions" menu repeats.
 ListToolbar.Menu = function ToolbarMenu({ open, onClose, anchorRef, children, width = "w-40" }) {
   const menuRef = React.useRef(null);
-  const [pos, setPos] = React.useState({ top: 0, right: 0 });
+  const [pos, setPos] = React.useState({ top: 0, left: undefined, right: 0 });
 
   React.useEffect(() => {
     if (!open) return;
     const rect = anchorRef.current?.getBoundingClientRect();
-    if (rect) setPos({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
+    if (!rect) return;
+    // Anchors near the left edge of the screen (filter-bar buttons) left-align, growing rightward
+    // where there's room; anchors near the right edge (toolbar "Actions" buttons) right-align,
+    // growing leftward — either way avoids the menu running off the opposite side of the viewport.
+    setPos(rect.left < window.innerWidth / 2
+      ? { top: rect.bottom + 4, left: rect.left, right: undefined }
+      : { top: rect.bottom + 4, left: undefined, right: window.innerWidth - rect.right });
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
@@ -87,7 +93,7 @@ ListToolbar.Menu = function ToolbarMenu({ open, onClose, anchorRef, children, wi
   return (
     <div
       ref={menuRef}
-      style={{ position: "fixed", top: pos.top, right: pos.right, zIndex: 9999 }}
+      style={{ position: "fixed", top: pos.top, left: pos.left, right: pos.right, zIndex: 9999 }}
       className={`${width} bg-white border border-gray-200 shadow-xl overflow-hidden`}
     >
       {children}

@@ -3,8 +3,17 @@ import { createError } from "../../../utils/error.js";
 import SaleInvoice from "../models/SaleInvoice.js";
 import SaleDeal from "../models/SaleDeal.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
-import { agentFilter } from "../middleware/agentScope.js";
+import { agentFilter, ownDealIds } from "../middleware/agentScope.js";
+import { ownAdvocateDealIds } from "../middleware/advocateScope.js";
 import { round2 } from "../../../utils/math.js";
+
+// Agent- or advocate-scoped users only see invoices on their own deals (same pattern as
+// scheduleController.js/paymentsController.js's dealScope — empty fragment for everyone else).
+const dealScope = async (req, business) => {
+  if (req.saleAdvocateId) return { deal: { $in: await ownAdvocateDealIds(req, business) } };
+  const ids = await ownDealIds(req, business);
+  return ids ? { deal: { $in: ids } } : {};
+};
 
 const populateInvoice = (query) =>
   query.populate({
@@ -48,13 +57,20 @@ export const createInvoice = async (req, res, next) => {
 export const listInvoices = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const { deal = "" } = req.query;
+    const { deal = "", dateFrom = "", dateTo = "" } = req.query;
     const page  = Math.max(1, parseInt(req.query.page)  || 1);
     const limit = Math.min(200, parseInt(req.query.limit) || 50);
     const skip  = (page - 1) * limit;
 
     const filter = { business };
-    if (deal) filter.deal = new mongoose.Types.ObjectId(String(deal));
+    const scope = await dealScope(req, business); // {} or { deal: { $in: ownIds } }
+    if (scope.deal) filter.$and = [{ deal: scope.deal }];
+    if (deal) filter.deal = new mongoose.Types.ObjectId(String(deal)); // intersects with $and above when both are set
+    if (dateFrom || dateTo) {
+      filter.issueDate = {};
+      if (dateFrom) filter.issueDate.$gte = new Date(dateFrom);
+      if (dateTo)   filter.issueDate.$lte = new Date(`${dateTo}T23:59:59.999`);
+    }
 
     const [invoices, total] = await Promise.all([
       populateInvoice(SaleInvoice.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)).lean(),
@@ -70,7 +86,8 @@ export const listInvoices = async (req, res, next) => {
 export const getInvoice = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const invoice = await populateInvoice(SaleInvoice.findOne({ _id: req.params.id, business })).lean();
+    const scope = await dealScope(req, business);
+    const invoice = await populateInvoice(SaleInvoice.findOne({ _id: req.params.id, business, ...scope })).lean();
     if (!invoice) return next(createError(404, "Invoice not found"));
     res.status(200).json(invoice);
   } catch (err) {

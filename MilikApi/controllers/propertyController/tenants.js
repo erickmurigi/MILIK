@@ -26,6 +26,7 @@ import { isAgreementNumberDuplicateError, saveLeaseWithUniqueAgreementNumber } f
 import { logAuditEvent } from "../../utils/auditLogger.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { createError } from "../../utils/error.js";
+import { assertPeriodOpen } from "../../services/ledgerPostingService.js";
 import { computeTenantDepositPositions, resolveTenantDepositAvailable, syncTenantDepositRefundState } from "../../services/tenantDepositService.js";
 import { resolvePhone } from "../../utils/phone.js";
 
@@ -2224,6 +2225,11 @@ export const transferTenantUnit = async (req, res, next) => {
     const reduceDepositToNewUnit = Boolean(req.body?.reduceDepositToNewUnit);
     const previousPrimaryUnitId = toObjectIdString(tenant.unit);
     const previousAdditionalUnitIds = uniqueUnitIds(tenant.additionalUnits || []);
+
+    // The transfer's effective date must not be backdated into a statement period that's
+    // already closed/locked — otherwise it rewrites which unit a prior, already-reported
+    // period's occupancy belonged to.
+    await assertPeriodOpen(tenant.business, effectiveDate);
 
     // A transfer must not leave an unpaid invoice sitting against a unit the tenant no
     // longer occupies — that invoice keeps showing up on the landlord statement for a

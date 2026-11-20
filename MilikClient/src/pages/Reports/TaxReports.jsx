@@ -26,9 +26,14 @@ const parseDate = (value) => {
   return date && !Number.isNaN(date.getTime()) ? date : null;
 };
 
+// Builds the YYYY-MM-DD string from local date components, not toISOString() (which converts to
+// UTC first — local midnight shifts back to the previous day in any timezone ahead of UTC).
 const toDateInput = (value) => {
   const date = parseDate(value) || new Date();
-  return date.toISOString().split('T')[0];
+  const y = date.getFullYear();
+  const m = `${date.getMonth() + 1}`.padStart(2, '0');
+  const day = `${date.getDate()}`.padStart(2, '0');
+  return `${y}-${m}-${day}`;
 };
 
 const withinRange = (value, startDate, endDate) => {

@@ -79,7 +79,7 @@ const DEFINITIONS = [
   { resource: 'sale-advocate-remittances', moduleKey: 'propertySale', actions: ['view', 'create'] },
   { resource: 'sale-offers',               moduleKey: 'propertySale', actions: ['view', 'create', 'update', 'approve'] },
   { resource: 'sale-deals',                moduleKey: 'propertySale', actions: ['view', 'create', 'update', 'process', 'delete'] },
-  { resource: 'sale-payments',             moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
+  { resource: 'sale-payments',             moduleKey: 'propertySale', actions: ['view', 'create', 'update', 'process'] },
   { resource: 'sale-invoices',             moduleKey: 'propertySale', actions: ['view', 'create'] },
   { resource: 'sale-commissions',          moduleKey: 'propertySale', actions: ['view', 'process'] },
   { resource: 'sale-crm-leads',            moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },

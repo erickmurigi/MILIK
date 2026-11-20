@@ -2,8 +2,8 @@ import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import {
-  FaCalendarAlt, FaChevronDown, FaClipboardList, FaCommentAlt, FaEdit, FaEnvelope, FaExchangeAlt,
-  FaFilter, FaPhone, FaPlus, FaTimes, FaTrash, FaUserFriends,
+  FaCalendarAlt, FaChevronDown, FaClipboardList, FaCommentAlt, FaEdit, FaEllipsisV, FaEnvelope, FaExchangeAlt,
+  FaEye, FaFilter, FaPhone, FaPlus, FaTimes, FaTrash, FaUserFriends,
 } from "react-icons/fa";
 import CwSmsModal from "../CarWash/CwSmsModal";
 import SaleEmailModal from "./SaleEmailModal";
@@ -95,15 +95,15 @@ function LeadFormModal({ editingId, initial, saving, sourceOptions, statusOption
   const [form, setForm] = useState(initial);
   return (
     <div className="fixed inset-0 z-[130] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="flex w-full flex-col bg-white shadow-2xl sm:max-w-lg sm:border sm:border-slate-200 max-h-[92dvh] sm:max-h-[90vh] rounded-t-2xl sm:rounded-none">
+      <div onClick={(e) => e.stopPropagation()} className="flex w-full flex-col bg-white shadow-2xl sm:max-w-3xl sm:border sm:border-slate-200 max-h-[92dvh] sm:max-h-[90vh] rounded-t-2xl sm:rounded-none">
         <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-[#0B3B2E] px-4 py-3 text-white rounded-t-2xl sm:rounded-none">
           <h3 className="flex items-center gap-2 text-sm font-black uppercase tracking-wide">
             <FaUserFriends />{editingId ? `Edit ${T.saleLead}` : `Add ${T.saleLead}`}
           </h3>
           <button onClick={onClose} className="p-1 text-white/70 hover:bg-white/10 hover:text-white"><FaTimes /></button>
         </div>
-        <div className="flex-1 overflow-y-auto bg-white px-5 py-4 grid grid-cols-2 gap-3">
-          <div className="col-span-2">
+        <div className="flex-1 overflow-y-auto bg-white px-5 py-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div className="col-span-2 sm:col-span-1">
             <label className={labelClass}>Full Name<Required /></label>
             <input value={form.fullName} onChange={(e) => setForm((f) => ({ ...f, fullName: e.target.value }))} className={`${modalInputCls} h-8`} />
           </div>
@@ -158,7 +158,7 @@ function LeadFormModal({ editingId, initial, saving, sourceOptions, statusOption
             <CurrencyInput value={form.budgetMax} onChange={(e) => setForm((f) => ({ ...f, budgetMax: e.target.value }))} inputClassName={`${modalInputCls} h-8 pl-10`} />
           </div>
           {form.status === "lost" && (
-            <div className="col-span-2">
+            <div className="col-span-2 sm:col-span-3">
               <label className={labelClass}>Lost Reason</label>
               <input value={form.lostReason} onChange={(e) => setForm((f) => ({ ...f, lostReason: e.target.value }))} className={`${modalInputCls} h-8`} />
             </div>
@@ -204,13 +204,13 @@ function LeadFormModal({ editingId, initial, saving, sourceOptions, statusOption
               size="md"
             />
           </div>
-          <div className="col-span-2">
+          <div className="col-span-2 sm:col-span-3">
             <label className={labelClass}>Purchase Requirements</label>
             <textarea rows={2} value={form.purchaseRequirements} onChange={(e) => setForm((f) => ({ ...f, purchaseRequirements: e.target.value }))} className={`${modalInputCls} resize-none`} />
           </div>
-          <div className="col-span-2">
+          <div className="col-span-2 sm:col-span-3">
             <label className={labelClass}>Notes</label>
-            <textarea rows={3} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} className={`${modalInputCls} resize-none`} />
+            <textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} className={`${modalInputCls} resize-none`} />
           </div>
         </div>
         <div className="flex flex-shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
@@ -378,6 +378,10 @@ export default function SaleLeads() {
   const [selected,     setSelected]   = useTabState("/sale/crm/leads:selected", null);
   const [actModal,     setActModal]   = useState(null);   // { editing, initial } while the activity form is open
   const [savingAct,    setSavingAct]  = useState(false);
+
+  const [selectedIds,    setSelectedIds]    = useState(() => new Set());
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const actionMenuBtnRef = useRef(null);
 
   const [showConvert,      setShowConvert]      = useState(false);
   const [converting,       setConverting]       = useState(false);
@@ -666,6 +670,23 @@ export default function SaleLeads() {
   const selectedId = selected?._id;
   const isRowSelected = useCallback((row) => selectedId === row._id, [selectedId]);
 
+  // Checkbox selection for the bulk "Actions ▾" menu — separate from `selected` (click-to-open-panel).
+  const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
+  const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    next.has(row._id) ? next.delete(row._id) : next.add(row._id);
+    return next;
+  }), []);
+  const allChecked  = leads.length > 0 && leads.every((l) => selectedIds.has(l._id));
+  const someChecked = selectedIds.size > 0 && !allChecked;
+  const onCheckAll  = useCallback(() => setSelectedIds((prev) =>
+    (leads.length > 0 && leads.every((l) => prev.has(l._id))) ? new Set() : new Set(leads.map((l) => l._id))
+  ), [leads]);
+
+  const menuLead       = selectedIds.size === 1 ? leads.find((l) => selectedIds.has(l._id)) : null;
+  const menuHasOneSel  = !!menuLead;
+  const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuLead); };
+
   const renderLeadRow = useCallback((row, i) => {
     const overdue = isOld(row.nextFollowUpDate, row.status);
     return (
@@ -698,31 +719,21 @@ export default function SaleLeads() {
     );
   }, [page, pageSize]);
 
+  // Log Activity is the highest-frequency per-row action (agents logging calls/visits quickly) and
+  // stays inline; SMS/Email/Edit (all already one click away via the detail panel) and the destructive
+  // Delete move to the bulk "Actions ▾" menu so the row itself stays short. The row itself now
+  // toggles checkbox selection (onRowClick={onCheckRow}), so the leading "View" icon is the only way
+  // to open the detail panel.
   const renderLeadActions = useCallback((row) => (
     <div className="inline-flex items-center gap-1">
-      {row.phone && (
-        <button onClick={() => openSms(row)} title="Send SMS" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-          <FaCommentAlt size={9} />
-        </button>
-      )}
-      {row.email && (
-        <button onClick={() => setEmailTarget(row)} title="Send Email" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-          <FaEnvelope size={9} />
-        </button>
-      )}
+      <button onClick={() => handleRowClick(row)} title="View" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+        <FaEye size={9} />
+      </button>
       <button onClick={() => openLogAct(row)} title="Log Activity" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
         <FaClipboardList size={9} />
       </button>
-      <button onClick={() => openEdit(row)} title="Edit" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-        <FaEdit size={9} />
-      </button>
-      {row.status !== "converted" && (
-        <button onClick={() => handleDelete(row)} title="Delete" className="border border-red-200 bg-white px-2 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50">
-          <FaTrash size={9} />
-        </button>
-      )}
     </div>
-  ), [openSms, openLogAct, openEdit, handleDelete]);
+  ), [handleRowClick, openLogAct]);
 
   const buildReportFilters = () => ({
     business: biz, search, status: statusFilter, source: sourceFilter, customerType: customerTypeFilter, agent: agentFilter,
@@ -799,6 +810,35 @@ export default function SaleLeads() {
                   onImported={invalidate}
                   previewCols={LEAD_IMPORT_PREVIEW}
                 />
+                {selectedIds.size > 0 && (
+                  <span className="shrink-0 text-[10px] font-semibold text-slate-500 tabular-nums">{selectedIds.size} selected</span>
+                )}
+                <ListToolbar.Button ref={actionMenuBtnRef} icon={FaEllipsisV} variant="outline" onClick={() => setActionMenuOpen((open) => !open)}>
+                  Actions
+                </ListToolbar.Button>
+                <ListToolbar.Menu open={actionMenuOpen} onClose={() => setActionMenuOpen(false)} anchorRef={actionMenuBtnRef} width="w-56">
+                  <div className="border-b border-gray-100 bg-slate-50 px-3 py-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                      {menuLead ? menuLead.fullName : selectedIds.size > 1 ? `${selectedIds.size} selected` : `No ${T.saleLead.toLowerCase()} selected`}
+                    </p>
+                  </div>
+                  <ListToolbar.MenuItem icon={FaCommentAlt} disabled={!menuHasOneSel || !menuLead?.phone} onClick={closeMenuAnd(openSms)}>
+                    Send SMS
+                    {menuHasOneSel && !menuLead?.phone ? <span className="ml-auto text-[10px] text-slate-400">no phone</span> : !menuHasOneSel && <span className="ml-auto text-[10px] text-slate-400">select 1</span>}
+                  </ListToolbar.MenuItem>
+                  <ListToolbar.MenuItem icon={FaEnvelope} disabled={!menuHasOneSel || !menuLead?.email} onClick={closeMenuAnd(setEmailTarget)}>
+                    Send Email
+                    {menuHasOneSel && !menuLead?.email ? <span className="ml-auto text-[10px] text-slate-400">no email</span> : !menuHasOneSel && <span className="ml-auto text-[10px] text-slate-400">select 1</span>}
+                  </ListToolbar.MenuItem>
+                  <ListToolbar.MenuItem icon={FaEdit} disabled={!menuHasOneSel} onClick={closeMenuAnd(openEdit)}>
+                    Edit
+                    {!menuHasOneSel && <span className="ml-auto text-[10px] text-slate-400">select 1</span>}
+                  </ListToolbar.MenuItem>
+                  <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!menuHasOneSel || menuLead?.status === "converted"} onClick={closeMenuAnd(handleDelete)}>
+                    Delete
+                    {!menuHasOneSel ? <span className="ml-auto text-[10px] text-slate-400">select 1</span> : menuLead?.status === "converted" && <span className="ml-auto text-[10px] text-slate-400">converted</span>}
+                  </ListToolbar.MenuItem>
+                </ListToolbar.Menu>
                 <ListToolbar.Button icon={FaPlus} onClick={openCreate}>
                   Add {T.saleLead}
                 </ListToolbar.Button>
@@ -863,11 +903,17 @@ export default function SaleLeads() {
               refreshing={isPlaceholderData}
               empty={`No ${T.saleLeads.toLowerCase()} found.`}
               minWidth={860}
-              onRowClick={handleRowClick}
+              onRowClick={onCheckRow}
               isSelected={isRowSelected}
               rowClassName={rowClassName}
               renderRow={renderLeadRow}
               renderActions={renderLeadActions}
+              checkboxes
+              allChecked={allChecked}
+              someChecked={someChecked}
+              onCheckAll={onCheckAll}
+              isChecked={isChecked}
+              onCheckRow={onCheckRow}
             />
 
             <PaginationBar

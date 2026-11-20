@@ -19,7 +19,15 @@ import { formatMoney } from '../../utils/money';
 import { useTerms } from '../../hooks/useTerm';
 import printTabularList from '../../utils/printList';
 
-const toDateInputValue = (value) => new Date(value).toISOString().split('T')[0];
+// Builds the YYYY-MM-DD string from local date components, not toISOString() (which converts to
+// UTC first — local midnight shifts back to the previous day in any timezone ahead of UTC).
+const toDateInputValue = (value) => {
+  const d = new Date(value);
+  const y = d.getFullYear();
+  const m = `${d.getMonth() + 1}`.padStart(2, '0');
+  const day = `${d.getDate()}`.padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

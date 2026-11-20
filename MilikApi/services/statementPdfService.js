@@ -818,6 +818,11 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
     const commissionBaseLabel = summary.commissionBaseLabel || "Commission base";
     const commissionBaseAmount = Number(summary.commissionBaseAmount || 0);
     const settlement = resolveSettlementDisplay(summary);
+    // settlement.amount is always a positive magnitude (see resolveSettlementDisplay) — when the
+    // settlement is negative, nothing was actually transferred to the landlord this period, so the
+    // "Total Income" breakdown must use 0 here, not the owed amount, or it double-counts the debt
+    // as if it were received income.
+    const managerTransferToLandlordThisPeriod = settlement.isNegative ? 0 : settlement.amount;
 
     const businessName =
       statement.business?.companyName || statement.business?.name || "Milik";
@@ -1073,6 +1078,9 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
                       <td class="num">${formatCurrency(r.amount)}</td>
                     </tr>`).join("")}
                 </tbody>
+                <tfoot>
+                  <tr><td colspan="5" class="num">Total</td><td class="num">${formatCurrency(printableDirectToLandlordTotal)}</td></tr>
+                </tfoot>
               </table>
               <p style="font-size:8.5px;color:#64748b;margin-top:4px;font-style:italic;">
                 These amounts were received directly by you from tenants and are NOT included in the manager's remittance transfer.
@@ -1158,11 +1166,12 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
                        property — there's no manager to distinguish "direct" collections from) -->
                   ${(!isSelfManaged && directToLandlordAmount > 0) ? `
                   <tr class="summary-section"><td colspan="2">Your Total Income This Period</td></tr>
-                  <tr><td class="label">Manager transfer to you</td><td class="num">${formatCurrency(Math.max(0, settlement.amount))}</td></tr>
+                  <tr><td class="label">Manager transfer to you</td><td class="num">${formatCurrency(managerTransferToLandlordThisPeriod)}</td></tr>
                   <tr><td class="label">Received directly from tenants</td><td class="num">${formatCurrency(directToLandlordAmount)}</td></tr>
+                  ${settlement.isNegative ? `<tr><td class="label">Less: amount owed to manager</td><td class="num negative">(${formatCurrency(settlement.amount)})</td></tr>` : ""}
                   <tr class="summary-total">
                     <td class="label" style="padding-top:5px;padding-bottom:5px;">Total income this period</td>
-                    <td class="num" style="padding-top:5px;padding-bottom:5px;">${formatCurrency(Math.max(0, settlement.amount) + directToLandlordAmount)}</td>
+                    <td class="num" style="padding-top:5px;padding-bottom:5px;">${formatCurrency(managerTransferToLandlordThisPeriod + directToLandlordAmount - (settlement.isNegative ? settlement.amount : 0))}</td>
                   </tr>
                   ` : ""}
 
@@ -1190,6 +1199,14 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
               </table>
             </td>
           </tr></tbody></table>
+
+          ${settlement.isNegative ? `
+          <div style="margin-top:18px;padding:10px 14px;border-left:3px solid #b91c1c;background:#fef2f2;">
+            <div style="font-size:8px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#b91c1c;margin-bottom:5px;">Action Required</div>
+            <div style="font-size:9px;color:#7f1d1d;line-height:1.55;">
+              The landlord owes the manager <strong>${formatCurrency(settlement.amount)}</strong> for this period — collect from the landlord or offset against their next remittance.
+            </div>
+          </div>` : ""}
 
           ${statement.notes ? `
           <div style="margin-top:18px;padding:10px 14px;border-left:3px solid #0B3B2E;background:#f6faf8;">

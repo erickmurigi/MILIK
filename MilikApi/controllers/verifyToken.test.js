@@ -44,4 +44,37 @@ describe("enforceRequestedCompanyScope", () => {
     const next = callGuard({ path: "/api/landlords", query: {}, body: {}, params: {}, user: { company: "64a000000000000000000001" } });
     expect(next).toHaveBeenCalledWith();
   });
+
+  // Regression: a user who legitimately switched their active company via the header this
+  // session already honors everywhere else (attachResolvedCompany/getActiveCompanyIdFromRequest)
+  // used to still get a false "cross-company" 403 here for as long as their JWT's own `company`
+  // claim hadn't been reissued to match — client state (the header) updates the instant the
+  // switch happens, the token only on its next refresh.
+  it("allows a request for the company the user just switched to via the active-company header, even though their JWT still claims the old one", () => {
+    const oldCompany = "64a000000000000000000001";
+    const newCompany = "64a000000000000000000002";
+    const next = callGuard({
+      path: "/api/landlords",
+      query: {}, params: {},
+      body: { business: newCompany },
+      headers: { "x-active-company-id": newCompany },
+      user: { company: oldCompany, accessibleCompanies: [newCompany] },
+    });
+    expect(next).toHaveBeenCalledWith();
+  });
+
+  it("still blocks a request for a company the user does NOT have access to, even via the header", () => {
+    const ownCompany = "64a000000000000000000001";
+    const foreignCompany = "64a000000000000000000003";
+    const next = callGuard({
+      path: "/api/landlords",
+      query: {}, params: {},
+      body: { business: foreignCompany },
+      headers: { "x-active-company-id": foreignCompany },
+      user: { company: ownCompany },
+    });
+    expect(next).toHaveBeenCalledTimes(1);
+    const err = next.mock.calls[0][0];
+    expect(err?.status).toBe(403);
+  });
 });

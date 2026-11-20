@@ -1,8 +1,8 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "react-toastify";
-import { FaBan, FaCheck, FaEdit, FaHandshake, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaUnlockAlt } from "react-icons/fa";
+import { FaBan, FaCheck, FaEdit, FaEllipsisV, FaHandshake, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaTrash, FaUnlockAlt } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
@@ -489,6 +489,10 @@ const SaleOffers = () => {
   const [page, setPage] = useTabState("/sale/offers:page", 1);
   const [pageSize, setPageSize] = useTabState("/sale/offers:pageSize", LIMIT);
 
+  const [selectedIds,    setSelectedIds]    = useState(() => new Set());
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const actionMenuBtnRef = useRef(null);
+
   const [showCreate, setShowCreate] = useState(false);
   const [showStatus, setShowStatus] = useState(null);
   const [showReservation, setShowReservation] = useState(null);
@@ -852,10 +856,29 @@ const SaleOffers = () => {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const overdueCount = useMemo(() => offers.filter((o) => isOfferOverdue(o.validityDate, o.status)).length, [offers]);
 
+  // Checkbox selection for the bulk "Actions ▾" menu — separate from any row click.
+  const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
+  const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    next.has(row._id) ? next.delete(row._id) : next.add(row._id);
+    return next;
+  }), []);
+  const allChecked  = offers.length > 0 && offers.every((o) => selectedIds.has(o._id));
+  const someChecked = selectedIds.size > 0 && !allChecked;
+  const onCheckAll  = useCallback(() => setSelectedIds((prev) =>
+    (offers.length > 0 && offers.every((o) => prev.has(o._id))) ? new Set() : new Set(offers.map((o) => o._id))
+  ), [offers]);
+  const menuOffer      = selectedIds.size === 1 ? offers.find((o) => selectedIds.has(o._id)) : null;
+  const menuHasOneSel  = !!menuOffer;
+  const menuIsAccepted = menuOffer?.status === "accepted";
+  const menuCanRelease = menuIsAccepted && menuOffer?.reservationReleaseStatus === "held" && menuOffer?.reservationAmount > 0;
+  const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuOffer); };
+
+  // Print, the time-sensitive Accept/Reject Counter and the primary status-progression action stay
+  // inline; the less-frequent reservation/convert/delete actions move to the "Actions ▾" menu.
   const renderOfferActions = useCallback((o) => {
     const hasCounter = !!o.counterOfferAmount;
     const isCounterActive = o.status === "negotiating" && hasCounter;
-    const isAccepted = o.status === "accepted";
     return (
       <div className="inline-flex flex-nowrap justify-end gap-0.5">
         <button onClick={() => printOffer(o)} title="Print" className="shrink-0 border border-[#B7C9C0] bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
@@ -871,39 +894,14 @@ const SaleOffers = () => {
             </button>
           </>
         )}
-        {isAccepted && (
-          <>
-            <button onClick={() => setShowReservation(o)} title="Edit Reservation Details" className="shrink-0 border border-[#B7C9C0] bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-              <FaEdit size={9} />
-            </button>
-            {o.reservationReleaseStatus === "held" && o.reservationAmount > 0 && (
-              <>
-                <button onClick={() => handleReleaseReservation(o, "released")} disabled={saving} title="Release Reservation" className="inline-flex shrink-0 items-center gap-1 border border-[#B7C9C0] bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-40">
-                  <FaUnlockAlt size={9} />
-                </button>
-                <button onClick={() => handleReleaseReservation(o, "forfeited")} disabled={saving} title="Forfeit Reservation" className="inline-flex shrink-0 items-center gap-1 border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-40">
-                  <FaBan size={9} />
-                </button>
-              </>
-            )}
-            <button onClick={() => setShowConvertDeal(o)} title={`Convert to ${T.saleDeal}`} className="shrink-0 border border-[#B7C9C0] bg-[#F1F6F3] px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#B7C9C0]/40">
-              <FaHandshake size={9} />
-            </button>
-          </>
-        )}
         {["pending", "negotiating"].includes(o.status) && (
           <button title={isCounterActive ? "Edit Counter / Change Status" : "Update Status"} onClick={() => setShowStatus(o)} className="inline-flex shrink-0 items-center gap-1 border border-[#B7C9C0] bg-white px-1.5 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
             <FaEdit size={9} />
           </button>
         )}
-        {["pending", "rejected", "expired", "withdrawn"].includes(o.status) && (
-          <button onClick={() => handleDelete(o)} title="Delete" className="shrink-0 border border-red-200 bg-white px-1.5 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50">
-            <FaTimes size={9} />
-          </button>
-        )}
       </div>
     );
-  }, [printOffer, saving, handleAcceptCounter, handleRejectCounter, handleReleaseReservation, handleDelete, T.saleOffer, T.saleDeal]);
+  }, [printOffer, saving, handleAcceptCounter, handleRejectCounter, T.saleOffer]);
 
   const buildReportFilters = () => ({
     business: biz,
@@ -969,6 +967,44 @@ const SaleOffers = () => {
               <ListToolbar.Button variant="outline" onClick={invalidate}>
                 <FaRedoAlt size={7} className={isFetching ? "animate-spin" : ""} /> Refresh
               </ListToolbar.Button>
+              {selectedIds.size > 0 && (
+                <span className="shrink-0 text-[10px] font-semibold text-slate-500 tabular-nums">{selectedIds.size} selected</span>
+              )}
+              <ListToolbar.Button ref={actionMenuBtnRef} icon={FaEllipsisV} variant="outline" onClick={() => setActionMenuOpen((open) => !open)}>
+                Actions
+              </ListToolbar.Button>
+              <ListToolbar.Menu open={actionMenuOpen} onClose={() => setActionMenuOpen(false)} anchorRef={actionMenuBtnRef} width="w-56">
+                <div className="border-b border-gray-100 bg-slate-50 px-3 py-2">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                    {menuOffer ? menuOffer.offerNumber : selectedIds.size > 1 ? `${selectedIds.size} selected` : `No ${T.saleOffer.toLowerCase()} selected`}
+                  </p>
+                </div>
+                <ListToolbar.MenuItem icon={FaEdit} disabled={!menuIsAccepted} onClick={closeMenuAnd(setShowReservation)}>
+                  Edit Reservation Details
+                  {!menuHasOneSel && <span className="ml-auto text-[10px] text-slate-400">select 1</span>}
+                  {menuHasOneSel && !menuIsAccepted && <span className="ml-auto text-[10px] text-slate-400">not accepted</span>}
+                </ListToolbar.MenuItem>
+                <ListToolbar.MenuItem icon={FaUnlockAlt} disabled={!menuCanRelease} onClick={closeMenuAnd((o) => handleReleaseReservation(o, "released"))}>
+                  Release Reservation
+                  {menuHasOneSel && !menuCanRelease && <span className="ml-auto text-[10px] text-slate-400">n/a</span>}
+                </ListToolbar.MenuItem>
+                <ListToolbar.MenuItem icon={FaBan} className="text-rose-600" disabled={!menuCanRelease} onClick={closeMenuAnd((o) => handleReleaseReservation(o, "forfeited"))}>
+                  Forfeit Reservation
+                  {menuHasOneSel && !menuCanRelease && <span className="ml-auto text-[10px] text-slate-400">n/a</span>}
+                </ListToolbar.MenuItem>
+                <ListToolbar.MenuItem icon={FaHandshake} disabled={!menuIsAccepted} onClick={closeMenuAnd(setShowConvertDeal)}>
+                  Convert to {T.saleDeal}
+                  {menuHasOneSel && !menuIsAccepted && <span className="ml-auto text-[10px] text-slate-400">not accepted</span>}
+                </ListToolbar.MenuItem>
+                <ListToolbar.MenuItem
+                  icon={FaTrash}
+                  className="text-red-600"
+                  disabled={!menuHasOneSel || !["pending", "rejected", "expired", "withdrawn"].includes(menuOffer?.status)}
+                  onClick={closeMenuAnd(handleDelete)}
+                >
+                  Delete
+                </ListToolbar.MenuItem>
+              </ListToolbar.Menu>
               <ListToolbar.Button icon={FaPlus} onClick={() => setShowCreate(true)}>
                 New {T.saleOffer}
               </ListToolbar.Button>
@@ -994,10 +1030,17 @@ const SaleOffers = () => {
             refreshing={isPlaceholderData}
             empty={`No ${T.saleOffers.toLowerCase()} found.`}
             rowClassName={offerRowClassName}
+            onRowClick={onCheckRow}
+            checkboxes
+            allChecked={allChecked}
+            someChecked={someChecked}
+            onCheckAll={onCheckAll}
+            isChecked={isChecked}
+            onCheckRow={onCheckRow}
             renderRow={renderOfferRow}
             renderExpanded={renderOfferExpanded}
             renderActions={renderOfferActions}
-            actionsWidth="150px"
+            actionsWidth="110px"
           />
           <PaginationBar page={page} pages={totalPages} total={total} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(s) => { setPageSize(s); setPage(1); }} loading={isFetching} label={T.saleOffers.toLowerCase()} />
         </div>

@@ -2,6 +2,7 @@ import Company from "../models/Company.js";
 import { createError } from "./error.js";
 import { serializeCompanyForClient } from "./companyModules.js";
 import { hasCompanyActionPermission } from "./permissionControl.js";
+import { getActiveCompanyIdFromRequest } from "../controllers/verifyToken.js";
 
 const RULES = [
   { prefix: "/api/users", resource: "users", moduleKey: null },
@@ -142,11 +143,18 @@ const resolveAction = (method = "GET", path = "") => {
   return "view";
 };
 
-const loadCompanyForRequest = async (user) => {
-  const companyId = user?.company?._id || user?.company;
+// Resolves via the same getActiveCompanyIdFromRequest the global enforceRequestedCompanyScope gate
+// (which already ran, just before this middleware) uses — the client's asserted active-company
+// header/body/query once canAccessCompanyId confirms this user may use it, else the JWT's own
+// `company` claim. Using only `user.company` here (as before) checked a role/permission set against
+// whichever company the JWT happened to still claim, even once the user had legitimately switched to
+// a different one — a user with, say, setup rights in the new company but not the old one would get a
+// false "Permission denied" for an action they're actually allowed.
+const loadCompanyForRequest = async (req) => {
+  const companyId = getActiveCompanyIdFromRequest(req);
   if (!companyId) return null;
   const company = await Company.findById(companyId).lean();
-  return company ? serializeCompanyForClient(company, user) : null;
+  return company ? serializeCompanyForClient(company, req.user) : null;
 };
 
 export const enforceRoutePermissions = async (req, _res, next) => {
@@ -173,7 +181,7 @@ export const enforceRoutePermissions = async (req, _res, next) => {
       RULES.find((item) => req.path.startsWith(item.prefix));
     if (!rule) return next();
 
-    const company = await loadCompanyForRequest(req.user);
+    const company = await loadCompanyForRequest(req);
     const action = resolveAction(req.method, req.path);
     const allowed = hasCompanyActionPermission({
       user: req.user,

@@ -67,7 +67,10 @@ export const sendRemindersForItems = async (business, items, { channel = "sms", 
     const buyer    = item.deal?.buyer;
     const dealNo   = item.deal?.dealNumber || "—";
     const property = item.deal?.listing?.title || "property";
-    const amount   = fmtKES(item.expectedAmount);
+    // Only the part still outstanding — a partially-linked installment (item.amountPaid > 0, status
+    // left exactly as it was per scheduleController.js's linkPaymentToSchedule) must never be reminded
+    // about its full original amount once some of it has already come in.
+    const amount   = fmtKES(Math.max(0, Number(item.expectedAmount || 0) - Number(item.amountPaid || 0)));
     const due      = fmtDate(item.dueDate);
     const label    = item.description || `Installment ${item.installmentNumber}`;
 

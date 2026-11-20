@@ -135,6 +135,11 @@ const bindSlotToPage = (page) => {
 
 export const getPdfQueueStats = () => ({ open: openPages, waiting: waiting.length, max: MAX_OPEN_PAGES });
 
+// Starts the browser launching immediately at server boot instead of waiting for the first PDF
+// request to pay that cold-start cost. Fire-and-forget: a failure here just means the first real
+// request launches it the normal way, same as before this existed.
+export const warmUp = () => { startWarmingPage(); };
+
 const obtainPage = async () => {
   // Use the pre-warmed page if available — skips newPage() round-trip
   if (warmPagePromise) {

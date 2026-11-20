@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { FaArchive, FaEdit, FaExternalLinkAlt, FaLayerGroup, FaPlus, FaRedoAlt, FaTrash, FaUndo } from "react-icons/fa";
+import { FaArchive, FaEdit, FaExternalLinkAlt, FaEye, FaLayerGroup, FaPlus, FaRedoAlt, FaTrash, FaUndo } from "react-icons/fa";
 import { toast } from "react-toastify";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
@@ -104,6 +104,7 @@ const SaleProjects = () => {
   const [formModal, setFormModal] = useState(null); // { project } while the create/edit modal is open
   const [busyId, setBusyId] = useState("");
   const [selectedId, setSelectedId] = useState(null);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
 
   const debouncedSearch = useDebounce(search, 400);
 
@@ -198,6 +199,22 @@ const SaleProjects = () => {
 
   const handleRowClick = useCallback((row) => setSelectedId((prev) => (prev === row._id ? null : row._id)), []);
   const isRowSelected = useCallback((row) => selectedId === row._id, [selectedId]);
+
+  // Checkbox selection — the row itself now toggles this (onRowClick={onCheckRow}) instead of
+  // opening the summary panel; the panel opens only via the leading "View" icon below ("Open"
+  // navigates to the full project page instead).
+  const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
+  const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    next.has(row._id) ? next.delete(row._id) : next.add(row._id);
+    return next;
+  }), []);
+  const allChecked  = projects.length > 0 && projects.every((p) => selectedIds.has(p._id));
+  const someChecked = selectedIds.size > 0 && !allChecked;
+  const onCheckAll  = useCallback(() => setSelectedIds((prev) =>
+    (projects.length > 0 && projects.every((p) => prev.has(p._id))) ? new Set() : new Set(projects.map((p) => p._id))
+  ), [projects]);
+
   const openProject = useCallback((row) => navigate(`/sale/projects/${row._id}`), [navigate]);
   const editProject = useCallback((row) => setFormModal({ project: row }), []);
 
@@ -240,6 +257,9 @@ const SaleProjects = () => {
 
   const renderProjectActions = useCallback((row) => (
     <div className="inline-flex items-center gap-1">
+      <button type="button" onClick={() => handleRowClick(row)} title="View" className={actionBtn}>
+        <FaEye className="text-[9px]" />
+      </button>
       <button type="button" onClick={() => openProject(row)} title="Open" className={actionBtn}>
         <FaExternalLinkAlt className="text-[9px]" />
       </button>
@@ -253,7 +273,7 @@ const SaleProjects = () => {
         <FaTrash className="text-[9px]" />
       </button>
     </div>
-  ), [busyId, handleArchive, handleDelete, openProject]);
+  ), [busyId, handleArchive, handleDelete, handleRowClick, openProject]);
 
   const resetFilters = () => { setSearch(""); setStatusFilt(DEFAULT_STATUS); setPage(1); };
   const activeCount = [search, statusFilt !== DEFAULT_STATUS].filter(Boolean).length;
@@ -324,8 +344,14 @@ const SaleProjects = () => {
               refreshing={isPlaceholderData}
               empty={`No ${T.saleProjects.toLowerCase()} match these filters.`}
               minWidth={900}
-              onRowClick={handleRowClick}
+              onRowClick={onCheckRow}
               isSelected={isRowSelected}
+              checkboxes
+              allChecked={allChecked}
+              someChecked={someChecked}
+              onCheckAll={onCheckAll}
+              isChecked={isChecked}
+              onCheckRow={onCheckRow}
               renderRow={renderProjectRow}
               renderActions={renderProjectActions}
             />

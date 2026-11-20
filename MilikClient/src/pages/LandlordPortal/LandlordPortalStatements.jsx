@@ -190,7 +190,9 @@ export default function LandlordPortalStatements() {
   const downloadPdf = useCallback(async (statement) => {
     setDownloadingId(statement._id);
     try {
-      const res = await landlordPortalRequests.get(`landlord-portal/statements/${statement._id}/pdf`, { responseType: 'blob' });
+      // A cold Puppeteer launch can push this past the default 30s timeout — see the live-statement
+      // request above for the same allowance.
+      const res = await landlordPortalRequests.get(`landlord-portal/statements/${statement._id}/pdf`, { responseType: 'blob', timeout: 90000 });
       const url = URL.createObjectURL(res.data);
       const a = Object.assign(document.createElement('a'), { href: url, download: `Statement_${statement.statementNumber || statement._id}.pdf` });
       document.body.appendChild(a); a.click(); document.body.removeChild(a);

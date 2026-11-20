@@ -6,6 +6,7 @@ import SaleDeal from "../models/SaleDeal.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleProject from "../models/SaleProject.js";
 import SaleAdvocate from "../models/SaleAdvocate.js";
+import SaleSettings from "../models/SaleSettings.js";
 import { round2 } from "../../../utils/math.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { agentFilter, ownDealIds } from "../middleware/agentScope.js";
@@ -93,6 +94,12 @@ const LOCKED_DEAL_STATUSES = ["closed", "cancelled"];
 
 const overpaymentError = (amount, remaining, label = "remaining balance") =>
   createError(400, `Payment of ${Number(amount).toLocaleString()} exceeds ${label} of ${remaining.toLocaleString("en-KE", { minimumFractionDigits: 2 })}`);
+
+// The portion of an amount that counts toward the purchase price — matches PURCHASE_PRICE_PAID_EXPR's
+// own fallback (no allocations = the whole amount is the price). Shared by updatePayment and
+// confirmPayment, both of which need "how much of THIS payment moves sale-price progress."
+const pricePortionOf = (amount, allocs) =>
+  allocs?.length ? (allocs.find((a) => a.chargeType === "purchase_price")?.amount || 0) : Number(amount);
 
 // Payments on a closed/cancelled deal cannot be voided or edited: closing/cancelling posts separate
 // deposit-transfer / forfeit GL entries that payment-level reversal does not touch.
@@ -230,6 +237,20 @@ export const createPayment = async (req, res, next) => {
       advocateId = await resolveListingAdvocate(business, deal.listing);
     }
 
+    // A caller that explicitly sends isConfirmed (true OR false) is always respected — mirrors
+    // rentPayment.js's identical convention for PMS receipts. Only when it's omitted does the
+    // company's own saleSettings.paymentConfirmation policy decide. "on_save" (the default) keeps
+    // every existing company's exact current behavior: immediately confirmed, GL posted right away.
+    // "on_review" (test 6.4/6.6/6.7) records it as "pending" instead — real money already received,
+    // but nothing posts to the books and no receipt is valid until someone with the separate
+    // sale-payments.process permission confirms it (confirmPayment, below).
+    const explicitConfirmed = Object.prototype.hasOwnProperty.call(req.body || {}, "isConfirmed")
+      ? req.body.isConfirmed === true
+      : null;
+    const isConfirmedOnCreate = explicitConfirmed !== null
+      ? explicitConfirmed
+      : (await SaleSettings.findOne({ business }).select("paymentConfirmation").lean())?.paymentConfirmation !== "on_review";
+
     const paymentNumber = await generateSequentialNumber(SalePayment, business, "PMT");
     const payment = await SalePayment.create({
       ...sanitizePaymentBody(req.body),
@@ -239,7 +260,8 @@ export const createPayment = async (req, res, next) => {
       advocate: advocateId || null,
       listing:  deal.listing,
       buyer:    deal.buyer,
-      status:   "paid",
+      status:   isConfirmedOnCreate ? "paid" : "pending",
+      ...(isConfirmedOnCreate && { confirmedAt: new Date(), confirmedBy: userId }),
       allocations: allocations || [],
       createdBy: userId,
       updatedBy: userId,
@@ -253,60 +275,143 @@ export const createPayment = async (req, res, next) => {
       return next(refErr);
     }
 
-    // The check above is read-then-write, so two concurrent submits can both pass it. Re-check after the
-    // insert (before any GL posting): if the deal is now overpaid, remove this payment and reject.
-    // Worst case under a true race is that both requests are rejected; never that both are kept.
-    const totalAfter = await sumPaidForDeal(business, deal._id);
-    if (round2(totalAfter) > round2(deal.agreedPrice) + OVERPAY_TOLERANCE) {
-      await SalePayment.deleteOne({ _id: payment._id });
-      await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
-      return next(overpaymentError(payment.amount, round2(deal.agreedPrice - (totalAfter - payment.amount))));
+    // Everything below — the race re-check, GL posting, commission tier crossing — only applies to a
+    // CONFIRMED payment. sumPaidForDeal only ever counts status:"paid" payments, so a "pending" one is
+    // invisible to every one of these anyway (nothing to post, no tier could have moved); skipping the
+    // block entirely for it is just avoiding dead work, not a behavior change on the confirmed path.
+    if (isConfirmedOnCreate) {
+      // The check above is read-then-write, so two concurrent submits can both pass it. Re-check after
+      // the insert (before any GL posting): if the deal is now overpaid, remove this payment and
+      // reject. Worst case under a true race is that both requests are rejected; never that both are kept.
+      const totalAfter = await sumPaidForDeal(business, deal._id);
+      if (round2(totalAfter) > round2(deal.agreedPrice) + OVERPAY_TOLERANCE) {
+        await SalePayment.deleteOne({ _id: payment._id });
+        await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
+        return next(overpaymentError(payment.amount, round2(deal.agreedPrice - (totalAfter - payment.amount))));
+      }
+      // Same race re-check as above, one per allocated charge type — totalAfter above only re-verifies
+      // the purchase-price slice (sumPaidForDeal counts nothing else).
+      if (allocations) {
+        const paidByChargeTypeAfter = await sumPaidByChargeType(business, deal._id);
+        for (const a of allocations) {
+          const cap = chargeCapForDeal(a.chargeType, deal);
+          if (round2(paidByChargeTypeAfter.get(a.chargeType) || 0) > round2(cap) + OVERPAY_TOLERANCE) {
+            await SalePayment.deleteOne({ _id: payment._id });
+            await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
+            const label = chargeLabelForDeal(a.chargeType, deal);
+            return next(overpaymentError(payment.amount, round2(cap - (paidByChargeTypeAfter.get(a.chargeType) - a.amount)), `the remaining "${label}" balance`));
+          }
+        }
+      }
+
+      try {
+        await postPropertySalePaymentLedger({
+          businessId: business,
+          payment,
+          userId,
+          cashbookAccountId: cashbookAcc?._id || null,
+        });
+      } catch (glErr) {
+        // GL failed — delete the payment so DB and ledger stay in sync
+        await SalePayment.deleteOne({ _id: payment._id });
+        await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
+        return next(createError(422, `Payment saved but GL posting failed: ${glErr.message}. Payment has been rolled back.`));
+      }
+
+      try {
+        await applyTierCrossings({
+          businessId: business, dealId: deal._id, userId,
+          previousPctPaid: percentPaid(totalPaid, deal.agreedPrice),
+          newPctPaid: percentPaid(totalAfter, deal.agreedPrice),
+        });
+      } catch (tierErr) {
+        // Never leave a payment recorded with an un-posted tier — unwind the payment and its GL together.
+        await reversePropertySalePaymentLedger({ businessId: business, payment, userId }).catch(() => {});
+        await SalePayment.deleteOne({ _id: payment._id });
+        await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
+        return next(createError(422, `Payment saved but commission tier posting failed: ${tierErr.message}. Payment has been rolled back.`));
+      }
     }
-    // Same race re-check as above, one per allocated charge type — totalAfter above only re-verifies
-    // the purchase-price slice (sumPaidForDeal counts nothing else).
-    if (allocations) {
-      const paidByChargeTypeAfter = await sumPaidByChargeType(business, deal._id);
-      for (const a of allocations) {
+
+    const populated = await populatePayment(SalePayment.findById(payment._id)).lean();
+    res.status(201).json(populated);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Confirms a "pending" payment (test 6.4/6.6/6.7 — recorded now, posted to the books only once finance
+// reviews it) — gated on its own "process" permission, separate from "create", so a sales executive
+// who can record a payment still can't be the one who confirms it. Re-runs the exact same overpayment
+// guards createPayment's confirmed path runs, since time may have passed since it was recorded (other
+// payments on the same deal could have been confirmed in the meantime).
+export const confirmPayment = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId   = currentUserId(req);
+
+    const payment = await SalePayment.findOne({ _id: req.params.id, business, ...(await dealScope(req, business)) });
+    if (!payment) return next(createError(404, "Payment not found"));
+    if (payment.status !== "pending") return next(createError(400, `Only a pending payment can be confirmed (this one is "${payment.status}")`));
+
+    const deal = await SaleDeal.findOne({ _id: payment.deal, business }).lean();
+    if (!deal) return next(createError(404, "Deal not found"));
+
+    const totalPaidBefore = await sumPaidForDeal(business, deal._id);
+    const totalAfter = round2(totalPaidBefore + pricePortionOf(payment.amount, payment.allocations));
+    if (round2(totalAfter) > round2(deal.agreedPrice) + OVERPAY_TOLERANCE) {
+      return next(overpaymentError(payment.amount, round2(deal.agreedPrice - totalPaidBefore)));
+    }
+    if (payment.allocations?.length) {
+      const paidByChargeType = await sumPaidByChargeType(business, deal._id);
+      for (const a of payment.allocations) {
         const cap = chargeCapForDeal(a.chargeType, deal);
-        if (round2(paidByChargeTypeAfter.get(a.chargeType) || 0) > round2(cap) + OVERPAY_TOLERANCE) {
-          await SalePayment.deleteOne({ _id: payment._id });
-          await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
+        const already = paidByChargeType.get(a.chargeType) || 0;
+        if (round2(already + a.amount) > round2(cap) + OVERPAY_TOLERANCE) {
           const label = chargeLabelForDeal(a.chargeType, deal);
-          return next(overpaymentError(payment.amount, round2(cap - (paidByChargeTypeAfter.get(a.chargeType) - a.amount)), `the remaining "${label}" balance`));
+          return next(overpaymentError(a.amount, round2(cap - already), `the remaining "${label}" balance`));
         }
       }
     }
+
+    payment.status      = "paid";
+    payment.confirmedAt = new Date();
+    payment.confirmedBy = userId;
+    payment.updatedBy   = userId;
+    await payment.save();
 
     try {
       await postPropertySalePaymentLedger({
         businessId: business,
         payment,
         userId,
-        cashbookAccountId: cashbookAcc?._id || null,
+        cashbookAccountId: payment.cashbook || null,
       });
     } catch (glErr) {
-      // GL failed — delete the payment so DB and ledger stay in sync
-      await SalePayment.deleteOne({ _id: payment._id });
-      await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
-      return next(createError(422, `Payment saved but GL posting failed: ${glErr.message}. Payment has been rolled back.`));
+      payment.status = "pending";
+      payment.confirmedAt = null;
+      payment.confirmedBy = null;
+      await payment.save();
+      return next(createError(422, `GL posting failed: ${glErr.message}. The payment is still pending — fix the issue and confirm again.`));
     }
 
     try {
       await applyTierCrossings({
         businessId: business, dealId: deal._id, userId,
-        previousPctPaid: percentPaid(totalPaid, deal.agreedPrice),
+        previousPctPaid: percentPaid(totalPaidBefore, deal.agreedPrice),
         newPctPaid: percentPaid(totalAfter, deal.agreedPrice),
       });
     } catch (tierErr) {
-      // Never leave a payment recorded with an un-posted tier — unwind the payment and its GL together.
       await reversePropertySalePaymentLedger({ businessId: business, payment, userId }).catch(() => {});
-      await SalePayment.deleteOne({ _id: payment._id });
-      await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});
-      return next(createError(422, `Payment saved but commission tier posting failed: ${tierErr.message}. Payment has been rolled back.`));
+      payment.status = "pending";
+      payment.confirmedAt = null;
+      payment.confirmedBy = null;
+      await payment.save();
+      return next(createError(422, `Commission tier posting failed: ${tierErr.message}. The payment is still pending — fix the issue and confirm again.`));
     }
 
     const populated = await populatePayment(SalePayment.findById(payment._id)).lean();
-    res.status(201).json(populated);
+    res.status(200).json(populated);
   } catch (err) {
     next(err);
   }
@@ -377,11 +482,6 @@ export const updatePayment = async (req, res, next) => {
     // deal; descriptive fields (reference, notes) stay editable.
     const updateLockErr = glCorrectionNeeded && dealForUpdate && lockedDealError(dealForUpdate.status, "edit");
     if (updateLockErr) return next(updateLockErr);
-
-    // The portion of an amount that counts toward the purchase price — matches
-    // PURCHASE_PRICE_PAID_EXPR's own fallback (no allocations = the whole amount is the price).
-    const pricePortionOf = (amount, allocs) =>
-      allocs?.length ? (allocs.find((a) => a.chargeType === "purchase_price")?.amount || 0) : Number(amount);
 
     // Amount/split edits must keep the deal's total paid within the agreed price, AND keep every
     // individual charge type within ITS OWN cap (same rules as createPayment).

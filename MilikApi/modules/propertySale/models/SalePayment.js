@@ -30,6 +30,11 @@ const salePaymentSchema = new mongoose.Schema(
     // advocate must have actually made to the buyer, not just a data-entry correction.
     refundReference: { type: String, trim: true, default: "" },
     status: { type: String, enum: PAYMENT_STATUSES, default: "paid" },
+    // Set once status flips to "paid" — either immediately on create (paymentConfirmation: "on_save",
+    // every existing company's default) or later via confirmPayment ("on_review"). Null for a payment
+    // still "pending".
+    confirmedAt: { type: Date, default: null },
+    confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     notes: { type: String, trim: true, default: "" },
     // Splits `amount` across the deal's purchase price and/or its additionalCharges (SaleDeal.js) —
     // see services/chargeTypes.js. Empty for every existing payment and every payment that never

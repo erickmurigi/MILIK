@@ -298,6 +298,7 @@ const SaleDealSummary            = lazy(() => import("./pages/PropertySale/SaleD
 const SaleAgentPerformance       = lazy(() => import("./pages/PropertySale/SaleAgentPerformance"));
 const SaleAgentsPerformance      = lazy(() => import("./pages/PropertySale/SaleAgentsPerformance"));
 const SaleSchedule               = lazy(() => import("./pages/PropertySale/SaleSchedule"));
+const SaleInvoices               = lazy(() => import("./pages/PropertySale/SaleInvoices"));
 const SaleCashFlow               = lazy(() => import("./pages/PropertySale/SaleCashFlow"));
 const SaleConversionFunnel       = lazy(() => import("./pages/PropertySale/SaleConversionFunnel"));
 const SaleTemplates              = lazy(() => import("./pages/PropertySale/SaleTemplates"));
@@ -915,6 +916,7 @@ function App() {
             <Route path="/sale/agents/performance"           element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgentsPerformance /></Guard>} />
             <Route path="/sale/agents/:id/performance"       element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgentPerformance /></Guard>} />
             <Route path="/sale/schedule"                     element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleSchedule /></Guard>} />
+            <Route path="/sale/invoices"                     element={<Guard moduleKey="propertySale" resource="sale-invoices"><SaleInvoices /></Guard>} />
             <Route path="/sale/templates"                    element={<Guard moduleKey="propertySale"><SaleTemplates /></Guard>} />
             <Route path="/sale/chart-of-accounts"            element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><ChartOfAccounts /></Guard>} />
             <Route path="/sale/chart-of-accounts/:accountId/activity" element={<Guard moduleKey="propertySale" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />

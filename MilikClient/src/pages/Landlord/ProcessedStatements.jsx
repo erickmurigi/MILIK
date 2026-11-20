@@ -391,8 +391,11 @@ const ProcessedStatements = () => {
 
     if (sourceStatementId) {
       try {
+        // A cold Puppeteer render can exceed the client's default 30s timeout, especially
+        // under load — give this specific request more room.
         const response = await adminRequests.get(`/statements/${sourceStatementId}/pdf`, {
           responseType: "blob",
+          timeout: 90000,
         });
         await printPdfBlob(new Blob([response.data], { type: "application/pdf" }));
         return;

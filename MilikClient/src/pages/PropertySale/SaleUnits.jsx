@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { Link, useNavigate } from "react-router-dom";
-import { FaEdit, FaRedoAlt, FaTimes } from "react-icons/fa";
+import { FaChevronDown, FaEdit, FaEllipsisV, FaEye, FaLock, FaRedoAlt, FaTimes, FaUnlockAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
@@ -119,6 +119,12 @@ const SaleUnits = () => {
   const [unitModal,   setUnitModal]   = useState(null); // { editingId, initial, project } while the edit modal is open
   const [statusBusy,  setStatusBusy]  = useState({});   // { [unitId]: true } while a Reserve/Release call is in flight
   const statusInFlight = useRef(new Set());
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const actionMenuBtnRef = useRef(null);
+  const [showStats, setShowStats] = useState(false);
+  const statsBtnRef = useRef(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const debouncedSearch = useDebounce(search, 400);
   const debouncedBlock  = useDebounce(blockFilt, 400);
@@ -204,23 +210,66 @@ const SaleUnits = () => {
   const selectedId = selected?._id;
   const isRowSelected = useCallback((row) => selectedId === row._id, [selectedId]);
 
+  // Checkbox selection — the row itself now toggles this (onRowClick={onCheckRow}) instead of
+  // opening the detail panel; the panel opens only via the leading "View" icon below.
+  const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
+  const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
+    const next = new Set(prev);
+    next.has(row._id) ? next.delete(row._id) : next.add(row._id);
+    return next;
+  }), []);
+  const allChecked  = units.length > 0 && units.every((u) => selectedIds.has(u._id));
+  const someChecked = selectedIds.size > 0 && !allChecked;
+  const onCheckAll  = useCallback(() => setSelectedIds((prev) =>
+    (units.length > 0 && units.every((u) => prev.has(u._id))) ? new Set() : new Set(units.map((u) => u._id))
+  ), [units]);
+
+  const menuUnit       = selectedIds.size === 1 ? units.find((u) => selectedIds.has(u._id)) : null;
+  const menuHasOneSel  = !!menuUnit;
+  const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuUnit); };
+
+  const selectedAvailableCount = useMemo(() => units.filter((u) => selectedIds.has(u._id) && u.status === "available").length, [units, selectedIds]);
+  const selectedReservedCount  = useMemo(() => units.filter((u) => selectedIds.has(u._id) && u.status === "reserved").length, [units, selectedIds]);
+
+  const handleBulkStatusChange = useCallback(async (status) => {
+    const fromStatus = status === "reserved" ? "available" : "reserved";
+    const targets = units.filter((u) => selectedIds.has(u._id) && u.status === fromStatus);
+    if (!targets.length) return;
+    setBulkBusy(true);
+    try {
+      for (const u of targets) {
+        await saleApi.updateListingStatus(u._id, status);
+      }
+      await invalidate();
+      toast.success(`${targets.length} ${T.saleUnits.toLowerCase()} marked ${status.replace(/_/g, " ")}`);
+      setSelectedIds(new Set());
+    } catch (err) {
+      toast.error(errorMessage(err, "Failed to update status"));
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [units, selectedIds, invalidate, T.saleUnits]);
+
   const renderUnitActions = useCallback((row) => (
     <div className="inline-flex items-center gap-1">
-      <button type="button" onClick={() => openEdit(row)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-        <FaEdit className="text-[9px]" /> Edit
+      <button type="button" onClick={() => handleRowClick(row)} title="View" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+        <FaEye className="text-[9px]" />
+      </button>
+      <button type="button" onClick={() => openEdit(row)} title="Edit" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+        <FaEdit className="text-[9px]" />
       </button>
       {row.status === "available" && (
-        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "reserved")} className="border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed">
-          Reserve
+        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "reserved")} title="Reserve" className="border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed">
+          <FaLock className="text-[9px]" />
         </button>
       )}
       {row.status === "reserved" && (
-        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "available")} className="border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed">
-          Release
+        <button type="button" disabled={!!statusBusy[row._id]} onClick={() => handleStatusChange(row, "available")} title="Release" className="border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed">
+          <FaUnlockAlt className="text-[9px]" />
         </button>
       )}
     </div>
-  ), [openEdit, statusBusy, handleStatusChange]);
+  ), [handleRowClick, openEdit, statusBusy, handleStatusChange]);
 
   const emptyState = useMemo(() => (
     <span>
@@ -229,17 +278,22 @@ const SaleUnits = () => {
     </span>
   ), [T.saleUnits, T.saleProject]);
 
-  const statsStrip = useMemo(() => (
-    <div className="flex shrink-0 items-baseline gap-2">
-      {STAT_TONES.map(({ key, tone }) => (
-        <div key={key} className="flex shrink-0 items-baseline gap-1">
-          <span className="text-[8px] font-black uppercase tracking-widest text-slate-400">{STATUS_LABEL[key]}</span>
-          <span className={`font-mono text-[10px] font-black tabular-nums ${tone}`}>{stats?.[key]?.count ?? 0}</span>
-          <span className="text-[9px] text-slate-400">{fmtKES(stats?.[key]?.totalValue ?? 0)}</span>
-        </div>
-      ))}
+  const statsStrip = (
+    <div className="relative shrink-0">
+      <ListToolbar.Button ref={statsBtnRef} variant="outline" onClick={() => setShowStats((o) => !o)}>
+        Stats <FaChevronDown size={7} />
+      </ListToolbar.Button>
+      <ListToolbar.Menu open={showStats} onClose={() => setShowStats(false)} anchorRef={statsBtnRef} width="w-60">
+        {STAT_TONES.map(({ key, tone }) => (
+          <div key={key} className="flex items-center justify-between gap-3 border-b border-gray-100 px-3 py-1.5 last:border-b-0">
+            <span className="text-[9px] font-black uppercase tracking-widest text-slate-500">{STATUS_LABEL[key]}</span>
+            <span className={`font-mono text-[10px] font-black tabular-nums ${tone}`}>{stats?.[key]?.count ?? 0}</span>
+            <span className="text-[9px] text-slate-400 tabular-nums">{fmtKES(stats?.[key]?.totalValue ?? 0)}</span>
+          </div>
+        ))}
+      </ListToolbar.Menu>
     </div>
-  ), [stats]);
+  );
 
   const resetFilters = () => { setSearch(""); setProjectFilt(""); setStatusFilt(""); setBlockFilt(""); setFloorFilt(""); setAgentFilt(""); setPage(1); };
 
@@ -313,6 +367,31 @@ const SaleUnits = () => {
             >
               <FaRedoAlt size={7} className={isFetching ? "animate-spin" : ""} /> Refresh
             </ListToolbar.Button>
+            {selectedIds.size > 0 && (
+              <span className="shrink-0 text-[10px] font-semibold text-slate-500 tabular-nums">{selectedIds.size} selected</span>
+            )}
+            <ListToolbar.Button ref={actionMenuBtnRef} icon={FaEllipsisV} variant="outline" onClick={() => setActionMenuOpen((open) => !open)}>
+              Actions
+            </ListToolbar.Button>
+            <ListToolbar.Menu open={actionMenuOpen} onClose={() => setActionMenuOpen(false)} anchorRef={actionMenuBtnRef} width="w-56">
+              <div className="border-b border-gray-100 bg-slate-50 px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  {menuUnit ? menuUnit.unitNumber : selectedIds.size > 1 ? `${selectedIds.size} selected` : `No ${T.saleUnit.toLowerCase()} selected`}
+                </p>
+              </div>
+              <ListToolbar.MenuItem icon={FaEdit} disabled={!menuHasOneSel} onClick={closeMenuAnd(openEdit)}>
+                Edit
+                {!menuHasOneSel && <span className="ml-auto text-[10px] text-slate-400">select 1</span>}
+              </ListToolbar.MenuItem>
+              <ListToolbar.MenuItem icon={FaLock} disabled={selectedAvailableCount === 0 || bulkBusy} onClick={() => { setActionMenuOpen(false); handleBulkStatusChange("reserved"); }}>
+                Reserve
+                {selectedAvailableCount > 0 ? <span className="ml-auto text-[10px] text-slate-400">{selectedAvailableCount}</span> : <span className="ml-auto text-[10px] text-slate-400">none available</span>}
+              </ListToolbar.MenuItem>
+              <ListToolbar.MenuItem icon={FaUnlockAlt} disabled={selectedReservedCount === 0 || bulkBusy} onClick={() => { setActionMenuOpen(false); handleBulkStatusChange("available"); }}>
+                Release
+                {selectedReservedCount > 0 ? <span className="ml-auto text-[10px] text-slate-400">{selectedReservedCount}</span> : <span className="ml-auto text-[10px] text-slate-400">none reserved</span>}
+              </ListToolbar.MenuItem>
+            </ListToolbar.Menu>
           </>
         }
       >
@@ -360,8 +439,14 @@ const SaleUnits = () => {
             refreshing={isPlaceholderData}
             empty={emptyState}
             minWidth={820}
-            onRowClick={handleRowClick}
+            onRowClick={onCheckRow}
             isSelected={isRowSelected}
+            checkboxes
+            allChecked={allChecked}
+            someChecked={someChecked}
+            onCheckAll={onCheckAll}
+            isChecked={isChecked}
+            onCheckRow={onCheckRow}
             renderRow={renderRow}
             renderActions={renderUnitActions}
           />

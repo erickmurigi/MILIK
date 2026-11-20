@@ -6,6 +6,8 @@ import { callController } from "../../../test/callController.js";
 import { createTestCompany, createTestUser } from "../../../test/factories.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleBuyer from "../models/SaleBuyer.js";
+import SaleAgent from "../models/SaleAgent.js";
+import { attachAgentScope } from "../middleware/agentScope.js";
 import { createDeal, updateDeal } from "./dealsController.js";
 import { createInvoice, getInvoice, listInvoices } from "./invoicesController.js";
 import { addChargeType } from "./settingsController.js";
@@ -86,5 +88,64 @@ describe("buyer invoices", () => {
     await expect(
       call(createInvoice, { body: { deal: "64b000000000000000000000" } })
     ).rejects.toThrow(/Deal not found/);
+  });
+
+  it("filters by issueDate range", async () => {
+    const { call, deal } = await setup();
+    const res = await call(createInvoice, { body: { deal: String(deal._id) } });
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const future = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+
+    const inRange = await call(listInvoices, { query: { dateFrom: todayStr, dateTo: todayStr } });
+    expect(inRange.payload.data.map((i) => String(i._id))).toContain(String(res.payload._id));
+
+    const outOfRange = await call(listInvoices, { query: { dateFrom: future } });
+    expect(outOfRange.payload.data.map((i) => String(i._id))).not.toContain(String(res.payload._id));
+  });
+});
+
+describe("buyer invoices — sales-agent scoping", () => {
+  const setupScoped = async () => {
+    const company = await createTestCompany({ modules: { propertySale: true, accounts: true } });
+    const business = company._id;
+    const as = (who) => async (fn, { query = {}, body = {}, params = {} } = {}) => {
+      const req = { user: who, query, body, params, headers: {} };
+      await attachAgentScope(req, {}, (err) => { if (err) throw err; });
+      return callController(fn, { user: who, query, body, params, saleAgentId: req.saleAgentId });
+    };
+    const mkAgentUser = async (name) => {
+      const user = await createTestUser({ company, adminAccess: false });
+      const agent = await SaleAgent.create({ business, agentNumber: `AG-${++seq}`, fullName: name, userId: user._id });
+      return { user, agent, call: as(user) };
+    };
+    const manager = await createTestUser({ company });
+    const mkDealFor = async (agentCall, agentId) => {
+      const n = ++seq;
+      const listing = await SaleListing.create({ business, listingNumber: `L-INVS-${n}`, title: `Unit ${n}`, askingPrice: 1_000_000, unitNumber: `U${n}` });
+      const buyer = await SaleBuyer.create({ business, buyerNumber: `B-INVS-${n}`, fullName: `Buyer ${n}`, phone: `0711${n}`, assignedAgent: agentId });
+      const { payload } = await agentCall(createDeal, { body: { listing: String(listing._id), buyer: String(buyer._id), agreedPrice: 1_000_000 } });
+      return payload;
+    };
+    return { business, manager, managerCall: as(manager), mkAgentUser, mkDealFor };
+  };
+
+  it("an agent only sees invoices on their own deals; a manager sees all", async () => {
+    const { managerCall, mkAgentUser, mkDealFor } = await setupScoped();
+    const a = await mkAgentUser("Agent A");
+    const b = await mkAgentUser("Agent B");
+    const dealA = await mkDealFor(a.call, a.agent._id);
+    const dealB = await mkDealFor(b.call, b.agent._id);
+    const invA = await a.call(createInvoice, { body: { deal: String(dealA._id) } });
+    const invB = await b.call(createInvoice, { body: { deal: String(dealB._id) } });
+
+    const aList = await a.call(listInvoices);
+    expect(aList.payload.data.map((i) => String(i._id))).toEqual([String(invA.payload._id)]);
+
+    await expect(a.call(getInvoice, { params: { id: String(invB.payload._id) } })).rejects.toThrow(/not found/i);
+    const bOwn = await b.call(getInvoice, { params: { id: String(invB.payload._id) } });
+    expect(String(bOwn.payload._id)).toBe(String(invB.payload._id));
+
+    const mgrList = await managerCall(listInvoices);
+    expect(mgrList.payload.data.length).toBe(2);
   });
 });

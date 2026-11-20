@@ -177,6 +177,13 @@ const saleSettingsSchema = new mongoose.Schema(
       enabled: { type: Boolean, default: false },
       channel: { type: String, enum: ["auto", "sms", "email", "both"], default: "auto" },
     },
+    // "on_save" (default — every existing company's exact current behavior): a recorded payment is
+    // immediately confirmed and posted to the books. "on_review" (Phileo acceptance tests 6.4/6.6/6.7):
+    // it's recorded as "pending" instead — real money already received, but nothing posts to the GL and
+    // no receipt is valid until someone with the separate sale-payments.process permission confirms it
+    // (paymentsController.js's confirmPayment). Same name/shape as PMS's own
+    // incomeRules.manualReceiptConfirmation, deliberately — same idea, same two values.
+    paymentConfirmation: { type: String, enum: ["on_save", "on_review"], default: "on_save" },
   },
   { timestamps: true }
 );
