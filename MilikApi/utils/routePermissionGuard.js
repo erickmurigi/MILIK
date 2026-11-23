@@ -19,7 +19,7 @@ const RULES = [
   { prefix: "/api/service-providers/creditors", resource: "creditorLedger", moduleKey: "accounts" },
   { prefix: "/api/service-providers", resource: "expenses", moduleKey: "accounts" },
   { prefix: "/api/ledger", resource: "ledger", moduleKey: "accounts" },
-  { prefix: "/api/landlord-payments/post-commission", resource: "commissions", moduleKey: "propertyManagement" },
+  { prefix: "/api/landlord-payments/post-commission", resource: "commissions", moduleKey: "propertyManagement", action: "process" },
   { prefix: "/api/landlord-payments", resource: "landlordPayments", moduleKey: "accounts" },
   { prefix: "/api/processed-statements", resource: "processedStatements", moduleKey: "accounts" },
   { prefix: "/api/statements", resource: "statements", moduleKey: "propertyManagement" },
@@ -93,6 +93,9 @@ const CONTAINS_RULES = [
 const resolveAction = (method = "GET", path = "") => {
   const lowerPath = String(path || "").toLowerCase();
   if (lowerPath.includes("/pdf")) return "export";
+  // Read-only POSTs: previewing or rendering a document changes nothing.
+  if (lowerPath.includes("/preview")) return "view";
+  if (lowerPath.includes("/generate-document")) return "export";
   if (lowerPath.includes("/approve")) return "approve";
   if (lowerPath.includes("/send")) return "send";
   if (lowerPath.includes("/reverse")) return "reverse";
@@ -157,32 +160,50 @@ const loadCompanyForRequest = async (req) => {
   return company ? serializeCompanyForClient(company, req.user) : null;
 };
 
+// Self-service: anyone may edit their own personal details (name, phone, password). The users route
+// itself strips access fields (modules, permissions, rights, companies) from a self-edit by someone
+// without the users.update right, so this cannot be used to grant yourself more access.
+const isSelfProfileUpdate = (req, fullPath) => {
+  const match = /^\/api\/users\/([a-f0-9]{24})\/?$/i.exec(fullPath);
+  return Boolean(match) && req.method === "PUT" && String(req.user?.id || req.user?._id || "") === match[1];
+};
+
 export const enforceRoutePermissions = async (req, _res, next) => {
   try {
-    if (!req.path?.startsWith("/api/")) return next();
-    if (PUBLIC_PREFIXES.some((prefix) => req.path.startsWith(prefix))) return next();
+    // Mounted as app.use("/api", ...), so Express strips "/api" from req.path — rebuild the full path.
+    // (Matching on req.path alone meant this guard never ran for any route until Nov 2026.)
+    const fullPath = `${req.baseUrl || ""}${req.path || ""}`;
+    if (!fullPath.startsWith("/api/")) return next();
+    // Writes only for now: reads (GET/HEAD/OPTIONS) stay with each route's own checks until the
+    // read-side mapping has been verified against real usage the way writes were (audit-log replay).
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+    if (PUBLIC_PREFIXES.some((prefix) => fullPath.startsWith(prefix))) return next();
     // ESS (Employee Self Service) and landlord-portal sessions are authenticated via
     // their own completely separate token shapes (role: "hrEmployee" / "landlordPortal",
     // no company/isSystemAdmin — see verifyESS in modules/hr/routes/essPortal.js and
     // verifyLandlordPortalToken in middleware/landlordPortalAuth.js) — not the staff
     // permission model this table enforces. Their own routes already gate access.
     if (
-      req.path.startsWith("/api/hr/ess") ||
-      req.path.startsWith("/api/landlord-portal") ||
+      fullPath.startsWith("/api/hr/ess") ||
+      fullPath.startsWith("/api/landlord-portal") ||
       req.user?.role === "hrEmployee" ||
       req.user?.role === "landlordPortal"
     ) return next();
     if (!req.user) return next();
     if (req.user?.isSystemAdmin || req.user?.superAdminAccess) return next();
+    if (isSelfProfileUpdate(req, fullPath)) return next();
 
-    const lowerPathForRule = req.path.toLowerCase();
+    const lowerPathForRule = fullPath.toLowerCase();
     const rule =
       CONTAINS_RULES.find((item) => lowerPathForRule.includes(item.contains)) ||
-      RULES.find((item) => req.path.startsWith(item.prefix));
+      RULES.find((item) => fullPath.startsWith(item.prefix));
     if (!rule) return next();
 
     const company = await loadCompanyForRequest(req);
-    const action = resolveAction(req.method, req.path);
+    // Read the action from the part AFTER the resource prefix — the prefix itself must never decide it
+    // ("/api/payment-vouchers" contains "/pay", "/api/processed-statements" contains "/process").
+    const subPath = rule.contains ? fullPath : fullPath.slice(rule.prefix.length);
+    const action = rule.action || resolveAction(req.method, subPath);
     const allowed = hasCompanyActionPermission({
       user: req.user,
       company,

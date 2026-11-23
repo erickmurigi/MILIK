@@ -295,14 +295,17 @@ RentPaymentSchema.index({ business: 1, reversalOf: 1, isCancelled: 1, isReversed
 RentPaymentSchema.index({ business: 1, year: -1, month: -1 });
 RentPaymentSchema.index({ business: 1, tenant: 1, isConfirmed: 1, 'allocations.isPrepayment': 1, 'allocations.billItemKey': 1, paymentDate: 1 });
 
+// Only live receipts hold a reference: a reversed or cancelled one keeps its record (audit trail) but
+// frees the transaction code for the corrected receipt. utils/indexMaintenance.js rebuilds the old
+// index in place (syncIndexes can't see partialFilterExpression changes).
+export const RENT_PAYMENT_REFERENCE_INDEX_FILTER = {
+  referenceNumber: { $exists: true, $type: "string", $gt: "" },
+  isReversed: false,
+  isCancelled: false,
+};
 RentPaymentSchema.index(
   { business: 1, referenceNumber: 1 },
-  {
-    unique: true,
-    partialFilterExpression: {
-      referenceNumber: { $exists: true, $type: "string", $gt: "" },
-    },
-  }
+  { unique: true, partialFilterExpression: RENT_PAYMENT_REFERENCE_INDEX_FILTER }
 );
 
 RentPaymentSchema.index(

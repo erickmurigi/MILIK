@@ -190,6 +190,9 @@ function AgentFormModal({ editingId, initial, saving, onClose, onSubmit, company
         <div>
           <label className={labelClass}>Rate {form.commissionType === "percentage" ? "(%)" : "(KES)"}</label>
           <input type="number" value={form.commissionRate} onChange={f("commissionRate")} className={inputClass} />
+          {form.commissionType === "percentage" && (
+            <p className="mt-1 text-[10px] text-slate-400">Of the sale price — of the deposit on deposit-only projects.</p>
+          )}
         </div>
         <div className="md:col-span-2">
           <AppSelect label="Link to user account" value={form.userId} onChange={(v) => setForm((p) => ({ ...p, userId: v ?? "" }))} options={userOptions} size="md" clearable placeholder="Not linked" />

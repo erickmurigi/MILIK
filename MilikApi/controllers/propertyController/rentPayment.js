@@ -289,6 +289,11 @@ const resolveTenantOperationalStatus = ({ tenant = null, invoiceSnapshots = [] }
   return hasOverdueOutstanding ? "overdue" : "active";
 };
 
+// A reversed or cancelled receipt keeps its record but gives up its bank/M-Pesa reference, so the
+// corrected receipt can carry the same transaction code (how Xero/QuickBooks/Sage treat a voided
+// payment). Every duplicate-reference check must use this filter; the unique index mirrors it.
+const LIVE_REFERENCE = { isReversed: { $ne: true }, isCancelled: { $ne: true } };
+
 const authorizePaymentAccess = async (req, payment) => {
   if (!payment) {
     return { allowed: false, status: 404, message: "Payment not found" };
@@ -2621,7 +2626,7 @@ export const createPayment = async (req, res, next) => {
     const [tenant, unit, duplicateRef, companySettingsDoc] = await Promise.all([
       Tenant.findOne({ _id: tenantId, business: businessId }).select("_id unit business depositHeldBy").lean(),
       Unit.findOne({ _id: unitId, business: businessId }).select("_id property business").lean(),
-      refNumber ? RentPayment.findOne({ business: businessId, referenceNumber: refNumber }).lean() : Promise.resolve(null),
+      refNumber ? RentPayment.findOne({ business: businessId, referenceNumber: refNumber, ...LIVE_REFERENCE }).lean() : Promise.resolve(null),
       explicitConfirmed === null
         ? CompanySettings.findOne({ company: businessId }).select("incomeRules").lean()
         : Promise.resolve(null),
@@ -2947,7 +2952,7 @@ export const batchCreatePayments = async (req, res, next) => {
 
     // One query to find all ref-number conflicts in the DB at once
     const existingRefs = await RentPayment.find(
-      { business: businessId, referenceNumber: { $in: batchRefs } },
+      { business: businessId, referenceNumber: { $in: batchRefs }, ...LIVE_REFERENCE },
       { referenceNumber: 1 }
     ).lean();
     const usedRefSet = new Set(existingRefs.map((p) => p.referenceNumber));
@@ -3932,6 +3937,7 @@ export const updatePayment = async (req, res, next) => {
         business: payment.business,
         referenceNumber,
         _id: { $ne: payment._id },
+        ...LIVE_REFERENCE,
       }).select("_id").lean(),
       requestedReceiptNumber
         ? RentPayment.findOne({
@@ -4560,6 +4566,8 @@ export const reversePayment = async (req, res, next) => {
       payment.reversalEntry = reversalEntry._id;
       payment.postingStatus = "reversed";
       await payment.save();
+      // The reversed receipt no longer holds its transaction code; the corrected receipt may reuse it.
+      await releasePaymentReference({ business: payment.business, reference: payment.referenceNumber, sourceModel: "RentPayment", sourceId: payment._id }).catch(() => {});
 
       reversalEntry.postingStatus = "posted";
       reversalEntry.postingError = null;
@@ -4663,6 +4671,27 @@ export const cancelReversal = async (req, res, next) => {
     }
 
     const reason = (req.body?.reason || "").trim() || "Reversal cancelled by user";
+
+    // Restoring the receipt takes its transaction code back, so it must still be free: once a
+    // corrected receipt carries the same reference, that one has to be reversed first.
+    if (payment.referenceNumber) {
+      const reusedBy = await RentPayment.findOne({
+        business: payment.business,
+        referenceNumber: payment.referenceNumber,
+        _id: { $ne: payment._id },
+        ...LIVE_REFERENCE,
+      }).select("receiptNumber").lean();
+      if (reusedBy) {
+        return next(createError(409, `Reference "${payment.referenceNumber}" is now used on receipt ${reusedBy.receiptNumber || reusedBy._id}. Reverse that receipt before cancelling this reversal.`));
+      }
+      // Drop any lock this receipt may still hold (reversed before references were freed), then reclaim.
+      await releasePaymentReference({ business: payment.business, reference: payment.referenceNumber, sourceModel: "RentPayment", sourceId: payment._id }).catch(() => {});
+      try {
+        await claimPaymentReference({ business: payment.business, reference: payment.referenceNumber, sourceModel: "RentPayment", sourceId: payment._id });
+      } catch (refErr) {
+        return next(createError(409, `${refErr.message} Reverse or correct that record before cancelling this reversal.`));
+      }
+    }
 
     // Collect account IDs from the REVERSAL GL entries BEFORE voiding them
     const reversalGLEntries = await FinancialLedgerEntry.find(
@@ -4784,7 +4813,7 @@ export const createAutoReceipt = async ({
   if (receiptAmount <= 0) throw new Error("Amount must be greater than zero.");
 
   const dup = await RentPayment.findOne(
-    { business: businessId, referenceNumber },
+    { business: businessId, referenceNumber, ...LIVE_REFERENCE },
     { _id: 1 }
   ).lean();
   if (dup) {

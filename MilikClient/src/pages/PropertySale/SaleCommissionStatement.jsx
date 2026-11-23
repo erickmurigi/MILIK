@@ -51,7 +51,7 @@ const printCommissionStatement = (company, comm, T, win = null) => {
     ],
     details: {
       heading: "Commission basis",
-      rows: [["Sale amount", kes(comm.saleAmount)], ["Commission type", fmtLabel(comm.commissionType)], ["Rate / basis", comm.commissionType === "percentage" ? `${comm.commissionRate}%` : kes(comm.commissionRate)]],
+      rows: [["Sale amount", kes(comm.saleAmount)], ["Commission type", fmtLabel(comm.commissionType)], ["Rate / basis", comm.commissionType === "percentage" ? `${comm.commissionRate}%${comm.commissionBase != null ? ` of deposit ${kes(comm.commissionBase)}` : ""}` : kes(comm.commissionRate)]],
     },
     totals: [
       { label: "Gross commission", value: kes(grossAmt) },
@@ -179,7 +179,7 @@ const SaleCommissionStatement = () => {
               {[
                 ["Sale Amount",       fmtKES(comm.saleAmount)],
                 ["Commission Type",   fmtLabel(comm.commissionType)],
-                ["Rate / Basis",      comm.commissionType === "percentage" ? `${comm.commissionRate}%` : fmtKES(comm.commissionRate)],
+                ["Rate / Basis",      comm.commissionType === "percentage" ? `${comm.commissionRate}%${comm.commissionBase != null ? ` of deposit ${fmtKES(comm.commissionBase)}` : ""}` : fmtKES(comm.commissionRate)],
                 ["Gross Commission",  fmtKES(grossAmt)],
                 [`Less: WHT${whtRate > 0 ? ` (${whtRate}%)` : ""}`, whtAmt > 0 ? `- ${fmtKES(whtAmt)}` : fmtKES(0)],
                 [`Net Commission ${payLabel}`, fmtKES(netAmt)],

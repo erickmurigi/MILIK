@@ -16,6 +16,9 @@ const saleCommissionSchema = new mongoose.Schema(
     listing: { type: mongoose.Schema.Types.ObjectId, ref: "SaleListing", default: null },
     buyer: { type: mongoose.Schema.Types.ObjectId, ref: "SaleBuyer", default: null },
     saleAmount: { type: Number, required: true, min: 0 },
+    // What a percentage rate applies to when it isn't the sale amount — the deposit on a deposit-only deal.
+    // null = the sale amount.
+    commissionBase: { type: Number, default: null, min: 0 },
     commissionRate: { type: Number, required: true, min: 0 },
     commissionType: { type: String, enum: ["percentage", "flat"], default: "percentage" },
     commissionAmount: { type: Number, required: true, min: 0 },

@@ -37,11 +37,11 @@ const toId = (v) => new mongoose.Types.ObjectId(String(v));
 // ── Commission figures ────────────────────────────────────────────────────────
 
 // Agency commission + VAT for a deposit-only deal, from the project's rate (or the company default) and the
-// owner's commission terms. A percentage applies to the price, or to the deposit when the project says so.
-export const depositOnlyCommissionFigures = ({ agreedPrice, depositAmount, project, owner, companyDefaults }) => {
+// owner's commission terms. A percentage applies to the deposit — that is all a deposit-only deal collects.
+export const depositOnlyCommissionFigures = ({ depositAmount, project, owner, companyDefaults }) => {
   const rate = project?.agencyCommissionRate ?? companyDefaults?.rate ?? 3;
   const commissionType = project?.agencyCommissionType || companyDefaults?.commissionType || "percentage";
-  const base = project?.agencyCommissionBasis === "deposit" ? Number(depositAmount || 0) : Number(agreedPrice || 0);
+  const base = Number(depositAmount || 0);
   const quoted = round2(commissionType === "percentage" ? (base * rate) / 100 : rate);
 
   const terms = owner?.commissionTerms || {};

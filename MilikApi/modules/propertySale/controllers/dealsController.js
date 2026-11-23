@@ -54,7 +54,7 @@ export const defaultWhtRate = async (business) => {
 // A listing's project terms: the owner (null for standalone listings or projects with no owner — every caller
 // treats that as "legacy/self-sold deal", zero behavior change), how buyers pay (collectionMode), and the
 // project's own agency commission rate, if it has one.
-const PROJECT_TERMS = "owner collectionMode defaultDepositPct agencyCommissionRate agencyCommissionType agencyCommissionBasis name";
+const PROJECT_TERMS = "owner collectionMode defaultDepositPct agencyCommissionRate agencyCommissionType name";
 const resolveListingProject = async (business, listing) => {
   if (!listing?.project) return null;
   return SaleProject.findOne({ business, _id: listing.project }).select(PROJECT_TERMS).lean();
@@ -98,13 +98,16 @@ const applyReleaseOverrides = (releaseContext, { brokerTiersOverride, ownerTiers
 // independent of whether there's an agent on the deal.
 const createCommissionForDeal = async ({ business, dealId, agent, listingId, buyerId, agreedPrice, overrides, userId, ownerId, releaseContext }) => {
   const saleAmount     = Number(agreedPrice);
+  // Deposit-only deal: a percentage rate applies to the deposit, not the price
+  const depositOnly    = releaseContext.depositOnly === true;
+  const commissionBase = depositOnly ? Number(releaseContext.depositAmount || 0) : null;
   const commissionRate = overrides.commissionRateOverride != null ? Number(overrides.commissionRateOverride) : agent.commissionRate;
   const commissionType = overrides.commissionTypeOverride ?? agent.commissionType;
   const commissionAmount = round2(
     overrides.commissionAmountOverride != null
       ? Number(overrides.commissionAmountOverride)
       : commissionType === "percentage"
-        ? (saleAmount * commissionRate) / 100
+        ? ((commissionBase ?? saleAmount) * commissionRate) / 100
         : commissionRate
   );
   // Store the rate actually applied so whtRate always agrees with whtAmount. An employee's commission is
@@ -117,12 +120,11 @@ const createCommissionForDeal = async ({ business, dealId, agent, listingId, buy
   // Deposit-only deal: the company holds none of the buyer's or owner's money, so the broker is the
   // company's own cost (no owner to charge) and is earned in full when the deposit is complete
   // (depositOnlyService), never by payment-progress tiers — those payments go to the programme.
-  const depositOnly = releaseContext.depositOnly === true;
   const commissionNumber = await generateSequentialNumber(SaleCommission, business, "COM");
   return SaleCommission.create({
     business, commissionNumber, deal: dealId, agent: agent._id,
     listing: listingId, buyer: buyerId, owner: depositOnly ? null : ownerId,
-    saleAmount, commissionRate, commissionType, commissionAmount,
+    saleAmount, commissionBase, commissionRate, commissionType, commissionAmount,
     whtRate, whtAmount, netAmount,
     releaseSchedule: depositOnly ? [] : releaseContext.brokerTiers,
     releaseScheduleOverridden: depositOnly ? false : Boolean(releaseContext.brokerOverridden),
@@ -282,6 +284,7 @@ const persistNewDeal = async ({ business, userId, dealDoc, listing, agent, offer
   const releaseContext = {
     ...applyReleaseOverrides(baseReleaseContext, { brokerTiersOverride, ownerTiersOverride }),
     depositOnly: dealDoc.collectionMode === "deposit_only",
+    depositAmount: dealDoc.depositAmount,
   };
 
   let offerFlipped = false;
@@ -602,7 +605,8 @@ export const updateDeal = async (req, res, next) => {
     // Keep the agent's not-yet-approved commission in step with the new price. Only percentage
     // commissions that were derived from the old price follow it; flat amounts and manual overrides stay.
     // Approved/paid commissions are never touched (they may already have ledger entries).
-    if (priceChange) {
+    // (A deposit-only deal's commissions follow the deposit instead — handled with depositOnlyRecalc below.)
+    if (priceChange && deal.collectionMode !== "deposit_only") {
       const pending = await SaleCommission.find({ business, deal: deal._id, status: "pending" }).lean();
       await Promise.all(pending.map((c) => {
         const patch = { saleAmount: priceChange.new };
@@ -619,10 +623,26 @@ export const updateDeal = async (req, res, next) => {
     }
 
     if (depositOnlyRecalc) {
-      const [pending, listingDoc] = await Promise.all([
+      const [pending, listingDoc, pendingBroker] = await Promise.all([
         SaleOwnerCommission.findOne({ business, deal: deal._id, collectionMode: "deposit_only", status: "pending" }),
         SaleListing.findOne({ _id: depositOnlyRecalc.listing, business }).select("project").lean(),
+        SaleCommission.find({ business, deal: deal._id, status: "pending" }).lean(),
       ]);
+      // Agent's not-yet-earned commission: a percentage derived from the old deposit follows the new one;
+      // flat amounts and manual overrides stay.
+      await Promise.all(pendingBroker.map((c) => {
+        const patch = { saleAmount: depositOnlyRecalc.price, commissionBase: depositOnlyRecalc.depositAmount };
+        const oldBase = c.commissionBase ?? c.saleAmount;
+        const derivedFromOldBase =
+          c.commissionType === "percentage" &&
+          Math.abs(c.commissionAmount - round2((oldBase * c.commissionRate) / 100)) <= 0.01;
+        if (derivedFromOldBase) {
+          const commissionAmount = round2((depositOnlyRecalc.depositAmount * c.commissionRate) / 100);
+          const { whtAmount, netAmount } = calcWithholding(commissionAmount, c.whtRate);
+          Object.assign(patch, { commissionAmount, whtAmount, netAmount });
+        }
+        return SaleCommission.updateOne({ _id: c._id, business, status: "pending" }, { $set: { ...patch, updatedBy: userId } });
+      }));
       if (pending) {
         const [project, owner, releaseContext] = await Promise.all([
           resolveListingProject(business, listingDoc),

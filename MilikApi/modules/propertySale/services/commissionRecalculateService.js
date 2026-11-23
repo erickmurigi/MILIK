@@ -95,7 +95,7 @@ export const recalculateBrokerCommission = async ({ businessId, commission, comm
   }
 
   const commissionAmount = round2(
-    commissionType === "percentage" ? (Number(commission.saleAmount || 0) * commissionRate) / 100 : commissionRate
+    commissionType === "percentage" ? (Number(commission.commissionBase ?? commission.saleAmount ?? 0) * commissionRate) / 100 : commissionRate
   );
   const { whtAmount, netAmount } = calcWithholding(commissionAmount, whtRate);
 

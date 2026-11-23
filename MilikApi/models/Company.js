@@ -828,7 +828,9 @@ companySchema.pre('validate', function normalizeCompany(next) {
     this.accessKeys = [];
   }
 
-  const rawPaymentIntegration = this.paymentIntegration || {};
+  const rawPaymentIntegration = this.paymentIntegration?.toObject
+    ? this.paymentIntegration.toObject()
+    : (this.paymentIntegration || {});
   const rawMpesaPaybills = Array.isArray(rawPaymentIntegration?.mpesaPaybills)
     ? rawPaymentIntegration.mpesaPaybills
     : [];
@@ -844,7 +846,15 @@ companySchema.pre('validate', function normalizeCompany(next) {
     .map((item, index) => normalizeMpesaPaybillConfigItem(item, index))
     .filter((item) => hasMeaningfulMpesaConfig(item));
 
+  // Preserves everything else already on paymentIntegration (coopB2BConfigs, kcbB2BConfigs,
+  // equityB2BConfigs, ...) — this block only ever normalizes the mpesa fields, but a plain
+  // `this.paymentIntegration = { mpesaPaybills, mpesaPaybill }` here (as this used to read)
+  // silently wiped every other B2B config on EVERY save, including the very save that was
+  // supposed to create one: applyCoopB2BMutation (and its KCB/Equity equivalents) correctly
+  // appends to the in-memory document, but this hook runs on every pre('validate') before
+  // the write lands, so the freshly-added config never reached the database at all.
   this.paymentIntegration = {
+    ...rawPaymentIntegration,
     mpesaPaybills: normalizedMpesaPaybills,
     mpesaPaybill: buildLegacyMpesaSummary(normalizedMpesaPaybills),
   };

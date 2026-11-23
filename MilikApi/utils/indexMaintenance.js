@@ -4,6 +4,8 @@ import Landlord from "../models/Landlord.js";
 import Tenant from "../models/Tenant.js";
 import ProcessedStatement from "../models/ProcessedStatement.js";
 import CarWashCustomer from "../modules/carwash/models/CarWashCustomer.js";
+import { RENT_PAYMENT_REFERENCE_INDEX_FILTER } from "../models/RentPayment.js";
+import PaymentReferenceLock from "../models/PaymentReferenceLock.js";
 
 async function readIndexes(model) {
   try {
@@ -125,6 +127,36 @@ export async function syncCriticalIndexes() {
     }
   } catch (e) {
     console.warn("[indexMaintenance] Could not fix Tenant idNumber index:", e?.message);
+  }
+
+  // Rent receipts: reversed/cancelled receipts no longer hold their reference (see RentPayment.js).
+  // Runs once — only while the old index (without the isReversed filter) is still in place.
+  try {
+    const receiptsCol = mongoose.connection.db.collection("rentpayments");
+    const receiptIndexes = await receiptsCol.indexes().catch(() => []);
+    const staleRef = receiptIndexes.find(
+      (i) => i.name === "business_1_referenceNumber_1" && !("isReversed" in (i.partialFilterExpression || {}))
+    );
+    if (staleRef) {
+      // The new filter matches on explicit false, so old documents missing these flags must get them first.
+      await receiptsCol.updateMany({ isReversed: { $exists: false } }, { $set: { isReversed: false } });
+      await receiptsCol.updateMany({ isCancelled: { $exists: false } }, { $set: { isCancelled: false } });
+      await receiptsCol.dropIndex("business_1_referenceNumber_1");
+      await receiptsCol.createIndex(
+        { business: 1, referenceNumber: 1 },
+        { name: "business_1_referenceNumber_1", unique: true, partialFilterExpression: RENT_PAYMENT_REFERENCE_INDEX_FILTER }
+      );
+      const freedIds = (await receiptsCol
+        .find({ $or: [{ isReversed: true }, { isCancelled: true }] }, { projection: { _id: 1 } })
+        .toArray()).map((d) => d._id);
+      const freed = freedIds.length
+        ? await PaymentReferenceLock.deleteMany({ sourceModel: "RentPayment", sourceId: { $in: freedIds } })
+        : { deletedCount: 0 };
+      dropped.push(`rentpayments.business_1_referenceNumber_1 (live receipts only; freed ${freed.deletedCount} reversed/cancelled references)`);
+      console.log("[indexMaintenance] Rebuilt rentpayments reference index; freed %d reversed/cancelled references.", freed.deletedCount);
+    }
+  } catch (e) {
+    console.warn("[indexMaintenance] Could not rebuild RentPayment reference index:", e?.message);
   }
 
   await Company.syncIndexes();

@@ -23,7 +23,7 @@ const blankForm = () => ({
   name: "", description: "", location: "", town: "", county: "", country: "Kenya",
   launchDate: "", targetUnits: "", targetValue: "", notes: "", assignedAgent: "", assignedAdvocate: "", owner: "",
   collectionMode: "full_price", defaultDepositPct: 5,
-  agencyCommissionRate: "", agencyCommissionType: "", agencyCommissionBasis: "price",
+  agencyCommissionRate: "", agencyCommissionType: "",
 });
 
 const formFromProject = (p) => ({
@@ -38,7 +38,6 @@ const formFromProject = (p) => ({
   defaultDepositPct: p.defaultDepositPct ?? 5,
   agencyCommissionRate: p.agencyCommissionRate ?? "",
   agencyCommissionType: p.agencyCommissionType || "",
-  agencyCommissionBasis: p.agencyCommissionBasis === "deposit" ? "deposit" : "price",
 });
 
 const COLLECTION_MODES = [
@@ -48,10 +47,6 @@ const COLLECTION_MODES = [
 const COMMISSION_TYPE_OPTIONS = [
   { value: "percentage", label: "Percentage (%)" },
   { value: "flat", label: "Flat amount (KES)" },
-];
-const COMMISSION_BASIS_OPTIONS = [
-  { value: "price", label: "The full price" },
-  { value: "deposit", label: "The deposit" },
 ];
 const OWNER_REQUIRED_MSG = "A deposit-only project needs an owner — the programme or developer that pays the company's commission";
 
@@ -104,7 +99,6 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
         defaultDepositPct: depositOnly ? depositPct : Number(form.defaultDepositPct) || 5,
         agencyCommissionRate: form.agencyCommissionRate === "" ? null : Number(form.agencyCommissionRate),
         agencyCommissionType: form.agencyCommissionType || null,
-        agencyCommissionBasis: depositOnly ? form.agencyCommissionBasis : "price",
       };
       const saved = project ? await saleApi.updateProject(project._id, payload) : await saleApi.createProject(payload);
       if (!project) await photos.uploadStaged(saved?._id);
@@ -252,7 +246,7 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
             <div>
               <label className={labelClass}>Agency commission rate</label>
               <input type="number" min="0" step="0.01" value={form.agencyCommissionRate} onChange={set("agencyCommissionRate")} className={inputClass} placeholder="Company default" />
-              <p className="mt-1 text-[10px] text-slate-400">{companyRateHint}</p>
+              <p className="mt-1 text-[10px] text-slate-400">{companyRateHint}{depositOnly ? " · a % applies to the deposit" : ""}</p>
             </div>
             <div>
               <AppSelect
@@ -265,18 +259,6 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
                 clearable
               />
             </div>
-            {depositOnly && (
-              <div>
-                <AppSelect
-                  label="Commission based on"
-                  value={form.agencyCommissionBasis}
-                  onChange={(v) => setForm((p) => ({ ...p, agencyCommissionBasis: v || "price" }))}
-                  options={COMMISSION_BASIS_OPTIONS}
-                  size="md"
-                />
-                <p className="mt-1 text-[10px] text-slate-400">What a percentage rate applies to.</p>
-              </div>
-            )}
           </div>
         </div>
         <div className="md:col-span-3">

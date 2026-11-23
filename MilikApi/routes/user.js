@@ -10,6 +10,11 @@ import { sendUserOnboardingEmail } from '../utils/onboardingMailer.js';
 import { sanitizePermissionMap } from '../utils/accessMatrix.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { escapeRegex } from '../utils/escapeRegex.js';
+import { hasCompanyActionPermission } from '../utils/permissionControl.js';
+
+// Fields that decide what a user can reach. Only someone with the users.update right may change them;
+// a user editing their own profile keeps their access exactly as an administrator set it.
+const ACCESS_FIELDS = ['profile', 'primaryCompany', 'accessibleCompanies', 'companyAssignments', 'moduleAccess', 'permissions', 'rights', 'setupAccess', 'companySetupAccess'];
 
 const router = express.Router();
 
@@ -510,6 +515,16 @@ router.put('/:id', verifyUser, async (req, res) => {
       rights:              body.rights,
     };
 
+    const canManageUsers = isSystemAdmin(req.user) || hasCompanyActionPermission({
+      user: req.user, company: String(existingUser.company || authUser?.company || ''), resource: 'users', action: 'update',
+    });
+    if (!canManageUsers) {
+      if (String(existingUser._id) !== userId(req.user)) {
+        return res.status(403).json({ message: 'Permission denied for users.update' });
+      }
+      ACCESS_FIELDS.forEach((key) => delete updatePayload[key]);
+    }
+
     // Remove undefined keys so Mongoose doesn't unset existing values
     Object.keys(updatePayload).forEach((key) => updatePayload[key] === undefined && delete updatePayload[key]);
 
@@ -530,7 +545,9 @@ router.put('/:id', verifyUser, async (req, res) => {
     const companyIds = buildCompanyIds({ ...existingUser.toObject(), ...updatePayload });
     const primaryCompany = String(updatePayload.primaryCompany || existingUser.primaryCompany || existingUser.company || companyIds[0] || '');
 
-    if (!isSystemAdmin(req.user)) {
+    // A self-edit without users.update can't touch companies at all (stripped above), so there is
+    // nothing to reassign — don't block a multi-company user from fixing their own phone number.
+    if (!isSystemAdmin(req.user) && canManageUsers) {
       const currentCompanyId = String(authUser?.company || '');
       const onlyOwnCompany = companyIds.every((id) => id === currentCompanyId);
       if (!onlyOwnCompany || primaryCompany !== currentCompanyId) {

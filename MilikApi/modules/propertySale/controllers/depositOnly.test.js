@@ -24,7 +24,8 @@ import {
 
 let seq = 0;
 
-const setup = async ({ terms = {}, projectRate = 2 } = {}) => {
+// 40% of the 100,000 deposit (5% of 2,000,000) = a 40,000 commission
+const setup = async ({ terms = {}, projectRate = 40 } = {}) => {
   const company = await createTestCompany({ modules: { propertySale: true, accounts: true } });
   await createTestChartOfAccounts(company._id);
   const user = await createTestUser({ company });
@@ -83,9 +84,9 @@ describe("deposit-only deals", () => {
     expect((await balances()).balanced).toBe(true);
   });
 
-  it("uses the deposit % given on the deal, and a commission based on the deposit when the project says so", async () => {
+  it("uses the deposit % given on the deal, and the agency % applies to the deposit", async () => {
     const { business, project, newDeal, commissionOf } = await setup();
-    await SaleProject.updateOne({ _id: project._id }, { agencyCommissionBasis: "deposit", agencyCommissionRate: 10 });
+    await SaleProject.updateOne({ _id: project._id }, { agencyCommissionRate: 10 });
     const deal = await newDeal({ depositPct: 10 });
     expect(deal.depositAmount).toBe(200_000);
     expect((await commissionOf(deal)).commissionAmount).toBe(20_000); // 10% of the 200,000 deposit
@@ -248,24 +249,33 @@ describe("deposit-only deals", () => {
     expect(deposits.payload.data[0]).toMatchObject({ confirmed: 20_000, remaining: 80_000 });
   });
 
-  it("a broker on a deposit-only deal is earned with the deposit as the company's own cost; an employee has no WHT", async () => {
-    const { business, newDeal, confirm, balances } = await setup();
-    const broker = await SaleAgent.create({ business, agentNumber: `AG-${++seq}`, fullName: "Outside Broker", commissionRate: 1 });
-    const employee = await SaleAgent.create({ business, agentNumber: `AG-${++seq}`, fullName: "Staff Seller", commissionRate: 1, agentType: "employee" });
+  it("an agent's % applies to the deposit, earned with it as the company's own cost; an employee has no WHT", async () => {
+    const { business, call, newDeal, confirm, balances } = await setup();
+    const broker = await SaleAgent.create({ business, agentNumber: `AG-${++seq}`, fullName: "Outside Broker", commissionRate: 3 });
+    const employee = await SaleAgent.create({ business, agentNumber: `AG-${++seq}`, fullName: "Staff Seller", commissionRate: 3, agentType: "employee" });
+    const flat = await SaleAgent.create({ business, agentNumber: `AG-${++seq}`, fullName: "Flat Fee", commissionRate: 15_000, commissionType: "flat" });
 
     const d1 = await newDeal({ agent: String(broker._id) });
     const c1 = await SaleCommission.findOne({ business, deal: d1._id }).lean();
-    expect(c1).toMatchObject({ owner: null, releaseSchedule: [], status: "pending", commissionAmount: 20_000, whtRate: 5 });
+    // 3% of the 100,000 deposit, not of the 2,000,000 price
+    expect(c1).toMatchObject({ owner: null, releaseSchedule: [], status: "pending", saleAmount: 2_000_000, commissionBase: 100_000, commissionAmount: 3_000, whtRate: 5 });
     await confirm(d1, 100_000);
     expect((await SaleCommission.findById(c1._id).lean()).status).toBe("approved");
     const { net, balanced } = await balances();
     expect(balanced).toBe(true);
-    expect(net["5320"]).toBe(20_000);   // company expense, not charged to the programme
-    expect(net["2180"]).toBe(-20_000);  // payable to the broker
+    expect(net["5320"]).toBe(3_000);   // company expense, not charged to the programme
+    expect(net["2180"]).toBe(-3_000);  // payable to the broker
     expect(net["2185"]).toBeUndefined();
 
     const d2 = await newDeal({ agent: String(employee._id) });
-    expect(await SaleCommission.findOne({ business, deal: d2._id }).lean()).toMatchObject({ whtRate: 0, whtAmount: 0, netAmount: 20_000 });
+    expect(await SaleCommission.findOne({ business, deal: d2._id }).lean()).toMatchObject({ whtRate: 0, whtAmount: 0, netAmount: 3_000 });
+
+    // A deposit % edit before the deposit is complete moves the agent's commission with it
+    await call(updateDeal, { params: { id: String(d2._id) }, body: { depositPct: 10 } });
+    expect(await SaleCommission.findOne({ business, deal: d2._id }).lean()).toMatchObject({ commissionBase: 200_000, commissionAmount: 6_000, netAmount: 6_000 });
+
+    const d3 = await newDeal({ agent: String(flat._id) });
+    expect(await SaleCommission.findOne({ business, deal: d3._id }).lean()).toMatchObject({ commissionType: "flat", commissionAmount: 15_000 });
   });
 
   it("full-price projects keep today's behaviour but use the project's own rate", async () => {
