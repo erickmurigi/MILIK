@@ -283,6 +283,9 @@ const SALE = [
   { resource: 'sale-dashboard',   action: 'view' },
   { resource: 'sale-reports',     action: 'view' },
   { resource: 'sale-records',     action: 'viewAll' },
+  { resource: 'sale-project-units', action: 'generate' },
+  { resource: 'sale-project-units', action: 'assign'   },
+  { resource: 'sale-project-units', action: 'add'      },
 ];
 
 // ─── Human Resource ───────────────────────────────────────────────────────────
@@ -746,7 +749,7 @@ export const MODULE_ROLE_PRESETS = {
       // company sets Agent visibility to "all".
       salesAgent: {
         label: 'Sales Agent',
-        description: 'Own leads and follow-ups, own buyers, create offers, view own deals, record payments (pending until finance confirms)',
+        description: 'Own leads and follow-ups, own buyers, own listings and adding units to projects, create offers, view own deals, record payments (pending until finance confirms)',
         grants: [
           { resource: 'sale-dashboard',      action: 'view'   },
           { resource: 'sale-crm-leads',      action: 'view'   },
@@ -756,6 +759,11 @@ export const MODULE_ROLE_PRESETS = {
           { resource: 'sale-crm-activities', action: 'create' },
           { resource: 'sale-crm-activities', action: 'update' },
           { resource: 'sale-listings',  action: 'view'   },
+          { resource: 'sale-listings',  action: 'create' },
+          { resource: 'sale-listings',  action: 'update' },
+          { resource: 'sale-project-units', action: 'generate' },
+          { resource: 'sale-project-units', action: 'assign'   },
+          { resource: 'sale-project-units', action: 'add'      },
           { resource: 'sale-buyers',    action: 'view'   },
           { resource: 'sale-buyers',    action: 'create' },
           { resource: 'sale-buyers',    action: 'update' },

@@ -15,6 +15,7 @@ import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from
 import { deleteImageFile } from "../middleware/listingImageUpload.js";
 import { andInto, wordsSearchFilter } from "../services/saleSearch.js";
 import { ownListingIds } from "../middleware/advocateScope.js";
+import { hasExplicitSaleGrant, PROJECT_UNITS_RESOURCE } from "../middleware/agentScope.js";
 
 const CREATE_STATUSES = ["available", "withdrawn"];
 
@@ -209,10 +210,12 @@ export const createListing = async (req, res, next) => {
     }
     const body = sanitizeListingBody(rawBody);
     // A sales agent's own listing (a resale mandate they brought in) is assigned to them and stands alone —
-    // project units are created by managers through the project's Generate/Assign units.
+    // a unit inside a project needs the explicit "add single unit" right.
     if (req.saleAgentId) {
       body.assignedAgent = req.saleAgentId;
-      if (body.project) return next(createError(403, "Project units are managed by the sales manager — create this as a standalone listing"));
+      if (body.project && !hasExplicitSaleGrant(req, business, PROJECT_UNITS_RESOURCE, "add")) {
+        return next(createError(403, "You don't have the right to add units to a project — ask a sales manager, or create this as a standalone listing"));
+      }
     }
     if (body.assignedAgent) {
       const agent = await SaleAgent.findOne({ _id: body.assignedAgent, business, status: "active" }).lean();

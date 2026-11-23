@@ -1456,6 +1456,18 @@ const SaleDeals = () => {
 
   // Checkbox selection (for the bulk "Actions ▾" menu) — a separate concern from `selected`/
   // `isRowSelected` above, which is the click-to-open-detail-panel selection.
+  // Drop ticks on rows that left the list (cancelled / deleted deals are hidden), so the count and
+  // the Actions menu only ever reflect deals the user can see.
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (!prev.size) return prev;
+      const visible = new Set(deals.map((d) => d._id));
+      let changed = false;
+      const next = new Set();
+      prev.forEach((id) => (visible.has(id) ? next.add(id) : (changed = true)));
+      return changed ? next : prev;
+    });
+  }, [deals]);
   const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
   const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
     const next = new Set(prev);

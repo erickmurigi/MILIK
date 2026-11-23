@@ -26,6 +26,18 @@ const canViewAllSaleRecords = (req, businessId) => {
     || perms?.[`${VIEW_ALL_RESOURCE}.${VIEW_ALL_ACTION}`] === true;
 };
 
+// Same explicit-grant rule for the rights a manager can hand an own-records-only agent one by one (e.g. adding
+// units to a project). Module "Full access" must never count, for the reason given above.
+export const hasExplicitSaleGrant = (req, businessId, resource, action) => {
+  const user = req.user || {};
+  if (user.adminAccess) return true;
+  const perms = getScopedPermissions(user, String(businessId)) || {};
+  return perms?.[resource]?.[action] === true || perms?.[`${resource}.${action}`] === true;
+};
+
+// Project-unit rights an own-records-only agent can be given (managers and admins never need them)
+export const PROJECT_UNITS_RESOURCE = "sale-project-units";
+
 // Company-wide switch (Sale Settings -> agentVisibility): "own" (default) keeps agent-linked users to their own
 // records, "all" lets them see the whole business. Cached briefly per business; the settings endpoint clears it.
 const VISIBILITY_TTL_MS = 30_000;
@@ -90,6 +102,16 @@ export const agentFilter = (req, field = "agent") => (req.saleAgentId ? { [field
 export const blockScopedAgent = (message = "Sales agents can't do this — ask a sales manager") => (req, _res, next) => {
   if (!req.saleAgentId) return next();
   const err = new Error(message);
+  err.status = 403;
+  return next(err);
+};
+
+/**
+ * Like blockScopedAgent, but lets a scoped agent through when they were explicitly granted resource.action.
+ */
+export const blockScopedAgentUnless = (resource, action, message) => (req, _res, next) => {
+  if (!req.saleAgentId || hasExplicitSaleGrant(req, resolveBusinessId(req), resource, action)) return next();
+  const err = new Error(message || "Sales agents can't do this — ask a sales manager");
   err.status = 403;
   return next(err);
 };

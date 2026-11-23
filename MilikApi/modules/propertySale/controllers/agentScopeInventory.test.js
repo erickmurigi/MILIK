@@ -10,7 +10,8 @@ import SaleLead from "../models/SaleLead.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleProject from "../models/SaleProject.js";
-import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js";
+import { attachAgentScope, blockScopedAgent, blockScopedAgentUnless } from "../middleware/agentScope.js";
+import { assignUnits } from "./projectsController.js";
 import { assignBuyers } from "./buyersController.js";
 import { transferAgentBook } from "./agentsController.js";
 import { createListing, getListing, listListings, updateListing } from "./listingsController.js";
@@ -58,7 +59,7 @@ describe("inventory is shared, edits are not", () => {
     expect(String(payload.assignedAgent?._id || payload.assignedAgent)).toBe(String(a.agent._id));
     const project = await SaleProject.create({ business: ctx.business, projectNumber: `P-${++seq}`, name: "Phase 1" });
     await expect(a.call(createListing, { body: { title: "Sneaky", propertyType: "apartment", askingPrice: 1, project: String(project._id) } }))
-      .rejects.toThrow(/Project units are managed/);
+      .rejects.toThrow(/right to add units to a project/);
     const updated = (await a.call(updateListing, { params: { id: String(payload._id) }, body: { assignedAgent: String(b.agent._id), title: "Renamed" } })).payload;
     expect(updated.title).toBe("Renamed");
     expect(String(updated.assignedAgent?._id || updated.assignedAgent)).toBe(String(a.agent._id));
@@ -70,6 +71,51 @@ describe("inventory is shared, edits are not", () => {
     const run = (saleAgentId) => new Promise((resolve) => guard({ saleAgentId }, {}, (err) => resolve(err || null)));
     expect((await run("64b000000000000000000001"))?.status).toBe(403);
     expect(await run(null)).toBeNull();
+  });
+});
+
+describe("project-unit rights a manager can give an agent", () => {
+  const grant = (user, actions) => { user.permissions = { "sale-project-units": Object.fromEntries(actions.map((a) => [a, true])) }; };
+
+  it("with the 'add' right an agent adds a single unit to a project, assigned to them", async () => {
+    const ctx = await setup();
+    const a = await ctx.mkAgentUser("Agent A");
+    const project = await SaleProject.create({ business: ctx.business, projectNumber: `P-${++seq}`, name: "Phase 2" });
+    const body = { title: "Unit 7", propertyType: "apartment", askingPrice: 3_000_000, project: String(project._id), unitNumber: "7" };
+    await expect(a.call(createListing, { body })).rejects.toThrow(/right to add units/);
+    grant(a.user, ["add"]);
+    const { payload } = await a.call(createListing, { body });
+    expect(String(payload.project?._id || payload.project)).toBe(String(project._id));
+    expect(String(payload.assignedAgent?._id || payload.assignedAgent)).toBe(String(a.agent._id));
+  });
+
+  it("adding existing listings: an agent brings in only their own standalone listings", async () => {
+    const ctx = await setup();
+    const a = await ctx.mkAgentUser("Agent A");
+    const b = await ctx.mkAgentUser("Agent B");
+    grant(a.user, ["assign"]);
+    const project = await SaleProject.create({ business: ctx.business, projectNumber: `P-${++seq}`, name: "Phase 3" });
+    const mine = await ctx.mkListing({ assignedAgent: a.agent._id });
+    const theirs = await ctx.mkListing({ assignedAgent: b.agent._id });
+    const { payload } = await a.call(assignUnits, { params: { id: String(project._id) }, body: { items: [
+      { listingId: String(mine._id), unitNumber: "A1" }, { listingId: String(theirs._id), unitNumber: "A2" },
+    ] } });
+    expect(payload.assigned).toBe(1);
+    expect(payload.failed).toEqual([{ listingId: String(theirs._id), error: expect.stringMatching(/not assigned to you/) }]);
+    expect((await SaleListing.findById(theirs._id).lean()).project).toBeNull();
+  });
+
+  // routes/projects.js guards Generate units / Add existing listings with this
+  it("the rights guard refuses an agent without the right and passes one with it, and managers", async () => {
+    const ctx = await setup();
+    const guard = blockScopedAgentUnless("sale-project-units", "generate", "nope");
+    const run = (req) => new Promise((resolve) => guard({ headers: {}, query: {}, body: {}, ...req }, {}, (err) => resolve(err || null)));
+    const user = { _id: "64b000000000000000000009", company: String(ctx.business), adminAccess: false };
+    expect((await run({ saleAgentId: "64b000000000000000000001", user }))?.status).toBe(403);
+    // Module "Full access" style grants of other rights never count
+    expect((await run({ saleAgentId: "64b000000000000000000001", user: { ...user, permissions: { "sale-project-units": { assign: true } } } }))?.status).toBe(403);
+    expect(await run({ saleAgentId: "64b000000000000000000001", user: { ...user, permissions: { "sale-project-units": { generate: true } } } })).toBeNull();
+    expect(await run({ saleAgentId: null, user })).toBeNull();
   });
 });
 

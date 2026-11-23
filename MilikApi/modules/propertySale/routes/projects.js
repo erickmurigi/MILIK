@@ -1,6 +1,6 @@
 import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
-import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js";
+import { attachAgentScope, blockScopedAgent, blockScopedAgentUnless, PROJECT_UNITS_RESOURCE } from "../middleware/agentScope.js";
 import { attachAdvocateScope } from "../middleware/advocateScope.js";
 import { listingImageUpload } from "../middleware/listingImageUpload.js";
 import { createError } from "../../../utils/error.js";
@@ -42,8 +42,13 @@ router.post(
 router.delete("/:id/images", update, removeProjectImage);
 
 router.get("/:id/units",                view,   listProjectUnits);
-router.post("/:id/units/generate",      create, generateUnits);
-router.post("/:id/units/assign",        update, assignUnits);
+// Adding units is the exception a manager can hand an agent, right by right (Users -> Property Sales)
+const agentMay = (action, label) =>
+  blockScopedAgentUnless(PROJECT_UNITS_RESOURCE, action, `You don't have the right to ${label} — ask a sales manager`);
+router.post("/:id/units/generate",
+  requireCompanyPermission("sale-listings", "create", "propertySale"), agentMay("generate", "generate units"), generateUnits);
+router.post("/:id/units/assign",
+  requireCompanyPermission("sale-listings", "update", "propertySale"), agentMay("assign", "add existing listings to a project"), assignUnits);
 router.patch("/:id/units/price",        update, updateUnitPrices);
 router.post("/:id/units/apply-details", update, applyProjectDetails);
 router.delete("/:id/units/:listingId",  update, detachUnit);

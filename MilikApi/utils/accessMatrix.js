@@ -88,6 +88,8 @@ const DEFINITIONS = [
   // Lifts "own records only" for a login that is also a sales agent (a manager who sells) — see
   // modules/propertySale/middleware/agentScope.js. Logins with no agent profile are never agent-scoped.
   { resource: 'sale-records',              moduleKey: 'propertySale', actions: ['viewAll'] },
+  // Project-unit rights a manager can give an own-records-only agent (explicit grant only — see agentScope.js)
+  { resource: 'sale-project-units',        moduleKey: 'propertySale', actions: ['generate', 'assign', 'add'] },
 
   // ─── Human Resource ───────────────────────────────────────────────────────
   { resource: 'hrEmployees',      moduleKey: 'hr',                  actions: ['view', 'create', 'update', 'terminate'] },

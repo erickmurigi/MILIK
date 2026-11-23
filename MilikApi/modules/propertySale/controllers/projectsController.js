@@ -628,8 +628,9 @@ export const assignUnits = async (req, res, next) => {
     const existing = await SaleListing.find({ business, project: project._id, unitNumber: { $in: numbers.filter(Boolean) } }).select("unitNumber").lean();
     const taken = new Set(existing.map((e) => e.unitNumber));
     const listingIds = items.map((it) => it?.listingId).filter((id) => mongoose.isValidObjectId(String(id)));
+    // An own-records-only agent can only bring in standalone listings assigned to them
     const standalone = new Set(
-      (await SaleListing.find({ business, _id: { $in: listingIds }, project: null }).select("_id").lean()).map((l) => String(l._id))
+      (await SaleListing.find({ business, _id: { $in: listingIds }, project: null, ...agentFilter(req, "assignedAgent") }).select("_id").lean()).map((l) => String(l._id))
     );
 
     const seen = new Set();
@@ -637,7 +638,9 @@ export const assignUnits = async (req, res, next) => {
     items.forEach((it, i) => {
       const unitNumber = numbers[i];
       const listingId = String(it?.listingId ?? "");
-      if (!standalone.has(listingId)) return errors.push({ listingId, error: "Listing not found or already in a project" });
+      if (!standalone.has(listingId)) {
+        return errors.push({ listingId, error: req.saleAgentId ? "Listing not found, not assigned to you, or already in a project" : "Listing not found or already in a project" });
+      }
       if (!unitNumber) return errors.push({ listingId, error: "Unit number is required" });
       if (taken.has(unitNumber) || seen.has(unitNumber)) return errors.push({ listingId, error: `Unit number ${unitNumber} is already used in this project` });
       seen.add(unitNumber);
