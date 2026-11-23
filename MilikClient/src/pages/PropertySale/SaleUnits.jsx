@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { Link, useNavigate } from "react-router-dom";
-import { FaChevronDown, FaEdit, FaEllipsisV, FaEye, FaLock, FaRedoAlt, FaTimes, FaUnlockAlt } from "react-icons/fa";
+import { FaChevronDown, FaEdit, FaEllipsisV, FaEye, FaLock, FaRedoAlt, FaTimes, FaTrash, FaUnlockAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
@@ -29,6 +29,7 @@ import { useTabState } from "../../hooks/useTabState";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
+import { useBulkAction, usePruneSelection } from "./useBulkAction";
 
 const PAGE_SIZE = 50;
 
@@ -227,6 +228,18 @@ const SaleUnits = () => {
   const menuUnit       = selectedIds.size === 1 ? units.find((u) => selectedIds.has(u._id)) : null;
   const menuHasOneSel  = !!menuUnit;
   const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuUnit); };
+  usePruneSelection(units, setSelectedIds);
+  const { bulkBusy: bulkDeleting, runBulkAction } = useBulkAction();
+  const bulkDeletableUnits = useMemo(() => units.filter((u) => selectedIds.has(u._id)), [units, selectedIds]);
+  const handleBulkDelete = () => {
+    setActionMenuOpen(false);
+    runBulkAction({
+      items: bulkDeletableUnits, call: (u) => saleApi.deleteListing(u._id),
+      verb: "Delete", pastVerb: "deleted", noun: T.saleUnits.toLowerCase(), labelOf: (u) => u.unitNumber || u.listingNumber, dangerous: true,
+      message: `Delete ${bulkDeletableUnits.length} ${T.saleUnits.toLowerCase()}? Any with offers or deals are skipped.`,
+      onDone: ({ failed }) => { setSelectedIds(new Set(failed.map((f) => f.item._id))); return invalidate(); },
+    });
+  };
 
   const selectedAvailableCount = useMemo(() => units.filter((u) => selectedIds.has(u._id) && u.status === "available").length, [units, selectedIds]);
   const selectedReservedCount  = useMemo(() => units.filter((u) => selectedIds.has(u._id) && u.status === "reserved").length, [units, selectedIds]);
@@ -391,6 +404,12 @@ const SaleUnits = () => {
                 Release
                 {selectedReservedCount > 0 ? <span className="ml-auto text-[10px] text-slate-400">{selectedReservedCount}</span> : <span className="ml-auto text-[10px] text-slate-400">none reserved</span>}
               </ListToolbar.MenuItem>
+              {selectedIds.size > 0 && (
+                <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!bulkDeletableUnits.length || bulkDeleting} onClick={handleBulkDelete}>
+                  Delete
+                  <span className="ml-auto text-[10px] text-slate-400">{bulkDeletableUnits.length || "none"}</span>
+                </ListToolbar.MenuItem>
+              )}
             </ListToolbar.Menu>
           </>
         }

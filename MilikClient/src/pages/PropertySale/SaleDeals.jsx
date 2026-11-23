@@ -40,6 +40,7 @@ import { ConfirmDepositModal, DepositPanel } from "./SaleDepositOnly";
 import { PanelSectionHeader } from "./SaleDealPanelShared";
 import PaymentAllocationFields from "./PaymentAllocationFields";
 import { buildChargeObligations, computeAllocationState, distributeAmount } from "./paymentAllocation";
+import { useBulkAction, usePruneSelection } from "./useBulkAction";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -1456,18 +1457,23 @@ const SaleDeals = () => {
 
   // Checkbox selection (for the bulk "Actions ▾" menu) — a separate concern from `selected`/
   // `isRowSelected` above, which is the click-to-open-detail-panel selection.
-  // Drop ticks on rows that left the list (cancelled / deleted deals are hidden), so the count and
-  // the Actions menu only ever reflect deals the user can see.
-  useEffect(() => {
-    setSelectedIds((prev) => {
-      if (!prev.size) return prev;
-      const visible = new Set(deals.map((d) => d._id));
-      let changed = false;
-      const next = new Set();
-      prev.forEach((id) => (visible.has(id) ? next.add(id) : (changed = true)));
-      return changed ? next : prev;
+  usePruneSelection(deals, setSelectedIds);
+  const { bulkBusy, runBulkAction } = useBulkAction();
+  const checkedDeals = useMemo(() => deals.filter((d) => selectedIds.has(d._id)), [deals, selectedIds]);
+  const bulkDeletable = useMemo(() => checkedDeals.filter((d) => d.status === "cancelled"), [checkedDeals]);
+  const handleBulkDelete = () => {
+    setActionMenuOpen(false);
+    runBulkAction({
+      items: bulkDeletable, call: (d) => saleApi.deleteDeal(d._id),
+      verb: "Delete", pastVerb: "deleted", noun: T.saleDeals.toLowerCase(), labelOf: (d) => d.dealNumber, dangerous: true,
+      message: `Permanently delete ${bulkDeletable.length} cancelled ${T.saleDeals.toLowerCase()}? Their pending payments and commissions are removed too.`,
+      onDone: ({ failed }) => {
+        setSelected((prev) => (prev && bulkDeletable.some((d) => d._id === prev._id) && !failed.some((f) => f.item._id === prev._id) ? null : prev));
+        setSelectedIds(new Set(failed.map((f) => f.item._id)));
+        return invalidate();
+      },
     });
-  }, [deals]);
+  };
   const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
   const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
     const next = new Set(prev);
@@ -1560,9 +1566,15 @@ const SaleDeals = () => {
                   Delete
                 </ListToolbar.MenuItem>
               )}
+              {selectedIds.size > 1 && (
+                <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!bulkDeletable.length || bulkBusy} onClick={handleBulkDelete}>
+                  Delete selected
+                  <span className="ml-auto text-[10px] text-slate-400">{bulkDeletable.length ? bulkDeletable.length : "none cancelled"}</span>
+                </ListToolbar.MenuItem>
+              )}
               {!menuHasOneSel && (
                 <div className="px-3 py-2 text-[10px] text-slate-400">
-                  {selectedIds.size > 1 ? "Select exactly one to edit/close/cancel/delete." : `Select a ${T.saleDeal.toLowerCase()} first.`}
+                  {selectedIds.size > 1 ? `Only cancelled ${T.saleDeals.toLowerCase()} can be deleted. Edit, close and cancel work on one at a time.` : `Select a ${T.saleDeal.toLowerCase()} first.`}
                 </div>
               )}
             </ListToolbar.Menu>

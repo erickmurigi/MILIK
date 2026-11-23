@@ -915,6 +915,15 @@ async function startServer() {
       console.error("Index maintenance warning:", indexError);
     }
 
+    // Sales-agent logins get their default rights (adding units to projects) unless a manager unticked them
+    try {
+      const { grantDefaultAgentRights } = await import("./modules/propertySale/services/agentDefaultRights.js");
+      const granted = await grantDefaultAgentRights();
+      if (granted) console.log(`Default sales-agent rights granted to ${granted} user(s) — they apply on next login`);
+    } catch (rightsError) {
+      console.error("Default sales-agent rights warning:", rightsError);
+    }
+
     // ── One-time migration: clear applicableServices restrictions ──────────
     // The UI never exposed this field, so any non-empty value silently blocks
     // stamps for services not in the list. Clear it so all services qualify.

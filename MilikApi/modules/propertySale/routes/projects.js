@@ -25,7 +25,7 @@ const create = [requireCompanyPermission("sale-listings", "create", "propertySal
 const update = [requireCompanyPermission("sale-listings", "update", "propertySale"), noScopedAgent];
 
 router.get("/",    view,   listProjects);
-router.post("/",   create, createProject);
+
 router.post("/bulk", create, bulkImportProjects);
 router.get("/:id", view,   getProject);
 router.put("/:id", update, updateProject);
@@ -45,6 +45,7 @@ router.get("/:id/units",                view,   listProjectUnits);
 // Adding units is the exception a manager can hand an agent, right by right (Users -> Property Sales)
 const agentMay = (action, label) =>
   blockScopedAgentUnless(PROJECT_UNITS_RESOURCE, action, `You don't have the right to ${label} — ask a sales manager`);
+router.post("/", requireCompanyPermission("sale-listings", "create", "propertySale"), agentMay("createProject", "create projects"), createProject);
 router.post("/:id/units/generate",
   requireCompanyPermission("sale-listings", "create", "propertySale"), agentMay("generate", "generate units"), generateUnits);
 router.post("/:id/units/assign",

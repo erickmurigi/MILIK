@@ -24,6 +24,7 @@ import { fmtDate } from "../../utils/dates";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 import PaymentAllocationFields from "./PaymentAllocationFields";
 import { buildChargeObligations, computeAllocationState, distributeAmount } from "./paymentAllocation";
+import { useBulkAction, usePruneSelection } from "./useBulkAction";
 
 const STATUS_BADGE = {
   paid:      "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -600,6 +601,36 @@ const SalePayments = () => {
   const menuPayment    = selectedIds.size === 1 ? payments.find((p) => selectedIds.has(p._id)) : null;
   const menuHasOneSel  = !!menuPayment;
   const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuPayment); };
+  usePruneSelection(payments, setSelectedIds);
+  const { bulkBusy, runBulkAction } = useBulkAction();
+  const checkedPayments = useMemo(() => payments.filter((p) => selectedIds.has(p._id)), [payments, selectedIds]);
+  const bulkConfirmable = useMemo(() => checkedPayments.filter((p) => p.status === "pending"), [checkedPayments]);
+  const bulkDeletable   = useMemo(() => checkedPayments.filter((p) => ["cancelled", "pending"].includes(p.status)), [checkedPayments]);
+  const afterBulk = ({ failed }) => {
+    setSelectedIds(new Set(failed.map((f) => f.item._id)));
+    queryClient.invalidateQueries({ queryKey: ["sale-deals", biz] });
+    queryClient.invalidateQueries({ queryKey: ["sale-dashboard"] });
+    return queryClient.invalidateQueries({ queryKey: ["sale-payments", biz] });
+  };
+  const handleBulkConfirm = () => {
+    setActionMenuOpen(false);
+    const total = bulkConfirmable.reduce((s, p) => s + Number(p.amount || 0), 0);
+    runBulkAction({
+      items: bulkConfirmable, call: (p) => saleApi.confirmPayment(p._id),
+      verb: "Confirm", pastVerb: "confirmed", noun: "payments", labelOf: (p) => p.paymentNumber,
+      message: `Confirm ${bulkConfirmable.length} pending payments totalling ${fmtKES(total)}? Each is posted to the books.`,
+      onDone: afterBulk,
+    });
+  };
+  const handleBulkDelete = () => {
+    setActionMenuOpen(false);
+    runBulkAction({
+      items: bulkDeletable, call: (p) => saleApi.deletePayment(p._id),
+      verb: "Delete", pastVerb: "deleted", noun: "payments", labelOf: (p) => p.paymentNumber, dangerous: true,
+      message: `Permanently delete ${bulkDeletable.length} pending or cancelled payments? Confirmed payments are left alone.`,
+      onDone: afterBulk,
+    });
+  };
 
   const invalidate = useCallback(() => queryClient.invalidateQueries({ queryKey: ["sale-payments", biz] }), [queryClient, biz]);
 
@@ -824,6 +855,18 @@ const SalePayments = () => {
                 Delete
                 {!menuHasOneSel ? <span className="ml-auto text-[10px] text-slate-400">select 1</span> : !["cancelled", "pending"].includes(menuPayment?.status) && <span className="ml-auto text-[10px] text-slate-400">paid</span>}
               </ListToolbar.MenuItem>
+              {selectedIds.size > 1 && (
+                <ListToolbar.MenuItem icon={FaCheck} disabled={!bulkConfirmable.length || bulkBusy} onClick={handleBulkConfirm}>
+                  Confirm selected
+                  <span className="ml-auto text-[10px] text-slate-400">{bulkConfirmable.length || "none pending"}</span>
+                </ListToolbar.MenuItem>
+              )}
+              {selectedIds.size > 1 && (
+                <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!bulkDeletable.length || bulkBusy} onClick={handleBulkDelete}>
+                  Delete selected
+                  <span className="ml-auto text-[10px] text-slate-400">{bulkDeletable.length || "none deletable"}</span>
+                </ListToolbar.MenuItem>
+              )}
             </ListToolbar.Menu>
             <ListToolbar.Button icon={FaPlus} onClick={() => setShowCreate(true)}>
               Record Payment

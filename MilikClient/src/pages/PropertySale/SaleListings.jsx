@@ -35,6 +35,7 @@ import { blankListingForm, customFieldRows, listingFormFromRow, typeDefOf } from
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch } from "./salePrint";
+import { useBulkAction, usePruneSelection } from "./useBulkAction";
 
 // Lazy-load the xlsx-backed helpers only when the Import modal is actually used.
 const parseSaleListingsExcel = (file) => import("../../utils/excelTemplates").then((m) => m.parseSaleListingsExcel(file));
@@ -278,6 +279,22 @@ const SaleListings = () => {
   const menuListing   = selectedIds.size === 1 ? listings.find((l) => selectedIds.has(l._id)) : null;
   const menuHasOneSel = !!menuListing;
   const closeMenuAnd  = (fn) => () => { setActionMenuOpen(false); fn(menuListing); };
+  usePruneSelection(listings, setSelectedIds);
+  const { bulkBusy, runBulkAction } = useBulkAction();
+  const bulkListings = useMemo(() => listings.filter((l) => selectedIds.has(l._id)), [listings, selectedIds]);
+  const handleBulkDelete = () => {
+    setActionMenuOpen(false);
+    runBulkAction({
+      items: bulkListings, call: (l) => saleApi.deleteListing(l._id),
+      verb: "Delete", pastVerb: "deleted", noun: T.saleListings.toLowerCase(), labelOf: (l) => l.listingNumber, dangerous: true,
+      message: `Delete ${bulkListings.length} ${T.saleListings.toLowerCase()}? Any with offers or deals are skipped.`,
+      onDone: ({ failed }) => {
+        setSelected((prev) => (prev && bulkListings.some((l) => l._id === prev._id) && !failed.some((f) => f.item._id === prev._id) ? null : prev));
+        setSelectedIds(new Set(failed.map((f) => f.item._id)));
+        return invalidate();
+      },
+    });
+  };
 
   // Print + the status toggle (Reserve/Block/Unblock/Release) are the highest-frequency per-row
   // actions and stay inline; Edit (already one click away via the detail panel) and the destructive
@@ -404,6 +421,12 @@ const SaleListings = () => {
                 Delete
                 {!menuHasOneSel && <span className="ml-auto text-[10px] text-slate-400">select 1</span>}
               </ListToolbar.MenuItem>
+              {selectedIds.size > 1 && (
+                <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!bulkListings.length || bulkBusy} onClick={handleBulkDelete}>
+                  Delete selected
+                  <span className="ml-auto text-[10px] text-slate-400">{bulkListings.length || "none"}</span>
+                </ListToolbar.MenuItem>
+              )}
             </ListToolbar.Menu>
             <ListToolbar.Button icon={FaPlus} onClick={openCreate}>
               New {T.saleListing}

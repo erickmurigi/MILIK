@@ -12,6 +12,7 @@ import SaleBuyer from "../models/SaleBuyer.js";
 import User from "../../../models/User.js";
 import { getAccessibleCompanyIds } from "../../../utils/permissionControl.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { grantDefaultAgentRights } from "../services/agentDefaultRights.js";
 
 // Only these fields can be written through the API — never business/agentNumber/createdBy or anything
 // else a client might send.
@@ -145,6 +146,7 @@ export const createAgent = async (req, res, next) => {
         message: `Linked a user account to new agent ${agent.fullName}`,
         changes: [{ field: "userId", from: null, to: String(agent.userId) }],
       });
+      await grantDefaultAgentRights({ business, userId: agent.userId });
     }
     res.status(201).json(agent);
   } catch (err) {
@@ -185,6 +187,7 @@ export const updateAgent = async (req, res, next) => {
           : `Unlinked the user account from agent ${agent.fullName}`,
         changes: [{ field: "userId", from: before.userId ? String(before.userId) : null, to: updates.userId ? String(updates.userId) : null }],
       });
+      if (updates.userId) await grantDefaultAgentRights({ business, userId: updates.userId });
     }
 
     // Every one of this agent's still-open commissions picks up the new rate immediately — otherwise a

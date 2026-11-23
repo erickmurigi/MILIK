@@ -310,6 +310,7 @@ export const ACCESS_SECTIONS = [
       { resource: 'sale-crm-activities', action: 'update', label: 'Update / remove activities',   moduleKey: 'propertySale' },
       { resource: 'sale-dashboard',   action: 'view',    label: 'View Property Sales dashboard',  moduleKey: 'propertySale' },
       { resource: 'sale-reports',     action: 'view',    label: 'View / export sale reports',     moduleKey: 'propertySale' },
+      { resource: 'sale-project-units', action: 'createProject', label: 'Sales agent: create projects (managers can always)', moduleKey: 'propertySale' },
       { resource: 'sale-project-units', action: 'generate', label: 'Sales agent: generate units in a project (managers can always)', moduleKey: 'propertySale' },
       { resource: 'sale-project-units', action: 'assign',   label: 'Sales agent: add their own existing listings to a project', moduleKey: 'propertySale' },
       { resource: 'sale-project-units', action: 'add',      label: 'Sales agent: add a single unit to a project', moduleKey: 'propertySale' },

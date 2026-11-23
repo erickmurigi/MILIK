@@ -12,6 +12,10 @@ import SaleListing from "../models/SaleListing.js";
 import SaleProject from "../models/SaleProject.js";
 import { attachAgentScope, blockScopedAgent, blockScopedAgentUnless } from "../middleware/agentScope.js";
 import { assignUnits } from "./projectsController.js";
+import { createAgent } from "./agentsController.js";
+import User from "../../../models/User.js";
+import { getScopedPermissions } from "../../../utils/permissionControl.js";
+import { grantDefaultAgentRights } from "../services/agentDefaultRights.js";
 import { assignBuyers } from "./buyersController.js";
 import { transferAgentBook } from "./agentsController.js";
 import { createListing, getListing, listListings, updateListing } from "./listingsController.js";
@@ -116,6 +120,35 @@ describe("project-unit rights a manager can give an agent", () => {
     expect((await run({ saleAgentId: "64b000000000000000000001", user: { ...user, permissions: { "sale-project-units": { assign: true } } } }))?.status).toBe(403);
     expect(await run({ saleAgentId: "64b000000000000000000001", user: { ...user, permissions: { "sale-project-units": { generate: true } } } })).toBeNull();
     expect(await run({ saleAgentId: null, user })).toBeNull();
+  });
+});
+
+describe("default agent rights", () => {
+  const rightsOf = async (userId, business) =>
+    getScopedPermissions(await User.findById(userId).lean(), String(business))?.["sale-project-units"] || {};
+
+  it("every agent login gets the unit rights on start-up, except one a manager unticked; non-agents get nothing", async () => {
+    const ctx = await setup();
+    const a = await ctx.mkAgentUser("Agent A");
+    const b = await ctx.mkAgentUser("Agent B");
+    const bUser = await User.findById(b.user._id);
+    bUser.set("permissions", { "sale-project-units": { add: false } });
+    bUser.companyAssignments.forEach((x) => { x.permissions = { "sale-project-units": { add: false } }; });
+    bUser.markModified("companyAssignments");
+    await bUser.save();
+
+    expect(await grantDefaultAgentRights()).toBeGreaterThanOrEqual(2);
+    expect(await rightsOf(a.user._id, ctx.business)).toEqual({ generate: true, assign: true, add: true, createProject: true });
+    expect(await rightsOf(b.user._id, ctx.business)).toEqual({ generate: true, assign: true, add: false, createProject: true });
+    expect(await rightsOf(ctx.manager._id, ctx.business)).toEqual({});
+    expect(await grantDefaultAgentRights({ business: ctx.business })).toBe(0); // already done — nothing to change
+  });
+
+  it("linking a login to a new agent grants the rights straight away", async () => {
+    const ctx = await setup();
+    const user = await createTestUser({ company: ctx.company, adminAccess: false });
+    await ctx.call(createAgent, { body: { fullName: "New Agent", userId: String(user._id), commissionRate: 3, commissionType: "percentage" } });
+    expect(await rightsOf(user._id, ctx.business)).toEqual({ generate: true, assign: true, add: true, createProject: true });
   });
 });
 

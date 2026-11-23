@@ -23,6 +23,7 @@ import SaleExportButton from "./SaleExportButton";
 import DealFormModal from "./SaleDealFormModal";
 import { blankScheduleGeneratorFields } from "./SaleScheduleGenerator";
 import ChargesEditor from "./ChargesEditor";
+import { useBulkAction, usePruneSelection } from "./useBulkAction";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -873,6 +874,21 @@ const SaleOffers = () => {
   const menuIsAccepted = menuOffer?.status === "accepted";
   const menuCanRelease = menuIsAccepted && menuOffer?.reservationReleaseStatus === "held" && menuOffer?.reservationAmount > 0;
   const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuOffer); };
+  usePruneSelection(offers, setSelectedIds);
+  const { bulkBusy, runBulkAction } = useBulkAction();
+  const bulkOffers = useMemo(
+    () => offers.filter((o) => selectedIds.has(o._id) && ["pending", "rejected", "expired", "withdrawn"].includes(o.status)),
+    [offers, selectedIds]
+  );
+  const handleBulkDelete = () => {
+    setActionMenuOpen(false);
+    runBulkAction({
+      items: bulkOffers, call: (o) => saleApi.deleteOffer(o._id),
+      verb: "Delete", pastVerb: "deleted", noun: T.saleOffers.toLowerCase(), labelOf: (o) => o.offerNumber, dangerous: true,
+      message: `Permanently delete ${bulkOffers.length} ${T.saleOffers.toLowerCase()}? Only pending, rejected, expired and withdrawn ones are included. This cannot be undone.`,
+      onDone: ({ failed }) => { setSelectedIds(new Set(failed.map((f) => f.item._id))); return invalidateWithListings(); },
+    });
+  };
 
   // Print, the time-sensitive Accept/Reject Counter and the primary status-progression action stay
   // inline; the less-frequent reservation/convert/delete actions move to the "Actions ▾" menu.
@@ -1004,6 +1020,12 @@ const SaleOffers = () => {
                 >
                   Delete
                 </ListToolbar.MenuItem>
+                {selectedIds.size > 1 && (
+                  <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!bulkOffers.length || bulkBusy} onClick={handleBulkDelete}>
+                    Delete selected
+                    <span className="ml-auto text-[10px] text-slate-400">{bulkOffers.length || "none deletable"}</span>
+                  </ListToolbar.MenuItem>
+                )}
               </ListToolbar.Menu>
               <ListToolbar.Button icon={FaPlus} onClick={() => setShowCreate(true)}>
                 New {T.saleOffer}

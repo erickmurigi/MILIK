@@ -25,6 +25,7 @@ import SaleActivityFormModal, { blankActivityForm } from "./SaleActivityFormModa
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch, shortDate } from "./salePrint";
+import { useBulkAction, usePruneSelection } from "./useBulkAction";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -686,6 +687,22 @@ export default function SaleLeads() {
   const menuLead       = selectedIds.size === 1 ? leads.find((l) => selectedIds.has(l._id)) : null;
   const menuHasOneSel  = !!menuLead;
   const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuLead); };
+  usePruneSelection(leads, setSelectedIds);
+  const { bulkBusy, runBulkAction } = useBulkAction();
+  const bulkLeads = useMemo(() => leads.filter((l) => selectedIds.has(l._id) && l.status !== "converted"), [leads, selectedIds]);
+  const handleBulkDelete = () => {
+    setActionMenuOpen(false);
+    runBulkAction({
+      items: bulkLeads, call: (l) => saleApi.deleteLead(l._id),
+      verb: "Delete", pastVerb: "deleted", noun: T.saleLeads.toLowerCase(), labelOf: (l) => l.fullName, dangerous: true,
+      message: `Delete ${bulkLeads.length} ${T.saleLeads.toLowerCase()}? Converted ones are left alone.`,
+      onDone: ({ failed }) => {
+        setSelected((prev) => (prev && bulkLeads.some((l) => l._id === prev._id) && !failed.some((f) => f.item._id === prev._id) ? null : prev));
+        setSelectedIds(new Set(failed.map((f) => f.item._id)));
+        return invalidate();
+      },
+    });
+  };
 
   const renderLeadRow = useCallback((row, i) => {
     const overdue = isOld(row.nextFollowUpDate, row.status);
@@ -838,6 +855,12 @@ export default function SaleLeads() {
                     Delete
                     {!menuHasOneSel ? <span className="ml-auto text-[10px] text-slate-400">select 1</span> : menuLead?.status === "converted" && <span className="ml-auto text-[10px] text-slate-400">converted</span>}
                   </ListToolbar.MenuItem>
+                  {selectedIds.size > 1 && (
+                    <ListToolbar.MenuItem icon={FaTrash} className="text-red-600" disabled={!bulkLeads.length || bulkBusy} onClick={handleBulkDelete}>
+                      Delete selected
+                      <span className="ml-auto text-[10px] text-slate-400">{bulkLeads.length || "none open"}</span>
+                    </ListToolbar.MenuItem>
+                  )}
                 </ListToolbar.Menu>
                 <ListToolbar.Button icon={FaPlus} onClick={openCreate}>
                   Add {T.saleLead}
