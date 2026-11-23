@@ -487,7 +487,7 @@ export const reallocatePayment = async (req, res, next) => {
     const allIds = [...new Set([...oldIds, ...newIds])];
 
     const invoiceLeanList = await TenantInvoice.find({ _id: { $in: allIds }, business: businessId })
-      .select("_id amount outstanding status invoiceNumber category invoiceDate dueDate description metadata tenant")
+      .select("_id amount outstanding status invoiceNumber category invoiceDate dueDate description metadata tenant unit")
       .session(session).lean();
 
     // Debit note IDs live in TenantInvoiceNote, not TenantInvoice — fetch them separately
@@ -500,7 +500,7 @@ export const reallocatePayment = async (req, res, next) => {
           noteType: "DEBIT_NOTE",
           status: { $nin: ["cancelled", "reversed"] },
         })
-        .select("_id amount outstanding status noteNumber category noteDate description metadata tenant")
+        .select("_id amount outstanding status noteNumber category noteDate description metadata tenant unit")
         .session(session).lean()
       : [];
     const debitNoteIdSet = new Set(debitNoteLeanList.map((n) => String(n._id)));
@@ -519,6 +519,7 @@ export const reallocatePayment = async (req, res, next) => {
         description: i.description || "",
         metadata: i.metadata || {},
         tenant: i.tenant,
+        unit: i.unit,
         isDebitNote: false,
       }]),
       ...debitNoteLeanList.map((n) => [String(n._id), {
@@ -534,6 +535,7 @@ export const reallocatePayment = async (req, res, next) => {
         description: n.description || "",
         metadata: n.metadata || {},
         tenant: n.tenant,
+        unit: n.unit,
         isDebitNote: true,
       }]),
     ]);
@@ -678,6 +680,30 @@ export const reallocatePayment = async (req, res, next) => {
     // Step 4 — Rebuild payment allocations + summary
     payment.allocations = builtAllocations;
     payment.allocationSummary = rebuildAllocationSummary(builtAllocations);
+
+    // Keep the payment's own unit in sync with where its money now actually sits. The
+    // landlord statement engine credits a receipt to whichever unit is stored on the
+    // payment itself, not to the unit of whatever invoice its allocation points at — so a
+    // reallocation that moves money to a different unit's invoice without this would leave
+    // the statement crediting the OLD (now vacated) unit forever. Only touch it when every
+    // new allocation lands on invoices/notes from a single unit; a split across units is
+    // ambiguous, so payment.unit is left untouched in that case.
+    const allocatedUnitIds = new Set(
+      builtAllocations
+        .filter((a) => a.invoice)
+        .map((a) => {
+          const inv = stateMap.get(String(a.invoice));
+          return inv?.unit ? String(inv.unit) : null;
+        })
+        .filter(Boolean)
+    );
+    if (allocatedUnitIds.size === 1) {
+      const [onlyUnitId] = allocatedUnitIds;
+      if (String(payment.unit || "") !== onlyUnitId) {
+        payment.unit = onlyUnitId;
+      }
+    }
+
     await payment.save({ session });
 
     // Step 4b — Release unapplied balance from GL account 2130 (Unallocated Receipts)

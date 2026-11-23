@@ -267,7 +267,6 @@ const PropertySchema = new mongoose.Schema(
 
     primaryBank: { type: String, trim: true },
     alternativeTaxPin: { type: String, trim: true },
-    invoicePrefix: { type: String, trim: true },
 
     invoicePaymentTerms: {
       type: String,

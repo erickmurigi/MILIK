@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
 import { selectCurrentCompany, selectCurrentUser, selectAllProperties } from "../../redux/selectors";
 import { getProperties } from "../../redux/propertyRedux";
+import { useEntityCache } from "../../hooks/useEntityCache";
 import { hasCompanyModule } from "../../utils/companyModules";
 import { FaArrowLeft, FaExchangeAlt, FaRedoAlt, FaSyncAlt, FaTrashAlt, FaTimes, FaPrint } from "react-icons/fa";
 import printTabularList from "../../utils/printList";
@@ -159,9 +160,10 @@ const LedgerAccountActivity = () => {
   const [reverseModal, setReverseModal] = useState({ open: false, entry: null, reason: "", loading: false });
   const requestRef = useRef(0);
 
+  const { propertiesLoaded } = useEntityCache(businessId);
   useEffect(() => {
-    if (businessId && hasPM) dispatch(getProperties({ business: businessId }));
-  }, [businessId, hasPM, dispatch]);
+    if (businessId && hasPM && !propertiesLoaded) dispatch(getProperties({ business: businessId }));
+  }, [businessId, hasPM, dispatch, propertiesLoaded]);
 
   // A Trial Balance or Income Statement drill-down arrives with the date range it needs reconciled; it wins over
   // any filters remembered for this tab. Trial Balance is cumulative (end date only); Income Statement is a period.

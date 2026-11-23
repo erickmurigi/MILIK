@@ -3,7 +3,7 @@ import { useTabState } from "../../hooks/useTabState";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import { useDispatch, useSelector } from "react-redux";
 import { useLocation, useNavigate } from "react-router-dom";
-import { FaCheckCircle, FaDownload, FaFileAlt, FaPrint, FaSyncAlt, FaTimes } from "react-icons/fa";
+import { FaCheckCircle, FaDownload, FaExclamationTriangle, FaFileAlt, FaPrint, FaSyncAlt, FaTimes } from "react-icons/fa";
 import { toast } from "react-toastify";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { fmtDate } from "../../utils/dates";
@@ -1089,6 +1089,30 @@ const Statements = () => {
   const advanceRecoveryRows = workspace?.advanceRecoveryRows || [];
   const earlyPayoutRows = workspace?.earlyPayoutRows || [];
   const settlement = useMemo(() => getStatementSettlement(summary), [summary]);
+  // Surfaces an already-processed negative statement for this property/landlord that still has
+  // money outstanding, so the manager sees it right here in the workspace instead of only finding
+  // it by browsing to Processed Statements and noticing the red badge themselves.
+  const outstandingRecoveryStatement = useMemo(() => {
+    return processedStatements.find((s) => {
+      if (s?.status === "reversed") return false;
+      const isNegative = Boolean(s?.isNegativeStatement) || Number(s?.amountPayableByLandlordToManager || 0) > 0;
+      if (!isNegative) return false;
+      const outstanding = Number(s?.amountPayableByLandlordToManager || 0) - Number(s?.amountRecovered || 0);
+      return outstanding > 0;
+    }) || null;
+  }, [processedStatements]);
+  const outstandingRecoveryAmount = outstandingRecoveryStatement
+    ? Number(outstandingRecoveryStatement.amountPayableByLandlordToManager || 0) - Number(outstandingRecoveryStatement.amountRecovered || 0)
+    : 0;
+  const goToRecovery = useCallback((statement) => {
+    navigate("/landlord/processed-statements", {
+      state: {
+        focusStatementId: String(statement?._id || ""),
+        focusStatementNumber: statement?.sourceStatementNumber || "",
+        tab: "recoveries",
+      },
+    });
+  }, [navigate]);
   const {
     basisCollectionsLabel,
     basisCollectionsAmount,
@@ -1616,7 +1640,7 @@ const Statements = () => {
 
     setProcessing(true);
     try {
-      await adminRequests.post("/processed-statements", {
+      const { data } = await adminRequests.post("/processed-statements", {
         statementId: draftStatement._id,
         propertyId: selectedPropertyId,
         businessId: currentCompany?._id,
@@ -1625,7 +1649,17 @@ const Statements = () => {
       });
       toast.success("Statement processed successfully");
       clearStatementDraft();
-      navigate("/landlord/processed-statements");
+      const processed = data?.statement;
+      const isNegative = Boolean(processed?.isNegativeStatement) || Number(processed?.amountPayableByLandlordToManager || 0) > 0;
+      // A negative statement lands the manager straight on its Recoveries row instead of a
+      // plain list they'd have to search through to find the Record Recovery button.
+      navigate("/landlord/processed-statements", isNegative ? {
+        state: {
+          focusStatementId: String(processed?._id || ""),
+          focusStatementNumber: processed?.sourceStatementNumber || "",
+          tab: "recoveries",
+        },
+      } : undefined);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to process statement");
     } finally {
@@ -1837,6 +1871,35 @@ const Statements = () => {
             )}
           </ListToolbar>
         </div>
+
+        {draftStatement && (settlement.isNegative || outstandingRecoveryStatement) && (
+          <div className="mx-4 mt-3 border-l-[3px] border-red-700 bg-red-50 px-3 py-2">
+            <p className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-red-700">
+              <FaExclamationTriangle size={10} /> Action Required
+            </p>
+            {settlement.isNegative && (
+              <p className="mt-1 text-xs text-red-800">
+                For this period, the landlord owes the manager <strong>{currency(settlement.amount)}</strong>.{" "}
+                {draftStatement?.status === "approved"
+                  ? "Process this statement, then record the landlord's payment from Processed Statements."
+                  : "Approve and process this statement, then record the landlord's payment from Processed Statements."}
+              </p>
+            )}
+            {outstandingRecoveryStatement && (
+              <p className={`text-xs text-red-800 ${settlement.isNegative ? "mt-1" : ""}`}>
+                A prior statement ({fmtDate(outstandingRecoveryStatement.periodStart)} – {fmtDate(outstandingRecoveryStatement.periodEnd)}) still owes the manager{" "}
+                <strong>{currency(outstandingRecoveryAmount)}</strong>.{" "}
+                <button
+                  type="button"
+                  onClick={() => goToRecovery(outstandingRecoveryStatement)}
+                  className="font-bold underline hover:no-underline"
+                >
+                  Record Recovery →
+                </button>
+              </p>
+            )}
+          </div>
+        )}
 
         {/* ── MAIN CONTENT ─────────────────────────────────────────────── */}
         {!selectedPropertyId ? (

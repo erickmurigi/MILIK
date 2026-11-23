@@ -11,6 +11,7 @@ import JournalEntriesDrawer from "../../components/Accounting/JournalEntriesDraw
 import StatusBadge from "../../components/common/StatusBadge";
 import { selectCurrentCompany, selectCurrentUser, selectAllProperties } from "../../redux/selectors";
 import { getProperties } from "../../redux/propertyRedux";
+import { useEntityCache } from "../../hooks/useEntityCache";
 import {
   approveJournalEntry, createJournalEntry, getJournalEntry, postJournalEntry, rejectJournalEntry, reverseJournalEntry,
   reviewJournalEntry, submitJournalForReview, updateJournalEntry,
@@ -144,15 +145,16 @@ const JournalEntryForm = () => {
     lineSeq = Math.max(lineSeq, ...((doc.lines || []).map((l) => Number(String(l.key).slice(1)) || 0)));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const { propertiesLoaded } = useEntityCache(company?._id);
   useEffect(() => {
     if (!company?._id) return;
     let live = true;
     getCachedChartOfAccounts(company._id)
       .then((rows) => live && setAccounts((Array.isArray(rows) ? rows : []).filter((r) => r?.isPosting !== false && r?.isHeader !== true && r?.active !== false && r?.isActive !== false)))
       .catch((e) => toast.error(e?.response?.data?.message || "Failed to load chart of accounts"));
-    if (hasPM) dispatch(getProperties({ business: company._id }));
+    if (hasPM && !propertiesLoaded) dispatch(getProperties({ business: company._id }));
     return () => { live = false; };
-  }, [company?._id, hasPM, dispatch]);
+  }, [company?._id, hasPM, dispatch, propertiesLoaded]);
 
   useEffect(() => {
     if (isNew || !id) return;

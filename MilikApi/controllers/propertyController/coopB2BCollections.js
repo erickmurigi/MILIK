@@ -48,6 +48,24 @@ const findCompanyByInstitution = (institutionCode) =>
     "paymentIntegration.coopB2BConfigs.institutionCode": institutionCode,
   }).lean();
 
+// One Milik-wide endpoint (/api/coop-b2b/account|advise): the connection ID in the header
+// identifies the client company. The legacy /:institutionCode/... URLs still resolve by code.
+const resolveCoopTarget = async (institutionCode, header = {}) => {
+  if (institutionCode) {
+    const company = await findCompanyByInstitution(institutionCode);
+    return { company, config: company ? findConfig(company, institutionCode) : null };
+  }
+  const connectionID = normalizeText(header.connectionID);
+  if (!connectionID) return { company: null, config: null };
+  const company = await Company.findOne({
+    "paymentIntegration.coopB2BConfigs.connectionID": connectionID,
+  }).lean();
+  const config = (company?.paymentIntegration?.coopB2BConfigs || []).find(
+    (c) => normalizeText(c.connectionID) === connectionID
+  ) || null;
+  return { company, config };
+};
+
 const populateQuery = (query) =>
   query
     .populate({
@@ -159,12 +177,14 @@ export const handleCoopValidation = async (req, res, next) => {
   const messageID = normalizeText(header.messageID);
 
   try {
-    const company = await findCompanyByInstitution(institutionCode);
+    const { company, config } = await resolveCoopTarget(institutionCode, header);
     if (!company) {
-      return res.json(buildResponse(messageID, "999", "Institution not found"));
+      // No code in the URL means the connection ID was the lookup key, so treat it as bad credentials.
+      return res.json(institutionCode
+        ? buildResponse(messageID, "999", "Institution not found")
+        : buildResponse(messageID, "400", "Authentication failed"));
     }
 
-    const config = findConfig(company, institutionCode);
     if (!config?.enabled) {
       return res.json(buildResponse(messageID, "999", "Integration not active"));
     }
@@ -173,7 +193,7 @@ export const handleCoopValidation = async (req, res, next) => {
       return res.json(buildResponse(messageID, "400", "Authentication failed"));
     }
 
-    const rawRef    = normalizeText(request.TransactionReferenceCode || request.AccountNumber || "");
+    const rawRef   = normalizeText(request.TransactionReferenceCode || request.AccountNumber || "");
     const tenantCode = parseTenantCode(rawRef);
 
     if (!tenantCode) {
@@ -208,12 +228,13 @@ export const handleCoopAdvise = async (req, res, next) => {
   const messageID = normalizeText(header.messageID);
 
   try {
-    const company = await findCompanyByInstitution(institutionCode);
+    const { company, config } = await resolveCoopTarget(institutionCode, header);
     if (!company) {
-      return res.json(buildResponse(messageID, "999", "Institution not found"));
+      return res.json(institutionCode
+        ? buildResponse(messageID, "999", "Institution not found")
+        : buildResponse(messageID, "400", "Authentication failed"));
     }
 
-    const config = findConfig(company, institutionCode);
     if (!config?.enabled) {
       return res.json(buildResponse(messageID, "999", "Integration not active"));
     }
@@ -222,7 +243,7 @@ export const handleCoopAdvise = async (req, res, next) => {
       return res.json(buildResponse(messageID, "400", "Authentication failed"));
     }
 
-    const txRef  = normalizeUpper(request.TransactionReferenceCode || "");
+    const txRef = normalizeUpper(request.TransactionReferenceCode || "");
     const docRef = normalizeText(request.DocumentReferenceNumber || request.AccountNumber || "");
     const amount = round2(request.TotalAmount || request.PaymentAmount || 0);
 

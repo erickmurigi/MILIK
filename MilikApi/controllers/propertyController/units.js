@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 import Unit from "../../models/Unit.js";
+import SequenceCounter from "../../models/SequenceCounter.js";
+import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import { slugifyWithSuffix } from "../../utils/slugify.js";
 import Tenant from "../../models/Tenant.js";
@@ -487,6 +489,19 @@ const loadUnitWithAccessCheck = async (req, unitId) => {
   return { unit };
 };
 
+// Auto-generates a unitCode when the manager leaves it blank — scoped per-property (restarts
+// at 1 for each property), using the company's configured prefix (default "U"). unitNumber is
+// never touched by this; it stays required and fully manual.
+const generateNextUnitCode = async (businessId, propertyId) => {
+  const { unitCodePrefix } = await getPmsBillingSettings(businessId);
+  const counter = await SequenceCounter.findOneAndUpdate(
+    { business: String(businessId), key: `unit_code:${String(propertyId)}` },
+    { $inc: { sequence: 1 } },
+    { upsert: true, new: true }
+  ).lean();
+  return `${unitCodePrefix}${String(counter.sequence).padStart(3, "0")}`;
+};
+
 // CREATE UNIT
 export const createUnit = async (req, res, next) => {
   try {
@@ -538,9 +553,13 @@ export const createUnit = async (req, res, next) => {
       req.body.deposit
     );
 
+    const normalizedUnitCode = typeof req.body.unitCode === "string" ? req.body.unitCode.trim() : "";
+    const resolvedUnitCode = normalizedUnitCode || (await generateNextUnitCode(businessId, property._id));
+
     const newUnit = new Unit({
       ...req.body,
       unitNumber: normalizedUnitNumber,
+      unitCode: resolvedUnitCode,
       unitType: resolvedUnitType,
       property: property._id,
       business: businessId,

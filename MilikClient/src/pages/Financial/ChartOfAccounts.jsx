@@ -14,6 +14,7 @@ import DashboardLayout from "../../components/Layout/DashboardLayout";
 import ListToolbar from "../../components/common/ListToolbar";
 import AppSelect from "../../components/common/AppSelect";
 import { getChartOfAccounts } from "../../redux/apiCalls";
+import { invalidateChartOfAccountsCache } from "../../utils/chartOfAccountsCache";
 import { adminRequests } from "../../utils/requestMethods";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { hasCompanyModule } from "../../utils/companyModules";
@@ -225,6 +226,10 @@ const ChartOfAccounts = () => {
 
     if (!hasLoadedOnce.current) setLoading(true);
     setRefreshing(true);
+    // force=true means a mutation just happened here — every other Financial page's shared
+    // chart-of-accounts cache is now stale too, so clear it rather than let it keep serving
+    // the pre-edit list to those pages for up to 2 minutes.
+    if (force) invalidateChartOfAccountsCache(businessId);
     try {
       const params = { business: businessId };
       if (moduleScope) params.moduleScope = moduleScope;

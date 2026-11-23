@@ -4,6 +4,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import fs from "fs";
 import Lease from "../../models/Lease.js";
+import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import Tenant from "../../models/Tenant.js";
 import Unit from "../../models/Unit.js";
 import Receipt from "../../models/Receipts.js";
@@ -138,9 +139,15 @@ const populateLeaseQuery = (query) =>
     })
     .populate("landlord", "landlordName landlordCode phoneNumber email");
 
+// NOTE: this is a second, independent agreement-number generator from
+// services/agreementNumberService.js's generateAgreementNumber (used by tenants.js's lease
+// flows) — a pre-existing duplication, not introduced here. Kept as its own year-only format
+// (distinct from the other's year+month format) rather than unifying the two, since changing
+// the number format itself is a separate decision; only the prefix is wired to settings here.
 const buildAgreementNumber = async (businessId) => {
+  const { agreementNumberPrefix } = await getPmsBillingSettings(businessId);
   const year = new Date().getFullYear();
-  const prefix = `AGR-${year}-`;
+  const prefix = `${agreementNumberPrefix}-${year}-`;
   const latest = await Lease.findOne({
     business: businessId,
     agreementNumber: { $regex: `^${prefix}` },

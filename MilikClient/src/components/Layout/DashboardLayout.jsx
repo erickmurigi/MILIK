@@ -184,6 +184,7 @@ const MENU_PERMISSION_MAP = {
   "sale-owner-payouts":   { resource: "sale-owners",             action: "view", moduleKey: "propertySale" },
   "sale-advocates":       { resource: "sale-advocates",       action: "view", moduleKey: "propertySale" },
   "sale-advocate-remittances": { resource: "sale-advocates",  action: "view", moduleKey: "propertySale" },
+  "sale-advocate-recharge-history": { resource: "sale-advocates", action: "view", moduleKey: "propertySale" },
   "sale-offers":          { resource: "sale-offers",          action: "view", moduleKey: "propertySale" },
   "sale-deals":           { resource: "sale-deals",           action: "view", moduleKey: "propertySale" },
   "sale-payments":        { resource: "sale-payments",        action: "view", moduleKey: "propertySale" },
@@ -771,6 +772,7 @@ const TopToolbar = ({
         "sale-owner-payouts":   "/sale/owner-payouts",
         "sale-advocates":      "/sale/advocates",
         "sale-advocate-remittances": "/sale/advocate-remittances",
+        "sale-advocate-recharge-history": "/sale/advocate-remittances/history",
         "sale-offers":         "/sale/offers",
         "sale-deals":          "/sale/deals",
         "sale-payments":       "/sale/payments",
@@ -1163,6 +1165,7 @@ const TopToolbar = ({
             ] : []),
             ...(saleUsesAdvocates ? [
               { id: "sale-advocate-remittances", label: "Rechargeable Expenses", icon: FaFileAlt },
+              { id: "sale-advocate-recharge-history", label: "Recharge History", icon: FaFileAlt },
             ] : []),
           ],
         },

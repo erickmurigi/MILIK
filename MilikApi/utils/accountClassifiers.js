@@ -112,16 +112,10 @@ export const isSelfManagingLandlordIncomeAccount = (account = {}) => {
   return false;
 };
 
-export const isSelfManagingLandlordExpenseAccount = (account = {}) => {
-  const { code, name, subGroup } = normalizeAcc(account);
-  // All direct property expenses — the landlord bears these themselves
-  if (LANDLORD_EXPENSE_CODES.includes(code)) return true;
-  if (subGroup === "property expenses") return true;
-  if (LANDLORD_EXPENSE_NAMES.some((n) => name.includes(n))) return true;
-  // General admin / finance costs also belong on the landlord's P&L
-  if (["5200", "5201", "5202"].includes(code)) return true;
-  if (subGroup === "administrative expenses" || subGroup === "finance costs") return true;
-  if (name.includes("bank charge") || name.includes("insurance") || name.includes("legal") || name.includes("compliance")) return true;
-  if (name.includes("mortgage") || name.includes("loan interest")) return true;
-  return false;
-};
+// Unlike the income side (where management-fee/commission accounts don't apply to a landlord who only
+// manages their own properties), there is no pass-through concept on the expense side for a self-managing
+// landlord at all — every expense account they post to (property upkeep, admin, salaries, marketing,
+// whatever) is their own real cost. A narrower whitelist here (as this used to be) would silently drop
+// any expense type not on the list — e.g. a plain "Salary Expense" or "Internet Expense" account —
+// understating the P&L the moment a company posts to one, with no error or warning.
+export const isSelfManagingLandlordExpenseAccount = () => true;

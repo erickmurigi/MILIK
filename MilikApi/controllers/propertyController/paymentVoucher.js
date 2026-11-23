@@ -1,4 +1,6 @@
 import mongoose from "mongoose";
+import SequenceCounter from "../../models/SequenceCounter.js";
+import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import PaymentVoucher from "../../models/PaymentVoucher.js";
 import Company from "../../models/Company.js";
 import ExpenseRequisition from "../../models/ExpenseRequisition.js";
@@ -384,20 +386,47 @@ const resolveVoucherLandlordContext = async ({
   });
 };
 
-const generateVoucherNo = async (businessId) => {
-  const prefix = "PM";
-  const lastVoucher = await PaymentVoucher.findOne(
-    { business: businessId, voucherNo: { $regex: `^${prefix}\\d+$` } },
+// Seeds the "payment_voucher" counter from the highest existing voucherNo under the given
+// prefix, the first time it's generated for a business — so migrating off the old
+// direct-collection-max lookup doesn't collide with historical numbers. Only runs when no
+// counter exists yet (one-time, not a per-call collection scan). A concurrent first call
+// racing this exact same seed is benign — upsert's E11000 just means the other call already
+// seeded it, so this is deliberately swallowed, not retried.
+const resyncVoucherCounter = async (businessId, prefix) => {
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const latest = await PaymentVoucher.findOne(
+    { business: businessId, voucherNo: { $regex: new RegExp(`^${escapedPrefix}\\d+$`, "i") } },
     { voucherNo: 1 },
-    { sort: { createdAt: -1 } }
+    { sort: { voucherNo: -1 } }
   ).lean();
 
-  let seq = 1;
-  if (lastVoucher?.voucherNo) {
-    seq = (parseInt(lastVoucher.voucherNo.replace(prefix, ""), 10) || 0) + 1;
-  }
+  const maxSeq = latest?.voucherNo
+    ? parseInt(String(latest.voucherNo).replace(new RegExp(`^${escapedPrefix}`, "i"), ""), 10) || 0
+    : 0;
 
-  return `${prefix}${String(seq).padStart(4, "0")}`;
+  try {
+    await SequenceCounter.updateOne(
+      { business: String(businessId), key: "payment_voucher", sequence: { $lt: maxSeq } },
+      { $set: { sequence: maxSeq } },
+      { upsert: true }
+    );
+  } catch (err) {
+    if (err?.code !== 11000) throw err;
+  }
+};
+
+const generateVoucherNo = async (businessId) => {
+  const { voucherPrefix: prefix } = await getPmsBillingSettings(businessId);
+  const existingCounter = await SequenceCounter.exists({ business: String(businessId), key: "payment_voucher" });
+  if (!existingCounter) {
+    await resyncVoucherCounter(businessId, prefix);
+  }
+  const counter = await SequenceCounter.findOneAndUpdate(
+    { business: String(businessId), key: "payment_voucher" },
+    { $inc: { sequence: 1 } },
+    { upsert: true, new: true }
+  ).lean();
+  return `${prefix}${String(counter.sequence).padStart(4, "0")}`;
 };
 
 // A switched-off account takes no new postings: say so up front, before any leg of the voucher is written.

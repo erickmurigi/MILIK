@@ -1425,6 +1425,13 @@ const PMS_BILLING_PREFIX_FIELDS = {
   debitNotePrefix:       "DN",
   receiptPrefix:         "REC",
   landlordReceiptPrefix: "LRC",
+  tenantCodePrefix:      "TT",
+  voucherPrefix:         "PM",
+  agreementNumberPrefix: "AGR",
+  inspectionPrefix:      "INSP",
+  journalPrefix:         "JRN",
+  propertyCodePrefix:    "PRO",
+  unitCodePrefix:        "U",
 };
 
 export const updatePmsBillingPrefixes = async (req, res, next) => {
@@ -1461,6 +1468,111 @@ export const updatePmsBillingPrefixes = async (req, res, next) => {
     res.status(200).json({
       message: "Document numbering prefixes updated successfully",
       pmsBilling: settings.pmsBilling,
+      settings,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateInvoiceDueDateSettings = async (req, res, next) => {
+  try {
+    const businessId = resolveAuthorizedBusinessId(req);
+    let settings = await findCompanySettings(businessId);
+    if (!settings) {
+      settings = await createSettingsIfMissing(businessId);
+    }
+
+    const { defaultDueDay, graceDaysBeforeOverdue } = req.body || {};
+
+    if (defaultDueDay !== undefined) {
+      const day = Number(defaultDueDay);
+      if (!Number.isFinite(day) || day < 1 || day > 28) {
+        return next(createError(400, "defaultDueDay must be a number between 1 and 28."));
+      }
+      settings.set("invoiceDueDateSettings.defaultDueDay", Math.trunc(day));
+    }
+
+    if (graceDaysBeforeOverdue !== undefined) {
+      const grace = Number(graceDaysBeforeOverdue);
+      if (!Number.isFinite(grace) || grace < 0 || grace > 30) {
+        return next(createError(400, "graceDaysBeforeOverdue must be a number between 0 and 30."));
+      }
+      settings.set("invoiceDueDateSettings.graceDaysBeforeOverdue", Math.trunc(grace));
+    }
+
+    settings.markModified("invoiceDueDateSettings");
+    await settings.save();
+    invalidateSettingsCache(String(businessId));
+
+    await logAuditEvent({
+      req,
+      company: businessId,
+      action: "settings.invoice_due_date_settings.update",
+      category: "settings",
+      severity: "important",
+      targetType: "CompanySettings",
+      targetId: settings._id,
+      targetName: "Invoice due-date settings",
+      message: "Updated invoice due-date settings",
+      metadata: { defaultDueDay, graceDaysBeforeOverdue },
+    });
+
+    res.status(200).json({
+      message: "Invoice due-date settings updated successfully",
+      invoiceDueDateSettings: settings.invoiceDueDateSettings,
+      settings,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const RECEIPT_PRIORITY_GROUPS = ["rent", "deposit", "utility", "late_penalty", "debit_note", "other"];
+
+export const updateReceiptAllocationPriority = async (req, res, next) => {
+  try {
+    const businessId = resolveAuthorizedBusinessId(req);
+    let settings = await findCompanySettings(businessId);
+    if (!settings) {
+      settings = await createSettingsIfMissing(businessId);
+    }
+
+    const { order } = req.body || {};
+    const isValidOrder =
+      Array.isArray(order) &&
+      order.length === RECEIPT_PRIORITY_GROUPS.length &&
+      new Set(order).size === RECEIPT_PRIORITY_GROUPS.length &&
+      RECEIPT_PRIORITY_GROUPS.every((group) => order.includes(group));
+
+    if (!isValidOrder) {
+      return next(createError(
+        400,
+        `order must contain each of ${RECEIPT_PRIORITY_GROUPS.join(", ")} exactly once.`
+      ));
+    }
+
+    settings.set("receiptAllocationPriority.order", order);
+    settings.markModified("receiptAllocationPriority");
+    await settings.save();
+    invalidateSettingsCache(String(businessId));
+
+    await logAuditEvent({
+      req,
+      company: businessId,
+      action: "settings.receipt_allocation_priority.update",
+      category: "settings",
+      severity: "important",
+      targetType: "CompanySettings",
+      targetId: settings._id,
+      targetName: "Receipt allocation priority",
+      message: "Updated receipt allocation priority order",
+      metadata: { order },
+    });
+
+    res.status(200).json({
+      message: "Receipt allocation priority updated successfully",
+      receiptAllocationPriority: settings.receiptAllocationPriority,
       settings,
     });
   } catch (err) {

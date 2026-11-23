@@ -181,7 +181,6 @@ const AddProperty = () => {
       propertyLedgerEnabled: false,
       primaryBank: "",
       alternativeTaxPin: "",
-      invoicePrefix: "",
       invoicePaymentTerms: "Please pay your invoice before due date to avoid penalty.",
       mpesaPaybill: true,
       disableMpesaStkPush: false,
@@ -368,7 +367,7 @@ const AddProperty = () => {
   const sectionCard = "overflow-hidden border border-slate-200 bg-white shadow-sm";
   const sectionHeader = "text-[11px] font-black uppercase tracking-wide text-slate-700";
 
-  const uppercasePropertyFields = new Set(["propertyCode", "propertyName", "zoneRegion", "roadStreet", "estateArea", "townCityState", "invoicePrefix", "specificContactInfo"]);
+  const uppercasePropertyFields = new Set(["propertyCode", "propertyName", "zoneRegion", "roadStreet", "estateArea", "townCityState", "specificContactInfo"]);
 
   const handleChange = (e, section = null, index = null) => {
     const { name, value, type, checked } = e.target;

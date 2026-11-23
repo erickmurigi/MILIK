@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { cleanPrefix } from "../../utils/sequenceService.js";
+import { getInvoiceDueDateSettings } from "../../services/invoiceDueDateSettingsService.js";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
@@ -81,21 +82,25 @@ const normalizeUtilityMatch = (value = "") =>
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
 
-const resolveTenantOperationalStatus = ({ tenant = null, invoiceSnapshots = [] }) => {
+const resolveTenantOperationalStatus = ({ tenant = null, invoiceSnapshots = [], graceDaysBeforeOverdue = 0 }) => {
   const currentStatus = safeLower(tenant?.status || "active");
   if (["inactive", "terminated", "evicted", "moved_out"].includes(currentStatus)) {
     return currentStatus === "moved_out" ? "terminated" : currentStatus;
   }
 
   const today = new Date();
-  const todayKey = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  // Grace days shift the "overdue" threshold back, not the dueDate itself — a graced invoice is
+  // still due on its stored dueDate, it just doesn't count as overdue until the grace window lapses.
+  const gracedTodayKey = new Date(
+    today.getFullYear(), today.getMonth(), today.getDate() - Number(graceDaysBeforeOverdue || 0)
+  ).getTime();
   const hasOverdueOutstanding = invoiceSnapshots.some((snapshot) => {
     const outstanding = Math.max(0, Number(snapshot?.outstanding || 0));
     if (outstanding <= 0) return false;
     const dueDate = snapshot?.dueDate ? new Date(snapshot.dueDate) : null;
     if (!dueDate || Number.isNaN(dueDate.getTime())) return false;
     const dueKey = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate()).getTime();
-    return dueKey < todayKey;
+    return dueKey < gracedTodayKey;
   });
 
   return hasOverdueOutstanding ? "overdue" : "active";
@@ -238,9 +243,9 @@ const getMonthDueDate = (value = new Date(), preferredDay = 5) => {
   return new Date(dt.getFullYear(), dt.getMonth(), dueDay, 23, 59, 59, 999);
 };
 
-const resolveMonthlyBillingDueDate = ({ invoiceDate, dueDate }) => {
+const resolveMonthlyBillingDueDate = ({ invoiceDate, dueDate, defaultDueDay = 5 }) => {
   const monthStart = getMonthStart(invoiceDate);
-  const defaultDueDate = getMonthDueDate(monthStart, 5);
+  const defaultDueDate = getMonthDueDate(monthStart, defaultDueDay);
   if (!dueDate) return defaultDueDate;
 
   const requestedDueDate = normalizeDate(dueDate, defaultDueDate);
@@ -277,7 +282,7 @@ const shouldUseRecurringBillingDateAlignment = ({ category, metadata }) => {
   return sourceTransactionType !== "meter_reading";
 };
 
-const resolveRecurringBillingDates = ({ category, invoiceDate, dueDate, metadata = {} }) => {
+const resolveRecurringBillingDates = ({ category, invoiceDate, dueDate, metadata = {}, defaultDueDay = 5 }) => {
   const requestedInvoiceDate = normalizeDate(invoiceDate);
   const requestedDueDate = dueDate ? normalizeDate(dueDate, requestedInvoiceDate) : null;
 
@@ -299,7 +304,7 @@ const resolveRecurringBillingDates = ({ category, invoiceDate, dueDate, metadata
   const alignedDueDate = requestedDueDate
     ? normalizeDate(requestedDueDate, alignedInvoiceDate)
     : billingPeriodKey === "monthly"
-    ? resolveMonthlyBillingDueDate({ invoiceDate: alignedInvoiceDate, dueDate: null })
+    ? resolveMonthlyBillingDueDate({ invoiceDate: alignedInvoiceDate, dueDate: null, defaultDueDay })
     : alignedInvoiceDate;
 
   return {
@@ -1150,7 +1155,8 @@ const applyTenantBalanceAndStatus = async ({
     };
   }
 
-  const resolvedStatus = resolveTenantOperationalStatus({ tenant, invoiceSnapshots });
+  const { graceDaysBeforeOverdue } = await getInvoiceDueDateSettings(businessId);
+  const resolvedStatus = resolveTenantOperationalStatus({ tenant, invoiceSnapshots, graceDaysBeforeOverdue });
   const updateFields = { balance: summary.balance };
   if (resolvedStatus && resolvedStatus !== safeLower(tenant.status || "")) {
     updateFields.status = resolvedStatus;
@@ -1383,17 +1389,30 @@ const getTakeOnType = (invoice = {}) => {
   return "Debit";
 };
 
-const priorityRankMap = {
-  rent: 1,
-  deposit: 2,
-  utility: 3,
-  late_penalty: 4,
-  debit_note: 5,
-  other: 6,
-};
+// Default order preserved exactly as it was before this became company-configurable.
+const DEFAULT_PRIORITY_ORDER = ["rent", "deposit", "utility", "late_penalty", "debit_note", "other"];
+const buildPriorityRankMap = (order = DEFAULT_PRIORITY_ORDER) =>
+  Object.fromEntries(order.map((group, idx) => [group, idx + 1]));
+const DEFAULT_PRIORITY_RANK_MAP = buildPriorityRankMap();
 
-const getPriorityRank = (priorityGroup = "") =>
-  priorityRankMap[String(priorityGroup || "").toLowerCase()] || 99;
+const getPriorityRank = (priorityGroup = "", rankMap = DEFAULT_PRIORITY_RANK_MAP) =>
+  rankMap[String(priorityGroup || "").toLowerCase()] || 99;
+
+// Company-configurable allocation order (CompanySettings.receiptAllocationPriority.order). Falls
+// back to DEFAULT_PRIORITY_ORDER whenever unset, or when the stored value doesn't contain all six
+// known categories exactly once (defensive — the controller validates this on write already).
+const getReceiptPriorityRankMap = async (businessId) => {
+  const settings = await CompanySettings.findOne({ company: businessId })
+    .select("receiptAllocationPriority")
+    .lean();
+  const order = settings?.receiptAllocationPriority?.order;
+  const isValidOrder =
+    Array.isArray(order) &&
+    order.length === DEFAULT_PRIORITY_ORDER.length &&
+    new Set(order).size === DEFAULT_PRIORITY_ORDER.length &&
+    DEFAULT_PRIORITY_ORDER.every((group) => order.includes(group));
+  return buildPriorityRankMap(isValidOrder ? order : DEFAULT_PRIORITY_ORDER);
+};
 
 const isInvoiceActiveForAllocation = (invoice = {}) =>
   !["cancelled", "reversed"].includes(String(invoice?.status || "").toLowerCase());
@@ -1527,7 +1546,7 @@ const normalizeStoredAllocationRows = ({ receipt, invoiceMap = new Map() }) => {
   return rows;
 };
 
-const buildSortedInvoiceSnapshots = (invoices = []) => {
+const buildSortedInvoiceSnapshots = (invoices = [], rankMap = DEFAULT_PRIORITY_RANK_MAP) => {
   const MAX_MS = Number.MAX_SAFE_INTEGER;
   return invoices
     .filter(isInvoiceActiveForAllocation)
@@ -1536,7 +1555,7 @@ const buildSortedInvoiceSnapshots = (invoices = []) => {
       return {
         ...invoice,
         priorityGroup,
-        priorityRank: getPriorityRank(priorityGroup),
+        priorityRank: getPriorityRank(priorityGroup, rankMap),
         utilityType: getInvoiceUtilityType(invoice),
         applied: 0,
         outstanding: Math.abs(Number(invoice?.amount || 0)),
@@ -1714,7 +1733,7 @@ const groupDocsByTenantId = (docs = []) => {
   return grouped;
 };
 
-const buildTenantSnapshotBundle = ({ invoices = [], receipts = [], notes = [] }) => {
+const buildTenantSnapshotBundle = ({ invoices = [], receipts = [], notes = [], rankMap = DEFAULT_PRIORITY_RANK_MAP }) => {
   const adjustedInvoices = attachNoteTotalsToInvoices(invoices, notes);
   const debitNoteSnapshots = buildDebitNoteAllocationSnapshots(notes);
 
@@ -1725,7 +1744,8 @@ const buildTenantSnapshotBundle = ({ invoices = [], receipts = [], notes = [] })
         amount: Math.abs(Number(invoice.adjustedAmount ?? invoice.amount ?? 0)),
       })),
       ...debitNoteSnapshots,
-    ]
+    ],
+    rankMap
   );
 
   const invoiceMap = new Map(invoiceSnapshots.map((snapshot) => [String(snapshot._id), snapshot]));
@@ -1795,10 +1815,11 @@ export const computeTenantInvoiceSnapshotsBatch = async ({ businessId, tenantIds
     if (cached) return cached;
   }
 
-  const [invoices, receipts, notes] = await Promise.all([
+  const [invoices, receipts, notes, rankMap] = await Promise.all([
     getActiveInvoicesForTenants({ businessId, tenantIds: normalizedTenantIds, asOfDate, extraQuery: invoiceQuery }),
     getActiveReceiptsForTenants({ businessId, tenantIds: normalizedTenantIds, asOfDate, extraQuery: receiptQuery }),
     getActiveNotesForTenants({ businessId, tenantIds: normalizedTenantIds, asOfDate, extraQuery: noteQuery }),
+    getReceiptPriorityRankMap(businessId),
   ]);
 
   const invoicesByTenant = groupDocsByTenantId(invoices);
@@ -1813,6 +1834,7 @@ export const computeTenantInvoiceSnapshotsBatch = async ({ businessId, tenantIds
         invoices: invoicesByTenant.get(tenantId) || [],
         receipts: receiptsByTenant.get(tenantId) || [],
         notes: notesByTenant.get(tenantId) || [],
+        rankMap,
       })
     );
   });
@@ -1824,13 +1846,14 @@ export const computeTenantInvoiceSnapshotsBatch = async ({ businessId, tenantIds
 const computeTenantInvoiceSnapshots = async ({ businessId, tenantId, asOfDate = null }) => {
   if (!businessId || !tenantId) return { invoiceSnapshots: [], receiptAllocations: [], notes: [] };
 
-  const [invoices, receipts, notes] = await Promise.all([
+  const [invoices, receipts, notes, rankMap] = await Promise.all([
     getActiveInvoicesForTenant({ businessId, tenantId, asOfDate }),
     getActiveReceiptsForTenant({ businessId, tenantId, asOfDate }),
     getActiveNotesForTenant({ businessId, tenantId, asOfDate }),
+    getReceiptPriorityRankMap(businessId),
   ]);
 
-  return buildTenantSnapshotBundle({ invoices, receipts, notes });
+  return buildTenantSnapshotBundle({ invoices, receipts, notes, rankMap });
 };
 
 const recomputeInvoiceStatusesForTenant = async ({ businessId, tenantId, snapshotBundle = null }) => {
@@ -3596,11 +3619,13 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
 
   const requestedInvoiceDate = normalizeDate(invoiceDate);
   const requestedBookingDate = resolveRequestedBookingDate(bookingDate, requestedInvoiceDate);
+  const { defaultDueDay } = await getInvoiceDueDateSettings(businessId);
   const recurringDates = resolveRecurringBillingDates({
     category,
     invoiceDate: requestedInvoiceDate,
     dueDate,
     metadata: metadata && typeof metadata === "object" ? metadata : {},
+    defaultDueDay,
   });
   const normalizedInvoiceDate = recurringDates.invoiceDate;
   const normalizedBookingDate = requestedBookingDate || normalizedInvoiceDate;
@@ -4281,6 +4306,7 @@ export const updateTakeOnBalance = async (req, res, next) => {
       ? resolveMonthlyBillingDueDate({
           invoiceDate: normalizedInvoiceDate,
           dueDate: req.body.dueDate || invoice.dueDate || null,
+          defaultDueDay: (await getInvoiceDueDateSettings(businessId)).defaultDueDay,
         })
       : normalizeDate(req.body.dueDate || invoice.dueDate || normalizedInvoiceDate, normalizedInvoiceDate);
 

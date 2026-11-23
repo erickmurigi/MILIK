@@ -38,6 +38,7 @@ import {
   FaMagic,
   FaSave,
   FaInfoCircle,
+  FaExclamationTriangle,
   FaMinusCircle,
   FaPlusCircle,
   FaSms,
@@ -331,6 +332,8 @@ const Receipts = ({ viewMode = "tenant" }) => {
     canDeleteReceipt,
     canExportReceipt,
     canUpdateReceipt,
+    canReallocateReceipt,
+    canMoveReceiptToPrepayment,
   } = useMemo(() => ({
     canCreateReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "create", "propertyManagement"),
     canProcessReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "process", "propertyManagement"),
@@ -338,7 +341,12 @@ const Receipts = ({ viewMode = "tenant" }) => {
     canDeleteReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "delete", "propertyManagement"),
     canExportReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "export", "propertyManagement"),
     canUpdateReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "update", "propertyManagement"),
-  }), [currentUser, currentCompany]);
+    // Reallocating a receipt's invoice lines (and separately, moving it to unapplied/prepayment)
+    // are admin-grade, money-moving actions — gated on their own granted rights, not just whoever
+    // can view/record a receipt. System admins always pass, same as everywhere else in this page.
+    canReallocateReceipt: isSystemAdmin || hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "reallocate", "propertyManagement"),
+    canMoveReceiptToPrepayment: isSystemAdmin || hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "movePrepayment", "propertyManagement"),
+  }), [currentUser, currentCompany, isSystemAdmin]);
   const isLandlordReceiptView = viewMode === "landlord";
   const pageCreateLabel = isLandlordReceiptView ? "New Landlord Receipt" : "New Receipt";
   const rawTenants = useSelector(selectAllTenants);
@@ -419,6 +427,10 @@ const Receipts = ({ viewMode = "tenant" }) => {
   });
   const [allocationPrepaymentTypes, setAllocationPrepaymentTypes] = useState([{ billItemKey: "rent", label: "Rent Prepayment" }]);
   const [prepaymentWorkspaceLines, setPrepaymentWorkspaceLines] = useState([]);
+  const [allocationLastChange, setAllocationLastChange] = useState(null);
+  // Snapshot of the just-loaded state, compared against current state to decide whether Close
+  // should warn about unsaved edits — JSON-stringified since these are small plain arrays/strings.
+  const allocationSnapshotRef = useRef("");
   const [formPayments, setFormPayments] = useState([]);
   const requestedReceiptId = useMemo(() => new URLSearchParams(location.search).get("receipt") || "", [location.search]);
   const [autoOpenedReceiptId, setAutoOpenedReceiptId] = useState("");
@@ -1225,6 +1237,8 @@ const Receipts = ({ viewMode = "tenant" }) => {
     setCanAdminOverride(false);
     setAllocationLoading(false);
     setAllocationSaving(false);
+    setAllocationLastChange(null);
+    allocationSnapshotRef.current = "";
   }, []);
 
   const openAllocationDrawer = useCallback(async (receipt, { adminOverride = false } = {}) => {
@@ -1253,34 +1267,36 @@ const Receipts = ({ viewMode = "tenant" }) => {
 
       // Invoice allocation lines (rows with a real invoice)
       const invoiceRows = currentAllocations.filter((r) => r?.invoice || r?.invoiceId);
-      setAllocationLines(
-        invoiceRows.length > 0
-          ? invoiceRows.map((row) => ({
-              invoiceId: String(row?.invoice || row?.invoiceId || ""),
-              appliedAmount: Number(row?.appliedAmount || 0),
-              invoiceNumber: row?.invoiceNumber || "",
-              priorityGroup: row?.priorityGroup || row?.category || "",
-              utilityType: row?.utilityType || "",
-              description: row?.description || "",
-            }))
-          : [{ invoiceId: "", appliedAmount: 0, invoiceNumber: "", priorityGroup: "", utilityType: "", description: "" }]
-      );
+      const nextAllocationLines = invoiceRows.length > 0
+        ? invoiceRows.map((row) => ({
+            invoiceId: String(row?.invoice || row?.invoiceId || ""),
+            appliedAmount: Number(row?.appliedAmount || 0),
+            invoiceNumber: row?.invoiceNumber || "",
+            priorityGroup: row?.priorityGroup || row?.category || "",
+            utilityType: row?.utilityType || "",
+            description: row?.description || "",
+          }))
+        : [{ invoiceId: "", appliedAmount: 0, invoiceNumber: "", priorityGroup: "", utilityType: "", description: "" }];
+      setAllocationLines(nextAllocationLines);
 
       // Prepayment lines — seed from existing labeled prepayment rows on the receipt
       const existingPrepayRows = Array.isArray(workspace?.currentPrepaymentAllocations) ? workspace.currentPrepaymentAllocations : [];
-      setPrepaymentWorkspaceLines(
-        existingPrepayRows.length > 0
-          ? existingPrepayRows.map((r) => ({
-              billItemKey: r.billItemKey || "rent",
-              label: r.prepaymentLabel || r.description || "Rent Prepayment",
-              amount: Number(r.appliedAmount || 0),
-            }))
-          : []
-      );
+      const nextPrepaymentLines = existingPrepayRows.length > 0
+        ? existingPrepayRows.map((r) => ({
+            billItemKey: r.billItemKey || "rent",
+            label: r.prepaymentLabel || r.description || "Rent Prepayment",
+            amount: Number(r.appliedAmount || 0),
+          }))
+        : [];
+      setPrepaymentWorkspaceLines(nextPrepaymentLines);
 
       setAllocationSearchTerms({});
       setAllocationDropdownOpen({});
       setAllocationReason("");
+      setAllocationLastChange(workspace?.lastAllocationChange || null);
+      // Baseline for the "unsaved changes" check on Close — reason is "" at this point since it's
+      // a fresh per-session audit note, not something restored from the server.
+      allocationSnapshotRef.current = JSON.stringify({ lines: nextAllocationLines, prepay: nextPrepaymentLines, reason: "" });
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to open allocation workspace");
       closeAllocationDrawer();
@@ -1288,6 +1304,27 @@ const Receipts = ({ viewMode = "tenant" }) => {
       setAllocationLoading(false);
     }
   }, [closeAllocationDrawer]);
+
+  const isAllocationWorkspaceDirty = useCallback(() => {
+    const current = JSON.stringify({ lines: allocationLines, prepay: prepaymentWorkspaceLines, reason: allocationReason });
+    return current !== allocationSnapshotRef.current;
+  }, [allocationLines, prepaymentWorkspaceLines, allocationReason]);
+
+  // Close/X go through here — the error-recovery and post-save paths call
+  // closeAllocationDrawer() directly since there's nothing to lose a warning about there.
+  const handleCloseAllocationDrawer = useCallback(async () => {
+    if (isAllocationWorkspaceDirty()) {
+      const proceed = await confirm({
+        title: "Discard unsaved changes?",
+        message: "This allocation workspace has unsaved changes. Closing now will discard them.",
+        confirmText: "Discard changes",
+        cancelText: "Keep editing",
+        isDangerous: true,
+      });
+      if (!proceed) return;
+    }
+    closeAllocationDrawer();
+  }, [isAllocationWorkspaceDirty, confirm, closeAllocationDrawer]);
 
   const selectedAllocationOptionIds = useMemo(
     () => allocationLines.map((line) => String(line?.invoiceId || "")).filter(Boolean),
@@ -1386,6 +1423,11 @@ const Receipts = ({ viewMode = "tenant" }) => {
       ? Math.max(0, totalAllocated - lockedBaseTotal)
       : totalAllocated;
 
+    // Deliberately NOT clamped at 0 — an over-allocated state (totalAdded > editableCap) must
+    // stay visible as a negative number so the UI can flag it, instead of silently showing
+    // "Remaining: 0.00" (which reads as perfectly balanced) right up until the backend rejects it.
+    const remaining = Math.round((editableCap - totalAdded) * 100) / 100;
+
     return {
       rows,
       receiptAmount,
@@ -1393,9 +1435,35 @@ const Receipts = ({ viewMode = "tenant" }) => {
       lockedBaseTotal,
       totalAdded,
       editableCap,
-      remaining: Math.max(0, editableCap - totalAdded),
+      remaining,
+      isOverAllocated: remaining < -0.009,
     };
   }, [allocationLines, allocationOptionMap, allocationTarget, allocationRules, isAppendOnlyAllocationMode]);
+
+  // Surfaced both as the Save button's disabled reason (tooltip) and inline next to the amount —
+  // catches the same conditions the backend would reject, before the round trip.
+  // A fully-locked receipt can still be saved without Admin Override as long as the TOTAL
+  // allocated stays exactly what it already was — that's a same-total reassignment between
+  // invoices (money moving from one to another, net zero), not a change to what was actually
+  // received. Admin Override is only truly needed when the total itself would change.
+  const isFullyLockedTotalChanged =
+    allocationRules?.lockedUnappliedForConfirmed &&
+    !isAppendOnlyAllocationMode &&
+    Math.abs(allocationComputed.totalAllocated - Number(allocationRules?.lockedAllocatedTotal || 0)) > 0.009;
+
+  const allocationSaveBlockReason = allocationComputed.isOverAllocated
+    ? `Over-allocated by KES ${Math.abs(allocationComputed.remaining).toLocaleString()} — reduce a line first.`
+    : isFullyLockedTotalChanged && !allocationAdminOverride
+    ? "This would change the total allocated on a fully-locked receipt. Use Admin Override to change the total, or keep it the same to just reassign between invoices."
+    : "";
+
+  // Mirrors the backend's own isPostedConfirmed + releaseTotal>0 condition (statementAllocations.js)
+  // closely enough to disclose it up front — saving in this state posts a real GL journal entry.
+  const allocationWillPostGLEntry =
+    Boolean(allocationTarget?.isConfirmed) &&
+    String(allocationTarget?.postingStatus || "").toLowerCase() === "posted" &&
+    allocationComputed.totalAdded > 0.009 &&
+    !allocationComputed.isOverAllocated;
 
   const addAllocationLine = useCallback(() => {
     setAllocationLines((prev) => [...prev, { invoiceId: "", appliedAmount: 0 }]);
@@ -1453,7 +1521,11 @@ const Receipts = ({ viewMode = "tenant" }) => {
         }
         const currentOption = allocationOptionMap.get(String(line?.invoiceId || ""));
         const lockedFloor = isAppendOnlyAllocationMode ? Math.max(0, Number(currentOption?.currentAllocation || 0)) : 0;
-        const numericValue = Math.max(lockedFloor, Number(value || 0));
+        // Cap at the invoice's own available amount — without this, nothing stopped typing an
+        // amount larger than the invoice could ever take; the backend would reject it anyway,
+        // but only after a round trip, so this just surfaces the same limit instantly.
+        const cappedMax = currentOption ? Math.max(lockedFloor, Number(currentOption.maxAllocatable || 0)) : Infinity;
+        const numericValue = Math.min(cappedMax, Math.max(lockedFloor, Number(value || 0)));
         return {
           ...line,
           [key]: Number.isFinite(numericValue) ? numericValue : lockedFloor,
@@ -1462,7 +1534,23 @@ const Receipts = ({ viewMode = "tenant" }) => {
     );
   }, [allocationOptionMap, isAppendOnlyAllocationMode]);
 
-  const handleMoveToPrepayment = useCallback(() => {
+  // Shared guard for the two "wipe and replace" actions below — both silently discarded whatever
+  // manual work was already in the lines table, with zero warning.
+  const confirmReplaceExistingAllocationLines = useCallback(async () => {
+    const hasMeaningfulLines = allocationLines.some(
+      (line) => String(line?.invoiceId || "").trim() && Number(line?.appliedAmount || 0) > 0
+    );
+    if (!hasMeaningfulLines) return true;
+    return confirm({
+      title: "Replace current allocation lines?",
+      message: "This will replace the allocation lines you've already set up. This cannot be undone once applied.",
+      confirmText: "Replace",
+      cancelText: "Cancel",
+      isDangerous: true,
+    });
+  }, [allocationLines, confirm]);
+
+  const handleMoveToPrepayment = useCallback(async () => {
     if (isAppendOnlyAllocationMode) {
       toast.error("This confirmed receipt is in append-only mode. Its existing allocations stay locked, and only the remaining unapplied balance can be applied to open bills.");
       return;
@@ -1473,12 +1561,16 @@ const Receipts = ({ viewMode = "tenant" }) => {
       return;
     }
 
+    if (!(await confirmReplaceExistingAllocationLines())) return;
+
     setAllocationLines([{ invoiceId: "", appliedAmount: 0 }]);
     setAllocationReason((prev) => prev || "Moved receipt allocation to prepayment / unapplied balance.");
     toast.info("Receipt is now staged as unapplied / prepayment. Click Save Allocation to confirm.");
-  }, [allocationRules, isAppendOnlyAllocationMode]);
+  }, [allocationRules, isAppendOnlyAllocationMode, confirmReplaceExistingAllocationLines]);
 
-  const handleAutoAllocate = useCallback(() => {
+  const handleAutoAllocate = useCallback(async () => {
+    if (!(await confirmReplaceExistingAllocationLines())) return;
+
     const ordered = [...allocationOptions].sort((a, b) => {
       const aDue = a?.dueDate ? new Date(a.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
       const bDue = b?.dueDate ? new Date(b.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
@@ -1546,10 +1638,15 @@ const Receipts = ({ viewMode = "tenant" }) => {
     });
 
     setAllocationLines(nextLines.length > 0 ? nextLines : [{ invoiceId: "", appliedAmount: 0 }]);
-  }, [allocationOptions, allocationRules, allocationTarget, isAppendOnlyAllocationMode]);
+  }, [allocationOptions, allocationRules, allocationTarget, isAppendOnlyAllocationMode, confirmReplaceExistingAllocationLines]);
 
   const handleSaveAllocations = useCallback(async () => {
     if (!allocationTarget?._id) return;
+
+    if (allocationComputed.isOverAllocated) {
+      toast.error(`Allocated amount exceeds what's available by KES ${Math.abs(allocationComputed.remaining).toLocaleString()}. Reduce one or more lines before saving.`);
+      return;
+    }
 
     const merged = new Map();
     allocationLines.forEach((line) => {
@@ -2536,9 +2633,9 @@ const Receipts = ({ viewMode = "tenant" }) => {
 
       {allocationDrawerOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/45 px-4 py-6 backdrop-blur-[2px] sm:items-center">
-          <div className="flex max-h-[90vh] w-full max-w-[1500px] flex-col overflow-hidden border border-slate-200 bg-white shadow-2xl">
+          <div className="flex max-h-[92vh] w-full max-w-[1500px] flex-col overflow-hidden border border-slate-200 bg-white shadow-2xl">
             <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-[#0B3B2E] px-4 py-3 text-white">
-              <h3 className="flex items-center gap-2 text-sm font-black uppercase tracking-wide">
+              <h3 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wide">
                 Receipt Allocation Workspace
                 {(allocationTarget?.receiptNumber || allocationTarget?.referenceNumber) && (
                   <span className="font-mono font-semibold normal-case tracking-normal text-emerald-300">
@@ -2546,124 +2643,159 @@ const Receipts = ({ viewMode = "tenant" }) => {
                   </span>
                 )}
               </h3>
-              <button onClick={closeAllocationDrawer} className="text-white/70 transition-colors hover:text-white">
-                <FaTimes />
+              <button type="button" onClick={handleCloseAllocationDrawer} className="p-1 text-white/80 hover:bg-white/10 hover:text-white">
+                <FaTimes size={13} />
               </button>
             </div>
+
+            {/* meta strip — who/what this receipt is, not just its number */}
+            {!allocationLoading && allocationTarget && (
+              <div className="flex flex-shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-200 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
+                <span><b className="text-slate-800">{getTenantName(allocationTarget, tenants)}</b></span>
+                <span>{getPropertyName(allocationTarget, tenants)} · {getUnitName(allocationTarget, tenants)}</span>
+                <span>{fmtDate(allocationTarget.paymentDate)}</span>
+                <span className="capitalize">{String(allocationTarget.paymentMethod || "-").replaceAll("_", " ")}</span>
+                {allocationTarget.referenceNumber && <span className="font-mono">Ref {allocationTarget.referenceNumber}</span>}
+                <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                  allocationTarget.isConfirmed
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border-amber-200 bg-amber-50 text-amber-700"
+                }`}>
+                  {allocationTarget.isConfirmed ? "Confirmed" : "Pending confirmation"}
+                  {allocationTarget.isConfirmed && allocationTarget.postingStatus ? ` · ${String(allocationTarget.postingStatus)}` : ""}
+                </span>
+                {allocationLastChange && (
+                  <span className="ml-auto text-slate-400">
+                    Last reallocated {fmtDate(allocationLastChange.at)}{allocationLastChange.by ? ` by ${allocationLastChange.by}` : ""}
+                    {allocationLastChange.reason ? ` — "${allocationLastChange.reason}"` : ""}
+                  </span>
+                )}
+              </div>
+            )}
 
             {allocationLoading ? (
               <div className="flex min-h-[280px] items-center justify-center text-sm font-semibold text-slate-500">Loading allocation workspace...</div>
             ) : (
               <div className="grid flex-1 grid-cols-1 gap-0 overflow-hidden xl:grid-cols-[minmax(0,1.75fr)_minmax(340px,0.65fr)]">
                 <div className="overflow-y-auto border-r border-slate-200 bg-white">
-                  <div className="grid grid-cols-1 gap-3 border-b border-slate-200 p-4 md:grid-cols-3">
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-500">Receipt Amount</p>
-                      <p className="mt-1 text-lg font-bold text-slate-900">{formatMoney(allocationComputed.receiptAmount)}</p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-500">{isAppendOnlyAllocationMode ? "Available New Allocation" : "Editable Allocation"}</p>
-                      <p className="mt-1 text-lg font-bold text-slate-900">{formatMoney(allocationComputed.editableCap)}</p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-500">{isAppendOnlyAllocationMode ? "Remaining Unapplied" : "Remaining"}</p>
-                      <p className={`mt-1 text-lg font-bold ${allocationComputed.remaining > 0.009 ? "text-amber-600" : "text-emerald-700"}`}>
-                        {formatMoney(allocationComputed.remaining)}
-                      </p>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-slate-200 px-4 py-2 text-[11px] text-slate-500">
+                    <span><b className="text-slate-800">{formatMoney(allocationComputed.receiptAmount)}</b> Receipt Amount</span>
+                    <span><b className="text-slate-800">{formatMoney(allocationComputed.editableCap)}</b> {isAppendOnlyAllocationMode ? "Available New Allocation" : "Editable Allocation"}</span>
+                    <span>
+                      <b className={allocationComputed.isOverAllocated ? "text-red-600" : allocationComputed.remaining > 0.009 ? "text-amber-600" : "text-emerald-700"}>
+                        {allocationComputed.isOverAllocated ? `-${formatMoney(Math.abs(allocationComputed.remaining))}` : formatMoney(allocationComputed.remaining)}
+                      </b>{" "}
+                      {isAppendOnlyAllocationMode ? "Remaining Unapplied" : "Remaining"}
+                    </span>
                   </div>
 
+                  {allocationComputed.isOverAllocated && (
+                    <div className="flex items-center gap-2 border-b border-red-100 bg-red-50 px-4 py-2 text-[11px] text-red-800">
+                      <FaExclamationTriangle size={10} className="shrink-0 text-red-500" />
+                      Over-allocated by <b>{formatMoney(Math.abs(allocationComputed.remaining))}</b> — reduce a line before saving.
+                    </div>
+                  )}
+
                   {isAppendOnlyAllocationMode && (
-                    <div className="mx-4 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-                      <div className="flex items-start gap-3">
-                        <FaInfoCircle className="mt-0.5 shrink-0" />
-                        <div>
-                          <p className="font-bold">This confirmed receipt is running in append-only prepayment mode.</p>
-                          <p className="mt-1">
-                            The already applied portion of <strong>{formatMoney(allocationRules?.lockedAllocatedTotal || 0)}</strong> stays locked. You can safely apply the remaining unapplied balance of <strong>{formatMoney(allocationRules?.currentUnapplied || 0)}</strong> to open bills without reversing the original receipt.
-                          </p>
-                        </div>
-                        {canAdminOverride && !allocationAdminOverride && (
-                          <button
-                            onClick={() => openAllocationDrawer(allocationTarget, { adminOverride: true })}
-                            className="shrink-0 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50"
-                          >
-                            Admin Override
-                          </button>
-                        )}
+                    <div className="flex items-start justify-between gap-3 border-b border-emerald-100 bg-emerald-50 px-4 py-2.5 text-[11px] text-emerald-900">
+                      <div className="flex items-start gap-2">
+                        <FaInfoCircle size={11} className="mt-0.5 shrink-0" />
+                        <p>
+                          Append-only prepayment mode — <b>{formatMoney(allocationRules?.lockedAllocatedTotal || 0)}</b> already applied stays locked. You can apply the remaining unapplied balance of <b>{formatMoney(allocationRules?.currentUnapplied || 0)}</b> to open bills.
+                        </p>
                       </div>
+                      {canAdminOverride && !allocationAdminOverride && (
+                        <button
+                          type="button"
+                          onClick={() => openAllocationDrawer(allocationTarget, { adminOverride: true })}
+                          className="shrink-0 border border-rose-300 bg-white px-2 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-50"
+                        >
+                          Admin Override
+                        </button>
+                      )}
                     </div>
                   )}
 
                   {allocationRules?.lockedUnappliedForConfirmed && !isAppendOnlyAllocationMode && !allocationAdminOverride && (
-                    <div className="mx-4 mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3">
-                          <FaInfoCircle className="mt-0.5 shrink-0" />
-                          <div>
-                            <p className="font-bold">This posted receipt is fully locked.</p>
-                            <p className="mt-1">
-                              It has no remaining unapplied balance to move. Reverse and recreate it if the posted meaning needs to change.
-                            </p>
-                          </div>
-                        </div>
-                        {canAdminOverride && (
-                          <button
-                            onClick={() => openAllocationDrawer(allocationTarget, { adminOverride: true })}
-                            className="shrink-0 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50"
-                          >
-                            Admin Override
-                          </button>
-                        )}
+                    <div className="flex items-start justify-between gap-3 border-b border-amber-100 bg-amber-50 px-4 py-2.5 text-[11px] text-amber-900">
+                      <div className="flex items-start gap-2">
+                        <FaInfoCircle size={11} className="mt-0.5 shrink-0" />
+                        <p>
+                          <b>This posted receipt is fully locked</b> — its total of <b>{formatMoney(allocationRules?.lockedAllocatedTotal || 0)}</b> can still be reassigned across different invoices below, as long as the total stays the same. Use Admin Override only if the total itself needs to change.
+                        </p>
                       </div>
+                      {canAdminOverride && (
+                        <button
+                          type="button"
+                          onClick={() => openAllocationDrawer(allocationTarget, { adminOverride: true })}
+                          className="shrink-0 border border-rose-300 bg-white px-2 py-1 text-[10px] font-bold text-rose-700 hover:bg-rose-50"
+                        >
+                          Admin Override
+                        </button>
+                      )}
                     </div>
                   )}
 
                   {allocationAdminOverride && (
-                    <div className="mx-4 mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
-                      <span className="font-bold">⚠ Admin Override Active</span> — All lock restrictions bypassed. Changes will directly modify confirmed receipt allocations.
+                    <div className="flex items-center gap-2 border-b border-rose-100 bg-rose-50 px-4 py-2 text-[11px] text-rose-800">
+                      <FaExclamationTriangle size={10} className="shrink-0" />
+                      <b>Admin Override Active</b> — all lock restrictions bypassed. Changes directly modify confirmed receipt allocations.
                     </div>
                   )}
 
                   <div className="p-4">
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h4 className="text-sm font-bold text-slate-900">Allocation Lines</h4>
-                        <p className="text-xs text-slate-500">Target exact invoices, utilities, penalties, or deposit charges for this receipt. Confirmed receipts can add only from their remaining unapplied balance.</p>
+                        <h4 className="text-xs font-bold uppercase tracking-wide text-slate-900">Allocation Lines</h4>
+                        <p className="text-[11px] text-slate-500">Target exact invoices, utilities, penalties, or deposit charges for this receipt. Confirmed receipts can add only from their remaining unapplied balance.</p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          onClick={handleAutoAllocate}
-                          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                        >
-                          <FaMagic /> Auto Allocate
-                        </button>
-                        <button
-                          onClick={handleMoveToPrepayment}
-                          className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100"
-                        >
-                          <FaInfoCircle /> Move To Prepayment
-                        </button>
-                        <button
-                          onClick={addAllocationLine}
-                          className="inline-flex items-center gap-2 rounded-lg bg-[#0B3B2E] px-3 py-2 text-xs font-bold text-white hover:bg-[#0A3127]"
-                        >
-                          <FaPlusCircle /> Add Line
-                        </button>
+                        {canReallocateReceipt && (
+                          <button
+                            type="button"
+                            onClick={handleAutoAllocate}
+                            className="inline-flex items-center gap-1.5 border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                          >
+                            <FaMagic size={10} /> Auto Allocate
+                          </button>
+                        )}
+                        {canReallocateReceipt && canMoveReceiptToPrepayment && (
+                          <button
+                            type="button"
+                            onClick={handleMoveToPrepayment}
+                            className="inline-flex items-center gap-1.5 border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+                          >
+                            <FaInfoCircle size={10} /> Move To Prepayment
+                          </button>
+                        )}
+                        {canReallocateReceipt && (
+                          <button
+                            type="button"
+                            onClick={addAllocationLine}
+                            className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127]"
+                          >
+                            <FaPlusCircle size={10} /> Add Line
+                          </button>
+                        )}
                       </div>
                     </div>
+                    {!canReallocateReceipt && (
+                      <p className="mb-2 text-[11px] text-slate-400">
+                        You can view this receipt's allocation but don't have the right to change it.
+                      </p>
+                    )}
 
-                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                    <div className="overflow-hidden border border-slate-200">
                       <div className="max-h-[560px] overflow-auto">
                         <table className="w-full border-collapse text-[11px]">
-                          <thead className="sticky top-0 z-10 bg-slate-100 text-[9px] uppercase tracking-[0.12em] text-slate-500 shadow-sm">
+                          <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
                             <tr>
-                              <th className="border-b border-slate-200 px-2 py-1 text-left">Invoice / Bill</th>
-                              <th className="w-28 border-b border-slate-200 px-2 py-1 text-left">Amount</th>
-                              <th className="w-24 border-b border-slate-200 px-2 py-1 text-right">Available</th>
-                              <th className="w-20 border-b border-slate-200 px-2 py-1 text-left">Class</th>
-                              <th className="w-44 border-b border-slate-200 px-2 py-1 text-left">Period / Dates</th>
-                              <th className="w-16 border-b border-slate-200 px-2 py-1 text-center">Action</th>
+                              <th className="px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Invoice / Bill</th>
+                              <th className="w-28 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Amount</th>
+                              <th className="w-24 px-2 py-1.5 text-right text-[9px] font-black uppercase tracking-widest">Available</th>
+                              <th className="w-20 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Class</th>
+                              <th className="w-44 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Period / Dates</th>
+                              <th className="w-16 px-2 py-1.5 text-center text-[9px] font-black uppercase tracking-widest">Action</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -2673,18 +2805,33 @@ const Receipts = ({ viewMode = "tenant" }) => {
                               const maxForLine = Number(option?.maxAllocatable || 0);
                               const lockedFloor = Math.max(0, Number(option?.currentAllocation || 0));
                               const isLockedBaseLine = isAppendOnlyAllocationMode && lockedFloor > 0;
+                              // An orphan line (stale/no-longer-eligible invoice reference) has nothing
+                              // legitimate to protect — unlike a locked base line, it must always stay
+                              // removable, so it is deliberately excluded from isAnyLocked's effect on
+                              // the Remove button below (only still disables the now-pointless inputs).
                               const isOrphanLine = !!lineInvoiceId && !option;
                               const isAnyLocked = isLockedBaseLine || isOrphanLine;
                               const lineRef = line?.invoiceNumber || (lineInvoiceId ? `#${lineInvoiceId.slice(-6)}` : "");
-                              const linePriorityLabel = getAllocationGroupLabel(line?.priorityGroup || "");
                               const optionUnitLabel = getUnitLabel(unitLookup.get(String(option?.unit || "")));
+                              // Shown value kept to just the identifier — the Class and Period/Dates
+                              // columns already carry the charge-type/date context, so repeating the
+                              // full narration + amount inline here (as before) was pure duplication.
+                              // Identifier + description together inside the one field — the Class
+                              // and Period/Dates columns still carry the structured charge-type/date
+                              // data separately, this is just the human-readable line for the field.
+                              const resolvedDescription = option
+                                ? buildInvoiceNarration(option)
+                                : line?.description || "";
                               const resolvedSelectedLabel = option
-                                ? getAllocationOptionLabel(option, optionUnitLabel)
-                                : lineRef
-                                ? `${lineRef}${linePriorityLabel ? ` · ${linePriorityLabel}` : ""}${line?.utilityType ? ` · ${line.utilityType}` : ""}`
-                                : "";
+                                ? `${option.invoiceNumber || option.description || lineRef}${resolvedDescription ? ` · ${resolvedDescription}` : ""}${optionUnitLabel ? ` · ${optionUnitLabel}` : ""}`
+                                : lineRef;
+                              const isOverdueLine = Boolean(
+                                option?.dueDate &&
+                                String(option?.status || "").toLowerCase() !== "paid" &&
+                                new Date(option.dueDate).getTime() < Date.now()
+                              );
                               return (
-                                <tr key={`${lineInvoiceId || "line"}-${index}`} className={`border-b border-slate-100 ${isLockedBaseLine ? "bg-slate-50/70" : "bg-white hover:bg-slate-50/60"}`}>
+                                <tr key={`${lineInvoiceId || "line"}-${index}`} className={`border-b border-gray-100 ${isLockedBaseLine ? "bg-slate-50/70" : isOrphanLine ? "bg-red-50/40" : "bg-white hover:bg-slate-50/60"}`}>
                                   <td className="px-2 py-1 align-middle">
                                     <div onClick={(event) => event.stopPropagation()}>
                                       {(() => {
@@ -2751,66 +2898,72 @@ const Receipts = ({ viewMode = "tenant" }) => {
                                                   });
                                                 }, 140);
                                               }}
-                                              disabled={isAnyLocked}
+                                              disabled={isAnyLocked || !canReallocateReceipt}
                                               placeholder="Search invoice, bill type, rent, deposit…"
                                               className="h-7 w-full border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-800 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0B3B2E] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
                                             />
+                                            {isOrphanLine && (
+                                              <p className="mt-0.5 text-[9px] font-semibold text-red-500">
+                                                No longer available for this receipt — remove this line.
+                                              </p>
+                                            )}
 
                                             {isDropdownOpen && !isAnyLocked && allocationDropdownPos[index] && (
                                               <div
                                                 style={{ position: "fixed", top: allocationDropdownPos[index].top, left: allocationDropdownPos[index].left, width: allocationDropdownPos[index].width }}
-                                                className="z-[99999] max-h-[340px] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-2xl ring-1 ring-black/5"
+                                                className="z-[99999] max-h-[340px] overflow-auto border border-slate-200 bg-white shadow-2xl ring-1 ring-black/5"
                                                 onMouseDown={(event) => event.preventDefault()}
                                                 onClick={(event) => event.stopPropagation()}
                                               >
                                                 {filteredOptions.length > 0 ? (
-                                                  filteredOptions.map((invoice) => {
-                                                    const invoiceId = String(invoice?.invoiceId || "");
-                                                    const ref = invoice?.invoiceNumber || invoice?.description || "Invoice";
-                                                    const chargeLabel = getAllocationGroupLabel(invoice?.priorityGroup || invoice?.chargeType || getInvoiceChargeType(invoice));
-                                                    const avail = getAllocationOptionAmount(invoice);
-                                                    const isPaid = String(invoice?.status || "").toLowerCase() === "paid";
-                                                    const dropdownUnitLabel = getUnitLabel(unitLookup.get(String(invoice?.unit || "")));
-                                                    return (
-                                                      <button
-                                                        key={invoiceId}
-                                                        type="button"
-                                                        onClick={(event) => {
-                                                          event.stopPropagation();
-                                                          updateAllocationLine(index, "invoiceId", invoiceId);
-                                                          setAllocationSearchTerms((prev) => {
-                                                            const next = { ...prev };
-                                                            delete next[index];
-                                                            return next;
-                                                          });
-                                                          setAllocationDropdownOpen((prev) => ({
-                                                            ...prev,
-                                                            [index]: false,
-                                                          }));
-                                                        }}
-                                                        className="flex w-full items-center gap-3 border-b border-slate-100 px-3 py-1.5 text-left last:border-0 hover:bg-[#0B3B2E]/[0.04] focus:bg-[#0B3B2E]/[0.04] focus:outline-none"
-                                                      >
-                                                        <div className="min-w-0 flex-1">
-                                                          <div className="flex items-center gap-1.5">
-                                                            <span className="text-[11px] font-bold text-slate-900">{ref}</span>
-                                                            <span className="rounded bg-slate-100 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-slate-500">{chargeLabel}</span>
-                                                            {invoice?.utilityType ? (
-                                                              <span className="rounded bg-teal-50 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-teal-700">{invoice.utilityType}</span>
-                                                            ) : null}
-                                                            {dropdownUnitLabel ? (
-                                                              <span className="rounded bg-blue-50 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-blue-600">{dropdownUnitLabel}</span>
-                                                            ) : null}
-                                                          </div>
-                                                          <div className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-400">
-                                                            <span>{buildInvoiceNarration(invoice)}</span>
-                                                            {invoice?.dueDate ? <><span>·</span><span>Due {fmtDate(invoice.dueDate)}</span></> : null}
-                                                            {invoice?.status ? <><span>·</span><span className={isPaid ? "font-semibold text-emerald-600" : ""}>{String(invoice.status).replace(/_/g, " ")}</span></> : null}
-                                                          </div>
-                                                        </div>
-                                                        <span className="shrink-0 text-[11px] font-black tabular-nums text-[#0B3B2E]">{formatMoney(avail)}</span>
-                                                      </button>
-                                                    );
-                                                  })
+                                                  <table className="w-full border-collapse text-[11px]">
+                                                    <thead className="sticky top-0 bg-[#0B3B2E] text-white">
+                                                      <tr>
+                                                        <th className="px-2 py-1 text-left text-[9px] font-black uppercase tracking-widest">Invoice / Bill</th>
+                                                        <th className="px-2 py-1 text-right text-[9px] font-black uppercase tracking-widest">Available</th>
+                                                      </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                      {filteredOptions.map((invoice) => {
+                                                        const invoiceId = String(invoice?.invoiceId || "");
+                                                        const ref = invoice?.invoiceNumber || invoice?.description || "Invoice";
+                                                        const chargeLabel = getAllocationGroupLabel(invoice?.priorityGroup || invoice?.chargeType || getInvoiceChargeType(invoice));
+                                                        const avail = getAllocationOptionAmount(invoice);
+                                                        const dropdownUnitLabel = getUnitLabel(unitLookup.get(String(invoice?.unit || "")));
+                                                        const oneLiner = [
+                                                          ref,
+                                                          chargeLabel,
+                                                          invoice?.utilityType || "",
+                                                          dropdownUnitLabel,
+                                                          buildInvoiceNarration(invoice),
+                                                          invoice?.dueDate ? `Due ${fmtDate(invoice.dueDate)}` : "",
+                                                          invoice?.status ? String(invoice.status).replace(/_/g, " ") : "",
+                                                        ].filter(Boolean).join(" · ");
+                                                        return (
+                                                          <tr
+                                                            key={invoiceId}
+                                                            onClick={(event) => {
+                                                              event.stopPropagation();
+                                                              updateAllocationLine(index, "invoiceId", invoiceId);
+                                                              setAllocationSearchTerms((prev) => {
+                                                                const next = { ...prev };
+                                                                delete next[index];
+                                                                return next;
+                                                              });
+                                                              setAllocationDropdownOpen((prev) => ({
+                                                                ...prev,
+                                                                [index]: false,
+                                                              }));
+                                                            }}
+                                                            className="cursor-pointer border-b border-gray-100 last:border-0 hover:bg-[#0B3B2E]/[0.04]"
+                                                          >
+                                                            <td className="max-w-0 truncate px-2 py-1.5 font-semibold text-slate-800">{oneLiner}</td>
+                                                            <td className="whitespace-nowrap px-2 py-1.5 text-right font-black tabular-nums text-[#0B3B2E]">{formatMoney(avail)}</td>
+                                                          </tr>
+                                                        );
+                                                      })}
+                                                    </tbody>
+                                                  </table>
                                                 ) : (
                                                   <div className="px-3 py-2.5 text-[11px] text-slate-400">
                                                     No matching invoice, bill, deposit, or charge found.
@@ -2827,17 +2980,22 @@ const Receipts = ({ viewMode = "tenant" }) => {
                                     <input
                                       type="number"
                                       min={isLockedBaseLine ? lockedFloor : 0}
+                                      max={option ? maxForLine : undefined}
                                       step="0.01"
                                       value={line?.appliedAmount || ""}
                                       onChange={(e) => updateAllocationLine(index, "appliedAmount", e.target.value)}
-                                      disabled={isAnyLocked}
+                                      disabled={isAnyLocked || !canReallocateReceipt}
                                       className="h-7 w-full border border-slate-300 bg-white px-2 text-[11px] tabular-nums text-slate-800 focus:border-[#0B3B2E] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
                                       placeholder="0.00"
                                     />
                                   </td>
                                   <td className="whitespace-nowrap px-2 py-1 text-right align-middle text-[11px] font-black tabular-nums text-slate-900">
                                     {option ? formatMoney(maxForLine) : <span className="text-slate-300">—</span>}
-                                    {isAnyLocked ? <div className="mt-0.5 rounded bg-rose-50 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-rose-600 text-center">Locked</div> : null}
+                                    {isLockedBaseLine ? (
+                                      <div className="mt-0.5 bg-rose-50 px-1.5 py-px text-center text-[9px] font-bold uppercase tracking-wide text-rose-600">Locked</div>
+                                    ) : isOrphanLine ? (
+                                      <div className="mt-0.5 bg-red-50 px-1.5 py-px text-center text-[9px] font-bold uppercase tracking-wide text-red-600">Invalid</div>
+                                    ) : null}
                                   </td>
                                   <td className="px-2 py-1 align-middle">
                                     {(option || line?.priorityGroup) ? (
@@ -2853,7 +3011,11 @@ const Receipts = ({ viewMode = "tenant" }) => {
                                     {(option || option?.period) ? (
                                       <div className="space-y-0.5">
                                         {option?.period ? <div className="font-semibold text-slate-700">{option.period}</div> : null}
-                                        {option?.dueDate ? <div>Due {fmtDate(option.dueDate)}</div> : null}
+                                        {option?.dueDate ? (
+                                          <div className={isOverdueLine ? "font-bold text-red-600" : ""}>
+                                            {isOverdueLine ? "Overdue " : "Due "}{fmtDate(option.dueDate)}
+                                          </div>
+                                        ) : null}
                                         {option?.status ? (
                                           <span className={`rounded px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${String(option.status).toLowerCase() === "paid" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
                                             {String(option.status).replace(/_/g, " ")}
@@ -2865,14 +3027,19 @@ const Receipts = ({ viewMode = "tenant" }) => {
                                     )}
                                   </td>
                                   <td className="px-2 py-1 text-center align-middle">
-                                    <button
-                                      onClick={() => removeAllocationLine(index)}
-                                      disabled={isAnyLocked}
-                                      title={isAnyLocked ? "Locked — cannot remove" : "Remove line"}
-                                      className="inline-flex items-center justify-center gap-1 rounded border border-rose-200 bg-white px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                    >
-                                      <FaMinusCircle size={9} /> {isAnyLocked ? "Locked" : "Remove"}
-                                    </button>
+                                    {canReallocateReceipt ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => removeAllocationLine(index)}
+                                        disabled={isLockedBaseLine}
+                                        title={isLockedBaseLine ? "Locked — cannot remove" : "Remove line"}
+                                        className="inline-flex items-center justify-center gap-1 border border-rose-200 bg-white px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
+                                      >
+                                        <FaMinusCircle size={9} /> {isLockedBaseLine ? "Locked" : "Remove"}
+                                      </button>
+                                    ) : (
+                                      <span className="text-slate-300">—</span>
+                                    )}
                                   </td>
                                 </tr>
                               );
@@ -2886,21 +3053,23 @@ const Receipts = ({ viewMode = "tenant" }) => {
                   {/* Prepayment label section — shown when there is remaining unallocated amount */}
                   {allocationComputed.remaining > 0.005 && (
                     <div className="border-t border-dashed border-amber-300 bg-amber-50/60 p-4">
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <div>
-                          <h4 className="text-sm font-bold text-slate-900">Label Unallocated Balance <span className="ml-1 text-amber-700">({formatMoney(allocationComputed.remaining)} remaining)</span></h4>
-                          <p className="text-xs text-slate-500">Tag the unallocated portion by charge type so it auto-applies to the correct future invoice (e.g. rent vs garbage).</p>
+                          <h4 className="text-xs font-bold uppercase tracking-wide text-slate-900">Label Unallocated Balance <span className="ml-1 normal-case text-amber-700">({formatMoney(allocationComputed.remaining)} remaining)</span></h4>
+                          <p className="text-[11px] text-slate-500">Tag the unallocated portion by charge type so it auto-applies to the correct future invoice (e.g. rent vs garbage).</p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setPrepaymentWorkspaceLines((prev) => [...prev, { billItemKey: "rent", label: "Rent Prepayment", amount: 0 }])}
-                          className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800"
-                        >
-                          <FaPlusCircle size={10} /> Add Label
-                        </button>
+                        {canReallocateReceipt && canMoveReceiptToPrepayment && (
+                          <button
+                            type="button"
+                            onClick={() => setPrepaymentWorkspaceLines((prev) => [...prev, { billItemKey: "rent", label: "Rent Prepayment", amount: 0 }])}
+                            className="inline-flex items-center gap-1 bg-amber-700 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-800"
+                          >
+                            <FaPlusCircle size={10} /> Add Label
+                          </button>
+                        )}
                       </div>
                       {prepaymentWorkspaceLines.length === 0 ? (
-                        <p className="text-xs text-amber-700 italic">No labels set — remaining will default to Rent Prepayment on save.</p>
+                        <p className="text-[11px] italic text-amber-700">No labels set — remaining will default to Rent Prepayment on save.</p>
                       ) : (
                         <div className="space-y-2">
                           {prepaymentWorkspaceLines.map((line, idx) => (
@@ -2913,6 +3082,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
                                 }}
                                 options={allocationPrepaymentTypes.map((o) => ({ value: o.billItemKey, label: o.label }))}
                                 size="sm"
+                                disabled={!(canReallocateReceipt && canMoveReceiptToPrepayment)}
                               />
                               <input
                                 type="number"
@@ -2920,16 +3090,19 @@ const Receipts = ({ viewMode = "tenant" }) => {
                                 step="0.01"
                                 value={line.amount || ""}
                                 onChange={(e) => setPrepaymentWorkspaceLines((prev) => prev.map((l, i) => i !== idx ? l : { ...l, amount: e.target.value }))}
+                                disabled={!(canReallocateReceipt && canMoveReceiptToPrepayment)}
                                 placeholder="0.00"
-                                className="h-7 w-32 border border-slate-300 bg-white px-2 text-xs text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
+                                className="h-7 w-32 border border-slate-300 bg-white px-2 text-xs text-slate-800 focus:border-[#0B3B2E] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
                               />
-                              <button
-                                type="button"
-                                onClick={() => setPrepaymentWorkspaceLines((prev) => prev.filter((_, i) => i !== idx))}
-                                className="inline-flex h-7 w-7 items-center justify-center rounded border border-rose-200 bg-white text-rose-600 hover:bg-rose-50"
-                              >
-                                <FaMinusCircle size={10} />
-                              </button>
+                              {canReallocateReceipt && canMoveReceiptToPrepayment && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPrepaymentWorkspaceLines((prev) => prev.filter((_, i) => i !== idx))}
+                                  className="inline-flex h-7 w-7 items-center justify-center border border-rose-200 bg-white text-rose-600 hover:bg-rose-50"
+                                >
+                                  <FaMinusCircle size={10} />
+                                </button>
+                              )}
                             </div>
                           ))}
                           <div className="mt-1 flex justify-between text-[10px] font-bold">
@@ -2945,82 +3118,132 @@ const Receipts = ({ viewMode = "tenant" }) => {
                 </div>
 
                 <div className="overflow-y-auto bg-slate-50/80">
-                  <div className="border-b border-slate-200 p-4">
-                    <h4 className="text-sm font-bold text-slate-900">Allocation Summary</h4>
-                    <p className="mt-1 text-xs text-slate-500">Review the operational impact before saving.</p>
+                  <div className="border-b border-slate-200 px-4 py-2.5">
+                    <h4 className="text-xs font-bold uppercase tracking-wide text-slate-900">Allocation Summary</h4>
+                    <p className="mt-0.5 text-[11px] text-slate-500">Review the operational impact before saving.</p>
                   </div>
 
-                  <div className="space-y-4 p-4">
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-slate-500">Allocated now</span>
-                        <span className="font-bold text-slate-900">{formatMoney(allocationComputed.totalAllocated)}</span>
-                      </div>
-                      <div className="mt-2 flex items-center justify-between text-sm">
-                        <span className="text-slate-500">Remaining in scope</span>
-                        <span className={`font-bold ${allocationComputed.remaining > 0.009 ? "text-amber-600" : "text-emerald-700"}`}>
-                          {formatMoney(allocationComputed.remaining)}
-                        </span>
-                      </div>
-                      <div className="mt-3 h-2 rounded-full bg-slate-100">
+                  <div className="space-y-3 p-4">
+                    <div className="overflow-hidden border border-slate-200">
+                      <table className="w-full border-collapse text-[11px]">
+                        <thead className="bg-[#0B3B2E] text-white">
+                          <tr>
+                            <th className="px-3 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Applied</th>
+                            <th className="px-3 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Unapplied</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr className="bg-white">
+                            <td className="px-3 py-2 align-top font-bold text-slate-900">{formatMoney(allocationComputed.totalAllocated)}</td>
+                            <td className={`px-3 py-2 align-top font-bold ${allocationComputed.isOverAllocated ? "text-red-600" : allocationComputed.remaining > 0.009 ? "text-amber-600" : "text-emerald-700"}`}>
+                              {formatMoney(allocationComputed.remaining)}
+                              {allocationComputed.remaining > 0.009 && (() => {
+                                const labeledTotal = prepaymentWorkspaceLines.reduce((s, l) => s + Number(l.amount || 0), 0);
+                                const isLabeled = Math.abs(labeledTotal - allocationComputed.remaining) <= 0.01 && labeledTotal > 0;
+                                return (
+                                  <p className={`mt-0.5 text-[9px] font-bold uppercase tracking-wide ${isLabeled ? "text-emerald-600" : "text-amber-600"}`}>
+                                    {isLabeled ? "✓ Labeled for auto-apply" : "⚠ Not labeled yet"}
+                                  </p>
+                                );
+                              })()}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <div className="h-1.5 bg-slate-100">
                         <div
-                          className="h-2 rounded-full bg-[#0B3B2E] transition-all"
+                          className={`h-1.5 transition-all ${allocationComputed.isOverAllocated ? "bg-red-500" : "bg-[#0B3B2E]"}`}
                           style={{ width: `${Math.min(100, allocationComputed.editableCap > 0 ? (allocationComputed.totalAllocated / allocationComputed.editableCap) * 100 : 0)}%` }}
                         />
                       </div>
                     </div>
 
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                      <label className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Reason / Audit note</label>
+                    {allocationWillPostGLEntry && (
+                      <div className="flex items-start gap-2 border-l-2 border-blue-400 bg-blue-50 px-3 py-2 text-[11px] text-blue-800">
+                        <FaInfoCircle size={11} className="mt-0.5 shrink-0" />
+                        <span>Saving will post a new GL journal entry moving <b>{formatMoney(allocationComputed.totalAdded)}</b> from Unapplied Receipts to the selected invoices.</span>
+                      </div>
+                    )}
+
+                    <div className="border border-slate-200 bg-white p-3">
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Reason / Audit Note</label>
                       <textarea
                         rows={4}
                         value={allocationReason}
                         onChange={(e) => setAllocationReason(e.target.value)}
-                        className="mt-2 w-full border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
+                        className="mt-1.5 w-full border border-slate-300 bg-white px-2.5 py-2 text-[11px] text-slate-800 outline-none focus:border-[#0B3B2E]"
                         placeholder="Example: Reassign utility settlement to the correct invoice for landlord statement continuity."
                       />
                     </div>
 
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Lines preview</p>
-                      <div className="mt-3 space-y-2">
-                        {allocationComputed.rows.length > 0 ? allocationComputed.rows.map((row) => {
-                          const previewUnitLabel = getUnitLabel(unitLookup.get(String(row.option?.unit || "")));
-                          return (
-                          <div key={`${row.invoiceId}-${row.index}`} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-semibold text-slate-900">{row.option?.invoiceNumber || row.option?.description || row.invoiceId}</p>
-                                <p className="text-[11px] text-slate-500">{getAllocationGroupLabel(row.option?.priorityGroup)}{row.option?.utilityType ? ` · ${row.option.utilityType}` : ""}{previewUnitLabel ? ` · ${previewUnitLabel}` : ""}</p>
-                              </div>
-                              <div className="text-right text-sm font-bold text-slate-900">{formatMoney(row.appliedAmount)}</div>
-                            </div>
-                          </div>
-                          );
-                        }) : (
-                          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-xs text-slate-500">No allocation lines selected yet.</div>
-                        )}
+                    {allocationLastChange && (
+                      <div className="border border-slate-200 bg-white p-3 text-[11px] text-slate-500">
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Previous Change</p>
+                        <p className="mt-1">
+                          {fmtDate(allocationLastChange.at)}{allocationLastChange.by ? ` · ${allocationLastChange.by}` : ""}
+                        </p>
+                        {allocationLastChange.reason && <p className="mt-0.5 italic text-slate-400">"{allocationLastChange.reason}"</p>}
                       </div>
+                    )}
+
+                    <div className="overflow-hidden border border-slate-200">
+                      {allocationComputed.rows.length > 0 ? (
+                        <table className="w-full border-collapse text-[11px]">
+                          <thead className="bg-[#0B3B2E] text-white">
+                            <tr>
+                              <th className="px-3 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Lines Preview</th>
+                              <th className="px-3 py-1.5 text-right text-[9px] font-black uppercase tracking-widest">Amount</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {allocationComputed.rows.map((row) => {
+                              const previewUnitLabel = getUnitLabel(unitLookup.get(String(row.option?.unit || "")));
+                              const oneLiner = [
+                                row.option?.invoiceNumber || row.option?.description || row.invoiceId,
+                                getAllocationGroupLabel(row.option?.priorityGroup),
+                                row.option?.utilityType || "",
+                                previewUnitLabel,
+                              ].filter(Boolean).join(" · ");
+                              return (
+                                <tr key={`${row.invoiceId}-${row.index}`} className="border-b border-gray-100 bg-white last:border-0">
+                                  <td className="max-w-0 truncate px-3 py-1.5 font-semibold text-slate-800">{oneLiner}</td>
+                                  <td className="whitespace-nowrap px-3 py-1.5 text-right font-bold text-slate-900">{formatMoney(row.appliedAmount)}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      ) : (
+                        <p className="px-3 py-2.5 text-[11px] text-slate-400">No allocation lines selected yet.</p>
+                      )}
                     </div>
                   </div>
                 </div>
               </div>
             )}
 
-            <div className="flex flex-shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+            <div className="flex flex-shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5">
+              {allocationSaveBlockReason && (
+                <span className="mr-auto text-[11px] font-semibold text-red-600">{allocationSaveBlockReason}</span>
+              )}
               <button
-                onClick={closeAllocationDrawer}
-                className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold uppercase tracking-wide text-slate-700 hover:bg-slate-100"
+                type="button"
+                onClick={handleCloseAllocationDrawer}
+                className="border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-700 hover:bg-slate-100"
               >
                 Close
               </button>
-              <button
-                onClick={handleSaveAllocations}
-                disabled={allocationLoading || allocationSaving}
-                className="inline-flex items-center gap-2 bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <FaSave /> {allocationSaving ? "Saving..." : "Save Allocations"}
-              </button>
+              {canReallocateReceipt && (
+                <button
+                  type="button"
+                  onClick={handleSaveAllocations}
+                  disabled={allocationLoading || allocationSaving || Boolean(allocationSaveBlockReason)}
+                  title={allocationSaveBlockReason || undefined}
+                  className="inline-flex items-center gap-2 bg-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <FaSave size={11} /> {allocationSaving ? "Saving..." : "Save Allocations"}
+                </button>
+              )}
             </div>
           </div>
         </div>

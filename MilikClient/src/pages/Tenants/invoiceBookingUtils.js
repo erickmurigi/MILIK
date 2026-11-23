@@ -102,9 +102,9 @@ export const getDaysInMonth = (month, year) => new Date(Number(year), Number(mon
 const toPeriodDateString = (year, month, day) =>
   `${String(Number(year)).padStart(4, "0")}-${String(Number(month) + 1).padStart(2, "0")}-${String(Number(day)).padStart(2, "0")}`;
 
-export const normalizeDueDay = (value, month, year) => {
+export const normalizeDueDay = (value, month, year, fallbackDay = 5) => {
   const parsed = Number(value);
-  const safeDay = Number.isFinite(parsed) ? Math.trunc(parsed) : 5;
+  const safeDay = Number.isFinite(parsed) ? Math.trunc(parsed) : fallbackDay;
   return Math.min(Math.max(safeDay, 1), getDaysInMonth(month, year));
 };
 
@@ -112,6 +112,18 @@ export const getStartOfPeriod = (month, year) => toPeriodDateString(year, month,
 
 export const getDueDateForPeriod = (month, year, dueDay = 5) =>
   toPeriodDateString(year, month, normalizeDueDay(dueDay, month, year));
+
+// "5" -> "5th", "21" -> "21st", "12" -> "12th" — used to label the configured default due day.
+export const getOrdinal = (day) => {
+  const n = Number(day) || 0;
+  if (n % 100 >= 11 && n % 100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1: return `${n}st`;
+    case 2: return `${n}nd`;
+    case 3: return `${n}rd`;
+    default: return `${n}th`;
+  }
+};
 
 export const isFutureBillingPeriod = (month, year) => {
   const parsedMonth = Number(month);

@@ -9,16 +9,24 @@
  * Accounts used:
  *   [cashbook]  — Actual bank/cash account chosen at payment time (Dr side for receipts)
  *   1311 — Property Sale Receipts Control   (asset)    fallback Dr when no cashbook provided
- *   2150 — Buyer Deposit Held               (liability) Dr/Cr for deposit staging; moves to 4410 on deal close
+ *   2150 — Buyer Deposit Held               (liability) Dr/Cr for deposit staging on a NO-OWNER deal only;
+ *          moves to 4410 on deal close. An owner-linked deal's buyer money never touches this or 4410 at
+ *          all — see 2185 below, which is its credit side from the moment the payment is received.
  *   2180 — Agent Commission Payable          (liability) accrued commission owed to agents
  *   2141 — Withholding Tax Payable           (liability) tax held back from the commission at payout (Cr)
- *   4410 — Property Sale Revenue             (income)   credit side for non-deposit payments; recognised from 2150 at close
+ *   4410 — Property Sale Revenue             (income)   credit side for a NO-OWNER deal's non-deposit
+ *          payments only; recognised from 2150 at close. Never used for an owner-linked deal — the
+ *          proceeds there are the owner's, not the company's, and only the commission (4430) is.
  *   4420 — Forfeited Deposit Income          (income)   Cr when a non-refundable deposit is retained on deal cancel
  *   5220 — Stamp Duty / Transfer Costs       (expense)  Dr when stamp duty is paid at deal close
  *   5320 — Property Sale Commission Expense  (expense)  debit side for commission accrual (no owner on the deal)
  *   5321 — Agent Commission Disbursements    (liability) fallback Cr when no cashbook provided at payout
- *   2185 — Owner Clearing / Payable          (liability) owner-linked deals: replaces 5320 as the debit side for
- *          both broker commission accrual and the company's own commission recognition
+ *   2185 — Owner Clearing / Payable          (liability) owner-linked deals: this is where the buyer's
+ *          money actually lands (Cr, in place of 2150/4410, on every purchase_price payment — see
+ *          postPropertySalePaymentLedger), and it also replaces 5320 as the debit side for both broker
+ *          commission accrual and the company's own commission recognition, and is debited again by
+ *          postSaleOwnerPayout when the owner is actually paid — so it nets to zero exactly when the
+ *          owner's claim is fully settled, instead of carrying the gross sale price as company revenue
  *   4430 — Commission Income — Agency Fees   (income)   Cr for the company's own commission — immediately, for a
  *          tier whose deal has no advocate-trust money (the company already holds the cash); deferred via 2186
  *          for a tier whose deal DOES have advocate-trust money, until postAgencyCommissionPayout
@@ -40,9 +48,13 @@ import mongoose from "mongoose";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
 import SaleSettings from "../models/SaleSettings.js";
+import SaleDeal from "../models/SaleDeal.js";
+import SaleListing from "../models/SaleListing.js";
+import SaleProject from "../models/SaleProject.js";
 import { postEntry, postEntries, postReversal } from "../../../services/ledgerPostingService.js";
 import { resolveWhtPayableAccount } from "../../../services/withholdingTaxService.js";
 import { resolveOutputVatAccount } from "../../../services/taxCalculationService.js";
+import { aggregateChartOfAccountBalances } from "../../../services/chartAccountAggregationService.js";
 import { round2 } from "../../../utils/math.js";
 import { dealAdvocateTrustBalance } from "./dealProgress.js";
 import { loadChargeTypesByCode } from "./chargeTypes.js";
@@ -119,6 +131,18 @@ const withGLTransaction = async (fn) => {
   } finally {
     await session.endSession();
   }
+};
+
+// Every posting/reversal function in this file must call this once, after its own GL writes have
+// committed, naming every account it touched — otherwise the Chart of Accounts' stored `balance` (what
+// Trial Balance, Balance Sheet, and the Chart of Accounts list all read) silently drifts from the ledger
+// the moment a later posting (e.g. a payout) changes an account's balance without anyone re-aggregating
+// it. Deliberately called OUTSIDE any withGLTransaction session — aggregating from inside an open
+// transaction would read pre-commit state and cache the wrong (stale) number.
+const syncAccountBalances = (businessId, accountIds) => {
+  const ids = [...new Set((accountIds || []).filter(Boolean).map(String))];
+  if (!businessId || !ids.length) return Promise.resolve();
+  return aggregateChartOfAccountBalances(businessId, ids);
 };
 
 // ─── Account resolution ───────────────────────────────────────────────────────
@@ -236,12 +260,33 @@ export const resolveWhtHandler = async (businessId, advocateDoc) => {
   return settings?.advocateDefaults?.whtHandledBy || "agent";
 };
 
+// Resolves the SaleOwner a deal's buyer-money belongs to (null for a deal the company sells as its own
+// stock, or holds no owner-linked claim). An owner-linked, non-deposit-only deal is the company selling
+// ON THE OWNER'S BEHALF: the buyer's payment is never the company's own revenue, only the commission
+// later earned from it is (postPropertySaleCommissionAccrual's "hasOwner" branch already treats 2185 as
+// this same owner's claim, debited there instead of the Commission Expense account) — so the payment
+// itself must credit that SAME 2185 claim, not 4410/2150, or the company's Income Statement would show
+// the owner's entire gross sale proceeds as its own income. A deposit-only deal's buyer pays the
+// programme directly and never reaches this function at all (depositOnlyService never creates a
+// SalePayment for one) — the collectionMode check here is defense in depth, not the only guard.
+// Not cached like resolvePSAccount's fixed system accounts: a project's owner can change, and payment
+// posting isn't a hot enough path to need it.
+const resolveDealOwnerId = async (businessId, dealId) => {
+  const deal = await SaleDeal.findOne({ _id: dealId, business: businessId }).select("listing collectionMode").lean();
+  if (!deal?.listing || deal.collectionMode === "deposit_only") return null;
+  const listing = await SaleListing.findOne({ _id: deal.listing, business: businessId }).select("project").lean();
+  if (!listing?.project) return null;
+  const project = await SaleProject.findOne({ _id: listing.project, business: businessId }).select("owner").lean();
+  return project?.owner || null;
+};
+
 // ─── Payment received ─────────────────────────────────────────────────────────
 //
 // purchase_price allocation (or the whole payment, when unallocated — every payment that predates
 // this feature, and every payment on a deal with no additionalCharges):
-//   Deposits:  Dr Cashbook (or 1311) / Cr 2150 Buyer Deposit Held
-//   All other: Dr Cashbook (or 1311) / Cr 4410 Property Sale Revenue
+//   Owner-linked deal (any collection progress): Dr Cashbook (or 1311/1314) / Cr 2185 Owner Clearing
+//   No owner, deposit:  Dr Cashbook (or 1311) / Cr 2150 Buyer Deposit Held
+//   No owner, all other: Dr Cashbook (or 1311) / Cr 4410 Property Sale Revenue
 // Any OTHER charge-type allocation (SaleSettings.saleChargeTypes):
 //   treatment "deposit_liability": Dr Cashbook (or 1311/1314) / Cr 2160 Other Customer Charges Held
 //   treatment "fee_income":        Dr Cashbook (or 1311/1314) / Cr 4440 Other Sale Fee Income
@@ -267,6 +312,7 @@ export const postPropertySalePaymentLedger = async ({ businessId, payment, userI
 
   const isDeposit = payment.paymentType === "deposit";
   const isAdvocateTrust = payment.collectionMethod === "advocate_trust";
+  const ownerId = await resolveDealOwnerId(businessId, payment.deal);
   const { start, end } = dayRange(payment.paymentDate || payment.createdAt);
 
   // This fallback — a single implicit purchase_price allocation for the full amount — is the entire
@@ -306,6 +352,8 @@ export const postPropertySalePaymentLedger = async ({ businessId, payment, userI
     allowUnscoped: true,
   });
 
+  const touchedAccountIds = new Set([String(debitAcc._id)]);
+
   // Sequential inside ONE transaction, across every allocation's leg pair — see withGLTransaction's
   // comment for why concurrent, un-transacted postEntry calls are unsafe; the same reasoning extends
   // to posting N pairs instead of 1.
@@ -316,8 +364,12 @@ export const postPropertySalePaymentLedger = async ({ businessId, payment, userI
 
       let creditAcc; let notes;
       if (alloc.chargeType === "purchase_price") {
-        creditAcc = await resolvePSAccount(businessId, isDeposit ? "2150" : "4410");
-        notes = isDeposit ? `Buyer deposit held — ${ref}` : `Property sale ${typeLabel} revenue — ${ref}`;
+        creditAcc = ownerId
+          ? await resolvePSAccount(businessId, "2185")
+          : await resolvePSAccount(businessId, isDeposit ? "2150" : "4410");
+        notes = ownerId
+          ? `Buyer ${typeLabel} collected on owner's behalf — ${ref}`
+          : isDeposit ? `Buyer deposit held — ${ref}` : `Property sale ${typeLabel} revenue — ${ref}`;
       } else if (alloc.chargeType === "unapplied") {
         creditAcc = await resolvePSAccount(businessId, "2165");
         notes = `Unapplied / advance credit held — ${ref}`;
@@ -326,6 +378,7 @@ export const postPropertySalePaymentLedger = async ({ businessId, payment, userI
         creditAcc = await resolvePSAccount(businessId, def?.treatment === "fee_income" ? "4440" : "2160");
         notes = `${def?.name || alloc.chargeType} ${def?.treatment === "fee_income" ? "received" : "held"} — ${ref}`;
       }
+      touchedAccountIds.add(String(creditAcc._id));
 
       const base = baseFor(new mongoose.Types.ObjectId());
       const dimensions = { ...dealDimensions(payment), saleChargeType: alloc.chargeType };
@@ -333,6 +386,7 @@ export const postPropertySalePaymentLedger = async ({ businessId, payment, userI
       await postEntry({ ...base, accountId: creditAcc._id, direction: "credit", amount: legAmount, notes, dimensions, session });
     }
   });
+  await syncAccountBalances(businessId, [...touchedAccountIds]);
 };
 
 // ─── Payment void — reverse GL entries ───────────────────────────────────────
@@ -356,6 +410,7 @@ export const reversePropertySalePaymentLedger = async ({ businessId, payment, us
       await postReversal({ entryId: entry._id, reason, userId, session });
     }
   });
+  await syncAccountBalances(businessId, entries.map((e) => e.accountId));
 };
 
 // ─── Deposit transfer to revenue — called at deal close ───────────────────────
@@ -412,16 +467,30 @@ export const transferDepositToRevenue = async ({ businessId, payment, userId }) 
     await postEntry({ ...base, accountId: depositHeldAcc._id, direction: "debit",  amount, notes: `Deposit released to revenue on deal close — ${ref}`, session });
     await postEntry({ ...base, accountId: revenueAcc._id,     direction: "credit", amount, notes: `Property sale revenue recognised from deposit — ${ref}`, session });
   });
+  await syncAccountBalances(businessId, [depositHeldAcc._id, revenueAcc._id]);
 };
 
 // ─── Deposit forfeiture — called when non-refundable deposit is retained ──────
 //
-// Converts held deposit to forfeited income on deal cancellation.
+// No-owner deal: converts the held deposit to the COMPANY's own forfeited income.
 //   Dr 2150 Buyer Deposit Held / Cr 4420 Forfeited Deposit Income
-
+//
+// Owner-linked deal: a DELIBERATE no-op, not a routing accident. The deposit was never posted to 2150
+// at all — postPropertySalePaymentLedger credits 2185 Owner Clearing for it directly, the same claim the
+// owner's commission is debited against — so "forfeiting" it is just the buyer not getting it back; the
+// money stays exactly where it already correctly is, owed to the OWNER (not the company), to be paid out
+// the same way as any other proceeds via postSaleOwnerPayout. cancelDeal already reverses the owner's
+// (and broker's) commission accrual before this runs, so the company recognizes none of it as its own —
+// consistent with "the deal never completed, so no commission was ever truly earned on it", the same
+// policy that reversal already enforces. If a company's agreement with a specific owner says the agency
+// keeps some or all of a forfeited deposit instead, that is a manual journal entry — this function has no
+// per-owner terms to decide that from.
 export const forfeitDepositIncome = async ({ businessId, payment, userId, reason }) => {
   const amount = round2(Number(payment.amount || 0));
   if (amount <= 0) return;
+
+  const ownerId = await resolveDealOwnerId(businessId, payment.deal);
+  if (ownerId) return;
 
   // Only forfeit if the deposit was actually posted to 2150
   const depositHeldAcc = await resolvePSAccount(businessId, "2150");
@@ -432,7 +501,7 @@ export const forfeitDepositIncome = async ({ businessId, payment, userId, reason
     accountId: depositHeldAcc._id,
     status: { $nin: ["reversed", "void"] },
   }).lean();
-  if (!depositHeldEntry) return; // nothing posted to 2150 — skip
+  if (!depositHeldEntry) return; // legacy entry posted directly to 4410, or nothing posted to 2150 — skip
 
   const [existing, forfeitAcc] = await Promise.all([
     FinancialLedgerEntry.countDocuments({
@@ -469,6 +538,7 @@ export const forfeitDepositIncome = async ({ businessId, payment, userId, reason
     await postEntry({ ...base, accountId: depositHeldAcc._id, direction: "debit",  amount, notes: msg, session });
     await postEntry({ ...base, accountId: forfeitAcc._id,     direction: "credit", amount, notes: msg, session });
   });
+  await syncAccountBalances(businessId, [depositHeldAcc._id, forfeitAcc._id]);
 };
 
 // ─── Stamp duty / transfer costs — called at deal close ───────────────────────
@@ -519,6 +589,7 @@ export const postStampDutyEntry = async ({ businessId, dealId, amount, cashbookA
     await postEntry({ ...base, accountId: stampDutyAcc._id, direction: "debit",  amount: amountRounded, notes: `Stamp duty / transfer costs — deal ${dealId}`, session });
     await postEntry({ ...base, accountId: creditAcc._id,    direction: "credit", amount: amountRounded, notes: `Stamp duty payment — deal ${dealId}`, session });
   });
+  await syncAccountBalances(businessId, [stampDutyAcc._id, creditAcc._id]);
 };
 
 // ─── Commission accrual — Dr Commission Expense (or Owner Clearing, if the deal has an owner) / Cr Commission Payable ───
@@ -574,6 +645,7 @@ export const postPropertySaleCommissionAccrual = async ({ businessId, commission
     { ...base, accountId: expenseAcc._id, direction: "debit",  amount, notes: `Agent commission accrued — ${ref}` },
     { ...base, accountId: payableAcc._id, direction: "credit", amount, notes: `Agent commission payable — ${ref}` },
   ]);
+  await syncAccountBalances(businessId, [expenseAcc._id, payableAcc._id]);
 };
 
 // ─── Commission payout — accrual + payable clearance ─────────────────────────
@@ -671,6 +743,7 @@ export const postPropertySaleCommissionPayout = async ({ businessId, commission,
       ? [{ ...base, accountId: whtAcc._id, direction: "credit", amount: whtAmount, notes: `Withholding tax on agent commission — ${ref}`, metadata: { postingRole: "wht_payable", whtRate: commission.whtRate } }]
       : []),
   ]);
+  await syncAccountBalances(businessId, [payableAcc._id, creditAcc._id, whtAcc?._id]);
 };
 
 // ─── Commission reversal — when cancelled after accrual ──────────────────────
@@ -693,6 +766,7 @@ export const reversePropertySaleCommissionAccrual = async ({ businessId, commiss
       await postReversal({ entryId: entry._id, reason: msg, userId, session });
     }
   });
+  await syncAccountBalances(businessId, entries.map((e) => e.accountId));
 };
 
 // ─── Commission payout reversal ───────────────────────────────────────────────
@@ -723,6 +797,7 @@ export const reversePropertySaleCommissionPayout = async ({ businessId, commissi
       await postReversal({ entryId: entry._id, reason: msg, userId, session });
     }
   });
+  await syncAccountBalances(businessId, payoutEntries.map((e) => e.accountId));
 };
 
 // ─── Staged/tiered commission release ─────────────────────────────────────────
@@ -748,6 +823,7 @@ const reverseEntriesFor = async ({ businessId, sourceTransactionType, sourceTran
       await postReversal({ entryId: entry._id, reason, userId, session });
     }
   });
+  await syncAccountBalances(businessId, entries.map((e) => e.accountId));
 };
 
 // Broker commission tier — Dr Commission Expense (or Owner Clearing) / Cr Commission Payable
@@ -785,6 +861,7 @@ export const postPropertySaleCommissionTierRelease = async ({ businessId, commis
     { ...base, accountId: expenseAcc._id, direction: "debit",  amount, notes: `Agent commission tier released (${tierRelease.thresholdPct}% paid) — ${ref}` },
     { ...base, accountId: payableAcc._id, direction: "credit", amount, notes: `Agent commission payable — ${ref}` },
   ]);
+  await syncAccountBalances(businessId, [expenseAcc._id, payableAcc._id]);
 };
 
 export const reversePropertySaleCommissionTierRelease = async ({ businessId, commission, tierRelease, userId, reason }) =>
@@ -848,6 +925,7 @@ export const postPropertySaleOwnerCommissionTierRelease = async ({ businessId, o
     { ...base, accountId: clearingAcc._id, direction: "debit",  amount, notes: `Owner commission tier recognized (${tierRelease.thresholdPct}% paid) — ${ref}` },
     { ...base, accountId: creditAcc._id,   direction: "credit", amount, notes: isDeferred ? `Commission income deferred pending advocate payout — ${ref}` : `Commission income — ${ref}` },
   ]);
+  await syncAccountBalances(businessId, [clearingAcc._id, creditAcc._id]);
 };
 
 // ─── Deposit-only deals: agency commission as a receivable from the owner ─────────────────────────────
@@ -887,6 +965,7 @@ const postDepositOnlyCommissionEarned = async ({ businessId, ownerCommission, ti
     { ...base, accountId: incomeAcc._id,     direction: "credit", amount, notes: `Commission income — ${ref}` },
     ...(vat > 0 ? [{ ...base, accountId: vatAcc._id, direction: "credit", amount: vat, notes: `Output VAT on agency commission — ${ref}` }] : []),
   ]);
+  await syncAccountBalances(businessId, [receivableAcc._id, incomeAcc._id, vatAcc?._id]);
 };
 
 // Owner pays (any time, any breakdown). Matching to commissions later never posts again.
@@ -925,6 +1004,7 @@ export const postCommissionReceipt = async ({ businessId, receipt, userId }) => 
     ...(wht > 0 ? [{ ...base, accountId: whtAcc._id, direction: "debit", amount: wht, notes: `WHT withheld by payer — ${ref}` }] : []),
     { ...base, accountId: receivableAcc._id, direction: "credit", amount: gross, notes: `Agency commission receivable cleared — ${ref}` },
   ]);
+  await syncAccountBalances(businessId, [cashAcc._id, whtAcc?._id, receivableAcc._id]);
 };
 
 export const reverseCommissionReceipt = async ({ businessId, receipt, userId, reason }) =>
@@ -965,6 +1045,7 @@ export const postCommissionWriteOff = async ({ businessId, ownerCommission, amou
     { ...base, accountId: badDebtAcc._id,    direction: "debit",  amount: value, notes: msg },
     { ...base, accountId: receivableAcc._id, direction: "credit", amount: value, notes: msg },
   ]);
+  await syncAccountBalances(businessId, [badDebtAcc._id, receivableAcc._id]);
 };
 
 export const reversePropertySaleOwnerCommissionTierRelease = async ({ businessId, ownerCommission, tierRelease, userId, reason }) =>
@@ -1028,6 +1109,7 @@ export const postAgencyCommissionPayout = async ({ businessId, payout, userId, c
     { ...base, accountId: debitAcc._id,    direction: "debit",  amount, notes: `Agency commission received from advocate — ${ref}` },
     { ...base, accountId: trustAcc._id,    direction: "credit", amount, notes: `Advocate trust receivable cleared — ${ref}` },
   ]);
+  await syncAccountBalances(businessId, [deferredAcc._id, incomeAcc._id, debitAcc._id, trustAcc._id]);
 };
 
 export const reverseAgencyCommissionPayout = async ({ businessId, payout, userId, reason }) =>
@@ -1080,6 +1162,7 @@ export const postPropertySaleCommissionClawbackReceivable = async ({ businessId,
     { ...base, accountId: receivableAcc._id, direction: "debit",  amount, notes: msg },
     { ...base, accountId: expenseAcc._id,    direction: "credit", amount, notes: msg },
   ]);
+  await syncAccountBalances(businessId, [receivableAcc._id, expenseAcc._id]);
 };
 
 // ─── Clawback correction on cancellation — commission already (partially) paid out in cash ──────────
@@ -1127,6 +1210,7 @@ export const postPropertySaleCommissionClawbackOnCancellation = async ({ busines
     { ...base, accountId: receivableAcc._id, direction: "debit",  amount: clawbackAmount, notes: msg },
     { ...base, accountId: payableAcc._id,    direction: "credit", amount: clawbackAmount, notes: msg },
   ]);
+  await syncAccountBalances(businessId, [receivableAcc._id, payableAcc._id]);
 };
 
 // ─── Advocate recharge remittance — direct cash settlement of 1313 Owner Expense Recoverable ────────
@@ -1173,6 +1257,7 @@ export const postAdvocateRechargeRemittance = async ({ businessId, remittance, u
     { ...base, accountId: debitAcc._id,       direction: "debit",  amount, notes: `Advocate recharge remittance received — ${ref}` },
     { ...base, accountId: recoverableAcc._id, direction: "credit", amount, notes: `Owner expense recoverable settled by advocate — ${ref}` },
   ]);
+  await syncAccountBalances(businessId, [debitAcc._id, recoverableAcc._id]);
 };
 
 export const reverseAdvocateRechargeRemittance = async ({ businessId, remittance, userId, reason }) =>
@@ -1239,6 +1324,7 @@ export const postSaleOwnerPayout = async ({ businessId, payout, userId, cashbook
     { ...base, accountId: clearingAcc._id, direction: "debit",  amount, notes: `Owner net proceeds paid out — ${ref}${cgtNote}` },
     { ...base, accountId: creditAcc._id,   direction: "credit", amount, notes: (isAdvocateTrust ? `Advocate trust receivable cleared — owner payout ${ref}` : `Owner payout disbursed — ${ref}`) + cgtNote },
   ]);
+  await syncAccountBalances(businessId, [clearingAcc._id, creditAcc._id]);
 };
 
 export const reverseSaleOwnerPayout = async ({ businessId, payout, userId, reason }) =>

@@ -693,13 +693,14 @@ const buildStatementSnapshotPayload = (statement, payload = {}) => {
   return {
     statementType: payload.statementType || "final",
     totalRentInvoiced: numberOrZero(payload.totalRentInvoiced ?? summary.rentInvoiced ?? totals.invoicedRent),
+    // Rent only — NOT rent + utilities (the old fallback here added utilityPaid/paidGarbage/paidWater
+    // on top of paidRent, silently inflating this field above what landlordStatementService's own
+    // `summary.totalRentReceived` says, which is the same rent-only figure the commission base, the
+    // PDF, and every other correct reader of this statement use). summary.totalRentReceived is this
+    // statement's authoritative rent-received figure; totals.paidRent is the last-resort fallback for a
+    // payload that somehow carries neither.
     totalRentReceived: numberOrZero(
-      payload.totalRentReceived ??
-        numberOrZero(totals.paidRent) +
-        numberOrZero(totals.utilityPaid) +
-        (numberOrZero(totals.utilityPaid) > 0
-          ? 0
-          : numberOrZero(totals.paidGarbage) + numberOrZero(totals.paidWater))
+      payload.totalRentReceived ?? summary.totalRentReceived ?? totals.paidRent
     ),
     totalRentReceivedByManager: numberOrZero(payload.totalRentReceivedByManager ?? summary.managerCollections),
     totalRentReceivedByLandlord: numberOrZero(

@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { escapeRegex } from "../../utils/escapeRegex.js";
 import JournalEntry from "../../models/JournalEntry.js";
 import SequenceCounter from "../../models/SequenceCounter.js";
+import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import PaymentVoucher from "../../models/PaymentVoucher.js";
@@ -114,12 +115,13 @@ const resolveJournalLandlordId = async ({ businessId, payload = {} }) => {
 };
 
 const generateJournalNo = async (businessId) => {
+  const { journalPrefix } = await getPmsBillingSettings(businessId);
   const counter = await SequenceCounter.findOneAndUpdate(
     { business: businessId, key: "journal_no" },
     { $setOnInsert: { business: businessId, key: "journal_no" }, $inc: { sequence: 1 } },
     { new: true, upsert: true }
   ).lean();
-  return `JRN${String(counter.sequence).padStart(4, "0")}`;
+  return `${journalPrefix}${String(counter.sequence).padStart(4, "0")}`;
 };
 
 const ensurePostingAccount = async ({ businessId, accountId, label }) => {

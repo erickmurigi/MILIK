@@ -6,7 +6,7 @@ const inspectionSchema = new mongoose.Schema(
     property: { type: mongoose.Schema.Types.ObjectId, ref: "Property", required: true, index: true },
     unit: { type: mongoose.Schema.Types.ObjectId, ref: "Unit", default: null, index: true },
     tenant: { type: mongoose.Schema.Types.ObjectId, ref: "Tenant", default: null, index: true },
-    inspectionNumber: { type: String, trim: true, default: "", index: true },
+    inspectionNumber: { type: String, trim: true, default: "" },
     type: {
       type: String,
       enum: ["routine", "move_in", "move_out", "safety", "emergency", "custom"],
@@ -38,5 +38,9 @@ inspectionSchema.index({ business: 1, status: 1, type: 1 });
 // Covers status filter + the controller's { scheduledDate: -1, createdAt: -1 } sort in one pass
 inspectionSchema.index({ business: 1, status: 1, scheduledDate: -1, createdAt: -1 });
 inspectionSchema.index({ business: 1, unit: 1 });
+// inspectionNumber is now a real per-business sequence (SequenceCounter-backed), with
+// uniqueness already guaranteed at generation time — kept non-unique at the DB level since
+// older records may still hold the legacy blank/timestamp-based values this replaces.
+inspectionSchema.index({ business: 1, inspectionNumber: 1 });
 
 export default mongoose.model("Inspection", inspectionSchema);

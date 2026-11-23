@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 import Inspection from "../../models/Inspection.js";
+import SequenceCounter from "../../models/SequenceCounter.js";
+import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import { emitToCompany } from "../../utils/socketManager.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
@@ -11,7 +13,15 @@ const scopedInspectionQuery = (req, id) => {
   return { _id: id, business };
 };
 
-const buildInspectionNumber = () => `INSP-${Date.now().toString().slice(-8)}`;
+const buildInspectionNumber = async (businessId) => {
+  const { inspectionPrefix } = await getPmsBillingSettings(businessId);
+  const counter = await SequenceCounter.findOneAndUpdate(
+    { business: String(businessId), key: "inspection_no" },
+    { $inc: { sequence: 1 } },
+    { upsert: true, new: true }
+  ).lean();
+  return `${inspectionPrefix}-${String(counter.sequence).padStart(5, "0")}`;
+};
 
 export const createInspection = async (req, res, next) => {
   try {
@@ -27,7 +37,7 @@ export const createInspection = async (req, res, next) => {
     const payload = {
       ...safeCreate,
       business,
-      inspectionNumber: String(req.body?.inspectionNumber || "").trim() || buildInspectionNumber(),
+      inspectionNumber: String(req.body?.inspectionNumber || "").trim() || await buildInspectionNumber(business),
     };
 
     const created = await Inspection.create(payload);

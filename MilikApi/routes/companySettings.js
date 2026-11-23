@@ -36,6 +36,8 @@ import {
   updateExpenseApprovalSettings,
   updateTerminology,
   updatePmsBillingPrefixes,
+  updateInvoiceDueDateSettings,
+  updateReceiptAllocationPriority,
 } from "../controllers/propertyController/companySettings.js";
 import { processAutoRentInvoices } from "../services/autoRentInvoicingService.js";
 import { verifyUser, verifySetupAccess, canAccessCompanyId } from "../controllers/verifyToken.js";
@@ -123,6 +125,8 @@ router.patch("/:businessId/terminology", verifySetupAccess, updateTerminology);
 
 // PMS Document Numbering Prefixes — setup/admin only
 router.put("/:businessId/pms-billing-prefixes", verifySetupAccess, updatePmsBillingPrefixes);
+router.put("/:businessId/invoice-due-date-settings", verifySetupAccess, updateInvoiceDueDateSettings);
+router.put("/:businessId/receipt-allocation-priority", verifySetupAccess, updateReceiptAllocationPriority);
 
 // Auto Invoicing — setup/admin only
 router.put("/:businessId/auto-invoicing", verifySetupAccess, updateAutoInvoicing);

@@ -94,6 +94,7 @@ import {
   getBookingTaxSelection,
   resolveBookingDateOverride,
   getTenantDisplayName,
+  getOrdinal,
 } from "./invoiceBookingUtils";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
@@ -725,6 +726,8 @@ const RentalInvoices = ({ initialOpenSingleBooking = false }) => {
     return { currentBookingMonth: d.getMonth(), currentBookingYear: d.getFullYear() };
   }, []);
 
+  // dueDay below is only the pre-load placeholder — replaced once company settings finish
+  // loading by the one-time effect further down, so it never actually settles on a bare 5.
   const [batchBookingForm, setBatchBookingForm] = useState({
     propertyId: "all",
     month: currentBookingMonth,
@@ -754,6 +757,10 @@ const RentalInvoices = ({ initialOpenSingleBooking = false }) => {
   const storedSettings = useSelector(selectCompanySettings);
   const companyTaxConfig = storedSettings || null;
   const companyBillingPeriods = Array.isArray(storedSettings?.billingPeriods) ? storedSettings.billingPeriods : EMPTY_ARRAY;
+  const configuredDefaultDueDay = useMemo(() => {
+    const day = Number(storedSettings?.invoiceDueDateSettings?.defaultDueDay);
+    return Number.isFinite(day) && day >= 1 && day <= 28 ? day : 5;
+  }, [storedSettings]);
   const [leases, setLeases] = useState([]);
 
   const normalizedTaxConfig = useMemo(
@@ -809,6 +816,14 @@ const RentalInvoices = ({ initialOpenSingleBooking = false }) => {
     });
   }, [batchBookingForm.month, batchBookingForm.year]);
 
+  // Applies the company's configured default due day exactly once, the moment settings finish
+  // loading — never again afterward, so a user's own edit to the field is never overwritten.
+  const defaultDueDayAppliedRef = useRef(false);
+  useEffect(() => {
+    if (defaultDueDayAppliedRef.current || !storedSettings) return;
+    defaultDueDayAppliedRef.current = true;
+    setBatchBookingForm((prev) => ({ ...prev, dueDay: configuredDefaultDueDay }));
+  }, [storedSettings, configuredDefaultDueDay]);
 
   useEffect(() => {
     if (currentCompany?._id) dispatch(fetchCompanySettings(currentCompany._id));
@@ -1481,7 +1496,7 @@ const visibleInvoiceKeys = useMemo(
     categoryOverride = null,
     month,
     year,
-    dueDay = 5,
+    dueDay = configuredDefaultDueDay,
     description,
     metadata,
     taxSelection = null,
@@ -1676,7 +1691,7 @@ const createInvoiceForTenant = async (
   targetTenant,
   month,
   year,
-  dueDay = 5,
+  dueDay = configuredDefaultDueDay,
   billingMode = "combined",
   taxSelection = null,
   bookingDateOverride = null,
@@ -1837,7 +1852,7 @@ const createInvoiceForTenant = async (
     const selectedPropertyId = batchBookingForm.propertyId;
     const month = Number(batchBookingForm.month);
     const year = Number(batchBookingForm.year);
-    const dueDay = Number(batchBookingForm.dueDay || 5);
+    const dueDay = Number(batchBookingForm.dueDay || configuredDefaultDueDay);
     const selectedTaxSelection = getBookingTaxSelection(batchBookingForm);
     const batchBookingDateOverride = resolveBookingDateOverride(batchBookingForm);
     const normalizedBatchBillingMode = normalizeBillingMode(batchBookingForm.billingMode);
@@ -2570,10 +2585,10 @@ const createInvoiceForTenant = async (
                     />
                     <button
                       type="button"
-                      onClick={() => setBatchBookingForm((prev) => ({ ...prev, dueDay: 5 }))}
+                      onClick={() => setBatchBookingForm((prev) => ({ ...prev, dueDay: configuredDefaultDueDay }))}
                       className="shrink-0 rounded-lg border border-slate-300 px-2.5 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                     >
-                      Default 5th
+                      Default {getOrdinal(configuredDefaultDueDay)}
                     </button>
                   </div>
                 </div>
@@ -2643,7 +2658,7 @@ const createInvoiceForTenant = async (
                   Mode: {getBillingModeLabel(batchBookingForm.billingMode)}
                 </p>
                 <p className="text-xs text-orange-800 font-semibold mt-1">
-                  Booking date: {formatDateDisplay(batchBookingForm.bookWithInvoiceDate ? batchBookingForm.invoiceDate : getStartOfPeriod(Number(batchBookingForm.month), Number(batchBookingForm.year)))} · Due date: {formatDateDisplay(getDueDateForPeriod(Number(batchBookingForm.month), Number(batchBookingForm.year), Number(batchBookingForm.dueDay || 5)))}
+                  Booking date: {formatDateDisplay(batchBookingForm.bookWithInvoiceDate ? batchBookingForm.invoiceDate : getStartOfPeriod(Number(batchBookingForm.month), Number(batchBookingForm.year)))} · Due date: {formatDateDisplay(getDueDateForPeriod(Number(batchBookingForm.month), Number(batchBookingForm.year), Number(batchBookingForm.dueDay || configuredDefaultDueDay)))}
                 </p>
                 <p className="text-xs text-orange-800 font-semibold mt-1">
                   Estimated gross booking: KES {Number(batchBookingTaxPreview?.grossAmount || 0).toLocaleString()} (tax: KES {Number(batchBookingTaxPreview?.taxAmount || 0).toLocaleString()})

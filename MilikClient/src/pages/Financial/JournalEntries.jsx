@@ -21,6 +21,7 @@ import JournalEntriesDrawer from "../../components/Accounting/JournalEntriesDraw
 import { hasCompanyModule, isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { selectCurrentCompany, selectCurrentUser, selectAllProperties } from "../../redux/selectors";
 import { getProperties } from "../../redux/propertyRedux";
+import { useEntityCache } from "../../hooks/useEntityCache";
 import {
   createJournalEntry,
   deleteJournalEntry,
@@ -212,9 +213,10 @@ const JournalEntries = () => {
   const [serverTotal, setServerTotal] = useState(0);
   const [serverPages, setServerPages] = useState(1);
 
+  const { propertiesLoaded } = useEntityCache(currentCompany?._id);
   useEffect(() => {
-    if (currentCompany?._id) dispatch(getProperties({ business: currentCompany._id }));
-  }, [dispatch, currentCompany?._id]);
+    if (currentCompany?._id && !propertiesLoaded) dispatch(getProperties({ business: currentCompany._id }));
+  }, [dispatch, currentCompany?._id, propertiesLoaded]);
 
   const propertyOptions = useMemo(
     () => properties.map((p) => ({ value: p._id, label: p.propertyName || p.name || "Property" })),

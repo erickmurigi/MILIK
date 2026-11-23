@@ -276,6 +276,7 @@ const SaleOwnerStatementsApproved = lazy(() => import("./pages/PropertySale/Sale
 const SaleOwnerPayouts      = lazy(() => import("./pages/PropertySale/SaleOwnerPayouts"));
 const SaleAdvocates         = lazy(() => import("./pages/PropertySale/SaleAdvocates"));
 const SaleAdvocateRemittances = lazy(() => import("./pages/PropertySale/SaleAdvocateRemittances"));
+const SaleAdvocateRechargeHistory = lazy(() => import("./pages/PropertySale/SaleAdvocateRechargeHistory"));
 const SaleOffers            = lazy(() => import("./pages/PropertySale/SaleOffers"));
 const SaleDeals             = lazy(() => import("./pages/PropertySale/SaleDeals"));
 const SalePayments          = lazy(() => import("./pages/PropertySale/SalePayments"));
@@ -892,6 +893,7 @@ function App() {
             <Route path="/sale/owner-payouts"                element={<Guard moduleKey="propertySale" resource="sale-owners"><SaleOwnerPayouts /></Guard>} />
             <Route path="/sale/advocates"                    element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocates /></Guard>} />
             <Route path="/sale/advocate-remittances"         element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocateRemittances /></Guard>} />
+            <Route path="/sale/advocate-remittances/history" element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocateRechargeHistory /></Guard>} />
             <Route path="/sale/offers"                       element={<Guard moduleKey="propertySale" resource="sale-offers"><SaleOffers /></Guard>} />
             <Route path="/sale/deals"                        element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleDeals /></Guard>} />
             <Route path="/sale/payments"                     element={<Guard moduleKey="propertySale" resource="sale-payments"><SalePayments /></Guard>} />

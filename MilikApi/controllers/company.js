@@ -107,7 +107,32 @@ const setCompanyCoopConfigs = (company, configs = []) => {
   company.paymentIntegration = { ...cur, coopB2BConfigs: configs };
 };
 
-const applyCoopB2BMutation = ({ company, payload, actorUserId }) => {
+// Co-op Bank calls one Milik-wide endpoint and the connection ID (or the institution code
+// in the legacy URL) is what routes the call to a company, so both must be unique system-wide.
+const assertCoopIdentityUnique = async ({ company, config, skipConfigId = "" }) => {
+  const escape = (v) => String(v).replace(/[|\\{}()[\]^$+*?.]/g, "\\$&");
+  const checks = [
+    ["connectionID", "Connection ID"],
+    ["institutionCode", "Institution code"],
+  ];
+  for (const [field, label] of checks) {
+    const value = normalizeText(config?.[field]);
+    if (!value) continue;
+    const exact = new RegExp(`^${escape(value)}$`, "i");
+    const sameCompanyClash = getCompanyCoopConfigs(company).some(
+      (c) => String(c?._id || "") !== skipConfigId && exact.test(normalizeText(c?.[field]))
+    );
+    const otherCompanyClash = await Company.exists({
+      _id: { $ne: company._id },
+      [`paymentIntegration.coopB2BConfigs.${field}`]: exact,
+    });
+    if (sameCompanyClash || otherCompanyClash) {
+      throw createError(409, `${label} "${value}" is already in use. Generate or enter a different one.`);
+    }
+  }
+};
+
+const applyCoopB2BMutation = async ({ company, payload, actorUserId }) => {
   const action   = normalizeText(payload?.action).toLowerCase();
   const configId = normalizeText(payload?.configId);
   const cfg      = payload?.config || {};
@@ -117,6 +142,9 @@ const applyCoopB2BMutation = ({ company, payload, actorUserId }) => {
   }
 
   const existing = getCompanyCoopConfigs(company);
+  if (action !== "delete") {
+    await assertCoopIdentityUnique({ company, config: cfg, skipConfigId: action === "update" ? configId : "" });
+  }
 
   if (action === "create") {
     const newConfig = {
@@ -1739,7 +1767,7 @@ export const updateCompany = async (req, res, next) => {
     }
 
     if (req.body.paymentIntegration?.coopB2BConfigs) {
-      applyCoopB2BMutation({
+      await applyCoopB2BMutation({
         company,
         payload: req.body.paymentIntegration.coopB2BConfigs,
         actorUserId: req.user?.id || req.user?._id,

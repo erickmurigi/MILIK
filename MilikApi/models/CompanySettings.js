@@ -442,8 +442,9 @@ const CompanySettingsSchema = new mongoose.Schema(
       default: () => ({}),
     },
     // PMS document numbering prefixes. Every default matches the literal that was hardcoded before
-    // this existed (INV/DINV/CN/DN/REC/LRC) — a company that never touches this keeps today's exact
-    // numbering, since the underlying sequence counters are keyed independently of the prefix string.
+    // this existed (INV/DINV/CN/DN/REC/LRC/TT/PM/AGR/INSP/JRN/PRO/U) — a company that never touches
+    // this keeps today's exact numbering, since the underlying sequence counters are keyed
+    // independently of the prefix string.
     pmsBilling: {
       type: new mongoose.Schema({
         invoicePrefix:         { type: String, default: "INV",  trim: true },
@@ -452,6 +453,37 @@ const CompanySettingsSchema = new mongoose.Schema(
         debitNotePrefix:       { type: String, default: "DN",   trim: true },
         receiptPrefix:         { type: String, default: "REC",  trim: true },
         landlordReceiptPrefix: { type: String, default: "LRC",  trim: true },
+        tenantCodePrefix:      { type: String, default: "TT",   trim: true },
+        voucherPrefix:         { type: String, default: "PM",   trim: true },
+        agreementNumberPrefix: { type: String, default: "AGR",  trim: true },
+        inspectionPrefix:      { type: String, default: "INSP", trim: true },
+        journalPrefix:         { type: String, default: "JRN",  trim: true },
+        propertyCodePrefix:    { type: String, default: "PRO",  trim: true },
+        unitCodePrefix:        { type: String, default: "U",    trim: true },
+      }, { _id: false }),
+      default: () => ({}),
+    },
+    // Company-wide invoice due-date behaviour. Defaults (day 5, 0 grace days) exactly match what
+    // was hardcoded before this existed — a company that never touches this keeps today's exact
+    // due-date and overdue-threshold behaviour. graceDaysBeforeOverdue is independent of each late
+    // penalty rule's own graceDays field (latePenalties.js) — the two must never be combined.
+    invoiceDueDateSettings: {
+      type: new mongoose.Schema({
+        defaultDueDay:          { type: Number, default: 5, min: 1, max: 28 },
+        graceDaysBeforeOverdue: { type: Number, default: 0, min: 0, max: 30 },
+      }, { _id: false }),
+      default: () => ({}),
+    },
+    // Reorderable priority order for receipt auto-allocation across invoice categories. Default is
+    // identical to the previously-hardcoded priorityRankMap in tenantInvoices.js — a company that
+    // never touches this gets today's exact allocation order.
+    receiptAllocationPriority: {
+      type: new mongoose.Schema({
+        order: {
+          type: [String],
+          enum: ["rent", "deposit", "utility", "late_penalty", "debit_note", "other"],
+          default: ["rent", "deposit", "utility", "late_penalty", "debit_note", "other"],
+        },
       }, { _id: false }),
       default: () => ({}),
     },

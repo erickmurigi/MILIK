@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { escapeRegex } from "../../utils/escapeRegex.js";
+import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import Property from "../../models/Property.js";
 import Unit from "../../models/Unit.js";
@@ -57,17 +58,18 @@ import { resolveBusinessId } from "../../utils/requestContext.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules.js";
 
-const PROPERTY_CODE_PREFIX = "PRO";
+const PROPERTY_CODE_PREFIX_DEFAULT = "PRO";
 
 const normalizePropertyCodeValue = (value = "") => String(value || "").trim().toUpperCase();
 
-const extractPropertyCodeSequence = (value = "") => {
+const extractPropertyCodeSequence = (value = "", prefix = PROPERTY_CODE_PREFIX_DEFAULT) => {
   const normalized = normalizePropertyCodeValue(value);
-  const match = normalized.match(/^PRO(\d+)$/);
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = normalized.match(new RegExp(`^${escapedPrefix}(\\d+)$`));
   return match ? parseInt(match[1], 10) : 0;
 };
 
-const generateNextPropertyCode = (existingCodes = [], reservedCodes = []) => {
+const generateNextPropertyCode = (existingCodes = [], reservedCodes = [], prefix = PROPERTY_CODE_PREFIX_DEFAULT) => {
   const takenCodes = new Set(
     [...existingCodes, ...reservedCodes]
       .map((code) => normalizePropertyCodeValue(code))
@@ -76,18 +78,18 @@ const generateNextPropertyCode = (existingCodes = [], reservedCodes = []) => {
 
   let highestSequence = 0;
   for (const code of takenCodes) {
-    const sequence = extractPropertyCodeSequence(code);
+    const sequence = extractPropertyCodeSequence(code, prefix);
     if (sequence > highestSequence) {
       highestSequence = sequence;
     }
   }
 
   let nextSequence = highestSequence + 1;
-  let candidate = `${PROPERTY_CODE_PREFIX}${String(nextSequence).padStart(3, "0")}`;
+  let candidate = `${prefix}${String(nextSequence).padStart(3, "0")}`;
 
   while (takenCodes.has(candidate)) {
     nextSequence += 1;
-    candidate = `${PROPERTY_CODE_PREFIX}${String(nextSequence).padStart(3, "0")}`;
+    candidate = `${prefix}${String(nextSequence).padStart(3, "0")}`;
   }
 
   return candidate;
@@ -543,7 +545,6 @@ export const createProperty = async (req, res) => {
       propertyLedgerEnabled,
       primaryBank,
       alternativeTaxPin,
-      invoicePrefix,
       invoicePaymentTerms,
       mpesaPaybill,
       disableMpesaStkPush,
@@ -591,16 +592,22 @@ export const createProperty = async (req, res) => {
       });
     }
 
+    const { propertyCodePrefix } = await getPmsBillingSettings(businessId);
+
     const [codeResult] = await Property.aggregate([
       { $match: { business: new mongoose.Types.ObjectId(String(businessId)) } },
-      { $addFields: { codeNum: { $toInt: { $substr: ["$propertyCode", PROPERTY_CODE_PREFIX.length, -1] } } } },
+      { $addFields: { codeNum: { $toInt: { $substr: ["$propertyCode", propertyCodePrefix.length, -1] } } } },
       { $group: { _id: null, maxNum: { $max: "$codeNum" } } },
     ]);
     const maxNum = codeResult?.maxNum ?? 0;
 
     const resolvedPropertyCode =
       normalizedPropertyCode ||
-      generateNextPropertyCode(maxNum > 0 ? [`${PROPERTY_CODE_PREFIX}${String(maxNum).padStart(3, "0")}`] : []);
+      generateNextPropertyCode(
+        maxNum > 0 ? [`${propertyCodePrefix}${String(maxNum).padStart(3, "0")}`] : [],
+        [],
+        propertyCodePrefix
+      );
 
     const [existingByCode, existingByLr] = await Promise.all([
       Property.findOne({ business: businessId, propertyCode: resolvedPropertyCode }).select("_id").lean(),
@@ -723,7 +730,6 @@ export const createProperty = async (req, res) => {
       propertyLedgerEnabled: isPropertyGL(accountLedgerType) ? !!propertyLedgerEnabled : false,
       primaryBank,
       alternativeTaxPin,
-      invoicePrefix,
       invoicePaymentTerms,
       mpesaPaybill,
       disableMpesaStkPush,
@@ -1624,6 +1630,7 @@ export const bulkImportProperties = async (req, res, next) => {
     }
 
     await ensureSystemChartOfAccounts(businessId);
+    const { propertyCodePrefix } = await getPmsBillingSettings(businessId);
     const company = await getPropertyCompanyContext(businessId);
     const createdById = await resolveAuditActorUserId({
       req,
@@ -1754,7 +1761,8 @@ export const bulkImportProperties = async (req, res, next) => {
           property.propertyCode ||
           generateNextPropertyCode(
             allProperties.map((item) => item?.propertyCode),
-            Array.from(new Set([...existingPropertyCodes, ...seenCodesInBatch]))
+            Array.from(new Set([...existingPropertyCodes, ...seenCodesInBatch])),
+            propertyCodePrefix
           );
 
         seenCodesInBatch.add(generatedPropertyCode);

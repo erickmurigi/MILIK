@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { round2 } from "../../utils/math.js";
+import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import Tenant from "../../models/Tenant.js";
 import Unit from "../../models/Unit.js";
@@ -17,6 +18,8 @@ import MpesaCollection from "../../models/MpesaCollection.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import SequenceCounter from "../../models/SequenceCounter.js";
 import LandlordStatementLine from "../../models/LandlordStatementLine.js";
+import LandlordStatementTenantBalance from "../../models/LandlordStatementTenantBalance.js";
+import ProcessedStatement from "../../models/ProcessedStatement.js";
 import Landlord from "../../models/Landlord.js";
 import Maintenance from "../../models/Maintenance.js";
 import Inspection from "../../models/Inspection.js";
@@ -560,24 +563,27 @@ const authorizeTenantAccess = (req, tenant) => {
 };
 
 const generateNextTenantCode = async (businessId) => {
+  const { tenantCodePrefix } = await getPmsBillingSettings(businessId);
   const counter = await SequenceCounter.findOneAndUpdate(
     { business: String(businessId), key: "tenant_code" },
     { $inc: { sequence: 1 } },
     { upsert: true, new: true }
   ).lean();
-  return `TT${String(counter.sequence).padStart(4, "0")}`;
+  return `${tenantCodePrefix}${String(counter.sequence).padStart(4, "0")}`;
 };
 
 // On a tenantCode E11000, resync the counter to the actual highest code in the
 // DB so subsequent retries skip any gap left by imports or previously failed saves.
 const resyncTenantCodeCounter = async (businessId) => {
+  const { tenantCodePrefix } = await getPmsBillingSettings(businessId);
+  const escapedPrefix = tenantCodePrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const latest = await Tenant.findOne(
-    { business: String(businessId), tenantCode: { $regex: /^TT\d+$/i } },
+    { business: String(businessId), tenantCode: { $regex: new RegExp(`^${escapedPrefix}\\d+$`, "i") } },
     { tenantCode: 1 }
   ).sort({ tenantCode: -1 }).lean();
 
   const maxSeq = latest?.tenantCode
-    ? parseInt(String(latest.tenantCode).replace(/^TT/i, ""), 10) || 0
+    ? parseInt(String(latest.tenantCode).replace(new RegExp(`^${escapedPrefix}`, "i"), ""), 10) || 0
     : 0;
 
   if (maxSeq > 0) {
@@ -2282,6 +2288,113 @@ export const transferTenantUnit = async (req, res, next) => {
       currentlyAssignedUnitIds: getTenantAssignedUnitIds(tenant),
     });
 
+    // A genuine move (not "keep previous unit assigned") must also carry forward any frozen
+    // Bal B/F snapshot still keyed to the unit the tenant is leaving. That snapshot
+    // (LandlordStatementTenantBalance) is written once when a statement is processed and
+    // never revisited afterward — so without this, it keeps resurrecting a stale balance at
+    // the old (now vacated) unit on every future statement, forever, no matter what's done
+    // to the tenant's invoices. The row already carries its own `tenant`/`unit` ObjectId
+    // fields independent of its cache-key string, so no guessing is needed: find the most
+    // recent row for this tenant still sitting at the unit they're leaving, and move it.
+    if (previousPrimaryUnitId && previousPrimaryUnitId !== nextPrimaryUnitId && !keepPreviousUnitAssigned) {
+      try {
+        const propertyId = requestedUnitDocs.find((u) => String(u._id) === nextPrimaryUnitId)?.property?._id;
+        if (propertyId) {
+          const staleRow = await LandlordStatementTenantBalance.findOne({
+            tenant: tenant._id,
+            property: propertyId,
+            unit: previousPrimaryUnitId,
+          }).sort({ periodEnd: -1 });
+
+          if (staleRow) {
+            const newTenantKey = `${nextPrimaryUnitId}:${String(tenant._id)}`;
+            const destinationRow = await LandlordStatementTenantBalance.findOne({
+              statement: staleRow.statement,
+              tenantKey: newTenantKey,
+            });
+
+            if (destinationRow && String(destinationRow._id) !== String(staleRow._id)) {
+              // The new unit already has its own row for this exact statement (e.g. the
+              // tenant briefly occupied both units in the same period) — merge, don't clobber.
+              destinationRow.balanceCF = round2(Number(destinationRow.balanceCF || 0) + Number(staleRow.balanceCF || 0));
+              await destinationRow.save();
+              await LandlordStatementTenantBalance.deleteOne({ _id: staleRow._id });
+            } else {
+              staleRow.unit = nextPrimaryUnitId;
+              staleRow.tenantKey = newTenantKey;
+              await staleRow.save();
+            }
+          }
+
+          // Anything else for this tenant still sitting at the old unit — invoices, debit/
+          // credit notes, receipts — that was NOT already baked into a closed statement's
+          // frozen numbers should move with the tenant too: it's still mutable, unreported
+          // data, not locked history. "Already closed" means its own recognition date falls
+          // on/before the last PROCESSED statement's cutoff for this property; only that
+          // boundary is treated as immutable. (The unpaid-invoice guard above already blocks
+          // genuinely open invoices dated on/after the effective date from reaching this
+          // point at all — this covers everything else: paid invoices, notes, receipts.)
+          const lastProcessed = await ProcessedStatement.findOne({
+            property: propertyId,
+            status: { $ne: "reversed" },
+          })
+            .sort({ cutoffAt: -1, closedAt: -1, periodEnd: -1 })
+            .select("cutoffAt periodEnd")
+            .lean();
+          const lockCutoff = lastProcessed?.cutoffAt || lastProcessed?.periodEnd || null;
+
+          const notYetLocked = (primaryField, fallbackField) =>
+            lockCutoff
+              ? {
+                  $or: [
+                    { [primaryField]: { $gt: lockCutoff } },
+                    {
+                      $and: [
+                        { $or: [{ [primaryField]: { $exists: false } }, { [primaryField]: null }] },
+                        { [fallbackField]: { $gt: lockCutoff } },
+                      ],
+                    },
+                  ],
+                }
+              : {};
+
+          await Promise.all([
+            TenantInvoice.updateMany(
+              {
+                tenant: tenant._id,
+                unit: previousPrimaryUnitId,
+                status: { $nin: ["cancelled", "reversed"] },
+                ...notYetLocked("bookingDate", "invoiceDate"),
+              },
+              { $set: { unit: nextPrimaryUnitId } }
+            ),
+            TenantInvoiceNote.updateMany(
+              {
+                tenant: tenant._id,
+                unit: previousPrimaryUnitId,
+                status: { $nin: ["cancelled", "reversed"] },
+                postingStatus: { $nin: ["failed", "reversed"] },
+                ...(lockCutoff ? { noteDate: { $gt: lockCutoff } } : {}),
+              },
+              { $set: { unit: nextPrimaryUnitId } }
+            ),
+            RentPayment.updateMany(
+              {
+                tenant: tenant._id,
+                unit: previousPrimaryUnitId,
+                isCancelled: { $ne: true },
+                isReversed: { $ne: true },
+                ...notYetLocked("bookingDate", "paymentDate"),
+              },
+              { $set: { unit: nextPrimaryUnitId } }
+            ),
+          ]);
+        }
+      } catch (rekeyErr) {
+        console.error("Failed to re-key landlord statement records after unit transfer:", rekeyErr?.message);
+      }
+    }
+
     const newUnitDeposit = Number(requestedUnitDocs.find((u) => String(u._id) === nextPrimaryUnitId)?.deposit || 0);
     const currentDepositAmount = Number(tenant.depositAmount || 0);
 
@@ -2531,9 +2644,11 @@ export const bulkImportTenants = async (req, res, next) => {
     );
 
     // Pre-compute max tenant code once — avoids one aggregation per tenant row
+    const { tenantCodePrefix: bulkImportTenantCodePrefix } = await getPmsBillingSettings(businessId);
+    const escapedTenantCodePrefix = bulkImportTenantCodePrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const maxCodeResult = await Tenant.aggregate([
-      { $match: { business: new mongoose.Types.ObjectId(String(businessId)), tenantCode: { $regex: /^TT\d+$/ } } },
-      { $project: { num: { $toInt: { $substr: ["$tenantCode", 2, -1] } } } },
+      { $match: { business: new mongoose.Types.ObjectId(String(businessId)), tenantCode: { $regex: new RegExp(`^${escapedTenantCodePrefix}\\d+$`) } } },
+      { $project: { num: { $toInt: { $substr: ["$tenantCode", bulkImportTenantCodePrefix.length, -1] } } } },
       { $group: { _id: null, maxNum: { $max: "$num" } } },
     ]);
     let nextTenantCodeNum = (maxCodeResult[0]?.maxNum ?? 0) + 1;
@@ -2687,7 +2802,7 @@ export const bulkImportTenants = async (req, res, next) => {
 
         let tenantCode = normalizeString(record.tenantCode);
         if (!tenantCode) {
-          tenantCode = `TT${String(nextTenantCodeNum++).padStart(4, "0")}`;
+          tenantCode = `${bulkImportTenantCodePrefix}${String(nextTenantCodeNum++).padStart(4, "0")}`;
         } else if (existingCodes.has(tenantCode.toLowerCase())) {
           failed.push({
             tenantName: record.tenantName,
@@ -2972,6 +3087,9 @@ export const migrateTenantCodes = async (req, res, next) => {
       return next(createError(400, "Business context is required"));
     }
 
+    const { tenantCodePrefix: migrateTenantCodePrefix } = await getPmsBillingSettings(business);
+    const escapedMigrateTenantCodePrefix = migrateTenantCodePrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
     const [tenantsWithoutCodes, tenantsWithCodes] = await Promise.all([
       Tenant.find({
         business,
@@ -2979,7 +3097,7 @@ export const migrateTenantCodes = async (req, res, next) => {
       }).sort({ createdAt: 1 }).lean(),
       Tenant.find({
         business,
-        tenantCode: { $regex: /^TT\d+$/ },
+        tenantCode: { $regex: new RegExp(`^${escapedMigrateTenantCodePrefix}\\d+$`) },
       })
         .select("tenantCode")
         .lean(),
@@ -2994,7 +3112,7 @@ export const migrateTenantCodes = async (req, res, next) => {
     }
 
     const existingNumbers = tenantsWithCodes
-      .map((t) => parseInt(String(t.tenantCode || "").replace("TT", ""), 10))
+      .map((t) => parseInt(String(t.tenantCode || "").replace(migrateTenantCodePrefix, ""), 10))
       .filter((n) => !Number.isNaN(n));
 
     let nextNumber = existingNumbers.length ? Math.max(...existingNumbers) + 1 : 1;
@@ -3002,7 +3120,7 @@ export const migrateTenantCodes = async (req, res, next) => {
     const bulkOps = [];
 
     for (const tenant of tenantsWithoutCodes) {
-      const tenantCode = `TT${String(nextNumber).padStart(4, "0")}`;
+      const tenantCode = `${migrateTenantCodePrefix}${String(nextNumber).padStart(4, "0")}`;
       nextNumber += 1;
       bulkOps.push({ updateOne: { filter: { _id: tenant._id }, update: { $set: { tenantCode } } } });
       updates.push({ tenantId: tenant._id, tenantName: tenant.name, assignedCode: tenantCode });

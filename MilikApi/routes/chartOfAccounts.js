@@ -144,15 +144,19 @@ router.get("/", verifyUser, requireCompanyModule(GL_ACCESS_MODULES), async (req,
     }
 
     const businessOid = toObjectId(business);
-    const [activeScopes, ledgerTotals, contraIds] = await Promise.all([
+    const [activeScopes, postedAccountIds, contraIds] = await Promise.all([
       getCompanyActiveScopes(businessOid),
+      // Cheap: which accounts have any posting at all, for alwaysIncludeIds below — no debit/credit
+      // sums here, those are the expensive part and are left to the TTL-gated call just below, which
+      // every posting path (journals, vouchers, invoices, petty cash, …) already relies on to keep
+      // ChartOfAccount.balance fresh without re-scanning the whole ledger on every single call.
       FinancialLedgerEntry.aggregate([
         { $match: { business: businessOid, status: { $nin: ["void", "draft"] } } },
-        { $group: { _id: "$accountId", debit: { $sum: debitExpr }, credit: { $sum: creditExpr } } },
+        { $group: { _id: "$accountId" } },
       ]).allowDiskUse(true),
       findContraAccountIds(businessOid),
     ]);
-    const totals = new Map(ledgerTotals.filter((t) => t._id).map((t) => [String(t._id), t]));
+    await aggregateChartOfAccountBalances(businessOid);
 
     const accounts = await findChartOfAccounts({
       businessId: businessOid,
@@ -163,23 +167,16 @@ router.get("/", verifyUser, requireCompanyModule(GL_ACCESS_MODULES), async (req,
       moduleScope: req.query.moduleScope || null,
       activeScopes,
       // an account with postings is always listed, whatever module it is tagged for
-      alwaysIncludeIds: ledgerTotals.map((t) => t._id).filter(Boolean),
+      alwaysIncludeIds: postedAccountIds.map((t) => t._id).filter(Boolean),
     });
 
-    const drifted = [];
-    const rows = accounts.map((account) => {
-      const t = totals.get(String(account._id)) || { debit: 0, credit: 0 };
-      const balance = computeAccountBalance({ type: account.type, debit: t.debit, credit: t.credit });
-      if (Number(account.balance || 0) !== Number(balance || 0)) {
-        drifted.push({ updateOne: { filter: { _id: account._id }, update: { $set: { balance } } } });
-      }
+    // balance is already fresh on each account doc — aggregateChartOfAccountBalances just ran above.
+    const rows = accounts.map((account) => ({
+      ...serializeAccount(account),
       // isContra: an account that rightly sits on the other side to its type (accumulated depreciation,
       // bad-debt allowances), so the page does not flag its balance as wrong-side.
-      return { ...serializeAccount({ ...account, balance }), isContra: contraIds.has(String(account._id)) };
-    });
-    if (drifted.length) {
-      ChartOfAccount.bulkWrite(drifted, { ordered: false }).catch((err) => console.error("Chart balance write-back failed:", err?.message));
-    }
+      isContra: contraIds.has(String(account._id)),
+    }));
 
     return res.status(200).json(rows);
   } catch (err) {

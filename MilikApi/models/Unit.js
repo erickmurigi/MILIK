@@ -56,6 +56,19 @@ const UnitSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // Separate from unitNumber (which stays fully manual/user-typed, e.g. "501", "A1").
+    // unitCode is an optional, auto-generated internal reference — mirrors
+    // Property.propertyCode's "auto-generate unless the user supplies one" pattern, scoped
+    // per-property (restarts at 1 for each property) rather than per-business. Deliberately
+    // has NO schema-level default — Mongoose applies a field default on every hydration, and a
+    // default of "" would get silently persisted onto every pre-existing unit the next time any
+    // OTHER field on it is saved, colliding with the unique index below once two such units
+    // share a property (see unitRentTaxSettingsSchema's identical caution above).
+    unitCode: {
+      type: String,
+      trim: true,
+    },
+
     property: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Property",
@@ -182,6 +195,13 @@ const UnitSchema = new mongoose.Schema(
 UnitSchema.index({ business: 1, status: 1 });
 UnitSchema.index({ property: 1, status: 1 });
 UnitSchema.index({ business: 1, property: 1, unitNumber: 1 }, { unique: true });
+// A plain `sparse` index only skips documents where the field is genuinely missing — but
+// unset fields here persist as explicit `null` (not omitted), which sparse does NOT skip,
+// so a partial filter is required to actually exclude every unit without a real unitCode.
+UnitSchema.index(
+  { business: 1, property: 1, unitCode: 1 },
+  { unique: true, partialFilterExpression: { unitCode: { $type: "string" } } }
+);
 UnitSchema.index({ isVacant: 1 });
 UnitSchema.index({ listingEnabled: 1, status: 1 });
 UnitSchema.index({ business: 1, createdAt: -1 });

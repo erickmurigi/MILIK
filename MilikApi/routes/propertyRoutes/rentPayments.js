@@ -15,7 +15,7 @@ import {
   cancelReversal,
   getPaymentSummary
 } from "../../controllers/propertyController/rentPayment.js"
-import { verifyUser } from "../../controllers/verifyToken.js"
+import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
 import { resolveBusinessId } from "../../utils/requestContext.js"
 import { generateReceiptPdf } from "../../services/receiptPdfService.js"
 
@@ -55,8 +55,9 @@ router.get("/:id", verifyUser, getPayment)
 // Receipt allocation workspace
 router.get("/:id/allocation-options", verifyUser, getPaymentAllocationOptions)
 
-// Update receipt allocations without rewriting posted ledger entries
-router.put("/:id/allocations", verifyUser, updatePaymentAllocations)
+// Update receipt allocations without rewriting posted ledger entries — admin-grade, money-moving
+// action, gated on its own right rather than just whoever can record/view a receipt.
+router.put("/:id/allocations", verifyUser, requireCompanyPermission("receipts", "reallocate", "propertyManagement"), updatePaymentAllocations)
 
 // Update payment
 router.put("/:id", verifyUser, updatePayment)

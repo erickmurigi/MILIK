@@ -1,4 +1,5 @@
 ﻿import mongoose from "mongoose";
+import { getInvoiceDueDateSettings, applyGraceDays } from "../../services/invoiceDueDateSettingsService.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import Company from "../../models/Company.js";
 import CompanySettings from "../../models/CompanySettings.js";
@@ -2039,6 +2040,7 @@ export const getARAgingReport = async (req, res, next) => {
 
     const totals = { current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90plus: 0, total: 0 };
     const rows = [];
+    const { graceDaysBeforeOverdue } = await getInvoiceDueDateSettings(businessId);
 
     for (const inv of invoices) {
       const outstanding = outstandingMap.get(String(inv._id));
@@ -2046,7 +2048,7 @@ export const getARAgingReport = async (req, res, next) => {
 
       if (!inv.dueDate) continue;
       const applied = round2(inv.amount - outstanding);
-      const daysOverdue = Math.floor((asOf - new Date(inv.dueDate)) / 86_400_000);
+      const daysOverdue = applyGraceDays(Math.floor((asOf - new Date(inv.dueDate)) / 86_400_000), graceDaysBeforeOverdue);
       const bucket = assignBucket(daysOverdue);
       totals[bucket] = round2(totals[bucket] + outstanding);
       totals.total = round2(totals.total + outstanding);
@@ -3083,6 +3085,7 @@ export const getRentalAgedAnalysisReport = async (req, res, next) => {
     const businessOid = new mongoose.Types.ObjectId(String(businessId));
 
     const now = new Date();
+    const { graceDaysBeforeOverdue } = await getInvoiceDueDateSettings(businessId);
 
     // ── Build the base invoice match ──────────────────────────────────────────
     const match = {
@@ -3212,9 +3215,14 @@ export const getRentalAgedAnalysisReport = async (req, res, next) => {
                 $max: [
                   0,
                   {
-                    $floor: {
-                      $divide: [{ $subtract: [now, "$_effectiveDueDate"] }, 86400000],
-                    },
+                    $subtract: [
+                      {
+                        $floor: {
+                          $divide: [{ $subtract: [now, "$_effectiveDueDate"] }, 86400000],
+                        },
+                      },
+                      graceDaysBeforeOverdue,
+                    ],
                   },
                 ],
               },

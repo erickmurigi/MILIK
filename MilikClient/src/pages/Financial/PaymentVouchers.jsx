@@ -36,11 +36,11 @@ import {
   createPaymentVoucher,
   deletePaymentVoucher,
   getPaymentVouchers,
-  getServiceProviders,
   updatePaymentVoucher,
   updatePaymentVoucherStatus,
 } from "../../redux/apiCalls";
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
+import { getCachedActiveServiceProviders } from "../../utils/serviceProvidersCache";
 import { getProperties } from "../../redux/propertyRedux";
 import { saleApi } from "../../services/propertySaleApi";
 import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
@@ -485,9 +485,9 @@ const PaymentVouchers = () => {
     const loadAccounts = async () => {
       if (!currentCompany?._id) return;
       try {
-        const [rows, spData] = await Promise.all([
+        const [rows, spRows] = await Promise.all([
           getCachedChartOfAccounts(currentCompany._id),
-          getServiceProviders({ business: currentCompany._id, active: true, limit: 200 }).catch(() => null),
+          getCachedActiveServiceProviders(currentCompany._id),
         ]);
         const postingAccounts = Array.isArray(rows) ? rows.filter((row) => row?.isPosting !== false && row?.isActive !== false) : [];
         setLiabilityAccounts(postingAccounts.filter((row) => String(row?.type || "").toLowerCase() === "liability"));
@@ -499,7 +499,6 @@ const PaymentVouchers = () => {
           )
         );
         setSettlementAccounts(postingAccounts.filter((row) => isCashbookLikeAccount(row)));
-        const spRows = Array.isArray(spData?.data) ? spData.data : Array.isArray(spData) ? spData : [];
         setServiceProvidersList(spRows);
       } catch (error) {
         toast.error(error?.response?.data?.message || "Failed to load chart of accounts");

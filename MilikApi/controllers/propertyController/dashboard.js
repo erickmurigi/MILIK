@@ -2,6 +2,7 @@
 
 import express from "express";
 import mongoose from "mongoose";
+import { getInvoiceDueDateSettings } from "../../services/invoiceDueDateSettingsService.js";
 import Tenant from "../../models/Tenant.js";
 import RentPayment from "../../models/RentPayment.js";
 import Maintenance from "../../models/Maintenance.js";
@@ -126,6 +127,11 @@ router.get("/summary", verifyUser, async (req, res, next) => {
       category: { $in: ["RENT_CHARGE", "UTILITY_CHARGE"] },
     };
 
+    // Overdue counts shift back by the company's configured grace period — a graced invoice is
+    // still due on its stored dueDate, it just doesn't count as overdue until the window lapses.
+    const { graceDaysBeforeOverdue } = await getInvoiceDueDateSettings(business);
+    const overdueCutoff = new Date(nowUTC.getTime() - graceDaysBeforeOverdue * 86400000);
+
     // ── Single parallel batch — all aggregations at once ─────────────────────
     const [
       totalUnits,
@@ -178,7 +184,7 @@ router.get("/summary", verifyUser, async (req, res, next) => {
       TenantInvoice.countDocuments({
         business,
         status: { $in: ["pending", "partially_paid", "part_paid"] },
-        dueDate: { $lt: nowUTC },
+        dueDate: { $lt: overdueCutoff },
       }),
       PaymentVoucher.countDocuments({ business, status: "draft" }),
       ProcessedStatement.countDocuments({

@@ -24,11 +24,12 @@ import {
   createExpenseRequisition,
   deleteExpenseRequisition,
   getExpenseRequisitions,
-  getServiceProviders,
   updateExpenseRequisition,
   updateExpenseRequisitionStatus,
 } from "../../redux/apiCalls";
 import { getProperties } from "../../redux/propertyRedux";
+import { useEntityCache } from "../../hooks/useEntityCache";
+import { getCachedActiveServiceProviders } from "../../utils/serviceProvidersCache";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
@@ -174,10 +175,11 @@ const ExpenseRequisition = () => {
     try { window.sessionStorage.setItem(_erDraftKey, JSON.stringify({ form: debouncedForm })); } catch {}
   }, [_erDraftKey, debouncedForm, showModal, editingId]);
 
+  const { propertiesLoaded } = useEntityCache(currentCompany?._id);
   useEffect(() => {
-    if (!currentCompany?._id) return;
+    if (!currentCompany?._id || propertiesLoaded) return;
     dispatch(getProperties({ business: currentCompany._id }));
-  }, [dispatch, currentCompany?._id]);
+  }, [dispatch, currentCompany?._id, propertiesLoaded]);
 
   const loadRowsReqRef = useRef(0);
   const loadRows = useCallback(async () => {
@@ -214,8 +216,8 @@ const ExpenseRequisition = () => {
     if (!currentCompany?._id) return;
     // Only active vendors are offered for a new pick — a deactivated one stays picklable on a
     // record that already references it, via the providerOptions fallback below.
-    getServiceProviders({ business: currentCompany._id, company: currentCompany._id, active: true, limit: 200 })
-      .then((result) => setProviders(Array.isArray(result?.data) ? result.data : []))
+    getCachedActiveServiceProviders(currentCompany._id)
+      .then((rows) => setProviders(rows))
       .catch(() => {});
   }, [currentCompany?._id]);
 

@@ -26,6 +26,7 @@ import ListToolbar from '../../components/common/ListToolbar';
 import Modal from "../../components/common/Modal";
 import printTabularList from "../../utils/printList";
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
+import { invalidateServiceProvidersCache } from "../../utils/serviceProvidersCache";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const formatMoney = (value) =>
@@ -240,6 +241,7 @@ const ServiceProviders = () => {
           : [saved, ...prev]
       );
       closeModal();
+      invalidateServiceProvidersCache(currentCompany?._id);
       toast.success(`Service provider ${editingId ? "updated" : "saved"}`);
       if (saved?.duplicateWarnings?.length) {
         saved.duplicateWarnings.forEach((w) => {
@@ -262,6 +264,7 @@ const ServiceProviders = () => {
         company: currentCompany?._id,
       });
       setRows((prev) => prev.filter((item) => item._id !== row._id));
+      invalidateServiceProvidersCache(currentCompany?._id);
       toast.success("Service provider deleted");
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete service provider");

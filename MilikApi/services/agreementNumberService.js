@@ -1,6 +1,8 @@
 import Lease from "../models/Lease.js";
+import SequenceCounter from "../models/SequenceCounter.js";
+import { getPmsBillingSettings } from "../utils/sequenceService.js";
 
-const AGREEMENT_NUMBER_PREFIX = "AGR";
+const AGREEMENT_NUMBER_PREFIX_DEFAULT = "AGR";
 
 const escapeRegExp = (value = "") => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -16,8 +18,40 @@ const buildYearMonth = (dateValue = new Date()) => {
   return `${safeDate.getFullYear()}${String(safeDate.getMonth() + 1).padStart(2, "0")}`;
 };
 
-export const buildAgreementNumberPrefix = (dateValue = new Date()) =>
-  `${AGREEMENT_NUMBER_PREFIX}-${buildYearMonth(dateValue)}-`;
+export const buildAgreementNumberPrefix = (dateValue = new Date(), prefix = AGREEMENT_NUMBER_PREFIX_DEFAULT) =>
+  `${prefix}-${buildYearMonth(dateValue)}-`;
+
+// Seeds this month's "lease_agreement:<yearMonth>" counter from the highest existing
+// agreementNumber under the given prefix, the first time it's generated that month — so
+// migrating off the old direct-collection-max lookup doesn't collide with historical numbers.
+// A concurrent first call racing this exact seed is benign (E11000 means another call already
+// seeded it), so it's deliberately swallowed, not retried.
+const resyncAgreementCounter = async (businessId, counterKey, prefix) => {
+  const prefixRegex = new RegExp(`^${escapeRegExp(prefix)}\\d+$`);
+  const latestLease = await Lease.findOne({
+    business: businessId,
+    agreementNumber: { $regex: prefixRegex },
+  })
+    .sort({ agreementNumber: -1, createdAt: -1 })
+    .select("agreementNumber")
+    .lean();
+
+  const maxSeq = latestLease?.agreementNumber
+    ? Number(String(latestLease.agreementNumber).split("-").pop()) || 0
+    : 0;
+
+  if (maxSeq > 0) {
+    try {
+      await SequenceCounter.updateOne(
+        { business: businessId, key: counterKey, sequence: { $lt: maxSeq } },
+        { $set: { sequence: maxSeq } },
+        { upsert: true }
+      );
+    } catch (err) {
+      if (err?.code !== 11000) throw err;
+    }
+  }
+};
 
 export const generateAgreementNumber = async (businessId, { dateValue = new Date() } = {}) => {
   const normalizedBusinessId = normalizeBusinessId(businessId);
@@ -27,22 +61,24 @@ export const generateAgreementNumber = async (businessId, { dateValue = new Date
     throw error;
   }
 
-  const prefix = buildAgreementNumberPrefix(dateValue);
-  const prefixRegex = new RegExp(`^${escapeRegExp(prefix)}\\d+$`);
+  const { agreementNumberPrefix } = await getPmsBillingSettings(normalizedBusinessId);
+  const prefix = buildAgreementNumberPrefix(dateValue, agreementNumberPrefix);
+  // Counter is keyed per calendar month (prefix excluded from the key) so a company changing
+  // its prefix mid-month doesn't reset the month's sequence back to 0001.
+  const counterKey = `lease_agreement:${buildYearMonth(dateValue)}`;
 
-  const latestLease = await Lease.findOne({
-    business: normalizedBusinessId,
-    agreementNumber: { $regex: prefixRegex },
-  })
-    .sort({ agreementNumber: -1, createdAt: -1 })
-    .select("agreementNumber")
-    .lean();
+  const existingCounter = await SequenceCounter.exists({ business: normalizedBusinessId, key: counterKey });
+  if (!existingCounter) {
+    await resyncAgreementCounter(normalizedBusinessId, counterKey, prefix);
+  }
 
-  const lastSequence = latestLease?.agreementNumber
-    ? Number(String(latestLease.agreementNumber).split("-").pop()) || 0
-    : 0;
+  const counter = await SequenceCounter.findOneAndUpdate(
+    { business: normalizedBusinessId, key: counterKey },
+    { $inc: { sequence: 1 } },
+    { upsert: true, new: true }
+  ).lean();
 
-  return `${prefix}${String(lastSequence + 1).padStart(4, "0")}`;
+  return `${prefix}${String(counter.sequence).padStart(4, "0")}`;
 };
 
 export const isAgreementNumberDuplicateError = (error = {}) => {

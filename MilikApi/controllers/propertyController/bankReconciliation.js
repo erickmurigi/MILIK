@@ -4,6 +4,7 @@ import ChartOfAccount from "../../models/ChartOfAccount.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import JournalEntry from "../../models/JournalEntry.js";
 import SequenceCounter from "../../models/SequenceCounter.js";
+import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import { postLinesJournalToLedger, validateJournalLines } from "../../services/journalLinesService.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { toObjectId } from "../../utils/db.js";
@@ -614,12 +615,13 @@ export const createTransactionFromStatementLine = async (req, res, next) => {
       fallbackErrorMessage: "No valid company user could be resolved for posting this transaction.",
     });
 
+    const { journalPrefix } = await getPmsBillingSettings(businessId);
     const counter = await SequenceCounter.findOneAndUpdate(
       { business: businessId, key: "journal_no" },
       { $setOnInsert: { business: businessId, key: "journal_no" }, $inc: { sequence: 1 } },
       { new: true, upsert: true }
     ).lean();
-    const journalNo = `JRN${String(counter.sequence).padStart(4, "0")}`;
+    const journalNo = `${journalPrefix}${String(counter.sequence).padStart(4, "0")}`;
 
     const journal = await JournalEntry.create({
       journalNo,

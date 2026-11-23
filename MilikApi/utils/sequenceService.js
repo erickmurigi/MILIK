@@ -1,9 +1,42 @@
 import SequenceCounter from "../models/SequenceCounter.js";
+import CompanySettings from "../models/CompanySettings.js";
 
 // Normalizes a company-configured document prefix: uppercase, letters/digits only, falls back to the
 // system default if blank/invalid. Mirrors the equivalent private helper in clientSequenceService.js.
 export const cleanPrefix = (prefix, fallback) =>
   String(prefix || fallback).trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || fallback;
+
+// Every field here defaults to the literal that was hardcoded before CompanySettings.pmsBilling
+// existed — a company that never visits Operational Settings keeps today's exact prefixes.
+const PMS_BILLING_PREFIX_DEFAULTS = {
+  invoicePrefix: "INV",
+  depositInvoicePrefix: "DINV",
+  creditNotePrefix: "CN",
+  debitNotePrefix: "DN",
+  receiptPrefix: "REC",
+  landlordReceiptPrefix: "LRC",
+  tenantCodePrefix: "TT",
+  voucherPrefix: "PM",
+  agreementNumberPrefix: "AGR",
+  inspectionPrefix: "INSP",
+  journalPrefix: "JRN",
+  propertyCodePrefix: "PRO",
+  unitCodePrefix: "U",
+};
+
+// Single source of truth for every PMS document-numbering prefix, shared by every generator
+// (tenant code, voucher, lease agreement, inspection, journal, property code, unit code, plus the
+// pre-existing invoice/receipt family). Counter keys never embed the prefix, so changing one here
+// never disturbs an in-progress sequence or collides with past numbers.
+export const getPmsBillingSettings = async (businessId) => {
+  const settings = await CompanySettings.findOne({ company: businessId }).select("pmsBilling").lean();
+  const b = settings?.pmsBilling || {};
+  const result = {};
+  for (const [field, fallback] of Object.entries(PMS_BILLING_PREFIX_DEFAULTS)) {
+    result[field] = cleanPrefix(b[field], fallback);
+  }
+  return result;
+};
 
 /**
  * Atomically increments the named counter and returns a formatted sequence string.

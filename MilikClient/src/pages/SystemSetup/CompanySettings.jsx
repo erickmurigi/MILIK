@@ -61,6 +61,8 @@ const CW_METHODS = ["cash", "mpesa", "bank", "card", "other"];
 const CW_METHOD_LABELS = { cash: "Cash", mpesa: "M-Pesa (manual)", bank: "Bank Transfer", card: "Card / POS", other: "Other" };
 
 // requiredModules: OR semantics — tab visible if company has ANY of the listed modules.
+const DEFAULT_RECEIPT_PRIORITY_ORDER = ["rent", "deposit", "utility", "late_penalty", "debit_note", "other"];
+
 // Omit or set null to always show the tab. `module` files the item under a top-level MODULE_TABS
 // entry for navigation — a separate concern from requiredModules (visibility gate).
 const TAB_CONFIG = {
@@ -174,6 +176,20 @@ const TAB_CONFIG = {
   pmsNumbering: {
     label: "Document Numbering",
     icon: FaReceipt,
+    custom: true,
+    requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
+  },
+  invoiceDueDates: {
+    label: "Invoice Due Dates",
+    icon: FaCalendarAlt,
+    custom: true,
+    requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
+  },
+  receiptPriority: {
+    label: "Receipt Allocation Priority",
+    icon: FaBalanceScale,
     custom: true,
     requiredModules: ["propertyManagement"],
     module: "propertyManagement",
@@ -353,7 +369,7 @@ const TAB_CONFIG = {
 const SIDEBAR_GROUPS = [
   { label: "Property Setup",           items: ["unitTypes", "deposits", "periods"] },
   { label: "Utilities & Maintenance",  items: ["utilities", "maintenanceCategories"] },
-  { label: "Billing Rules",            items: ["tax", "incomeRules", "penaltyRules", "autoInvoicing", "autoReceiptSms", "pmsNumbering"] },
+  { label: "Billing Rules",            items: ["tax", "incomeRules", "penaltyRules", "autoInvoicing", "autoReceiptSms", "pmsNumbering", "invoiceDueDates", "receiptPriority"] },
   { label: "Accounting Defaults",      items: ["accounting"] },
   { label: "Expense Setup",            items: ["expenseCategories", "expenses"] },
   { label: "Pipeline & Leads",         items: ["saleStages", "saleSources", "saleCustomerTypes"] },
@@ -1453,9 +1469,15 @@ const CompanySettings = () => {
   const [pmsBillingForm, setPmsBillingForm] = useState({
     invoicePrefix: "INV", depositInvoicePrefix: "DINV", creditNotePrefix: "CN",
     debitNotePrefix: "DN", receiptPrefix: "REC", landlordReceiptPrefix: "LRC",
+    tenantCodePrefix: "TT", voucherPrefix: "PM", agreementNumberPrefix: "AGR",
+    inspectionPrefix: "INSP", journalPrefix: "JRN", propertyCodePrefix: "PRO", unitCodePrefix: "U",
   });
   const [savingPmsBilling, setSavingPmsBilling] = useState(false);
   const [savingIncomeRules, setSavingIncomeRules] = useState(false);
+  const [invoiceDueDateSettings, setInvoiceDueDateSettings] = useState({ defaultDueDay: 5, graceDaysBeforeOverdue: 0 });
+  const [savingInvoiceDueDateSettings, setSavingInvoiceDueDateSettings] = useState(false);
+  const [receiptPriorityOrder, setReceiptPriorityOrder] = useState(DEFAULT_RECEIPT_PRIORITY_ORDER);
+  const [savingReceiptPriority, setSavingReceiptPriority] = useState(false);
   const [expenseApprovalThreshold, setExpenseApprovalThreshold] = useState("");
   const [savingExpenseApproval, setSavingExpenseApproval] = useState(false);
   const [chartAccounts, setChartAccounts] = useState([]);
@@ -1566,7 +1588,25 @@ const CompanySettings = () => {
         debitNotePrefix:       pb.debitNotePrefix       || "DN",
         receiptPrefix:         pb.receiptPrefix         || "REC",
         landlordReceiptPrefix: pb.landlordReceiptPrefix || "LRC",
+        tenantCodePrefix:      pb.tenantCodePrefix      || "TT",
+        voucherPrefix:         pb.voucherPrefix         || "PM",
+        agreementNumberPrefix: pb.agreementNumberPrefix || "AGR",
+        inspectionPrefix:      pb.inspectionPrefix      || "INSP",
+        journalPrefix:         pb.journalPrefix         || "JRN",
+        propertyCodePrefix:    pb.propertyCodePrefix    || "PRO",
+        unitCodePrefix:        pb.unitCodePrefix         || "U",
       });
+      const dd = response.data?.invoiceDueDateSettings || {};
+      setInvoiceDueDateSettings({
+        defaultDueDay: Number(dd.defaultDueDay) || 5,
+        graceDaysBeforeOverdue: Number.isFinite(Number(dd.graceDaysBeforeOverdue)) ? Number(dd.graceDaysBeforeOverdue) : 0,
+      });
+      const rap = response.data?.receiptAllocationPriority?.order;
+      setReceiptPriorityOrder(
+        Array.isArray(rap) && rap.length === DEFAULT_RECEIPT_PRIORITY_ORDER.length
+          ? rap
+          : DEFAULT_RECEIPT_PRIORITY_ORDER
+      );
     } catch (error) {
       toast.error(extractErrorMessage(error));
     } finally {
@@ -2520,6 +2560,52 @@ const CompanySettings = () => {
     }
   };
 
+  const saveInvoiceDueDateSettings = async () => {
+    if (!currentCompany?._id) return;
+    setSavingInvoiceDueDateSettings(true);
+    try {
+      const result = await adminRequests.put(`/company-settings/${currentCompany._id}/invoice-due-date-settings`, invoiceDueDateSettings);
+      const fresh = result?.data?.invoiceDueDateSettings ?? invoiceDueDateSettings;
+      setInvoiceDueDateSettings(fresh);
+      if (reduxCompanySettings) {
+        dispatch(getSettingsSuccess({ ...reduxCompanySettings, invoiceDueDateSettings: fresh }));
+      }
+      toast.success("Invoice due-date settings saved.");
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setSavingInvoiceDueDateSettings(false);
+    }
+  };
+
+  const saveReceiptPriority = async () => {
+    if (!currentCompany?._id) return;
+    setSavingReceiptPriority(true);
+    try {
+      const result = await adminRequests.put(`/company-settings/${currentCompany._id}/receipt-allocation-priority`, { order: receiptPriorityOrder });
+      const fresh = result?.data?.receiptAllocationPriority?.order ?? receiptPriorityOrder;
+      setReceiptPriorityOrder(fresh);
+      if (reduxCompanySettings) {
+        dispatch(getSettingsSuccess({ ...reduxCompanySettings, receiptAllocationPriority: { order: fresh } }));
+      }
+      toast.success("Receipt allocation priority saved.");
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setSavingReceiptPriority(false);
+    }
+  };
+
+  const moveReceiptPriorityItem = (index, direction) => {
+    setReceiptPriorityOrder((order) => {
+      const next = [...order];
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return order;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
   const saveExpenseApproval = async () => {
     if (!currentCompany?._id) return;
     setSavingExpenseApproval(true);
@@ -2643,6 +2729,13 @@ const CompanySettings = () => {
     { key: "debitNotePrefix", label: "Debit Note Prefix", placeholder: "DN" },
     { key: "receiptPrefix", label: "Rent Receipt Prefix", placeholder: "REC" },
     { key: "landlordReceiptPrefix", label: "Landlord Receipt Prefix", placeholder: "LRC" },
+    { key: "tenantCodePrefix", label: "Tenant Code Prefix", placeholder: "TT" },
+    { key: "voucherPrefix", label: "Payment Voucher Prefix", placeholder: "PM" },
+    { key: "agreementNumberPrefix", label: "Lease Agreement Prefix", placeholder: "AGR" },
+    { key: "inspectionPrefix", label: "Inspection Number Prefix", placeholder: "INSP" },
+    { key: "journalPrefix", label: "Journal Entry Prefix", placeholder: "JRN" },
+    { key: "propertyCodePrefix", label: "Property Code Prefix", placeholder: "PRO" },
+    { key: "unitCodePrefix", label: "Unit Code Prefix", placeholder: "U" },
   ];
 
   const renderPmsNumberingTab = () => (
@@ -2666,6 +2759,95 @@ const CompanySettings = () => {
             />
           </div>
         ))}
+      </div>
+    </Card>
+  );
+
+  const RECEIPT_PRIORITY_LABELS = {
+    rent: "Rent",
+    deposit: "Deposit",
+    utility: "Utility",
+    late_penalty: "Late Penalty",
+    debit_note: "Debit Note",
+    other: "Other (fallback)",
+  };
+
+  const renderInvoiceDueDatesTab = () => (
+    <Card
+      title="Invoice Due Dates"
+      subtitle="Controls when newly created invoices fall due, and how many days after the due date an invoice is counted as overdue on the dashboard and aging reports. Changing this does not alter already-created invoices, and is independent of each late payment rule's own grace period."
+      action={
+        <ActionButton variant="primary" onClick={saveInvoiceDueDateSettings} disabled={savingInvoiceDueDateSettings}>
+          {savingInvoiceDueDateSettings ? <Spinner size="sm" /> : <FaSave />} Save
+        </ActionButton>
+      }
+    >
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+        <div>
+          <label className="mb-1 block text-xs font-bold text-slate-700">Default Due Day (1–28)</label>
+          <Input
+            type="number"
+            min={1}
+            max={28}
+            value={invoiceDueDateSettings.defaultDueDay}
+            onChange={(e) => setInvoiceDueDateSettings((s) => ({ ...s, defaultDueDay: Number(e.target.value) }))}
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-bold text-slate-700">Grace Days Before Overdue (0–30)</label>
+          <Input
+            type="number"
+            min={0}
+            max={30}
+            value={invoiceDueDateSettings.graceDaysBeforeOverdue}
+            onChange={(e) => setInvoiceDueDateSettings((s) => ({ ...s, graceDaysBeforeOverdue: Number(e.target.value) }))}
+          />
+        </div>
+      </div>
+    </Card>
+  );
+
+  const renderReceiptPriorityTab = () => (
+    <Card
+      title="Receipt Allocation Priority"
+      subtitle="The order in which a tenant payment settles outstanding charges when it's auto-allocated. A single invoice's own priority override (if set) still wins over this order, and the admin's manual payment-reallocation tool is unaffected."
+      action={
+        <ActionButton variant="primary" onClick={saveReceiptPriority} disabled={savingReceiptPriority}>
+          {savingReceiptPriority ? <Spinner size="sm" /> : <FaSave />} Save
+        </ActionButton>
+      }
+    >
+      <div className="max-w-sm space-y-2">
+        {receiptPriorityOrder.map((group, index) => (
+          <div key={group} className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <span className="text-sm font-semibold text-slate-800">{index + 1}. {RECEIPT_PRIORITY_LABELS[group] || group}</span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => moveReceiptPriorityItem(index, -1)}
+                disabled={index === 0}
+                className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+              >
+                <FaChevronUp size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={() => moveReceiptPriorityItem(index, 1)}
+                disabled={index === receiptPriorityOrder.length - 1}
+                className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+              >
+                <FaChevronDown size={12} />
+              </button>
+            </div>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => setReceiptPriorityOrder(DEFAULT_RECEIPT_PRIORITY_ORDER)}
+          className="text-xs font-semibold text-[#0B3B2E] underline hover:no-underline"
+        >
+          Reset to default order
+        </button>
       </div>
     </Card>
   );
@@ -5191,6 +5373,10 @@ const CompanySettings = () => {
                 <div className="flex-1 overflow-auto px-4 py-4">{renderIncomeRulesTab()}</div>
               ) : activeTab === "pmsNumbering" ? (
                 <div className="flex-1 overflow-auto px-4 py-4">{renderPmsNumberingTab()}</div>
+              ) : activeTab === "invoiceDueDates" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderInvoiceDueDatesTab()}</div>
+              ) : activeTab === "receiptPriority" ? (
+                <div className="flex-1 overflow-auto px-4 py-4">{renderReceiptPriorityTab()}</div>
               ) : activeTab === "penaltyRules" ? (
                 renderPenaltyRulesTab()
               ) : activeTab === "saleCommDefaults" ? (

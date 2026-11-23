@@ -85,6 +85,7 @@ const AddUnit = () => {
 
   const [formData, setFormData] = useState({
     unitNumber: "",
+    unitCode: "",
     property: "",
     unitType: "",
     areaSqFt: "",
@@ -197,6 +198,7 @@ const AddUnit = () => {
         setRentTouched(true);
         setFormData({
           unitNumber: existingUnit.unitNumber || "",
+          unitCode: existingUnit.unitCode || "",
           property: existingUnit.property?._id || existingUnit.property || "",
           unitType: existingUnit.unitType || "",
           areaSqFt: existingUnit.areaSqFt?.toString() || "",
@@ -599,6 +601,7 @@ const AddUnit = () => {
     // Prepare unit data
     const unitData = {
       unitNumber: formData.unitNumber.trim(),
+      unitCode: formData.unitCode.trim(),
       property: formData.property,
       unitType: formData.unitType,
       areaSqFt: parseFloat(formData.areaSqFt) || 0,
@@ -702,7 +705,7 @@ const AddUnit = () => {
   const handleReset = () => {
     if (isEditMode) return;
     setFormData({
-      unitNumber: "", property: "", unitType: "", areaSqFt: "", rent: "", deposit: "",
+      unitNumber: "", unitCode: "", property: "", unitType: "", areaSqFt: "", rent: "", deposit: "",
       status: "vacant", description: "", amenities: "", utilities: [], deposits: [], billingFrequency: "monthly",
       furnished: "unfurnished", listingEnabled: false,
       listingTitle: "", bedrooms: "", bathrooms: "", parkingSpaces: "", floorNumber: "",
@@ -803,6 +806,19 @@ const AddUnit = () => {
                     disabled={loading}
                   />
                   {fieldErrors.unitNumber && <p className="mt-0.5 text-[11px] font-semibold text-red-600">{fieldErrors.unitNumber}</p>}
+                </div>
+
+                <div>
+                  <label className={labelClass}>Unit code</label>
+                  <input
+                    type="text"
+                    name="unitCode"
+                    value={formData.unitCode}
+                    onChange={handleInputChange}
+                    placeholder="Auto-generated if left blank"
+                    className={inputClass}
+                    disabled={loading}
+                  />
                 </div>
 
                 <div>

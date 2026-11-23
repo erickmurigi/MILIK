@@ -3,6 +3,7 @@ import { cleanPrefix } from "../../utils/sequenceService.js";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import RentPayment from "../../models/RentPayment.js";
+import User from "../../models/User.js";
 import Tenant from "../../models/Tenant.js";
 import { resolveTenantDepositAvailable } from "./tenants.js";
 import TenantInvoice from "../../models/TenantInvoice.js";
@@ -3544,6 +3545,17 @@ export const getPaymentAllocationOptions = async (req, res, next) => {
       prepaymentTypeOptions.push({ billItemKey: "deposit", label: "Deposit Prepayment" });
     }
 
+    // Surface the audit trail the save endpoint already records on every change — previously
+    // captured in metadata.allocationHistory but never shown anywhere in the workspace UI.
+    const paymentMetadata = payment.metadata && typeof payment.metadata === "object" ? payment.metadata : {};
+    let lastAllocationChangedByName = null;
+    if (paymentMetadata.lastAllocationChangedBy) {
+      const actor = await User.findById(paymentMetadata.lastAllocationChangedBy).select("surname otherNames email").lean();
+      lastAllocationChangedByName = actor
+        ? [actor.surname, actor.otherNames].filter(Boolean).join(" ").trim() || actor.email || null
+        : null;
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -3554,6 +3566,13 @@ export const getPaymentAllocationOptions = async (req, res, next) => {
         postingStatus: payment.postingStatus || "unposted",
         isAdminOverride: adminOverride,
         canAdminOverride: isAdminUser,
+        lastAllocationChange: paymentMetadata.lastAllocationChangeAt
+          ? {
+              at: paymentMetadata.lastAllocationChangeAt,
+              by: lastAllocationChangedByName,
+              reason: paymentMetadata.lastAllocationChangeReason || null,
+            }
+          : null,
         rules: {
           appendOnlyUnappliedForConfirmed: workspace.appendOnlyUnappliedForConfirmed === true,
           lockedUnappliedForConfirmed: workspace.lockedUnappliedForConfirmed,

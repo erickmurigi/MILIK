@@ -320,8 +320,10 @@ export const runDepreciation = async (req, res, next) => {
     const touchedAccounts = new Set();
     const bulkOps = [];
 
-    await Promise.all(
-      assets.map(async (asset) => {
+    // Infrequent (monthly) admin batch, but its fan-out still grows with the register's size, so
+    // it's capped rather than firing every asset's postings at once against the GL.
+    const BATCH_SIZE = 15;
+    const processAsset = async (asset) => {
         const catchUp = calcCatchUpDepreciation(asset, asOfDate);
         if (catchUp.amount <= 0) {
           results.push({ assetId: asset._id, name: asset.name, skipped: true, reason: "No depreciation due through this date" });
@@ -374,8 +376,11 @@ export const runDepreciation = async (req, res, next) => {
           depreciation: catchUp.amount, monthsCharged: catchUp.monthsCharged,
           newBookValue: bookValue,
         });
-      })
-    );
+    };
+
+    for (let i = 0; i < assets.length; i += BATCH_SIZE) {
+      await Promise.all(assets.slice(i, i + BATCH_SIZE).map(processAsset));
+    }
 
     if (bulkOps.length) await FixedAsset.bulkWrite(bulkOps, { ordered: false });
     if (touchedAccounts.size) {

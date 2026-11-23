@@ -14,11 +14,8 @@ import {
   FaSms,
   FaSyncAlt,
   FaTimes,
-  FaTimesCircle,
-  FaUsers,
   FaVial,
 } from 'react-icons/fa';
-import { MdOutlineMessage } from 'react-icons/md';
 import { toast } from 'react-toastify';
 import {
   getCommunicationTemplates,
@@ -27,12 +24,20 @@ import {
   sendCommunicationMessage,
   sendTestSms,
 } from '../../redux/apiCalls';
+import StatusBadge from '../common/StatusBadge';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
 const channelMeta = {
-  sms:   { label: 'SMS',   Icon: FaSms,        accent: 'teal',   color: 'text-teal-600',   bg: 'bg-teal-600',   pill: 'bg-teal-50 border-teal-200 text-teal-700' },
-  email: { label: 'Email', Icon: FaRegEnvelope, accent: 'indigo', color: 'text-indigo-600', bg: 'bg-indigo-600', pill: 'bg-indigo-50 border-indigo-200 text-indigo-700' },
+  sms:   { label: 'SMS',   Icon: FaSms },
+  email: { label: 'Email', Icon: FaRegEnvelope },
+};
+
+const RECIPIENT_STATUS_MAP = {
+  ready:   'border-emerald-200 bg-emerald-50 text-emerald-700',
+  sent:    'border-emerald-200 bg-emerald-50 text-emerald-700',
+  blocked: 'border-red-200 bg-red-50 text-red-700',
+  failed:  'border-red-200 bg-red-50 text-red-700',
 };
 
 const countSmsInfo = (text = '') => {
@@ -130,6 +135,12 @@ const CommunicationComposerModal = ({
     setExpandedPreviewId(null);
     setSampleIndex(0);
     setShowTestPanel(false);
+    // The component instance survives a close/reopen (the parent keeps it mounted and this just
+    // toggles what it renders), but this ref does not get a fresh closure each time — without
+    // resetting it here, reopening on the exact same channel/template/recipients combo as last
+    // time makes the preview-trigger effect below think "already fetched this" and skip silently,
+    // leaving `preview` stuck at the null we just set above until a full page reload.
+    prevPreviewKey.current = '';
   }, [open, defaultChannel]);
 
   useEffect(() => {
@@ -316,154 +327,131 @@ const CommunicationComposerModal = ({
   const sentCount      = preview?.summary?.sentCount;
   const hasSendResults = sentCount !== undefined;
   const previews       = preview?.previews || [];
-  const chMeta         = channelMeta[activeChannel] || channelMeta.sms;
-  const ChIcon         = chMeta.Icon;
+  const multiChannel    = allowedChannels.filter((c) => ['sms', 'email'].includes(c)).length > 1;
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm">
-      <div className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden bg-white shadow-2xl border border-slate-200">
-
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm" onClick={onClose}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden border border-slate-200 bg-white shadow-2xl"
+      >
         {/* ── HEADER ── */}
-        <div className="relative flex items-center gap-4 border-b border-[#0B3B2E]/20 bg-[#0B3B2E] px-6 py-4">
-          {/* icon + title */}
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center bg-white/10 text-white">
-            <ChIcon className="text-[18px]" />
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-[#0B3B2E] px-4 py-3 text-white">
+          <h2 className="truncate text-sm font-extrabold uppercase tracking-wide">{title}</h2>
+          <div className="flex shrink-0 items-center gap-3">
+            <div className="flex items-center gap-0.5 bg-white/10 p-0.5">
+              {['compose', 'history'].map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveTab(tab)}
+                  className={`flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide transition ${
+                    activeTab === tab ? 'bg-white text-[#0B3B2E]' : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {tab === 'history' && <FaHistory size={9} />}
+                  {tab}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={sending}
+              className="p-1 text-white/80 hover:bg-white/10 hover:text-white disabled:opacity-50"
+            >
+              <FaTimes size={13} />
+            </button>
           </div>
-          <div className="min-w-0 flex-1">
-            <h3 className="text-[15px] font-bold text-white truncate">{title}</h3>
-            <p className="text-[11px] text-emerald-300 mt-0.5">
-              {subtitle || `Compose, preview, and send to ${normalizedIds.length} recipient${normalizedIds.length !== 1 ? 's' : ''}`}
-            </p>
-          </div>
+        </div>
 
-          {/* recipients badge */}
-          <div className="hidden sm:flex flex-col items-center bg-white/10 px-4 py-2 text-center">
-            <span className="text-2xl font-black text-white leading-none">{normalizedIds.length}</span>
-            <span className="text-[10px] text-emerald-300 font-semibold mt-0.5">Recipients</span>
-          </div>
-
-          {/* tab pills */}
-          <div className="flex items-center gap-1 bg-white/10 p-1">
-            {['compose', 'history'].map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold transition ${
-                  activeTab === tab ? 'bg-white text-[#0B3B2E]' : 'text-white/70 hover:text-white'
-                }`}
-              >
-                {tab === 'history' && <FaHistory className="text-[10px]" />}
-                {tab === 'compose' && <MdOutlineMessage className="text-[11px]" />}
-                {tab.charAt(0).toUpperCase() + tab.slice(1)}
-              </button>
-            ))}
-          </div>
-
-          <button
-            onClick={onClose}
-            disabled={sending}
-            className="ml-2 flex h-8 w-8 items-center justify-center bg-white/10 text-white transition hover:bg-white/25 disabled:opacity-50"
-          >
-            <FaTimes className="text-[13px]" />
-          </button>
+        {/* ── META STRIP ── */}
+        <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
+          {subtitle || 'Compose, preview, and send to the selected records.'}{' '}
+          <span className="font-bold text-slate-700">
+            {normalizedIds.length} recipient{normalizedIds.length !== 1 ? 's' : ''}
+          </span>
         </div>
 
         {/* ══ COMPOSE TAB ══ */}
         {activeTab === 'compose' && (
-          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[320px_1fr]">
+          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[260px_1fr]">
 
             {/* ── LEFT PANEL ── */}
-            <div className="flex flex-col overflow-y-auto border-r border-slate-200 bg-[#fafbfc]">
+            <div className="flex flex-col overflow-y-auto border-r border-slate-200">
 
-              {/* channel selector — only when there's an actual choice to make; most pages pass a
-                  single allowed channel, where this was a full-width button that did nothing */}
-              {allowedChannels.filter((c) => ['sms', 'email'].includes(c)).length > 1 && (
-                <div className="border-b border-slate-200 bg-white px-4 py-3">
-                  <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Channel</p>
-                  <div className="flex gap-2">
-                    {allowedChannels.filter((c) => ['sms', 'email'].includes(c)).map((ch) => {
-                      const meta = channelMeta[ch];
-                      const Icon = meta?.Icon;
-                      const hasTemplates = (channels?.[ch]?.templates || []).length > 0;
-                      const active = activeChannel === ch;
-                      return (
-                        <button
-                          key={ch}
-                          onClick={() => { setActiveChannel(ch); setPreview(null); prevPreviewKey.current = ''; }}
-                          disabled={!hasTemplates}
-                          className={`flex flex-1 items-center justify-center gap-2 border px-3 py-2.5 text-[12px] font-bold transition ${
-                            active
-                              ? 'border-[#0B3B2E] bg-[#0B3B2E] text-white shadow-sm'
-                              : hasTemplates
-                              ? 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
-                              : 'cursor-not-allowed border-slate-100 bg-slate-50 text-slate-300'
-                          }`}
-                        >
-                          <Icon className="text-[13px]" />
-                          {meta?.label || ch}
-                        </button>
-                      );
-                    })}
-                  </div>
+              {/* channel selector — only when there's an actual choice to make */}
+              {multiChannel && (
+                <div className="flex border-b border-slate-200">
+                  {allowedChannels.filter((c) => ['sms', 'email'].includes(c)).map((ch) => {
+                    const meta = channelMeta[ch];
+                    const Icon = meta?.Icon;
+                    const hasTemplates = (channels?.[ch]?.templates || []).length > 0;
+                    const active = activeChannel === ch;
+                    return (
+                      <button
+                        key={ch}
+                        type="button"
+                        onClick={() => { setActiveChannel(ch); setPreview(null); prevPreviewKey.current = ''; }}
+                        disabled={!hasTemplates}
+                        className={`flex flex-1 items-center justify-center gap-1.5 border-r border-slate-200 py-2 text-[11px] font-bold transition last:border-r-0 ${
+                          active
+                            ? 'bg-[#0B3B2E] text-white'
+                            : hasTemplates
+                            ? 'bg-white text-slate-600 hover:bg-slate-50'
+                            : 'cursor-not-allowed bg-slate-50 text-slate-300'
+                        }`}
+                      >
+                        <Icon size={11} />
+                        {meta?.label || ch}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
-              {/* template list */}
-              <div className="border-b border-slate-200 bg-white px-4 py-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <p className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Template</p>
+              {/* template — thin list, not cards */}
+              <div className="border-b border-slate-200 px-3 py-2.5">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Template</p>
                   {templatesForChannel.length > 0 && (
-                    <span className="bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">
-                      {templatesForChannel.length}
-                    </span>
+                    <span className="text-[10px] font-bold text-slate-400">{templatesForChannel.length}</span>
                   )}
                 </div>
 
                 {loadingTemplates && (
-                  <div className="flex items-center justify-center border border-dashed border-slate-200 bg-slate-50 py-6 text-[11px] text-slate-400">
-                    <FaSyncAlt className="mr-2 animate-spin text-[10px]" /> Loading templates…
+                  <div className="flex items-center justify-center border border-dashed border-slate-200 py-4 text-[11px] text-slate-400">
+                    <FaSyncAlt className="mr-2 animate-spin" size={10} /> Loading…
                   </div>
                 )}
                 {!loadingTemplates && !templatesForChannel.length && (
-                  <div className="border border-dashed border-slate-200 bg-slate-50 px-3 py-4 text-center text-[11px] text-slate-400">
-                    No templates available for this context.
+                  <div className="border border-dashed border-slate-200 px-3 py-3 text-center text-[11px] text-slate-400">
+                    No templates for this context.
                   </div>
                 )}
                 {!loadingTemplates && templatesForChannel.length > 0 && (
-                  <div className="max-h-[190px] space-y-1.5 overflow-y-auto">
+                  <div className="max-h-[170px] divide-y divide-slate-100 overflow-y-auto border border-slate-200">
                     {templatesForChannel.map((t) => {
                       const isSelected = selectedTemplateKey === t.key;
                       return (
                         <button
                           key={t.key}
+                          type="button"
+                          title={t.description || t.name}
                           onClick={() => { setSelectedTemplateKey(t.key); setPreview(null); prevPreviewKey.current = ''; }}
-                          className={`group w-full border px-3 py-2.5 text-left transition ${
-                            isSelected
-                              ? 'border-[#0B3B2E]/30 bg-[#0B3B2E]/5 shadow-sm'
-                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                          className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] transition ${
+                            isSelected ? 'bg-[#EBF5EF] font-bold text-[#0B3B2E]' : 'text-slate-700 hover:bg-slate-50'
                           }`}
                         >
-                          <div className="flex items-center gap-2">
-                            <div className={`flex h-6 w-6 shrink-0 items-center justify-center ${isSelected ? 'bg-[#0B3B2E] text-white' : 'bg-slate-100 text-slate-500'}`}>
-                              <ChIcon className="text-[10px]" />
-                            </div>
-                            <span className={`min-w-0 flex-1 truncate text-[11px] font-bold ${isSelected ? 'text-[#0B3B2E]' : 'text-slate-800'}`}>
-                              {t.name}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-1">
-                              {t.sendMode && (
-                                <span className={`px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wide ${isSelected ? 'bg-[#0B3B2E]/10 text-[#0B3B2E]' : 'bg-slate-100 text-slate-400'}`}>
-                                  {t.sendMode}
-                                </span>
-                              )}
-                              {isSelected && <FaCheckCircle className="text-[10px] text-[#0B3B2E]" />}
-                            </div>
-                          </div>
-                          {t.description && (
-                            <p className={`mt-1 pl-8 text-[10px] leading-snug ${isSelected ? 'text-[#0B3B2E]/70' : 'text-slate-400'}`}>
-                              {t.description}
-                            </p>
-                          )}
+                          <span className="truncate">{t.name}</span>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            {t.sendMode && (
+                              <span className={`px-1 py-0.5 text-[8px] font-black uppercase tracking-wide ${isSelected ? 'bg-[#0B3B2E]/10' : 'bg-slate-100 text-slate-400'}`}>
+                                {t.sendMode}
+                              </span>
+                            )}
+                            {isSelected && <FaCheckCircle size={9} />}
+                          </span>
                         </button>
                       );
                     })}
@@ -472,9 +460,9 @@ const CommunicationComposerModal = ({
               </div>
 
               {/* message body */}
-              <div className="border-b border-slate-200 bg-white px-4 py-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <p className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Message Body</p>
+              <div className="border-b border-slate-200 px-3 py-2.5">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Message Body</p>
                   {activeChannel === 'sms' && customBody && (
                     <span className={`text-[10px] font-bold tabular-nums ${smsInfo.segments > 1 ? 'text-amber-600' : 'text-slate-400'}`}>
                       {smsInfo.chars} ch · {smsInfo.segments} SMS
@@ -490,17 +478,17 @@ const CommunicationComposerModal = ({
                       ? 'Type your message… {tenantName}, {amount} etc. are resolved per recipient.'
                       : 'Type your email body…'
                   }
-                  className="w-full resize-none border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E]/40 focus:bg-white focus:ring-2 focus:ring-[#0B3B2E]/10"
+                  className="w-full resize-none border border-slate-200 bg-white px-2.5 py-2 text-[11px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                 />
                 {activeChannel === 'sms' && customBody && (
-                  <div className="mt-2 space-y-1.5">
+                  <div className="mt-1.5 space-y-1">
                     <div className="flex justify-between text-[10px] text-slate-400">
                       <span>{smsInfo.encoding}</span>
-                      <span>{smsInfo.remaining} chars remaining</span>
+                      <span>{smsInfo.remaining} remaining</span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden bg-slate-200">
+                    <div className="h-1 w-full overflow-hidden bg-slate-200">
                       <div
-                        className={`h-1.5 transition-all duration-300 ${
+                        className={`h-1 transition-all duration-300 ${
                           smsInfo.segments > 2 ? 'bg-red-500' : smsInfo.segments > 1 ? 'bg-amber-400' : 'bg-emerald-500'
                         }`}
                         style={{ width: `${smsSegmentProgress(smsInfo)}%` }}
@@ -510,198 +498,166 @@ const CommunicationComposerModal = ({
                 )}
               </div>
 
-              {/* sender profile */}
-              <div className="border-b border-slate-200 bg-white px-4 py-3">
-                <p className="mb-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Sender Profile</p>
+              {/* sender profile — one thin block, not a card. Wraps (never truncates) since the
+                  email profile's status reason can run considerably longer than the SMS one. */}
+              <div className="border-b border-slate-200 px-3 py-2">
+                <p className="mb-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Sender</p>
                 {profileStatus ? (
-                  <div className="flex items-center gap-2">
-                    <span className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-[11px] font-bold ${
-                      profileStatus.code === 'active'      ? 'border-emerald-200 bg-emerald-50 text-emerald-700' :
-                      profileStatus.code === 'configured'  ? 'border-blue-200   bg-blue-50   text-blue-700'    :
-                                                             'border-amber-200   bg-amber-50   text-amber-700'
-                    }`}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${
-                        profileStatus.code === 'active' ? 'bg-emerald-500' : profileStatus.code === 'configured' ? 'bg-blue-500' : 'bg-amber-500'
-                      }`} />
-                      {profileStatus.label || 'Profile'}
+                  <p className="flex items-start gap-1.5 text-[11px] leading-snug">
+                    <span className={`mt-[3px] h-1.5 w-1.5 shrink-0 rounded-full ${
+                      profileStatus.code === 'active' ? 'bg-emerald-500' : profileStatus.code === 'configured' ? 'bg-blue-500' : 'bg-amber-500'
+                    }`} />
+                    <span>
+                      <span className="font-bold text-slate-700">{profileStatus.label || 'Profile'}</span>
+                      {profileStatus.reason && <span className="text-slate-400"> — {profileStatus.reason}</span>}
                     </span>
-                    {profileStatus.reason && (
-                      <span className="text-[11px] text-slate-400">{profileStatus.reason}</span>
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-400">
-                    No default {activeChannel === 'sms' ? 'SMS' : 'email'} profile configured.
                   </p>
+                ) : (
+                  <p className="text-[11px] text-slate-400">Not configured</p>
                 )}
               </div>
 
-              {/* test SMS panel */}
+              {/* test SMS — thin collapsible row */}
               {activeChannel === 'sms' && (
-                <div className="bg-white px-4 py-3">
+                <div className="border-b border-slate-200 px-3 py-2">
                   <button
+                    type="button"
                     onClick={() => setShowTestPanel((prev) => !prev)}
-                    className="flex w-full items-center justify-between text-[11px] font-bold text-slate-500 transition hover:text-slate-700"
+                    className="flex w-full items-center justify-between text-[11px] font-bold text-slate-500 hover:text-slate-700"
                   >
-                    <span className="flex items-center gap-2">
-                      <FaVial className="text-[10px]" />
+                    <span className="flex items-center gap-1.5">
+                      <FaVial size={9} />
                       Send Test SMS
                     </span>
-                    <FaChevronDown className={`text-[10px] transition-transform ${showTestPanel ? 'rotate-180' : ''}`} />
+                    <FaChevronDown size={9} className={`transition-transform ${showTestPanel ? 'rotate-180' : ''}`} />
                   </button>
                   {showTestPanel && (
-                    <div className="mt-3 space-y-2">
+                    <div className="mt-2 space-y-1.5">
                       <input
                         type="tel"
                         placeholder="+254712345678"
                         value={testPhone}
                         onChange={(e) => setTestPhone(e.target.value)}
-                        className="w-full border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] outline-none focus:border-[#0B3B2E]/40 focus:ring-1 focus:ring-[#0B3B2E]/10"
+                        className="w-full border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                       />
                       <textarea
                         rows={2}
                         placeholder="Custom test message (optional)"
                         value={testMessage}
                         onChange={(e) => setTestMessage(e.target.value)}
-                        className="w-full resize-none border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] outline-none focus:border-[#0B3B2E]/40 focus:ring-1 focus:ring-[#0B3B2E]/10"
+                        className="w-full resize-none border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                       />
                       <button
+                        type="button"
                         onClick={handleTestSms}
                         disabled={testSending || !testPhone.trim()}
-                        className="flex w-full items-center justify-center gap-1.5 bg-amber-500 px-3 py-2 text-[11px] font-bold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="flex w-full items-center justify-center gap-1.5 bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        <FaVial className="text-[10px]" />
-                        {testSending ? 'Sending test…' : 'Send Test SMS'}
+                        <FaVial size={9} />
+                        {testSending ? 'Sending…' : 'Send Test SMS'}
                       </button>
                     </div>
                   )}
                 </div>
               )}
 
-              {/* spacer */}
-              <div className="flex-1" />
-
-              {/* action buttons */}
-              <div className="sticky bottom-0 border-t border-slate-200 bg-white px-4 py-3">
-                <div className="flex gap-2">
-                  <button
-                    onClick={handlePreview}
-                    disabled={previewLoading || loadingTemplates || !selectedTemplateKey}
-                    className="flex flex-1 items-center justify-center gap-1.5 border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12px] font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <FaSyncAlt className={`text-[11px] ${previewLoading ? 'animate-spin' : ''}`} />
-                    Refresh Preview
-                  </button>
-                  <button
-                    onClick={handleSend}
-                    disabled={sending || previewLoading || !preview || sendableCount === 0}
-                    className="flex flex-1 items-center justify-center gap-1.5 bg-[#0B3B2E] px-3 py-2.5 text-[12px] font-bold text-white transition hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <FaPaperPlane className="text-[11px]" />
-                    {sending ? 'Sending…' : `Send${sendableCount > 0 ? ` (${sendableCount})` : ''}`}
-                  </button>
-                </div>
+              {/* actions — directly under the content (not force-pushed to the panel's full
+                  height), since channels like email have nothing further to fill that gap with */}
+              <div className="flex gap-2 px-3 py-2.5">
+                <button
+                  type="button"
+                  onClick={handlePreview}
+                  disabled={previewLoading || loadingTemplates || !selectedTemplateKey}
+                  className="flex flex-1 items-center justify-center gap-1.5 border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <FaSyncAlt size={10} className={previewLoading ? 'animate-spin' : ''} />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSend}
+                  disabled={sending || previewLoading || !preview || sendableCount === 0}
+                  className="flex flex-1 items-center justify-center gap-1.5 bg-[#0B3B2E] px-2 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <FaPaperPlane size={10} />
+                  {sending ? 'Sending…' : `Send${sendableCount > 0 ? ` (${sendableCount})` : ''}`}
+                </button>
               </div>
             </div>
 
             {/* ── RIGHT PANEL ── */}
-            <div className="flex min-h-0 flex-col overflow-hidden bg-white">
+            <div className="flex min-h-0 flex-col overflow-hidden">
 
-              {/* stats strip */}
-              <div className="grid grid-cols-2 gap-0 border-b border-slate-200 sm:grid-cols-4">
-                <StatBox
-                  label="Recipients"
-                  value={normalizedIds.length}
-                  icon={<FaUsers />}
-                  color="slate"
-                />
-                <StatBox
-                  label="Sendable"
-                  value={preview ? sendableCount : '—'}
-                  icon={<FaPaperPlane />}
-                  color="green"
-                />
-                <StatBox
-                  label="Blocked"
-                  value={preview ? blockedCount : '—'}
-                  icon={<FaLock />}
-                  color={blockedCount > 0 ? 'red' : 'slate'}
-                />
+              {/* stats — one thin plain-text strip, no boxes */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-200 px-4 py-2 text-[11px] text-slate-500">
+                <span><b className="text-slate-800">{normalizedIds.length}</b> Recipient{normalizedIds.length !== 1 ? 's' : ''}</span>
+                <span><b className={preview && sendableCount > 0 ? 'text-emerald-700' : 'text-slate-800'}>{preview ? sendableCount : '—'}</b> Sendable</span>
+                <span><b className={blockedCount > 0 ? 'text-red-600' : 'text-slate-800'}>{preview ? blockedCount : '—'}</b> Blocked</span>
                 {hasSendResults ? (
-                  <StatBox label="Sent" value={sentCount} icon={<FaCheckCircle />} color="blue" />
+                  <span><b className="text-blue-700">{sentCount}</b> Sent</span>
                 ) : (
-                  <StatBox
-                    label={activeChannel === 'sms' ? 'SMS Parts' : 'Attachments'}
-                    value={activeChannel === 'sms' && smsInfo.segments > 0 ? smsInfo.segments : '—'}
-                    icon={<FaSms />}
-                    color="slate"
-                  />
+                  <span>
+                    <b className="text-slate-800">{activeChannel === 'sms' && smsInfo.segments > 0 ? smsInfo.segments : '—'}</b>{' '}
+                    {activeChannel === 'sms' ? 'SMS Parts' : 'Attachments'}
+                  </span>
                 )}
               </div>
 
-              {/* blocked alert */}
+              {/* blocked alert — thin line */}
               {preview && blockedCount > 0 && !hasSendResults && (
-                <div className="flex items-start gap-3 border-b border-amber-100 bg-amber-50 px-5 py-3">
-                  <FaExclamationTriangle className="mt-0.5 shrink-0 text-[13px] text-amber-500" />
-                  <div className="min-w-0">
-                    <p className="text-[12px] font-bold text-amber-800">
-                      {blockedCount} recipient{blockedCount !== 1 ? 's' : ''} cannot receive this message
-                    </p>
-                    <p className="text-[11px] text-amber-600">{blockedSummary}</p>
-                  </div>
+                <div className="flex items-start gap-2 border-b border-amber-100 bg-amber-50 px-4 py-2 text-[11px] text-amber-800">
+                  <FaExclamationTriangle size={10} className="mt-0.5 shrink-0 text-amber-500" />
+                  <span><b>{blockedCount}</b> recipient{blockedCount !== 1 ? 's' : ''} cannot receive this — {blockedSummary}</span>
                 </div>
               )}
 
-              {/* preview / recipients area */}
+              {/* sample message — one compact quote line, no avatar/card */}
+              {!previewLoading && previews.length > 0 && (
+                <SamplePreviewLine
+                  item={previews[Math.min(sampleIndex, previews.length - 1)]}
+                  index={Math.min(sampleIndex, previews.length - 1)}
+                  total={previews.length}
+                  onPrev={() => setSampleIndex((p) => Math.max(0, p - 1))}
+                  onNext={() => setSampleIndex((p) => Math.min(previews.length - 1, p + 1))}
+                  isSms={activeChannel === 'sms'}
+                />
+              )}
+
+              {/* recipients table */}
               <div className="min-h-0 flex-1 overflow-y-auto">
                 {!preview && !previewLoading && (
-                  <div className="flex flex-col items-center justify-center py-20 text-center">
-                    <div className="mb-3 flex h-14 w-14 items-center justify-center bg-slate-100 text-slate-400">
-                      <ChIcon className="text-[22px]" />
-                    </div>
-                    <p className="text-[13px] font-semibold text-slate-500">No preview yet</p>
-                    <p className="mt-1 text-[12px] text-slate-400">Select a template, then click Refresh Preview.</p>
+                  <div className="flex flex-col items-center justify-center py-16 text-center">
+                    <p className="text-[12px] font-semibold text-slate-400">No preview yet</p>
+                    <p className="mt-0.5 text-[11px] text-slate-300">Select a template, then click Refresh.</p>
                   </div>
                 )}
 
                 {previewLoading && (
-                  <div className="flex flex-col items-center justify-center py-20 text-center">
-                    <FaSyncAlt className="mb-3 animate-spin text-[24px] text-slate-300" />
-                    <p className="text-[12px] text-slate-400">Preparing preview…</p>
+                  <div className="flex flex-col items-center justify-center py-16 text-center">
+                    <FaSyncAlt className="mb-2 animate-spin text-slate-300" size={18} />
+                    <p className="text-[11px] text-slate-400">Preparing preview…</p>
                   </div>
                 )}
 
                 {!previewLoading && previews.length > 0 && (
-                  <div>
-                    {/* sample message at top for SMS */}
-                    {activeChannel === 'sms' && previews.length > 0 && (
-                      <SampleMessagePanel
-                        item={previews[Math.min(sampleIndex, previews.length - 1)]}
-                        index={Math.min(sampleIndex, previews.length - 1)}
-                        total={previews.length}
-                        onPrev={() => setSampleIndex((p) => Math.max(0, p - 1))}
-                        onNext={() => setSampleIndex((p) => Math.min(previews.length - 1, p + 1))}
-                      />
-                    )}
-
-                    {/* recipient table header */}
-                    <div className="sticky top-0 z-10 grid grid-cols-[1fr_auto_auto] items-center gap-2 border-b border-slate-100 bg-slate-50 px-5 py-2.5">
-                      <span className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">
-                        Recipient ({previews.length})
-                      </span>
-                      <span className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">Contact</span>
-                      <span className="text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">Status</span>
-                    </div>
-
-                    {/* recipient rows */}
-                    <div className="divide-y divide-slate-100">
+                  <table className="w-full border-collapse text-xs">
+                    <thead className="sticky top-0 bg-[#0B3B2E] text-white">
+                      <tr>
+                        <th className="w-6 px-2 py-1.5" />
+                        <th className="px-2 py-1.5 text-left text-[10px] font-black uppercase tracking-widest">Recipient ({previews.length})</th>
+                        <th className="px-2 py-1.5 text-left text-[10px] font-black uppercase tracking-widest">Contact</th>
+                        <th className="px-2 py-1.5 text-left text-[10px] font-black uppercase tracking-widest">Message</th>
+                        <th className="px-2 py-1.5 text-left text-[10px] font-black uppercase tracking-widest">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
                       {previews.map((item) => {
-                        const result   = hasSendResults
+                        const result = hasSendResults
                           ? (preview?.results || []).find((r) => r.recordId === item.recordId)
                           : null;
                         const expanded = expandedPreviewId === item.recordId;
                         return (
-                          <RecipientRow
+                          <RecipientRows
                             key={item.recordId}
                             item={item}
                             result={result}
@@ -711,8 +667,8 @@ const CommunicationComposerModal = ({
                           />
                         );
                       })}
-                    </div>
-                  </div>
+                    </tbody>
+                  </table>
                 )}
               </div>
             </div>
@@ -722,73 +678,72 @@ const CommunicationComposerModal = ({
         {/* ══ HISTORY TAB ══ */}
         {activeTab === 'history' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50 px-5 py-3">
-              <p className="text-[11px] font-black uppercase tracking-[0.14em] text-slate-400">Channel:</p>
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2">
+              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Channel</p>
               {['all', 'sms', 'email'].map((f) => (
                 <button
                   key={f}
+                  type="button"
                   onClick={() => setHistoryFilter(f)}
-                  className={`border px-3 py-1.5 text-[11px] font-bold transition ${
+                  className={`border px-2.5 py-1 text-[10px] font-bold uppercase transition ${
                     historyFilter === f
                       ? 'border-[#0B3B2E] bg-[#0B3B2E] text-white'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
-                  {f === 'all' ? 'All' : f.toUpperCase()}
+                  {f}
                 </button>
               ))}
               <button
+                type="button"
                 onClick={loadHistory}
                 disabled={historyLoading}
-                className="ml-auto flex items-center gap-1.5 border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                className="ml-auto flex items-center gap-1.5 border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-50"
               >
-                <FaSyncAlt className={`text-[10px] ${historyLoading ? 'animate-spin' : ''}`} />
+                <FaSyncAlt size={9} className={historyLoading ? 'animate-spin' : ''} />
                 Refresh
               </button>
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto">
               {historyLoading && (
-                <div className="flex items-center justify-center py-16 text-[12px] text-slate-400">
-                  <FaSyncAlt className="mr-2 animate-spin" /> Loading history…
+                <div className="flex items-center justify-center py-14 text-[11px] text-slate-400">
+                  <FaSyncAlt className="mr-2 animate-spin" size={11} /> Loading history…
                 </div>
               )}
               {!historyLoading && historyLogs.length === 0 && (
-                <div className="flex flex-col items-center justify-center py-20 text-center text-[12px] text-slate-400">
-                  <FaHistory className="mb-3 text-[24px] text-slate-200" />
-                  No sent messages found. They will appear here after sending.
+                <div className="flex flex-col items-center justify-center py-16 text-center text-[11px] text-slate-400">
+                  No sent messages found.
                 </div>
               )}
               {!historyLoading && historyLogs.length > 0 && (
                 <table className="w-full border-collapse text-[11px]">
-                  <thead>
-                    <tr className="border-b-2 border-slate-200 bg-[#0B3B2E]/5">
+                  <thead className="sticky top-0 bg-[#0B3B2E] text-white">
+                    <tr>
                       {['Time', 'Ch.', 'Recipient', 'Template', 'Status', 'Msg ID', 'Preview'].map((h) => (
-                        <th key={h} className="px-4 py-2.5 text-left text-[10px] font-black uppercase tracking-[0.12em] text-[#0B3B2E]/70">{h}</th>
+                        <th key={h} className="px-3 py-1.5 text-left text-[10px] font-black uppercase tracking-widest">{h}</th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody>
                     {historyLogs.map((log) => (
-                      <tr key={log._id} className="hover:bg-slate-50">
-                        <td className="whitespace-nowrap px-4 py-2.5 text-slate-500">{fmtDateTime(log.sentAt || log.createdAt)}</td>
-                        <td className="px-4 py-2.5">
-                          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${
-                            log.channel === 'sms' ? 'border-teal-200 bg-teal-50 text-teal-700' : 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                          }`}>
-                            {log.channel === 'sms' ? <FaSms className="text-[9px]" /> : <FaEnvelope className="text-[9px]" />}
-                            {String(log.channel || '').toUpperCase()}
+                      <tr key={log._id} className="border-b border-gray-100 hover:bg-slate-50">
+                        <td className="whitespace-nowrap px-3 py-1.5 text-slate-500">{fmtDateTime(log.sentAt || log.createdAt)}</td>
+                        <td className="px-3 py-1.5">
+                          <span className="inline-flex items-center gap-1 border border-slate-200 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-600">
+                            {log.channel === 'sms' ? <FaSms size={8} /> : <FaEnvelope size={8} />}
+                            {log.channel}
                           </span>
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-3 py-1.5">
                           <div className="font-semibold text-slate-800">{log.recipientName || '—'}</div>
                           <div className="text-[10px] text-slate-400">{log.to || '—'}</div>
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-3 py-1.5">
                           <div className="text-slate-700">{log.templateName || contextLabel(log.contextType)}</div>
-                          {log.isTest && <span className="text-[10px] font-bold text-violet-600">TEST</span>}
+                          {log.isTest && <span className="text-[9px] font-bold uppercase text-violet-600">Test</span>}
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-3 py-1.5">
                           <StatusBadge status={log.status} />
                           {log.error && (
                             <div className="mt-0.5 max-w-[120px] truncate text-[10px] text-red-500" title={log.error}>
@@ -796,10 +751,10 @@ const CommunicationComposerModal = ({
                             </div>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[10px] text-slate-400">
+                        <td className="px-3 py-1.5 font-mono text-[10px] text-slate-400">
                           {log.providerMessageId ? truncate(log.providerMessageId, 18) : '—'}
                         </td>
-                        <td className="max-w-[220px] px-4 py-2.5 text-slate-600">{truncate(log.body, 70)}</td>
+                        <td className="max-w-[220px] px-3 py-1.5 text-slate-600">{truncate(log.body, 70)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -815,244 +770,91 @@ const CommunicationComposerModal = ({
 
 // ─── sub-components ──────────────────────────────────────────────────────────
 
-const StatBox = ({ label, value, icon, color }) => {
-  const colors = {
-    slate: { bg: 'bg-slate-50',   text: 'text-slate-800', sub: 'text-slate-400', icon: 'text-slate-400' },
-    green: { bg: 'bg-emerald-50', text: 'text-emerald-800', sub: 'text-emerald-500', icon: 'text-emerald-500' },
-    red:   { bg: 'bg-red-50',     text: 'text-red-800',   sub: 'text-red-400',   icon: 'text-red-400'   },
-    blue:  { bg: 'bg-blue-50',    text: 'text-blue-800',  sub: 'text-blue-400',  icon: 'text-blue-400'  },
-  };
-  const c = colors[color] || colors.slate;
-  return (
-    <div className={`flex items-center gap-2 border-r border-slate-200 last:border-r-0 px-3 py-2 ${c.bg}`}>
-      <div className={`text-[11px] ${c.icon}`}>{icon}</div>
-      <div className={`text-sm font-black tabular-nums leading-none ${c.text}`}>{value}</div>
-      <div className={`text-[10px] font-semibold ${c.sub}`}>{label}</div>
-    </div>
-  );
-};
-
-const SampleMessagePanel = ({ item, index, total, onPrev, onNext }) => {
-  const info   = countSmsInfo(item?.body);
+// A single compact preview line — no avatar, no card, just the resolved message with
+// prev/next navigation when several recipients have different resolved bodies.
+const SamplePreviewLine = ({ item, index, total, onPrev, onNext, isSms }) => {
+  const info = countSmsInfo(item?.body);
   const hasNav = total > 1;
-  const initials = String(item?.recipientName || '—')
-    .split(' ').slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
-
   return (
-    <div className="border-b border-slate-200 bg-white">
-
-      {/* ── top bar: label + nav + status ── */}
-      <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-2.5">
-        <span className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-400 flex-1">
-          Message Preview
-        </span>
+    <div className="border-b border-slate-200 px-4 py-2.5">
+      <div className="mb-1.5 flex items-center gap-2">
+        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Message Preview</p>
         {hasNav && (
           <div className="flex items-center gap-1">
-            <button onClick={onPrev} disabled={index === 0}
-              className="flex h-6 w-6 items-center justify-center border border-slate-200 bg-white text-slate-400 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-30">
-              <FaChevronLeft size={8} />
+            <button type="button" onClick={onPrev} disabled={index === 0} className="text-slate-400 hover:text-slate-700 disabled:opacity-30">
+              <FaChevronLeft size={9} />
             </button>
-            <span className="min-w-[44px] text-center text-[11px] font-bold tabular-nums text-slate-600">
-              {index + 1} / {total}
-            </span>
-            <button onClick={onNext} disabled={index === total - 1}
-              className="flex h-6 w-6 items-center justify-center border border-slate-200 bg-white text-slate-400 transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-30">
-              <FaChevronRight size={8} />
+            <span className="text-[10px] font-bold tabular-nums text-slate-500">{index + 1}/{total}</span>
+            <button type="button" onClick={onNext} disabled={index === total - 1} className="text-slate-400 hover:text-slate-700 disabled:opacity-30">
+              <FaChevronRight size={9} />
             </button>
           </div>
         )}
-        <span className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-[10px] font-bold ${
-          item?.canSend
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-            : 'border-red-200 bg-red-50 text-red-700'
-        }`}>
-          {item?.canSend ? <FaCheckCircle size={8} /> : <FaTimesCircle size={8} />}
-          {item?.canSend ? 'Ready to Send' : 'Blocked'}
-        </span>
+        <span className="ml-auto truncate text-[10px] font-semibold text-slate-400">{item?.recipientName}</span>
+        <StatusBadge status={item?.canSend ? 'ready' : 'blocked'} map={RECIPIENT_STATUS_MAP} />
       </div>
-
-      {/* ── recipient strip ── */}
-      <div className="flex items-center gap-3 border-b border-slate-100 bg-slate-50 px-5 py-3">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center bg-[#0B3B2E] text-[11px] font-black text-white">
-          {initials || '?'}
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-[12px] font-bold text-slate-900 truncate">{item?.recipientName || '—'}</p>
-          {item?.recipientPhone
-            ? <p className="flex items-center gap-1 text-[10px] text-slate-500"><FaPhone size={8} />{item.recipientPhone}</p>
-            : <p className="text-[10px] text-red-500">No phone number</p>
-          }
-        </div>
-        {/* sms tech specs */}
-        <div className="flex shrink-0 items-center divide-x divide-slate-200 border border-slate-200 bg-white text-[10px]">
-          <span className={`px-2.5 py-1.5 font-bold ${info.segments > 1 ? 'text-amber-700' : 'text-slate-600'}`}>
-            {info.segments} part{info.segments !== 1 ? 's' : ''}
-          </span>
-          <span className="px-2.5 py-1.5 text-slate-400">{info.encoding}</span>
-          <span className="px-2.5 py-1.5 tabular-nums text-slate-400">{info.chars} ch</span>
-        </div>
+      <div className="border-l-2 border-[#0B3B2E] bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-800 whitespace-pre-wrap">
+        {item?.body || '—'}
       </div>
-
-      {/* ── message body ── */}
-      <div className="px-5 py-4">
-        <div className="relative border-l-4 border-[#0B3B2E] bg-slate-50 px-4 py-3.5 text-[12px] leading-[1.7] text-slate-800 whitespace-pre-wrap">
-          {item?.body || '—'}
-        </div>
-
-        {/* char progress bar */}
-        {info.chars > 0 && (
-          <div className="mt-2.5 flex items-center gap-2">
-            <div className="h-1 flex-1 overflow-hidden bg-slate-200">
-              <div
-                className={`h-full transition-all ${
-                  info.segments > 2 ? 'bg-red-500' : info.segments > 1 ? 'bg-amber-400' : 'bg-emerald-500'
-                }`}
-                style={{ width: `${Math.min(100, smsSegmentProgress(info))}%` }}
-              />
-            </div>
-            <span className={`text-[10px] font-semibold tabular-nums ${
-              info.segments > 1 ? 'text-amber-600' : 'text-slate-400'
-            }`}>
-              {info.remaining} remaining
-            </span>
-          </div>
-        )}
-
-        {/* warnings */}
-        {item?.missingPlaceholders?.length > 0 && (
-          <div className="mt-3 flex items-start gap-2 border border-red-200 bg-red-50 px-3 py-2.5">
-            <FaExclamationTriangle size={10} className="mt-0.5 shrink-0 text-red-500" />
-            <div>
-              <p className="text-[11px] font-bold text-red-800">Missing placeholder data</p>
-              <p className="text-[10px] text-red-600">{item.missingPlaceholders.join(' · ')}</p>
-            </div>
-          </div>
-        )}
-        {!item?.canSend && item?.reason && !item?.missingPlaceholders?.length && (
-          <div className="mt-3 flex items-start gap-2 border border-red-200 bg-red-50 px-3 py-2.5">
-            <FaLock size={9} className="mt-0.5 shrink-0 text-red-500" />
-            <p className="text-[11px] font-semibold text-red-700">{item.reason}</p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-};
-
-const RecipientRow = ({ item, result, channel, expanded, onToggle }) => {
-  const hasSent   = result?.status === 'sent';
-  const hasFailed = result?.status === 'failed';
-
-  let statusLabel, statusClass;
-  if (hasSent)        { statusLabel = 'Sent';    statusClass = 'border-emerald-200 bg-emerald-50 text-emerald-700'; }
-  else if (hasFailed) { statusLabel = 'Failed';  statusClass = 'border-red-200    bg-red-50    text-red-700';    }
-  else if (!item.canSend) { statusLabel = 'Blocked'; statusClass = 'border-red-200    bg-red-50    text-red-700';    }
-  else                { statusLabel = 'Ready';   statusClass = 'border-emerald-200 bg-emerald-50 text-emerald-700'; }
-
-  const contact = channel === 'sms' ? item.recipientPhone : item.recipientEmail;
-
-  return (
-    <div>
-      <button
-        onClick={onToggle}
-        className={`grid w-full grid-cols-[1fr_auto_auto] items-center gap-4 px-5 py-3 text-left transition hover:bg-slate-50 ${expanded ? 'bg-slate-50' : ''}`}
-      >
-        {/* name + preview */}
-        <div className="min-w-0">
-          <p className="truncate text-[12px] font-bold text-slate-900">{item.recipientName || 'Recipient'}</p>
-          {!expanded && item.body && (
-            <p className="truncate text-[11px] text-slate-400">{truncate(item.body, 60)}</p>
-          )}
-          {!item.canSend && item.reason && !expanded && (
-            <p className="truncate text-[11px] text-red-500">{item.reason}</p>
-          )}
-        </div>
-
-        {/* contact */}
-        <div className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-slate-400">
-          {channel === 'sms' ? <FaPhone className="text-[9px]" /> : <FaEnvelope className="text-[9px]" />}
-          {contact || <span className="text-red-400">No {channel === 'sms' ? 'phone' : 'email'}</span>}
-        </div>
-
-        {/* status */}
-        <div className="flex items-center gap-1.5">
-          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${statusClass}`}>
-            {(hasSent || (item.canSend && !hasFailed)) ? (
-              <FaCheckCircle className="text-[9px]" />
-            ) : (
-              hasFailed || !item.canSend ? <FaTimesCircle className="text-[9px]" /> : null
-            )}
-            {statusLabel}
-          </span>
-          <FaChevronDown className={`text-[10px] text-slate-300 transition-transform ${expanded ? 'rotate-180' : ''}`} />
-        </div>
-      </button>
-
-      {expanded && (
-        <div className="border-t border-slate-100 bg-slate-50 px-5 py-3 space-y-2.5">
-          {item.subject && (
-            <div className="border border-slate-200 bg-white px-3 py-2">
-              <span className="text-[10px] font-bold text-slate-400">SUBJECT  </span>
-              <span className="text-[12px] font-semibold text-slate-800">{item.subject}</span>
-            </div>
-          )}
-          {channel === 'sms' ? (
-            <div className="bg-[#f0f0f5] p-3">
-              <div className="flex justify-start">
-                <div className="max-w-[85%] bg-white px-3 py-2.5 text-[12px] leading-relaxed text-slate-800 shadow-sm whitespace-pre-wrap">
-                  {item.body || 'No message body.'}
-                </div>
-              </div>
-              {item.body && (() => {
-                const info = countSmsInfo(item.body);
-                return (
-                  <p className="mt-2 text-right text-[10px] text-slate-400">
-                    {info.chars} chars · {info.segments} SMS · {info.encoding}
-                  </p>
-                );
-              })()}
-            </div>
-          ) : (
-            <div className="border border-slate-200 bg-white px-3 py-2.5 text-[12px] leading-relaxed text-slate-800 whitespace-pre-wrap">
-              {item.body || 'No message body.'}
-            </div>
-          )}
-          {item.missingPlaceholders?.length > 0 && (
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-red-600">
-              <FaExclamationTriangle className="text-[10px]" />
-              Missing values: {item.missingPlaceholders.join(', ')}
-            </p>
-          )}
-          {!item.canSend && item.reason && (
-            <p className="flex items-center gap-1.5 text-[11px] text-red-600">
-              <FaLock className="text-[10px]" /> {item.reason}
-            </p>
-          )}
-          {result?.messageId && (
-            <p className="font-mono text-[11px] text-slate-400">Provider ID: {result.messageId}</p>
-          )}
-          {result?.cost && (
-            <p className="text-[11px] text-slate-500">Cost: {result.cost}</p>
-          )}
-          {result?.message && hasFailed && (
-            <p className="text-[11px] text-red-600">{result.message}</p>
-          )}
-        </div>
+      {isSms && info.chars > 0 && (
+        <p className="mt-1 text-right text-[10px] text-slate-400">
+          {info.chars} ch · {info.segments} part{info.segments !== 1 ? 's' : ''} · {info.encoding} · {info.remaining} remaining
+        </p>
       )}
     </div>
   );
 };
 
-const StatusBadge = ({ status }) => {
-  const map = {
-    sent:    'border-emerald-200 bg-emerald-50 text-emerald-700',
-    failed:  'border-red-200    bg-red-50    text-red-700',
-    pending: 'border-amber-200  bg-amber-50  text-amber-700',
-  };
+const RecipientRows = ({ item, result, channel, expanded, onToggle }) => {
+  const hasSent   = result?.status === 'sent';
+  const hasFailed = result?.status === 'failed';
+  const rowStatus = hasSent ? 'sent' : hasFailed ? 'failed' : item.canSend ? 'ready' : 'blocked';
+  const contact   = channel === 'sms' ? item.recipientPhone : item.recipientEmail;
+  const hasDetail = Boolean(
+    item.missingPlaceholders?.length || (!item.canSend && item.reason) || result?.messageId || result?.cost || (result?.message && hasFailed)
+  );
+
   return (
-    <span className={`inline-flex border px-2 py-0.5 text-[10px] font-bold ${map[status] || map.pending}`}>
-      {String(status || 'pending').toUpperCase()}
-    </span>
+    <>
+      <tr
+        onClick={hasDetail ? onToggle : undefined}
+        className={`border-b border-gray-100 ${hasDetail ? 'cursor-pointer' : ''} ${expanded ? 'bg-slate-50' : 'hover:bg-slate-50'}`}
+      >
+        <td className="px-2 py-1.5 text-center text-slate-300">
+          {hasDetail && <FaChevronDown size={9} className={`inline transition-transform ${expanded ? 'rotate-180' : ''}`} />}
+        </td>
+        <td className="max-w-[140px] truncate px-2 py-1.5 font-semibold text-slate-800">{item.recipientName || 'Recipient'}</td>
+        <td className="whitespace-nowrap px-2 py-1.5 text-slate-500">
+          <span className="inline-flex items-center gap-1">
+            {channel === 'sms' ? <FaPhone size={8} /> : <FaEnvelope size={8} />}
+            {contact || <span className="text-red-400">None</span>}
+          </span>
+        </td>
+        <td className="max-w-[260px] truncate px-2 py-1.5 text-slate-500">{truncate(item.body, 60) || '—'}</td>
+        <td className="px-2 py-1.5"><StatusBadge status={rowStatus} map={RECIPIENT_STATUS_MAP} /></td>
+      </tr>
+      {expanded && hasDetail && (
+        <tr className="border-b border-gray-100 bg-slate-50">
+          <td colSpan={5} className="px-4 py-2.5 text-[11px]">
+            <div className="space-y-1.5">
+              {item.missingPlaceholders?.length > 0 && (
+                <p className="flex items-center gap-1.5 font-semibold text-red-600">
+                  <FaExclamationTriangle size={10} /> Missing values: {item.missingPlaceholders.join(', ')}
+                </p>
+              )}
+              {!item.canSend && item.reason && (
+                <p className="flex items-center gap-1.5 text-red-600">
+                  <FaLock size={9} /> {item.reason}
+                </p>
+              )}
+              {result?.messageId && <p className="font-mono text-slate-400">Provider ID: {result.messageId}</p>}
+              {result?.cost && <p className="text-slate-500">Cost: {result.cost}</p>}
+              {result?.message && hasFailed && <p className="text-red-600">{result.message}</p>}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 };
 

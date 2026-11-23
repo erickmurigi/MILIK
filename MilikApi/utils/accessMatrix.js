@@ -169,6 +169,8 @@ const LEGACY_ALIASES = {
     reverse: ['reverse_receipt'],
     delete: ['delete_receipt'],
     export: ['view_receipts'],
+    reallocate: ['reallocate_receipt'],
+    movePrepayment: ['move_receipt_to_prepayment'],
   },
   chartOfAccounts: { view: ['view_chart_of_accounts'] },
   financialReports: {

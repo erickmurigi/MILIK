@@ -40,6 +40,7 @@ import {
   getDueDateForPeriod,
   getDaysInMonth,
   normalizeDueDay,
+  getOrdinal,
   formatPeriodLabel,
   formatDateDisplay,
   getTenantDisplayName,
@@ -122,6 +123,10 @@ const SingleBookingModal = ({
   const unitsFromStore = useSelector(selectAllUnits);
   const propertiesFromStore = useSelector(selectAllProperties);
   const storedSettings = useSelector(selectCompanySettings);
+  const configuredDefaultDueDay = useMemo(() => {
+    const day = Number(storedSettings?.invoiceDueDateSettings?.defaultDueDay);
+    return Number.isFinite(day) && day >= 1 && day <= 28 ? day : 5;
+  }, [storedSettings]);
 
   const normalizedTaxConfig = useMemo(
     () => normalizeCompanyTaxConfig(companyTaxConfig ?? storedSettings ?? null),
@@ -204,7 +209,7 @@ const SingleBookingModal = ({
       tenantId: lockedTenant?._id || initialTenantId || "",
       month,
       year,
-      dueDay: 5,
+      dueDay: configuredDefaultDueDay,
       billingMode: "separate",
       invoiceDate: getStartOfPeriod(month, year),
       bookWithInvoiceDate: false,
@@ -212,7 +217,7 @@ const SingleBookingModal = ({
       taxCodeKey: normalizedTaxConfig?.taxSettings?.defaultTaxCodeKey || "vat_standard",
       taxMode: "company_default",
     };
-  }, [lockedTenant, lockedMonth, lockedYear, initialTenantId, normalizedTaxConfig]);
+  }, [lockedTenant, lockedMonth, lockedYear, initialTenantId, normalizedTaxConfig, configuredDefaultDueDay]);
 
   const [form, setForm] = useState(getInitialForm);
   const [propertyFilter, setPropertyFilter] = useState("all");
@@ -463,7 +468,7 @@ const SingleBookingModal = ({
   );
 
   const createForTenant = useCallback(
-    async (targetTenant, month, year, dueDay = 5, billingMode = "combined", taxSelection = null, bookingDateOverride = null, bookingGroupId = "") => {
+    async (targetTenant, month, year, dueDay = configuredDefaultDueDay, billingMode = "combined", taxSelection = null, bookingDateOverride = null, bookingGroupId = "") => {
       if (!targetTenant?._id) return { created: false, reason: "Invalid tenant" };
 
       const normalizedMode = normalizeBillingMode(billingMode);
@@ -583,7 +588,7 @@ const SingleBookingModal = ({
       }
       return { created: createdInvoiceIds.length > 0, invoiceIds: createdInvoiceIds, periodLabel };
     },
-    [getTenantPricing, resolveTenantBookingPeriod, existingInvoices, createBackendEntry]
+    [getTenantPricing, resolveTenantBookingPeriod, existingInvoices, createBackendEntry, configuredDefaultDueDay]
   );
 
   // ─── Submit ───────────────────────────────────────────────────────────────────
@@ -613,7 +618,7 @@ const SingleBookingModal = ({
         selectedTenant,
         Number(form.month),
         Number(form.year),
-        Number(form.dueDay || 5),
+        Number(form.dueDay || configuredDefaultDueDay),
         form.billingMode,
         getBookingTaxSelection(form),
         resolveBookingDateOverride(form),
@@ -643,7 +648,7 @@ const SingleBookingModal = ({
     } finally {
       setSubmitting(false);
     }
-  }, [submitting, selectedTenant, form, getTenantPricingForBookingPeriod, createForTenant, onSuccess, onClose]);
+  }, [submitting, selectedTenant, form, getTenantPricingForBookingPeriod, createForTenant, onSuccess, onClose, configuredDefaultDueDay]);
 
   if (!isOpen) return null;
 
@@ -849,10 +854,10 @@ const SingleBookingModal = ({
                 />
                 <button
                   type="button"
-                  onClick={() => setForm((prev) => ({ ...prev, dueDay: 5 }))}
+                  onClick={() => setForm((prev) => ({ ...prev, dueDay: configuredDefaultDueDay }))}
                   className="shrink-0 rounded-lg border border-slate-300 px-2.5 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                 >
-                  Default 5th
+                  Default {getOrdinal(configuredDefaultDueDay)}
                 </button>
               </div>
             </div>
@@ -951,7 +956,7 @@ const SingleBookingModal = ({
                 <div>
                   <p className="text-slate-500">Due Date</p>
                   <p className="font-semibold text-slate-900">
-                    {formatDateDisplay(getDueDateForPeriod(Number(form.month), Number(form.year), Number(form.dueDay || 5)))}
+                    {formatDateDisplay(getDueDateForPeriod(Number(form.month), Number(form.year), Number(form.dueDay || configuredDefaultDueDay)))}
                   </p>
                 </div>
               </div>
