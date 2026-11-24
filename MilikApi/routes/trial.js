@@ -1,6 +1,7 @@
 import express from "express";
 import TrialRequest from "../models/TrialRequest.js";
 import { sendTrialRequestNotification } from "../utils/trialRequestMailer.js";
+import { syncTrialRequestsToLeads } from "../services/trialLeadService.js";
 
 const router = express.Router();
 
@@ -88,6 +89,9 @@ router.post("/", async (req, res) => {
     );
 
     const isNew = !before;
+    // into Milik's Sales CRM as a lead (never delays or fails the visitor's submission)
+    syncTrialRequestsToLeads({ trialIds: [trial._id], resubmitted: !isNew })
+      .catch((err) => console.error("[trial] lead sync failed:", err?.message || err));
     const emailNotification = await sendTrialRequestNotification(trial).catch(() => ({
       attempted: false, sent: false, skipped: true, error: "Notification failed silently",
     }));

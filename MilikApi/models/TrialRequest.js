@@ -26,10 +26,12 @@ const trialRequestSchema = new mongoose.Schema(
     selectedModules: { type: [String], default: [] },
     status: {
       type: String,
-      enum: ["pending", "contacted", "converted"],
+      enum: ["pending", "contacted", "converted", "demo_started", "demo_expired"],
       default: "pending",
     },
     lastAdminNotificationAt: { type: Date, default: null },
+    // the Sales CRM lead in the licence provider company (services/trialLeadService.js)
+    saleLead: { type: mongoose.Schema.Types.ObjectId, ref: "SaleLead", default: null },
     rawPayload: { type: mongoose.Schema.Types.Mixed, default: {} },
   },
   {

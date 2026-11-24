@@ -10,6 +10,7 @@ import User from "../models/User.js";
 import Client from "../modules/clients/models/Client.js";
 import ClientContract from "../modules/clients/models/ClientContract.js";
 import { getLicenceProvider, refreshLicences, requireLicenceProvider } from "../services/licenceService.js";
+import { requireStepUp } from "../services/adminTwoFactorService.js";
 
 const router = express.Router();
 
@@ -108,7 +109,7 @@ router.post("/refresh", async (req, res, next) => {
   }
 });
 
-router.put("/:companyId", async (req, res, next) => {
+router.put("/:companyId", requireStepUp, async (req, res, next) => {
   try {
     // lean read + targeted $set: a .save() on a partially-selected Company runs the
     // pre('validate') normalizer over the unselected fields and resets modules, payment

@@ -10,6 +10,13 @@ import { sendUserOnboardingEmail } from "../utils/onboardingMailer.js";
 import { attachAuthCookie, clearAuthCookie, extractAuthCookieToken } from "../utils/authCookie.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 import { addToBlacklist, isBlacklistedAsync } from "../utils/tokenBlacklist.js";
+import QRCode from "qrcode";
+import {
+  isTwoFactorEnforced, getAdminSecurity, isEnrolled, findTrustedDevice, touchTrustedDevice, trustDevice,
+  startLoginChallenge, readLoginChallenge, closeLoginChallenge, beginEnrolment, confirmEnrolment,
+  consumeSecondFactor, describeDevice, TRUST_DAYS,
+} from "../services/adminTwoFactorService.js";
+import { getLicenceProvider } from "../services/licenceService.js";
 
 // Constant-time string comparison to prevent timing attacks on credential checks.
 const timingSafeStringEqual = (a, b) => {
@@ -101,7 +108,7 @@ const compactPermissions = (perms) => {
   return out;
 };
 
-const createAuthToken = (user) => {
+const createAuthToken = (user, { extraClaims = {}, options = JWT_OPTIONS } = {}) => {
   const toId = (value) => (value?._id || value ? String(value?._id || value) : null);
   const accessibleCompanies = Array.isArray(user?.accessibleCompanies)
     ? user.accessibleCompanies.map((item) => toId(item)).filter(Boolean)
@@ -135,9 +142,10 @@ const createAuthToken = (user) => {
       permissions: compactPermissions(user?.permissions),
       isSystemAdmin: !!user.isSystemAdmin,
       mustChangePassword: !!user.mustChangePassword,
+      ...extraClaims,
     },
     getJWTSecret(),
-    JWT_OPTIONS
+    options
   );
 };
 
@@ -433,30 +441,9 @@ export const loginUser = async (req, res, next) => {
       : adminPasswordPlain && timingSafeStringEqual(password, adminPasswordPlain));
 
     if (isAdminEmail && (adminPasswordHash || adminPasswordPlain) && adminPasswordMatches) {
-      const user = buildSystemAdminUserPayload();
-      const token = jwt.sign(
-        {
-          id: "milik-admin",
-          email: adminCreds.email,
-          profile: "Administrator",
-          superAdminAccess: true,
-          adminAccess: true,
-          isSystemAdmin: true,
-          company: null,
-        },
-        getJWTSecret(),
-        JWT_OPTIONS
-      );
-
-      attachAuthCookie(res, token);
-
-      return res.status(200).json({
-        success: true,
-        token,
-        user,
-        company: null,
-        message: "Login successful",
-      });
+      const gate = await gateAdminSecondFactor(req, adminCreds.email, { kind: "env" });
+      if (gate) return res.status(200).json(gate);
+      return res.status(200).json(buildEnvAdminLogin(res));
     }
 
     const user = await User.findOne({ email: normalizedEmail });
@@ -487,37 +474,176 @@ export const loginUser = async (req, res, next) => {
       }
     }
 
-    await User.updateOne({ _id: user._id }, { $set: { lastLogin: new Date() } });
+    if (isSystemAdminUser(user)) {
+      const gate = await gateAdminSecondFactor(req, user.email, { kind: "user", userId: String(user._id) });
+      if (gate) return res.status(200).json(gate);
+    }
 
-    const token = createAuthToken(user);
-    const userDetails = sanitizeUserForResponse(await attachCompanyCollections(user));
-    const serializedCompany = userDetails.company || null;
-
-    await logAuditEvent({
-      req,
-      company: user.company,
-      actor: user,
-      action: "auth.login",
-      category: "auth",
-      severity: "important",
-      targetType: "User",
-      targetId: user._id,
-      targetName: `${user.surname || ""} ${user.otherNames || ""}`.trim() || user.email,
-      message: `${`${user.surname || ""} ${user.otherNames || ""}`.trim() || user.email} signed in`,
-    });
-
-    attachAuthCookie(res, token);
-
-    res.status(200).json({
-      success: true,
-      token,
-      user: userDetails,
-      company: serializedCompany,
-      message: 'Login successful',
-    });
+    res.status(200).json(await buildUserLogin(req, res, user));
   } catch (err) {
     console.error("Login error:", err);
     next(createError(500, "Failed to complete login"));
+  }
+};
+
+// ── the signed-in response, shared by password login and the 2FA step ──
+const buildEnvAdminLogin = (res) => {
+  const adminCreds = getAdminCredentials();
+  const token = jwt.sign(
+    {
+      id: "milik-admin",
+      email: adminCreds.email,
+      profile: "Administrator",
+      superAdminAccess: true,
+      adminAccess: true,
+      isSystemAdmin: true,
+      company: null,
+    },
+    getJWTSecret(),
+    JWT_OPTIONS
+  );
+  attachAuthCookie(res, token);
+  return { success: true, token, user: buildSystemAdminUserPayload(), company: null, message: "Login successful" };
+};
+
+const buildUserLogin = async (req, res, user) => {
+  await User.updateOne({ _id: user._id }, { $set: { lastLogin: new Date() } });
+
+  const token = createAuthToken(user);
+  const userDetails = sanitizeUserForResponse(await attachCompanyCollections(user));
+  const serializedCompany = userDetails.company || null;
+
+  await logAuditEvent({
+    req,
+    company: user.company,
+    actor: user,
+    action: "auth.login",
+    category: "auth",
+    severity: "important",
+    targetType: "User",
+    targetId: user._id,
+    targetName: `${user.surname || ""} ${user.otherNames || ""}`.trim() || user.email,
+    message: `${`${user.surname || ""} ${user.otherNames || ""}`.trim() || user.email} signed in`,
+  });
+
+  attachAuthCookie(res, token);
+  return { success: true, token, user: userDetails, company: serializedCompany, message: "Login successful" };
+};
+
+// ── two-factor for Milik admins ──
+const requestIp = (req) => String(req.ip || req.headers?.["x-forwarded-for"] || "").split(",")[0].trim();
+const normalizeEmailValue = (v) => String(v || "").trim().toLowerCase();
+
+// Admin 2FA events are Milik's own activity, so they are recorded under the licence provider
+// (MILIK SOFTWARE LIMITED) — the environment admin has no company of its own.
+export const auditAdminSecurity = async (req, email, action, message, severity = "important") => {
+  try {
+    const provider = await getLicenceProvider();
+    if (!provider) return;
+    await logAuditEvent({
+      req,
+      company: provider._id,
+      actor: { email, surname: email },
+      action,
+      category: "auth",
+      severity,
+      targetType: "User",
+      targetName: email,
+      message,
+    });
+  } catch {
+    // auditing never blocks a sign-in
+  }
+};
+
+/**
+ * Password was right. Returns null when the admin may sign in straight away (2FA switched off,
+ * or this browser is trusted); otherwise the challenge the client must answer with a code
+ * (mode "verify") or by setting up the authenticator first (mode "setup").
+ */
+const gateAdminSecondFactor = async (req, email, subject) => {
+  if (!isTwoFactorEnforced()) return null;
+  const doc = await getAdminSecurity(email);
+  const device = isEnrolled(doc) ? findTrustedDevice(doc, req.body?.deviceToken) : null;
+  if (device) {
+    await touchTrustedDevice(doc, device, requestIp(req));
+    return null;
+  }
+  const { token, mode } = await startLoginChallenge(email, subject);
+  return {
+    success: true,
+    twoFactor: mode,
+    challengeToken: token,
+    message: mode === "setup" ? "Set up two-factor authentication to continue" : "Enter the code from your authenticator app",
+  };
+};
+
+const completeChallengeLogin = async (req, res, doc, claims, extra = {}) => {
+  await closeLoginChallenge(doc);
+  let body;
+  if (claims.subject?.kind === "user") {
+    const user = await User.findById(claims.subject.userId);
+    if (!user || !user.isActive || user.locked || !isSystemAdminUser(user)) throw createError(401, "This account can no longer sign in.");
+    body = await buildUserLogin(req, res, user);
+  } else {
+    if (normalizeEmailValue(claims.email) !== getAdminCredentials().email) throw createError(401, "This account can no longer sign in.");
+    body = buildEnvAdminLogin(res);
+  }
+  let deviceToken = null;
+  if (req.body?.trustDevice) {
+    deviceToken = await trustDevice(doc, { label: describeDevice(req.headers?.["user-agent"]), ip: requestIp(req) });
+  }
+  return { ...body, ...extra, deviceToken, trustDays: deviceToken ? TRUST_DAYS : 0 };
+};
+
+/** Setup step 1: a fresh secret and its QR code (only for an admin not yet enrolled). */
+export const twoFactorSetup = async (req, res, next) => {
+  try {
+    const { doc, claims } = await readLoginChallenge(req.body?.challengeToken, { countAttempt: false });
+    if (isEnrolled(doc)) return next(createError(400, "Two-factor authentication is already set up. Enter your code."));
+    const { secret, otpauthUrl } = await beginEnrolment(doc, claims.jti);
+    const qrDataUrl = await QRCode.toDataURL(otpauthUrl, { margin: 1, width: 220 });
+    res.json({ success: true, secret, otpauthUrl, qrDataUrl, email: doc.email });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** Setup step 2: the first code from the app confirms it; signs in and returns recovery codes once. */
+export const twoFactorEnable = async (req, res, next) => {
+  try {
+    const { doc, claims } = await readLoginChallenge(req.body?.challengeToken);
+    if (isEnrolled(doc)) return next(createError(400, "Two-factor authentication is already set up. Enter your code."));
+    const recoveryCodes = await confirmEnrolment(doc, req.body?.code);
+    if (!recoveryCodes) {
+      await auditAdminSecurity(req, doc.email, "auth.2fa_failed", `Wrong code while setting up two-factor for ${doc.email}`, "important");
+      return next(createError(401, "That code didn't match. Check the time on your phone and try the newest code."));
+    }
+    await auditAdminSecurity(req, doc.email, "auth.2fa_enabled", `Two-factor authentication set up for ${doc.email}`);
+    res.json(await completeChallengeLogin(req, res, doc, claims, { recoveryCodes }));
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** Sign-in step 2: a 6-digit code, or a recovery code. */
+export const twoFactorVerify = async (req, res, next) => {
+  try {
+    const { doc, claims } = await readLoginChallenge(req.body?.challengeToken);
+    if (!isEnrolled(doc)) return next(createError(400, "Set up two-factor authentication first."));
+    const used = await consumeSecondFactor(doc, { code: req.body?.code, recoveryCode: req.body?.recoveryCode });
+    if (!used) {
+      await auditAdminSecurity(req, doc.email, "auth.2fa_failed", `Wrong two-factor code for ${doc.email}`, "important");
+      return next(createError(401, req.body?.recoveryCode ? "That recovery code is wrong or already used." : "That code didn't match. Try the newest code in your app."));
+    }
+    if (used === "recovery") {
+      const fresh = await getAdminSecurity(doc.email);
+      const left = (fresh?.recoveryCodes || []).filter((c) => !c.usedAt).length;
+      await auditAdminSecurity(req, doc.email, "auth.2fa_recovery_used", `${doc.email} signed in with a recovery code (${left} left)`, "critical");
+    }
+    res.json(await completeChallengeLogin(req, res, doc, claims, { usedRecoveryCode: used === "recovery" }));
+  } catch (err) {
+    next(err);
   }
 };
 
@@ -606,6 +732,7 @@ export const getCurrentUser = async (req, res, next) => {
       success: true,
       user: userDetails,
       company: serializedCompany,
+      viewAs: req.user?.viewAs || null,
       message: 'User retrieved successfully',
     });
   } catch (err) {
@@ -733,6 +860,11 @@ export const refreshToken = async (req, res) => {
       return res.status(401).json({ success: false, message: EXPIRED_MSG });
     }
 
+    // a support view-as session is short and fixed: hand back the same token, never a new 7-day one
+    if (decoded.viewAs) {
+      return res.status(200).json({ success: true, token, user: decoded });
+    }
+
     const msRemaining = Number(decoded.exp) * 1000 - Date.now();
     if (msRemaining > REFRESH_ROTATION_WINDOW_MS) {
       // Still well within its life — re-assert the cookie (keeps it sliding/fresh)
@@ -842,4 +974,83 @@ export const createSuperAdmin = async (req, res, next) => {
       "Super admin creation is disabled. Use embedded Milik admin credentials to login."
     )
   );
+};
+
+// ── Support "view as user" (Milik admins) ──
+// A Milik admin sees Milik exactly as one user does: that user's companies, modules and rights.
+// Read-only (utils/viewAsGuard.js blocks every change), 30 minutes, never renewed, and recorded in the
+// user's own company audit log at start and end. Starting it needs an authenticator code (requireStepUp).
+export const VIEW_AS_MINUTES = 30;
+
+export const startViewAs = async (req, res, next) => {
+  try {
+    if (req.user?.viewAs) return next(createError(400, "End the current view-as session first."));
+    const user = await User.findById(req.body?.userId);
+    if (!user) return next(createError(404, "User not found"));
+    if (isSystemAdminUser(user)) return next(createError(400, "Milik admins can't be viewed as."));
+    if (!user.isActive || user.locked) return next(createError(400, "This user is inactive or locked, so they can't sign in either."));
+    if (!user.company) return next(createError(400, "This user has no company."));
+    const home = await Company.findById(user.company).select("companyName locked").lean();
+    if (!home) return next(createError(400, "This user's company no longer exists."));
+    if (home.locked) return next(createError(400, `${home.companyName} is locked, so its users can't sign in. Unlock it first to view as this user.`));
+
+    const by = String(req.user?.email || "milik-admin");
+    const startedAt = Date.now();
+    const token = createAuthToken(user, {
+      extraClaims: { viewAs: { by, startedAt } },
+      options: { ...JWT_OPTIONS, expiresIn: `${VIEW_AS_MINUTES}m` },
+    });
+    const userDetails = sanitizeUserForResponse(await attachCompanyCollections(user));
+    const name = `${user.surname || ""} ${user.otherNames || ""}`.trim() || user.email;
+
+    await logAuditEvent({
+      req,
+      company: user.company,
+      actor: { email: by, surname: `Milik support (${by})` },
+      action: "support.view_as_started",
+      category: "auth",
+      severity: "critical",
+      targetType: "User",
+      targetId: user._id,
+      targetName: name,
+      message: `Milik support (${by}) started viewing Milik as ${name} — read-only, ${VIEW_AS_MINUTES} minutes`,
+      metadata: { reason: String(req.body?.reason || "").slice(0, 300) },
+    });
+
+    // no auth cookie: the admin's own cookie session stays as it was, ready for when this ends
+    res.status(200).json({
+      success: true,
+      token,
+      user: userDetails,
+      company: userDetails.company || null,
+      viewAs: { by, startedAt, expiresAt: startedAt + VIEW_AS_MINUTES * 60 * 1000, name, email: user.email },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const endViewAs = async (req, res, next) => {
+  try {
+    const viewAs = req.user?.viewAs;
+    if (!viewAs) return next(createError(400, "This is not a view-as session."));
+    const rawToken = req.headers?.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7) : null;
+    if (rawToken && req.user.exp) await addToBlacklist(rawToken, req.user.exp * 1000);
+    const minutes = Math.max(1, Math.round((Date.now() - Number(viewAs.startedAt || Date.now())) / 60000));
+    await logAuditEvent({
+      req,
+      company: req.user.company,
+      actor: { email: viewAs.by, surname: `Milik support (${viewAs.by})` },
+      action: "support.view_as_ended",
+      category: "auth",
+      severity: "important",
+      targetType: "User",
+      targetId: req.user.id,
+      targetName: req.user.email,
+      message: `Milik support (${viewAs.by}) stopped viewing as ${req.user.email} after ${minutes} min`,
+    });
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
 };

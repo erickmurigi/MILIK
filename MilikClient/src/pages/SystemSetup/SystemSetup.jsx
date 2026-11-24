@@ -24,6 +24,8 @@ import DashboardLayout from "../../components/Layout/DashboardLayout";
 import MilikConfirmDialog from "../../components/Modals/MilikConfirmDialog";
 import CompanyDataResetModal from "./CompanyDataResetModal";
 import LicencesPanel from "./LicencesPanel";
+import SecurityPanel from "./SecurityPanel";
+import HealthPanel from "./HealthPanel";
 import {
   deleteCompany,
   deleteUser,
@@ -44,6 +46,9 @@ import { fmtDate, fmtDateTime } from "../../utils/dates";
 import PaginationBar from "../../components/PaginationBar";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import { adminRequests } from "../../utils/requestMethods";
+import { startViewAsSession } from "../../utils/viewAsSession";
+import { completeLogin } from "../../redux/apiCalls";
+import { persistor } from "../../redux/store";
 
 // System Administration (Milik admins only). Sections are chosen from the navbar's System Admin
 // menu (/system-setup/<section>), so the page carries no banner or tab bar of its own — each
@@ -51,7 +56,7 @@ import { adminRequests } from "../../utils/requestMethods";
 
 const DEFAULT_PAGE_SIZE = 50;
 const SECTION_ALIASES = { rights: "users", database: "overview", sessions: "trials" };
-const VALID_SECTIONS = ["overview", "companies", "licences", "users", "trials", "audit"];
+const VALID_SECTIONS = ["overview", "companies", "licences", "users", "trials", "audit", "security", "health"];
 
 const CELL = "px-3 py-1.5 border-r border-gray-100 normal-case";
 const LAST_CELL = "px-3 py-1.5 normal-case";
@@ -432,7 +437,7 @@ const CompaniesPanel = ({ companies, companyReadiness, companyUserCounts, pendin
 };
 
 // ─── Users ────────────────────────────────────────────────────────────────────
-const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelectedCompanyIdChange, isFetching, onRefresh, onAddUser, onEditUser, onToggleUserLock, onDeleteUser, onResetPassword }) => {
+const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelectedCompanyIdChange, isFetching, onRefresh, onAddUser, onEditUser, onToggleUserLock, onDeleteUser, onResetPassword, onViewAs }) => {
   const [search, setSearch] = useTabState("/system-setup/users:search", "");
   const [statusFilter, setStatusFilter] = useTabState("/system-setup/users:statusFilter", "all");
   const [page, setPage] = useTabState("/system-setup/users:page", 1);
@@ -491,7 +496,7 @@ const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelecte
         loading={isFetching && users.length === 0}
         empty="No users match these filters."
         tableFixed
-        actionsWidth="110px"
+        actionsWidth="130px"
         renderRow={(user) => (
           <>
             <td className={`${CELL} truncate font-semibold text-slate-900`}>{userName(user)}</td>
@@ -513,6 +518,9 @@ const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelecte
               {user?.locked ? <FaLockOpen size={12} /> : <FaLock size={12} />}
             </button>
             <button type="button" onClick={() => onResetPassword(user)} className={ICON_BTN} title="Reset password"><FaKey size={12} /></button>
+            {!user?.superAdminAccess && !user?.isSystemAdmin && (
+              <button type="button" onClick={() => onViewAs(user)} className={ICON_BTN} title="View as this user (read-only, 30 min)"><FaEye size={12} /></button>
+            )}
             <button type="button" onClick={() => onDeleteUser(user)} className={DANGER_BTN} title="Delete user"><FaTrash size={12} /></button>
           </div>
         )}
@@ -895,6 +903,33 @@ export default function SystemSetupPage() {
     });
   };
 
+  // Support: see Milik exactly as this user does (read-only, 30 minutes, audited in their company)
+  const handleViewAs = (user) => {
+    const id = normalizeId(user);
+    if (!id) return;
+    const name = `${user?.surname || ""} ${user?.otherNames || ""}`.trim() || user?.email;
+    setConfirmDialog({
+      isOpen: true, title: "View as user",
+      message: `See Milik exactly as ${name} does — their companies, modules and rights. It's read-only, ends after 30 minutes, and is recorded in their company's audit log. You'll be asked for your authenticator code.`,
+      isDangerous: false, confirmText: "View as User",
+      onConfirm: async () => {
+        closeConfirm();
+        try {
+          await startViewAsSession({
+            userId: id,
+            returnPath: "/system-setup/users",
+            signIn: (data) => dispatch(completeLogin(data)),
+            flush: () => persistor.flush(),
+          });
+        } catch (error) {
+          if (error?.response?.data?.code !== "STEP_UP_REQUIRED") {
+            toast.error(error?.response?.data?.message || error?.message || "Could not start the view-as session.");
+          }
+        }
+      },
+    });
+  };
+
   const busy = companiesFetching || usersFetching;
 
   return (
@@ -958,6 +993,7 @@ export default function SystemSetupPage() {
                 onToggleUserLock={handleToggleUserLock}
                 onDeleteUser={handleDeleteUser}
                 onResetPassword={handleResetPassword}
+                onViewAs={handleViewAs}
               />
             )}
 
@@ -974,6 +1010,10 @@ export default function SystemSetupPage() {
             )}
 
             {activeSection === "licences" && <LicencesPanel />}
+
+            {activeSection === "security" && <SecurityPanel />}
+
+            {activeSection === "health" && <HealthPanel />}
 
             {activeSection === "audit" && <AuditPanel companies={companyList} companyMap={companyMap} />}
           </>

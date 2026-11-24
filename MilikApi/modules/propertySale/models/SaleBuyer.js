@@ -47,4 +47,17 @@ saleBuyerSchema.index({ business: 1, createdAt: -1 });
 saleBuyerSchema.index({ business: 1, assignedAgent: 1, createdAt: -1 });
 saleBuyerSchema.index({ business: 1, fullName: "text", buyerNumber: "text", phone: "text", email: "text", idNumber: "text" }, { default_language: "none" });
 
+// In the licence provider (MILIK SOFTWARE LIMITED) a new buyer is a customer to bill, so a matching
+// Contract Management client is made for them (services/salesCrmClientLink.js). Loaded lazily so this
+// model stays free of service imports; a failure is logged and never blocks saving the buyer.
+saleBuyerSchema.pre("save", function markNew() {
+  this.$locals.wasNew = this.isNew;
+});
+saleBuyerSchema.post("save", function linkProviderClient(doc) {
+  if (!doc.$locals?.wasNew) return;
+  import("../../../services/salesCrmClientLink.js")
+    .then(({ ensureClientForProviderBuyer }) => ensureClientForProviderBuyer(doc))
+    .catch((err) => console.error("[sales-crm] client link failed:", err?.message || err));
+});
+
 export default mongoose.model("SaleBuyer", saleBuyerSchema);

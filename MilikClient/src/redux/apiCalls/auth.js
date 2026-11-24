@@ -169,34 +169,56 @@ export const refreshAccessToken = async () => {
   }
 };
 
+// A Milik admin's trusted-browser token (30 days without a 2FA code), per email.
+const deviceKey = (email) => `milik_2fa_device:${String(email || "").trim().toLowerCase()}`;
+export const getTrustedDeviceToken = (email) => {
+  try { return localStorage.getItem(deviceKey(email)) || ""; } catch { return ""; }
+};
+export const saveTrustedDeviceToken = (email, token) => {
+  try { if (token) localStorage.setItem(deviceKey(email), token); } catch { /* storage blocked */ }
+};
+
+// Stores a signed-in response (password login or the 2FA step) in redux + storage.
+export const completeLogin = (data) => async (dispatch) => {
+  const { user, token, company } = data || {};
+  const resolvedCompany = company?._id ? company : user?.company?._id ? user.company : null;
+
+  invalidateAccessibleCompaniesCache();
+  dispatch(clearCompanyState());
+  await resetPersistedWorkspaceCache();
+
+  dispatch(loginSuccess({ user, token }));
+
+  if (resolvedCompany?._id) {
+    dispatch(setCurrentCompany(resolvedCompany));
+    dispatch(getCompanySuccess(resolvedCompany));
+    localStorage.setItem('milik_active_company_id', resolvedCompany._id);
+  } else {
+    localStorage.removeItem('milik_active_company_id');
+  }
+
+  return { user, token, company: resolvedCompany };
+};
+
+// Resolves { user, token, company } when signed in, or { twoFactor, challengeToken } when a
+// Milik admin still owes an authenticator code ("verify") or must set one up ("setup").
 export const loginUser = (email, password) => async (dispatch) => {
   dispatch(loginStart());
   try {
     clearPreLoginSessionArtifacts();
 
+    const deviceToken = getTrustedDeviceToken(email);
     const res = await adminRequests.post('/auth/login', {
       email,
-      password
+      password,
+      ...(deviceToken ? { deviceToken } : {}),
     });
 
-    const { user, token, company } = res.data;
-    const resolvedCompany = company?._id ? company : user?.company?._id ? user.company : null;
-
-    invalidateAccessibleCompaniesCache();
-    dispatch(clearCompanyState());
-    await resetPersistedWorkspaceCache();
-
-    dispatch(loginSuccess({ user, token }));
-
-    if (resolvedCompany?._id) {
-      dispatch(setCurrentCompany(resolvedCompany));
-      dispatch(getCompanySuccess(resolvedCompany));
-      localStorage.setItem('milik_active_company_id', resolvedCompany._id);
-    } else {
-      localStorage.removeItem('milik_active_company_id');
+    if (res.data?.twoFactor) {
+      dispatch(loginFailure()); // not signed in yet; the 2FA step finishes it
+      return { twoFactor: res.data.twoFactor, challengeToken: res.data.challengeToken };
     }
-
-    return { user, token, company: resolvedCompany };
+    return await dispatch(completeLogin(res.data));
   } catch (err) {
     dispatch(loginFailure());
     throw err;

@@ -4,7 +4,9 @@ import { COMPANY_OPERATING_MODES, normalizeCompanyOperatingMode } from './compan
 // ========== USER SCHEMAS ==========
 export const loginSchema = z.object({
   email: z.string().email("Invalid email address"),
-  password: z.string().min(6, "Password must be at least 6 characters")
+  password: z.string().min(6, "Password must be at least 6 characters"),
+  // a Milik admin's trusted-browser token (skips the 2FA code for 30 days)
+  deviceToken: z.string().max(200).optional(),
 });
 
 export const createUserSchema = z.object({

@@ -17,6 +17,8 @@ import { ConfirmProvider } from "./context/ConfirmContext";
 import { ESSContextProvider } from "./context/ESSContext";
 import { LandlordPortalContextProvider } from "./context/LandlordPortalContext";
 import ErrorBoundary from "./components/common/ErrorBoundary";
+import StepUpPrompt from "./components/common/StepUpPrompt";
+import ViewAsBanner from "./components/common/ViewAsBanner";
 
 // ─── Page loader shown while lazy chunks are downloading ─────────────────────
 const PageLoader = () => (
@@ -753,6 +755,8 @@ function App() {
         <ScrollToTop />
         <AppDocumentTitleGuard />
         <AppInactivityGuard />
+        <StepUpPrompt />
+        <ViewAsBanner />
         <ErrorBoundary>
         <Suspense fallback={<PageLoader />}>
           <Routes>
@@ -989,6 +993,8 @@ function App() {
             <Route path="/system-setup/overview" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
             <Route path="/system-setup/companies"element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
             <Route path="/system-setup/licences" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+            <Route path="/system-setup/security" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+            <Route path="/system-setup/health" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
             <Route path="/system-setup/users"    element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
             <Route path="/system-setup/trials"   element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
             <Route path="/system-setup/audit"    element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />

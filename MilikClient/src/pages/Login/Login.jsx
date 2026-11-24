@@ -4,7 +4,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { FaEye, FaEyeSlash, FaEnvelope, FaLock } from 'react-icons/fa';
 import Spinner from '../../components/common/Spinner';
 import { toast } from 'react-toastify';
-import { loginUser } from '../../redux/apiCalls';
+import { loginUser, completeLogin, saveTrustedDeviceToken } from '../../redux/apiCalls';
+import TwoFactorStep from './TwoFactorStep';
 import './login.css';
 
 const POST_LOGOUT_LANDING_KEY = 'milik_post_logout_landing';
@@ -75,6 +76,8 @@ function Login() {
   const [capsLock, setCapsLock] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState({});
+  // Milik admins: { mode: 'setup' | 'verify', challengeToken } while the authenticator step is owed
+  const [twoFactor, setTwoFactor] = useState(null);
   // why the last session was ended (company locked / licence suspended) — shown once
   const [serverError, setServerError] = useState(() => {
     try {
@@ -155,6 +158,10 @@ function Login() {
     
     try {
       const result = await dispatch(loginUser(formData.email.trim().toLowerCase(), formData.password));
+      if (result?.twoFactor) {
+        setTwoFactor({ mode: result.twoFactor, challengeToken: result.challengeToken });
+        return;
+      }
       toast.success('Login successful!');
       setServerError('');
       navigate(resolvePostLoginRoute(result?.user), { replace: true });
@@ -201,6 +208,15 @@ function Login() {
     }
   };
 
+  const finishTwoFactor = async (data) => {
+    const email = formData.email.trim().toLowerCase();
+    if (data?.deviceToken) saveTrustedDeviceToken(email, data.deviceToken);
+    const result = await dispatch(completeLogin(data));
+    if (data?.usedRecoveryCode) toast.warn('You used a recovery code. Make new ones in System Admin → Security.');
+    else toast.success('Login successful!');
+    navigate(resolvePostLoginRoute(result?.user), { replace: true });
+  };
+
   return (
     <div className="min-h-screen bg-white lg:grid lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]">
 
@@ -235,6 +251,16 @@ function Login() {
             <img src="/milik-logo-trim.png" alt="Milik System" className="mx-auto h-11 w-auto sm:h-12" />
           </div>
 
+          {twoFactor ? (
+            <TwoFactorStep
+              email={formData.email.trim().toLowerCase()}
+              mode={twoFactor.mode}
+              challengeToken={twoFactor.challengeToken}
+              onSignedIn={finishTwoFactor}
+              onCancel={() => { setTwoFactor(null); setFormData((f) => ({ ...f, password: '' })); }}
+            />
+          ) : (
+          <>
           <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Existing user sign in</p>
           <h2 className="mt-2 text-3xl font-extrabold text-[#0B3B2E]">Welcome back</h2>
           <p className="mt-1.5 text-sm font-medium text-slate-500">Sign in to continue to your workspace.</p>
@@ -332,6 +358,8 @@ function Login() {
               Explore the public overview
             </Link>
           </p>
+          </>
+          )}
         </div>
       </main>
     </div>

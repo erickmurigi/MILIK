@@ -2,6 +2,7 @@ import axios from "axios";
 import { clearClientSessionStorage } from "./sessionCleanup";
 import { markSessionActivity } from "./sessionTimeout";
 import { bumpDataVersion } from "./dataVersion";
+import { restoreAdminSession } from "./viewAsSession";
 
 const STORAGE_KEY = import.meta.env.VITE_STORAGE_KEY || "MilikPropertyManagement2026";
 const EXTRA_SESSION_KEYS = ["milik_active_company_id"];
@@ -87,6 +88,22 @@ adminRequests.interceptors.request.use(
 // it actually navigates away.
 let redirectingToLogin = false;
 
+// Dangerous Milik-admin actions answer 403 STEP_UP_REQUIRED until an authenticator code is
+// confirmed. A mounted <StepUpPrompt> registers here; the failed request waits for it and is
+// retried once. Parallel requests share the one open prompt.
+let stepUpHandler = null;
+let pendingStepUp = null;
+export const registerStepUpHandler = (fn) => {
+  stepUpHandler = fn;
+  return () => { if (stepUpHandler === fn) stepUpHandler = null; };
+};
+const askForStepUp = (details) => {
+  if (!pendingStepUp) {
+    pendingStepUp = Promise.resolve(stepUpHandler(details)).finally(() => { pendingStepUp = null; });
+  }
+  return pendingStepUp;
+};
+
 // Response interceptor - handle common errors
 // Writes that never change business data (token refresh, login, notification read-marks, previews)
 // must not invalidate the cached list views, or a periodic token refresh would defeat the cache.
@@ -107,6 +124,17 @@ adminRequests.interceptors.response.use(
     if (isWrite(error?.config)) bumpDataVersion();
     // a request the page cancelled itself (tab switch / newer filter) is not an error
     if (axios.isCancel(error)) return Promise.reject(error);
+    if (
+      error.response?.status === 403 &&
+      error.response?.data?.code === "STEP_UP_REQUIRED" &&
+      stepUpHandler &&
+      error.config &&
+      !error.config._stepUpRetried
+    ) {
+      return askForStepUp(error.response.data).then((confirmed) =>
+        confirmed ? adminRequests({ ...error.config, _stepUpRetried: true }) : Promise.reject(error)
+      );
+    }
     if (error.response) {
       // Server responded with error status
       switch (error.response.status) {
@@ -122,7 +150,18 @@ adminRequests.interceptors.response.use(
           const authSelfUrl = error.config?.url || "";
           const isAuthSelfEndpoint =
             authSelfUrl.includes("/auth/login") ||
-            authSelfUrl.includes("/auth/refresh");
+            authSelfUrl.includes("/auth/refresh") ||
+            authSelfUrl.includes("/auth/2fa/") ||
+            authSelfUrl.includes("/admin-security/step-up");
+          // a support view-as session that the server no longer accepts: back to the admin's own session
+          const inViewAs = (() => { try { return Boolean(localStorage.getItem("milik_view_as_return")); } catch { return false; } })();
+          if (inViewAs && (isAuthFailure || error.response?.data?.code === "COMPANY_LOCKED") && !isAuthSelfEndpoint) {
+            if (!redirectingToLogin) {
+              redirectingToLogin = true;
+              restoreAdminSession("The view-as session ended.");
+            }
+            break;
+          }
           // company locked (by Milik, or licence suspended): sign out and show why on the login page
           if (error.response?.data?.code === "COMPANY_LOCKED" && !isAuthSelfEndpoint) {
             if (!redirectingToLogin) {

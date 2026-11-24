@@ -12,6 +12,9 @@ import {
   getAccessibleCompanies,
   changePasswordFirstLogin,
   refreshToken,
+  twoFactorSetup,
+  twoFactorEnable,
+  twoFactorVerify,
 } from '../controllers/authController.js';
 import { verifyUser } from '../controllers/verifyToken.js';
 
@@ -52,6 +55,10 @@ const refreshLimiter = rateLimit({
 
 router.post('/login', loginLimiter, loginAccountLimiter, validateRequest(loginSchema), loginUser);
 router.post('/refresh', refreshLimiter, refreshToken);
+// Milik admins' second sign-in step (the challenge token comes from /login)
+router.post('/2fa/setup', loginLimiter, twoFactorSetup);
+router.post('/2fa/enable', loginLimiter, twoFactorEnable);
+router.post('/2fa/verify', loginLimiter, twoFactorVerify);
 
 router.post('/', verifyUser, validateRequest(createUserSchema), registerUser);
 router.get('/me', verifyUser, getCurrentUser);

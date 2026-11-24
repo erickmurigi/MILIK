@@ -690,6 +690,8 @@ const TopToolbar = ({
         users: "/system-setup/users",
         trials: "/system-setup/trials",
         licences: "/system-setup/licences",
+        security: "/system-setup/security",
+        health: "/system-setup/health",
         audit: "/system-setup/audit",
         "company-setup-workspace": "/company-setup",
         "property-workspace": "/dashboard",
@@ -1053,6 +1055,18 @@ const TopToolbar = ({
           label: "Audit Log",
           icon: FaClipboard,
           submenu: [{ id: "audit", label: "Audit Log", icon: FaClipboard }],
+        },
+        {
+          id: "sysadmin-security-menu",
+          label: "Security",
+          icon: FaKey,
+          submenu: [{ id: "security", label: "Two-Factor & Devices", icon: FaKey }],
+        },
+        {
+          id: "sysadmin-health-menu",
+          label: "Health",
+          icon: FaChartBar,
+          submenu: [{ id: "health", label: "Platform Health", icon: FaChartBar }],
         },
         {
           id: "workspace",

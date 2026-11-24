@@ -77,6 +77,12 @@ import landlordReceiptsRoutes from "./routes/propertyRoutes/landlordReceipts.js"
 import pettyCashRoutes from "./routes/propertyRoutes/pettyCash.js";
 import auditLogRoutes from "./routes/auditLogs.js";
 import licenceRoutes from "./routes/licences.js";
+import adminSecurityRoutes from "./routes/adminSecurity.js";
+import viewAsRoutes from "./routes/viewAs.js";
+import platformHealthRoutes from "./routes/platformHealth.js";
+import { blockViewAsWrites } from "./utils/viewAsGuard.js";
+import { trackJob } from "./utils/jobHealth.js";
+import { syncTrialRequestsToLeads } from "./services/trialLeadService.js";
 import { refreshLicences, licenceRecheckOnWrite } from "./services/licenceService.js";
 import statementAllocationsRoutes from "./routes/adminRoutes/statementAllocations.js";
 import invLocationRoutes      from "./modules/inventory/routes/locations.js";
@@ -587,6 +593,8 @@ const landlordPortalAuthLimiter = rateLimit({
 
 app.use(generalLimiter);
 app.use(cookieParser());
+// support view-as sessions are read-only on every route
+app.use(blockViewAsWrites);
 // lets deep service code (the ledger period check) see who the request is for
 app.use(requestScopeMiddleware);
 
@@ -720,6 +728,9 @@ app.use("/api/budgets", budgetRoutes);
 app.use("/api/petty-cash", pettyCashRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api/licences", licenceRoutes);
+app.use("/api/admin-security", adminSecurityRoutes);
+app.use("/api/view-as", viewAsRoutes);
+app.use("/api/platform-health", platformHealthRoutes);
 app.use("/api/admin/statement-allocations", statementAllocationsRoutes);
 app.use("/api/carwash/services", carWashServiceRoutes);
 app.use("/api/carwash/jobs", carWashJobRoutes);
@@ -965,15 +976,16 @@ async function startServer() {
     // statement for the current month already exists for that account.
     try {
       const cron = await import("node-cron");
-      cron.default.schedule("0 8 * * *", async () => {
+      cron.default.schedule("0 8 * * *", trackJob("Car wash auto-billing", { schedule: "0 8 * * *", everyMinutes: 1440 }, async (job) => {
         console.log("[CW Billing Cron] Running auto-billing check for", new Date().toISOString().slice(0, 10));
         try {
           const results = await processDueBilling(null);
           if (results.length) console.log(`[CW Billing Cron] Generated ${results.length} statement(s)`);
         } catch (err) {
           console.error("[CW Billing Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+      }), { timezone: "Africa/Nairobi" });
       console.log("[CW Billing Cron] Scheduled — daily at 08:00 EAT");
     } catch (cronErr) {
       console.error("[CW Billing Cron] Failed to schedule:", cronErr?.message || cronErr);
@@ -984,7 +996,7 @@ async function startServer() {
     // autoInvoicing.enabled = true whose trigger day matches today.
     try {
       const cron = await import("node-cron");
-      cron.default.schedule("0 8 * * *", async () => {
+      cron.default.schedule("0 8 * * *", trackJob("Rent auto-invoicing", { schedule: "0 8 * * *", everyMinutes: 1440 }, async (job) => {
         console.log("[AutoInvoicing Cron] Running for", new Date().toISOString().slice(0, 10));
         try {
           const results = await processAutoRentInvoices();
@@ -994,8 +1006,9 @@ async function startServer() {
           }
         } catch (err) {
           console.error("[AutoInvoicing Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+      }), { timezone: "Africa/Nairobi" });
       console.log("[AutoInvoicing Cron] Scheduled — daily at 08:00 EAT");
     } catch (cronErr) {
       console.error("[AutoInvoicing Cron] Failed to schedule:", cronErr?.message || cronErr);
@@ -1011,7 +1024,7 @@ async function startServer() {
       const ClientContractMod = await import("./modules/clients/models/ClientContract.js");
       const ClientInvoiceModel  = ClientInvoiceMod.default;
       const ClientContractModel = ClientContractMod.default;
-      cron.default.schedule("15 8 * * *", async () => {
+      cron.default.schedule("15 8 * * *", trackJob("Overdue invoices & contract renewals", { schedule: "15 8 * * *", everyMinutes: 1440 }, async (job) => {
         const now = new Date();
         try {
           const ri = await ClientInvoiceModel.updateMany(
@@ -1021,6 +1034,7 @@ async function startServer() {
           if (ri.modifiedCount) console.log(`[Overdue Cron] Marked ${ri.modifiedCount} invoice(s) as overdue`);
         } catch (err) {
           console.error("[Overdue Cron] Invoice error:", err?.message || err);
+          job.fail(err);
         }
         try {
           const cutoff = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
@@ -1031,8 +1045,9 @@ async function startServer() {
           if (rc.modifiedCount) console.log(`[PendingRenewal Cron] Set ${rc.modifiedCount} contract(s) to pending_renewal`);
         } catch (err) {
           console.error("[PendingRenewal Cron] Contract error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+      }), { timezone: "Africa/Nairobi" });
       console.log("[Overdue/PendingRenewal Cron] Scheduled — daily at 08:15 EAT");
     } catch (cronErr) {
       console.error("[Overdue/PendingRenewal Cron] Failed to schedule:", cronErr?.message || cronErr);
@@ -1043,14 +1058,23 @@ async function startServer() {
     // suspend (locks the company) and — once paid — unlock. Payments also trigger a recheck at once.
     try {
       const cron = await import("node-cron");
-      cron.default.schedule("10 * * * *", async () => {
+      cron.default.schedule("10 * * * *", trackJob("Licence check & website leads", { schedule: "10 * * * *", everyMinutes: 60 }, async (job) => {
         try {
           const r = await refreshLicences();
           if (r.changed) console.log(`[Licence Cron] ${r.changed} licence(s) changed, ${r.locked} locked, ${r.unlocked} unlocked`);
         } catch (err) {
           console.error("[Licence Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+        // safety net: any website trial request whose instant lead sync failed
+        try {
+          const t = await syncTrialRequestsToLeads();
+          if (t.created || t.merged) console.log(`[Licence Cron] trial requests → leads: ${t.created} new, ${t.merged} merged`);
+        } catch (err) {
+          console.error("[Licence Cron] trial lead sync error:", err?.message || err);
+          job.fail(err);
+        }
+      }), { timezone: "Africa/Nairobi" });
       console.log("[Licence Cron] Scheduled — hourly at :10");
     } catch (cronErr) {
       console.error("[Licence Cron] Failed to schedule:", cronErr?.message || cronErr);
@@ -1060,14 +1084,15 @@ async function startServer() {
     // Runs at 08:30 EAT daily. Sends email reminders at 90/60/30/7 days before expiry.
     try {
       const cron = await import("node-cron");
-      cron.default.schedule("30 8 * * *", async () => {
+      cron.default.schedule("30 8 * * *", trackJob("Contract renewal reminders", { schedule: "30 8 * * *", everyMinutes: 1440 }, async (job) => {
         try {
           const sent = await processRenewalReminders();
           if (sent) console.log(`[RenewalReminder Cron] Sent ${sent} renewal reminder email(s)`);
         } catch (err) {
           console.error("[RenewalReminder Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+      }), { timezone: "Africa/Nairobi" });
       console.log("[RenewalReminder Cron] Scheduled — daily at 08:30 EAT");
     } catch (cronErr) {
       console.error("[RenewalReminder Cron] Failed to schedule:", cronErr?.message || cronErr);
@@ -1082,15 +1107,16 @@ async function startServer() {
     try {
       const cron = await import("node-cron");
       const { processAllOverdueReminders } = await import("./modules/propertySale/services/overdueReminderService.js");
-      cron.default.schedule("20 8 * * *", async () => {
+      cron.default.schedule("20 8 * * *", trackJob("Sales overdue reminders", { schedule: "20 8 * * *", everyMinutes: 1440 }, async (job) => {
         try {
           const results = await processAllOverdueReminders();
           const sent = results.reduce((s, r) => s + (r.sent || 0), 0);
           if (sent) console.log(`[PS OverdueReminder Cron] Sent ${sent} reminder(s) across ${results.length} company(s)`);
         } catch (err) {
           console.error("[PS OverdueReminder Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+      }), { timezone: "Africa/Nairobi" });
       console.log("[PS OverdueReminder Cron] Scheduled — daily at 08:20 EAT");
     } catch (cronErr) {
       console.error("[PS OverdueReminder Cron] Failed to schedule:", cronErr?.message || cronErr);
@@ -1106,7 +1132,7 @@ async function startServer() {
       const { runContractEscalations, processContractLifecycle } = await import("./modules/clients/services/clientContractService.js");
       const { runAutoBillingForAllCompanies } = await import("./modules/clients/services/clientBillingService.js");
       const { runRevenueRecognitionForAllCompanies } = await import("./modules/clients/services/clientRevenueService.js");
-      cron.default.schedule("0 6 * * *", async () => {
+      cron.default.schedule("0 6 * * *", trackJob("Contract escalations & lifecycle", { schedule: "0 6 * * *", everyMinutes: 1440 }, async (job) => {
         try {
           const esc = await runContractEscalations({});
           if (esc.escalated || esc.pendingApproval || esc.failures.length) console.log("[ContractEscalation Cron]", JSON.stringify(esc));
@@ -1114,42 +1140,47 @@ async function startServer() {
           if (life.expired || life.autoRenewed || life.quotesExpired || life.failures.length) console.log("[ContractLifecycle Cron]", JSON.stringify(life));
         } catch (err) {
           console.error("[ContractEscalation Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
-      cron.default.schedule("30 6 * * *", async () => {
+      }), { timezone: "Africa/Nairobi" });
+      cron.default.schedule("30 6 * * *", trackJob("Contract auto-billing", { schedule: "30 6 * * *", everyMinutes: 1440 }, async (job) => {
         try {
           const results = await runAutoBillingForAllCompanies({});
           if (results.length) console.log("[ClientAutoBilling Cron]", JSON.stringify(results));
         } catch (err) {
           console.error("[ClientAutoBilling Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
-      cron.default.schedule("45 6 1 * *", async () => {
+      }), { timezone: "Africa/Nairobi" });
+      cron.default.schedule("45 6 1 * *", trackJob("Revenue recognition (monthly)", { schedule: "45 6 1 * *", everyMinutes: 44640 }, async (job) => {
         try {
           const results = await runRevenueRecognitionForAllCompanies({});
           if (results.length) console.log("[RevenueRecognition Cron]", JSON.stringify(results));
         } catch (err) {
           console.error("[RevenueRecognition Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+      }), { timezone: "Africa/Nairobi" });
       const { processClientDunning } = await import("./modules/clients/services/dunningService.js");
       const { processEtimsRetries } = await import("./modules/clients/services/etimsService.js");
       // 09:00 EAT daily: client dunning reminders. Every 15 min: retry failed/pending eTIMS submissions.
-      cron.default.schedule("0 9 * * *", async () => {
+      cron.default.schedule("0 9 * * *", trackJob("Client dunning reminders", { schedule: "0 9 * * *", everyMinutes: 1440 }, async (job) => {
         try {
           const result = await processClientDunning();
           if (result) console.log("[ClientDunning Cron]", JSON.stringify(result));
         } catch (err) {
           console.error("[ClientDunning Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
-      cron.default.schedule("*/15 * * * *", async () => {
+      }), { timezone: "Africa/Nairobi" });
+      cron.default.schedule("*/15 * * * *", trackJob("eTIMS retries", { schedule: "*/15 * * * *", everyMinutes: 15 }, async (job) => {
         try {
           await processEtimsRetries();
         } catch (err) {
           console.error("[EtimsRetry Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+      }), { timezone: "Africa/Nairobi" });
       console.log("[ContractBilling Crons] Scheduled — escalation/lifecycle 06:00, auto-billing 06:30 daily; revenue recognition 06:45 on the 1st; dunning 09:00; eTIMS retries every 15 min (EAT)");
     } catch (cronErr) {
       console.error("[ContractBilling Crons] Failed to schedule:", cronErr?.message || cronErr);
@@ -1158,14 +1189,15 @@ async function startServer() {
     // Runs at 08:45 EAT daily. Pushes to PMS-access users at 30/7/1 days before a lease's end date.
     try {
       const cron = await import("node-cron");
-      cron.default.schedule("45 8 * * *", async () => {
+      cron.default.schedule("45 8 * * *", trackJob("Lease expiry push reminders", { schedule: "45 8 * * *", everyMinutes: 1440 }, async (job) => {
         try {
           const sent = await processLeaseExpiryPushReminders();
           if (sent) console.log(`[LeaseExpiryPush Cron] Notified for ${sent} lease(s)`);
         } catch (err) {
           console.error("[LeaseExpiryPush Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+      }), { timezone: "Africa/Nairobi" });
       console.log("[LeaseExpiryPush Cron] Scheduled — daily at 08:45 EAT");
     } catch (cronErr) {
       console.error("[LeaseExpiryPush Cron] Failed to schedule:", cronErr?.message || cronErr);
@@ -1175,14 +1207,15 @@ async function startServer() {
     // Runs at 09:00 EAT daily. Pushes to inventory-access users for products at/below reorder level.
     try {
       const cron = await import("node-cron");
-      cron.default.schedule("0 9 * * *", async () => {
+      cron.default.schedule("0 9 * * *", trackJob("Low stock push digest", { schedule: "0 9 * * *", everyMinutes: 1440 }, async (job) => {
         try {
           const count = await processLowStockPushDigest();
           if (count) console.log(`[LowStockPush Cron] Notified for ${count} low-stock item(s)`);
         } catch (err) {
           console.error("[LowStockPush Cron] Error:", err?.message || err);
+          job.fail(err);
         }
-      }, { timezone: "Africa/Nairobi" });
+      }), { timezone: "Africa/Nairobi" });
       console.log("[LowStockPush Cron] Scheduled — daily at 09:00 EAT");
     } catch (cronErr) {
       console.error("[LowStockPush Cron] Failed to schedule:", cronErr?.message || cronErr);

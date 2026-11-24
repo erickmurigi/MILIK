@@ -24,6 +24,7 @@ import {
   startCompanyDataReset,
 } from '../controllers/companyDataReset.js';
 import { verifyUser, verifySuperAdmin } from '../controllers/verifyToken.js';
+import { requireStepUp } from '../services/adminTwoFactorService.js';
 
 const router = express.Router();
 
@@ -33,13 +34,13 @@ router.get('/', verifyUser, getAllCompanies);
 router.post('/:id/email-profiles/test', verifyUser, validateRequest(testCompanyEmailProfileSchema), testCompanyEmailProfile);
 router.get('/:id', verifyUser, getCompany);
 router.put('/:id', verifyUser, validateRequest(updateCompanySchema), updateCompany);
-router.patch('/:id/toggle-lock', verifySuperAdmin, toggleCompanyLock);
-router.delete('/:id', verifySuperAdmin, deleteCompany);
+router.patch('/:id/toggle-lock', verifySuperAdmin, requireStepUp, toggleCompanyLock);
+router.delete('/:id', verifySuperAdmin, requireStepUp, deleteCompany);
 router.get('/:id/data-reset/preview', verifySuperAdmin, getCompanyResetPreview);
 router.get('/:id/data-reset/backup', verifySuperAdmin, downloadCompanyBackup);
 router.get('/:id/data-reset/latest', verifySuperAdmin, getLatestCompanyReset);
-router.post('/:id/data-reset', verifySuperAdmin, startCompanyDataReset);
-router.post('/:id/data-reset/:jobId/retry', verifySuperAdmin, retryCompanyDataReset);
+router.post('/:id/data-reset', verifySuperAdmin, requireStepUp, startCompanyDataReset);
+router.post('/:id/data-reset/:jobId/retry', verifySuperAdmin, requireStepUp, retryCompanyDataReset);
 router.get('/:id/users', verifyUser, getCompanyUsers);
 
 export default router;
