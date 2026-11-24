@@ -62,7 +62,7 @@ const getAdminCredentials = () => ({
 });
 
 const companySummarySelect =
-  "companyName companyCode baseCurrency logo unitTypes country town email phoneNo slogan companyMode modules fiscalStartMonth fiscalStartYear operationPeriodType isActive accountStatus locked";
+  "companyName companyCode baseCurrency logo unitTypes country town email phoneNo slogan companyMode modules fiscalStartMonth fiscalStartYear operationPeriodType isActive accountStatus locked licence.status licence.suspendsOn licence.overdueAmount";
 
 
 const isSystemAdminUser = (user = {}) =>
@@ -189,7 +189,7 @@ const sanitizeUserForResponse = (userPayload) => {
   return safeUser;
 };
 
-const companyReferenceSelect = "companyName companyCode country town companyMode modules isActive accountStatus locked logo unitTypes";
+const companyReferenceSelect = "companyName companyCode country town companyMode modules isActive accountStatus locked logo unitTypes licence.status licence.suspendsOn licence.overdueAmount";
 
 const sanitizeCompanyLogoForList = (logo) => {
   if (typeof logo !== "string") return "";
@@ -215,6 +215,10 @@ const serializeCompanyReferenceForClient = (company = {}) => {
     isActive: Boolean(company.isActive),
     accountStatus: company.accountStatus || "",
     locked: Boolean(company.locked),
+    // only what the in-app subscription banner needs — never the billing links
+    licence: company.licence?.status
+      ? { status: company.licence.status, suspendsOn: company.licence.suspendsOn || null, overdueAmount: company.licence.overdueAmount || 0 }
+      : undefined,
     modules,
     enabledModules: Object.keys(modules).filter((key) => modules[key]),
   };
@@ -475,9 +479,11 @@ export const loginUser = async (req, res, next) => {
     }
 
     if (user.company) {
-      const userCompany = await Company.findById(user.company).select('locked').lean();
-      if (userCompany?.locked) {
-        return next(createError(403, "This company account has been locked. Contact Milik/System Admin."));
+      const userCompany = await Company.findById(user.company).select('locked licence.lockedByLicence').lean();
+      if (userCompany?.locked && !isSystemAdminUser(user)) {
+        return next(createError(403, userCompany.licence?.lockedByLicence
+          ? "This company's Milik subscription is suspended for non-payment. Contact Milik to restore access."
+          : "This company account has been locked. Contact Milik/System Admin."));
       }
     }
 

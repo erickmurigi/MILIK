@@ -226,6 +226,32 @@ const filterMenuByPermissions = (items = [], currentUser = {}, activeCompany = n
 
 const DARK_MODE_STORAGE_KEY = "milik_dark_mode";
 
+// Milik subscription warning for the company's own users: payment overdue (grace period) or a trial
+// about to end. Suspension itself signs everyone out, so there is nothing to show for it here.
+const TRIAL_WARN_DAYS = 5;
+const LicenceNotice = ({ licence }) => {
+  const [now] = useState(() => Date.now());
+  if (!licence?.status) return null;
+  const on = licence.suspendsOn ? new Date(licence.suspendsOn) : null;
+  const when = on ? on.toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" }) : "";
+  if (licence.status === "grace") {
+    const amount = Number(licence.overdueAmount || 0).toLocaleString("en-KE", { maximumFractionDigits: 2 });
+    return (
+      <div className="border-t border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-800">
+        Your Milik subscription payment of KES {amount} is overdue.{when ? ` Access will be suspended on ${when}` : " Access will be suspended soon"} unless it is paid.
+      </div>
+    );
+  }
+  if (licence.status === "trial" && on && on.getTime() - now < TRIAL_WARN_DAYS * 864e5) {
+    return (
+      <div className="border-t border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-semibold text-blue-800">
+        Your free trial ends on {when}. Contact Milik to subscribe and keep your data.
+      </div>
+    );
+  }
+  return null;
+};
+
 const DashboardLayout = ({ children, lockContentScroll = false }) => {
   // Every page wraps itself in its own <DashboardLayout>, so this component remounts fresh on
   // every navigation — a plain useState(false) here meant dark mode silently reset on every
@@ -302,6 +328,7 @@ const DashboardLayout = ({ children, lockContentScroll = false }) => {
             <TabManager darkMode={darkMode} />
           </div>
         </div>
+        <LicenceNotice licence={activeCompanyContext?.licence} />
       </div>
 
       <div
@@ -662,6 +689,7 @@ const TopToolbar = ({
         companies: "/system-setup/companies",
         users: "/system-setup/users",
         trials: "/system-setup/trials",
+        licences: "/system-setup/licences",
         audit: "/system-setup/audit",
         "company-setup-workspace": "/company-setup",
         "property-workspace": "/dashboard",
@@ -987,18 +1015,44 @@ const TopToolbar = ({
 
   const mainMenuItems = useMemo(() => {
     if (isSystemAdminWorkspace) {
+      // One navbar word per section, like Company Setup — not one "Control Centre" dropdown.
       return [
         {
-          id: "control-centre",
-          label: "Control Centre",
-          icon: FaCog,
+          id: "sysadmin-overview-menu",
+          label: "Overview",
+          icon: FaChartBar,
+          submenu: [{ id: "overview", label: "Overview", icon: FaChartBar }],
+        },
+        {
+          id: "sysadmin-companies-menu",
+          label: "Companies",
+          icon: FaBuilding,
           submenu: [
-            { id: "overview", label: "Overview", icon: FaChartBar },
-            { id: "companies", label: "Companies", icon: FaBuilding },
-            { id: "users", label: "Users & Access", icon: FaUsers },
+            { id: "companies", label: "All Companies", icon: FaBuilding },
+            { id: "new-company", label: "Register Company", icon: FaBuilding },
             { id: "trials", label: "Free Trials", icon: FaDatabase },
-            { id: "audit", label: "Audit Log", icon: FaClipboard },
           ],
+        },
+        {
+          id: "sysadmin-licences-menu",
+          label: "Licences",
+          icon: FaClipboard,
+          submenu: [{ id: "licences", label: "Licences & Billing", icon: FaClipboard }],
+        },
+        {
+          id: "sysadmin-users-menu",
+          label: "Users",
+          icon: FaUsers,
+          submenu: [
+            { id: "users", label: "Users & Access", icon: FaUsers },
+            { id: "new-user", label: "Add User", icon: FaUsers },
+          ],
+        },
+        {
+          id: "sysadmin-audit-menu",
+          label: "Audit Log",
+          icon: FaClipboard,
+          submenu: [{ id: "audit", label: "Audit Log", icon: FaClipboard }],
         },
         {
           id: "workspace",

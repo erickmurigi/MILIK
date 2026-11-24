@@ -1,41 +1,29 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useDispatch, useSelector } from "react-redux";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  FaBoxOpen,
-  FaBuilding,
-  FaChartBar,
-  FaCheckCircle,
   FaCog,
   FaEdit,
-  FaEnvelope,
+  FaEllipsisV,
   FaEraser,
-  FaExclamationTriangle,
   FaEye,
   FaGlobeAfrica,
-  FaHistory,
   FaKey,
   FaLock,
   FaLockOpen,
-  FaMapMarkerAlt,
   FaPlus,
   FaRedoAlt,
-  FaSearch,
   FaShieldAlt,
-  FaStore,
   FaTrash,
-  FaUserCog,
   FaUserPlus,
   FaUsers,
-  FaChevronDown,
-  FaTimes,
-  FaCheckDouble,
 } from "react-icons/fa";
 import { toast } from "react-toastify";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import MilikConfirmDialog from "../../components/Modals/MilikConfirmDialog";
 import CompanyDataResetModal from "./CompanyDataResetModal";
+import LicencesPanel from "./LicencesPanel";
 import {
   deleteCompany,
   deleteUser,
@@ -46,20 +34,40 @@ import {
   toggleCompanyLock,
   toggleUserLock,
 } from "../../redux/apiCalls";
-import {
-  getCompanyOperatingModeLabel,
-  getEnabledCompanyModuleKeys,
-} from "../../utils/companyModules";
+import { getCompanyOperatingModeLabel, getEnabledCompanyModuleKeys } from "../../utils/companyModules";
 import { selectCurrentUser, selectAllCompanies, selectCompanyIsFetching, selectAllUsers, selectUserIsFetching } from "../../redux/selectors";
 import AppSelect from "../../components/common/AppSelect";
-import StatusBadge from "../../components/common/StatusBadge";
-import { fmtDate } from "../../utils/dates";
+import StatusBadge, { DEFAULT_STATUS_MAP } from "../../components/common/StatusBadge";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
+import { fmtDate, fmtDateTime } from "../../utils/dates";
 import PaginationBar from "../../components/PaginationBar";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import { adminRequests } from "../../utils/requestMethods";
+
+// System Administration (Milik admins only). Sections are chosen from the navbar's System Admin
+// menu (/system-setup/<section>), so the page carries no banner or tab bar of its own — each
+// section opens straight on its toolbar, like every other list page.
 
 const DEFAULT_PAGE_SIZE = 50;
 const SECTION_ALIASES = { rights: "users", database: "overview", sessions: "trials" };
-const VALID_SECTIONS = ["overview", "companies", "users", "trials", "audit"];
+const VALID_SECTIONS = ["overview", "companies", "licences", "users", "trials", "audit"];
+
+const CELL = "px-3 py-1.5 border-r border-gray-100 normal-case";
+const LAST_CELL = "px-3 py-1.5 normal-case";
+const ICON_BTN = "p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900";
+const DANGER_BTN = "p-1 text-red-600 hover:bg-red-50 hover:text-red-800";
+
+// Statuses this page uses that the shared badge map doesn't cover.
+const STATUS_MAP = {
+  ...DEFAULT_STATUS_MAP,
+  locked:    "border-red-200 bg-red-50 text-red-700",
+  demo:      "border-blue-200 bg-blue-50 text-blue-700",
+  critical:  "border-red-200 bg-red-50 text-red-700",
+  important: "border-amber-200 bg-amber-50 text-amber-700",
+  info:      "border-slate-200 bg-slate-50 text-slate-500",
+};
+const Status = ({ status }) => <StatusBadge status={status} map={STATUS_MAP} />;
 
 const normalizeId = (value) => {
   if (!value) return "";
@@ -68,20 +76,19 @@ const normalizeId = (value) => {
   return String(value);
 };
 
-const initialsFromName = (value = "") =>
-  String(value || "").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p.charAt(0).toUpperCase()).join("") || "M";
-
-
 const normalizeText = (value) => String(value ?? "").trim().toLowerCase();
+const userName = (user = {}) => `${user?.surname || ""} ${user?.otherNames || ""}`.trim() || user?.email || "User";
+const paginate = (rows, page, pageSize) => {
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(page, pages);
+  return { pages, safePage, pageRows: rows.slice((safePage - 1) * pageSize, safePage * pageSize) };
+};
 
 const isCompanyActive = (company = {}) => {
   if (company?.locked) return false;
   const s = normalizeText(company?.accountStatus);
-  // Explicit inactive statuses always win
   if (["inactive", "disabled", "suspended", "archived"].includes(s)) return false;
-  // If accountStatus is set to something active-ish, trust it over the isActive flag
-  if (s && s !== "") return true;
-  // Fallback to isActive boolean only when accountStatus is absent
+  if (s) return true;
   if (typeof company?.isActive === "boolean") return company.isActive;
   return true;
 };
@@ -92,32 +99,11 @@ const getCompanyStatusLabel = (company = {}) => {
   return company?.accountStatus || "Active";
 };
 
-const getReadinessTone = (score) => {
-  if (score >= 80) return "text-emerald-700";
-  if (score >= 50) return "text-amber-600";
-  return "text-rose-600";
-};
-
-const getReadinessBarColor = (score) => {
-  if (score >= 80) return "bg-emerald-500";
-  if (score >= 50) return "bg-amber-400";
-  return "bg-rose-500";
-};
-
 const getUserAssignedCompanyIds = (user = {}) => {
   const ids = new Set();
-  (Array.isArray(user?.companyAssignments) ? user.companyAssignments : []).forEach((a) => {
-    const id = normalizeId(a?.company || a);
-    if (id) ids.add(id);
-  });
-  (Array.isArray(user?.accessibleCompanies) ? user.accessibleCompanies : []).forEach((c) => {
-    const id = normalizeId(c);
-    if (id) ids.add(id);
-  });
-  [user?.primaryCompany, user?.company].forEach((c) => {
-    const id = normalizeId(c);
-    if (id) ids.add(id);
-  });
+  (Array.isArray(user?.companyAssignments) ? user.companyAssignments : []).forEach((a) => { const id = normalizeId(a?.company || a); if (id) ids.add(id); });
+  (Array.isArray(user?.accessibleCompanies) ? user.accessibleCompanies : []).forEach((c) => { const id = normalizeId(c); if (id) ids.add(id); });
+  [user?.primaryCompany, user?.company].forEach((c) => { const id = normalizeId(c); if (id) ids.add(id); });
   return Array.from(ids);
 };
 
@@ -137,19 +123,7 @@ const getUserRoleLabel = (user = {}) => {
   return "User";
 };
 
-const getRoleColors = (user = {}) => {
-  if (user?.superAdminAccess || user?.isSystemAdmin) return "bg-emerald-700 text-white";
-  if (user?.adminAccess) return "bg-blue-600 text-white";
-  if (user?.setupAccess || user?.companySetupAccess) return "bg-violet-600 text-white";
-  return "bg-slate-500 text-white";
-};
-
-const getRoleBadgeColors = (user = {}) => {
-  if (user?.superAdminAccess || user?.isSystemAdmin) return "bg-emerald-100 text-emerald-700 border-emerald-200";
-  if (user?.adminAccess) return "bg-blue-100 text-blue-700 border-blue-200";
-  if (user?.setupAccess || user?.companySetupAccess) return "bg-violet-100 text-violet-700 border-violet-200";
-  return "bg-slate-100 text-slate-600 border-slate-200";
-};
+const getUserStatusLabel = (user = {}) => (user?.locked ? "Locked" : user?.isActive === false ? "Inactive" : "Active");
 
 const evaluateCompanySetup = (company = {}, userCount = 0) => {
   const enabledModules = getEnabledCompanyModuleKeys(company);
@@ -160,267 +134,164 @@ const evaluateCompanySetup = (company = {}, userCount = 0) => {
       (Array.isArray(company?.paymentIntegration?.mpesaPaybills) && company.paymentIntegration.mpesaPaybills.length > 0)
   );
   const checks = [
-    { key: "profile", label: "Company profile", ok: Boolean(company?.companyName && (company?.email || company?.phoneNo) && company?.postalAddress) },
-    { key: "mode", label: "Operating model", ok: Boolean(company?.companyMode) },
-    { key: "modules", label: "Module assignment", ok: enabledModules.length > 0 },
-    { key: "payments", label: "Payments", ok: hasPaymentSetup },
-    { key: "communications", label: "Email/SMS", ok: emailProfiles.length > 0 || smsProfiles.length > 0 },
-    { key: "users", label: "Users assigned", ok: userCount > 0 },
+    { label: "Company profile", ok: Boolean(company?.companyName && (company?.email || company?.phoneNo) && company?.postalAddress) },
+    { label: "Operating model", ok: Boolean(company?.companyMode) },
+    { label: "Modules", ok: enabledModules.length > 0 },
+    { label: "Payments", ok: hasPaymentSetup },
+    { label: "Email/SMS", ok: emailProfiles.length > 0 || smsProfiles.length > 0 },
+    { label: "Users", ok: userCount > 0 },
   ];
-  const passed = checks.filter((c) => c.ok).length;
-  const score = Math.round((passed / checks.length) * 100);
-  const missing = checks.filter((c) => !c.ok).map((c) => c.label);
-  const label = score >= 80 ? "Ready" : score >= 50 ? "In Progress" : "Needs Attention";
-  return { score, label, missing, enabledModules, hasPaymentSetup, hasCommunicationSetup: emailProfiles.length > 0 || smsProfiles.length > 0 };
+  const score = Math.round((checks.filter((c) => c.ok).length / checks.length) * 100);
+  return { score, missing: checks.filter((c) => !c.ok).map((c) => c.label), enabledModules };
 };
 
-// ─── Shared sub-components ────────────────────────────────────────────────────
-const CompanyAvatar = ({ company, size = "md" }) => {
-  const logo = company?.logo;
-  const name = company?.companyName || "Company";
-  const dim = size === "lg" ? "h-9 w-9 rounded-xl text-xs" : "h-7 w-7 rounded text-[10px]";
-  if (logo) return <img src={logo} alt={name} className={`${dim} border border-slate-200 bg-white object-cover shrink-0`} />;
-  return (
-    <div className={`flex ${dim} items-center justify-center bg-gradient-to-br from-emerald-700 to-emerald-900 font-black text-white shrink-0`}>
-      {initialsFromName(name)}
-    </div>
-  );
-};
-
-const UserAvatar = ({ user, size = "md" }) => {
-  const name = `${user?.surname || ""} ${user?.otherNames || ""}`.trim() || user?.email || "User";
-  const colorClass = getRoleColors(user);
-  const dim = size === "lg" ? "h-9 w-9 rounded-xl text-xs" : "h-7 w-7 rounded text-[10px]";
-  return (
-    <div className={`flex ${dim} items-center justify-center ${colorClass} font-black shrink-0`}>
-      {initialsFromName(name)}
-    </div>
-  );
-};
-
-const ReadinessBar = ({ score, showLabel = false }) => (
-  <div className="flex items-center gap-2">
-    <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-200">
-      <div className={`h-full rounded-full transition-all ${getReadinessBarColor(score)}`} style={{ width: `${score}%` }} />
-    </div>
-    <span className={`text-[11px] font-black ${getReadinessTone(score)}`}>{score}%</span>
-    {showLabel && score >= 80 && <FaCheckDouble className="text-[10px] text-emerald-600" />}
-  </div>
+// ─── Small shared pieces ──────────────────────────────────────────────────────
+const Chip = ({ children }) => (
+  <span className="shrink-0 whitespace-nowrap border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{children}</span>
 );
 
-
-const STAT_ACCENTS = {
-  emerald: { dot: "bg-[#0B3B2E]",   icon: "text-white", border: "border-slate-200", val: "text-[#0B3B2E]"  },
-  green:   { dot: "bg-emerald-500", icon: "text-white", border: "border-slate-200", val: "text-emerald-700" },
-  violet:  { dot: "bg-violet-500",  icon: "text-white", border: "border-slate-200", val: "text-violet-700"  },
-  orange:  { dot: "bg-[#FF8C00]",   icon: "text-white", border: "border-slate-200", val: "text-[#FF8C00]"   },
-  rose:    { dot: "bg-rose-500",    icon: "text-white", border: "border-rose-200",  val: "text-rose-700"    },
-};
-
-const StatCard = ({ label, value, icon: Icon, accent = "emerald", sub }) => {
-  const c = STAT_ACCENTS[accent] || STAT_ACCENTS.emerald;
+// Readiness colors carry meaning (ready / in progress / needs work), so they stay; corners stay square.
+const ReadinessBar = ({ score }) => {
+  const tone = score >= 80 ? ["bg-emerald-500", "text-emerald-700"] : score >= 50 ? ["bg-amber-400", "text-amber-700"] : ["bg-rose-500", "text-rose-700"];
   return (
-    <div className={`flex items-center gap-3 rounded-xl border ${c.border} bg-white px-4 py-3 shadow-sm`}>
-      <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${c.dot} shrink-0`}>
-        <Icon className={`text-sm ${c.icon}`} />
-      </div>
-      <div>
-        <div className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-500">{label}</div>
-        <div className={`text-2xl font-black leading-none ${c.val}`}>{value}</div>
-        {sub && <div className="mt-0.5 text-[10px] text-slate-400">{sub}</div>}
-      </div>
+    <div className="flex items-center gap-1.5">
+      <div className="h-1.5 w-16 overflow-hidden bg-slate-200"><div className={`h-full ${tone[0]}`} style={{ width: `${score}%` }} /></div>
+      <span className={`text-[10px] font-bold tabular-nums ${tone[1]}`}>{score}%</span>
     </div>
   );
 };
 
-
-const EmptyState = ({ icon: Icon, title, body }) => (
-  <div className="flex flex-col items-center justify-center gap-2 py-16 text-slate-400">
-    <Icon className="text-3xl text-slate-300" />
-    <div className="text-sm font-black text-slate-500">{title}</div>
-    {body && <div className="text-xs text-slate-400">{body}</div>}
-  </div>
-);
-
-// ─── Inline action dropdown ───────────────────────────────────────────────────
-const ActionMenu = ({ items }) => {
+// Overflow menu for a row's less-used actions — keeps the actions column to a few icons.
+const RowMenu = ({ items }) => {
   const [open, setOpen] = useState(false);
+  const btnRef = useRef(null);
   return (
-    <div className="relative inline-block">
-      <button
-        onClick={() => setOpen((p) => !p)}
-        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm hover:bg-slate-50 transition"
-      >
-        Actions <FaChevronDown className="text-[9px] opacity-60" />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-40 mt-1 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
-            {items.map((item, i) =>
-              item.separator ? (
-                <div key={i} className="my-1 border-t border-slate-100" />
-              ) : (
-                <button
-                  key={i}
-                  onClick={() => { setOpen(false); item.onClick(); }}
-                  className={`flex w-full items-center gap-2.5 px-3 py-2 text-xs font-semibold transition hover:bg-slate-50 ${item.danger ? "text-rose-600 hover:bg-rose-50" : "text-slate-700"}`}
-                >
-                  {item.icon && <item.icon className="text-[11px] shrink-0 opacity-70" />}
-                  {item.label}
-                </button>
-              )
-            )}
-          </div>
-        </>
-      )}
-    </div>
+    <>
+      <button ref={btnRef} type="button" onClick={() => setOpen((v) => !v)} className={ICON_BTN} title="More actions"><FaEllipsisV size={12} /></button>
+      <ListToolbar.Menu open={open} onClose={() => setOpen(false)} anchorRef={btnRef} width="w-44">
+        {items.map((item) => (
+          <ListToolbar.MenuItem
+            key={item.label}
+            icon={item.icon}
+            className={item.danger ? "text-red-600" : ""}
+            onClick={() => { setOpen(false); item.onClick(); }}
+          >
+            {item.label}
+          </ListToolbar.MenuItem>
+        ))}
+      </ListToolbar.Menu>
+    </>
   );
 };
 
-// ─── Overview Panel ────────────────────────────────────────────────────────────
-const OverviewPanel = ({ companies, users, companyReadiness, companyUserCounts, onAddCompany, onAddUser, onOpenCompanySetup, onOpenWorkspace }) => {
-  const { activeCount, attentionCount, attentionQueue, recentCompanies } = useMemo(() => {
+// Section box for the overview lists — same header bar as form Sections.
+const Panel = ({ title, children }) => (
+  <div className="flex min-h-0 flex-col border border-slate-200 bg-white">
+    <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+      <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">{title}</h3>
+    </div>
+    <div className="divide-y divide-gray-100">{children}</div>
+  </div>
+);
+
+const PanelRow = ({ primary, secondary, right }) => (
+  <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] hover:bg-[#EBF5EF]">
+    <div className="min-w-0 flex-1 truncate">
+      <span className="font-semibold text-slate-900">{primary}</span>
+      {secondary && <span className="ml-1.5 text-slate-500">· {secondary}</span>}
+    </div>
+    <div className="flex shrink-0 items-center gap-1.5">{right}</div>
+  </div>
+);
+
+const PanelEmpty = ({ children }) => <div className="px-3 py-4 text-center text-[11px] text-slate-500">{children}</div>;
+
+const LinkBtn = ({ onClick, children }) => (
+  <button type="button" onClick={onClick} className="text-[10px] font-bold text-[#0B3B2E] hover:underline">{children}</button>
+);
+
+const RefreshButton = ({ onRefresh, busy }) => (
+  <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={onRefresh} disabled={busy}>{busy ? "Refreshing…" : "Refresh"}</ListToolbar.Button>
+);
+
+// ─── Overview ─────────────────────────────────────────────────────────────────
+const OverviewPanel = ({ companies, users, companyReadiness, companyUserCounts, onAddCompany, onAddUser, onOpenCompanySetup, onOpenWorkspace, onRefresh, busy }) => {
+  const { activeCount, attention, recentCompanies } = useMemo(() => {
     let activeCount = 0;
-    const needsAttention = [];
+    const attention = [];
     for (const c of companies) {
       if (isCompanyActive(c)) activeCount++;
-      if ((companyReadiness.get(normalizeId(c))?.score || 0) < 80) needsAttention.push(c);
+      if ((companyReadiness.get(normalizeId(c))?.score || 0) < 80) attention.push(c);
     }
-    return {
-      activeCount,
-      attentionCount: needsAttention.length,
-      attentionQueue: needsAttention.slice(0, 6),
-      recentCompanies: [...companies]
-        .sort((a, b) => new Date(b?.createdAt || 0) - new Date(a?.createdAt || 0))
-        .slice(0, 6),
-    };
+    attention.sort((a, b) => (companyReadiness.get(normalizeId(a))?.score || 0) - (companyReadiness.get(normalizeId(b))?.score || 0));
+    const recentCompanies = [...companies].sort((a, b) => new Date(b?.createdAt || 0) - new Date(a?.createdAt || 0)).slice(0, 10);
+    return { activeCount, attention, recentCompanies };
   }, [companies, companyReadiness]);
 
   const recentUsers = useMemo(
-    () => [...users].sort((a, b) => new Date(b?.createdAt || 0) - new Date(a?.createdAt || 0)).slice(0, 6),
+    () => [...users].sort((a, b) => new Date(b?.createdAt || 0) - new Date(a?.createdAt || 0)).slice(0, 10),
     [users]
   );
 
   return (
-    <div className="p-4 space-y-4">
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-5">
-        <StatCard label="Companies" value={companies.length} icon={FaBuilding} accent="emerald" />
-        <StatCard label="Active" value={activeCount} icon={FaCheckCircle} accent="green" />
-        <StatCard label="Users" value={users.length} icon={FaUsers} accent="orange" />
-        <StatCard label="Needs Attention" value={attentionCount} icon={FaExclamationTriangle} accent="rose" />
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ListToolbar>
+        <Chip>Companies: {companies.length}</Chip>
+        <Chip>Active: {activeCount}</Chip>
+        <Chip>Needs setup: {attention.length}</Chip>
+        <Chip>Users: {users.length}</Chip>
+        <ListToolbar.Divider />
+        <RefreshButton onRefresh={onRefresh} busy={busy} />
+        <ListToolbar.Divider />
+        <ListToolbar.Button icon={FaUserPlus} variant="outline" onClick={onAddUser}>Add User</ListToolbar.Button>
+        <ListToolbar.Button icon={FaPlus} onClick={onAddCompany}>Register Company</ListToolbar.Button>
+      </ListToolbar>
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        {/* Attention Queue */}
-        <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center gap-2.5 bg-[#0B3B2E] px-4 py-2.5">
-            <div className="h-2 w-2 rounded-full bg-rose-400 shrink-0" />
-            <div>
-              <div className="text-[10px] font-black uppercase tracking-[0.18em] text-[#B7C9C0]">Attention Queue</div>
-              <div className="text-xs font-black text-white mt-0.5">Companies needing setup</div>
-            </div>
-          </div>
-          <div className="divide-y divide-slate-50">
-            {attentionQueue.length ? attentionQueue.map((company) => {
+      <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50 p-2">
+        <div className="grid gap-2 xl:grid-cols-3">
+          <Panel title={`Needs setup (${attention.length})`}>
+            {attention.length ? attention.slice(0, 10).map((company) => {
               const readiness = companyReadiness.get(normalizeId(company));
-              const userCount = companyUserCounts.get(normalizeId(company)) || 0;
               return (
-                <div key={company._id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition">
-                  <CompanyAvatar company={company} />
-                  <div className="flex-1 min-w-0">
-                    <div className="truncate text-xs font-black text-slate-900">{company.companyName}</div>
-                    <ReadinessBar score={readiness?.score || 0} />
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-[10px] text-slate-400">{userCount} user{userCount !== 1 ? "s" : ""}</div>
-                    <button onClick={() => onOpenCompanySetup(company)} className="text-[11px] font-bold text-[#FF8C00] hover:underline">Setup →</button>
-                  </div>
-                </div>
+                <PanelRow
+                  key={company._id}
+                  primary={company.companyName}
+                  secondary={readiness?.missing?.slice(0, 2).join(", ")}
+                  right={<><ReadinessBar score={readiness?.score || 0} /><LinkBtn onClick={() => onOpenCompanySetup(company)}>Setup</LinkBtn></>}
+                />
               );
-            }) : (
-              <div className="flex flex-col items-center gap-1 py-8 text-center">
-                <FaCheckDouble className="text-xl text-emerald-400" />
-                <div className="text-xs font-bold text-emerald-600">All companies are ready</div>
-              </div>
-            )}
-          </div>
-        </div>
+            }) : <PanelEmpty>Every company is fully set up.</PanelEmpty>}
+          </Panel>
 
-        {/* Recent Onboarding */}
-        <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center gap-2.5 bg-[#0B3B2E] px-4 py-2.5">
-            <div className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
-            <div>
-              <div className="text-[10px] font-black uppercase tracking-[0.18em] text-[#B7C9C0]">Recent Onboarding</div>
-              <div className="text-xs font-black text-white mt-0.5">Latest companies</div>
-            </div>
-          </div>
-          <div className="divide-y divide-slate-50">
-            {recentCompanies.map((company) => (
-              <div key={company._id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition">
-                <CompanyAvatar company={company} />
-                <div className="flex-1 min-w-0">
-                  <div className="truncate text-xs font-black text-slate-900">{company.companyName}</div>
-                  <div className="text-[11px] text-slate-400">{fmtDate(company.createdAt)}</div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <StatusBadge status={getCompanyStatusLabel(company)} />
-                  <button onClick={() => onOpenWorkspace(company)} className="text-[11px] font-bold text-[#FF8C00] hover:underline">Open →</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+          <Panel title="Recently registered companies">
+            {recentCompanies.length ? recentCompanies.map((company) => (
+              <PanelRow
+                key={company._id}
+                primary={company.companyName}
+                secondary={`${fmtDate(company.createdAt)} · ${companyUserCounts.get(normalizeId(company)) || 0} users`}
+                right={<><Status status={getCompanyStatusLabel(company)} /><LinkBtn onClick={() => onOpenWorkspace(company)}>Open</LinkBtn></>}
+              />
+            )) : <PanelEmpty>No companies yet.</PanelEmpty>}
+          </Panel>
 
-        {/* Recent Users */}
-        <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center gap-2.5 bg-[#0B3B2E] px-4 py-2.5">
-            <div className="h-2 w-2 rounded-full bg-[#FF8C00] shrink-0" />
-            <div>
-              <div className="text-[10px] font-black uppercase tracking-[0.18em] text-[#B7C9C0]">Recent User Access</div>
-              <div className="text-xs font-black text-white mt-0.5">Latest users</div>
-            </div>
-          </div>
-          <div className="divide-y divide-slate-50">
-            {recentUsers.map((user) => {
-              const name = `${user?.surname || ""} ${user?.otherNames || ""}`.trim() || user?.email || "User";
-              return (
-                <div key={user._id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition">
-                  <UserAvatar user={user} />
-                  <div className="flex-1 min-w-0">
-                    <div className="truncate text-xs font-black text-slate-900">{name}</div>
-                    <div className="text-[11px] text-slate-400">{fmtDate(user?.createdAt)}</div>
-                  </div>
-                  <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-black ${getRoleBadgeColors(user)}`}>{getUserRoleLabel(user)}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex items-center gap-2 bg-[#0B3B2E] px-4 py-2.5">
-          <FaCog className="text-[10px] text-[#B7C9C0]" />
-          <div className="text-[10px] font-black uppercase tracking-[0.18em] text-[#B7C9C0]">Quick Actions</div>
-        </div>
-        <div className="flex flex-wrap gap-3 p-4">
-          <button onClick={onAddCompany} className="inline-flex items-center gap-2 rounded-xl border border-[#0B3B2E] bg-[#0B3B2E] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A3127] transition shadow-sm">
-            <FaPlus /> Register Company
-          </button>
-          <button onClick={onAddUser} className="inline-flex items-center gap-2 rounded-xl bg-[#FF8C00] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#E67E00] transition shadow-sm">
-            <FaUserPlus /> Add User
-          </button>
+          <Panel title="Recently added users">
+            {recentUsers.length ? recentUsers.map((user) => (
+              <PanelRow
+                key={user._id}
+                primary={userName(user)}
+                secondary={fmtDate(user?.createdAt)}
+                right={<span className="text-[10px] font-semibold text-slate-600">{getUserRoleLabel(user)}</span>}
+              />
+            )) : <PanelEmpty>No users yet.</PanelEmpty>}
+          </Panel>
         </div>
       </div>
     </div>
   );
 };
 
-// ─── Companies Panel ───────────────────────────────────────────────────────────
-const CompaniesPanel = ({ companies, companyReadiness, companyUserCounts, pendingId, onAddCompany, onEditCompany, onDeleteCompany, onResetCompanyData, onToggleCompanyLock, onOpenCompanySetup, onOpenOperationalSettings, onOpenWorkspace, onManageUsers }) => {
+// ─── Companies ────────────────────────────────────────────────────────────────
+const CompaniesPanel = ({ companies, companyReadiness, companyUserCounts, pendingId, isFetching, onRefresh, onAddCompany, onEditCompany, onDeleteCompany, onResetCompanyData, onToggleCompanyLock, onOpenCompanySetup, onOpenOperationalSettings, onOpenWorkspace, onManageUsers }) => {
   const [search, setSearch] = useTabState("/system-setup/companies:search", "");
   const [statusFilter, setStatusFilter] = useTabState("/system-setup/companies:statusFilter", "all");
   const [modeFilter, setModeFilter] = useTabState("/system-setup/companies:modeFilter", "all");
@@ -428,481 +299,401 @@ const CompaniesPanel = ({ companies, companyReadiness, companyUserCounts, pendin
   const [pageSize, setPageSize] = useTabState("/system-setup/companies:pageSize", DEFAULT_PAGE_SIZE);
 
   const filtered = useMemo(() => {
+    const needle = search.trim().toLowerCase();
     return companies.filter((company) => {
       const readiness = companyReadiness.get(normalizeId(company));
-      const status = getCompanyStatusLabel(company);
-      const modeLabel = getCompanyOperatingModeLabel(company?.companyMode);
       const haystack = [company?.companyName, company?.companyCode, company?.registrationNo, company?.email, company?.town, company?.country].filter(Boolean).join(" ").toLowerCase();
-      const matchesSearch = !search || haystack.includes(search.toLowerCase());
-      const matchesStatus = statusFilter === "all" || (statusFilter === "attention" && (readiness?.score || 0) < 80) || normalizeText(status) === normalizeText(statusFilter);
-      const matchesMode = modeFilter === "all" || normalizeText(modeLabel) === normalizeText(modeFilter);
+      const matchesSearch = !needle || haystack.includes(needle);
+      const matchesStatus = statusFilter === "all"
+        || (statusFilter === "attention" && (readiness?.score || 0) < 80)
+        || normalizeText(getCompanyStatusLabel(company)) === normalizeText(statusFilter);
+      const matchesMode = modeFilter === "all" || normalizeText(getCompanyOperatingModeLabel(company?.companyMode)) === normalizeText(modeFilter);
       return matchesSearch && matchesStatus && matchesMode;
     });
   }, [companies, companyReadiness, modeFilter, search, statusFilter]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
-
+  const activeCount = useMemo(() => filtered.filter(isCompanyActive).length, [filtered]);
+  const { pages, safePage, pageRows } = paginate(filtered, page, pageSize);
   useChangeEffect(() => { setPage(1); }, [search, statusFilter, modeFilter, pageSize]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Filters bar */}
-      <div className="flex-shrink-0 border-b border-slate-100 bg-white px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[240px] flex-1">
-            <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search company, code, email, town..." className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-800 focus:border-[#0B3B2E] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20 transition" />
-          </div>
-          <AppSelect
-            value={statusFilter}
-            onChange={(v) => setStatusFilter(v ?? "all")}
-            options={[
-              { value: "Active", label: "Active" },
-              { value: "Inactive", label: "Inactive" },
-              { value: "Locked", label: "Locked" },
-              { value: "Demo", label: "Demo" },
-              { value: "attention", label: "Needs attention" },
-            ]}
-            placeholder="All statuses"
-            clearable
-            size="sm"
-          />
-          <AppSelect
-            value={modeFilter}
-            onChange={(v) => setModeFilter(v ?? "all")}
-            options={[
-              { value: "property manager", label: "Property Manager" },
-              { value: "self-managing landlord", label: "Self-Managing Landlord" },
-              { value: "other", label: "Other" },
-            ]}
-            placeholder="All operating models"
-            clearable
-            size="sm"
-          />
-          <div className="ml-auto flex items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-400">{filtered.length} result{filtered.length !== 1 ? "s" : ""}</span>
-            <button onClick={onAddCompany} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#FF8C00] px-3 text-[11px] font-bold text-white hover:bg-[#E67E00] transition">
-              <FaPlus className="text-[9px]" /> Register Company
-            </button>
-          </div>
-        </div>
-      </div>
+      <ListToolbar>
+        <Chip>Companies: {filtered.length}</Chip>
+        <Chip>Active: {activeCount}</Chip>
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-56" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search company, code, email, town…" />
+        <AppSelect
+          value={statusFilter === "all" ? "" : statusFilter}
+          onChange={(v) => setStatusFilter(v || "all")}
+          options={[
+            { value: "Active", label: "Active" },
+            { value: "Inactive", label: "Inactive" },
+            { value: "Locked", label: "Locked" },
+            { value: "Demo", label: "Demo" },
+            { value: "attention", label: "Needs setup" },
+          ]}
+          placeholder="Status"
+          clearable
+          compact
+        />
+        <AppSelect
+          value={modeFilter === "all" ? "" : modeFilter}
+          onChange={(v) => setModeFilter(v || "all")}
+          options={[
+            { value: "property manager", label: "Property Manager" },
+            { value: "self-managing landlord", label: "Self-Managing Landlord" },
+            { value: "other", label: "Other" },
+          ]}
+          placeholder="Operating model"
+          clearable
+          compact
+        />
+        <ListToolbar.Divider />
+        <RefreshButton onRefresh={onRefresh} busy={isFetching} />
+        <ListToolbar.Divider />
+        <ListToolbar.Button icon={FaPlus} onClick={onAddCompany}>Register Company</ListToolbar.Button>
+      </ListToolbar>
 
-      {/* Table */}
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="min-w-full text-[11px] border-collapse">
-          <thead className="sticky top-0 z-10 shadow-sm">
-            <tr className="bg-[#0B3B2E] text-white">
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Company</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Mode</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Status</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Readiness</th>
-              <th className="px-3 py-1.5 text-center font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Users</th>
-              <th className="px-3 py-1.5 text-center font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Mods</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Contact</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Updated</th>
-              <th className="px-3 py-1.5 text-right font-black text-[10px] uppercase tracking-wider whitespace-nowrap">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {pageRows.length === 0 ? (
-              <tr><td colSpan={9}><EmptyState icon={FaBuilding} title="No companies match" body="Try adjusting your search or filter criteria" /></td></tr>
-            ) : pageRows.map((company) => {
-              const companyId = normalizeId(company);
-              const readiness = companyReadiness.get(companyId) || evaluateCompanySetup(company, 0);
-              const userCount = companyUserCounts.get(companyId) || 0;
-              const statusLabel = getCompanyStatusLabel(company);
-              const isPending = pendingId === companyId;
-              return (
-                <tr key={companyId} className={`group border-b border-slate-100 transition ${isPending ? "opacity-60 bg-white" : "odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/40"}`}>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <div className="flex items-center gap-2.5">
-                      <CompanyAvatar company={company} />
-                      <div>
-                        <div className="flex items-center gap-1.5 font-black text-slate-900 leading-tight">
-                          {company.companyName}
-                          {company?.locked && <FaLock className="text-[9px] text-rose-500 shrink-0" title="Locked" />}
-                        </div>
-                        <div className="text-[10px] text-slate-400 mt-0.5">{company.companyCode || company.registrationNo || "—"}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-600">{getCompanyOperatingModeLabel(company?.companyMode)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100"><StatusBadge status={statusLabel} /></td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <ReadinessBar score={readiness.score} />
-                    {readiness.missing.length > 0 && (
-                      <div className="mt-1 text-[10px] text-rose-500 leading-tight">Missing: {readiness.missing.slice(0, 2).join(", ")}{readiness.missing.length > 2 ? ` +${readiness.missing.length - 2}` : ""}</div>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[10px] font-black text-slate-700">{userCount}</span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-[10px] font-black text-emerald-700">{readiness.enabledModules.length}</span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <div className="flex items-center gap-1 text-[11px] text-slate-500">
-                      <FaEnvelope className="shrink-0 text-emerald-600 text-[10px]" />
-                      <span className="truncate max-w-[130px]">{company.email || "—"}</span>
-                    </div>
-                    <div className="flex items-center gap-1 mt-0.5 text-[11px] text-slate-500">
-                      <FaMapMarkerAlt className="shrink-0 text-emerald-600 text-[10px]" />
-                      <span>{[company.town, company.country].filter(Boolean).join(", ") || "—"}</span>
-                    </div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-400 whitespace-nowrap">{fmtDate(company.updatedAt || company.createdAt)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right">
-                    {isPending ? (
-                      <FaRedoAlt className="ml-auto animate-spin text-[11px] text-slate-400" />
-                    ) : (
-                      <ActionMenu items={[
-                        { label: "Setup", icon: FaCog, onClick: () => onOpenCompanySetup(company) },
-                        { label: "Operational Settings", icon: FaGlobeAfrica, onClick: () => onOpenOperationalSettings(company) },
-                        { label: "Open Workspace", icon: FaEye, onClick: () => onOpenWorkspace(company) },
-                        { label: "Manage Users", icon: FaUsers, onClick: () => onManageUsers(company) },
-                        { separator: true },
-                        { label: "Edit", icon: FaEdit, onClick: () => onEditCompany(company) },
-                        { label: company?.locked ? "Unlock" : "Lock", icon: company?.locked ? FaLockOpen : FaLock, onClick: () => onToggleCompanyLock(company) },
-                        { label: "Reset Data", icon: FaEraser, onClick: () => onResetCompanyData(company), danger: true },
-                        { label: "Delete", icon: FaTrash, onClick: () => onDeleteCompany(company), danger: true },
-                      ]} />
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <MilikTable
+        columns={[
+          { label: "Company", width: "24%" },
+          { label: "Operating Model", width: "13%" },
+          { label: "Status", align: "center", width: "8%" },
+          { label: "Readiness", width: "17%" },
+          { label: "Users", align: "right", width: "5%" },
+          { label: "Modules", align: "right", width: "6%" },
+          { label: "Email · Location", width: "17%" },
+          { label: "Updated", align: "center", width: "8%" },
+        ]}
+        rows={pageRows}
+        loading={isFetching && companies.length === 0}
+        empty="No companies match these filters."
+        tableFixed
+        actionsWidth="120px"
+        rowClassName={(company) => (pendingId === normalizeId(company) ? "opacity-60" : "")}
+        renderRow={(company) => {
+          const companyId = normalizeId(company);
+          const readiness = companyReadiness.get(companyId) || evaluateCompanySetup(company, 0);
+          return (
+            <>
+              <td className={CELL}>
+                <div className="flex items-center gap-1 truncate">
+                  {company?.locked && <FaLock size={9} className="shrink-0 text-red-600" title="Locked" />}
+                  <span className="truncate font-bold text-slate-900">{company.companyName}</span>
+                  {(company.companyCode || company.registrationNo) && (
+                    <span className="ml-1 shrink-0 font-normal text-slate-500">· {company.companyCode || company.registrationNo}</span>
+                  )}
+                </div>
+              </td>
+              <td className={`${CELL} truncate text-slate-700`}>{getCompanyOperatingModeLabel(company?.companyMode)}</td>
+              <td className={`${CELL} text-center`}><Status status={getCompanyStatusLabel(company)} /></td>
+              <td className={CELL}>
+                <div className="flex items-center gap-2 truncate">
+                  <ReadinessBar score={readiness.score} />
+                  {readiness.missing.length > 0 && (
+                    <span className="truncate text-[10px] text-slate-500" title={`Missing: ${readiness.missing.join(", ")}`}>
+                      {readiness.missing.slice(0, 2).join(", ")}{readiness.missing.length > 2 ? ` +${readiness.missing.length - 2}` : ""}
+                    </span>
+                  )}
+                </div>
+              </td>
+              <td className={`${CELL} text-right tabular-nums`}>{companyUserCounts.get(companyId) || 0}</td>
+              <td className={`${CELL} text-right tabular-nums`}>{readiness.enabledModules.length}</td>
+              <td className={`${CELL} truncate text-slate-700`}>
+                {company.email || "—"}
+                <span className="ml-1.5 text-slate-500">· {[company.town, company.country].filter(Boolean).join(", ") || "—"}</span>
+              </td>
+              <td className={`${LAST_CELL} text-center whitespace-nowrap text-slate-600`}>{fmtDate(company.updatedAt || company.createdAt)}</td>
+            </>
+          );
+        }}
+        renderActions={(company) => (pendingId === normalizeId(company) ? (
+          <div className="flex justify-end"><FaRedoAlt size={11} className="animate-spin text-slate-400" /></div>
+        ) : (
+          <div className="flex justify-end gap-1">
+            <button type="button" onClick={() => onOpenCompanySetup(company)} className={ICON_BTN} title="Company Setup"><FaCog size={12} /></button>
+            <button type="button" onClick={() => onOpenWorkspace(company)} className={ICON_BTN} title="Open workspace"><FaEye size={12} /></button>
+            <button type="button" onClick={() => onEditCompany(company)} className={ICON_BTN} title="Edit company"><FaEdit size={12} /></button>
+            <button type="button" onClick={() => onDeleteCompany(company)} className={DANGER_BTN} title="Delete company"><FaTrash size={12} /></button>
+            <RowMenu items={[
+              { label: "Operational Settings", icon: FaGlobeAfrica, onClick: () => onOpenOperationalSettings(company) },
+              { label: "Manage Users", icon: FaUsers, onClick: () => onManageUsers(company) },
+              { label: company?.locked ? "Unlock company" : "Lock company", icon: company?.locked ? FaLockOpen : FaLock, onClick: () => onToggleCompanyLock(company) },
+              { label: "Reset Data", icon: FaEraser, onClick: () => onResetCompanyData(company), danger: true },
+            ]} />
+          </div>
+        ))}
+      />
 
-      <PaginationBar page={safePage} pages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} />
+      <PaginationBar page={safePage} pages={pages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="companies" />
     </div>
   );
 };
 
-// ─── Users Panel ───────────────────────────────────────────────────────────────
-const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelectedCompanyIdChange, onAddUser, onEditUser, onToggleUserLock, onDeleteUser, onResetPassword }) => {
+// ─── Users ────────────────────────────────────────────────────────────────────
+const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelectedCompanyIdChange, isFetching, onRefresh, onAddUser, onEditUser, onToggleUserLock, onDeleteUser, onResetPassword }) => {
   const [search, setSearch] = useTabState("/system-setup/users:search", "");
   const [statusFilter, setStatusFilter] = useTabState("/system-setup/users:statusFilter", "all");
   const [page, setPage] = useTabState("/system-setup/users:page", 1);
   const [pageSize, setPageSize] = useTabState("/system-setup/users:pageSize", DEFAULT_PAGE_SIZE);
 
-  const companyOptions = useMemo(
-    () => companies.map((c) => ({ value: c._id, label: c.companyName })),
-    [companies]
-  );
+  const companyOptions = useMemo(() => companies.map((c) => ({ value: c._id, label: c.companyName })), [companies]);
 
   const filtered = useMemo(() => {
+    const needle = search.trim().toLowerCase();
     return users.filter((user) => {
-      const name = `${user?.surname || ""} ${user?.otherNames || ""}`.trim();
-      const haystack = [name, user?.email, user?.phoneNumber, getUserRoleLabel(user)].filter(Boolean).join(" ").toLowerCase();
-      const assignedCompanyIds = getUserAssignedCompanyIds(user);
-      const matchesSearch = !search || haystack.includes(search.toLowerCase());
-      const matchesCompany = !selectedCompanyId || assignedCompanyIds.includes(selectedCompanyId);
-      const lockState = user?.locked ? "locked" : user?.isActive === false ? "inactive" : "active";
-      const matchesStatus = statusFilter === "all" || lockState === statusFilter;
+      const haystack = [userName(user), user?.email, user?.phoneNumber, getUserRoleLabel(user)].filter(Boolean).join(" ").toLowerCase();
+      const matchesSearch = !needle || haystack.includes(needle);
+      const matchesCompany = !selectedCompanyId || getUserAssignedCompanyIds(user).includes(selectedCompanyId);
+      const matchesStatus = statusFilter === "all" || normalizeText(getUserStatusLabel(user)) === statusFilter;
       return matchesSearch && matchesCompany && matchesStatus;
     });
   }, [search, selectedCompanyId, statusFilter, users]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
-
+  const lockedCount = useMemo(() => filtered.filter((u) => u?.locked).length, [filtered]);
+  const { pages, safePage, pageRows } = paginate(filtered, page, pageSize);
   useChangeEffect(() => { setPage(1); }, [search, statusFilter, selectedCompanyId, pageSize]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex-shrink-0 border-b border-slate-100 bg-white px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[240px] flex-1">
-            <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search user, email, phone, role..." className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-800 focus:border-[#0B3B2E] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20 transition" />
-          </div>
-          <AppSelect
-            value={selectedCompanyId}
-            onChange={(v) => onSelectedCompanyIdChange(v ?? "")}
-            options={companyOptions}
-            placeholder="All companies"
-            clearable
-            searchable
-            size="sm"
-          />
-          <AppSelect
-            value={statusFilter}
-            onChange={(v) => setStatusFilter(v ?? "all")}
-            options={[
-              { value: "active", label: "Active" },
-              { value: "locked", label: "Locked" },
-              { value: "inactive", label: "Inactive" },
-            ]}
-            placeholder="All statuses"
-            clearable
-            size="sm"
-          />
-          <div className="ml-auto flex items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-400">{filtered.length} result{filtered.length !== 1 ? "s" : ""}</span>
-            <button onClick={onAddUser} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#FF8C00] px-3 text-[11px] font-bold text-white hover:bg-[#E67E00] transition">
-              <FaUserPlus className="text-[9px]" /> Add User
+      <ListToolbar>
+        <Chip>Users: {filtered.length}</Chip>
+        {lockedCount > 0 && <Chip>Locked: {lockedCount}</Chip>}
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-56" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, email, phone, role…" />
+        <AppSelect value={selectedCompanyId} onChange={(v) => onSelectedCompanyIdChange(v ?? "")} options={companyOptions} placeholder="Company" clearable searchable compact />
+        <AppSelect
+          value={statusFilter === "all" ? "" : statusFilter}
+          onChange={(v) => setStatusFilter(v || "all")}
+          options={[{ value: "active", label: "Active" }, { value: "locked", label: "Locked" }, { value: "inactive", label: "Inactive" }]}
+          placeholder="Status"
+          clearable
+          compact
+        />
+        <ListToolbar.Divider />
+        <RefreshButton onRefresh={onRefresh} busy={isFetching} />
+        <ListToolbar.Divider />
+        <ListToolbar.Button icon={FaUserPlus} onClick={onAddUser}>Add User</ListToolbar.Button>
+      </ListToolbar>
+
+      <MilikTable
+        columns={[
+          { label: "User", width: "20%" },
+          { label: "Email · Phone", width: "24%" },
+          { label: "Role", width: "13%" },
+          { label: "Primary Company", width: "20%" },
+          { label: "Companies", align: "right", width: "7%" },
+          { label: "Status", align: "center", width: "8%" },
+          { label: "Created", align: "center", width: "8%" },
+        ]}
+        rows={pageRows}
+        loading={isFetching && users.length === 0}
+        empty="No users match these filters."
+        tableFixed
+        actionsWidth="110px"
+        renderRow={(user) => (
+          <>
+            <td className={`${CELL} truncate font-semibold text-slate-900`}>{userName(user)}</td>
+            <td className={`${CELL} truncate text-slate-700`}>
+              {user?.email || "—"}
+              {user?.phoneNumber && <span className="ml-1.5 text-slate-500">· {user.phoneNumber}</span>}
+            </td>
+            <td className={`${CELL} truncate text-slate-700`}>{getUserRoleLabel(user)}</td>
+            <td className={`${CELL} truncate text-slate-700`}>{getPrimaryCompanyName(user, companyMap)}</td>
+            <td className={`${CELL} text-right tabular-nums`}>{getUserAssignedCompanyIds(user).length}</td>
+            <td className={`${CELL} text-center`}><Status status={getUserStatusLabel(user)} /></td>
+            <td className={`${LAST_CELL} text-center whitespace-nowrap text-slate-600`}>{fmtDate(user?.createdAt)}</td>
+          </>
+        )}
+        renderActions={(user) => (
+          <div className="flex justify-end gap-1">
+            <button type="button" onClick={() => onEditUser(user)} className={ICON_BTN} title="Edit user & access"><FaEdit size={12} /></button>
+            <button type="button" onClick={() => onToggleUserLock(user)} className={ICON_BTN} title={user?.locked ? "Unlock user" : "Lock user"}>
+              {user?.locked ? <FaLockOpen size={12} /> : <FaLock size={12} />}
             </button>
+            <button type="button" onClick={() => onResetPassword(user)} className={ICON_BTN} title="Reset password"><FaKey size={12} /></button>
+            <button type="button" onClick={() => onDeleteUser(user)} className={DANGER_BTN} title="Delete user"><FaTrash size={12} /></button>
           </div>
-        </div>
-      </div>
+        )}
+      />
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="min-w-full text-[11px] border-collapse">
-          <thead className="sticky top-0 z-10 shadow-sm">
-            <tr className="bg-[#0B3B2E] text-white">
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">User</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Email</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Role</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Primary Company</th>
-              <th className="px-3 py-1.5 text-center font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Companies</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Status</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Created</th>
-              <th className="px-3 py-1.5 text-right font-black text-[10px] uppercase tracking-wider whitespace-nowrap">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {pageRows.length === 0 ? (
-              <tr><td colSpan={8}><EmptyState icon={FaUsers} title="No users match" body="Try adjusting your search or filter criteria" /></td></tr>
-            ) : pageRows.map((user) => {
-              const userId = normalizeId(user);
-              const name = `${user?.surname || ""} ${user?.otherNames || ""}`.trim() || user?.email || "User";
-              const assignedCompanyIds = getUserAssignedCompanyIds(user);
-              const lockState = user?.locked ? "Locked" : user?.isActive === false ? "Inactive" : "Active";
-              return (
-                <tr key={userId} className="group border-b border-slate-100 odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/40 transition">
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <div className="flex items-center gap-2.5">
-                      <UserAvatar user={user} />
-                      <span className="font-black text-slate-900">{name}</span>
-                    </div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-500">{user?.email || "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-black ${getRoleBadgeColors(user)}`}>{getUserRoleLabel(user)}</span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-600">{getPrimaryCompanyName(user, companyMap)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[10px] font-black text-slate-700">{assignedCompanyIds.length}</span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100"><StatusBadge status={lockState} /></td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-400 whitespace-nowrap">{fmtDate(user?.createdAt)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right">
-                    <ActionMenu items={[
-                      { label: "Edit", icon: FaEdit, onClick: () => onEditUser(user) },
-                      { label: user?.locked ? "Unlock" : "Lock", icon: user?.locked ? FaLockOpen : FaLock, onClick: () => onToggleUserLock(user) },
-                      { label: "Reset Password", icon: FaKey, onClick: () => onResetPassword(user) },
-                      { separator: true },
-                      { label: "Delete", icon: FaTrash, onClick: () => onDeleteUser(user), danger: true },
-                    ]} />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      <PaginationBar page={safePage} pages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} />
+      <PaginationBar page={safePage} pages={pages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="users" />
     </div>
   );
 };
 
-// ─── Trials Panel ──────────────────────────────────────────────────────────────
-const TrialsPanel = ({ companies, companyReadiness, companyUserCounts, onOpenWorkspace, onOpenCompanySetup }) => {
+// ─── Trials (inactive or not fully set up) ────────────────────────────────────
+const TrialsPanel = ({ companies, companyReadiness, companyUserCounts, isFetching, onRefresh, onOpenWorkspace, onOpenCompanySetup }) => {
   const [page, setPage] = useTabState("/system-setup/trials:page", 1);
   const [pageSize, setPageSize] = useTabState("/system-setup/trials:pageSize", DEFAULT_PAGE_SIZE);
 
-  const { spotlightCompanies, inactiveCount, attentionCount } = useMemo(() => {
-    const inactiveCompanies = companies.filter((c) => !isCompanyActive(c));
-    const attentionCompanies = companies.filter((c) => (companyReadiness.get(normalizeId(c))?.score || 0) < 80);
-    return {
-      spotlightCompanies: [...new Map([...inactiveCompanies, ...attentionCompanies].map((c) => [normalizeId(c), c])).values()],
-      inactiveCount: inactiveCompanies.length,
-      attentionCount: attentionCompanies.length,
-    };
+  const { rows, inactiveCount, attentionCount } = useMemo(() => {
+    const inactive = companies.filter((c) => !isCompanyActive(c));
+    const attention = companies.filter((c) => (companyReadiness.get(normalizeId(c))?.score || 0) < 80);
+    const rows = [...new Map([...inactive, ...attention].map((c) => [normalizeId(c), c])).values()]
+      .sort((a, b) => (companyReadiness.get(normalizeId(a))?.score || 0) - (companyReadiness.get(normalizeId(b))?.score || 0));
+    return { rows, inactiveCount: inactive.length, attentionCount: attention.length };
   }, [companies, companyReadiness]);
 
-  const totalPages = Math.max(1, Math.ceil(spotlightCompanies.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const pageRows = spotlightCompanies.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const { pages, safePage, pageRows } = paginate(rows, page, pageSize);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex-shrink-0 border-b border-slate-100 bg-white px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-600">
-            <FaLock className="text-[10px]" /> {inactiveCount} Inactive
-          </div>
-          <div className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-700">
-            <FaExclamationTriangle className="text-[10px]" /> {attentionCount} Needs activation work
-          </div>
-          <div className="ml-auto text-[11px] font-semibold text-slate-400">{spotlightCompanies.length} total</div>
-        </div>
-      </div>
+      <ListToolbar>
+        <Chip>Inactive: {inactiveCount}</Chip>
+        <Chip>Needs setup: {attentionCount}</Chip>
+        <ListToolbar.Divider />
+        <RefreshButton onRefresh={onRefresh} busy={isFetching} />
+      </ListToolbar>
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="min-w-full text-[11px] border-collapse">
-          <thead className="sticky top-0 z-10 shadow-sm">
-            <tr className="bg-[#0B3B2E] text-white">
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Company</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Type</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Mode</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Readiness</th>
-              <th className="px-3 py-1.5 text-center font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Users</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Missing Setup</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Updated</th>
-              <th className="px-3 py-1.5 text-right font-black text-[10px] uppercase tracking-wider whitespace-nowrap">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {pageRows.length === 0 ? (
-              <tr><td colSpan={8}><EmptyState icon={FaCheckDouble} title="No spotlight companies" body="All companies are active and fully set up" /></td></tr>
-            ) : pageRows.map((company) => {
-              const companyId = normalizeId(company);
-              const readiness = companyReadiness.get(companyId) || evaluateCompanySetup(company, 0);
-              const userCount = companyUserCounts.get(companyId) || 0;
-              const spotlightLabel = !isCompanyActive(company) ? "Inactive" : "Needs Attention";
-              return (
-                <tr key={companyId} className="group border-b border-slate-100 odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/40 transition">
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <div className="flex items-center gap-2.5">
-                      <CompanyAvatar company={company} />
-                      <div className="font-black text-slate-900 leading-tight">{company.companyName}</div>
-                    </div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100"><StatusBadge status={spotlightLabel} /></td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-600">{getCompanyOperatingModeLabel(company.companyMode)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100"><ReadinessBar score={readiness.score} showLabel /></td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[10px] font-black text-slate-700">{userCount}</span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-500">
-                    {readiness.missing.length ? readiness.missing.slice(0, 3).join(", ") + (readiness.missing.length > 3 ? ` +${readiness.missing.length - 3}` : "") : <span className="text-emerald-600 font-semibold">No gaps</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-400 whitespace-nowrap">{fmtDate(company.updatedAt || company.createdAt)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right">
-                    <div className="flex justify-end gap-1.5">
-                      <button onClick={() => onOpenWorkspace(company)} className="inline-flex items-center gap-1 rounded-lg border border-[#0B3B2E]/30 bg-[#EDF5F1] px-2.5 py-1 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#EDF5F1]/80 transition">
-                        <FaEye className="text-[10px]" /> Workspace
-                      </button>
-                      <button onClick={() => onOpenCompanySetup(company)} className="inline-flex items-center gap-1 rounded-lg border border-[#FF8C00]/30 bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-[#FF8C00] hover:bg-orange-100 transition">
-                        <FaCog className="text-[10px]" /> Setup
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <MilikTable
+        columns={[
+          { label: "Company", width: "24%" },
+          { label: "Type", align: "center", width: "10%" },
+          { label: "Operating Model", width: "14%" },
+          { label: "Readiness", width: "11%" },
+          { label: "Users", align: "right", width: "6%" },
+          { label: "Missing Setup", width: "25%" },
+          { label: "Updated", align: "center", width: "10%" },
+        ]}
+        rows={pageRows}
+        loading={isFetching && companies.length === 0}
+        empty="Every company is active and fully set up."
+        tableFixed
+        actionsWidth="70px"
+        renderRow={(company) => {
+          const companyId = normalizeId(company);
+          const readiness = companyReadiness.get(companyId) || evaluateCompanySetup(company, 0);
+          return (
+            <>
+              <td className={`${CELL} truncate font-bold text-slate-900`}>{company.companyName}</td>
+              <td className={`${CELL} text-center`}><Status status={!isCompanyActive(company) ? "Inactive" : "Pending"} /></td>
+              <td className={`${CELL} truncate text-slate-700`}>{getCompanyOperatingModeLabel(company.companyMode)}</td>
+              <td className={CELL}><ReadinessBar score={readiness.score} /></td>
+              <td className={`${CELL} text-right tabular-nums`}>{companyUserCounts.get(companyId) || 0}</td>
+              <td className={`${CELL} truncate text-slate-700`} title={readiness.missing.join(", ")}>{readiness.missing.length ? readiness.missing.join(", ") : "—"}</td>
+              <td className={`${LAST_CELL} text-center whitespace-nowrap text-slate-600`}>{fmtDate(company.updatedAt || company.createdAt)}</td>
+            </>
+          );
+        }}
+        renderActions={(company) => (
+          <div className="flex justify-end gap-1">
+            <button type="button" onClick={() => onOpenCompanySetup(company)} className={ICON_BTN} title="Company Setup"><FaCog size={12} /></button>
+            <button type="button" onClick={() => onOpenWorkspace(company)} className={ICON_BTN} title="Open workspace"><FaEye size={12} /></button>
+          </div>
+        )}
+      />
 
-      <PaginationBar page={safePage} pages={totalPages} total={spotlightCompanies.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} />
+      <PaginationBar page={safePage} pages={pages} total={rows.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="companies" />
     </div>
   );
 };
 
-// ─── Audit Panel ───────────────────────────────────────────────────────────────
-const AuditPanel = ({ companies, users, companyMap }) => {
+// ─── Audit log (the real, recorded log across every company) ─────────────────
+const AUDIT_CATEGORIES = ["auth", "users", "company", "settings", "finance", "property", "propertySale", "carwash", "hr", "inventory", "clients", "system"];
+const AUDIT_LIMIT = 300;
+
+const AuditPanel = ({ companies, companyMap }) => {
   const [search, setSearch] = useTabState("/system-setup/audit:search", "");
-  const [typeFilter, setTypeFilter] = useTabState("/system-setup/audit:typeFilter", "all");
+  const [companyId, setCompanyId] = useTabState("/system-setup/audit:companyId", "");
+  const [category, setCategory] = useTabState("/system-setup/audit:category", "");
+  const [severity, setSeverity] = useTabState("/system-setup/audit:severity", "");
   const [page, setPage] = useTabState("/system-setup/audit:page", 1);
   const [pageSize, setPageSize] = useTabState("/system-setup/audit:pageSize", DEFAULT_PAGE_SIZE);
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  const [refreshKey, setRefreshKey] = useState(0);
+  // The fetch result remembers which request it answered, so "loading" is simply "the result on
+  // screen is for a different request than the current filters" — no setState inside the effect.
+  const requestKey = JSON.stringify([companyId, category, severity, debouncedSearch, refreshKey]);
+  const [result, setResult] = useState({ key: null, logs: [] });
+  const logs = result.logs;
+  const loading = result.key !== requestKey;
 
-  const allEvents = useMemo(() => {
-    const rows = [];
-    companies.forEach((company) => {
-      if (company?.createdAt) rows.push({ id: `company-created-${company._id}`, timestamp: company.createdAt, title: `${company.companyName} created`, detail: `${getCompanyOperatingModeLabel(company.companyMode)} · ${getCompanyStatusLabel(company)}`, type: "Company" });
-      if (company?.updatedAt && company?.updatedAt !== company?.createdAt) rows.push({ id: `company-updated-${company._id}`, timestamp: company.updatedAt, title: `${company.companyName} updated`, detail: `${company.email || "No email"} · ${[company.town, company.country].filter(Boolean).join(", ") || "No location"}`, type: "Company" });
-    });
-    users.forEach((user) => {
-      const name = `${user?.surname || ""} ${user?.otherNames || ""}`.trim() || user?.email || "User";
-      const primaryCompany = getPrimaryCompanyName(user, companyMap);
-      if (user?.createdAt) rows.push({ id: `user-created-${user._id}`, timestamp: user.createdAt, title: `${name} added`, detail: `${getUserRoleLabel(user)} · ${primaryCompany}`, type: "User" });
-      if (user?.updatedAt && user?.updatedAt !== user?.createdAt) rows.push({ id: `user-updated-${user._id}`, timestamp: user.updatedAt, title: `${name} updated`, detail: `${user?.locked ? "Locked" : user?.isActive === false ? "Inactive" : "Active"} · ${primaryCompany}`, type: "User" });
-    });
-    return rows.filter((e) => e.timestamp).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-  }, [companies, users, companyMap]);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 350);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  const filtered = useMemo(() => {
-    return allEvents.filter((e) => {
-      const matchesType = typeFilter === "all" || e.type === typeFilter;
-      const matchesSearch = !search || `${e.title} ${e.detail}`.toLowerCase().includes(search.toLowerCase());
-      return matchesType && matchesSearch;
-    });
-  }, [allEvents, typeFilter, search]);
+  useEffect(() => {
+    let cancelled = false;
+    adminRequests
+      .get("/audit-logs", {
+        params: {
+          companyId: companyId || "all",
+          category: category || "all",
+          severity: severity || "all",
+          q: debouncedSearch || undefined,
+          limit: AUDIT_LIMIT,
+        },
+      })
+      .then((res) => { if (!cancelled) setResult({ key: requestKey, logs: Array.isArray(res?.data?.logs) ? res.data.logs : [] }); })
+      .catch((error) => {
+        if (cancelled) return;
+        setResult((prev) => ({ ...prev, key: requestKey }));
+        toast.error(error?.response?.data?.message || "Failed to load the audit log");
+      });
+    return () => { cancelled = true; };
+  }, [companyId, category, severity, debouncedSearch, refreshKey, requestKey]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const pageRows = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  useChangeEffect(() => { setPage(1); }, [companyId, category, severity, debouncedSearch, pageSize]);
 
-  useChangeEffect(() => { setPage(1); }, [search, typeFilter, pageSize]);
+  const companyOptions = useMemo(() => companies.map((c) => ({ value: c._id, label: c.companyName })), [companies]);
+  const criticalCount = useMemo(() => logs.filter((l) => l.severity === "critical").length, [logs]);
+  const { pages, safePage, pageRows } = paginate(logs, page, pageSize);
+  const rows = useMemo(() => pageRows.map((log, i) => ({ ...log, _key: log._id || `${log.action}-${log.createdAt}-${i}` })), [pageRows]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex-shrink-0 border-b border-slate-100 bg-white px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[240px] flex-1">
-            <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search events..." className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-800 focus:border-[#0B3B2E] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20 transition" />
-          </div>
-          <AppSelect
-            value={typeFilter}
-            onChange={(v) => setTypeFilter(v ?? "all")}
-            options={[
-              { value: "Company", label: "Company" },
-              { value: "User", label: "User" },
-            ]}
-            placeholder="All types"
-            clearable
-            size="sm"
-          />
-          <span className="ml-auto text-[11px] font-semibold text-slate-400">{filtered.length} event{filtered.length !== 1 ? "s" : ""}</span>
-        </div>
-      </div>
+      <ListToolbar>
+        <Chip>Events: {logs.length}{logs.length >= AUDIT_LIMIT ? "+" : ""}</Chip>
+        {criticalCount > 0 && <Chip>Critical: {criticalCount}</Chip>}
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-56" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search event, record, user…" />
+        <AppSelect value={companyId} onChange={(v) => setCompanyId(v ?? "")} options={companyOptions} placeholder="All companies" clearable searchable compact />
+        <AppSelect value={category} onChange={(v) => setCategory(v ?? "")} options={AUDIT_CATEGORIES.map((c) => ({ value: c, label: c === "propertySale" ? "Property Sales" : c.charAt(0).toUpperCase() + c.slice(1) }))} placeholder="Area" clearable compact />
+        <AppSelect value={severity} onChange={(v) => setSeverity(v ?? "")} options={[{ value: "critical", label: "Critical" }, { value: "important", label: "Important" }, { value: "info", label: "Info" }]} placeholder="Severity" clearable compact />
+        <ListToolbar.Divider />
+        <RefreshButton onRefresh={() => setRefreshKey((k) => k + 1)} busy={loading} />
+      </ListToolbar>
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="min-w-full text-[11px] border-collapse">
-          <thead className="sticky top-0 z-10 shadow-sm">
-            <tr className="bg-[#0B3B2E] text-white">
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Date</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Event</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider border-r border-white/10 whitespace-nowrap">Type</th>
-              <th className="px-3 py-1.5 text-left font-black text-[10px] uppercase tracking-wider whitespace-nowrap">Detail</th>
-            </tr>
-          </thead>
-          <tbody>
-            {pageRows.length === 0 ? (
-              <tr><td colSpan={4}><EmptyState icon={FaHistory} title="No platform activity found" body="Events will appear here as the system is used" /></td></tr>
-            ) : pageRows.map((event) => (
-              <tr key={event.id} className="group border-b border-slate-100 odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/40 transition">
-                <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-400 whitespace-nowrap">{fmtDate(event.timestamp)}</td>
-                <td className="px-3 py-1.5 border-r border-gray-100 font-black text-slate-900">{event.title}</td>
-                <td className="px-3 py-1.5 border-r border-gray-100">
-                  <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-black ${event.type === "Company" ? "bg-emerald-100 text-emerald-700 border-emerald-200" : "bg-orange-100 text-orange-700 border-orange-200"}`}>
-                    {event.type === "Company" ? <FaBuilding className="mr-1 text-[9px]" /> : <FaUsers className="mr-1 text-[9px]" />}
-                    {event.type}
-                  </span>
-                </td>
-                <td className="px-3 py-1.5 border-r border-gray-100 text-[11px] text-slate-500">{event.detail}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <MilikTable
+        columns={[
+          { label: "Date & Time", width: "12%" },
+          { label: "Company", width: "16%" },
+          { label: "User", width: "15%" },
+          { label: "Event", width: "41%" },
+          { label: "Area", width: "8%" },
+          { label: "Severity", align: "center", width: "8%" },
+        ]}
+        rows={rows}
+        rowKey="_key"
+        loading={loading && logs.length === 0}
+        empty="No recorded activity matches these filters."
+        tableFixed
+        renderRow={(log) => (
+          <>
+            <td className={`${CELL} whitespace-nowrap text-slate-600 tabular-nums`}>{fmtDateTime(log.createdAt)}</td>
+            <td className={`${CELL} truncate text-slate-700`}>{companyMap.get(normalizeId(log.company))?.companyName || "—"}</td>
+            <td className={`${CELL} truncate`} title={log.actorEmail || ""}>
+              <span className="font-semibold text-slate-900">{log.actorName || "System"}</span>
+            </td>
+            <td className={`${CELL} truncate`} title={log.message}>
+              <span className="text-slate-900">{log.message}</span>
+              {log.targetName && <span className="ml-1.5 text-slate-500">· {log.targetName}</span>}
+            </td>
+            <td className={`${CELL} truncate text-slate-600`}>{log.category === "propertySale" ? "Property Sales" : log.category}</td>
+            <td className={`${LAST_CELL} text-center`}><Status status={log.severity === "critical" ? "Critical" : log.severity === "important" ? "Important" : "Info"} /></td>
+          </>
+        )}
+      />
 
-      <PaginationBar page={safePage} pages={totalPages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} />
+      <PaginationBar page={safePage} pages={pages} total={logs.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="events" />
     </div>
   );
 };
 
-// ─── Page root ─────────────────────────────────────────────────────────────────
+// ─── Page root ────────────────────────────────────────────────────────────────
 export default function SystemSetupPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -924,15 +715,13 @@ export default function SystemSetupPage() {
   const [pendingId, setPendingId] = useState(null);
   const [resetCompany, setResetCompany] = useState(null);
 
-  const companyList = Array.isArray(companies) ? companies : [];
-  const userList = Array.isArray(users) ? users : [];
+  const companyList = useMemo(() => (Array.isArray(companies) ? companies : []), [companies]);
+  const userList = useMemo(() => (Array.isArray(users) ? users : []), [users]);
   const companyMap = useMemo(() => new Map(companyList.map((c) => [normalizeId(c), c])), [companyList]);
 
   const companyUserCounts = useMemo(() => {
     const counts = new Map();
-    userList.forEach((user) => {
-      getUserAssignedCompanyIds(user).forEach((cid) => counts.set(cid, (counts.get(cid) || 0) + 1));
-    });
+    userList.forEach((user) => getUserAssignedCompanyIds(user).forEach((cid) => counts.set(cid, (counts.get(cid) || 0) + 1)));
     return counts;
   }, [userList]);
 
@@ -948,16 +737,19 @@ export default function SystemSetupPage() {
 
   const isSystemAdmin = Boolean(currentUser?.isSystemAdmin || currentUser?.superAdminAccess);
 
-  // Pass high limits so system admin always sees all records, not the default 10.
-  // Guard both fetches behind isSystemAdmin — non-admins get an access warning and
-  // do not need this data. The API enforces auth server-side, but this avoids
-  // wasted requests and prevents partial data exposure in Redux state.
+  // High limits so a system admin always sees every record. Both fetches are skipped for non-admins
+  // (the API enforces this too) so no partial data lands in Redux for them.
   const refreshCompanies = useCallback(() => dispatch(getCompanies({ includeDemo: true, limit: 200 })), [dispatch]);
+  const refreshUsers = useCallback(() => dispatch(getUsers(selectedCompanyId || undefined, { limit: 500 })), [dispatch, selectedCompanyId]);
   useEffect(() => { if (isSystemAdmin) refreshCompanies(); }, [isSystemAdmin, refreshCompanies]);
-  useEffect(() => { if (isSystemAdmin) dispatch(getUsers(selectedCompanyId || undefined, { limit: 500 })); }, [dispatch, isSystemAdmin, selectedCompanyId]);
+  useEffect(() => { if (isSystemAdmin) refreshUsers(); }, [isSystemAdmin, refreshUsers]);
   useEffect(() => { if (companyFilterFromQuery) setSelectedCompanyId(companyFilterFromQuery); }, [companyFilterFromQuery, setSelectedCompanyId]);
 
-  const goToSection = (section, nextQuery = "") => navigate(`/system-setup/${section}${nextQuery}`);
+  const handleRefresh = useCallback(() => {
+    if (!isSystemAdmin) return;
+    refreshCompanies();
+    refreshUsers();
+  }, [isSystemAdmin, refreshCompanies, refreshUsers]);
 
   const handleCompanyFilterChange = (companyId) => {
     setSelectedCompanyId(companyId);
@@ -985,7 +777,15 @@ export default function SystemSetupPage() {
     setSelectedCompanyId(id);
     navigate(`/system-setup/users?company=${id}`);
   };
-  const handleEditCompany = (company) => { const id = normalizeId(company); if (!id) { toast.error("Unable to open this company record."); return; } navigate(`/add-company/${id}`, { state: { tabTitle: company?.companyName || "Company" } }); };
+  const handleEditCompany = (company) => {
+    const id = normalizeId(company);
+    if (!id) { toast.error("Unable to open this company record."); return; }
+    navigate(`/add-company/${id}`, { state: { tabTitle: company?.companyName || "Company" } });
+  };
+  const handleAddCompany = () => navigate("/add-company", { state: { tabTitle: "New Company" } });
+  const handleAddUser = () => navigate("/add-user", { state: { tabTitle: "New User" } });
+
+  const closeConfirm = () => setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
 
   const handleToggleCompanyLock = (company) => {
     const id = normalizeId(company);
@@ -1000,7 +800,7 @@ export default function SystemSetupPage() {
       isDangerous: !isLocked,
       confirmText: isLocked ? "Unlock" : "Lock",
       onConfirm: async () => {
-        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        closeConfirm();
         setPendingId(id);
         try {
           await dispatch(toggleCompanyLock(id));
@@ -1022,7 +822,7 @@ export default function SystemSetupPage() {
       message: `Delete ${company?.companyName || "this company"}? This action cannot be undone.`,
       isDangerous: true, confirmText: "Delete",
       onConfirm: async () => {
-        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        closeConfirm();
         setPendingId(id);
         try {
           const result = await dispatch(deleteCompany(id));
@@ -1046,17 +846,15 @@ export default function SystemSetupPage() {
     const id = normalizeId(user);
     if (!id) return;
     const isLocked = Boolean(user?.locked);
-    const name = `${user?.surname || ""} ${user?.otherNames || ""}`.trim() || user?.email || "this user";
+    const name = userName(user);
     setConfirmDialog({
       isOpen: true,
       title: isLocked ? "Unlock user" : "Lock user",
-      message: isLocked
-        ? `Unlock ${name}? They will be able to sign in again.`
-        : `Lock ${name}? They will be blocked from signing in immediately.`,
+      message: isLocked ? `Unlock ${name}? They will be able to sign in again.` : `Lock ${name}? They will be blocked from signing in immediately.`,
       isDangerous: !isLocked,
       confirmText: isLocked ? "Unlock" : "Lock",
       onConfirm: async () => {
-        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        closeConfirm();
         try {
           await dispatch(toggleUserLock(id));
           toast.success(isLocked ? "User unlocked successfully." : "User locked successfully.");
@@ -1069,16 +867,15 @@ export default function SystemSetupPage() {
 
   const handleDeleteUser = (user) => {
     const id = normalizeId(user);
-    const name = `${user?.surname || ""} ${user?.otherNames || ""}`.trim() || user?.email || "this user";
     if (!id) return;
     setConfirmDialog({
       isOpen: true, title: "Delete user",
-      message: `Delete ${name}? This action cannot be undone.`,
+      message: `Delete ${userName(user)}? This action cannot be undone.`,
       isDangerous: true, confirmText: "Delete",
       onConfirm: async () => {
         try { await dispatch(deleteUser(id)); toast.success("User deleted successfully."); }
         catch (error) { toast.error(error?.response?.data?.message || error?.message || "Failed to delete user."); }
-        finally { setConfirmDialog((prev) => ({ ...prev, isOpen: false })); }
+        finally { closeConfirm(); }
       },
     });
   };
@@ -1093,183 +890,98 @@ export default function SystemSetupPage() {
       onConfirm: async () => {
         try { await dispatch(resetUserPassword(id)); toast.success("New password sent to " + user.email); }
         catch (error) { toast.error(error?.response?.data?.message || error?.message || "Failed to reset password."); }
-        finally { setConfirmDialog((prev) => ({ ...prev, isOpen: false })); }
+        finally { closeConfirm(); }
       },
     });
   };
 
-  const handleRefresh = () => {
-    if (!isSystemAdmin) return;
-    dispatch(getCompanies({ includeDemo: true, limit: 200 }));
-    dispatch(getUsers(selectedCompanyId || undefined, { limit: 500 }));
-  };
-
-  const sections = [
-    { key: "overview",   label: "Overview",   icon: FaChartBar },
-    { key: "companies",  label: "Companies",  icon: FaBuilding },
-    { key: "users",      label: "Users",      icon: FaUsers },
-    { key: "trials",     label: "Trials",     icon: FaBoxOpen },
-    { key: "audit",      label: "Audit Log",  icon: FaHistory },
-  ];
-
-  const isLoading = companiesFetching && !companyList.length;
+  const busy = companiesFetching || usersFetching;
 
   return (
     <DashboardLayout lockContentScroll>
-      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-100/60 p-2">
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-
-          {/* ── Sticky header ─────────────────────────────────────────────── */}
-          <div className="sticky top-0 z-20 flex-shrink-0">
-            <div className="bg-[#0B3B2E] px-4 py-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-[10px] font-black uppercase tracking-[0.22em] text-[#B7C9C0]">System Administration</div>
-                  <h1 className="text-sm font-black text-white leading-none mt-0.5">Control Centre</h1>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5 rounded-lg border border-[#2A5C4A] bg-[#0A3127] px-3 py-1.5 text-[11px] font-black text-white">
-                    <FaBuilding className="text-[#B7C9C0] text-[10px]" />
-                    {companyList.length} companies
-                  </div>
-                  <div className="flex items-center gap-1.5 rounded-lg border border-[#2A5C4A] bg-[#0A3127] px-3 py-1.5 text-[11px] font-black text-white">
-                    <FaUsers className="text-orange-400 text-[10px]" />
-                    {userList.length} users
-                  </div>
-                  <button
-                    onClick={handleRefresh}
-                    disabled={companiesFetching || usersFetching}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A5C4A] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127] disabled:opacity-50 transition"
-                  >
-                    <FaRedoAlt className={`text-[9px] ${(companiesFetching || usersFetching) ? "animate-spin" : ""}`} /> Refresh
-                  </button>
-                </div>
-              </div>
-            </div>
-            {/* Tab bar with orange active indicator */}
-            <div className="flex items-center border-b border-slate-200 bg-white px-3">
-              {sections.map((section) => (
-                <button
-                  key={section.key}
-                  onClick={() => goToSection(section.key, section.key === "users" && selectedCompanyId ? `?company=${selectedCompanyId}` : "")}
-                  className={`inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-bold transition-all whitespace-nowrap ${
-                    activeSection === section.key
-                      ? "border-[#FF8C00] bg-[#EDF5F1] text-[#0B3B2E]"
-                      : "border-transparent text-slate-500 hover:bg-slate-50 hover:text-slate-800"
-                  }`}
-                >
-                  <section.icon className="text-[11px]" />
-                  {section.label}
-                </button>
-              ))}
+      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white">
+        {!isSystemAdmin ? (
+          <div className="p-3">
+            <div className="flex items-center gap-2 border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              <FaShieldAlt className="shrink-0 text-amber-600" />
+              <span><span className="font-bold">Access restricted.</span> System Administration is for Milik Admin users only.</span>
             </div>
           </div>
+        ) : (
+          <>
+            {activeSection === "overview" && (
+              <OverviewPanel
+                companies={companyList}
+                users={userList}
+                companyReadiness={companyReadiness}
+                companyUserCounts={companyUserCounts}
+                onAddCompany={handleAddCompany}
+                onAddUser={handleAddUser}
+                onOpenCompanySetup={handleOpenCompanySetup}
+                onOpenWorkspace={handleOpenWorkspace}
+                onRefresh={handleRefresh}
+                busy={busy}
+              />
+            )}
 
-          {/* ── Non-admin warning ─────────────────────────────────────────── */}
-          {!isSystemAdmin && (
-            <div className="p-6">
-              <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-800">
-                <FaShieldAlt className="shrink-0 text-xl text-amber-500" />
-                <div>
-                  <div className="font-black">Access Restricted</div>
-                  <div className="mt-0.5 text-xs">System Administration is restricted to Milik Admin users only.</div>
-                </div>
-              </div>
-            </div>
-          )}
+            {activeSection === "companies" && (
+              <CompaniesPanel
+                companies={companyList}
+                companyReadiness={companyReadiness}
+                companyUserCounts={companyUserCounts}
+                pendingId={pendingId}
+                isFetching={companiesFetching}
+                onRefresh={handleRefresh}
+                onAddCompany={handleAddCompany}
+                onEditCompany={handleEditCompany}
+                onDeleteCompany={handleDeleteCompany}
+                onResetCompanyData={setResetCompany}
+                onToggleCompanyLock={handleToggleCompanyLock}
+                onOpenCompanySetup={handleOpenCompanySetup}
+                onOpenOperationalSettings={handleOpenOperationalSettings}
+                onOpenWorkspace={handleOpenWorkspace}
+                onManageUsers={handleManageUsers}
+              />
+            )}
 
-          {/* ── Loading state ─────────────────────────────────────────────── */}
-          {isSystemAdmin && isLoading && (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 text-slate-400">
-              <FaRedoAlt className="animate-spin text-2xl text-emerald-600" />
-              <div className="text-sm font-semibold">Loading system data...</div>
-            </div>
-          )}
+            {activeSection === "users" && (
+              <UsersPanel
+                users={userList}
+                companies={companyList}
+                companyMap={companyMap}
+                selectedCompanyId={selectedCompanyId}
+                onSelectedCompanyIdChange={handleCompanyFilterChange}
+                isFetching={usersFetching}
+                onRefresh={handleRefresh}
+                onAddUser={handleAddUser}
+                onEditUser={handleEditUser}
+                onToggleUserLock={handleToggleUserLock}
+                onDeleteUser={handleDeleteUser}
+                onResetPassword={handleResetPassword}
+              />
+            )}
 
-          {/* ── Panel content ─────────────────────────────────────────────── */}
-          {isSystemAdmin && !isLoading && (
-            <>
-              {activeSection === "overview" && (
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                  <OverviewPanel
-                    companies={companyList}
-                    users={userList}
-                    companyReadiness={companyReadiness}
-                    companyUserCounts={companyUserCounts}
-                    onAddCompany={() => navigate("/add-company", { state: { tabTitle: "New Company" } })}
-                    onAddUser={() => navigate("/add-user", { state: { tabTitle: "New User" } })}
-                    onOpenCompanySetup={handleOpenCompanySetup}
-                    onOpenWorkspace={handleOpenWorkspace}
-                  />
-                </div>
-              )}
+            {activeSection === "trials" && (
+              <TrialsPanel
+                companies={companyList}
+                companyReadiness={companyReadiness}
+                companyUserCounts={companyUserCounts}
+                isFetching={companiesFetching}
+                onRefresh={handleRefresh}
+                onOpenWorkspace={handleOpenWorkspace}
+                onOpenCompanySetup={handleOpenCompanySetup}
+              />
+            )}
 
-              {activeSection === "companies" && (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <CompaniesPanel
-                    companies={companyList}
-                    companyReadiness={companyReadiness}
-                    companyUserCounts={companyUserCounts}
-                    pendingId={pendingId}
-                    onAddCompany={() => navigate("/add-company", { state: { tabTitle: "New Company" } })}
-                    onEditCompany={handleEditCompany}
-                    onDeleteCompany={handleDeleteCompany}
-                    onResetCompanyData={setResetCompany}
-                    onToggleCompanyLock={handleToggleCompanyLock}
-                    onOpenCompanySetup={handleOpenCompanySetup}
-                    onOpenOperationalSettings={handleOpenOperationalSettings}
-                    onOpenWorkspace={handleOpenWorkspace}
-                    onManageUsers={handleManageUsers}
-                  />
-                </div>
-              )}
+            {activeSection === "licences" && <LicencesPanel />}
 
-              {activeSection === "users" && (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <UsersPanel
-                    users={userList}
-                    companies={companyList}
-                    companyMap={companyMap}
-                    selectedCompanyId={selectedCompanyId}
-                    onSelectedCompanyIdChange={handleCompanyFilterChange}
-                    onAddUser={() => navigate("/add-user", { state: { tabTitle: "New User" } })}
-                    onEditUser={handleEditUser}
-                    onToggleUserLock={handleToggleUserLock}
-                    onDeleteUser={handleDeleteUser}
-                    onResetPassword={handleResetPassword}
-                  />
-                </div>
-              )}
-
-              {activeSection === "trials" && (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <TrialsPanel
-                    companies={companyList}
-                    companyReadiness={companyReadiness}
-                    companyUserCounts={companyUserCounts}
-                    onOpenWorkspace={handleOpenWorkspace}
-                    onOpenCompanySetup={handleOpenCompanySetup}
-                  />
-                </div>
-              )}
-
-              {activeSection === "audit" && (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <AuditPanel companies={companyList} users={userList} companyMap={companyMap} />
-                </div>
-              )}
-            </>
-          )}
-
-        </div>
+            {activeSection === "audit" && <AuditPanel companies={companyList} companyMap={companyMap} />}
+          </>
+        )}
       </div>
 
       {resetCompany && (
-        <CompanyDataResetModal
-          company={resetCompany}
-          onClose={() => setResetCompany(null)}
-          onFinished={refreshCompanies}
-        />
+        <CompanyDataResetModal company={resetCompany} onClose={() => setResetCompany(null)} onFinished={refreshCompanies} />
       )}
 
       <MilikConfirmDialog
@@ -1280,7 +992,7 @@ export default function SystemSetupPage() {
         cancelText="Cancel"
         isDangerous={confirmDialog.isDangerous}
         onConfirm={() => confirmDialog.onConfirm?.()}
-        onCancel={() => setConfirmDialog((prev) => ({ ...prev, isOpen: false }))}
+        onCancel={closeConfirm}
       />
     </DashboardLayout>
   );

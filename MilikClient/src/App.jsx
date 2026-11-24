@@ -988,6 +988,7 @@ function App() {
             <Route path="/system-setup"          element={<SuperAdminRoute><Navigate to="/system-setup/overview" replace /></SuperAdminRoute>} />
             <Route path="/system-setup/overview" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
             <Route path="/system-setup/companies"element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+            <Route path="/system-setup/licences" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
             <Route path="/system-setup/users"    element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
             <Route path="/system-setup/trials"   element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
             <Route path="/system-setup/audit"    element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />

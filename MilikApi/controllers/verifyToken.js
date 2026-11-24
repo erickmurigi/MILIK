@@ -187,6 +187,22 @@ export const verifyToken = (req, res, next) => {
       return next(createError(500, "Authentication check failed"));
     }
     req.user = user;
+    // A locked company (by a Milik admin, or a suspended licence) is shut out at once — not only at the
+    // next login. Milik admins are never locked out, so they can always fix it.
+    if (user?.company && !isSystemAdminUser(user)) {
+      try {
+        const home = await getCachedCompany(String(user.company));
+        if (home?.locked) {
+          const lockedErr = createError(403, home.licence?.lockedByLicence
+            ? "This company's Milik subscription is suspended for non-payment. Contact Milik to restore access."
+            : "This company account has been locked. Contact Milik/System Admin.");
+          lockedErr.data = { code: "COMPANY_LOCKED" };
+          return next(lockedErr);
+        }
+      } catch (_e) {
+        // company lookup failure must not lock anyone out
+      }
+    }
     next();
   });
 };

@@ -76,6 +76,8 @@ import landlordAdvancementsRoutes from "./routes/propertyRoutes/landlordAdvancem
 import landlordReceiptsRoutes from "./routes/propertyRoutes/landlordReceipts.js";
 import pettyCashRoutes from "./routes/propertyRoutes/pettyCash.js";
 import auditLogRoutes from "./routes/auditLogs.js";
+import licenceRoutes from "./routes/licences.js";
+import { refreshLicences, licenceRecheckOnWrite } from "./services/licenceService.js";
 import statementAllocationsRoutes from "./routes/adminRoutes/statementAllocations.js";
 import invLocationRoutes      from "./modules/inventory/routes/locations.js";
 import invCategoryRoutes      from "./modules/inventory/routes/categories.js";
@@ -717,6 +719,7 @@ app.use("/api/fixed-assets", fixedAssetsRoutes);
 app.use("/api/budgets", budgetRoutes);
 app.use("/api/petty-cash", pettyCashRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
+app.use("/api/licences", licenceRoutes);
 app.use("/api/admin/statement-allocations", statementAllocationsRoutes);
 app.use("/api/carwash/services", carWashServiceRoutes);
 app.use("/api/carwash/jobs", carWashJobRoutes);
@@ -799,6 +802,8 @@ app.use("/api/inventory/pos-settings",     invPOSSettingsRoutes);
 app.use("/api/inventory/supplier-payments", invSupplierPaymentRoutes);
 // Client Management — sub-resource routes must be registered BEFORE the parent
 // so that /api/clients/contracts is not caught by the /:id handler in clientRoutes
+// a provider payment rechecks licences straight away (services/licenceService.js)
+app.use("/api/clients", licenceRecheckOnWrite);
 app.use("/api/clients/contracts",         clientContractRoutes);
 app.use("/api/clients/invoices",          clientInvoiceRoutes);
 app.use("/api/clients/interactions",      clientInteractionRoutes);
@@ -1031,6 +1036,24 @@ async function startServer() {
       console.log("[Overdue/PendingRenewal Cron] Scheduled — daily at 08:15 EAT");
     } catch (cronErr) {
       console.error("[Overdue/PendingRenewal Cron] Failed to schedule:", cronErr?.message || cronErr);
+    }
+
+    // ── Licence status cron ───────────────────────────────────────────────────
+    // Hourly at :10. Rechecks every managed licence against its contract's unpaid invoices: grace,
+    // suspend (locks the company) and — once paid — unlock. Payments also trigger a recheck at once.
+    try {
+      const cron = await import("node-cron");
+      cron.default.schedule("10 * * * *", async () => {
+        try {
+          const r = await refreshLicences();
+          if (r.changed) console.log(`[Licence Cron] ${r.changed} licence(s) changed, ${r.locked} locked, ${r.unlocked} unlocked`);
+        } catch (err) {
+          console.error("[Licence Cron] Error:", err?.message || err);
+        }
+      }, { timezone: "Africa/Nairobi" });
+      console.log("[Licence Cron] Scheduled — hourly at :10");
+    } catch (cronErr) {
+      console.error("[Licence Cron] Failed to schedule:", cronErr?.message || cronErr);
     }
 
     // ── Contract renewal reminder cron ────────────────────────────────────────

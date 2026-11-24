@@ -1,4 +1,5 @@
 import express from 'express';
+import { assertSeatAvailable } from '../services/licenceService.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
@@ -348,6 +349,13 @@ router.post('/', verifyUser, async (req, res) => {
       ],
     });
     if (existingUser) return res.status(400).json({ message: 'Email already registered in one of the selected companies' });
+
+    // licensed user seats (Company.licence.maxUsers, 0 = unlimited)
+    try {
+      await assertSeatAvailable(primaryCompany);
+    } catch (seatErr) {
+      return res.status(seatErr.status || 409).json({ message: seatErr.message });
+    }
 
     const autoGeneratePassword = normalizeBoolean(req.body.autoGeneratePassword, !req.body.password);
     const resolvedPassword = autoGeneratePassword ? buildTemporaryPassword(normalizedEmail) : String(req.body.password || '').trim();

@@ -56,7 +56,9 @@ adminRequests.interceptors.request.use(
       config.headers.Authorization = `Bearer ${token}`;
     }
 
-    const activeCompanyId = localStorage.getItem("milik_active_company_id");
+    // a call can target another company explicitly (System Admin acting on the licence provider)
+    const explicitCompanyId = config.headers?.["x-company-id"];
+    const activeCompanyId = explicitCompanyId || localStorage.getItem("milik_active_company_id");
     if (activeCompanyId) {
       config.headers["x-active-company-id"] = activeCompanyId;
       config.headers["x-company-id"] = activeCompanyId;
@@ -121,6 +123,16 @@ adminRequests.interceptors.response.use(
           const isAuthSelfEndpoint =
             authSelfUrl.includes("/auth/login") ||
             authSelfUrl.includes("/auth/refresh");
+          // company locked (by Milik, or licence suspended): sign out and show why on the login page
+          if (error.response?.data?.code === "COMPANY_LOCKED" && !isAuthSelfEndpoint) {
+            if (!redirectingToLogin) {
+              redirectingToLogin = true;
+              try { sessionStorage.setItem("milik_login_notice", responseMessage); } catch { /* storage blocked */ }
+              clearAuthArtifacts();
+              window.location.href = "/login";
+            }
+            break;
+          }
           if (isAuthFailure && !isAuthSelfEndpoint) {
             if (!redirectingToLogin) {
               redirectingToLogin = true;

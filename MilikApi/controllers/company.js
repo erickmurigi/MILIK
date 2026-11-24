@@ -47,7 +47,7 @@ import {
 } from "../utils/smtpMailer.js";
 
 const companySummarySelect =
-  "companyName companyCode baseCurrency country town email phoneNo slogan logo unitTypes isActive accountStatus locked companyMode modules fiscalStartMonth fiscalStartYear operationPeriodType paymentIntegration.mpesaPaybills paymentIntegration.mpesaPaybill communication.emailEnabled communication.emailProfiles communication.defaultEmailProfileId communication.smsProfiles communication.defaultSmsProfileId communication.smsTemplates communication.emailTemplates";
+  "companyName companyCode baseCurrency country town email phoneNo slogan logo unitTypes isActive accountStatus locked licence.status licence.suspendsOn licence.overdueAmount companyMode modules fiscalStartMonth fiscalStartYear operationPeriodType paymentIntegration.mpesaPaybills paymentIntegration.mpesaPaybill communication.emailEnabled communication.emailProfiles communication.defaultEmailProfileId communication.smsProfiles communication.defaultSmsProfileId communication.smsTemplates communication.emailTemplates";
 
 const buildCompanyCode = (companyName = "") =>
   String(companyName)
@@ -2117,6 +2117,9 @@ export const toggleCompanyLock = async (req, res, next) => {
     if (!company) return next(createError(404, 'Company not found'));
 
     company.locked = !company.locked;
+    // a hand lock/unlock takes over from licence enforcement (it re-locks only if still suspended at
+    // the next check — extend grace days or turn off auto-suspend on the licence to keep it open)
+    if (company.licence) company.licence.lockedByLicence = false;
 
     // When unlocking, restore the company to active state
     if (!company.locked) {

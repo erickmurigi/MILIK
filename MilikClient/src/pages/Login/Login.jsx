@@ -75,7 +75,16 @@ function Login() {
   const [capsLock, setCapsLock] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState({});
-  const [serverError, setServerError] = useState('');
+  // why the last session was ended (company locked / licence suspended) — shown once
+  const [serverError, setServerError] = useState(() => {
+    try {
+      const notice = sessionStorage.getItem('milik_login_notice') || '';
+      if (notice) sessionStorage.removeItem('milik_login_notice');
+      return notice;
+    } catch {
+      return '';
+    }
+  });
 
   useEffect(() => {
     document.title = 'Sign in | Milik';

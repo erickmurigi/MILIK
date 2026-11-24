@@ -15,8 +15,11 @@ const actorName = (user = {}) =>
 
 const receiptName = (payment = {}) => payment?.receiptNumber || payment?.referenceNumber || String(payment?._id || "receipt");
 
+const ALL_COMPANIES = "all";
+
 const canViewCompanyAudit = (user = {}, companyId = "") => {
   if (isSystemAdmin(user)) return true;
+  if (companyId === ALL_COMPANIES) return false;
   if (!companyId) return false;
   const assignedIds = [
     user?.company?._id || user?.company,
@@ -164,8 +167,14 @@ const buildLogQuery = (req, companyId) => {
   const from = req.query.from ? new Date(String(req.query.from)) : null;
   const to = req.query.to ? new Date(String(req.query.to)) : null;
 
-  const query = { company: companyId };
+  // "all" = every company (Milik admins only — the routes check canViewCompanyAudit first).
+  const query = companyId === ALL_COMPANIES ? {} : { company: companyId };
   if (category !== "all") query.category = category;
+  const q = String(req.query.q || "").trim();
+  if (q) {
+    const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    query.$and = [...(query.$and || []), { $or: [{ message: re }, { targetName: re }, { action: re }, { actorName: re }, { actorEmail: re }] }];
+  }
   if (severity !== "all") query.severity = severity;
   if (actor) {
     if (/^[a-f\d]{24}$/i.test(actor)) query.actor = actor;
@@ -199,7 +208,7 @@ router.get("/", verifyUser, async (req, res, next) => {
 
     // Derived events aren't stored rows, so they can't match an actor/date-range query the same
     // way — only fold them in on an unfiltered-by-actor-or-date request.
-    const derivedEvents = (!req.query.actor && !req.query.from && !req.query.to)
+    const derivedEvents = (companyId !== ALL_COMPANIES && !req.query.actor && !req.query.from && !req.query.to && !req.query.q)
       ? await buildDerivedCriticalEvents({ companyId, category, severity, limit })
       : [];
     const explicitEventKeys = new Set(

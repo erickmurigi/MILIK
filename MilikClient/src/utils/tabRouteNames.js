@@ -3,6 +3,7 @@ const routeNames = {
   '/moduleDashboard': 'Choose Module',
   '/system-setup': 'Companies',
   '/system-setup/companies': 'Companies',
+  '/system-setup/licences': 'Licences',
   '/system-setup/users': 'Users',
   '/system-setup/rights': 'System Rights',
   '/system-setup/database': 'Database',

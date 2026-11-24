@@ -4,6 +4,10 @@ import { COMPANY_OPERATING_MODES, getCompanyModuleDefaults, getDefaultEmailTempl
 
 const companyModuleDefaults = getCompanyModuleDefaults();
 
+// none = not managed (never enforced); internal = Milik's own or demo companies, always active.
+export const LICENCE_PLANS = ['none', 'internal', 'trial', 'subscription', 'perpetual'];
+export const LICENCE_STATUSES = ['unmanaged', 'trial', 'active', 'grace', 'suspended', 'setup'];
+
 const optionalIndexedString = (value) => {
   if (value === undefined || value === null) return undefined;
   const normalized = String(value).trim();
@@ -789,6 +793,34 @@ const companySchema = new mongoose.Schema(
     accountActive: { type: Boolean, default: true },
     accountStatus: { type: String, default: 'Active' },
     locked: { type: Boolean, default: false },
+
+    // The company that bills Milik licences (Milik Software Limited). Its Contract Management clients,
+    // contracts and invoices are what every other company's licence points at.
+    isLicenceProvider: { type: Boolean, default: false },
+
+    // Milik subscription for this company. Billing itself lives on the linked contract in the provider
+    // company (monthly fee + one-off implementation fee); status is derived from that contract's unpaid
+    // invoices by services/licenceService.js. plan "none" means not managed — never enforced.
+    licence: {
+      plan: { type: String, enum: LICENCE_PLANS, default: 'none' },
+      client: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', default: null },
+      contract: { type: mongoose.Schema.Types.ObjectId, ref: 'ClientContract', default: null },
+      trialEndsAt: { type: Date, default: null },
+      graceDays: { type: Number, default: 7, min: 0, max: 90 },
+      autoSuspend: { type: Boolean, default: true },
+      maxUsers: { type: Number, default: 0, min: 0 }, // 0 = unlimited
+      notes: { type: String, trim: true, default: '' },
+
+      status: { type: String, enum: LICENCE_STATUSES, default: 'unmanaged' },
+      statusReason: { type: String, default: '' },
+      overdueAmount: { type: Number, default: 0 },
+      oldestOverdueDue: { type: Date, default: null },
+      suspendsOn: { type: Date, default: null },
+      checkedAt: { type: Date, default: null },
+      // true only while the lock was applied by licence enforcement, so paying unlocks it again
+      // without ever undoing a lock a Milik admin set by hand.
+      lockedByLicence: { type: Boolean, default: false },
+    },
   },
   { timestamps: true }
 );

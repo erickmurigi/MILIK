@@ -197,17 +197,21 @@ const Section = ({ title, children, className = "" }) => (
   </div>
 );
 
-// Read-only by default, like a profile — `editing` swaps the label into its live input.
+// Read-only by default, like a profile — `editing` swaps the value line for its live input.
+// Same label + h-7 height as the standard form fields, so view and edit mode don't jump.
 const FieldRow = ({ editing, label, value, className = "", children }) => (
-  <div className={className}>
-    <label className="text-xs font-bold text-slate-700">{label}</label>
+  <div className={`min-w-0 ${className}`}>
+    <label className="mb-1 block text-xs font-bold text-slate-900">{label}</label>
     {editing ? children : (
-      <div className="mt-1 min-h-[30px] border-b border-slate-100 pb-1.5 text-[13px] font-semibold text-slate-800">
-        {value || <span className="font-normal text-slate-300">Not set</span>}
+      <div className="flex h-7 items-center border-b border-slate-100 text-sm text-slate-900" title={typeof value === "string" ? value : undefined}>
+        <span className="truncate">{value || <span className="text-slate-400">—</span>}</span>
       </div>
     )}
   </div>
 );
+
+const profileInputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
+const ProfileInput = ({ type = "text", ...props }) => <input type={type} autoComplete="off" {...props} className={profileInputClass} />;
 
 // Browsers (and password managers) autofill any text+password pair that resembles a login
 // form — exactly the shape of Connection ID/Password, Consumer Key/Secret, etc. on this page.
@@ -3004,181 +3008,139 @@ export default function CompanySetupPage() {
     });
   };
 
-  const renderDetailsTab = () => (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-[11px] text-slate-400">
-          {isEditingProfile
-            ? "Editing — Identity, Profile and Fiscal Defaults save together."
-            : "Company identity, statutory details and fiscal defaults for the active company."}
-        </p>
-        <div className="flex shrink-0 items-center gap-2">
-          {isEditingProfile ? (
-            <>
-              <button
-                type="button"
-                onClick={() => { setCompany(normalizeForm(currentCompany)); setIsEditingProfile(false); }}
-                className="border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={savingDetails}
-                onClick={async () => { if (await handleSaveDetails()) setIsEditingProfile(false); }}
-                className="inline-flex items-center gap-1.5 bg-[#FF8C00] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#E67E00] disabled:opacity-50"
-              >
-                <FaSave className="text-[10px]" /> {savingDetails ? "Saving..." : "Save"}
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsEditingProfile(true)}
-              className="inline-flex items-center gap-1.5 border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-            >
-              <FaPen className="text-[10px]" /> Edit
-            </button>
-          )}
-        </div>
-      </div>
+  // Logo preview only — the stored value is often a long data: URL that must never print as text.
+  const logoLabel = company.logo ? (String(company.logo).startsWith("data:") ? "Uploaded image" : company.logo) : "";
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-      <Card title="Company Identity" subtitle="Used in reports, statements, receipts and printed documents">
-        <div className="space-y-4">
-          {/* Logo preview card */}
-          <div className="border border-slate-200 bg-[#EDF5F1] p-4">
-            <div className="flex items-center gap-4">
-              <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center overflow-hidden border-2 border-[#0B3B2E] bg-white">
-                {company.logo ? (
-                  <img src={company.logo} alt={company.companyName || "Company"} className="h-full w-full object-contain p-1" />
-                ) : (
-                  <FaImage className="text-2xl text-slate-300" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-sm font-extrabold text-[#0B3B2E]">{company.companyName || "Company Name"}</div>
-                {company.slogan ? <div className="mt-0.5 truncate text-xs italic text-slate-500">{company.slogan}</div> : null}
-                <div className="mt-1.5 flex flex-wrap gap-2">
-                  {company.town ? <span className="border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">{company.town}</span> : null}
-                  {company.country ? <span className="border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">{company.country}</span> : null}
-                  {company.taxRegime ? <span className="border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">{company.taxRegime}</span> : null}
-                </div>
-              </div>
-            </div>
-            {(company.registrationNo || company.taxPIN) && (
-              <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-200 pt-3">
-                {company.registrationNo && (
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Reg No</div>
-                    <div className="mt-0.5 text-[11px] font-bold text-slate-800">{company.registrationNo}</div>
-                  </div>
-                )}
-                {company.taxPIN && (
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Tax PIN</div>
-                    <div className="mt-0.5 text-[11px] font-bold text-slate-800">{company.taxPIN}</div>
-                  </div>
-                )}
-              </div>
+  const renderDetailsTab = () => (
+    <div className="space-y-2">
+      <Section title="Company Identity">
+        <div className="flex gap-3">
+          <div className="flex h-[88px] w-[88px] flex-shrink-0 items-center justify-center overflow-hidden border border-slate-200 bg-white">
+            {company.logo ? (
+              <img src={company.logo} alt={company.companyName || "Company"} className="h-full w-full object-contain p-1" />
+            ) : (
+              <FaImage className="text-2xl text-slate-300" />
             )}
           </div>
-
-          <FieldRow editing={isEditingProfile} label="Logo URL" value={company.logo}>
-            <Input value={company.logo} onChange={(e) => handleCompanyFieldChange("logo", e.target.value)} placeholder="https://.../logo.png" />
-          </FieldRow>
-
-          <FieldRow editing={isEditingProfile} label="Slogan" value={company.slogan}>
-            <Input value={company.slogan} onChange={(e) => handleCompanyFieldChange("slogan", e.target.value)} placeholder="Reliable property management" />
-          </FieldRow>
-
-          <FieldRow editing={isEditingProfile} label="Contact Email" value={company.email}>
-            <Input type="email" value={company.email} onChange={(e) => handleCompanyFieldChange("email", e.target.value)} placeholder="info@company.com" />
-          </FieldRow>
-
-          <FieldRow editing={isEditingProfile} label="Phone Number" value={company.phoneNo}>
-            <Input value={company.phoneNo} onChange={(e) => handleCompanyFieldChange("phoneNo", e.target.value)} placeholder="0700 000 000" />
-          </FieldRow>
-        </div>
-      </Card>
-
-      <div className="space-y-3 xl:col-span-2">
-        <Card title="Company Profile" subtitle="Maintain the operational and statutory details for the active company">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
             <FieldRow editing={isEditingProfile} label="Company Name" value={company.companyName}>
-              <Input value={company.companyName} onChange={(e) => handleCompanyFieldChange("companyName", e.target.value)} placeholder="Milik Property Management" />
+              <ProfileInput value={company.companyName} onChange={(e) => handleCompanyFieldChange("companyName", e.target.value)} placeholder="Milik Property Management" />
+            </FieldRow>
+            <FieldRow editing={isEditingProfile} label="Slogan" value={company.slogan}>
+              <ProfileInput value={company.slogan} onChange={(e) => handleCompanyFieldChange("slogan", e.target.value)} placeholder="Reliable property management" />
             </FieldRow>
             <FieldRow editing={isEditingProfile} label="Registration No" value={company.registrationNo}>
-              <Input value={company.registrationNo} onChange={(e) => handleCompanyFieldChange("registrationNo", e.target.value)} placeholder="PVT-001" />
+              <ProfileInput value={company.registrationNo} onChange={(e) => handleCompanyFieldChange("registrationNo", e.target.value)} placeholder="PVT-001" />
             </FieldRow>
             <FieldRow editing={isEditingProfile} label="Tax PIN" value={company.taxPIN}>
-              <Input value={company.taxPIN} onChange={(e) => handleCompanyFieldChange("taxPIN", e.target.value)} placeholder="A123456789X" />
+              <ProfileInput value={company.taxPIN} onChange={(e) => handleCompanyFieldChange("taxPIN", e.target.value)} placeholder="A123456789X" />
+            </FieldRow>
+            <FieldRow editing={isEditingProfile} label="Contact Email" value={company.email}>
+              <ProfileInput type="email" value={company.email} onChange={(e) => handleCompanyFieldChange("email", e.target.value)} placeholder="info@company.com" />
+            </FieldRow>
+            <FieldRow editing={isEditingProfile} label="Phone Number" value={company.phoneNo}>
+              <ProfileInput value={company.phoneNo} onChange={(e) => handleCompanyFieldChange("phoneNo", e.target.value)} placeholder="0700 000 000" />
             </FieldRow>
             <FieldRow editing={isEditingProfile} label="Tax Exempt Code" value={company.taxExemptCode}>
-              <Input value={company.taxExemptCode} onChange={(e) => handleCompanyFieldChange("taxExemptCode", e.target.value)} placeholder="Optional" />
+              <ProfileInput value={company.taxExemptCode} onChange={(e) => handleCompanyFieldChange("taxExemptCode", e.target.value)} placeholder="Optional" />
             </FieldRow>
-            <FieldRow editing={isEditingProfile} label="Country" value={company.country}>
-              <Input value={company.country} onChange={(e) => handleCompanyFieldChange("country", e.target.value)} placeholder="Kenya" />
-            </FieldRow>
-            <FieldRow editing={isEditingProfile} label="Town / City" value={company.town}>
-              <Input value={company.town} onChange={(e) => handleCompanyFieldChange("town", e.target.value)} placeholder="Nairobi" />
-            </FieldRow>
-            <FieldRow editing={isEditingProfile} label="Postal Address" value={company.postalAddress}>
-              <Input value={company.postalAddress} onChange={(e) => handleCompanyFieldChange("postalAddress", e.target.value)} placeholder="P.O. Box 12345 - 00100" />
-            </FieldRow>
-            <FieldRow editing={isEditingProfile} label="Road / Street" value={company.roadStreet}>
-              <Input value={company.roadStreet} onChange={(e) => handleCompanyFieldChange("roadStreet", e.target.value)} placeholder="Westlands Road" />
+            <FieldRow editing={isEditingProfile} label="Logo" value={logoLabel}>
+              <ProfileInput value={company.logo} onChange={(e) => handleCompanyFieldChange("logo", e.target.value)} placeholder="https://.../logo.png" />
             </FieldRow>
           </div>
-        </Card>
+        </div>
+      </Section>
 
-        <Card title="Defaults & Fiscal Period" subtitle="These defaults influence financial and property reports across the system">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <FieldRow editing={isEditingProfile} label="Currency" value={company.baseCurrency}>
-              <AppSelect
-                value={company.baseCurrency}
-                onChange={(v) => handleCompanyFieldChange("baseCurrency", v ?? "")}
-                options={[{ value:"KES", label:"KES" }, { value:"USD", label:"USD" }, { value:"UGX", label:"UGX" }, { value:"TZS", label:"TZS" }]}
-                size="md"
-              />
-            </FieldRow>
-            <FieldRow editing={isEditingProfile} label="Tax Regime" value={company.taxRegime}>
-              <AppSelect
-                value={company.taxRegime}
-                onChange={(v) => handleCompanyFieldChange("taxRegime", v ?? "")}
-                options={[{ value:"VAT", label:"VAT" }, { value:"No Tax", label:"No Tax" }, { value:"GST", label:"GST" }]}
-                size="md"
-              />
-            </FieldRow>
-            <FieldRow editing={isEditingProfile} label="Fiscal Start Month" value={company.fiscalStartMonth}>
-              <AppSelect
-                value={company.fiscalStartMonth}
-                onChange={(v) => handleCompanyFieldChange("fiscalStartMonth", v ?? "")}
-                options={months.map((month) => ({ value: month, label: month }))}
-                size="md"
-              />
-            </FieldRow>
-            <FieldRow editing={isEditingProfile} label="Fiscal Start Year" value={company.fiscalStartYear}>
-              <Input
-                type="number"
-                value={company.fiscalStartYear}
-                onChange={(e) => handleCompanyFieldChange("fiscalStartYear", Number(e.target.value) || new Date().getFullYear())}
-              />
-            </FieldRow>
-            <FieldRow editing={isEditingProfile} label="Operation Period Type" value={company.operationPeriodType}>
-              <AppSelect
-                value={company.operationPeriodType}
-                onChange={(v) => handleCompanyFieldChange("operationPeriodType", v ?? "")}
-                options={[{ value:"Monthly", label:"Monthly" }, { value:"Quarterly", label:"Quarterly" }, { value:"Semi Annual", label:"Semi Annual" }, { value:"Annual", label:"Annual" }]}
-                size="md"
-              />
-            </FieldRow>
-          </div>
-        </Card>
+      <Section title="Address">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
+          <FieldRow editing={isEditingProfile} label="Country" value={company.country}>
+            <ProfileInput value={company.country} onChange={(e) => handleCompanyFieldChange("country", e.target.value)} placeholder="Kenya" />
+          </FieldRow>
+          <FieldRow editing={isEditingProfile} label="Town / City" value={company.town}>
+            <ProfileInput value={company.town} onChange={(e) => handleCompanyFieldChange("town", e.target.value)} placeholder="Nairobi" />
+          </FieldRow>
+          <FieldRow editing={isEditingProfile} label="Postal Address" value={company.postalAddress}>
+            <ProfileInput value={company.postalAddress} onChange={(e) => handleCompanyFieldChange("postalAddress", e.target.value)} placeholder="P.O. Box 12345 - 00100" />
+          </FieldRow>
+          <FieldRow editing={isEditingProfile} label="Road / Street" value={company.roadStreet}>
+            <ProfileInput value={company.roadStreet} onChange={(e) => handleCompanyFieldChange("roadStreet", e.target.value)} placeholder="Westlands Road" />
+          </FieldRow>
+        </div>
+      </Section>
 
-      </div>
-      </div>
+      <Section title="Defaults & Fiscal Period">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-5">
+          <FieldRow editing={isEditingProfile} label="Currency" value={company.baseCurrency}>
+            <AppSelect
+              value={company.baseCurrency}
+              onChange={(v) => handleCompanyFieldChange("baseCurrency", v ?? "")}
+              options={[{ value: "KES", label: "KES" }, { value: "USD", label: "USD" }, { value: "UGX", label: "UGX" }, { value: "TZS", label: "TZS" }]}
+              size="sm"
+            />
+          </FieldRow>
+          <FieldRow editing={isEditingProfile} label="Tax Regime" value={company.taxRegime}>
+            <AppSelect
+              value={company.taxRegime}
+              onChange={(v) => handleCompanyFieldChange("taxRegime", v ?? "")}
+              options={[{ value: "VAT", label: "VAT" }, { value: "No Tax", label: "No Tax" }, { value: "GST", label: "GST" }]}
+              size="sm"
+            />
+          </FieldRow>
+          <FieldRow editing={isEditingProfile} label="Fiscal Start Month" value={company.fiscalStartMonth}>
+            <AppSelect
+              value={company.fiscalStartMonth}
+              onChange={(v) => handleCompanyFieldChange("fiscalStartMonth", v ?? "")}
+              options={months.map((month) => ({ value: month, label: month }))}
+              size="sm"
+            />
+          </FieldRow>
+          <FieldRow editing={isEditingProfile} label="Fiscal Start Year" value={company.fiscalStartYear}>
+            <ProfileInput
+              type="number"
+              value={company.fiscalStartYear}
+              onChange={(e) => handleCompanyFieldChange("fiscalStartYear", Number(e.target.value) || new Date().getFullYear())}
+            />
+          </FieldRow>
+          <FieldRow editing={isEditingProfile} label="Operation Period" value={company.operationPeriodType}>
+            <AppSelect
+              value={company.operationPeriodType}
+              onChange={(v) => handleCompanyFieldChange("operationPeriodType", v ?? "")}
+              options={[{ value: "Monthly", label: "Monthly" }, { value: "Quarterly", label: "Quarterly" }, { value: "Semi Annual", label: "Semi Annual" }, { value: "Annual", label: "Annual" }]}
+              size="sm"
+            />
+          </FieldRow>
+        </div>
+      </Section>
     </div>
+  );
+
+  // Profile Edit / Cancel / Save sit in the page's top strip, shown only on the Profile tab.
+  const profileActions = activeTab !== "details" ? null : isEditingProfile ? (
+    <>
+      <button
+        type="button"
+        onClick={() => { setCompany(normalizeForm(currentCompany)); setIsEditingProfile(false); }}
+        className="inline-flex h-7 items-center border border-slate-300 bg-white px-2.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        disabled={savingDetails}
+        onClick={async () => { if (await handleSaveDetails()) setIsEditingProfile(false); }}
+        className="inline-flex h-7 items-center gap-1.5 bg-[#0B3B2E] px-3 text-[10px] font-bold text-white hover:bg-[#0A3127] disabled:opacity-50"
+      >
+        <FaSave size={9} /> {savingDetails ? "Saving…" : "Save"}
+      </button>
+    </>
+  ) : (
+    <button
+      type="button"
+      onClick={() => setIsEditingProfile(true)}
+      className="inline-flex h-7 items-center gap-1.5 border border-slate-200 bg-white px-2.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
+    >
+      <FaPen size={9} /> Edit Profile
+    </button>
   );
 
 
@@ -4496,6 +4458,7 @@ export default function CompanySetupPage() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {profileActions}
             <button type="button" onClick={handleRefreshSetup} disabled={isRefreshing}
               className="inline-flex h-7 items-center gap-1.5 border border-slate-200 bg-white px-2.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50 transition disabled:opacity-60">
               <FaSyncAlt size={9} className={isRefreshing ? "animate-spin" : ""} />
@@ -4509,7 +4472,7 @@ export default function CompanySetupPage() {
         </div>
 
         {/* ── Full-page dashboard content ── */}
-        <div className="flex-1 overflow-auto p-4">
+        <div className="flex-1 overflow-auto p-2">
           {renderTab()}
         </div>
       </div>
