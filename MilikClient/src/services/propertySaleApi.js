@@ -195,6 +195,7 @@ export const saleApi = {
   updateCommissionStatus: async (id, payload) => unwrap(await adminRequests.patch(`/sale/commissions/${id}/status`, payload)),
   // An agent's rate change auto-resyncs every open commission server-side — this is a manual fallback
   // for retrying one specific commission, not a normal-workflow action (no UI button calls it).
+  changeCommissionWht: async (id, payload) => unwrap(await adminRequests.patch(`/sale/commissions/${id}/wht`, payload)),
   recalculateCommission: async (id, params = {}) => unwrap(await adminRequests.patch(`/sale/commissions/${id}/recalculate`, params)),
   // One row per actual disbursement (a commission can have several partial payouts) — not one per commission.
   listCommissionPayouts: async (params = {}) => unwrapPage(await adminRequests.get("/sale/commissions/payouts", { params })),

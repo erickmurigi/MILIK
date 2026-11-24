@@ -325,6 +325,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
   const entityCache = useEntityCache(currentCompany?._id);
   const entityCacheRef = useRef(entityCache);
   entityCacheRef.current = entityCache;
+  const isSystemAdmin = Boolean(currentUser?.isSystemAdmin);
   const {
     canCreateReceipt,
     canProcessReceipt,
@@ -406,7 +407,6 @@ const Receipts = ({ viewMode = "tenant" }) => {
     description: "",
   });
 
-  const isSystemAdmin = Boolean(currentUser?.isSystemAdmin);
   const [allocationDrawerOpen, setAllocationDrawerOpen] = useState(false);
   const [allocationTarget, setAllocationTarget] = useState(null);
   const [allocationOptions, setAllocationOptions] = useState([]);

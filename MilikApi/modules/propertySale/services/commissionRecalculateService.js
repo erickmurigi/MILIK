@@ -97,12 +97,14 @@ export const recalculateBrokerCommission = async ({ businessId, commission, comm
   const commissionAmount = round2(
     commissionType === "percentage" ? (Number(commission.commissionBase ?? commission.saleAmount ?? 0) * commissionRate) / 100 : commissionRate
   );
-  const { whtAmount, netAmount } = calcWithholding(commissionAmount, whtRate);
+  // A rate change never changes WHT: the commission keeps its own rate (set by agent / company / deal / by hand)
+  const effectiveWht = whtRate ?? commission.whtRate;
+  const { whtAmount, netAmount } = calcWithholding(commissionAmount, effectiveWht);
 
   commission.commissionRate = commissionRate;
   commission.commissionType = commissionType;
   commission.commissionAmount = commissionAmount;
-  commission.whtRate = whtRate;
+  commission.whtRate = effectiveWht;
   commission.whtAmount = whtAmount;
   commission.netAmount = netAmount;
 

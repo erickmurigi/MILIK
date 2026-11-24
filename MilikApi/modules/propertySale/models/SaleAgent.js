@@ -18,6 +18,11 @@ const saleAgentSchema = new mongoose.Schema(
     // "broker" = outside agent (commission has withholding tax deducted); "employee" = staff paid commission
     // as part of salary, so no withholding tax — it is taxed through PAYE when paid via payroll.
     agentType: { type: String, enum: ["broker", "employee"], default: "broker" },
+    // Withholding tax on this agent's commission (services/commissionWht.js): the company default, exempt
+    // (certificate on file), or the agent's own rate. Ignored for employees (always 0).
+    whtMode: { type: String, enum: ["default", "exempt", "custom"], default: "default" },
+    whtRate: { type: Number, min: 0, max: 30, default: null },
+    whtCertificate: { type: String, trim: true, default: "" },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
     notes: { type: String, trim: true, default: "" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },

@@ -6,22 +6,33 @@ import SaleCommission from "../models/SaleCommission.js";
 import SaleOffer from "../models/SaleOffer.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { recalculateCommissionsForAgent } from "../services/commissionRecalculateService.js";
-import { defaultWhtRate } from "./dealsController.js";
 import SaleLead from "../models/SaleLead.js";
 import SaleBuyer from "../models/SaleBuyer.js";
 import User from "../../../models/User.js";
 import { getAccessibleCompanyIds } from "../../../utils/permissionControl.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { grantDefaultAgentRights } from "../services/agentDefaultRights.js";
+import { AGENT_WHT_MODES, resyncOpenCommissionWht } from "../services/commissionWht.js";
+import { WHT_MAX_RATE } from "../../../utils/withholdingTax.js";
 
 // Only these fields can be written through the API — never business/agentNumber/createdBy or anything
 // else a client might send.
-const AGENT_FIELDS = ["fullName", "phone", "email", "idNumber", "commissionRate", "commissionType", "status", "agentType", "userId", "notes"];
+const AGENT_FIELDS = ["fullName", "phone", "email", "idNumber", "commissionRate", "commissionType", "status", "agentType", "userId", "notes", "whtMode", "whtRate", "whtCertificate"];
 const sanitizeAgentBody = (body = {}) => {
   const out = Object.fromEntries(Object.entries(body).filter(([k]) => AGENT_FIELDS.includes(k)));
   if ("userId" in out)         out.userId         = out.userId || null;
   if ("commissionRate" in out) out.commissionRate = out.commissionRate !== "" && out.commissionRate != null ? Number(out.commissionRate) : 0;
+  if ("whtMode" in out && !AGENT_WHT_MODES.includes(out.whtMode)) out.whtMode = "default";
+  if ("whtRate" in out) out.whtRate = out.whtRate === "" || out.whtRate == null ? null : Number(out.whtRate);
+  if ("whtCertificate" in out) out.whtCertificate = String(out.whtCertificate ?? "").trim().slice(0, 60);
   return out;
+};
+
+// A custom WHT rate must be a real percentage; returns an error message or null
+const whtSettingError = (agent) => {
+  if (agent.whtMode !== "custom") return null;
+  const rate = agent.whtRate;
+  return rate == null || !Number.isFinite(rate) || rate < 0 || rate > WHT_MAX_RATE ? `Enter the agent's WHT rate (0 to ${WHT_MAX_RATE}%)` : null;
 };
 
 // What an agent-scoped sales executive may see of OTHER agents (enough to pick an agent and contact them) —
@@ -129,6 +140,8 @@ export const createAgent = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
     const body = sanitizeAgentBody(req.body);
+    const whtErr = whtSettingError(body);
+    if (whtErr) return next(createError(400, whtErr));
     const linkErr = await userLinkError(business, body.userId);
     if (linkErr) return next(createError(400, linkErr));
     const agentNumber = await generateSequentialNumber(SaleAgent, business, "AGT");
@@ -162,8 +175,10 @@ export const updateAgent = async (req, res, next) => {
     const userId = currentUserId(req);
     const updates = sanitizeAgentBody(req.body);
 
-    const before = await SaleAgent.findOne({ _id: req.params.id, business }).select("commissionRate commissionType userId fullName agentNumber").lean();
+    const before = await SaleAgent.findOne({ _id: req.params.id, business }).select("commissionRate commissionType userId fullName agentNumber agentType whtMode whtRate").lean();
     if (!before) return next(createError(404, "Agent not found"));
+    const whtErr = whtSettingError({ whtMode: updates.whtMode ?? before.whtMode, whtRate: "whtRate" in updates ? updates.whtRate : before.whtRate });
+    if (whtErr) return next(createError(400, whtErr));
     const linkChanged = "userId" in updates && String(updates.userId || "") !== String(before.userId || "");
     if (linkChanged) {
       const linkErr = await userLinkError(business, updates.userId, before._id);
@@ -195,10 +210,13 @@ export const updateAgent = async (req, res, next) => {
     // Recalculate action on the Commissions page is only a fallback now, not the normal way this happens).
     const rateChanged = ("commissionRate" in updates && before.commissionRate !== agent.commissionRate)
       || ("commissionType" in updates && before.commissionType !== agent.commissionType);
+    // Their open commissions follow a change to how WHT applies to them (type, exempt, own rate)
+    const whtChanged = ["agentType", "whtMode", "whtRate"].some((k) => k in updates && String(before[k] ?? "") !== String(agent[k] ?? ""));
+    if (whtChanged) await resyncOpenCommissionWht({ business, agentIds: [agent._id], userId });
+
     if (rateChanged) {
-      const whtRate = await defaultWhtRate(business);
       await recalculateCommissionsForAgent({
-        businessId: business, agentId: agent._id, userId, whtRate,
+        businessId: business, agentId: agent._id, userId,
         commissionRate: agent.commissionRate, commissionType: agent.commissionType,
       });
     }

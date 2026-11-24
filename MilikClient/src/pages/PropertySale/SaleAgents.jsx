@@ -38,6 +38,7 @@ const PAGE_SIZE = 50;
 const blankForm = {
   fullName: "", phone: "", email: "", idNumber: "", userId: "",
   commissionRate: 3, commissionType: "percentage", agentType: "broker", status: "active", notes: "",
+  whtMode: "default", whtRate: "", whtCertificate: "",
 };
 const AGENT_TYPE_OPTIONS = [
   { value: "broker", label: "Broker (outside agent)" },
@@ -111,7 +112,7 @@ function TransferBookModal({ agent, agentOptions, saving, onTransfer, onClose })
 }
 
 // Modal owns its form state so keystrokes never re-render the page or its rows.
-function AgentFormModal({ editingId, initial, saving, onClose, onSubmit, companyId }) {
+function AgentFormModal({ editingId, initial, saving, onClose, onSubmit, companyId, companyWhtRate = 5 }) {
   const T = useTerms("saleAgent");
   const dispatch = useDispatch();
   const users = useSelector(selectAllUsers);
@@ -181,9 +182,40 @@ function AgentFormModal({ editingId, initial, saving, onClose, onSubmit, company
           <p className="mt-1 text-[10px] text-slate-400">
             {form.agentType === "employee"
               ? "Commission is part of salary: no withholding tax is deducted here — it is taxed through PAYE when paid via payroll."
-              : "Withholding tax is deducted from each commission at the company's default rate (changeable per deal)."}
+              : "Withholding tax is deducted from each commission as set below (a deal can still set its own rate)."}
           </p>
         </div>
+        {form.agentType !== "employee" && (
+          <>
+            <div>
+              <AppSelect
+                label="Withholding tax"
+                value={form.whtMode || "default"}
+                onChange={(v) => setForm((p) => ({ ...p, whtMode: v || "default" }))}
+                options={[
+                  { value: "default", label: `Company default (${companyWhtRate}%)` },
+                  { value: "exempt", label: "Exempt (certificate)" },
+                  { value: "custom", label: "Own rate" },
+                ]}
+                size="md"
+              />
+            </div>
+            <div>
+              {form.whtMode === "custom" ? (
+                <>
+                  <label className={labelClass}>WHT rate (%)</label>
+                  <input type="number" min="0" max="30" step="0.01" value={form.whtRate} onChange={f("whtRate")} className={inputClass} />
+                </>
+              ) : form.whtMode === "exempt" ? (
+                <>
+                  <label className={labelClass}>Exemption certificate no.</label>
+                  <input value={form.whtCertificate} onChange={f("whtCertificate")} className={inputClass} placeholder="Optional" />
+                </>
+              ) : null}
+            </div>
+            <p className="md:col-span-2 -mt-2 text-[10px] text-slate-400">Changing this updates the agent's open commissions that have nothing paid out yet.</p>
+          </>
+        )}
         <div>
           <AppSelect label="Commission Type" value={form.commissionType} onChange={(v) => setForm((p) => ({ ...p, commissionType: v ?? "" }))} options={COMM_TYPE_FORM_OPTIONS} size="md" />
         </div>
@@ -280,6 +312,7 @@ const SaleAgents = () => {
         fullName: row.fullName || "", phone: row.phone || "", email: row.email || "",
         idNumber: row.idNumber || "", commissionRate: row.commissionRate ?? 3,
         commissionType: row.commissionType || "percentage", agentType: row.agentType || "broker", status: row.status || "active", notes: row.notes || "",
+        whtMode: row.whtMode || "default", whtRate: row.whtRate ?? "", whtCertificate: row.whtCertificate || "",
         userId: row.userId || row.user?._id || "",
       },
     });
@@ -288,6 +321,9 @@ const SaleAgents = () => {
   const handleSave = async (form) => {
     if (!form.fullName.trim()) return toast.warning("Full name is required");
     if (Number(form.commissionRate) < 0) return toast.warning("Commission rate cannot be negative");
+    if (form.agentType !== "employee" && form.whtMode === "custom" && (form.whtRate === "" || Number(form.whtRate) < 0 || Number(form.whtRate) > 30)) {
+      return toast.warning("Enter the agent's WHT rate (0 to 30%)");
+    }
     setSaving(true);
     try {
       const payload = { ...form, business: biz, commissionRate: Number(form.commissionRate) };
@@ -458,7 +494,7 @@ const SaleAgents = () => {
 
       {/* New / Edit Agent Modal */}
       {agentModal && (
-        <AgentFormModal editingId={agentModal.editingId} initial={agentModal.initial} saving={saving} onClose={() => setAgentModal(null)} onSubmit={handleSave} companyId={biz} />
+        <AgentFormModal editingId={agentModal.editingId} initial={agentModal.initial} saving={saving} onClose={() => setAgentModal(null)} onSubmit={handleSave} companyId={biz} companyWhtRate={saleSettings?.commissionDefaults?.whtRate ?? 5} />
       )}
     </PropertySaleShell>
   );

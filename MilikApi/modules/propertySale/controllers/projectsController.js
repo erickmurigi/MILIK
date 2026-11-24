@@ -18,6 +18,7 @@ import { deleteImageFile } from "../middleware/listingImageUpload.js";
 import { withEffectiveAgent } from "../services/listingAgent.js";
 import { cleanAttributes, typeValue } from "../services/listingAttributes.js";
 import SaleSettings from "../models/SaleSettings.js";
+import { recomputeUnearnedAgencyCommissions } from "../services/depositOnlyService.js";
 
 const MAX_UNITS_PER_REQUEST = 500;
 const MAX_UNITS_LISTED = 2000;
@@ -360,6 +361,8 @@ export const updateProject = async (req, res, next) => {
 
     project.set({ ...data, updatedBy: userId });
     await project.save();
+    // Agency commissions not earned yet follow the project's (possibly new) agency terms
+    await recomputeUnearnedAgencyCommissions({ business, project, userId });
     await Promise.all([project.populate("assignedAgent", AGENT_FIELDS), project.populate("owner", OWNER_FIELDS), project.populate("assignedAdvocate", ADVOCATE_FIELDS)]);
     res.status(200).json(project.toObject());
   } catch (err) {

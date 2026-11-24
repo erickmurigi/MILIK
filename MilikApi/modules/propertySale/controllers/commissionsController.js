@@ -5,6 +5,9 @@ import SaleCommission from "../models/SaleCommission.js";
 import SaleAgent from "../models/SaleAgent.js";
 import SaleAdvocate from "../models/SaleAdvocate.js";
 import SaleDeal from "../models/SaleDeal.js";
+// Registered for populate("buyer") / populate("listing") below
+import "../models/SaleBuyer.js";
+import "../models/SaleListing.js";
 import { currentUserId, resolveActiveBusinessId } from "../services/businessScope.js";
 import { dealAdvocateTrustBalance } from "../services/dealProgress.js";
 import { recalculateBrokerCommission, RECALC_ELIGIBLE_STATUSES } from "../services/commissionRecalculateService.js";
@@ -19,7 +22,8 @@ import {
   resolveWhtHandler,
 } from "../services/propertySaleAccountingService.js";
 import { round2 } from "../../../utils/math.js";
-import { defaultWhtRate } from "./dealsController.js";
+import { OPEN_FOR_WHT } from "../services/commissionWht.js";
+import { calcWithholding, WHT_MAX_RATE } from "../../../utils/withholdingTax.js";
 import { tiersProblem } from "./settingsController.js";
 import SaleSettings from "../models/SaleSettings.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
@@ -521,12 +525,11 @@ export const recalculateCommissionRate = async (req, res, next) => {
     if (!agent) return next(createError(404, "Agent not found"));
 
     try {
-      const whtRate = await defaultWhtRate(business);
+      // WHT is left as it is on the commission — a rate recalculation never changes it
       await recalculateBrokerCommission({
         businessId: business, commission, userId,
         commissionRate: Number(agent.commissionRate || 0),
         commissionType: agent.commissionType || "percentage",
-        whtRate,
       });
     } catch (glErr) {
       return next(createError(422, `GL reversal/re-posting failed while recalculating: ${glErr.message}. Check this commission's ledger entries before retrying.`));
@@ -575,6 +578,60 @@ export const updateCommissionReleaseScheduleOverride = async (req, res, next) =>
     }
     commission.updatedBy = userId;
     await commission.save();
+
+    const populated = await populateCommission(SaleCommission.findById(commission._id)).lean();
+    res.status(200).json(populated);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Change (or remove) the withholding tax on one commission — e.g. the agent produced an exemption certificate
+// for this deal. Only while nothing has been paid out: WHT reaches the ledger at payout, proportionally from
+// whtAmount, so until then this is a plain figure change with no posting. Once anything is paid the tax has been
+// withheld (and may be filed), so it needs a proper adjustment, not an edit. Marks the commission as overridden
+// so later agent / company WHT setting changes leave it alone. A reason is required and audit-logged.
+export const changeCommissionWht = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const rate = req.body?.whtRate === "" || req.body?.whtRate == null ? NaN : Number(req.body.whtRate);
+    const reason = String(req.body?.reason ?? "").trim().slice(0, 300);
+    if (!Number.isFinite(rate) || rate < 0 || rate > WHT_MAX_RATE) return next(createError(400, `WHT rate must be between 0 and ${WHT_MAX_RATE}%`));
+    if (!reason) return next(createError(400, "Give a reason for changing the withholding tax"));
+
+    const scopedAgentId = await resolveAgentScope(req, business);
+    const commission = await SaleCommission.findOne({ _id: req.params.id, business, ...(scopedAgentId && { agent: scopedAgentId }) })
+      .select("commissionNumber agent status paidOutAmount commissionAmount whtRate whtAmount").lean();
+    if (!commission) return next(createError(404, "Commission not found"));
+    if (req.saleAgentSelf && String(commission.agent) === req.saleAgentSelf) {
+      return next(createError(403, "Agents cannot change the tax on their own commissions"));
+    }
+    if (!["pending", "approved"].includes(commission.status)) {
+      return next(createError(400, `Only an open commission's WHT can be changed (this one is "${commission.status}")`));
+    }
+    if (Number(commission.paidOutAmount || 0) > 0) {
+      return next(createError(400, "Part of this commission is already paid out, so its tax has been withheld — reverse the payout first, or record an adjustment"));
+    }
+
+    const { whtRate, whtAmount, netAmount } = calcWithholding(commission.commissionAmount, rate);
+    const updated = await SaleCommission.findOneAndUpdate(
+      { _id: commission._id, business, ...OPEN_FOR_WHT },
+      { $set: { whtRate, whtAmount, netAmount, whtOverridden: true, updatedBy: userId } },
+      { new: true }
+    );
+    if (!updated) return next(createError(409, "This commission was paid or changed meanwhile — refresh and try again"));
+
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "commissions.wht_changed", category: "propertySale", severity: "important",
+      targetType: "SaleCommission", targetId: commission._id, targetName: commission.commissionNumber,
+      message: `Changed WHT on commission ${commission.commissionNumber} from ${commission.whtRate}% to ${whtRate}% — ${reason}`,
+      changes: [
+        { field: "whtRate", from: commission.whtRate, to: whtRate },
+        { field: "whtAmount", from: commission.whtAmount, to: whtAmount },
+      ],
+    });
 
     const populated = await populateCommission(SaleCommission.findById(commission._id)).lean();
     res.status(200).json(populated);

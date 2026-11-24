@@ -16,7 +16,7 @@ import SaleCommission from "../models/SaleCommission.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
 import { cancelDeal, closeDeal, createDeal, updateDeal } from "./dealsController.js";
 import { createPayment } from "./paymentsController.js";
-import { createProject } from "./projectsController.js";
+import { createProject, updateProject } from "./projectsController.js";
 import {
   allocateReceipt, commissionEarnedVsReceivedReport, commissionReceivableReport, confirmDealDeposit, createReceipt,
   depositsPendingReport, voidDealDepositConfirmation, voidReceipt, writeOffOwnerCommission,
@@ -24,8 +24,7 @@ import {
 
 let seq = 0;
 
-// 40% of the 100,000 deposit (5% of 2,000,000) = a 40,000 commission
-const setup = async ({ terms = {}, projectRate = 40 } = {}) => {
+const setup = async ({ terms = {}, projectRate = 2 } = {}) => {
   const company = await createTestCompany({ modules: { propertySale: true, accounts: true } });
   await createTestChartOfAccounts(company._id);
   const user = await createTestUser({ company });
@@ -84,13 +83,24 @@ describe("deposit-only deals", () => {
     expect((await balances()).balanced).toBe(true);
   });
 
-  it("uses the deposit % given on the deal, and the agency % applies to the deposit", async () => {
+  it("uses the deposit % given on the deal, and a commission based on the deposit when the project says so", async () => {
     const { business, project, newDeal, commissionOf } = await setup();
-    await SaleProject.updateOne({ _id: project._id }, { agencyCommissionRate: 10 });
+    await SaleProject.updateOne({ _id: project._id }, { agencyCommissionBasis: "deposit", agencyCommissionRate: 10 });
     const deal = await newDeal({ depositPct: 10 });
     expect(deal.depositAmount).toBe(200_000);
     expect((await commissionOf(deal)).commissionAmount).toBe(20_000); // 10% of the 200,000 deposit
     expect(business).toBeTruthy();
+  });
+
+  it("agency commission is on the price by default; switching the project to the deposit re-prices only unearned ones", async () => {
+    const { call, project, newDeal, confirm, commissionOf } = await setup();
+    const earned = await newDeal();
+    const open = await newDeal();
+    expect((await commissionOf(open)).commissionAmount).toBe(40_000); // 2% of the 2,000,000 price
+    await confirm(earned, 100_000);
+    await call(updateProject, { params: { id: String(project._id) }, body: { agencyCommissionBasis: "deposit" } });
+    expect((await commissionOf(open)).commissionAmount).toBe(2_000);    // 2% of the 100,000 deposit
+    expect((await commissionOf(earned)).commissionAmount).toBe(40_000); // already earned and posted: untouched
   });
 
   it("earns the commission only when the confirmed deposit is complete, then closes the deal and sells the unit", async () => {

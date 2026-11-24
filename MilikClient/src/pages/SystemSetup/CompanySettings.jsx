@@ -876,24 +876,72 @@ const mapPenaltyRuleToForm = (rule) => ({
   notes: rule?.notes || "",
 });
 
-const Card = ({ title, subtitle, action, children }) => (
-  <div className="border border-slate-200 bg-white shadow-sm">
-    <div className="flex items-center justify-between gap-3 bg-[#0B3B2E] px-3 py-2">
-      <div>
-        <div className="text-[11px] font-bold uppercase tracking-wide text-white">{title}</div>
-        {subtitle ? <div className="mt-0.5 text-[10px] text-[#B7C9C0]">{subtitle}</div> : null}
+// One settings section: a one-line header (title · short note · actions on the right) over its body.
+// The note is truncated to keep the header to one line; the full text shows on hover.
+const Card = ({ title, subtitle, action, children, flush = false }) => (
+  <section className="border border-slate-200 bg-white">
+    <div className="flex min-h-[34px] items-center justify-between gap-3 bg-[#0B3B2E] px-3 py-1">
+      <div className="flex min-w-0 items-baseline gap-2">
+        <span className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-white">{title}</span>
+        {subtitle ? (
+          <span className="truncate text-[10px] text-[#B7C9C0]" title={typeof subtitle === "string" ? subtitle : undefined}>{subtitle}</span>
+        ) : null}
       </div>
-      {action}
+      {action ? <div className="flex shrink-0 items-center gap-1.5">{action}</div> : null}
     </div>
-    <div className="p-4">{children}</div>
-  </div>
+    <div className={flush ? "" : "p-3"}>{children}</div>
+  </section>
+);
+
+// ── Standard settings table (same row standard as MilikTable lists) ──────────────────────────────
+const SettingsTable = ({ columns, children, empty }) => (
+  empty ? (
+    <div className="px-3 py-4 text-center text-[11px] text-slate-400">{empty}</div>
+  ) : (
+    <table className="w-full border-collapse text-[11px]">
+      <thead>
+        <tr className="bg-[#0B3B2E]">
+          {columns.map((c, i) => {
+            const col = typeof c === "string" ? { label: c } : c;
+            return (
+              <th key={col.label || i} style={col.width ? { width: col.width } : undefined}
+                className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white ${col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left"} ${i < columns.length - 1 ? "border-r border-white/10" : ""}`}>
+                {col.label}
+              </th>
+            );
+          })}
+        </tr>
+      </thead>
+      <tbody>{children}</tbody>
+    </table>
+  )
+);
+const settingsRowClass = (i) => `border-b border-gray-100 transition-colors hover:bg-[#EBF5EF] ${i % 2 ? "bg-slate-50/50" : "bg-white"}`;
+const tdClass = "border-r border-gray-100 px-3 py-1.5";
+const IconAction = ({ icon: Icon, title, onClick, danger = false, disabled = false }) => (
+  <button type="button" title={title} aria-label={title} onClick={onClick} disabled={disabled}
+    className={`p-1 disabled:opacity-40 ${danger ? "text-red-600 hover:bg-red-50 hover:text-red-800" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}>
+    <Icon size={12} />
+  </button>
+);
+const StatusPill = ({ active, on = "Active", off = "Inactive" }) => (
+  <span className={`inline-flex items-center border px-1.5 py-0.5 text-[9px] font-black uppercase ${active ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-500"}`}>
+    {active ? on : off}
+  </span>
+);
+// Small header button for a section (sits on the green header bar)
+const HeaderButton = ({ children, onClick, disabled = false, variant = "solid" }) => (
+  <button type="button" onClick={onClick} disabled={disabled}
+    className={`inline-flex h-6 items-center gap-1 px-2.5 text-[10px] font-bold disabled:opacity-50 ${variant === "solid" ? "bg-[#FF8C00] text-white hover:bg-[#E67E00]" : "border border-white/30 text-white hover:bg-white/10"}`}>
+    {children}
+  </button>
 );
 
 
 const Input = ({ className = "", ...props }) => (
   <input
     {...props}
-    className={`w-full border border-slate-300 bg-white px-3 py-2 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20 ${className}`}
+    className={`h-7 w-full border border-slate-300 bg-white px-2.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20 ${className}`}
   />
 );
 
@@ -911,7 +959,7 @@ const ActionButton = ({ children, onClick, variant = "default", disabled = false
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex items-center gap-2 border px-3 py-2 text-[11px] font-bold disabled:cursor-not-allowed disabled:opacity-50 ${classes[variant]}`}
+      className={`inline-flex h-7 items-center gap-1.5 border px-3 text-[11px] font-bold disabled:cursor-not-allowed disabled:opacity-50 ${classes[variant]}`}
     >
       {children}
     </button>
@@ -920,8 +968,8 @@ const ActionButton = ({ children, onClick, variant = "default", disabled = false
 
 const ToggleRow = ({ checked, onChange, title, description }) => (
   <label
-    className={`flex items-start gap-3 border px-3 py-2.5 transition ${
-      checked ? "border-[#0B3B2E]/30 bg-[#EDF5F1]" : "border-slate-200 bg-white"
+    className={`flex items-start gap-2.5 border px-3 py-1.5 transition ${
+ checked ? "border-[#0B3B2E]/30 bg-[#EDF5F1]" : "border-slate-200 bg-white"
     } cursor-pointer hover:border-slate-300`}
   >
     <input
@@ -932,7 +980,7 @@ const ToggleRow = ({ checked, onChange, title, description }) => (
     />
     <div>
       <div className="text-[12px] font-bold text-slate-900">{title}</div>
-      <div className="mt-0.5 text-[11px] leading-4 text-slate-600">{description}</div>
+      <div className="text-[10px] leading-4 text-slate-500">{description}</div>
     </div>
   </label>
 );
@@ -1241,15 +1289,10 @@ const TerminologyPanel = ({ currentCompany }) => {
 
   return (
     <div className="flex min-h-full flex-col">
-      <div className="flex-1 space-y-5">
+      <div className="flex-1 space-y-3">
         {/* Title and section tabs */}
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200">
-          <div className="pb-2">
-            <h2 className="text-sm font-extrabold text-slate-900">Terminology</h2>
-            <p className="text-[11px] text-slate-500">
-              Rename the words Milik uses for this company. Only what people read on screen changes: records, reports and permissions are unaffected.
-            </p>
-          </div>
+          <div />
           {showTabs && (
             <div className="flex gap-1">
               {[["pms", "Property Management"], ["sales", "Sales"]].map(([id, label]) => (
@@ -1276,7 +1319,7 @@ const TerminologyPanel = ({ currentCompany }) => {
                 key={key}
                 type="button"
                 onClick={() => applyPreset(key)}
-                className={`flex w-full flex-col items-start rounded border px-3 py-2 text-left transition-colors duration-150 ${
+                className={`flex w-full flex-col items-start border px-3 py-2 text-left transition-colors duration-150 ${
                   activePreset === key
                     ? "border-[#0B3B2E] bg-[#0B3B2E] text-white"
                     : "border-slate-200 bg-white text-slate-700 hover:border-slate-400"
@@ -1302,7 +1345,7 @@ const TerminologyPanel = ({ currentCompany }) => {
         )}
 
         {/* Words, grouped */}
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 2xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
           {visibleGroups.map((group) => (
             <section key={group.label} className="border border-slate-200 bg-white">
               <div className="border-b border-slate-100 bg-slate-50 px-3 py-2">
@@ -1316,11 +1359,11 @@ const TerminologyPanel = ({ currentCompany }) => {
       </div>
 
       {/* Actions stay in view while scrolling */}
-      <div className="sticky bottom-0 -mx-4 mt-4 flex items-center justify-between gap-3 border-t border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur">
+      <div className="sticky bottom-0 -mx-3 mt-3 flex items-center justify-between gap-3 border-t border-slate-200 bg-white/95 px-3 py-2 backdrop-blur">
         <span className={`text-[11px] ${isDirty ? "font-semibold text-amber-600" : "text-slate-400"}`}>
           {isDirty ? "You have unsaved changes." : "All changes saved."}
         </span>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={handleReset}
@@ -1861,25 +1904,31 @@ const CompanySettings = () => {
     finally { setLoadingRoles(false); }
   }, [currentCompany?._id]);
 
+  // Every section of the open module is on screen at once, so load what any of them needs
+  const moduleSectionKeys = useMemo(
+    () => new Set([...visibleTabKeys].filter((k) => TAB_CONFIG[k]?.module === activeModule)),
+    [visibleTabKeys, activeModule]
+  );
   useEffect(() => {
-    if (activeTab === "accounting" || activeTab === "hrAccounting" || activeTab === "expenses") {
+    const has = (k) => moduleSectionKeys.has(k);
+    if (has("accounting") || has("hrAccounting") || has("expenses")) {
       loadChartAccounts();
       // Property Sales and Car Wash accounting defaults are now cards on this same combined tab
       // (alongside General/PMS/HR/Inventory) rather than their own separate tabs.
       loadSaleAccountTemplates();
       loadCwAccountTemplates();
     }
-    if (activeTab === "penaltyRules") {
+    if (has("penaltyRules")) {
       loadPenaltyRules();
       loadPenaltyAccounts();
     }
-    if (activeTab === "hrHolidays") {
+    if (has("hrHolidays")) {
       loadHolidays();
     }
-    if (activeTab === "roles") {
+    if (has("roles")) {
       loadRolesList();
     }
-  }, [loadChartAccounts, loadPenaltyRules, loadPenaltyAccounts, loadHolidays, loadRolesList, loadSaleAccountTemplates, loadCwAccountTemplates, activeTab]);
+  }, [loadChartAccounts, loadPenaltyRules, loadPenaltyAccounts, loadHolidays, loadRolesList, loadSaleAccountTemplates, loadCwAccountTemplates, moduleSectionKeys]);
 
   const activeCounts = useMemo(
     () => ({
@@ -1997,10 +2046,6 @@ const CompanySettings = () => {
     [settings]
   );
 
-  const visibleItems = useMemo(() => {
-    const items = collectionMap[activeTab] || [];
-    return showInactive ? items : items.filter((item) => item?.isActive !== false);
-  }, [activeTab, collectionMap, showInactive]);
 
   const saveItem = async () => {
     if (!currentCompany?._id) return;
@@ -2327,7 +2372,7 @@ const CompanySettings = () => {
   const renderCollectionRow = (tabKey, item, idx = 0) => {
     const isActive = item?.isActive !== false;
     return (
-      <tr key={item._id} className={`border-b border-gray-100 ${idx % 2 === 0 ? 'bg-white hover:bg-blue-50/40' : 'bg-slate-50/60 hover:bg-blue-50/40'}`}>
+      <tr key={item._id} className={settingsRowClass(idx)}>
         {tabKey === "saleStages" && (
           <td className="w-8 px-3 py-1.5 border-r border-gray-100 text-center text-slate-400 font-bold">{(item.order ?? idx) + 1}</td>
         )}
@@ -2390,29 +2435,18 @@ const CompanySettings = () => {
           <>
             <td className="px-3 py-1.5 border-r border-gray-100 font-mono text-slate-600">{item.code || "—"}</td>
             <td className="px-3 py-1.5 border-r border-gray-100">
-              <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-black ${item.treatment === "fee_income" ? "border-blue-200 bg-blue-100 text-blue-700" : "border-amber-200 bg-amber-100 text-amber-700"}`}>
+              <span className={`inline-flex items-center border px-1.5 py-0.5 text-[9px] font-black uppercase ${item.treatment === "fee_income" ? "border-blue-200 bg-blue-50 text-blue-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
                 {item.treatment === "fee_income" ? "Fee Income" : "Deposit Held"}
               </span>
             </td>
           </>
         )}
-        <td className="px-3 py-1.5 border-r border-gray-100">
-          <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${isActive ? "border-emerald-200 bg-emerald-100 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
-            {isActive ? "Active" : "Archived"}
-          </span>
-        </td>
-        <td className="px-3 py-1.5">
-          <div className="flex items-center gap-1">
-            <button onClick={() => openEditModal(tabKey, item)} className="rounded px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100">Edit</button>
-            <button
-              onClick={() => toggleItemStatus(tabKey, item, !isActive)}
-              className={`rounded px-2 py-1 text-[10px] font-bold ${isActive ? "text-amber-600 hover:bg-amber-50" : "text-emerald-600 hover:bg-emerald-50"}`}
-            >
-              {isActive ? "Disable" : "Reactivate"}
-            </button>
-            {isActive && (
-              <button onClick={() => archiveItem(tabKey, item)} className="rounded px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50">Archive</button>
-            )}
+        <td className={tdClass}><StatusPill active={isActive} off="Archived" /></td>
+        <td className="px-2 py-1">
+          <div className="flex items-center gap-0.5">
+            <IconAction icon={FaEdit} title="Edit" onClick={() => openEditModal(tabKey, item)} />
+            <IconAction icon={isActive ? FaToggleOn : FaToggleOff} title={isActive ? "Disable" : "Reactivate"} onClick={() => toggleItemStatus(tabKey, item, !isActive)} />
+            {isActive && <IconAction icon={FaArchive} title="Archive" danger onClick={() => archiveItem(tabKey, item)} />}
           </div>
         </td>
       </tr>
@@ -2456,70 +2490,40 @@ const CompanySettings = () => {
     const list = collectionMap[tabKey] || [];
     const active = list.filter((item) => item?.isActive !== false).length;
     const archived = list.length - active;
+    const rows = showInactive ? list : list.filter((item) => item?.isActive !== false);
+    const singular = tab.singularLabel || tab.label.replace(/ies$/, "y").replace(/s$/, "");
+    const loadSaleDefaults = async () => {
+      setLoadingDefaults(true);
+      try {
+        await adminRequests.post(`/sale/settings/load-defaults/${SALE_TAB_ENDPOINTS[tabKey]}`);
+        toast.success("Defaults loaded.");
+        await loadSaleSettings();
+      } catch (err) { toast.error(extractErrorMessage(err)); }
+      finally { setLoadingDefaults(false); }
+    };
+    const columns = (COLLECTION_COLUMNS[tabKey] || []).map((h) => (h === "#" ? { label: "#", width: "40px", align: "center" } : h === "Actions" ? { label: "Actions", width: "96px" } : h === "Status" ? { label: "Status", width: "110px" } : h));
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-2">
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-slate-500">{active} active · {archived} archived</span>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600">
-              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} className="h-3.5 w-3.5" />
-              Show archived
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
+      <Card
+        flush
+        title={tab.label}
+        subtitle={`${active} active${archived ? ` · ${archived} archived` : ""}${tab.description ? ` — ${tab.description}` : ""}`}
+        action={
+          <>
             {tabKey === "unitTypes" && getMissingUnitTypeDefaults(list).length > 0 && (
-              <button
-                onClick={handleLoadDefaultUnitTypes}
-                disabled={loadingDefaults}
-                className="inline-flex items-center gap-1.5 border border-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#EDF5F1] disabled:opacity-50"
-              >
-                {loadingDefaults ? <Spinner size="sm" /> : null}
-                Load Defaults
-              </button>
+              <HeaderButton variant="outline" onClick={handleLoadDefaultUnitTypes} disabled={loadingDefaults}>Load defaults</HeaderButton>
             )}
             {SALE_SEEDABLE_TABS.has(tabKey) && list.length === 0 && (
-              <button
-                onClick={async () => {
-                  setLoadingDefaults(true);
-                  try {
-                    await adminRequests.post(`/sale/settings/load-defaults/${SALE_TAB_ENDPOINTS[tabKey]}`);
-                    toast.success("Defaults loaded.");
-                    await loadSaleSettings();
-                  } catch (err) { toast.error(extractErrorMessage(err)); }
-                  finally { setLoadingDefaults(false); }
-                }}
-                disabled={loadingDefaults}
-                className="inline-flex items-center gap-1.5 border border-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#EDF5F1] disabled:opacity-50"
-              >
-                {loadingDefaults ? <Spinner size="sm" /> : null}
-                Load Defaults
-              </button>
+              <HeaderButton variant="outline" onClick={loadSaleDefaults} disabled={loadingDefaults}>Load defaults</HeaderButton>
             )}
-            <button onClick={() => openCreateModal(tabKey)} className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127]">
-              <FaPlus className="text-[10px]" /> Add {tab.label.replace(/ies$/, "y").replace(/s$/, "")}
-            </button>
-          </div>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto">
-          {visibleItems.length === 0 ? (
-            <div className="flex h-40 items-center justify-center text-sm text-slate-500">{tab.empty || `No ${tab.label.toLowerCase()} configured yet.`}</div>
-          ) : (
-            <table className="w-full text-[11px] border-collapse">
-              <thead className="sticky top-0 z-10">
-                <tr className="bg-[#0B3B2E] text-white">
-                  {(COLLECTION_COLUMNS[tabKey] || []).map((h, i, arr) => (
-                    <th key={h} className={`px-3 py-1.5 text-left font-bold ${i < arr.length - 1 ? 'border-r border-white/10' : ''}`}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {visibleItems.map((item, i) => renderCollectionRow(tabKey, item, i))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+            <HeaderButton onClick={() => openCreateModal(tabKey)}><FaPlus size={8} /> Add {singular}</HeaderButton>
+          </>
+        }
+      >
+        <SettingsTable columns={columns} empty={rows.length === 0 ? (tab.empty || `No ${tab.label.toLowerCase()} configured yet.`) : null}>
+          {rows.map((item, i) => renderCollectionRow(tabKey, item, i))}
+        </SettingsTable>
+      </Card>
     );
   };
 
@@ -2626,7 +2630,7 @@ const CompanySettings = () => {
   };
 
   const renderIncomeRulesTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Expense Requisition — Approval Tier"
         subtitle="Requisitions above this amount require the separate 'Approve high-value expense requisitions' permission, in addition to the normal approve permission. Grant it per user under System Setup → Rights. Leave blank to disable tiering — every approver can approve any amount, as before."
@@ -2644,7 +2648,7 @@ const CompanySettings = () => {
             value={expenseApprovalThreshold}
             onChange={(e) => setExpenseApprovalThreshold(e.target.value)}
             placeholder="Leave blank to disable"
-            className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+            className="h-7 w-full border border-slate-300 bg-white px-2.5 text-sm text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
           />
         </div>
       </Card>
@@ -2657,9 +2661,9 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="space-y-6">
+        <div className="space-y-3">
           {/* Fixed rules info */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <div className="border border-slate-200 bg-slate-50 p-3">
             <p className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-500">Fixed rules (not configurable)</p>
             <div className="space-y-2">
               {[
@@ -2748,7 +2752,7 @@ const CompanySettings = () => {
         </ActionButton>
       }
     >
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         {PMS_NUMBERING_FIELDS.map(({ key, label, placeholder }) => (
           <div key={key}>
             <label className="mb-1 block text-xs font-bold text-slate-700">{label}</label>
@@ -2782,7 +2786,7 @@ const CompanySettings = () => {
         </ActionButton>
       }
     >
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <div>
           <label className="mb-1 block text-xs font-bold text-slate-700">Default Due Day (1–28)</label>
           <Input
@@ -2819,14 +2823,14 @@ const CompanySettings = () => {
     >
       <div className="max-w-sm space-y-2">
         {receiptPriorityOrder.map((group, index) => (
-          <div key={group} className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2">
+          <div key={group} className="flex items-center justify-between border border-slate-200 bg-white px-3 py-2">
             <span className="text-sm font-semibold text-slate-800">{index + 1}. {RECEIPT_PRIORITY_LABELS[group] || group}</span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => moveReceiptPriorityItem(index, -1)}
                 disabled={index === 0}
-                className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                className="p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
               >
                 <FaChevronUp size={12} />
               </button>
@@ -2834,7 +2838,7 @@ const CompanySettings = () => {
                 type="button"
                 onClick={() => moveReceiptPriorityItem(index, 1)}
                 disabled={index === receiptPriorityOrder.length - 1}
-                className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                className="p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
               >
                 <FaChevronDown size={12} />
               </button>
@@ -2909,7 +2913,7 @@ const CompanySettings = () => {
   };
 
   const renderAutoReceiptSmsTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 border border-slate-200 bg-slate-50 px-3 py-2">
         <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${autoReceiptSms.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-500"}`}>
           <span className={`h-1.5 w-1.5 rounded-full ${autoReceiptSms.enabled ? "bg-emerald-500" : "bg-slate-400"}`} />
@@ -2960,7 +2964,7 @@ const CompanySettings = () => {
   }, [autoInvoicing.enabled, autoInvoicing.billingDay, autoInvoicing.daysInAdvance]);
 
   const renderAutoInvoicingTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Status summary strip */}
       <div className="flex flex-wrap items-center gap-2 border border-slate-200 bg-slate-50 px-3 py-2">
         <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${autoInvoicing.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-500"}`}>
@@ -2994,7 +2998,7 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <ToggleRow
             checked={autoInvoicing.enabled}
             onChange={(e) => setAutoInvoicing((p) => ({ ...p, enabled: e.target.checked }))}
@@ -3015,7 +3019,7 @@ const CompanySettings = () => {
               value={autoInvoicing.billingDay}
               onChange={(v) => setAutoInvoicing((p) => ({ ...p, billingDay: Number(v ?? 1) }))}
               options={BILLING_DAY_OPTIONS}
-              size="md"
+              size="sm"
             />
             <p className="mt-1 text-[11px] text-slate-500">
               Invoices for billing day {autoInvoicing.billingDay} will be generated{" "}
@@ -3053,12 +3057,12 @@ const CompanySettings = () => {
               value={autoInvoicing.notifyChannel}
               onChange={(v) => setAutoInvoicing((p) => ({ ...p, notifyChannel: v ?? "none" }))}
               options={NOTIFY_CHANNEL_OPTIONS}
-              size="md"
+              size="sm"
             />
           )}
         </div>
 
-        <div className="mt-4 border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] leading-5 text-slate-600">
+        <div className="mt-3 border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] leading-4 text-slate-600">
           <strong className="text-slate-800">How it works:</strong> Daily at 08:00 EAT the system checks all active leases.
           Monthly leases are invoiced every month; quarterly/semi-annual/annual leases only in their billing cycle months (calculated from lease start date).
           Each lease uses its own <strong>Payment Due Day</strong> for the invoice due date.
@@ -3090,7 +3094,7 @@ const CompanySettings = () => {
         </div>
 
         {autoInvoicing.runHistory?.length > 0 && (
-          <div className="mt-4 border-t border-slate-100 pt-3">
+          <div className="mt-3 border-t border-slate-100 pt-3">
             <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400">
               Recent Runs (last {autoInvoicing.runHistory.length})
             </div>
@@ -3143,7 +3147,7 @@ const CompanySettings = () => {
   );
 
   const renderTaxTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Tax Configuration"
         subtitle="These are company-wide future-facing defaults for invoices and commission tax handling. Saving here does not restate posted invoices or processed statements."
@@ -3153,11 +3157,11 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-5 text-amber-800">
+        <div className="border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] leading-4 text-amber-800">
           Use this screen to define future default tax behavior. Historical financial truth remains intact.
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
           <ToggleRow
             checked={taxConfig.taxSettings.enabled}
             onChange={(e) => handleTaxSettingChange("enabled", e.target.checked)}
@@ -3175,7 +3179,7 @@ const CompanySettings = () => {
             value={taxConfig.taxSettings.defaultTaxMode}
             onChange={(v) => handleTaxSettingChange("defaultTaxMode", v ?? "exclusive")}
             options={TAX_MODE_OPTIONS}
-            size="md"
+            size="sm"
           />
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Default VAT Rate (%)</label>
@@ -3195,7 +3199,7 @@ const CompanySettings = () => {
               value: code.key,
               label: `${code.name} (${code.key})`,
             }))}
-            size="md"
+            size="sm"
           />
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Output VAT Account Code</label>
@@ -3210,7 +3214,7 @@ const CompanySettings = () => {
             value={taxConfig.taxSettings.roundingPrecision}
             onChange={(v) => handleTaxSettingChange("roundingPrecision", Number(v ?? 2))}
             options={ROUNDING_PRECISION_OPTIONS}
-            size="md"
+            size="sm"
           />
         </div>
 
@@ -3233,7 +3237,7 @@ const CompanySettings = () => {
 
         <div className="mt-5 border-t border-slate-100 pt-4">
           <p className="mb-3 text-xs font-bold text-slate-700">KRA Statutory Tax Rates</p>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">
                 Monthly Rental Income (MRI) Tax Rate (%)
@@ -3264,7 +3268,7 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="space-y-4">
+        <div className="space-y-3">
           {taxConfig.taxCodes.map((code, index) => (
             <div key={code._id || index} className="border border-slate-200 bg-slate-50 p-3">
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -3281,7 +3285,7 @@ const CompanySettings = () => {
                   value={code.type}
                   onChange={(v) => handleTaxCodeChange(index, "type", v ?? "vat")}
                   options={TAX_CODE_TYPE_OPTIONS}
-                  size="md"
+                  size="sm"
                 />
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">Rate (%)</label>
@@ -3293,14 +3297,14 @@ const CompanySettings = () => {
                 </div>
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-3">
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
                     <input
                       type="checkbox"
                       checked={Boolean(code.isDefault)}
                       onChange={(e) => handleTaxCodeChange(index, "isDefault", e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-[#0B3B2E]/20"
+                      className="h-4 w-4 border-slate-300 text-emerald-600 focus:ring-[#0B3B2E]/20"
                     />
                     Default tax code
                   </label>
@@ -3309,7 +3313,7 @@ const CompanySettings = () => {
                       type="checkbox"
                       checked={code.isActive !== false}
                       onChange={(e) => handleTaxCodeChange(index, "isActive", e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-[#0B3B2E]/20"
+                      className="h-4 w-4 border-slate-300 text-emerald-600 focus:ring-[#0B3B2E]/20"
                     />
                     Active
                   </label>
@@ -3326,7 +3330,7 @@ const CompanySettings = () => {
   );
 
   const renderAccountingDefaultsGrid = (fields, defaults, setField) => (
-    <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+    <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
       {fields.map((field) => {
         const bucket = chartAccountOptionsByType[field.type];
         const options = bucket?.options || [];
@@ -3347,7 +3351,7 @@ const CompanySettings = () => {
                 placeholder={fallbackLabel ? `${fallbackLabel} (automatic)` : "No account available — choose one"}
                 clearable
                 searchable
-                size="md"
+                size="sm"
               />
             </div>
 
@@ -3375,7 +3379,7 @@ const CompanySettings = () => {
   // function keyed by code, so their rows come from the backend's own registry rather than a second,
   // hand-maintained copy here.
   const renderDynamicAccountingDefaultsGrid = (templates, defaults, setField) => (
-    <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+    <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
       {templates.map((tpl) => {
         const bucket = chartAccountOptionsByType[tpl.type];
         const options = bucket?.options || [];
@@ -3397,7 +3401,7 @@ const CompanySettings = () => {
                 placeholder={fallbackLabel ? `${fallbackLabel} (automatic)` : "No account available — choose one"}
                 clearable
                 searchable
-                size="md"
+                size="sm"
               />
             </div>
 
@@ -3420,7 +3424,7 @@ const CompanySettings = () => {
   );
 
   const renderAccountingTab = () => (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <Card
         title="General Accounting Defaults"
         subtitle="Fallback posting accounts used across every module, not just one. Leaving a field blank keeps the built-in MILIK fallback behavior. Historical entries remain untouched."
@@ -3430,12 +3434,12 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-5 text-amber-800">
+        <div className="border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] leading-4 text-amber-800">
           Choose real Chart of Accounts rows. These defaults only guide future posting where no more specific account has been selected.
         </div>
 
         {loadingAccounts ? (
-          <div className="mt-4 flex items-center gap-3 text-sm text-slate-600">
+          <div className="mt-3 flex items-center gap-3 text-sm text-slate-600">
             <Spinner size="sm" /> Loading Chart of Accounts...
           </div>
         ) : (
@@ -3453,12 +3457,12 @@ const CompanySettings = () => {
             </ActionButton>
           }
         >
-          <div className="border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-5 text-amber-800">
+          <div className="border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] leading-4 text-amber-800">
             Choose real Chart of Accounts rows. These defaults only guide future posting where no more specific account has been selected.
           </div>
 
           {loadingAccounts ? (
-            <div className="mt-4 flex items-center gap-3 text-sm text-slate-600">
+            <div className="mt-3 flex items-center gap-3 text-sm text-slate-600">
               <Spinner size="sm" /> Loading Chart of Accounts...
             </div>
           ) : (
@@ -3477,12 +3481,12 @@ const CompanySettings = () => {
             </ActionButton>
           }
         >
-          <div className="border border-blue-200 bg-blue-50 px-3 py-2.5 text-[11px] leading-5 text-blue-800">
+          <div className="border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] leading-4 text-blue-800">
             These accounts are used when the HR module posts payroll journals. PAYE, NHIF/SHA, NSSF, AHL and net pay each post to their respective liability accounts. Gross salary expense is debited to the salary expense account.
           </div>
 
           {loadingAccounts ? (
-            <div className="mt-4 flex items-center gap-3 text-sm text-slate-600">
+            <div className="mt-3 flex items-center gap-3 text-sm text-slate-600">
               <Spinner size="sm" /> Loading Chart of Accounts...
             </div>
           ) : (
@@ -3501,12 +3505,12 @@ const CompanySettings = () => {
             </ActionButton>
           }
         >
-          <div className="border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[11px] leading-5 text-emerald-800">
+          <div className="border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] leading-4 text-emerald-800">
             These accounts are used when inventory and POS transactions post journal entries. Inventory Asset is debited on purchase and credited on sale (offset by COGS). Sales Revenue is credited on every POS sale.
           </div>
 
           {loadingAccounts ? (
-            <div className="mt-4 flex items-center gap-3 text-sm text-slate-600">
+            <div className="mt-3 flex items-center gap-3 text-sm text-slate-600">
               <Spinner size="sm" /> Loading Chart of Accounts...
             </div>
           ) : (
@@ -3525,12 +3529,12 @@ const CompanySettings = () => {
             </ActionButton>
           }
         >
-          <div className="border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-5 text-amber-800">
+          <div className="border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] leading-4 text-amber-800">
             Choose real Chart of Accounts rows. Each account's role stays fixed — only which real account backs that role is configurable, and only an account of the matching allowed type can be chosen.
           </div>
 
           {loadingAccounts || loadingSaleAccountTemplates ? (
-            <div className="mt-4 flex items-center gap-3 text-sm text-slate-600">
+            <div className="mt-3 flex items-center gap-3 text-sm text-slate-600">
               <Spinner size="sm" /> Loading Chart of Accounts...
             </div>
           ) : (
@@ -3549,12 +3553,12 @@ const CompanySettings = () => {
             </ActionButton>
           }
         >
-          <div className="border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-5 text-amber-800">
+          <div className="border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] leading-4 text-amber-800">
             Choose real Chart of Accounts rows. Each account's role stays fixed — only which real account backs that role is configurable, and only an account of the matching allowed type can be chosen.
           </div>
 
           {loadingAccounts || loadingCwAccountTemplates ? (
-            <div className="mt-4 flex items-center gap-3 text-sm text-slate-600">
+            <div className="mt-3 flex items-center gap-3 text-sm text-slate-600">
               <Spinner size="sm" /> Loading Chart of Accounts...
             </div>
           ) : (
@@ -3586,7 +3590,7 @@ const CompanySettings = () => {
   };
 
   const renderSaleCommDefaultsTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Commission Defaults"
         subtitle="Pre-fill values when registering a new agent. Each agent can override these individually."
@@ -3604,8 +3608,8 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <p className="mb-4 text-[11px] leading-5 text-slate-500">These defaults pre-fill when creating a new agent. Each agent can be overridden individually.</p>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <p className="mb-3 text-[11px] leading-5 text-slate-500">These defaults pre-fill when creating a new agent. Each agent can be overridden individually.</p>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Default Commission Rate (%)</label>
             <Input type="number" min="0" step="0.1" value={saleCommForm.rate}
@@ -3616,7 +3620,7 @@ const CompanySettings = () => {
             <AppSelect value={saleCommForm.commissionType}
               onChange={(v) => setSaleCommForm((p) => ({ ...p, commissionType: v ?? "percentage" }))}
               options={SALE_COMMISSION_TYPE_OPTIONS}
-              size="md" />
+              size="sm" />
           </div>
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Default WHT Rate (%)</label>
@@ -3645,8 +3649,9 @@ const CompanySettings = () => {
     finally { setSavingSaleSwitch(false); }
   };
 
+  // A one-of-N setting as compact radio rows (title + one-line explanation), not tall cards
   const renderSaleChoiceCards = (options, selectedValue, onPick) => (
-    <div className="space-y-3">
+    <div className="divide-y divide-gray-100 border border-slate-200">
       {options.map((o) => {
         const selected = selectedValue === o.value;
         return (
@@ -3655,13 +3660,13 @@ const CompanySettings = () => {
             type="button"
             disabled={savingSaleSwitch}
             onClick={() => !selected && onPick(o.value)}
-            className={`block w-full border p-3 text-left transition disabled:opacity-60 ${selected ? "border-[#0B3B2E] bg-[#0B3B2E]/5" : "border-slate-200 hover:border-slate-300"}`}
+            className={`flex w-full items-start gap-2 px-3 py-1.5 text-left transition disabled:opacity-60 ${selected ? "bg-[#EDF5F1]" : "bg-white hover:bg-slate-50"}`}
           >
-            <span className="flex items-center gap-2 text-[12px] font-bold text-slate-800">
-              <span className={`inline-block h-3 w-3 rounded-full border ${selected ? "border-[#0B3B2E] bg-[#0B3B2E]" : "border-slate-300"}`} />
-              {o.title}
+            <span className={`mt-0.5 inline-block h-3 w-3 shrink-0 rounded-full border ${selected ? "border-[#0B3B2E] bg-[#0B3B2E]" : "border-slate-300"}`} />
+            <span className="min-w-0">
+              <span className="block text-[12px] font-bold text-slate-800">{o.title}</span>
+              <span className="block text-[10px] leading-4 text-slate-500">{o.body}</span>
             </span>
-            <span className="mt-1 block pl-5 text-[11px] text-slate-500">{o.body}</span>
           </button>
         );
       })}
@@ -3677,7 +3682,7 @@ const CompanySettings = () => {
     { value: "on_review", title: "Hold for review before confirming", body: "A newly recorded payment is saved as Pending — money already received, but nothing posts to the books and no valid receipt prints until someone with payment-confirmation rights reviews and confirms it." },
   ];
   const renderSaleAgentVisibilityTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Agent Visibility"
         subtitle="Controls what users who are linked to an agent profile can see. Managers and admins always see everything."
@@ -3707,7 +3712,7 @@ const CompanySettings = () => {
     { value: true, title: "Projects with units", body: "You also sell items grouped into projects (plots in an estate, flats in a development). Adds Projects and Units pages, with a sell-through view for each project. Standalone listings keep working." },
   ];
   const renderSaleSellingModeTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Selling Mode"
         subtitle="Choose how this company sells. You can switch at any time: turning it off only hides the pages, and no data is removed."
@@ -3726,7 +3731,7 @@ const CompanySettings = () => {
     { value: true, title: "Selling on behalf of owners", body: "You sell property on behalf of outside owners and need to track the company's own agency commission, recharge expenses to them, and produce an owner statement. Adds the Owners page." },
   ];
   const renderSaleOwnerModeTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Property Owners"
         subtitle="Choose whether this company sells on behalf of outside owners. You can switch at any time: turning it off only hides the page, no data is removed."
@@ -3749,7 +3754,7 @@ const CompanySettings = () => {
     { value: "advocate", label: "Advocate handles WHT" },
   ];
   const renderSaleAdvocateModeTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Conveyancing Advocates"
         subtitle="Choose whether your advocates collect buyer payments into their own trust account before remitting to the company. You can switch at any time: turning it off only hides the page, no data is removed."
@@ -3769,7 +3774,7 @@ const CompanySettings = () => {
             value={saleSettings?.advocateDefaults?.whtHandledBy || "agent"}
             onChange={(v) => saveSaleSwitch("/sale/settings/advocate-defaults", { whtHandledBy: v ?? "agent" }, "Advocate WHT default saved.")}
             options={SALE_ADVOCATE_WHT_OPTIONS}
-            size="md"
+            size="sm"
             className="w-full max-w-sm"
             disabled={savingSaleSwitch}
           />
@@ -3779,7 +3784,7 @@ const CompanySettings = () => {
   );
 
   const renderSaleOwnerCommDefaultsTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Owner Commission Defaults"
         subtitle="The company's own agency commission for selling on an owner's behalf — independent of the broker commission rate. Only meaningful once a project has an owner assigned."
@@ -3804,7 +3809,7 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Commission Rate (%)</label>
             <Input type="number" min="0" step="0.1" value={saleOwnerCommForm.rate}
@@ -3815,7 +3820,7 @@ const CompanySettings = () => {
             <AppSelect value={saleOwnerCommForm.commissionType}
               onChange={(v) => setSaleOwnerCommForm((p) => ({ ...p, commissionType: v ?? "percentage" }))}
               options={SALE_COMMISSION_TYPE_OPTIONS}
-              size="md" />
+              size="sm" />
           </div>
         </div>
       </Card>
@@ -3825,11 +3830,13 @@ const CompanySettings = () => {
   // Shared editor for one payee's tier list (owner or broker) — add/remove rows, no save button of its own
   // (the parent tab saves both lists together).
   const RELEASE_MODE_OPTIONS = [
-    { value: false, title: "Immediate", body: "Commission releases in full as soon as it's approved — today's behavior." },
+    { value: false, title: "Immediate", body: "Commission releases in full as soon as it's approved." },
     { value: true, title: "Staged by payment progress", body: "Commission releases in tiers, as the buyer pays off the deal. Configure the tiers below." },
   ];
+  const setTierList = (key) => (updater) =>
+    setReleaseScheduleForm((p) => ({ ...p, [key]: typeof updater === "function" ? updater(p[key]) : updater }));
   const renderSaleReleaseScheduleTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Commission Received from Payers"
         subtitle="Deposit-only projects: the agency commission a programme or developer pays the company."
@@ -3847,23 +3854,20 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="max-w-sm">
-          <label htmlFor="receipt-wht-rate" className="mb-1 block text-xs font-bold text-slate-700">Tax Withheld by Payers (%)</label>
-          <Input id="receipt-wht-rate" type="number" min="0" max="99" step="0.1" value={receiptWhtRate}
-            onChange={(e) => setReceiptWhtRate(Number(e.target.value || 0))} />
-          <p className="mt-1 text-[10px] text-slate-400">The withholding tax payers usually deduct when they pay the company's commission. It fills the commission receipt form automatically; a payer can have its own rate (Owners → Commission terms) and each receipt can still be changed. Posted to WHT Recoverable — claimable against income tax.</p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label htmlFor="receipt-wht-rate" className="text-xs font-bold text-slate-900">Tax withheld by payers</label>
+          <div className="flex items-center gap-1">
+            <input id="receipt-wht-rate" type="number" min="0" max="99" step="0.1" value={receiptWhtRate}
+              onChange={(e) => setReceiptWhtRate(Number(e.target.value || 0))}
+              className="h-7 w-20 border border-slate-300 bg-white px-2 text-right text-sm font-semibold tabular-nums text-slate-900 outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20" />
+            <span className="text-xs font-bold text-slate-500">%</span>
+          </div>
+          <p className="basis-full text-[10px] text-slate-400">Fills the commission receipt form; a payer can have its own rate (Owners → Commission terms) and each receipt can still be changed. Posted to WHT Recoverable.</p>
         </div>
       </Card>
-      <Card title="Release Mode" subtitle="How commission is recognized as a deal's buyer pays.">
-        {renderSaleChoiceCards(
-          RELEASE_MODE_OPTIONS,
-          releaseScheduleForm.enabled,
-          (enabled) => setReleaseScheduleForm((p) => ({ ...p, enabled })),
-        )}
-      </Card>
       <Card
-        title="Tiers"
-        subtitle="Each tier fires once a deal's cumulative payment progress crosses its threshold. Thresholds must be ascending; a payee's release percentages can't add up to more than 100%."
+        title="Commission Release"
+        subtitle="When commission is recognized as a deal's buyer pays."
         action={
           <ActionButton variant="primary" onClick={async () => {
             setSavingReleaseSchedule(true);
@@ -3885,22 +3889,30 @@ const CompanySettings = () => {
             } catch (err) { toast.error(extractErrorMessage(err)); }
             finally { setSavingReleaseSchedule(false); }
           }} disabled={savingReleaseSchedule}>
-            {savingReleaseSchedule ? <Spinner size="sm" /> : <FaSave />} Save Tiers
+            {savingReleaseSchedule ? <Spinner size="sm" /> : <FaSave />} Save
           </ActionButton>
         }
       >
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-          <TierListEditor
-            tiers={releaseScheduleForm.ownerCommissionTiers}
-            setTiers={(updater) => setReleaseScheduleForm((p) => ({ ...p, ownerCommissionTiers: typeof updater === "function" ? updater(p.ownerCommissionTiers) : updater }))}
-            label="Company (owner) commission tiers"
-          />
-          <TierListEditor
-            tiers={releaseScheduleForm.brokerCommissionTiers}
-            setTiers={(updater) => setReleaseScheduleForm((p) => ({ ...p, brokerCommissionTiers: typeof updater === "function" ? updater(p.brokerCommissionTiers) : updater }))}
-            label="Broker (agent) commission tiers"
-          />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {RELEASE_MODE_OPTIONS.map((o) => (
+            <label key={String(o.value)} className="flex cursor-pointer items-center gap-1.5 text-xs font-bold text-slate-800">
+              <input type="radio" name="release-mode" checked={releaseScheduleForm.enabled === o.value}
+                onChange={() => setReleaseScheduleForm((p) => ({ ...p, enabled: o.value }))}
+                className="h-3.5 w-3.5 accent-[#0B3B2E]" />
+              {o.title}
+            </label>
+          ))}
+          <p className="basis-full text-[10px] text-slate-400">{RELEASE_MODE_OPTIONS.find((o) => o.value === releaseScheduleForm.enabled)?.body}</p>
         </div>
+        {releaseScheduleForm.enabled && (
+          <>
+            <p className="mt-3 mb-2 text-[10px] text-slate-500">Each tier fires once a deal's cumulative payment crosses its threshold. Thresholds must go up; a payee's releases can't total more than 100%.</p>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <TierListEditor tiers={releaseScheduleForm.ownerCommissionTiers} setTiers={setTierList("ownerCommissionTiers")} label="Company (owner) commission" />
+              <TierListEditor tiers={releaseScheduleForm.brokerCommissionTiers} setTiers={setTierList("brokerCommissionTiers")} label="Broker (agent) commission" />
+            </div>
+          </>
+        )}
       </Card>
     </div>
   );
@@ -3917,7 +3929,7 @@ const CompanySettings = () => {
   const offerLetterPreviewSplit = splitOnChargesTable(offerLetterBody);
 
   const renderSaleOfferLetterTemplateTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Offer Letter Template"
         subtitle="One continuous document, read top to bottom like a real letter. The itemized charges and total payable are always system-generated — the {chargesTable} marker just says where they go; move it anywhere, but don't delete it."
@@ -3935,7 +3947,7 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-700">Document Body</label>
@@ -3995,7 +4007,7 @@ const CompanySettings = () => {
   const saleAgreementPreviewSplit = splitOnPaymentSchedule(saleAgreementBody);
 
   const renderSaleAgreementTemplateTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
         This default wording is a starting draft, not legal advice. Have your own advocate review and approve this
         template before relying on it for a real signed Sale Agreement.
@@ -4017,7 +4029,7 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-700">Document Body</label>
@@ -4074,7 +4086,7 @@ const CompanySettings = () => {
     { value: "both",  label: "Both SMS and Email" },
   ];
   const renderSaleTargetsAndRemindersTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card
         title="Sales Targets"
         subtitle="Revenue goals shown against actual collections on the Property Sales dashboard. Leave either blank to hide that comparison."
@@ -4092,7 +4104,7 @@ const CompanySettings = () => {
           </ActionButton>
         }
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Monthly Revenue Target (KES)</label>
             <Input type="number" min="0" step="1" placeholder="Leave blank for none" value={salesTargetsForm.monthlyRevenue}
@@ -4142,7 +4154,7 @@ const CompanySettings = () => {
   const setInvPOSVal = (key) => (e) => setInvPOS(key)(e.target.type === "checkbox" ? e.target.checked : e.target.value);
 
   const renderInvPOSTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {dirtyInvPOS && (
         <div className="flex items-center justify-between gap-3 border border-amber-200 bg-amber-50 px-3 py-2">
           <span className="text-[11px] font-semibold text-amber-700">You have unsaved changes</span>
@@ -4175,7 +4187,7 @@ const CompanySettings = () => {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Decimal Places</label>
-                <select className="w-full border border-slate-300 bg-white px-3 py-2 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                <select className="h-7 w-full border border-slate-300 bg-white px-2.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                   value={invPOSForm.decimalPlaces} onChange={setInvPOSVal("decimalPlaces")}>
                   <option value={0}>0</option>
                   <option value={2}>2</option>
@@ -4197,17 +4209,17 @@ const CompanySettings = () => {
           </Card>
 
           <Card title="Receipt Printing">
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Receipt Header</label>
-                <textarea rows={3} className="w-full resize-none border border-slate-300 bg-white px-3 py-2 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                <textarea rows={3} className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                   value={invPOSForm.receiptHeader} onChange={setInvPOSVal("receiptHeader")}
                   placeholder="Business name, address, phone — appears at top of receipt" />
                 <p className="mt-0.5 text-[10px] text-slate-400">Leave blank to use company name from settings.</p>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Receipt Footer</label>
-                <textarea rows={2} className="w-full resize-none border border-slate-300 bg-white px-3 py-2 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                <textarea rows={2} className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                   value={invPOSForm.receiptFooter} onChange={setInvPOSVal("receiptFooter")}
                   placeholder="e.g. Thank you for your business!" />
               </div>
@@ -4227,7 +4239,7 @@ const CompanySettings = () => {
           </Card>
 
           <Card title="Tax / Fiscal Compliance">
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">VAT Registration PIN</label>
                 <Input value={invPOSForm.vatPIN} onChange={setInvPOSVal("vatPIN")} placeholder="e.g. P051234567B" />
@@ -4250,7 +4262,7 @@ const CompanySettings = () => {
   );
 
   const renderCWOperationsTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {dirtyCW && (
         <div className="flex items-center justify-between gap-3 border border-amber-200 bg-amber-50 px-3 py-2">
           <span className="text-[11px] font-semibold text-amber-700">You have unsaved changes</span>
@@ -4268,7 +4280,7 @@ const CompanySettings = () => {
           <Card title="Queue Display" subtitle="Name shown on the customer-facing TV screen."
             action={<ActionButton variant="primary" onClick={saveCWSettings} disabled={savingCW}>{savingCW ? <Spinner size="sm" /> : <FaSave />} Save</ActionButton>}
           >
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Display name (max 60 chars)</label>
                 <Input value={cwQueueDisplayName} maxLength={60}
@@ -4321,7 +4333,7 @@ const CompanySettings = () => {
           </Card>
 
           <Card title="Discount Policy" subtitle="Controls when and how much discount staff can apply on a job.">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Minimum job price for discount (KES)</label>
                 <Input type="number" min="0" step="1" value={cwDiscountMinJobPrice}
@@ -4338,22 +4350,22 @@ const CompanySettings = () => {
           </Card>
 
           <Card title="Default Cashbooks by Payment Method" subtitle="Auto-selected when recording a payment.">
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-2">
               {CW_METHODS.map((method) => (
                 <AppSelect key={method} label={CW_METHOD_LABELS[method]}
                   value={cwDefaults[method]}
                   onChange={(v) => { setCwDefaults((p) => ({ ...p, [method]: v ?? "" })); setDirtyCW(true); }}
                   options={cwCashbookOptions}
-                  placeholder="— No default —" clearable searchable size="md" />
+                  placeholder="— No default —" clearable searchable size="sm" />
               ))}
             </div>
           </Card>
 
           <Card title="Damage Recovery" subtitle="Default mode for recovering staff damages through commission payouts.">
-            <div className="space-y-4">
+            <div className="space-y-3">
               <AppSelect label="Default recovery mode" value={cwDmgMode}
                 onChange={(v) => { setCwDmgMode(v ?? "full"); setCwDmgValue(""); setDirtyCW(true); }}
-                options={CW_DAMAGE_MODE_OPTIONS} size="md" />
+                options={CW_DAMAGE_MODE_OPTIONS} size="sm" />
               {cwDmgMode === "percent" && (
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">Default deduction rate (%)</label>
@@ -4373,8 +4385,8 @@ const CompanySettings = () => {
           </Card>
 
           <Card title="Staff Savings Scheme" subtitle="A daily rate accrued per staff member and deducted from their next commission payout.">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between border border-slate-200 bg-slate-50 px-4 py-3">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border border-slate-200 bg-slate-50 px-3 py-2">
                 <div>
                   <p className="text-xs font-bold text-slate-800">Savings scheme</p>
                   <p className="text-[10px] text-slate-400">{cwSavingsEnabled ? "Active — accrues daily, deducted at next payout" : "Disabled — no accrual or deductions will be made"}</p>
@@ -4401,60 +4413,43 @@ const CompanySettings = () => {
   // Real payroll-component records live on the full HR Setup page — this is a read-only summary
   // with a deep link there, not a duplicate CRUD surface (same reasoning as removing the old
   // Car Wash SMS Templates tab in favour of the one unified Company Setup → SMS Templates page).
+  // Read-only HR summaries (managed on their own HR pages): one standard table, first 8 rows, deep link
+  const renderHrPreview = ({ title, subtitle, manageLabel, to, rows, columns, cells, emptyText, moreText }) => (
+    <Card
+      flush
+      title={title}
+      subtitle={subtitle}
+      action={<HeaderButton variant="outline" onClick={() => navigate(to)}>{manageLabel} <FaArrowRight size={8} /></HeaderButton>}
+    >
+      {loadingHr && rows.length === 0 ? (
+        <div className="px-3 py-4 text-center text-[11px] text-slate-400">Loading…</div>
+      ) : (
+        <SettingsTable columns={columns} empty={rows.length === 0 ? emptyText : null}>
+          {rows.slice(0, 8).map((r, i) => <tr key={r._id || i} className={settingsRowClass(i)}>{cells(r)}</tr>)}
+        </SettingsTable>
+      )}
+      {rows.length > 8 && <p className="border-t border-gray-100 px-3 py-1.5 text-[10px] text-slate-400">+{rows.length - 8} more — {moreText}</p>}
+    </Card>
+  );
+
   const renderHrPayrollComponentsTab = () => {
-    const allowances = hrPayComponents.filter((c) => c.type === "allowance");
-    const deductions = hrPayComponents.filter((c) => c.type === "deduction");
+    const allowances = hrPayComponents.filter((c) => c.type === "allowance").length;
     const activeCount = hrPayComponents.filter((c) => c.isActive).length;
-    return (
-      <Card
-        title="Payroll Components"
-        subtitle="Allowances and deductions used when building payslips."
-        action={
-          <ActionButton variant="primary" onClick={() => navigate("/hr/setup?tab=payroll")}>
-            Manage in HR Setup <FaArrowRight size={10} />
-          </ActionButton>
-        }
-      >
-        {loadingHr ? (
-          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
-        ) : hrPayComponents.length === 0 ? (
-          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No payroll components configured yet.</div>
-        ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-3">
-              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
-                <p className="text-lg font-black text-slate-800">{hrPayComponents.length}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Total</p>
-              </div>
-              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
-                <p className="text-lg font-black text-slate-800">{allowances.length} / {deductions.length}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Allowances / Deductions</p>
-              </div>
-              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
-                <p className="text-lg font-black text-emerald-700">{activeCount}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Active</p>
-              </div>
-            </div>
-            <div className="divide-y divide-slate-100 border border-slate-200">
-              {hrPayComponents.slice(0, 8).map((c) => (
-                <div key={c._id} className="flex items-center justify-between gap-3 px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-bold text-slate-800">{c.name}</p>
-                    <p className="text-[10px] text-slate-400">{c.type === "allowance" ? "Allowance" : "Deduction"} · {c.code}</p>
-                  </div>
-                  <span className={`shrink-0 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${c.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
-                    {c.isActive ? "Active" : "Inactive"}
-                  </span>
-                </div>
-              ))}
-            </div>
-            {hrPayComponents.length > 8 && (
-              <p className="text-[10px] text-slate-400">+{hrPayComponents.length - 8} more — manage the full list in HR Setup.</p>
-            )}
-          </div>
-        )}
-      </Card>
-    );
+    return renderHrPreview({
+      title: "Payroll Components",
+      subtitle: `${hrPayComponents.length} total · ${allowances} allowances · ${hrPayComponents.length - allowances} deductions · ${activeCount} active`,
+      manageLabel: "Manage in HR Setup", to: "/hr/setup?tab=payroll",
+      rows: hrPayComponents, emptyText: "No payroll components configured yet.", moreText: "manage the full list in HR Setup.",
+      columns: ["Name", { label: "Code", width: "20%" }, { label: "Type", width: "20%" }, { label: "Status", width: "100px" }],
+      cells: (c) => (
+        <>
+          <td className={`${tdClass} font-semibold text-slate-900`}>{c.name}</td>
+          <td className={`${tdClass} font-mono text-slate-600`}>{c.code || "—"}</td>
+          <td className={`${tdClass} text-slate-600`}>{c.type === "allowance" ? "Allowance" : "Deduction"}</td>
+          <td className="px-3 py-1.5"><StatusPill active={!!c.isActive} /></td>
+        </>
+      ),
+    });
   };
 
   const renderHrStatutoryTab = () => {
@@ -4469,33 +4464,32 @@ const CompanySettings = () => {
     ] : [];
     return (
       <Card
+        flush
         title="Statutory Rates"
         subtitle="PAYE, SHA, NSSF and Housing Levy rates used in payroll calculations."
         action={
-          <ActionButton variant="primary" onClick={() => navigate("/hr/setup?tab=statutory")}>
-            Manage in HR Setup <FaArrowRight size={10} />
-          </ActionButton>
+          <HeaderButton variant="outline" onClick={() => navigate("/hr/setup?tab=statutory")}>Manage in HR Setup <FaArrowRight size={8} /></HeaderButton>
         }
       >
-        {loadingHr ? (
-          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
+        {loadingHr && !s ? (
+          <div className="px-3 py-4 text-center text-[11px] text-slate-400">Loading…</div>
         ) : !s ? (
-          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No statutory configuration saved yet.</div>
+          <div className="px-3 py-4 text-center text-[11px] text-slate-400">No statutory configuration saved yet.</div>
         ) : (
           <>
             {s._isDefault && (
-              <div className="mb-3 border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-700">
+              <div className="border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-700">
                 Using system default rates — nothing has been customised for this company yet.
               </div>
             )}
-            <div className="grid grid-cols-2 gap-3">
-              {rows.map((r) => (
-                <div key={r.label} className="border border-slate-200 bg-slate-50 px-3 py-2.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{r.label}</p>
-                  <p className="mt-0.5 text-sm font-black text-slate-800">{r.value}</p>
-                </div>
+            <SettingsTable columns={["Rate", { label: "Value", align: "right" }]}>
+              {rows.map((r, i) => (
+                <tr key={r.label} className={settingsRowClass(i)}>
+                  <td className={`${tdClass} text-slate-700`}>{r.label}</td>
+                  <td className="px-3 py-1.5 text-right font-bold tabular-nums text-slate-900">{r.value}</td>
+                </tr>
               ))}
-            </div>
+            </SettingsTable>
           </>
         )}
       </Card>
@@ -4504,122 +4498,50 @@ const CompanySettings = () => {
 
   // Same read-only-summary-with-deep-link pattern as Payroll Components/Statutory Rates above —
   // these three already have full CRUD pages under HR, just weren't discoverable from Settings.
-  const renderHrLeaveTypesTab = () => (
-    <Card
-      title="Leave Types"
-      subtitle="Leave categories, annual allowance, carryover and eligibility rules used across HR."
-      action={
-        <ActionButton variant="primary" onClick={() => navigate("/hr/leave/types")}>
-          Manage Leave Types <FaArrowRight size={10} />
-        </ActionButton>
-      }
-    >
-      {loadingHr ? (
-        <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
-      ) : hrLeaveTypes.length === 0 ? (
-        <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No leave types configured yet.</div>
-      ) : (
-        <div className="divide-y divide-slate-100 border border-slate-200">
-          {hrLeaveTypes.slice(0, 8).map((lt) => (
-            <div key={lt._id} className="flex items-center justify-between gap-3 px-3 py-2">
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-slate-800">{lt.name}</p>
-                <p className="text-[10px] text-slate-400">{lt.daysPerYear ?? 0} days/yr · {lt.isPaid ? "Paid" : "Unpaid"}</p>
-              </div>
-              <span className={`shrink-0 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${lt.isActive !== false ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
-                {lt.isActive !== false ? "Active" : "Inactive"}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-      {hrLeaveTypes.length > 8 && (
-        <p className="mt-2 text-[10px] text-slate-400">+{hrLeaveTypes.length - 8} more — manage the full list under Leave Types.</p>
-      )}
-    </Card>
-  );
+  const renderHrLeaveTypesTab = () => renderHrPreview({
+    title: "Leave Types",
+    subtitle: `${hrLeaveTypes.length} types — allowance, carryover and eligibility used across HR`,
+    manageLabel: "Manage Leave Types", to: "/hr/leave/types",
+    rows: hrLeaveTypes, emptyText: "No leave types configured yet.", moreText: "manage the full list under Leave Types.",
+    columns: ["Name", { label: "Days / year", align: "right", width: "15%" }, { label: "Pay", width: "15%" }, { label: "Status", width: "100px" }],
+    cells: (lt) => (
+      <>
+        <td className={`${tdClass} font-semibold text-slate-900`}>{lt.name}</td>
+        <td className={`${tdClass} text-right tabular-nums text-slate-700`}>{lt.daysPerYear ?? 0}</td>
+        <td className={`${tdClass} text-slate-600`}>{lt.isPaid ? "Paid" : "Unpaid"}</td>
+        <td className="px-3 py-1.5"><StatusPill active={lt.isActive !== false} /></td>
+      </>
+    ),
+  });
 
-  const renderHrAppraisalCyclesTab = () => (
-    <Card
-      title="Appraisal Cycles"
-      subtitle="Performance review cycles and their status."
-      action={
-        <ActionButton variant="primary" onClick={() => navigate("/hr/appraisals/cycles")}>
-          Manage Appraisal Cycles <FaArrowRight size={10} />
-        </ActionButton>
-      }
-    >
-      {loadingHr ? (
-        <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
-      ) : hrAppraisalCycles.length === 0 ? (
-        <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No appraisal cycles configured yet.</div>
-      ) : (
-        <div className="divide-y divide-slate-100 border border-slate-200">
-          {hrAppraisalCycles.slice(0, 8).map((c) => (
-            <div key={c._id} className="flex items-center justify-between gap-3 px-3 py-2">
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-slate-800">{c.name || `${c.year || ""}`}</p>
-                <p className="text-[10px] text-slate-400">{c.year ?? "—"}</p>
-              </div>
-              <span className="shrink-0 bg-slate-100 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-slate-600">
-                {c.status || "—"}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-      {hrAppraisalCycles.length > 8 && (
-        <p className="mt-2 text-[10px] text-slate-400">+{hrAppraisalCycles.length - 8} more — manage the full list under Appraisal Cycles.</p>
-      )}
-    </Card>
-  );
+  const renderHrAppraisalCyclesTab = () => renderHrPreview({
+    title: "Appraisal Cycles",
+    subtitle: `${hrAppraisalCycles.length} cycles — performance review periods and their status`,
+    manageLabel: "Manage Appraisal Cycles", to: "/hr/appraisals/cycles",
+    rows: hrAppraisalCycles, emptyText: "No appraisal cycles configured yet.", moreText: "manage the full list under Appraisal Cycles.",
+    columns: ["Name", { label: "Year", width: "15%" }, { label: "Status", width: "120px" }],
+    cells: (c) => (
+      <>
+        <td className={`${tdClass} font-semibold text-slate-900`}>{c.name || `${c.year || ""}`}</td>
+        <td className={`${tdClass} tabular-nums text-slate-600`}>{c.year ?? "—"}</td>
+        <td className="px-3 py-1.5"><span className="border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-black uppercase text-slate-600">{c.status || "—"}</span></td>
+      </>
+    ),
+  });
 
-  const renderHrKpiLibraryTab = () => {
-    const activeCount = hrKpis.filter((k) => k.isActive !== false).length;
-    return (
-      <Card
-        title="KPI Library"
-        subtitle="Reusable KPIs available to staff appraisals."
-        action={
-          <ActionButton variant="primary" onClick={() => navigate("/hr/appraisals/kpis")}>
-            Manage KPI Library <FaArrowRight size={10} />
-          </ActionButton>
-        }
-      >
-        {loadingHr ? (
-          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">Loading…</div>
-        ) : hrKpis.length === 0 ? (
-          <div className="flex h-28 items-center justify-center text-slate-400 text-sm">No KPIs configured yet.</div>
-        ) : (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
-                <p className="text-lg font-black text-slate-800">{hrKpis.length}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Total KPIs</p>
-              </div>
-              <div className="border border-slate-200 bg-slate-50 px-3 py-2.5 text-center">
-                <p className="text-lg font-black text-emerald-700">{activeCount}</p>
-                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Active</p>
-              </div>
-            </div>
-            <div className="divide-y divide-slate-100 border border-slate-200">
-              {hrKpis.slice(0, 8).map((k) => (
-                <div key={k._id} className="flex items-center justify-between gap-3 px-3 py-2">
-                  <p className="truncate text-xs font-bold text-slate-800">{k.name}</p>
-                  <span className={`shrink-0 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${k.isActive !== false ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
-                    {k.isActive !== false ? "Active" : "Inactive"}
-                  </span>
-                </div>
-              ))}
-            </div>
-            {hrKpis.length > 8 && (
-              <p className="text-[10px] text-slate-400">+{hrKpis.length - 8} more — manage the full list in the KPI Library.</p>
-            )}
-          </div>
-        )}
-      </Card>
-    );
-  };
+  const renderHrKpiLibraryTab = () => renderHrPreview({
+    title: "KPI Library",
+    subtitle: `${hrKpis.length} KPIs · ${hrKpis.filter((k) => k.isActive !== false).length} active — reusable in staff appraisals`,
+    manageLabel: "Manage KPI Library", to: "/hr/appraisals/kpis",
+    rows: hrKpis, emptyText: "No KPIs configured yet.", moreText: "manage the full list in the KPI Library.",
+    columns: ["KPI", { label: "Status", width: "100px" }],
+    cells: (k) => (
+      <>
+        <td className={`${tdClass} font-semibold text-slate-900`}>{k.name}</td>
+        <td className="px-3 py-1.5"><StatusPill active={k.isActive !== false} /></td>
+      </>
+    ),
+  });
 
   const openAddHoliday = () => {
     setEditingHolidayId("");
@@ -4677,60 +4599,37 @@ const CompanySettings = () => {
   const renderHrHolidaysTab = () => {
     const active = holidays.filter((h) => h.isActive !== false).length;
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-2">
-          <span className="text-xs text-slate-500">{active} active · {holidays.length - active} inactive</span>
-          <button onClick={openAddHoliday} className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127]">
-            <FaPlus className="text-[10px]" /> Add Holiday
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
-          <p className="mb-3 text-[11px] text-slate-500">Excluded from leave day counts when an employee applies for leave spanning one of these dates.</p>
-          {loadingHolidays ? (
-            <div className="flex h-32 items-center justify-center text-sm text-slate-400">Loading…</div>
-          ) : holidays.length === 0 ? (
-            <div className="flex h-32 items-center justify-center text-sm text-slate-400">No public holidays configured yet.</div>
-          ) : (
-            <table className="w-full text-[11px] border-collapse">
-              <thead>
-                <tr className="bg-[#0B3B2E] text-white">
-                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Name</th>
-                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Date</th>
-                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Recurring</th>
-                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Status</th>
-                  <th className="px-3 py-1.5 text-left font-bold">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {holidays.map((h, idx) => (
-                  <tr key={h._id} className={`border-b border-gray-100 ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-900">{h.name}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{h.date ? new Date(h.date).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "—"}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{h.recurringYearly ? "Every year" : "This date only"}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100">
-                      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${h.isActive !== false ? "border-emerald-200 bg-emerald-100 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
-                        {h.isActive !== false ? "Active" : "Inactive"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-1.5">
-                      <div className="flex items-center gap-1">
-                        <button onClick={() => openEditHoliday(h)} className="rounded px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100">Edit</button>
-                        <button
-                          onClick={() => toggleHolidayActive(h)}
-                          className={`rounded px-2 py-1 text-[10px] font-bold ${h.isActive !== false ? "text-amber-600 hover:bg-amber-50" : "text-emerald-600 hover:bg-emerald-50"}`}
-                        >
-                          {h.isActive !== false ? "Disable" : "Reactivate"}
-                        </button>
-                        <button onClick={() => deleteHoliday(h)} className="rounded px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50">Delete</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+      <Card
+        flush
+        title="Public Holidays"
+        subtitle={`${active} active${holidays.length - active ? ` · ${holidays.length - active} inactive` : ""} — excluded from leave day counts`}
+        action={<HeaderButton onClick={openAddHoliday}><FaPlus size={8} /> Add Holiday</HeaderButton>}
+      >
+        {loadingHolidays && holidays.length === 0 ? (
+          <div className="px-3 py-4 text-center text-[11px] text-slate-400">Loading…</div>
+        ) : (
+          <SettingsTable
+            columns={["Name", "Date", "Recurring", { label: "Status", width: "100px" }, { label: "Actions", width: "96px" }]}
+            empty={holidays.length === 0 ? "No public holidays configured yet." : null}
+          >
+            {holidays.map((h, idx) => (
+              <tr key={h._id} className={settingsRowClass(idx)}>
+                <td className={`${tdClass} font-semibold text-slate-900`}>{h.name}</td>
+                <td className={`${tdClass} tabular-nums text-slate-600`}>{h.date ? new Date(h.date).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "—"}</td>
+                <td className={`${tdClass} text-slate-600`}>{h.recurringYearly ? "Every year" : "This date only"}</td>
+                <td className={tdClass}><StatusPill active={h.isActive !== false} /></td>
+                <td className="px-2 py-1">
+                  <div className="flex items-center gap-0.5">
+                    <IconAction icon={FaEdit} title="Edit" onClick={() => openEditHoliday(h)} />
+                    <IconAction icon={h.isActive !== false ? FaToggleOn : FaToggleOff} title={h.isActive !== false ? "Disable" : "Reactivate"} onClick={() => toggleHolidayActive(h)} />
+                    <IconAction icon={FaTrash} title="Delete" danger onClick={() => deleteHoliday(h)} />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </SettingsTable>
+        )}
+      </Card>
     );
   };
 
@@ -4763,65 +4662,43 @@ const CompanySettings = () => {
   const renderRolesTab = () => {
     const active = rolesList.filter((r) => r.isActive !== false).length;
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-2">
-          <span className="text-xs text-slate-500">{active} active · {rolesList.length - active} inactive</span>
-          <button onClick={openAddRole} className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127]">
-            <FaPlus className="text-[10px]" /> Add Role
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
-          <p className="mb-3 text-[11px] text-slate-500">A role is a named set of permissions you can apply to any user under Users → Add/Edit User. Applying a role copies its permissions onto that user — editing the role afterwards does not retroactively change users who already have it.</p>
-          {loadingRoles ? (
-            <div className="flex h-32 items-center justify-center text-sm text-slate-400">Loading…</div>
-          ) : rolesList.length === 0 ? (
-            <div className="flex h-32 items-center justify-center text-sm text-slate-400">No roles configured yet.</div>
-          ) : (
-            <table className="w-full text-[11px] border-collapse">
-              <thead>
-                <tr className="bg-[#0B3B2E] text-white">
-                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Name</th>
-                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Description</th>
-                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Status</th>
-                  <th className="px-3 py-1.5 text-left font-bold">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rolesList.map((r, idx) => (
-                  <tr key={r._id} className={`border-b border-gray-100 ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-900">{r.name}</td>
-                    <td className="max-w-[320px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-500">{r.description || "—"}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100">
-                      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${r.isActive !== false ? "border-emerald-200 bg-emerald-100 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
-                        {r.isActive !== false ? "Active" : "Inactive"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-1.5">
-                      <div className="flex items-center gap-1">
-                        <button onClick={() => openEditRole(r)} className="rounded px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100">Edit</button>
-                        <button
-                          onClick={() => toggleRoleActive(r)}
-                          className={`rounded px-2 py-1 text-[10px] font-bold ${r.isActive !== false ? "text-amber-600 hover:bg-amber-50" : "text-emerald-600 hover:bg-emerald-50"}`}
-                        >
-                          {r.isActive !== false ? "Disable" : "Reactivate"}
-                        </button>
-                        <button onClick={() => deleteRole(r)} className="rounded px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50">Delete</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+      <Card
+        flush
+        title="Roles"
+        subtitle={`${active} active${rolesList.length - active ? ` · ${rolesList.length - active} inactive` : ""} — a named set of permissions you apply to users (Users → Add/Edit User); editing a role doesn't change users who already have it`}
+        action={<HeaderButton onClick={openAddRole}><FaPlus size={8} /> Add Role</HeaderButton>}
+      >
+        {loadingRoles && rolesList.length === 0 ? (
+          <div className="px-3 py-4 text-center text-[11px] text-slate-400">Loading…</div>
+        ) : (
+          <SettingsTable
+            columns={[{ label: "Name", width: "25%" }, "Description", { label: "Status", width: "100px" }, { label: "Actions", width: "96px" }]}
+            empty={rolesList.length === 0 ? "No roles configured yet." : null}
+          >
+            {rolesList.map((r, idx) => (
+              <tr key={r._id} className={settingsRowClass(idx)}>
+                <td className={`${tdClass} font-semibold text-slate-900`}>{r.name}</td>
+                <td className={`${tdClass} max-w-[420px] truncate text-slate-500`}>{r.description || "—"}</td>
+                <td className={tdClass}><StatusPill active={r.isActive !== false} /></td>
+                <td className="px-2 py-1">
+                  <div className="flex items-center gap-0.5">
+                    <IconAction icon={FaEdit} title="Edit" onClick={() => openEditRole(r)} />
+                    <IconAction icon={r.isActive !== false ? FaToggleOn : FaToggleOff} title={r.isActive !== false ? "Disable" : "Reactivate"} onClick={() => toggleRoleActive(r)} />
+                    <IconAction icon={FaTrash} title="Delete" danger onClick={() => deleteRole(r)} />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </SettingsTable>
+        )}
+      </Card>
     );
   };
 
   // Email/SMS provider profiles and per-recipient templates are edited on their own dedicated
   // pages — this is a lightweight entry point so they're reachable from Operational Settings too.
   const renderCommunicationsTab = () => (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card title="Email Settings" subtitle="SMTP profiles and per-recipient email templates.">
         <ActionButton variant="primary" onClick={() => navigate("/communications/email")}>
           Manage Email Settings <FaArrowRight size={10} />
@@ -4836,58 +4713,38 @@ const CompanySettings = () => {
   );
 
   const renderPenaltyRulesTab = () => {
-    const active = penaltyRules.filter(r => r.active !== false).length;
+    const active = penaltyRules.filter((r) => r.active !== false).length;
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/80 px-4 py-2">
-          <span className="text-xs text-slate-500">{active} active · {penaltyRules.length - active} inactive</span>
-          <button onClick={() => { setEditingPenaltyRuleId(""); setPenaltyRuleForm(defaultPenaltyRuleForm); setShowPenaltyRuleModal(true); }}
-            className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127]">
-            <FaPlus className="text-[10px]" /> Add Rule
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto">
-          {penaltyRules.length === 0 ? (
-            <div className="flex h-40 items-center justify-center text-sm text-slate-500">No late payment rules configured yet.</div>
-          ) : (
-            <table className="w-full text-[11px] border-collapse">
-              <thead className="sticky top-0 z-10">
-                <tr className="bg-[#0B3B2E] text-white">
-                  {["Rule Name","Calc Type","Rate","Grace Days","Frequency","Posting Account","Status","Actions"].map((h,i,arr) => (
-                    <th key={h} className={`px-3 py-1 text-left font-bold ${i < arr.length-1 ? 'border-r border-white/10' : ''}`}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {penaltyRules.map((rule, idx) => {
-                  const isActive = rule.active !== false;
-                  return (
-                    <tr key={rule._id} className={`border-b border-gray-100 ${idx % 2 === 0 ? 'bg-white hover:bg-blue-50/40' : 'bg-slate-50/60 hover:bg-blue-50/40'}`}>
-                      <td className="px-3 py-1 border-r border-gray-100 font-medium text-slate-900">{rule.ruleName || "—"}</td>
-                      <td className="px-3 py-1 border-r border-gray-100 text-slate-600 capitalize">{String(rule.calculationType || "").replace(/_/g," ")}</td>
-                      <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{rule.rateOrAmount ?? "—"}</td>
-                      <td className="px-3 py-1 border-r border-gray-100 text-center text-slate-600">{rule.graceDays ?? 0}</td>
-                      <td className="px-3 py-1 border-r border-gray-100 capitalize text-slate-600">{rule.repeatFrequency || "manual"}</td>
-                      <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{rule.postingAccount?.name || "—"}</td>
-                      <td className="px-3 py-1 border-r border-gray-100">
-                        <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${isActive ? "border-emerald-200 bg-emerald-100 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
-                          {isActive ? "Active" : "Inactive"}
-                        </span>
-                      </td>
-                      <td className="px-3 py-1">
-                        <div className="flex items-center gap-1">
-                          <button onClick={() => { setEditingPenaltyRuleId(rule._id); setPenaltyRuleForm(mapPenaltyRuleToForm(rule)); setShowPenaltyRuleModal(true); }}
-                            className="rounded px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100">Edit</button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+      <Card
+        flush
+        title="Late Penalty Rules"
+        subtitle={`${active} active${penaltyRules.length - active ? ` · ${penaltyRules.length - active} inactive` : ""} — charged on overdue rent after the grace days`}
+        action={
+          <HeaderButton onClick={() => { setEditingPenaltyRuleId(""); setPenaltyRuleForm(defaultPenaltyRuleForm); setShowPenaltyRuleModal(true); }}>
+            <FaPlus size={8} /> Add Rule
+          </HeaderButton>
+        }
+      >
+        <SettingsTable
+          columns={["Rule Name", "Calc Type", { label: "Rate", align: "right" }, { label: "Grace Days", align: "right" }, "Frequency", "Posting Account", { label: "Status", width: "100px" }, { label: "Actions", width: "64px" }]}
+          empty={penaltyRules.length === 0 ? "No late payment rules configured yet." : null}
+        >
+          {penaltyRules.map((rule, idx) => (
+            <tr key={rule._id} className={settingsRowClass(idx)}>
+              <td className={`${tdClass} font-semibold text-slate-900`}>{rule.ruleName || "—"}</td>
+              <td className={`${tdClass} capitalize text-slate-600`}>{String(rule.calculationType || "").replace(/_/g, " ")}</td>
+              <td className={`${tdClass} text-right tabular-nums text-slate-700`}>{rule.rateOrAmount ?? "—"}</td>
+              <td className={`${tdClass} text-right tabular-nums text-slate-700`}>{rule.graceDays ?? 0}</td>
+              <td className={`${tdClass} capitalize text-slate-600`}>{rule.repeatFrequency || "manual"}</td>
+              <td className={`${tdClass} text-slate-600`}>{rule.postingAccount?.name || "—"}</td>
+              <td className={tdClass}><StatusPill active={rule.active !== false} /></td>
+              <td className="px-2 py-1">
+                <IconAction icon={FaEdit} title="Edit" onClick={() => { setEditingPenaltyRuleId(rule._id); setPenaltyRuleForm(mapPenaltyRuleToForm(rule)); setShowPenaltyRuleModal(true); }} />
+              </td>
+            </tr>
+          ))}
+        </SettingsTable>
+      </Card>
     );
   };
 
@@ -4896,7 +4753,7 @@ const CompanySettings = () => {
 
     if (tabKey === "utilities") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="Electricity" />
@@ -4914,7 +4771,7 @@ const CompanySettings = () => {
               { value: "service_charge", label: "Service charge" },
               { value: "maintenance", label: "Maintenance" },
             ]}
-            size="md"
+            size="sm"
           />
         </div>
       );
@@ -4922,12 +4779,12 @@ const CompanySettings = () => {
 
     if (tabKey === "periods") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="Monthly" />
           </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">Duration in Months *</label>
               <Input type="number" min="1" value={formData.durationInMonths || 1} onChange={(e) => setFormData((prev) => ({ ...prev, durationInMonths: Number(e.target.value || 0) }))} />
@@ -4943,12 +4800,12 @@ const CompanySettings = () => {
 
     if (tabKey === "deposits") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="Security Deposit" />
           </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">Code</label>
               <Input value={formData.code || ""} onChange={(e) => setFormData((prev) => ({ ...prev, code: e.target.value.toUpperCase() }))} placeholder="SECURITY" />
@@ -4963,7 +4820,7 @@ const CompanySettings = () => {
               type="checkbox"
               checked={formData.refundable !== false}
               onChange={(e) => setFormData((prev) => ({ ...prev, refundable: e.target.checked }))}
-              className="h-4 w-4 rounded border-slate-300"
+              className="h-4 w-4 border-slate-300"
             />
             Refundable deposit
           </label>
@@ -4977,7 +4834,7 @@ const CompanySettings = () => {
 
     if (tabKey === "unitTypes") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="Studio" />
@@ -4995,7 +4852,7 @@ const CompanySettings = () => {
               { value: "commercial", label: "Commercial" },
               { value: "mixed", label: "Mixed" },
             ]}
-            size="md"
+            size="sm"
           />
         </div>
       );
@@ -5003,7 +4860,7 @@ const CompanySettings = () => {
 
     if (tabKey === "maintenanceCategories") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="Plumbing" />
@@ -5022,7 +4879,7 @@ const CompanySettings = () => {
               { value: "high", label: "High" },
               { value: "critical", label: "Critical" },
             ]}
-            size="md"
+            size="sm"
           />
         </div>
       );
@@ -5030,7 +4887,7 @@ const CompanySettings = () => {
 
     if (tabKey === "saleStages") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Stage Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. Qualified" />
@@ -5041,7 +4898,7 @@ const CompanySettings = () => {
 
     if (tabKey === "saleSources") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Source Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. Walk In" />
@@ -5052,7 +4909,7 @@ const CompanySettings = () => {
 
     if (tabKey === "saleCustomerTypes") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Type Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. Investor" />
@@ -5067,7 +4924,7 @@ const CompanySettings = () => {
 
     if (tabKey === "saleCommTemplates") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. New lead welcome SMS" />
@@ -5078,14 +4935,14 @@ const CompanySettings = () => {
               value={formData.channel || "sms"}
               onChange={(v) => setFormData((prev) => ({ ...prev, channel: v ?? "sms" }))}
               options={SALE_COMM_CHANNEL_OPTIONS}
-              size="md"
+              size="sm"
             />
             <AppSelect
               label="Context"
               value={formData.context || "lead"}
               onChange={(v) => setFormData((prev) => ({ ...prev, context: v ?? "lead" }))}
               options={SALE_COMM_CONTEXT_OPTIONS}
-              size="md"
+              size="sm"
             />
           </div>
           {formData.channel === "email" && (
@@ -5116,7 +4973,7 @@ const CompanySettings = () => {
 
     if (tabKey === "saleChargeTypes") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. Water Deposit" />
@@ -5143,14 +5000,14 @@ const CompanySettings = () => {
               { value: "deposit_liability", label: "Deposit Held (refundable, not revenue)" },
               { value: "fee_income", label: "Fee Income (earned immediately)" },
             ]}
-            size="md"
+            size="sm"
           />
           <AppSelect
             label="Amount"
             value={formData.calcMethod || "fixed"}
             onChange={(v) => setFormData((prev) => ({ ...prev, calcMethod: v ?? "fixed" }))}
             options={CHARGE_CALC_METHOD_OPTIONS}
-            size="md"
+            size="sm"
           />
           {formData.calcMethod && formData.calcMethod !== "fixed" && (
             <div>
@@ -5189,7 +5046,7 @@ const CompanySettings = () => {
 
     if (tabKey === "expenseCategories") {
       return (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Category Name *</label>
             <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="e.g. Marketing" />
@@ -5204,12 +5061,12 @@ const CompanySettings = () => {
 
     // expenses and any other future tabs
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         <div>
           <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
           <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="Maintenance" />
         </div>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Code</label>
             <Input value={formData.code || ""} onChange={(e) => setFormData((prev) => ({ ...prev, code: e.target.value }))} placeholder="Optional code" />
@@ -5222,7 +5079,7 @@ const CompanySettings = () => {
             placeholder="Uncategorized"
             searchable
             clearable
-            size="md"
+            size="sm"
             hint={!(collectionMap.expenseCategories || []).length ? "No expense categories yet — add one in the Expense Categories tab." : undefined}
           />
         </div>
@@ -5257,6 +5114,50 @@ const CompanySettings = () => {
       </div>
     );
   };
+
+  // Which renderer draws each section. Anything not listed is a configurable list (renderCollectionTab).
+  const SECTION_RENDERERS = {
+    accounting: renderAccountingTab,
+    tax: renderTaxTab,
+    autoInvoicing: renderAutoInvoicingTab,
+    autoReceiptSms: renderAutoReceiptSmsTab,
+    incomeRules: renderIncomeRulesTab,
+    pmsNumbering: renderPmsNumberingTab,
+    invoiceDueDates: renderInvoiceDueDatesTab,
+    receiptPriority: renderReceiptPriorityTab,
+    penaltyRules: renderPenaltyRulesTab,
+    saleCommDefaults: renderSaleCommDefaultsTab,
+    saleAgentVisibility: renderSaleAgentVisibilityTab,
+    saleSellingMode: renderSaleSellingModeTab,
+    saleOwnerMode: renderSaleOwnerModeTab,
+    saleAdvocateMode: renderSaleAdvocateModeTab,
+    saleOwnerCommDefaults: renderSaleOwnerCommDefaultsTab,
+    saleReleaseSchedule: renderSaleReleaseScheduleTab,
+    saleOfferLetterTemplate: renderSaleOfferLetterTemplateTab,
+    saleAgreementTemplate: renderSaleAgreementTemplateTab,
+    saleTargetsAndReminders: renderSaleTargetsAndRemindersTab,
+    invPOSSettings: renderInvPOSTab,
+    cwOperations: renderCWOperationsTab,
+    hrPayrollComponents: renderHrPayrollComponentsTab,
+    hrStatutoryRates: renderHrStatutoryTab,
+    hrLeaveTypes: renderHrLeaveTypesTab,
+    hrAppraisalCycles: renderHrAppraisalCyclesTab,
+    hrKpiLibrary: renderHrKpiLibraryTab,
+    hrHolidays: renderHrHolidaysTab,
+    communications: renderCommunicationsTab,
+    roles: renderRolesTab,
+    terminology: () => (
+      <Card title="Terminology" subtitle="Rename the words Milik uses for this company — only on-screen wording changes; records, reports and permissions are unaffected.">
+        <TerminologyPanel currentCompany={currentCompany} />
+      </Card>
+    ),
+  };
+  const renderSection = (key) => (SECTION_RENDERERS[key] || (() => renderCollectionTab(key)))();
+
+  // The open module's sections, in their usual groups (empty groups dropped)
+  const moduleGroups = SIDEBAR_GROUPS
+    .map((g) => ({ label: g.label, items: g.items.filter((k) => moduleSectionKeys.has(k)) }))
+    .filter((g) => g.items.length);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -5295,7 +5196,7 @@ const CompanySettings = () => {
                     const next = firstVisibleTabInModule(m.key);
                     if (next) switchTab(next);
                   }}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded px-3 text-xs font-bold transition ${
+                  className={`inline-flex h-7 items-center gap-1.5 px-3 text-xs font-bold transition ${
                     isActiveModule ? "bg-[#0B3B2E] text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >
@@ -5305,129 +5206,56 @@ const CompanySettings = () => {
             })}
           </div>
 
-          {/* Body: sidebar + content, scoped to the active module */}
+          {/* Body: left sidebar lists every section of the open module, grouped; the right pane shows
+              only the active one. */}
           <div className="flex min-h-0 flex-1 overflow-hidden">
-
-            {/* Left sidebar nav — only this module's settings */}
-            <div className="w-48 flex-shrink-0 overflow-y-auto border-r border-slate-200 bg-slate-50">
-              {SIDEBAR_GROUPS.map((group) => {
-                const visibleItems = group.items.filter((k) => visibleTabKeys.has(k) && TAB_CONFIG[k]?.module === activeModule);
-                if (visibleItems.length === 0) return null;
-                return (
-                  <div key={group.label} className="py-2">
-                    <p className="px-3 pb-1 pt-0.5 text-[9px] font-black uppercase tracking-widest text-slate-400">{group.label}</p>
-                    {visibleItems.map((key) => {
-                      const tab = TAB_CONFIG[key];
-                      const Icon = tab.icon;
+            <div className="w-56 shrink-0 space-y-3 overflow-y-auto border-r border-slate-200 bg-white p-2">
+              {moduleGroups.map((group) => (
+                <div key={group.label}>
+                  <div className="px-2 pb-1 text-[9px] font-black uppercase tracking-widest text-slate-400">{group.label}</div>
+                  <div className="space-y-0.5">
+                    {group.items.map((key) => {
+                      const Icon = TAB_CONFIG[key].icon;
                       const isActive = key === activeTab;
                       return (
                         <button
                           key={key}
+                          type="button"
                           onClick={() => switchTab(key)}
-                          className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] font-bold transition ${
-                            isActive
-                              ? "bg-[#0B3B2E] text-white"
-                              : "text-slate-600 hover:bg-slate-100 hover:text-slate-800"
-                          }`}
+                          className={`flex w-full items-center justify-between gap-2 px-2 py-1.5 text-xs font-bold transition ${isActive ? "bg-[#0B3B2E] text-white" : "text-slate-600 hover:bg-slate-100"}`}
                         >
-                          <Icon size={10} className="shrink-0" />
-                          <span className="flex-1 truncate">{tab.label}</span>
-                          {!["tax", "accounting", "autoInvoicing", "autoReceiptSms", "incomeRules", "penaltyRules", "pmsNumbering", "saleCommDefaults", "saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleOfferLetterTemplate", "saleAgreementTemplate", "saleTargetsAndReminders", "invPOSSettings", "cwOperations", "hrPayrollComponents", "hrStatutoryRates", "hrLeaveTypes", "hrAppraisalCycles", "hrKpiLibrary", "hrHolidays", "terminology", "communications", "roles"].includes(key) && (
-                            <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${isActive ? "bg-white/20 text-white" : "bg-slate-200 text-slate-500"}`}>
-                              {activeCounts[key] ?? 0}
-                            </span>
-                          )}
-                          {key === "autoInvoicing" && (
-                            <span className={`px-1.5 py-0.5 text-[9px] font-bold ${autoInvoicing.enabled ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
-                              {autoInvoicing.enabled ? "ON" : "OFF"}
-                            </span>
-                          )}
-                          {key === "autoReceiptSms" && (
-                            <span className={`px-1.5 py-0.5 text-[9px] font-bold ${autoReceiptSms.enabled ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
-                              {autoReceiptSms.enabled ? "ON" : "OFF"}
+                          <span className="flex min-w-0 items-center gap-1.5 truncate">
+                            {Icon && <Icon size={11} className={isActive ? "text-white" : "text-slate-400"} />}
+                            <span className="truncate">{TAB_CONFIG[key].label}</span>
+                          </span>
+                          {activeCounts[key] != null && (
+                            <span className={`shrink-0 rounded-full px-1.5 text-[10px] font-black ${isActive ? "bg-white/20 text-white" : "bg-slate-200 text-slate-600"}`}>
+                              {activeCounts[key]}
                             </span>
                           )}
                         </button>
                       );
                     })}
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
 
-            {/* Content area */}
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50/60 p-3">
+              <div className="mb-2 flex justify-end">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] font-bold text-slate-600">
+                  <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} className="h-3 w-3 accent-[#0B3B2E]" />
+                  Show archived
+                </label>
+              </div>
               {loading ? (
                 <div className="flex h-40 items-center justify-center gap-2 text-sm text-slate-500">
                   <Spinner size="sm" /> Loading...
                 </div>
-              ) : activeTab === "accounting" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderAccountingTab()}</div>
-              ) : activeTab === "tax" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderTaxTab()}</div>
-              ) : activeTab === "autoInvoicing" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderAutoInvoicingTab()}</div>
-              ) : activeTab === "autoReceiptSms" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderAutoReceiptSmsTab()}</div>
-              ) : activeTab === "incomeRules" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderIncomeRulesTab()}</div>
-              ) : activeTab === "pmsNumbering" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderPmsNumberingTab()}</div>
-              ) : activeTab === "invoiceDueDates" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderInvoiceDueDatesTab()}</div>
-              ) : activeTab === "receiptPriority" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderReceiptPriorityTab()}</div>
-              ) : activeTab === "penaltyRules" ? (
-                renderPenaltyRulesTab()
-              ) : activeTab === "saleCommDefaults" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleCommDefaultsTab()}</div>
-              ) : activeTab === "saleAgentVisibility" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleAgentVisibilityTab()}</div>
-              ) : activeTab === "saleSellingMode" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleSellingModeTab()}</div>
-              ) : activeTab === "saleOwnerMode" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleOwnerModeTab()}</div>
-              ) : activeTab === "saleAdvocateMode" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleAdvocateModeTab()}</div>
-              ) : activeTab === "saleOwnerCommDefaults" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleOwnerCommDefaultsTab()}</div>
-              ) : activeTab === "saleReleaseSchedule" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleReleaseScheduleTab()}</div>
-              ) : activeTab === "saleOfferLetterTemplate" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleOfferLetterTemplateTab()}</div>
-              ) : activeTab === "saleAgreementTemplate" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleAgreementTemplateTab()}</div>
-              ) : activeTab === "saleTargetsAndReminders" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderSaleTargetsAndRemindersTab()}</div>
-              ) : activeTab === "invPOSSettings" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderInvPOSTab()}</div>
-              ) : activeTab === "cwOperations" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderCWOperationsTab()}</div>
-              ) : activeTab === "hrPayrollComponents" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderHrPayrollComponentsTab()}</div>
-              ) : activeTab === "hrStatutoryRates" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderHrStatutoryTab()}</div>
-              ) : activeTab === "hrLeaveTypes" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderHrLeaveTypesTab()}</div>
-              ) : activeTab === "hrAppraisalCycles" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderHrAppraisalCyclesTab()}</div>
-              ) : activeTab === "hrKpiLibrary" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderHrKpiLibraryTab()}</div>
-              ) : activeTab === "hrHolidays" ? (
-                renderHrHolidaysTab()
-              ) : activeTab === "terminology" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">
-                  <TerminologyPanel currentCompany={currentCompany} />
-                </div>
-              ) : activeTab === "communications" ? (
-                <div className="flex-1 overflow-auto px-4 py-4">{renderCommunicationsTab()}</div>
-              ) : activeTab === "roles" ? (
-                renderRolesTab()
               ) : (
-                renderCollectionTab(activeTab)
+                <div className="space-y-2">{renderSection(activeTab)}</div>
               )}
             </div>
-
           </div>
 
         </div>
@@ -5472,22 +5300,22 @@ const CompanySettings = () => {
 
             <div className="flex-1 overflow-y-auto bg-white px-5 py-4">
               <div className="mb-5 grid grid-cols-1 gap-3 lg:grid-cols-3">
-                <div className="rounded-xl border border-orange-100 bg-orange-50 px-4 py-2 text-xs text-slate-700">
+                <div className="border border-orange-100 bg-orange-50 px-4 py-2 text-xs text-slate-700">
                   <p className="font-semibold text-slate-900">Grace days</p>
                   <p className="mt-1">Days allowed after due date before penalty counting begins.</p>
                 </div>
-                <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-2 text-xs text-slate-700">
+                <div className="border border-emerald-100 bg-emerald-50 px-4 py-2 text-xs text-slate-700">
                   <p className="font-semibold text-slate-900">Minimum overdue days</p>
                   <p className="mt-1">Extra threshold after grace. The row must still reach this number to qualify.</p>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-700">
+                <div className="border border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-700">
                   <p className="font-semibold text-slate-900">Posting account</p>
                   <p className="mt-1">This is the income ledger the late penalty invoice will credit.</p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                <div className="space-y-3">
                   <div>
                     <label className={labelClass}>Rule name</label>
                     <input
@@ -5517,7 +5345,7 @@ const CompanySettings = () => {
                         placeholder="Select account"
                         searchable
                         clearable
-                        size="md"
+                        size="sm"
                         className="w-full"
                       />
                     </div>
@@ -5552,7 +5380,7 @@ const CompanySettings = () => {
                       value={penaltyRuleForm.penalizeItem}
                       onChange={(v) => setPenaltyRuleForm((prev) => ({ ...prev, penalizeItem: v ?? "outstanding_invoice_balance" }))}
                       options={PENALIZE_ITEM_OPTIONS}
-                      size="md"
+                      size="sm"
                       className="w-full"
                     />
                   </div>
@@ -5564,7 +5392,7 @@ const CompanySettings = () => {
                         value={penaltyRuleForm.calculationType}
                         onChange={(v) => setPenaltyRuleForm((prev) => ({ ...prev, calculationType: v ?? "percentage_overdue_balance" }))}
                         options={CALCULATION_TYPE_OPTIONS}
-                        size="md"
+                        size="sm"
                         className="w-full"
                       />
                     </div>
@@ -5582,7 +5410,7 @@ const CompanySettings = () => {
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className="space-y-3">
                   <div className="grid grid-cols-3 gap-3">
                     <div>
                       <label className={labelClass}>Min balance</label>
@@ -5625,7 +5453,7 @@ const CompanySettings = () => {
                       value={penaltyRuleForm.repeatFrequency}
                       onChange={(v) => setPenaltyRuleForm((prev) => ({ ...prev, repeatFrequency: v ?? "manual" }))}
                       options={REPEAT_FREQUENCY_OPTIONS}
-                      size="md"
+                      size="sm"
                       className="w-full"
                     />
                   </div>
@@ -5645,7 +5473,7 @@ const CompanySettings = () => {
                     />
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                  <div className="border border-slate-200 bg-slate-50 px-3 py-2">
                     <label className={labelClass}>Notes</label>
                     <textarea
                       rows={8}
@@ -5696,7 +5524,7 @@ const CompanySettings = () => {
             </div>
           }
         >
-          <div className="space-y-4">
+          <div className="space-y-3">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
               <Input value={holidayForm.name} onChange={(e) => setHolidayForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. New Year's Day" />

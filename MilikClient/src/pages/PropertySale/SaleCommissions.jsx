@@ -367,6 +367,49 @@ function ReleaseScheduleOverrideModal({ commission, saving, onClose, onSubmit })
   );
 }
 
+// Change the withholding tax on one open commission (nothing paid out yet) — e.g. the agent produced an
+// exemption certificate for this sale. A reason is required; the change is audit-logged on the server.
+function ChangeWhtModal({ commission, saving, onClose, onSubmit }) {
+  const [rate, setRate] = useState(String(commission.whtRate ?? ""));
+  const [reason, setReason] = useState("");
+  const gross = Number(commission.commissionAmount || 0);
+  const r = Number(rate);
+  const valid = rate !== "" && Number.isFinite(r) && r >= 0 && r <= 30;
+  const wht = valid ? Math.round(gross * r) / 100 : 0;
+  return (
+    <Modal
+      title={`Change WHT — ${commission.commissionNumber}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+          <button type="button" onClick={() => onSubmit({ whtRate: r, reason: reason.trim() })} disabled={saving || !valid || !reason.trim()} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+            {saving ? "Saving…" : "Save WHT"}
+          </button>
+        </>
+      }
+    >
+      <div className="grid gap-3 md:grid-cols-2">
+        <div>
+          <label className={labelClass}>WHT rate (%)<Required /></label>
+          <input type="number" min="0" max="30" step="0.01" value={rate} onChange={(e) => setRate(e.target.value)} className={inputClass} />
+          <p className="mt-1 text-[10px] text-slate-400">0 removes the tax. Currently {commission.whtRate ?? 0}%.</p>
+        </div>
+        <div className="text-xs text-slate-600">
+          <div className="flex justify-between"><span>Gross commission</span><span className="font-mono">{fmtKES(gross)}</span></div>
+          <div className="flex justify-between"><span>WHT</span><span className="font-mono">- {fmtKES(wht)}</span></div>
+          <div className="flex justify-between border-t border-slate-200 pt-1 font-bold text-slate-900"><span>Net to pay</span><span className="font-mono">{fmtKES(gross - wht)}</span></div>
+        </div>
+        <div className="md:col-span-2">
+          <label className={labelClass}>Reason<Required /></label>
+          <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} className={inputClass} placeholder="e.g. KRA exemption certificate presented for this sale" />
+        </div>
+      </div>
+      <p className="mt-3 text-[10px] text-slate-400">Only possible before anything is paid out. Later changes to the agent's or company's WHT setting won't change this commission.</p>
+    </Modal>
+  );
+}
+
 const SaleCommissions = () => {
   const T = useTerms("saleAgent", "saleAgents", "saleDeal", "saleDeals");
   const commissionColumns = useMemo(() => commissionCols(T), [T]);
@@ -386,6 +429,7 @@ const SaleCommissions = () => {
   const [page,         setPage]         = useTabState("/sale/commissions:page", 1);
   const [pageSize,     setPageSize]     = useTabState("/sale/commissions:pageSize", PAGE_SIZE);
   const [showPayout,   setShowPayout]   = useState(null);
+  const [whtTarget,    setWhtTarget]    = useState(null);
   const [showScheduleOverride, setShowScheduleOverride] = useState(null);
   const [saving,       setSaving]       = useState(false);
   const [actionKey,    setActionKey]    = useState("");
@@ -483,6 +527,18 @@ const SaleCommissions = () => {
       invalidate();
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to save release schedule");
+    } finally { setSaving(false); }
+  };
+
+  const handleChangeWht = async (payload) => {
+    setSaving(true);
+    try {
+      await saleApi.changeCommissionWht(whtTarget._id, payload);
+      toast.success(`WHT on ${whtTarget.commissionNumber} set to ${payload.whtRate}%`);
+      setWhtTarget(null);
+      invalidate();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to change the withholding tax");
     } finally { setSaving(false); }
   };
 
@@ -669,6 +725,11 @@ const SaleCommissions = () => {
           <FaCog className="text-[8px]" />
         </button>
       )}
+      {["pending", "approved"].includes(c.status) && !(Number(c.paidOutAmount) > 0) && (
+        <button type="button" onClick={() => setWhtTarget(c)} title={`Change withholding tax (now ${c.whtRate ?? 0}%)`} className={`border px-1.5 py-0.5 text-[9px] font-black hover:bg-slate-100 ${c.whtOverridden ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 bg-white text-slate-500"}`}>
+          WHT
+        </button>
+      )}
       <button type="button" data-id={c._id} onClick={handlePrintStatement} title="Print Commission Statement" className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[#0B3B2E] hover:bg-[#F1F6F3]">
         <FaPrint className="text-[8px]" />
       </button>
@@ -781,6 +842,10 @@ const SaleCommissions = () => {
       {/* Payout Modal */}
       {showPayout && (
         <PayoutModal commission={showPayout} cashbookOptions={cashbookOptions} saving={saving} onClose={() => setShowPayout(null)} onSubmit={handlePayout} />
+      )}
+
+      {whtTarget && (
+        <ChangeWhtModal commission={whtTarget} saving={saving} onClose={() => setWhtTarget(null)} onSubmit={handleChangeWht} />
       )}
 
       {/* Release Schedule Override Modal */}

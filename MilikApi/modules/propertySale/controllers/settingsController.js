@@ -8,6 +8,7 @@ import { sanitizeTypeConfig } from "../services/listingAttributes.js";
 import { WHT_MAX_RATE } from "../../../utils/withholdingTax.js";
 import { resyncOpenCommissionReleaseSchedules } from "../services/commissionReleaseService.js";
 import { recalculateOwnerCommissionsForBusiness } from "../services/commissionRecalculateService.js";
+import { resyncOpenCommissionWht } from "../services/commissionWht.js";
 import { listPSAccountTemplates, validatePSAccountOverride, clearPSAccountCache, resolvePSAccount } from "../services/propertySaleAccountingService.js";
 
 const ensureSettings = async (business) => {
@@ -222,6 +223,7 @@ export const updateCommissionDefaults = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const settings = await ensureSettings(business);
     const { rate, commissionType, whtRate } = req.body;
+    const whtBefore = settings.commissionDefaults.whtRate;
     if (rate           != null) settings.commissionDefaults.rate           = Number(rate);
     if (commissionType != null) settings.commissionDefaults.commissionType = commissionType;
     if (whtRate != null) {
@@ -232,6 +234,10 @@ export const updateCommissionDefaults = async (req, res, next) => {
       settings.commissionDefaults.whtRate = rateNumber;
     }
     await settings.save();
+    // Open commissions on the company default follow it (agents with their own rule, and overrides, don't)
+    if (whtRate != null && Number(whtBefore) !== settings.commissionDefaults.whtRate) {
+      await resyncOpenCommissionWht({ business, userId: currentUserId(req) });
+    }
     res.json({ settings });
   } catch (err) { next(err); }
 };

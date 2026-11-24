@@ -13,6 +13,7 @@ import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SaleProject from "../models/SaleProject.js";
 import SaleOwner from "../models/SaleOwner.js";
 import { confirmedDepositTotal, depositAmountFor, depositOnlyCommissionFigures } from "../services/depositOnlyService.js";
+import { agentWhtRate, companyWhtRate } from "../services/commissionWht.js";
 import { currentUserId, escapeRegex, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import {
   postPropertySaleCommissionAccrual,
@@ -28,7 +29,7 @@ import {
 import { sumPaidForDeal, sumPaidByChargeType, PURCHASE_PRICE_PAID_EXPR, UNAPPLIED_PAID_EXPR } from "../services/dealProgress.js";
 import { applyAdditionalCharges } from "../services/chargeTypes.js";
 import SaleSettings from "../models/SaleSettings.js";
-import { calcWithholding, clampWhtRate } from "../../../utils/withholdingTax.js";
+import { calcWithholding } from "../../../utils/withholdingTax.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import Company from "../../../models/Company.js";
 import { sendPushToUsers } from "../../../utils/pushNotify.js";
@@ -45,16 +46,12 @@ const fillPlaceholders = (text, vars) =>
   String(text || "").replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => vars[k] ?? `{${k}}`);
 
 // Rate used when the deal doesn't set one: the company's default from Property Sale settings, else the statutory 5%
-const DEFAULT_COMMISSION_WHT_RATE = 5;
-export const defaultWhtRate = async (business) => {
-  const settings = await SaleSettings.findOne({ business }).select("commissionDefaults.whtRate").lean();
-  return clampWhtRate(settings?.commissionDefaults?.whtRate, DEFAULT_COMMISSION_WHT_RATE);
-};
+export const defaultWhtRate = companyWhtRate;
 
 // A listing's project terms: the owner (null for standalone listings or projects with no owner — every caller
 // treats that as "legacy/self-sold deal", zero behavior change), how buyers pay (collectionMode), and the
 // project's own agency commission rate, if it has one.
-const PROJECT_TERMS = "owner collectionMode defaultDepositPct agencyCommissionRate agencyCommissionType name";
+const PROJECT_TERMS = "owner collectionMode defaultDepositPct agencyCommissionRate agencyCommissionType agencyCommissionBasis name";
 const resolveListingProject = async (business, listing) => {
   if (!listing?.project) return null;
   return SaleProject.findOne({ business, _id: listing.project }).select(PROJECT_TERMS).lean();
@@ -110,12 +107,12 @@ const createCommissionForDeal = async ({ business, dealId, agent, listingId, buy
         ? ((commissionBase ?? saleAmount) * commissionRate) / 100
         : commissionRate
   );
-  // Store the rate actually applied so whtRate always agrees with whtAmount. An employee's commission is
-  // salary (taxed through PAYE/payroll), so no withholding tax unless the deal sets one explicitly.
+  // Store the rate actually applied so whtRate always agrees with whtAmount. A rate typed on the deal wins;
+  // otherwise the agent decides (employee / exempt → 0, own rate, or the company default — commissionWht.js).
   const explicitWht = overrides.whtRate != null && overrides.whtRate !== "";
   const { whtRate, whtAmount, netAmount } = calcWithholding(
     commissionAmount,
-    explicitWht ? overrides.whtRate : agent.agentType === "employee" ? 0 : await defaultWhtRate(business)
+    explicitWht ? overrides.whtRate : agentWhtRate(agent, await companyWhtRate(business))
   );
   // Deposit-only deal: the company holds none of the buyer's or owner's money, so the broker is the
   // company's own cost (no owner to charge) and is earned in full when the deposit is complete
@@ -125,7 +122,7 @@ const createCommissionForDeal = async ({ business, dealId, agent, listingId, buy
     business, commissionNumber, deal: dealId, agent: agent._id,
     listing: listingId, buyer: buyerId, owner: depositOnly ? null : ownerId,
     saleAmount, commissionBase, commissionRate, commissionType, commissionAmount,
-    whtRate, whtAmount, netAmount,
+    whtRate, whtAmount, netAmount, whtOverridden: explicitWht,
     releaseSchedule: depositOnly ? [] : releaseContext.brokerTiers,
     releaseScheduleOverridden: depositOnly ? false : Boolean(releaseContext.brokerOverridden),
     status: "pending", createdBy: userId,

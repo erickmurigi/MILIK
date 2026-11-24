@@ -16,6 +16,7 @@ import { round2 } from "../../../utils/math.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleOwner from "../models/SaleOwner.js";
+import SaleSettings from "../models/SaleSettings.js";
 import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SaleCommissionReceipt from "../models/SaleCommissionReceipt.js";
 import SaleCommission from "../models/SaleCommission.js";
@@ -37,11 +38,12 @@ const toId = (v) => new mongoose.Types.ObjectId(String(v));
 // ── Commission figures ────────────────────────────────────────────────────────
 
 // Agency commission + VAT for a deposit-only deal, from the project's rate (or the company default) and the
-// owner's commission terms. A percentage applies to the deposit — that is all a deposit-only deal collects.
-export const depositOnlyCommissionFigures = ({ depositAmount, project, owner, companyDefaults }) => {
+// owner's commission terms. A percentage applies to the deal price, or to the deposit when the project says so
+// (agencyCommissionBasis "deposit"). The agent's commission on these deals always follows the deposit.
+export const depositOnlyCommissionFigures = ({ agreedPrice, depositAmount, project, owner, companyDefaults }) => {
   const rate = project?.agencyCommissionRate ?? companyDefaults?.rate ?? 3;
   const commissionType = project?.agencyCommissionType || companyDefaults?.commissionType || "percentage";
-  const base = Number(depositAmount || 0);
+  const base = project?.agencyCommissionBasis === "deposit" ? Number(depositAmount || 0) : Number(agreedPrice || 0);
   const quoted = round2(commissionType === "percentage" ? (base * rate) / 100 : rate);
 
   const terms = owner?.commissionTerms || {};
@@ -395,3 +397,38 @@ export const writeOffCommission = async ({ business, commissionId, reason, userI
 };
 
 export { toId };
+
+// After a deposit-only project's agency terms are saved: re-derive every agency commission on it that isn't
+// earned yet (nothing posted, so it's a plain figure change). Earned ones are left alone — they're on the books.
+export const recomputeUnearnedAgencyCommissions = async ({ business, project, userId = null }) => {
+  if (project?.collectionMode !== "deposit_only") return 0;
+  const listingIds = await SaleListing.distinct("_id", { business, project: project._id });
+  if (!listingIds.length) return 0;
+  const deals = await SaleDeal.find({ business, listing: { $in: listingIds }, collectionMode: "deposit_only", depositCompletedAt: null })
+    .select("agreedPrice depositAmount").lean();
+  if (!deals.length) return 0;
+  const dealById = new Map(deals.map((d) => [String(d._id), d]));
+  const commissions = await SaleOwnerCommission.find({
+    business, deal: { $in: deals.map((d) => d._id) }, collectionMode: "deposit_only", status: "pending", "tierReleases.0": { $exists: false },
+  }).select("deal owner commissionAmount").lean();
+  if (!commissions.length) return 0;
+  const [settings, owners] = await Promise.all([
+    SaleSettings.findOne({ business }).select("ownerCommissionDefaults").lean(),
+    SaleOwner.find({ business, _id: { $in: [...new Set(commissions.map((c) => String(c.owner)))] } }).select("commissionTerms").lean(),
+  ]);
+  const ownerById = new Map(owners.map((o) => [String(o._id), o]));
+  const ops = [];
+  for (const c of commissions) {
+    const deal = dealById.get(String(c.deal));
+    const f = depositOnlyCommissionFigures({
+      agreedPrice: deal.agreedPrice, depositAmount: deal.depositAmount, project,
+      owner: ownerById.get(String(c.owner)), companyDefaults: settings?.ownerCommissionDefaults,
+    });
+    ops.push({ updateOne: {
+      filter: { _id: c._id, business, status: "pending", "tierReleases.0": { $exists: false } },
+      update: { $set: { commissionRate: f.rate, commissionType: f.commissionType, commissionAmount: f.commissionAmount, vatRate: f.vatRate, vatAmount: f.vatAmount, receivableAmount: f.receivableAmount, updatedBy: userId } },
+    } });
+  }
+  if (ops.length) await SaleOwnerCommission.bulkWrite(ops, { ordered: false });
+  return ops.length;
+};

@@ -542,6 +542,35 @@ function AppDocumentTitleGuard() {
   return null;
 }
 
+// Must live inside <BrowserRouter> (unlike App() itself, which renders it) — the hook calls
+// useLocation() to re-derive the inactivity timeout from whichever route is currently active.
+function AppInactivityGuard() {
+  const { warningVisible, secondsLeft, staySignedIn } = useInactivityLogout();
+  if (!warningVisible) return null;
+  return (
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/50 px-4 backdrop-blur-[2px]">
+      <div className="w-full max-w-sm border border-slate-200 bg-white shadow-2xl">
+        <div className="border-b border-slate-200 bg-[#0B3B2E] px-4 py-3 text-white">
+          <h2 className="text-sm font-extrabold uppercase tracking-wide">Still there?</h2>
+        </div>
+        <div className="px-4 py-4 text-sm text-slate-700">
+          You've been inactive for a while. For your security, you'll be signed out in{" "}
+          <span className="font-bold tabular-nums">{secondsLeft}s</span> unless you stay signed in.
+        </div>
+        <div className="flex justify-end gap-2 border-t border-slate-200 px-4 py-3">
+          <button
+            type="button"
+            onClick={staySignedIn}
+            className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#0A3127]"
+          >
+            Stay signed in
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function PublicEntryRoute() {
   const currentUser = useSelector(selectCurrentUser);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -560,8 +589,6 @@ function App() {
   const token = useSelector((state) => state.auth.token);
   const currentCompany = useSelector(selectCurrentCompany);
   const isCompanySwitching = useSelector((state) => Boolean(state.company?.isSwitching));
-
-  useInactivityLogout();
 
   useEffect(() => {
     if (currentUser) return;
@@ -725,6 +752,7 @@ function App() {
       <BrowserRouter>
         <ScrollToTop />
         <AppDocumentTitleGuard />
+        <AppInactivityGuard />
         <ErrorBoundary>
         <Suspense fallback={<PageLoader />}>
           <Routes>

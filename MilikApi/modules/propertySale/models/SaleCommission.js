@@ -33,6 +33,9 @@ const saleCommissionSchema = new mongoose.Schema(
     whtRate:   { type: Number, default: 5, min: 0, max: WHT_MAX_RATE },
     whtAmount: { type: Number, default: 0, min: 0 },
     netAmount: { type: Number, default: 0, min: 0 },
+    // true when the WHT rate was set on the deal or changed on this commission by hand — agent / company WHT
+    // setting changes then leave it alone.
+    whtOverridden: { type: Boolean, default: false },
     splits: [{
       coAgent:          { type: mongoose.Schema.Types.ObjectId, ref: "SaleAgent" },
       splitPercentage:  { type: Number, default: 0 },
