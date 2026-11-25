@@ -1240,6 +1240,76 @@ describe("generateLandlordStatement", () => {
     expect(row.closingBalance).toBe(12000);
   }, 60000);
 
+  it("recovers a balance stranded on a tenant's OLD unit after a mid-tenancy unit transfer (PHANE MONGINA regression)", async () => {
+    // A tenant who transfers to a new unit leaves their prior balance seeded under the OLD
+    // unit's snapshot key (`oldUnitId:tenantId`) — if nothing ever posts to the old unit
+    // again, that key is never looked up by ensureRow for the new period (which only ever
+    // seeds the tenant's CURRENT unit), so the balance is silently dropped rather than
+    // merely delayed. recoverStrandedUnitTransferBalances must fold it onto the tenant's
+    // current-unit row instead.
+    const leaseBundle = await createTestLease({ rentAmount: 12000 });
+    const { tenant, unit, property, landlord, company } = leaseBundle;
+    await createTestChartOfAccounts(company._id);
+    const { unit: oldUnit } = await createTestUnit({ property, company, rent: 12000 });
+
+    const now = new Date();
+    const approvedPeriodStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const approvedPeriodEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+    const nextPeriodStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    const approvedStatement = await LandlordStatement.create({
+      business: company._id,
+      property: property._id,
+      landlord: landlord._id,
+      periodStart: approvedPeriodStart,
+      periodEnd: approvedPeriodEnd,
+      statementNumber: `STMT-TEST-${Date.now()}`,
+      status: "approved",
+      approvedAt: approvedPeriodEnd,
+    });
+    // The tenant's balance as of the prior (processed) period was snapshotted against the
+    // OLD unit — they were still living there when that statement was generated.
+    await LandlordStatementTenantBalance.create({
+      business: company._id,
+      property: property._id,
+      landlord: landlord._id,
+      statement: approvedStatement._id,
+      periodEnd: approvedPeriodEnd,
+      tenant: tenant._id,
+      unit: oldUnit._id,
+      tenantKey: `${oldUnit._id}:${tenant._id}`,
+      balanceCF: -1250,
+    });
+    await createTestProcessedStatement({
+      property, landlord, company,
+      periodStart: approvedPeriodStart, periodEnd: approvedPeriodEnd,
+      sourceStatement: approvedStatement._id, cutoffAt: approvedPeriodEnd, status: "paid",
+    });
+
+    // By this period, the tenant has transferred: their `unit` field (from createTestLease)
+    // already points at the NEW unit, and this period's only activity is a fresh invoice
+    // against that new unit — nothing ever posts to the old unit again.
+    await createTestInvoice({
+      leaseBundle, category: "RENT_CHARGE", amount: 12000,
+      invoiceDate: new Date(nextPeriodStart.getTime() + 60 * 1000),
+      dueDate: new Date(nextPeriodStart.getTime() + 7 * 24 * 60 * 60 * 1000),
+    });
+
+    const statement = await generateLandlordStatement({
+      propertyId: String(property._id), landlordId: String(landlord._id),
+      statementPeriodStart: nextPeriodStart, statementPeriodEnd: new Date(),
+    });
+    const newUnitRow = statement.metadata.rows.find((r) => String(r.unitId) === String(unit._id));
+    const oldUnitRow = statement.metadata.rows.find((r) => String(r.unitId) === String(oldUnit._id));
+
+    expect(newUnitRow.balanceBF).toBe(-1250);
+    expect(newUnitRow.closingBalance).toBe(-1250 + 12000);
+    // The old unit is vacant this period (nobody else assigned yet) — it must show as an
+    // ordinary empty VACANT row, not carry the stranded balance a second time.
+    expect(oldUnitRow.balanceBF).toBe(0);
+    expect(oldUnitRow.closingBalance).toBe(0);
+  }, 60000);
+
   // Regression test for the landlord-direct-payment recovery gap: a lease fee (manager's own
   // income by default — incomeRules.leaseFeeBeneficiary defaults to "manager") settled through
   // a landlord-held deposit (paidDirectToLandlord) never reached the manager; this must now be

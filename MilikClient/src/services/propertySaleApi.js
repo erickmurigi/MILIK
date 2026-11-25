@@ -28,6 +28,9 @@ export const saleApi = {
   updateProject: async (id, payload) => unwrap(await adminRequests.put(`/sale/projects/${id}`, payload)),
   archiveProject: async (id, archived) => unwrap(await adminRequests.patch(`/sale/projects/${id}/archive`, { archived })),
   deleteProject: async (id) => (await adminRequests.delete(`/sale/projects/${id}`))?.data,
+  // PMS Properties, for the project form's "PMS Property" picker (pmsHandoffEnabled) — a plain
+  // read of the PMS /properties endpoint, not a Property Sales resource of its own.
+  listPmsProperties: async (params = {}) => unwrap(await adminRequests.get("/properties", { params })),
   // -> { data: [units], total, truncated }
   listProjectUnits: async (id, params = {}) => (await adminRequests.get(`/sale/projects/${id}/units`, { params }))?.data,
   // payload: { prefix, from, to, pad, block, floor, floorPlan?: [{floor, count}], propertyType, size, sizeUnit, netArea, balconyArea, askingPrice, titleDeedAvailable, negotiable, assignedAgent, description } -> { created, skipped, requested }

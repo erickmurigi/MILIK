@@ -65,6 +65,9 @@ const saleListingSchema = new mongoose.Schema(
     // Offer that currently holds the exclusive "accepted" claim on this listing. Written only by
     // offersController.updateOfferStatus (atomic compare-and-set); never client-writable.
     acceptedOffer: { type: mongoose.Schema.Types.ObjectId, ref: "SaleOffer", default: null },
+    // Set once, by closeDeal's PMS handoff (see services/pmsHandoffService.js), when the project's
+    // PMS property is linked and the company has pmsHandoffEnabled — makes the handoff idempotent.
+    pmsTenant: { type: mongoose.Schema.Types.ObjectId, ref: "Tenant", default: null },
     listedDate: { type: Date, default: Date.now },
     notes: { type: String, trim: true, default: "" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },

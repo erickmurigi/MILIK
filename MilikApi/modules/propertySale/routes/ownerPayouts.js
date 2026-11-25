@@ -1,6 +1,7 @@
 import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { attachAdvocateScope } from "../middleware/advocateScope.js";
+import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js";
 import {
   createOwnerPayout, getAdvocateOwnerTrustSummary, getOwnerOutstandingBalance, getOwnerPayout,
   listOwnerPayouts, voidOwnerPayout,
@@ -8,7 +9,8 @@ import {
 
 const router = express.Router();
 
-router.use(verifyUser, requireCompanyModule("propertySale"), attachAdvocateScope);
+// A sales agent kept to their own records has no reason to see owner payouts — full block.
+router.use(verifyUser, requireCompanyModule("propertySale"), attachAdvocateScope, attachAgentScope, blockScopedAgent("Sales agents can't access remittances — ask a sales manager"));
 router.get("/", requireCompanyPermission("sale-owners", "view", "propertySale"), listOwnerPayouts);
 router.get("/balance/:ownerId", requireCompanyPermission("sale-owners", "view", "propertySale"), getOwnerOutstandingBalance);
 router.get("/trust-summary/:ownerId", requireCompanyPermission("sale-owners", "view", "propertySale"), getAdvocateOwnerTrustSummary);

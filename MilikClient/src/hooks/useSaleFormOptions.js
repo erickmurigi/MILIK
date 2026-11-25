@@ -42,6 +42,13 @@ export default function useSaleFormOptions(biz, { withOwners = false } = {}) {
     enabled: !!biz && Boolean(saleSettings?.useAdvocates),
     staleTime: 5 * 60_000,
   });
+  // Only loaded once a company has pmsHandoffEnabled — every other company never fetches this.
+  const { data: pmsPropertiesData } = useQuery({
+    queryKey: ["sale-pms-properties-ref", biz],
+    queryFn: () => saleApi.listPmsProperties({ limit: 200 }),
+    enabled: !!biz && Boolean(saleSettings?.pmsHandoffEnabled),
+    staleTime: 5 * 60_000,
+  });
 
   const propertyTypeOptions = useMemo(() => {
     const active = (saleSettings?.propertyTypes ?? []).filter((t) => t.isActive !== false);
@@ -74,8 +81,11 @@ export default function useSaleFormOptions(biz, { withOwners = false } = {}) {
   const advocates = useMemo(() => advocatesData?.data ?? [], [advocatesData]);
   const advocateFormOptions = useMemo(() => advocates.map((a) => ({ value: a._id, label: a.firm ? `${a.fullName} (${a.firm})` : a.fullName })), [advocates]);
 
+  const pmsProperties = useMemo(() => pmsPropertiesData ?? [], [pmsPropertiesData]);
+  const pmsPropertyFormOptions = useMemo(() => pmsProperties.map((p) => ({ value: p._id, label: p.propertyName })), [pmsProperties]);
+
   const ownRecordsOnly = Boolean(myAgentScope?.ownRecordsOnly);
   const myAgent = myAgentScope?.agent || null;
 
-  return { saleSettings, settingsPending, propertyTypeOptions, propertyTypeDefs, chargeTypeOptions, agentFormOptions, agentFilterOptions, ownerFormOptions, advocateFormOptions, ownRecordsOnly, myAgent };
+  return { saleSettings, settingsPending, propertyTypeOptions, propertyTypeDefs, chargeTypeOptions, agentFormOptions, agentFilterOptions, ownerFormOptions, advocateFormOptions, pmsPropertyFormOptions, ownRecordsOnly, myAgent };
 }

@@ -26,6 +26,7 @@ import CompanyDataResetModal from "./CompanyDataResetModal";
 import LicencesPanel from "./LicencesPanel";
 import SecurityPanel from "./SecurityPanel";
 import HealthPanel from "./HealthPanel";
+import AnalyticsPanel from "./AnalyticsPanel";
 import {
   deleteCompany,
   deleteUser,
@@ -56,7 +57,7 @@ import { persistor } from "../../redux/store";
 
 const DEFAULT_PAGE_SIZE = 50;
 const SECTION_ALIASES = { rights: "users", database: "overview", sessions: "trials" };
-const VALID_SECTIONS = ["overview", "companies", "licences", "users", "trials", "audit", "security", "health"];
+const VALID_SECTIONS = ["overview", "companies", "licences", "users", "trials", "audit", "security", "health", "analytics"];
 
 const CELL = "px-3 py-1.5 border-r border-gray-100 normal-case";
 const LAST_CELL = "px-3 py-1.5 normal-case";
@@ -1014,6 +1015,8 @@ export default function SystemSetupPage() {
             {activeSection === "security" && <SecurityPanel />}
 
             {activeSection === "health" && <HealthPanel />}
+
+            {activeSection === "analytics" && <AnalyticsPanel />}
 
             {activeSection === "audit" && <AuditPanel companies={companyList} companyMap={companyMap} />}
           </>

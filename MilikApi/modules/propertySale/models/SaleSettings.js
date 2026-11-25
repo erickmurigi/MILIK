@@ -96,6 +96,10 @@ const saleSettingsSchema = new mongoose.Schema(
     // Whether this company routes buyer payments through conveyancing advocates' trust accounts: shows
     // the Advocates page and the advocate-trust/remittance features. Default false — no behavior change.
     useAdvocates: { type: Boolean, default: false },
+    // Whether closing a deal links the buyer into PMS as a billable (rent-free) tenant of the
+    // project's linked PMS property — see services/pmsHandoffService.js. Default false — no
+    // behavior change until a company opts in and links a PMS property on the project.
+    pmsHandoffEnabled: { type: Boolean, default: false },
     // A listing's effective price is approvedPrice ?? askingPrice. An offer whose offerAmount/
     // counterOfferAmount undercuts that effective price by more than this % cannot be accepted
     // until a sale-offers:approve user calls approveOfferDiscount. Default 0 = every discount

@@ -21,7 +21,7 @@ const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>
 
 const blankForm = () => ({
   name: "", description: "", location: "", town: "", county: "", country: "Kenya",
-  launchDate: "", targetUnits: "", targetValue: "", notes: "", assignedAgent: "", assignedAdvocate: "", owner: "",
+  launchDate: "", targetUnits: "", targetValue: "", notes: "", assignedAgent: "", assignedAdvocate: "", owner: "", pmsProperty: "",
   collectionMode: "full_price", defaultDepositPct: 5,
   agencyCommissionRate: "", agencyCommissionType: "", agencyCommissionBasis: "price",
 });
@@ -34,6 +34,7 @@ const formFromProject = (p) => ({
   assignedAgent: p.assignedAgent?._id || p.assignedAgent || "",
   assignedAdvocate: p.assignedAdvocate?._id || p.assignedAdvocate || "",
   owner: p.owner?._id || p.owner || "",
+  pmsProperty: p.pmsProperty?._id || p.pmsProperty || "",
   collectionMode: p.collectionMode === "deposit_only" ? "deposit_only" : "full_price",
   defaultDepositPct: p.defaultDepositPct ?? 5,
   agencyCommissionRate: p.agencyCommissionRate ?? "",
@@ -61,7 +62,7 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
   const biz = useSelector((s) => s.company?.currentCompany?._id);
   const [form, setForm] = useState(() => (project ? formFromProject(project) : blankForm()));
   const depositOnly = form.collectionMode === "deposit_only";
-  const { agentFormOptions, advocateFormOptions, ownerFormOptions, saleSettings } = useSaleFormOptions(biz, { withOwners: depositOnly });
+  const { agentFormOptions, advocateFormOptions, ownerFormOptions, pmsPropertyFormOptions, saleSettings } = useSaleFormOptions(biz, { withOwners: depositOnly });
   const showOwner = Boolean(saleSettings?.useOwners) || depositOnly;
   const ownerMissing = depositOnly && !form.owner;
   const companyAgencyRate = saleSettings?.ownerCommissionDefaults;
@@ -101,6 +102,7 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
         assignedAgent: form.assignedAgent || null,
         assignedAdvocate: form.assignedAdvocate || null,
         owner: form.owner || null,
+        pmsProperty: form.pmsProperty || null,
         defaultDepositPct: depositOnly ? depositPct : Number(form.defaultDepositPct) || 5,
         agencyCommissionRate: form.agencyCommissionRate === "" ? null : Number(form.agencyCommissionRate),
         agencyCommissionType: form.agencyCommissionType || null,
@@ -198,6 +200,24 @@ export default function SaleProjectFormModal({ project = null, onSaved, onClose 
             />
             <p className="mt-1 text-[10px] text-slate-400">
               Every deal under this {T.saleProject.toLowerCase()} is prefilled with this {T.saleAdvocate.toLowerCase()}, unless overridden.
+            </p>
+          </div>
+        )}
+        {saleSettings?.pmsHandoffEnabled && (
+          <div>
+            <AppSelect
+              label="PMS Property"
+              value={form.pmsProperty}
+              onChange={(v) => setForm((p) => ({ ...p, pmsProperty: v ?? "" }))}
+              options={pmsPropertyFormOptions}
+              placeholder="Not linked"
+              size="md"
+              searchable
+              clearable
+            />
+            <p className="mt-1 text-[10px] text-slate-400">
+              When a deal under this {T.saleProject.toLowerCase()} closes, the buyer is linked here as a
+              billable PMS tenant (no rent — only service charge / utilities). Leave empty to skip this.
             </p>
           </div>
         )}

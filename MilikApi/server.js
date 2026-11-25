@@ -82,6 +82,8 @@ import viewAsRoutes from "./routes/viewAs.js";
 import platformHealthRoutes from "./routes/platformHealth.js";
 import { blockViewAsWrites } from "./utils/viewAsGuard.js";
 import { trackJob } from "./utils/jobHealth.js";
+import { trackUsage, startUsageFlusher, flushUsage } from "./utils/usageTracker.js";
+import usageAnalyticsRoutes from "./routes/usageAnalytics.js";
 import { syncTrialRequestsToLeads } from "./services/trialLeadService.js";
 import { refreshLicences, licenceRecheckOnWrite } from "./services/licenceService.js";
 import statementAllocationsRoutes from "./routes/adminRoutes/statementAllocations.js";
@@ -595,6 +597,9 @@ app.use(generalLimiter);
 app.use(cookieParser());
 // support view-as sessions are read-only on every route
 app.use(blockViewAsWrites);
+// who uses what (System Admin → Analytics); counts only, written in 60s batches
+app.use(trackUsage);
+startUsageFlusher();
 // lets deep service code (the ledger period check) see who the request is for
 app.use(requestScopeMiddleware);
 
@@ -731,6 +736,7 @@ app.use("/api/licences", licenceRoutes);
 app.use("/api/admin-security", adminSecurityRoutes);
 app.use("/api/view-as", viewAsRoutes);
 app.use("/api/platform-health", platformHealthRoutes);
+app.use("/api/usage-analytics", usageAnalyticsRoutes);
 app.use("/api/admin/statement-allocations", statementAllocationsRoutes);
 app.use("/api/carwash/services", carWashServiceRoutes);
 app.use("/api/carwash/jobs", carWashJobRoutes);
@@ -1294,7 +1300,7 @@ const gracefulShutdown = (signal) => {
   const jobWorkersStopped = stopJobWorkers(); // stop taking jobs now; active ones get ~10 s to finish
   server.close(() => {
     console.log("[Shutdown] HTTP server closed. Closing MongoDB connection…");
-    jobWorkersStopped.finally(() => mongoose.connection.close(false)).then(() => {
+    jobWorkersStopped.finally(() => flushUsage()).finally(() => mongoose.connection.close(false)).then(() => {
       console.log("[Shutdown] MongoDB connection closed. Exiting.");
       process.exit(0);
     }).catch(() => process.exit(0));

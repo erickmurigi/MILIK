@@ -9,6 +9,7 @@ import SalePayment from "../models/SalePayment.js";
 import SaleAgent from "../models/SaleAgent.js";
 import SaleOwner from "../models/SaleOwner.js";
 import SaleAdvocate from "../models/SaleAdvocate.js";
+import Property from "../../../models/Property.js";
 import {
   currentUserId, escapeRegex, generateSequentialNumber, reserveSequentialNumberBlock, resolveActiveBusinessId,
 } from "../services/businessScope.js";
@@ -38,7 +39,7 @@ const optionalNumber = (v) => (v === "" || v == null ? null : Number(v));
 // Fields an admin can set on a project (status only changes through archive, numbers only through the sequence)
 const PROJECT_FIELDS = [
   "name", "description", "location", "town", "county", "country", "currency", "assignedAgent", "owner", "assignedAdvocate",
-  "launchDate", "targetUnits", "targetValue", "notes",
+  "launchDate", "targetUnits", "targetValue", "notes", "pmsProperty",
   // collection + agency commission terms (deals snapshot them at creation, so a change only affects new deals)
   "collectionMode", "defaultDepositPct", "agencyCommissionRate", "agencyCommissionType", "agencyCommissionBasis",
 ];
@@ -53,6 +54,7 @@ const pickProjectBody = (body = {}) => {
   if ("assignedAgent" in out) out.assignedAgent = out.assignedAgent || null;
   if ("owner" in out) out.owner = out.owner || null;
   if ("assignedAdvocate" in out) out.assignedAdvocate = out.assignedAdvocate || null;
+  if ("pmsProperty" in out) out.pmsProperty = out.pmsProperty || null;
   if ("launchDate" in out) out.launchDate = out.launchDate || null;
   if ("targetUnits" in out) out.targetUnits = optionalNumber(out.targetUnits);
   if ("targetValue" in out) out.targetValue = optionalNumber(out.targetValue);
@@ -108,6 +110,14 @@ const advocateProblem = async (business, advocateId) => {
   if (!mongoose.isValidObjectId(String(advocateId))) return "Assigned advocate not found or inactive";
   const advocate = await SaleAdvocate.findOne({ _id: advocateId, business, status: "active" }).select("_id").lean();
   return advocate ? null : "Assigned advocate not found or inactive";
+};
+
+// A project's linked PMS property must be a real property of the same company
+const pmsPropertyProblem = async (business, propertyId) => {
+  if (!propertyId) return null;
+  if (!mongoose.isValidObjectId(String(propertyId))) return "Selected PMS property not found";
+  const property = await Property.findOne({ _id: propertyId, business }).select("_id").lean();
+  return property ? null : "Selected PMS property not found";
 };
 
 const findProject = (business, id) =>
@@ -318,6 +328,8 @@ export const createProject = async (req, res, next) => {
     if (ownerError) return next(createError(400, ownerError));
     const advocateError = await advocateProblem(business, data.assignedAdvocate);
     if (advocateError) return next(createError(400, advocateError));
+    const pmsPropertyError = await pmsPropertyProblem(business, data.pmsProperty);
+    if (pmsPropertyError) return next(createError(400, pmsPropertyError));
 
     const projectNumber = await generateSequentialNumber(SaleProject, business, "PRJ");
     const project = await SaleProject.create({ ...data, business, projectNumber, createdBy: userId, updatedBy: userId });
@@ -357,6 +369,10 @@ export const updateProject = async (req, res, next) => {
     if (data.assignedAdvocate && String(data.assignedAdvocate) !== String(project.assignedAdvocate || "")) {
       const advocateError = await advocateProblem(business, data.assignedAdvocate);
       if (advocateError) return next(createError(400, advocateError));
+    }
+    if (data.pmsProperty && String(data.pmsProperty) !== String(project.pmsProperty || "")) {
+      const pmsPropertyError = await pmsPropertyProblem(business, data.pmsProperty);
+      if (pmsPropertyError) return next(createError(400, pmsPropertyError));
     }
 
     project.set({ ...data, updatedBy: userId });

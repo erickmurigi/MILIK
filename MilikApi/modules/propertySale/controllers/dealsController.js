@@ -38,6 +38,7 @@ import { deleteDocumentFile } from "../middleware/dealDocumentUpload.js";
 import { agentFilter, canAccessBuyer } from "../middleware/agentScope.js";
 import { advocateProjectFilter } from "../middleware/advocateScope.js";
 import { andInto, searchWords, wordsSearchFilter } from "../services/saleSearch.js";
+import { handlePmsHandoffOnDealClose } from "../services/pmsHandoffService.js";
 import { round2 } from "../../../utils/math.js";
 import { tiersProblem } from "./settingsController.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
@@ -748,6 +749,14 @@ export const closeDeal = async (req, res, next) => {
       return next(createError(422, `GL posting failed during deal close: ${glErr.message}. Deal has been rolled back to active.`));
     }
     await SaleCommission.updateMany({ business, deal: deal._id, status: "pending" }, { status: "approved" });
+
+    handlePmsHandoffOnDealClose({ business, deal }).catch((handoffErr) => {
+      logAuditEvent({
+        req, company: business, action: "deals.pmsHandoffFailed", category: "propertySale",
+        severity: "important", targetType: "SaleDeal", targetId: deal._id, targetName: deal.dealNumber,
+        message: `PMS handoff failed for deal ${deal.dealNumber}: ${handoffErr.message}`,
+      }).catch(() => {});
+    });
 
     if (deal.agent) {
       SaleAgent.findById(deal.agent).select("userId").lean()

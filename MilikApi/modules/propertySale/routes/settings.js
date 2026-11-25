@@ -1,5 +1,6 @@
 import express from "express";
 import { verifyUser, requireCompanyModule } from "../../../controllers/verifyToken.js";
+import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js";
 import {
   getSettings,
   addPipelineStage, updatePipelineStage, archivePipelineStage,
@@ -20,6 +21,7 @@ import {
   updateUseProjects,
   updateUseOwners,
   updateUseAdvocates,
+  updatePmsHandoff,
   updateAdvocateDefaults,
   loadDefaults,
   addCommTemplate, updateCommTemplate, deleteCommTemplate,
@@ -27,7 +29,10 @@ import {
 } from "../controllers/settingsController.js";
 
 const router = express.Router();
-router.use(verifyUser, requireCompanyModule("propertySale"));
+// Setup is company-wide configuration (pipeline stages, commission defaults, templates, agent
+// visibility itself, etc.) — a sales agent kept to their own records has no business reading or
+// writing any of it, so every route here is fully blocked for them, not just filtered.
+router.use(verifyUser, requireCompanyModule("propertySale"), attachAgentScope, blockScopedAgent("Sales agents can't access Setup — ask a sales manager"));
 
 router.get("/", getSettings);
 
@@ -64,6 +69,7 @@ router.put("/payment-confirmation",       updatePaymentConfirmation);
 router.put("/use-projects",               updateUseProjects);
 router.put("/use-owners",                 updateUseOwners);
 router.put("/use-advocates",              updateUseAdvocates);
+router.put("/pms-handoff",                updatePmsHandoff);
 router.put("/advocate-defaults",          updateAdvocateDefaults);
 
 router.get("/accounting-defaults/templates", listAccountingDefaultTemplates);

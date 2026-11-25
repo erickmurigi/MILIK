@@ -6,6 +6,7 @@ const routeNames = {
   '/system-setup/licences': 'Licences',
   '/system-setup/security': 'Security',
   '/system-setup/health': 'Health',
+  '/system-setup/analytics': 'Analytics',
   '/system-setup/users': 'Users',
   '/system-setup/rights': 'System Rights',
   '/system-setup/database': 'Database',

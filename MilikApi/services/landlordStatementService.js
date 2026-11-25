@@ -1520,6 +1520,57 @@ const buildFilteredTenantRows = (tenantRows, tenantMap) => {
     );
 };
 
+// A tenant who transfers to a new unit mid-tenancy strands whatever balance (credit or
+// arrears) they were carrying: each period's opening balance is seeded by looking up the
+// tenant's previous-statement snapshot under the exact same `unitId:tenantId` key as
+// ensureRow uses (see above), so the moment their invoices/receipts start landing under a
+// new unit, the old unit's snapshot key is never looked up again. And since that lookup only
+// ever reaches back to the single last-approved statement (not full history), it isn't just
+// delayed — it is permanently lost the first period nothing posts to the old unit.
+//
+// This recovers it: any snapshot entry for this tenant under a DIFFERENT unit that has no
+// row of its own this period (genuinely stranded, not a real second unit still active this
+// period — a tenant who legitimately still has activity on both units keeps both rows
+// untouched, each already carrying its own snapshot balance normally) is folded onto the
+// tenant's row for their current unit, so the balance follows the tenant instead of the unit.
+const recoverStrandedUnitTransferBalances = (tenantRows, snapshotMap, tenantMap) => {
+  const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
+  const rowKeysThisPeriod = new Set(tenantRows.map((row) => row.key));
+
+  const rowsByTenantId = new Map();
+  tenantRows.forEach((row) => {
+    const tenantId = String(row?.tenantId || "").trim();
+    if (!tenantId) return;
+    if (!rowsByTenantId.has(tenantId)) rowsByTenantId.set(tenantId, []);
+    rowsByTenantId.get(tenantId).push(row);
+  });
+
+  for (const [key, snapshot] of snapshotMap.entries()) {
+    const [snapshotUnitId, snapshotTenantId] = String(key).split(":");
+    // Skips "unitId:vacant" placeholder rows and the special "__deposit:manager__" /
+    // "__deposit:landlord__" memo-bucket keys — only real unitId:tenantId pairs qualify.
+    if (!OBJECT_ID_RE.test(snapshotUnitId) || !OBJECT_ID_RE.test(snapshotTenantId)) continue;
+    if (rowKeysThisPeriod.has(key)) continue; // still genuinely active this period — handled normally
+
+    const amount = round2(Number(snapshot?.balanceCF || 0));
+    if (!amount) continue;
+
+    const tenantRowsThisPeriod = rowsByTenantId.get(snapshotTenantId);
+    if (!tenantRowsThisPeriod?.length) continue; // tenant has no row at all this period — nothing to attach it to
+
+    const tenantRecord = tenantMap.get(snapshotTenantId);
+    const currentUnitId = String(tenantRecord?.unit || "");
+    const destinationRow =
+      tenantRowsThisPeriod.find((row) => row.unitId === currentUnitId) || tenantRowsThisPeriod[0];
+
+    destinationRow.balanceBF = round2(destinationRow.balanceBF + amount);
+    destinationRow.balanceCF = round2(destinationRow.balanceCF + amount);
+    destinationRow.rawBalanceBF = round2(Number(destinationRow.rawBalanceBF || 0) + amount);
+  }
+
+  return tenantRows;
+};
+
 // Three more pure helpers found while scoping the accumulator-object conversion (Track C
 // item 3 part 2, step 0) — each already took every input as a parameter and captured
 // nothing from generateLandlordStatement's scope, so like batch 1's two hoists they move
@@ -3974,6 +4025,8 @@ export const generateLandlordStatement = async ({
       row.hasTransactionInPeriod = false;
       return row;
     });
+
+  recoverStrandedUnitTransferBalances(tenantRows, snapshotMap, tenantMap);
 
   const rowsByTenantId = new Map();
   tenantRows.forEach((row) => {

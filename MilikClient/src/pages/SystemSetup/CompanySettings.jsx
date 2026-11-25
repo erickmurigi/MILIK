@@ -248,6 +248,12 @@ const TAB_CONFIG = {
     requiredModules: ["propertySale"],
     module: "propertySale",
   },
+  salePmsHandoff: {
+    label: "PMS Handoff",
+    icon: FaCog,
+    requiredModules: ["propertySale"],
+    module: "propertySale",
+  },
   saleOwnerCommDefaults: {
     label: "Owner Commission",
     icon: FaCog,
@@ -374,7 +380,7 @@ const SIDEBAR_GROUPS = [
   { label: "Expense Setup",            items: ["expenseCategories", "expenses"] },
   { label: "Pipeline & Leads",         items: ["saleStages", "saleSources", "saleCustomerTypes"] },
   { label: "Listings & Commission",    items: ["salePropertyTypes", "saleChargeTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleCommTemplates", "saleOfferLetterTemplate", "saleAgreementTemplate", "saleTargetsAndReminders"] },
-  { label: "Access & Mode",            items: ["saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode"] },
+  { label: "Access & Mode",            items: ["saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "salePmsHandoff"] },
   { label: "POS & Receipts",           items: ["invPOSSettings"] },
   { label: "Operations",               items: ["cwOperations"] },
   { label: "Payroll Setup",            items: ["hrPayrollComponents", "hrStatutoryRates"] },
@@ -3783,6 +3789,25 @@ const CompanySettings = () => {
     </div>
   );
 
+  const SALE_PMS_HANDOFF_OPTIONS = [
+    { value: false, title: "Not linked to PMS", body: "Closing a deal only updates Property Sales. Nothing changes from today's behavior." },
+    { value: true, title: "Link buyers into PMS on deal close", body: "When a deal closes, the buyer is added to Milik's Property Management module as a rent-free tenant of the matching unit, so service charge, water, electricity and maintenance billing can run through PMS afterward. Requires each project's PMS property to be linked once, by an admin." },
+  ];
+  const renderSalePmsHandoffTab = () => (
+    <div className="space-y-3">
+      <Card
+        title="PMS Handoff"
+        subtitle="Choose whether a closed deal's buyer gets linked into Property Management for post-sale billing. You can switch at any time: turning it off only stops new links, existing ones are kept."
+      >
+        {renderSaleChoiceCards(
+          SALE_PMS_HANDOFF_OPTIONS,
+          Boolean(saleSettings?.pmsHandoffEnabled),
+          (enabled) => saveSaleSwitch("/sale/settings/pms-handoff", { enabled }, enabled ? "PMS handoff enabled." : "PMS handoff disabled."),
+        )}
+      </Card>
+    </div>
+  );
+
   const renderSaleOwnerCommDefaultsTab = () => (
     <div className="space-y-3">
       <Card
@@ -5131,6 +5156,7 @@ const CompanySettings = () => {
     saleSellingMode: renderSaleSellingModeTab,
     saleOwnerMode: renderSaleOwnerModeTab,
     saleAdvocateMode: renderSaleAdvocateModeTab,
+    salePmsHandoff: renderSalePmsHandoffTab,
     saleOwnerCommDefaults: renderSaleOwnerCommDefaultsTab,
     saleReleaseSchedule: renderSaleReleaseScheduleTab,
     saleOfferLetterTemplate: renderSaleOfferLetterTemplateTab,

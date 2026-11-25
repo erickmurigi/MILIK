@@ -178,7 +178,8 @@ const SETUP = [
 
 // Never deleted and never exported: the company itself, its people and logins, its settings (which hold
 // credentials) and its audit trail.
-const KEEP = ["Company", "CompanySettings", "User", "AuditLog", "PushToken", "TokenBlacklist", "TrialRequest", "CompanyDataReset"];
+// UsageDaily is Milik's own record of how the company used the system (System Admin → Analytics).
+const KEEP = ["Company", "CompanySettings", "User", "AuditLog", "PushToken", "TokenBlacklist", "TrialRequest", "CompanyDataReset", "UsageDaily"];
 
 // Handled separately: numbering restarts, except the counters behind master-record codes kept by the scope.
 const COUNTERS = "SequenceCounter";

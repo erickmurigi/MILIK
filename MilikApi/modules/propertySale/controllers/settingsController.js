@@ -473,6 +473,18 @@ export const updateUseOwners = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Company-wide switch: links a buyer into PMS as a billable tenant when their deal closes
+export const updatePmsHandoff = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    if (typeof req.body?.enabled !== "boolean") return next(createError(400, "enabled must be true or false"));
+    const settings = await ensureSettings(business);
+    settings.pmsHandoffEnabled = req.body.enabled;
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+
 // Company-wide switch: shows the Advocates page and the advocate-trust/remittance features
 export const updateUseAdvocates = async (req, res, next) => {
   try {

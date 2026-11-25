@@ -692,6 +692,7 @@ const TopToolbar = ({
         licences: "/system-setup/licences",
         security: "/system-setup/security",
         health: "/system-setup/health",
+        analytics: "/system-setup/analytics",
         audit: "/system-setup/audit",
         "company-setup-workspace": "/company-setup",
         "property-workspace": "/dashboard",
@@ -1067,6 +1068,12 @@ const TopToolbar = ({
           label: "Health",
           icon: FaChartBar,
           submenu: [{ id: "health", label: "Platform Health", icon: FaChartBar }],
+        },
+        {
+          id: "sysadmin-analytics-menu",
+          label: "Analytics",
+          icon: FaChartBar,
+          submenu: [{ id: "analytics", label: "Usage Analytics", icon: FaChartBar }],
         },
         {
           id: "workspace",

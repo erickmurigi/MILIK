@@ -26,6 +26,10 @@ const saleProjectSchema = new mongoose.Schema(
     // user's visibility (middleware/advocateScope.js) — a payment-level tag alone can't do that, since
     // the advocate needs to already be able to see the deal before they can record anything against it.
     assignedAdvocate: { type: mongoose.Schema.Types.ObjectId, ref: "SaleAdvocate", default: null, index: true },
+    // The PMS Property this project's units get linked to on deal close, when the company's
+    // pmsHandoffEnabled is on (see services/pmsHandoffService.js). Set once, manually, by an admin —
+    // null means the handoff has nothing to do for this project's deals.
+    pmsProperty: { type: mongoose.Schema.Types.ObjectId, ref: "Property", default: null },
     launchDate: { type: Date, default: null },
     // Optional goals shown against actual sales on the project page
     targetUnits: { type: Number, min: 0, default: null },
