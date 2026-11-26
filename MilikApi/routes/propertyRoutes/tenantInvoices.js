@@ -47,6 +47,8 @@ router.get("/notes/:id/pdf", verifyUser, can("view"), async (req, res, next) => 
     const pdfBuffer = await generateNotePdf(req.params.id, businessId);
     const disposition = req.query?.preview === "true" ? "inline" : "attachment";
     res.setHeader("Content-Type", "application/pdf");
+    // the browser keeps a copy and re-checks; unchanged bytes come back as a 304 (Express strong ETag)
+    res.setHeader("Cache-Control", "private, no-cache");
     res.setHeader("Content-Disposition", `${disposition}; filename="Note-${req.params.id}.pdf"`);
     res.setHeader("Content-Length", pdfBuffer.length);
     res.send(pdfBuffer);
@@ -65,6 +67,8 @@ router.get("/:id/pdf", verifyUser, can("view"), async (req, res, next) => {
     const pdfBuffer = await generateInvoicePdf(req.params.id, businessId);
     const disposition = req.query?.preview === "true" ? "inline" : "attachment";
     res.setHeader("Content-Type", "application/pdf");
+    // the browser keeps a copy and re-checks; unchanged bytes come back as a 304 (Express strong ETag)
+    res.setHeader("Cache-Control", "private, no-cache");
     res.setHeader("Content-Disposition", `${disposition}; filename="Invoice-${req.params.id}.pdf"`);
     res.setHeader("Content-Length", pdfBuffer.length);
     res.send(pdfBuffer);

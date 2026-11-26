@@ -78,10 +78,6 @@ export const amountInWords = (amount, currency = "KES") => {
   return `${major} ${integerToWords(whole)}${cents ? ` and ${integerToWords(cents)} ${minor}` : ""} Only`;
 };
 
-// ── supplier identity ───────────────────────────────────────────────────────────────────────────────────────────────────
-// The landlord is the supplier on every rent document (invoice, receipt, note). The letterhead prints the landlord's
-// name, address and KRA PIN; the company (the managing agent) is only the fallback when no landlord is linked.
-
 // ── company identity ────────────────────────────────────────────────────────────────────────────────────────────────────
 export const getCompanyDetails = (company = {}) => {
   const logo = typeof company?.logo === "string" ? company.logo.trim() : "";
@@ -238,9 +234,10 @@ const DOC_CSS = `
   .words { border-left: 3px solid ${BRAND.gold}; background: #fbf8ef; padding: 8px 12px; margin-bottom: 14px; font-size: 10.5px; }
   .words b { display: block; font-size: 8.5px; letter-spacing: .16em; text-transform: uppercase; color: ${BRAND.gold}; margin-bottom: 2px; }
   .words i { font-style: normal; font-weight: 700; color: ${BRAND.ink}; }
+  .intro { font-size: 11px; color: ${BRAND.ink}; line-height: 1.6; margin-bottom: 12px; white-space: pre-line; }
   .notes { font-size: 10px; color: #475569; }
   .notes h4 { font-size: 8.5px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: ${BRAND.gold}; margin: 0 0 4px; }
-  .notes p, .notes li { margin-bottom: 3px; } .notes ul { margin-left: 14px; }
+  .notes p, .notes li { margin-bottom: 3px; white-space: pre-line; } .notes ul { margin-left: 14px; }
   .notes .block { margin-bottom: 10px; }
 
   .sigs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 26px; margin: 26px 0 8px; page-break-inside: avoid; }
@@ -253,8 +250,10 @@ const DOC_CSS = `
   .sec { position: relative; z-index: 1; }
 `;
 
-const cellText = (col, row, index) => {
-  const raw = Array.isArray(row) ? row[index] : typeof col.value === "function" ? col.value(row) : row?.[col.key];
+// colIndex picks the cell out of an array row; rowIndex is handed to value(row, rowIndex) like the list
+// table does, so a "#" column written as (r, i) => i + 1 numbers rows instead of printing NaN
+const cellText = (col, row, colIndex, rowIndex) => {
+  const raw = Array.isArray(row) ? row[colIndex] : typeof col.value === "function" ? col.value(row, rowIndex) : row?.[col.key];
   return raw ?? "";
 };
 
@@ -264,6 +263,7 @@ const cellText = (col, row, index) => {
  * spec: {
  *   company, docType ("Receipt"), docNumber, status: { label, tone: success|warning|danger|neutral|info }, watermark ("PAID"),
  *   meta: [[label, value]]           dates / reference shown under the title,
+ *   intro: string   an opening paragraph (e.g. a letter's greeting), shown above the party cards; plain text, line breaks kept,
  *   parties: [{ heading, name, lines: [] }]   up to three cards (Bill to / Received from / Property ...),
  *   details: [[label, value]] | { heading, rows }   a key-value card,
  *   table: { columns: [{ label, align, width, value(row), sub(row) }], rows, empty },
@@ -275,8 +275,9 @@ const cellText = (col, row, index) => {
  * }
  */
 export const documentPageHtml = (spec) => {
-  const { company, docType = "Document", docNumber = "", status = null, watermark = "", meta = [], parties = [], details = null, table = null, totals = [], amountWords = null, notes = [], signatures = [], stamp = false, footerNote = "", preparedBy = "" } = spec;
+  const { company, docType = "Document", docNumber = "", status = null, watermark = "", meta = [], intro = "", parties = [], details = null, table = null, totals = [], amountWords = null, notes = [], signatures = [], stamp = false, footerNote = "", preparedBy = "" } = spec;
   const co = getCompanyDetails(company);
+  const introHtml = intro ? `<div class="intro">${escapeHtml(intro)}</div>` : "";
 
   const partyCards = parties.slice(0, 3).map((p) => `
     <div class="card">
@@ -298,9 +299,9 @@ export const documentPageHtml = (spec) => {
   if (table) {
     const cols = table.columns || [];
     const head = cols.map((c) => `<th class="${c.align === "right" ? "num" : ""}" ${c.width ? `style="width:${escapeHtml(c.width)}"` : ""}>${escapeHtml(c.label)}</th>`).join("");
-    const body = (table.rows || []).map((row) => `<tr>${cols.map((c, i) => {
+    const body = (table.rows || []).map((row, rowIndex) => `<tr>${cols.map((c, i) => {
       const sub = typeof c.sub === "function" ? c.sub(row) : "";
-      return `<td class="${c.align === "right" ? "num" : ""}">${escapeHtml(cellText(c, row, i))}${sub ? `<span class="sub">${escapeHtml(sub)}</span>` : ""}</td>`;
+      return `<td class="${c.align === "right" ? "num" : ""}">${escapeHtml(cellText(c, row, i, rowIndex))}${sub ? `<span class="sub">${escapeHtml(sub)}</span>` : ""}</td>`;
     }).join("")}</tr>`).join("");
     tableHtml = `<table class="items"><thead><tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="${Math.max(cols.length, 1)}" style="text-align:center;color:#94a3b8;padding:18px">${escapeHtml(table.empty || "No items")}</td></tr>`}</tbody></table>`;
   }
@@ -322,6 +323,7 @@ export const documentPageHtml = (spec) => {
     ${watermark ? `<div class="watermark ${watermark === "VOID" || watermark === "CANCELLED" ? "danger" : ""}">${escapeHtml(watermark)}</div>` : ""}
     <div class="sec">
       ${letterheadHtml(company, { kicker: docType, title: docNumber || docType, status, meta, printed: false })}
+      ${introHtml}
       ${cardsHtml}
       ${tableHtml}
       ${totalsHtml || notesHtml !== "<div></div>" ? `<div class="lower">${notesHtml}${totalsHtml || "<div></div>"}</div>` : ""}
