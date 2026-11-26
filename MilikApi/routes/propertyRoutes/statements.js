@@ -9,6 +9,7 @@ import {
   deleteDraft,
   validateAudit,
   generatePdf,
+  generateExcel,
   getStatementSummary,
   adminMarkRevised,
   updateStatementNotes,
@@ -52,6 +53,8 @@ router.get("/", listStatementsForLandlord);
  * Generate and download PDF from immutable statement snapshot
  */
 router.get("/:statementId/pdf", generatePdf);
+// same statement as an Excel workbook (live draft or a processed statement's source)
+router.get("/:statementId/excel", generateExcel);
 
 /**
  * POST /api/statements/:statementId/revise

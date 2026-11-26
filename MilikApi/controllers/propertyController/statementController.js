@@ -13,6 +13,7 @@ import {
   validateStatementAudit,
 } from "../../services/statementSnapshotService.js";
 import { generateStatementPdf, isPdfCached } from "../../services/statementPdfService.js";
+import { generateStatementExcel, statementFilename, contentDisposition } from "../../services/statementExcelService.js";
 import { emitToCompany } from "../../utils/socketManager.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { createError } from "../../utils/error.js";
@@ -786,8 +787,8 @@ export const generatePdf = async (req, res, next) => {
     const [leanStatement, companyStub] = await Promise.all([
       LandlordStatement.findOne(
         { _id: statementId, business: businessId },
-        "_id status updatedAt generatedAt statementNumber"
-      ).lean(),
+        "_id status updatedAt generatedAt statementNumber periodStart periodEnd property metadata.workspace.periodStart metadata.workspace.periodEnd metadata.workspace.summary.isSelfManaged"
+      ).populate("property", "propertyName name").lean(),
       Company.findById(businessId).select("updatedAt").lean(),
     ]);
 
@@ -809,13 +810,42 @@ export const generatePdf = async (req, res, next) => {
 
     const pdfBuffer = await generateStatementPdf(statementId, businessId, { statement });
 
-    const filename = `Statement_${statement.statementNumber || statementId}.pdf`;
+    const ws = leanStatement.metadata?.workspace || {};
+    const filename = statementFilename({
+      propertyName: leanStatement.property?.propertyName || leanStatement.property?.name,
+      isSelfManaged: Boolean(ws.summary?.isSelfManaged),
+      periodStart: leanStatement.periodStart || ws.periodStart,
+      periodEnd: leanStatement.periodEnd || ws.periodEnd,
+      statementNumber: leanStatement.statementNumber || String(statementId),
+      ext: "pdf",
+    });
     const disposition = req.query?.preview === "true" ? "inline" : "attachment";
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `${disposition}; filename="${filename}"`);
+    res.setHeader("Content-Disposition", contentDisposition(filename, disposition));
     res.setHeader("Content-Length", pdfBuffer.length);
     res.send(pdfBuffer);
   } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/statements/:statementId/excel — the same statement as the PDF, as an .xlsx workbook.
+ * Works for a live draft and for the source statement of a processed one.
+ */
+export const generateExcel = async (req, res, next) => {
+  try {
+    const { statementId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(String(statementId || ""))) return next(createError(400, "Invalid statement"));
+    const businessId = await resolveBusinessId(req);
+    if (!businessId) return next(createError(403, "Access denied"));
+    const { buffer, filename } = await generateStatementExcel(statementId, businessId);
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", contentDisposition(filename));
+    res.setHeader("Content-Length", buffer.length);
+    res.send(buffer);
+  } catch (err) {
+    if (err?.status === 404) return next(createError(404, err.message));
     next(err);
   }
 };

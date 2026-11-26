@@ -92,7 +92,7 @@ const CONTAINS_RULES = [
 
 const resolveAction = (method = "GET", path = "") => {
   const lowerPath = String(path || "").toLowerCase();
-  if (lowerPath.includes("/pdf")) return "export";
+  if (lowerPath.includes("/pdf") || lowerPath.includes("/excel")) return "export";
   // Read-only POSTs: previewing or rendering a document changes nothing.
   if (lowerPath.includes("/preview")) return "view";
   if (lowerPath.includes("/generate-document")) return "export";

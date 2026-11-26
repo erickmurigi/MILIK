@@ -3,7 +3,8 @@ import { useTabState } from "../../hooks/useTabState";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import { useDispatch, useSelector } from "react-redux";
 import { useLocation, useNavigate } from "react-router-dom";
-import { FaCheckCircle, FaDownload, FaExclamationTriangle, FaFileAlt, FaPrint, FaSyncAlt, FaTimes } from "react-icons/fa";
+import { FaCheckCircle, FaDownload, FaExclamationTriangle, FaFileAlt, FaFileExcel, FaPrint, FaSyncAlt, FaTimes } from "react-icons/fa";
+import { downloadStatementExcel, excelErrorMessage, filenameFrom } from "../../utils/downloadStatementExcel";
 import { toast } from "react-toastify";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { fmtDate } from "../../utils/dates";
@@ -563,7 +564,7 @@ const PdfPreviewModal = React.memo(function PdfPreviewModal({
       // client's default 30s timeout was cutting this off mid-render, so it gets its own
       // longer allowance here rather than raising the shared default for every request.
       .get(`/statements/${statementId}/pdf`, { responseType: "blob", timeout: 90000 })
-      .then(({ data }) => {
+      .then(({ data, headers }) => {
         if (cancelled) return;
         // Revoke previous cached blob if different statement
         if (blobCacheRef.current.url && blobCacheRef.current.id !== statementId) {
@@ -571,7 +572,8 @@ const PdfPreviewModal = React.memo(function PdfPreviewModal({
         }
         const url = window.URL.createObjectURL(new Blob([data], { type: "application/pdf" }));
         const period = (periodStart || "").slice(0, 7);
-        const fname = `Statement-${(propertyLabel || "Property").replace(/\s+/g, "_")}-${period}.pdf`;
+        // the server names it "{Property} - Landlord Statement - {period} - {no}.pdf", like the Excel
+        const fname = filenameFrom(headers?.["content-disposition"], `Statement-${(propertyLabel || "Property").replace(/\s+/g, "_")}-${period}.pdf`);
         blobCacheRef.current = { id: statementId, url, filename: fname };
         // #zoom=125 is display-only — forces the preview legible by default instead of
         // leaving the initial zoom to whatever auto-fit the browser's PDF viewer picks.
@@ -796,6 +798,7 @@ const Statements = () => {
   const [processedContextLoaded, setProcessedContextLoaded] = useState(false);
   const [pdfPreviewOpen, setPdfPreviewOpen]   = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
   const handlePdfPreviewClose = useCallback(() => setPdfPreviewOpen(false), []);
   const [statementNotes, setStatementNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
@@ -1605,13 +1608,13 @@ const Statements = () => {
     try {
       // Same longer allowance as the print preview — a cold Puppeteer render can exceed the
       // client's default 30s timeout, especially under load.
-      const { data } = await adminRequests.get(`/statements/${draftStatement._id}/pdf`, { responseType: "blob", timeout: 90000 });
+      const { data, headers } = await adminRequests.get(`/statements/${draftStatement._id}/pdf`, { responseType: "blob", timeout: 90000 });
       const url = window.URL.createObjectURL(new Blob([data], { type: "application/pdf" }));
       const propName = selectedProperty?.propertyName || selectedProperty?.name || "Property";
       const period = periodStart ? periodStart.slice(0, 7) : "";
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Statement-${propName.replace(/\s+/g, "_")}-${period}.pdf`;
+      a.download = filenameFrom(headers?.["content-disposition"], `Statement-${propName.replace(/\s+/g, "_")}-${period}.pdf`);
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1620,6 +1623,23 @@ const Statements = () => {
       toast.error(error?.response?.data?.message || "Failed to download statement PDF");
     } finally {
       setDownloadingPdf(false);
+    }
+  };
+
+  const handleDownloadExcel = async () => {
+    if (!canExportStatement) {
+      toast.warning("You do not have permission to download landlord statements");
+      return;
+    }
+    if (!draftStatement?._id || downloadingExcel) return;
+    setDownloadingExcel(true);
+    try {
+      const propName = selectedProperty?.propertyName || selectedProperty?.name || "Property";
+      await downloadStatementExcel(draftStatement._id, `Statement-${propName.replace(/\s+/g, "_")}.xlsx`);
+    } catch (error) {
+      toast.error(await excelErrorMessage(error));
+    } finally {
+      setDownloadingExcel(false);
     }
   };
 
@@ -1778,6 +1798,15 @@ const Statements = () => {
                 title="Download PDF to device"
               >
                 Download
+              </ListToolbar.Button>
+              <ListToolbar.Button
+                icon={FaFileExcel}
+                variant="outline"
+                onClick={handleDownloadExcel}
+                disabled={!canExportStatement || !draftStatement?._id || downloadingExcel}
+                title="Download as an Excel workbook"
+              >
+                {downloadingExcel ? "Exporting…" : "Excel"}
               </ListToolbar.Button>
               <ListToolbar.Divider />
               <ListToolbar.Button

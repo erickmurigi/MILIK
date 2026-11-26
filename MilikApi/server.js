@@ -406,6 +406,8 @@ app.use(
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "Origin"],
+    // lets the browser read a download's file name (statement Excel/PDF exports)
+    exposedHeaders: ["Content-Disposition"],
     maxAge: 86400,
   })
 );

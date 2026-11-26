@@ -12,6 +12,7 @@ import {
   FaMinusCircle,
   FaMoneyBillWave,
   FaPrint,
+  FaFileExcel,
   FaUndo,
 } from "react-icons/fa";
 import { toast } from "react-toastify";
@@ -29,6 +30,7 @@ import RecordLandlordRecoveryModal from "../../components/Modals/RecordLandlordR
 import PostCommissionModal from "../../components/Modals/PostCommissionModal";
 import CommunicationComposerModal from "../../components/Communications/CommunicationComposerModal";
 import { adminRequests } from "../../utils/requestMethods";
+import { downloadStatementExcel, excelErrorMessage } from "../../utils/downloadStatementExcel";
 import { getChartOfAccounts } from "../../redux/apiCalls";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
 import AppSelect from "../../components/common/AppSelect";
@@ -410,6 +412,24 @@ const ProcessedStatements = () => {
     }
   };
 
+  const handleExcelStatement = async (statement) => {
+    if (!canExportProcessedStatement) {
+      toast.warning("You do not have permission to export processed statements");
+      return;
+    }
+    const sourceStatementId =
+      statement?.sourceStatement?._id || (typeof statement?.sourceStatement === "string" ? statement.sourceStatement : "") || "";
+    if (!sourceStatementId) {
+      toast.info("This older statement has no saved statement document, so it can't be exported to Excel. Use Print instead.");
+      return;
+    }
+    try {
+      await downloadStatementExcel(sourceStatementId, `Statement-${statement.sourceStatementNumber || statement._id}.xlsx`);
+    } catch (error) {
+      toast.error(await excelErrorMessage(error));
+    }
+  };
+
   const handlePrintStatement = async (statement) => {
     if (!canExportProcessedStatement) {
       toast.warning("You do not have permission to print processed statements");
@@ -772,6 +792,15 @@ const ProcessedStatements = () => {
                                         className="inline-flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                                       >
                                         <FaPrint size={11} /> Print
+                                      </button>
+
+                                      <button
+                                        onClick={() => handleExcelStatement(statement)}
+                                        disabled={!canExportProcessedStatement}
+                                        title={canExportProcessedStatement ? "Download as an Excel workbook" : "You do not have permission to export processed statements"}
+                                        className="inline-flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        <FaFileExcel size={11} /> Excel
                                       </button>
 
                                       {Number(statement.commissionAmount || 0) > 0 && (

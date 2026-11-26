@@ -314,7 +314,7 @@ const buildRowStatementColumnMap = (row = {}, statementColumns = []) => {
   }, {});
 };
 
-const getRowStatementColumnAmount = (row = {}, key = "", phase = "invoiced") =>
+export const getRowStatementColumnAmount = (row = {}, key = "", phase = "invoiced") =>
   Number(
     (row.__statementColumnMap ?? buildRowStatementColumnMap(row, row?.__statementColumns || []))?.[key]?.[phase] || 0
   );
@@ -602,6 +602,288 @@ const resolveSettlementDisplay = (summary = {}) => {
   };
 };
 
+// Everything a statement document shows — schedule rows and columns, totals, the side sections and
+// the settlement summary — built once from the statement's immutable snapshot. The PDF and the Excel
+// export (services/statementExcelService.js) both read this, so the two can never disagree.
+export const buildStatementPrintModel = async (statement, statementId, businessId) => {
+  const workspace = statement.metadata?.workspace || {};
+  const statementPeriodLabel = buildStatementPeriodLabel(workspace, statement);
+  const workspaceHasRows = Array.isArray(workspace.rows) && workspace.rows.length > 0;
+
+  const lines = workspaceHasRows
+    ? []
+    : await LandlordStatementLine.find({
+        statement: statementId,
+        business: businessId,
+      })
+        .populate("tenant", "name tenantCode")
+        .populate("unit", "unitNumber name")
+        .sort({ lineNumber: 1 })
+        .limit(5000)
+        .lean();
+
+  const rows = workspaceHasRows
+    ? workspace.rows.map((row) => ({ ...row }))
+    : buildRowsFromLines(lines);
+
+  const utilityColumns =
+    Array.isArray(workspace.utilityColumns) && workspace.utilityColumns.length > 0
+      ? workspace.utilityColumns.map((item) => ({
+          key: normalizeUtilityKey(item?.key || item?.label || ""),
+          label: item?.label || titleCase(String(item?.key || item?.label || "").replace(/_/g, " ")) || "Other Utility",
+          invoiced: Number(item?.invoiced || 0),
+          paid: Number(item?.paid || 0),
+        }))
+      : buildUtilityColumnsFromRows(rows);
+  const depositColumns =
+    Array.isArray(workspace.depositColumns) && workspace.depositColumns.length > 0
+      ? workspace.depositColumns.map((item) => ({
+          key: normalizeUtilityKey(item?.key || "deposit") || "deposit",
+          label: item?.label || "Deposit",
+          invoiced: Number(item?.invoiced || 0),
+          paid: Number(item?.paid || 0),
+        }))
+      : buildDepositColumnsFromRows(rows);
+  const statementColumns = buildStatementColumns(workspace, utilityColumns, depositColumns);
+  rows.forEach((row) => {
+    row.__statementColumns = statementColumns;
+    row.__statementColumnMap = buildRowStatementColumnMap(row, statementColumns);
+  });
+
+  const utilityTotalsMap = utilityColumns.reduce((acc, item) => {
+    acc[item.key] = item;
+    return acc;
+  }, {});
+
+  const totals = workspace.totals
+    ? {
+        ...workspace.totals,
+        utilities: Array.isArray(workspace.totals?.utilities)
+          ? workspace.totals.utilities.map((item) => ({
+              key: normalizeUtilityKey(item?.key || item?.label || ""),
+              label: item?.label || titleCase(String(item?.key || item?.label || "").replace(/_/g, " ")) || "Other Utility",
+              invoiced: Number(item?.invoiced || 0),
+              paid: Number(item?.paid || 0),
+            }))
+          : utilityColumns,
+        statementColumns,
+      }
+    : {
+        perMonth: rows.reduce((sum, row) => sum + Number(row.perMonth || 0), 0),
+        openingBalance: rows.reduce(
+          (sum, row) => sum + Number(row.openingBalance || row.balanceBF || 0),
+          0
+        ),
+        invoicedRent: rows.reduce((sum, row) => sum + Number(row.invoicedRent || 0), 0),
+        invoicedGarbage: Number(utilityTotalsMap.garbage?.invoiced || 0),
+        invoicedWater: Number(utilityTotalsMap.water?.invoiced || 0),
+        invoicedTax: rows.reduce((sum, row) => sum + Number(row.invoicedTax || 0), 0),
+        paidRent: rows.reduce((sum, row) => sum + Number(row.paidRent || 0), 0),
+        paidGarbage: Number(utilityTotalsMap.garbage?.paid || 0),
+        paidWater: Number(utilityTotalsMap.water?.paid || 0),
+        paidTax: rows.reduce((sum, row) => sum + Number(row.paidTax || 0), 0),
+        utilityInvoiced: utilityColumns.reduce(
+          (sum, row) => sum + Number(row.invoiced || 0),
+          0
+        ),
+        utilityPaid: utilityColumns.reduce((sum, row) => sum + Number(row.paid || 0), 0),
+        utilities: utilityColumns,
+        statementColumns,
+        closingBalance: rows.reduce(
+          (sum, row) => sum + Number(row.closingBalance || row.balanceCF || 0),
+          0
+        ),
+      };
+
+  const rawExpenseRows = Array.isArray(workspace.expenseRows)
+    ? workspace.expenseRows
+    : [];
+  const rawAdditionRows = Array.isArray(workspace.additionRows)
+    ? workspace.additionRows
+    : [];
+  const rawDirectToLandlordRows = Array.isArray(workspace.directToLandlordRows)
+    ? workspace.directToLandlordRows
+    : [];
+  const rawAdvanceRecoveryRows = Array.isArray(workspace.advanceRecoveryRows)
+    ? workspace.advanceRecoveryRows
+    : [];
+  const rawEarlyPayoutRows = Array.isArray(workspace.earlyPayoutRows)
+    ? workspace.earlyPayoutRows
+    : [];
+
+  const { additionRows, expenseRows, directToLandlordRows, advanceRecoveryRows, earlyPayoutRows } =
+    sanitizePrintableSections({
+      additionRows: rawAdditionRows,
+      expenseRows: rawExpenseRows,
+      directToLandlordRows: rawDirectToLandlordRows,
+      advanceRecoveryRows: rawAdvanceRecoveryRows,
+      earlyPayoutRows: rawEarlyPayoutRows,
+    });
+  const totalEarlyPayouts = earlyPayoutRows.reduce((s, r) => s + r.amount, 0);
+  const totalAdvanceRecoveries = advanceRecoveryRows.reduce((s, r) => s + r.amount, 0);
+
+  const summary = workspace.summary || {};
+  // Self-managing landlord companies have no manager to report to — this prints as a
+  // "Property Performance Statement" (their own monthly record) instead of a remittance
+  // document, with the manager/commission-specific rows and labels removed below.
+  const isSelfManaged = Boolean(summary.isSelfManaged);
+
+  const depositSettlement = workspace.depositSettlement || {};
+  const depositSettlementAllRows = Array.isArray(depositSettlement.rows) ? depositSettlement.rows : [];
+  const depositSettlementTotals = depositSettlement.totals || {};
+  const depositSettlementAdditionRows = (() => {
+    const raw = depositSettlementAllRows.filter(
+      (r) => r.effect !== "offset" && String(r.holder || "").toLowerCase() === "landlord"
+    );
+    // Consolidate: group by unit+holder so instalment payers appear once
+    const map = new Map();
+    for (const item of raw) {
+      const key = `${item.unit || ""}::${item.holder || ""}`;
+      if (map.has(key)) {
+        map.get(key).amount = Number(map.get(key).amount || 0) + Number(item.amount || 0);
+      } else {
+        map.set(key, { ...item, amount: Number(item.amount || 0) });
+      }
+    }
+    return Array.from(map.values());
+  })();
+  const printableAdditionsTotal = sumPrintableAmounts(additionRows);
+  const printableDeductionsTotal = sumPrintableAmounts(expenseRows);
+  const printableDirectToLandlordTotal = sumPrintableAmounts(directToLandlordRows);
+  const summaryBasisLabel =
+    summary.settlementBasisLabel || summary.basisCollectionsLabel || "Rent Received";
+  const summaryBasisAmount = Number(
+    summary.settlementBasisAmount ?? summary.basisCollections ?? summary.managerCollections ?? 0
+  );
+  const utilityPassThroughLabel =
+    summary.utilityPassThroughLabel || "Utilities (added as billed)";
+  const utilityPassThroughAmount = Number(summary.utilityPassThroughAmount ?? 0);
+  const invoiceVatPassThroughLabel =
+    summary.invoiceVatPassThroughLabel || "Invoice VAT (pass-through)";
+  const invoiceVatPassThroughAmount = Number(
+    summary.invoiceVatPassThroughAmount ?? summary.totalInvoiceVatInvoiced ?? 0
+  );
+  const commissionAmount = Number(summary.commissionAmount || 0);
+  const commissionTaxAmount = Number(summary.commissionTaxAmount || 0);
+  const commissionTaxRate = Number(summary.commissionTaxRate || 0);
+  const totalInvoiceVatReceived = Number(
+    summary.totalInvoiceVatReceived ?? totals.paidTax ?? 0
+  );
+  const hasInvoiceVatColumn =
+    Number(summary.totalInvoiceVatInvoiced || 0) > 0 ||
+    totalInvoiceVatReceived > 0 ||
+    rows.some((row) => Number(row?.invoicedTax || 0) > 0 || Number(row?.paidTax || 0) > 0);
+  const nonCommissionDeductions = Number(
+    summary.nonCommissionDeductions ??
+      summary.totalExpenses ??
+      Math.max(printableDeductionsTotal - (commissionAmount + commissionTaxAmount), 0)
+  );
+  const directToLandlordAmount = Number(
+    summary.directToLandlordCollections ??
+      summary.directToLandlordOffsets ??
+      summary.totalDirectToLandlordCollections ??
+      printableDirectToLandlordTotal
+  );
+  const additionsAmount = Number(
+    summary.additions ?? summary.totalAdditions ?? printableAdditionsTotal
+  );
+  const openingSettlementBalance = Number(
+    summary.openingLandlordSettlementBalance ?? summary.openingSettlementBalance ?? 0
+  );
+  const commissionBaseLabel = summary.commissionBaseLabel || "Commission base";
+  const commissionBaseAmount = Number(summary.commissionBaseAmount || 0);
+  const settlement = resolveSettlementDisplay(summary);
+  // settlement.amount is always a positive magnitude (see resolveSettlementDisplay) — when the
+  // settlement is negative, nothing was actually transferred to the landlord this period, so the
+  // "Total Income" breakdown must use 0 here, not the owed amount, or it double-counts the debt
+  // as if it were received income.
+  const managerTransferToLandlordThisPeriod = settlement.isNegative ? 0 : settlement.amount;
+
+  const businessName =
+    statement.business?.companyName || statement.business?.name || "Milik";
+  const businessSlogan =
+    statement.business?.slogan || "Modern Property Management";
+  const businessLogo = statement.business?.logo || "";
+  const businessPhone = statement.business?.phoneNo || statement.business?.phone || "";
+  const businessEmail = statement.business?.email || "";
+  const businessPostalAddress = buildBusinessPostalAddress(statement.business || {});
+  const businessLocation = buildBusinessLocation(statement.business || {});
+
+  const propertyName =
+    statement.property?.propertyName ||
+    statement.property?.name ||
+    workspace.propertyLabel ||
+    "Property";
+
+  const landlordName =
+    statement.landlord?.landlordName ||
+    `${statement.landlord?.firstName || ""} ${statement.landlord?.lastName || ""}`.trim() ||
+    workspace.landlordLabel ||
+    "Landlord";
+
+  return {
+    workspace,
+    statementPeriodLabel,
+    workspaceHasRows,
+    lines,
+    rows,
+    utilityColumns,
+    depositColumns,
+    statementColumns,
+    utilityTotalsMap,
+    totals,
+    rawExpenseRows,
+    rawAdditionRows,
+    rawDirectToLandlordRows,
+    rawAdvanceRecoveryRows,
+    rawEarlyPayoutRows,
+    additionRows,
+    expenseRows,
+    directToLandlordRows,
+    advanceRecoveryRows,
+    earlyPayoutRows,
+    totalEarlyPayouts,
+    totalAdvanceRecoveries,
+    summary,
+    isSelfManaged,
+    depositSettlement,
+    depositSettlementAllRows,
+    depositSettlementTotals,
+    depositSettlementAdditionRows,
+    printableAdditionsTotal,
+    printableDeductionsTotal,
+    printableDirectToLandlordTotal,
+    summaryBasisLabel,
+    summaryBasisAmount,
+    utilityPassThroughLabel,
+    utilityPassThroughAmount,
+    invoiceVatPassThroughLabel,
+    invoiceVatPassThroughAmount,
+    commissionAmount,
+    commissionTaxAmount,
+    commissionTaxRate,
+    totalInvoiceVatReceived,
+    hasInvoiceVatColumn,
+    nonCommissionDeductions,
+    directToLandlordAmount,
+    additionsAmount,
+    openingSettlementBalance,
+    commissionBaseLabel,
+    commissionBaseAmount,
+    settlement,
+    managerTransferToLandlordThisPeriod,
+    businessName,
+    businessSlogan,
+    businessLogo,
+    businessPhone,
+    businessEmail,
+    businessPostalAddress,
+    businessLocation,
+    propertyName,
+    landlordName,
+  };
+};
+
 export const generateStatementPdf = async (statementId, businessId, { statement: preloadedStatement } = {}) => {
   const statement = preloadedStatement || await LandlordStatement.findOne({
     _id: statementId,
@@ -631,221 +913,68 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
   }
 
   const renderPromise = (async () => {
-    const workspace = statement.metadata?.workspace || {};
-    const statementPeriodLabel = buildStatementPeriodLabel(workspace, statement);
-    const workspaceHasRows = Array.isArray(workspace.rows) && workspace.rows.length > 0;
-
-    const lines = workspaceHasRows
-      ? []
-      : await LandlordStatementLine.find({
-          statement: statementId,
-          business: businessId,
-        })
-          .populate("tenant", "name tenantCode")
-          .populate("unit", "unitNumber name")
-          .sort({ lineNumber: 1 })
-          .limit(5000)
-          .lean();
-
-    const rows = workspaceHasRows
-      ? workspace.rows.map((row) => ({ ...row }))
-      : buildRowsFromLines(lines);
-
-    const utilityColumns =
-      Array.isArray(workspace.utilityColumns) && workspace.utilityColumns.length > 0
-        ? workspace.utilityColumns.map((item) => ({
-            key: normalizeUtilityKey(item?.key || item?.label || ""),
-            label: item?.label || titleCase(String(item?.key || item?.label || "").replace(/_/g, " ")) || "Other Utility",
-            invoiced: Number(item?.invoiced || 0),
-            paid: Number(item?.paid || 0),
-          }))
-        : buildUtilityColumnsFromRows(rows);
-    const depositColumns =
-      Array.isArray(workspace.depositColumns) && workspace.depositColumns.length > 0
-        ? workspace.depositColumns.map((item) => ({
-            key: normalizeUtilityKey(item?.key || "deposit") || "deposit",
-            label: item?.label || "Deposit",
-            invoiced: Number(item?.invoiced || 0),
-            paid: Number(item?.paid || 0),
-          }))
-        : buildDepositColumnsFromRows(rows);
-    const statementColumns = buildStatementColumns(workspace, utilityColumns, depositColumns);
-    rows.forEach((row) => {
-      row.__statementColumns = statementColumns;
-      row.__statementColumnMap = buildRowStatementColumnMap(row, statementColumns);
-    });
-
-    const utilityTotalsMap = utilityColumns.reduce((acc, item) => {
-      acc[item.key] = item;
-      return acc;
-    }, {});
-
-    const totals = workspace.totals
-      ? {
-          ...workspace.totals,
-          utilities: Array.isArray(workspace.totals?.utilities)
-            ? workspace.totals.utilities.map((item) => ({
-                key: normalizeUtilityKey(item?.key || item?.label || ""),
-                label: item?.label || titleCase(String(item?.key || item?.label || "").replace(/_/g, " ")) || "Other Utility",
-                invoiced: Number(item?.invoiced || 0),
-                paid: Number(item?.paid || 0),
-              }))
-            : utilityColumns,
-          statementColumns,
-        }
-      : {
-          perMonth: rows.reduce((sum, row) => sum + Number(row.perMonth || 0), 0),
-          openingBalance: rows.reduce(
-            (sum, row) => sum + Number(row.openingBalance || row.balanceBF || 0),
-            0
-          ),
-          invoicedRent: rows.reduce((sum, row) => sum + Number(row.invoicedRent || 0), 0),
-          invoicedGarbage: Number(utilityTotalsMap.garbage?.invoiced || 0),
-          invoicedWater: Number(utilityTotalsMap.water?.invoiced || 0),
-          invoicedTax: rows.reduce((sum, row) => sum + Number(row.invoicedTax || 0), 0),
-          paidRent: rows.reduce((sum, row) => sum + Number(row.paidRent || 0), 0),
-          paidGarbage: Number(utilityTotalsMap.garbage?.paid || 0),
-          paidWater: Number(utilityTotalsMap.water?.paid || 0),
-          paidTax: rows.reduce((sum, row) => sum + Number(row.paidTax || 0), 0),
-          utilityInvoiced: utilityColumns.reduce(
-            (sum, row) => sum + Number(row.invoiced || 0),
-            0
-          ),
-          utilityPaid: utilityColumns.reduce((sum, row) => sum + Number(row.paid || 0), 0),
-          utilities: utilityColumns,
-          statementColumns,
-          closingBalance: rows.reduce(
-            (sum, row) => sum + Number(row.closingBalance || row.balanceCF || 0),
-            0
-          ),
-        };
-
-    const rawExpenseRows = Array.isArray(workspace.expenseRows)
-      ? workspace.expenseRows
-      : [];
-    const rawAdditionRows = Array.isArray(workspace.additionRows)
-      ? workspace.additionRows
-      : [];
-    const rawDirectToLandlordRows = Array.isArray(workspace.directToLandlordRows)
-      ? workspace.directToLandlordRows
-      : [];
-    const rawAdvanceRecoveryRows = Array.isArray(workspace.advanceRecoveryRows)
-      ? workspace.advanceRecoveryRows
-      : [];
-    const rawEarlyPayoutRows = Array.isArray(workspace.earlyPayoutRows)
-      ? workspace.earlyPayoutRows
-      : [];
-
-    const { additionRows, expenseRows, directToLandlordRows, advanceRecoveryRows, earlyPayoutRows } =
-      sanitizePrintableSections({
-        additionRows: rawAdditionRows,
-        expenseRows: rawExpenseRows,
-        directToLandlordRows: rawDirectToLandlordRows,
-        advanceRecoveryRows: rawAdvanceRecoveryRows,
-        earlyPayoutRows: rawEarlyPayoutRows,
-      });
-    const totalEarlyPayouts = earlyPayoutRows.reduce((s, r) => s + r.amount, 0);
-    const totalAdvanceRecoveries = advanceRecoveryRows.reduce((s, r) => s + r.amount, 0);
-
-    const summary = workspace.summary || {};
-    // Self-managing landlord companies have no manager to report to — this prints as a
-    // "Property Performance Statement" (their own monthly record) instead of a remittance
-    // document, with the manager/commission-specific rows and labels removed below.
-    const isSelfManaged = Boolean(summary.isSelfManaged);
-
-    const depositSettlement = workspace.depositSettlement || {};
-    const depositSettlementAllRows = Array.isArray(depositSettlement.rows) ? depositSettlement.rows : [];
-    const depositSettlementTotals = depositSettlement.totals || {};
-    const depositSettlementAdditionRows = (() => {
-      const raw = depositSettlementAllRows.filter(
-        (r) => r.effect !== "offset" && String(r.holder || "").toLowerCase() === "landlord"
-      );
-      // Consolidate: group by unit+holder so instalment payers appear once
-      const map = new Map();
-      for (const item of raw) {
-        const key = `${item.unit || ""}::${item.holder || ""}`;
-        if (map.has(key)) {
-          map.get(key).amount = Number(map.get(key).amount || 0) + Number(item.amount || 0);
-        } else {
-          map.set(key, { ...item, amount: Number(item.amount || 0) });
-        }
-      }
-      return Array.from(map.values());
-    })();
-    const printableAdditionsTotal = sumPrintableAmounts(additionRows);
-    const printableDeductionsTotal = sumPrintableAmounts(expenseRows);
-    const printableDirectToLandlordTotal = sumPrintableAmounts(directToLandlordRows);
-    const summaryBasisLabel =
-      summary.settlementBasisLabel || summary.basisCollectionsLabel || "Rent Received";
-    const summaryBasisAmount = Number(
-      summary.settlementBasisAmount ?? summary.basisCollections ?? summary.managerCollections ?? 0
-    );
-    const utilityPassThroughLabel =
-      summary.utilityPassThroughLabel || "Utilities (added as billed)";
-    const utilityPassThroughAmount = Number(summary.utilityPassThroughAmount ?? 0);
-    const invoiceVatPassThroughLabel =
-      summary.invoiceVatPassThroughLabel || "Invoice VAT (pass-through)";
-    const invoiceVatPassThroughAmount = Number(
-      summary.invoiceVatPassThroughAmount ?? summary.totalInvoiceVatInvoiced ?? 0
-    );
-    const commissionAmount = Number(summary.commissionAmount || 0);
-    const commissionTaxAmount = Number(summary.commissionTaxAmount || 0);
-    const commissionTaxRate = Number(summary.commissionTaxRate || 0);
-    const totalInvoiceVatReceived = Number(
-      summary.totalInvoiceVatReceived ?? totals.paidTax ?? 0
-    );
-    const hasInvoiceVatColumn =
-      Number(summary.totalInvoiceVatInvoiced || 0) > 0 ||
-      totalInvoiceVatReceived > 0 ||
-      rows.some((row) => Number(row?.invoicedTax || 0) > 0 || Number(row?.paidTax || 0) > 0);
-    const nonCommissionDeductions = Number(
-      summary.nonCommissionDeductions ??
-        summary.totalExpenses ??
-        Math.max(printableDeductionsTotal - (commissionAmount + commissionTaxAmount), 0)
-    );
-    const directToLandlordAmount = Number(
-      summary.directToLandlordCollections ??
-        summary.directToLandlordOffsets ??
-        summary.totalDirectToLandlordCollections ??
-        printableDirectToLandlordTotal
-    );
-    const additionsAmount = Number(
-      summary.additions ?? summary.totalAdditions ?? printableAdditionsTotal
-    );
-    const openingSettlementBalance = Number(
-      summary.openingLandlordSettlementBalance ?? summary.openingSettlementBalance ?? 0
-    );
-    const commissionBaseLabel = summary.commissionBaseLabel || "Commission base";
-    const commissionBaseAmount = Number(summary.commissionBaseAmount || 0);
-    const settlement = resolveSettlementDisplay(summary);
-    // settlement.amount is always a positive magnitude (see resolveSettlementDisplay) — when the
-    // settlement is negative, nothing was actually transferred to the landlord this period, so the
-    // "Total Income" breakdown must use 0 here, not the owed amount, or it double-counts the debt
-    // as if it were received income.
-    const managerTransferToLandlordThisPeriod = settlement.isNegative ? 0 : settlement.amount;
-
-    const businessName =
-      statement.business?.companyName || statement.business?.name || "Milik";
-    const businessSlogan =
-      statement.business?.slogan || "Modern Property Management";
-    const businessLogo = statement.business?.logo || "";
+    const {
+      workspace,
+      statementPeriodLabel,
+      workspaceHasRows,
+      lines,
+      rows,
+      utilityColumns,
+      depositColumns,
+      statementColumns,
+      utilityTotalsMap,
+      totals,
+      rawExpenseRows,
+      rawAdditionRows,
+      rawDirectToLandlordRows,
+      rawAdvanceRecoveryRows,
+      rawEarlyPayoutRows,
+      additionRows,
+      expenseRows,
+      directToLandlordRows,
+      advanceRecoveryRows,
+      earlyPayoutRows,
+      totalEarlyPayouts,
+      totalAdvanceRecoveries,
+      summary,
+      isSelfManaged,
+      depositSettlement,
+      depositSettlementAllRows,
+      depositSettlementTotals,
+      depositSettlementAdditionRows,
+      printableAdditionsTotal,
+      printableDeductionsTotal,
+      printableDirectToLandlordTotal,
+      summaryBasisLabel,
+      summaryBasisAmount,
+      utilityPassThroughLabel,
+      utilityPassThroughAmount,
+      invoiceVatPassThroughLabel,
+      invoiceVatPassThroughAmount,
+      commissionAmount,
+      commissionTaxAmount,
+      commissionTaxRate,
+      totalInvoiceVatReceived,
+      hasInvoiceVatColumn,
+      nonCommissionDeductions,
+      directToLandlordAmount,
+      additionsAmount,
+      openingSettlementBalance,
+      commissionBaseLabel,
+      commissionBaseAmount,
+      settlement,
+      managerTransferToLandlordThisPeriod,
+      businessName,
+      businessSlogan,
+      businessLogo,
+      businessPhone,
+      businessEmail,
+      businessPostalAddress,
+      businessLocation,
+      propertyName,
+      landlordName,
+    } = await buildStatementPrintModel(statement, statementId, businessId);
     const businessLogoEmbed = businessLogo ? await fetchLogoDataUri(businessLogo) : "";
-    const businessPhone = statement.business?.phoneNo || statement.business?.phone || "";
-    const businessEmail = statement.business?.email || "";
-    const businessPostalAddress = buildBusinessPostalAddress(statement.business || {});
-    const businessLocation = buildBusinessLocation(statement.business || {});
-
-    const propertyName =
-      statement.property?.propertyName ||
-      statement.property?.name ||
-      workspace.propertyLabel ||
-      "Property";
-
-    const landlordName =
-      statement.landlord?.landlordName ||
-      `${statement.landlord?.firstName || ""} ${statement.landlord?.lastName || ""}`.trim() ||
-      workspace.landlordLabel ||
-      "Landlord";
 
     const scheduleRowsHtml = rows
       .map(
@@ -1268,4 +1397,4 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
   }
 };
 
-export default { generateStatementPdf, sanitizePrintableSections, isPdfCached };
+export default { generateStatementPdf, sanitizePrintableSections, isPdfCached, buildStatementPrintModel };
