@@ -1,14 +1,15 @@
 import express from 'express';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRDepartment from '../models/HRDepartment.js';
 import HREmployee from '../models/HREmployee.js';
 import { resolveCompanyId, currentUserId, escapeRegex } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrSetup', action, 'hr');
 
 // GET /api/hr/departments
-router.get('/', verifyUser, async (req, res) => {
+router.get('/', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { search, includeInactive } = req.query;
@@ -36,7 +37,7 @@ router.get('/', verifyUser, async (req, res) => {
 });
 
 // GET /api/hr/departments/:id
-router.get('/:id', verifyUser, async (req, res) => {
+router.get('/:id', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const dept = await HRDepartment.findOne({ _id: req.params.id, company: companyId })
@@ -50,7 +51,7 @@ router.get('/:id', verifyUser, async (req, res) => {
 });
 
 // POST /api/hr/departments
-router.post('/', verifyUser, async (req, res) => {
+router.post('/', verifyUser, can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { name, code, description, manager } = req.body;
@@ -74,7 +75,7 @@ router.post('/', verifyUser, async (req, res) => {
 });
 
 // PUT /api/hr/departments/:id
-router.put('/:id', verifyUser, async (req, res) => {
+router.put('/:id', verifyUser, can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { name, code, description, manager, isActive } = req.body;
@@ -101,7 +102,7 @@ router.put('/:id', verifyUser, async (req, res) => {
 });
 
 // DELETE /api/hr/departments/:id
-router.delete('/:id', verifyUser, async (req, res) => {
+router.delete('/:id', verifyUser, can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const dept = await HRDepartment.findOne({ _id: req.params.id, company: companyId });

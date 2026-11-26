@@ -459,6 +459,12 @@ export const loginUser = async (req, res, next) => {
     if (user.locked) {
       return next(createError(403, "User account is locked"));
     }
+    // Set by an admin unchecking "User control" on the user's access form — a deliberate,
+    // reversible sign-in block distinct from locked/inactive. Was defined on the model and sent
+    // by the form but never actually checked here; this closes that gap.
+    if (user.userControl === false) {
+      return next(createError(403, "User account access has been disabled"));
+    }
 
     const isPasswordCorrect = await user.comparePassword(password);
     if (!isPasswordCorrect) {
@@ -583,7 +589,7 @@ const completeChallengeLogin = async (req, res, doc, claims, extra = {}) => {
   let body;
   if (claims.subject?.kind === "user") {
     const user = await User.findById(claims.subject.userId);
-    if (!user || !user.isActive || user.locked || !isSystemAdminUser(user)) throw createError(401, "This account can no longer sign in.");
+    if (!user || !user.isActive || user.locked || user.userControl === false || !isSystemAdminUser(user)) throw createError(401, "This account can no longer sign in.");
     body = await buildUserLogin(req, res, user);
   } else {
     if (normalizeEmailValue(claims.email) !== getAdminCredentials().email) throw createError(401, "This account can no longer sign in.");
@@ -988,7 +994,7 @@ export const startViewAs = async (req, res, next) => {
     const user = await User.findById(req.body?.userId);
     if (!user) return next(createError(404, "User not found"));
     if (isSystemAdminUser(user)) return next(createError(400, "Milik admins can't be viewed as."));
-    if (!user.isActive || user.locked) return next(createError(400, "This user is inactive or locked, so they can't sign in either."));
+    if (!user.isActive || user.locked || user.userControl === false) return next(createError(400, "This user is inactive, locked, or has account access disabled, so they can't sign in either."));
     if (!user.company) return next(createError(400, "This user has no company."));
     const home = await Company.findById(user.company).select("companyName locked").lean();
     if (!home) return next(createError(400, "This user's company no longer exists."));

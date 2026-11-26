@@ -23,10 +23,10 @@ router.use(verifyUser);
 
 const can = (action) => requireCompanyPermission("clientInvoices", action, "clients");
 
-router.get("/",                              listInvoices);
-router.post("/",                             createInvoice);
-router.get("/:id",    validateParamId(),     getInvoice);
-router.get("/:id/pdf", validateParamId(), async (req, res, next) => {
+router.get("/",                              can("view"), listInvoices);
+router.post("/",                             can("create"), createInvoice);
+router.get("/:id",    validateParamId(),     can("view"), getInvoice);
+router.get("/:id/pdf", validateParamId(), can("view"), async (req, res, next) => {
   try {
     const businessId = resolveActiveBusinessId(req);
     const pdfBuffer = await generateClientInvoicePdf(req.params.id, businessId);
@@ -39,14 +39,14 @@ router.get("/:id/pdf", validateParamId(), async (req, res, next) => {
     next(err);
   }
 });
-router.put("/:id",    validateParamId(),     updateInvoice);
-router.get("/:id/payments",                  validateParamId(), listPayments);
-router.post("/:id/payments",                 validateParamId(), recordPayment);
-router.post("/:id/payments/:paymentId/reverse", validateParamId(), validateParamId("paymentId"), reversePayment);
-router.post("/:id/send",       validateParamId(), sendInvoice);
+router.put("/:id",    validateParamId(),     can("update"), updateInvoice);
+router.get("/:id/payments",                  validateParamId(), can("view"), listPayments);
+router.post("/:id/payments",                 validateParamId(), can("create"), recordPayment);
+router.post("/:id/payments/:paymentId/reverse", validateParamId(), validateParamId("paymentId"), can("reverse"), reversePayment);
+router.post("/:id/send",       validateParamId(), can("send"), sendInvoice);
 router.post("/:id/post",       validateParamId(), can("post"), postInvoice);
 router.post("/:id/credit-notes", validateParamId(), requireCompanyPermission("clientCreditNotes", "create", "clients"), createCreditNote);
 router.post("/:id/debit-notes",  validateParamId(), requireCompanyPermission("clientCreditNotes", "create", "clients"), createDebitNote);
-router.delete("/:id",          validateParamId(), cancelInvoice);
+router.delete("/:id",          validateParamId(), can("delete"), cancelInvoice);
 
 export default router;

@@ -1,13 +1,16 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRPayComponent from '../models/HRPayComponent.js';
 import { resolveCompanyId } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+// No dedicated "configure payroll" grant exists; pay components feed payslip generation directly,
+// so reads use "view" and writes use the same "run" right that covers running payroll itself.
+const can = (action) => requireCompanyPermission('hrPayroll', action, 'hr');
 
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const filter = { company: companyId };
@@ -18,7 +21,7 @@ router.get('/', async (req, res) => {
   } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
-router.post('/', async (req, res) => {
+router.post('/', can('run'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -39,7 +42,7 @@ router.post('/', async (req, res) => {
   }
 });
 
-router.put('/:id', async (req, res) => {
+router.put('/:id', can('run'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -65,7 +68,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', can('run'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);

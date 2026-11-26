@@ -11,16 +11,20 @@ const DEFINITIONS = [
   { resource: 'tenants',          moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'terminate', 'delete'] },
 
   // ─── Leases & Agreements ─────────────────────────────────────────────────
-  { resource: 'leases',           moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'terminate'] },
+  { resource: 'leases',           moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'terminate', 'delete'] },
   { resource: 'deposits',         moduleKey: 'propertyManagement',  actions: ['view', 'create', 'refund'] },
   { resource: 'takeOnBalances',   moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update'] },
 
   // ─── Invoicing, Receipting & Statements ──────────────────────────────────
   { resource: 'tenantInvoices',   moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'reverse', 'delete', 'export'] },
-  { resource: 'receipts',         moduleKey: 'propertyManagement',  actions: ['view', 'create', 'import', 'reverse', 'delete', 'export'] },
+  // 'reallocate' (gated in routes/propertyRoutes/rentPayments.js) and 'movePrepayment' (declared
+  // here and in LEGACY_ALIASES below, but no backend route implements it yet) were missing from
+  // this list — sanitizePermissionMap only preserves actions declared here, so without them any
+  // grant of either checkbox was silently stripped on every user save, every time, for every company.
+  { resource: 'receipts',         moduleKey: 'propertyManagement',  actions: ['view', 'create', 'import', 'reverse', 'delete', 'export', 'reallocate', 'movePrepayment'] },
   { resource: 'prepayments',      moduleKey: 'propertyManagement',  actions: ['view', 'create'] },
   { resource: 'statements',       moduleKey: 'propertyManagement',  actions: ['view', 'create', 'approve', 'update', 'send', 'reverse', 'delete', 'export'] },
-  { resource: 'processedStatements', moduleKey: 'accounts', actions: ['view', 'reverse', 'send', 'export'] },
+  { resource: 'processedStatements', moduleKey: 'accounts', actions: ['view', 'update', 'reverse', 'send', 'export'] },
 
   // ─── Accounting & General Ledger ─────────────────────────────────────────
   { resource: 'chartOfAccounts',     moduleKey: 'accounts',         actions: ['view', 'create', 'update', 'delete'] },
@@ -60,6 +64,11 @@ const DEFINITIONS = [
   { resource: 'zones',            moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'delete'] },
   { resource: 'mpesaCollections', moduleKey: 'propertyManagement',  actions: ['view', 'create', 'delete'] },
   { resource: 'coopCollections',  moduleKey: 'propertyManagement',  actions: ['view', 'create', 'delete'] },
+  // Declared on the frontend (MilikClient/src/utils/accessMatrix.js) but missing here, so any grant
+  // of this checkbox was silently stripped on every user save, and the route itself had no backend
+  // enforcement at all (see routes/propertyRoutes/kcbCollections.js).
+  { resource: 'kcbCollections',   moduleKey: 'propertyManagement',  actions: ['view', 'create', 'delete'] },
+  { resource: 'equityPaymentLinks', moduleKey: 'propertyManagement', actions: ['view', 'create', 'delete'] },
 
   // ─── Property Sales ───────────────────────────────────────────────────────
   // Resource keys match the actual `requireCompanyPermission("sale-X", action, "propertySale")` calls
@@ -135,6 +144,28 @@ const DEFINITIONS = [
   // ─── Communications ───────────────────────────────────────────────────────
   { resource: 'sms',                 moduleKey: null,               actions: ['view', 'send', 'manage'] },
   { resource: 'email',               moduleKey: null,               actions: ['view', 'send', 'manage'] },
+
+  // ─── Clients (billing/contracts module) ─────────────────────────────────────
+  // This module has no granular checkboxes in the frontend permission UI yet (no entries in
+  // MilikClient/src/utils/accessMatrix.js) — declaring these resources here still gives real
+  // protection today via the module-level fallback in hasCompanyActionPermission: "Full access" on
+  // the `clients` module gets everything, "View only" gets view/export only, no module access gets
+  // nothing. Previously several of these routes checked permissions that were never declared here
+  // (so explicit grants were silently stripped on save) and several others had no permission check
+  // of any kind, not even module-membership. Add real granular checkboxes here once the frontend
+  // grows a Clients section.
+  { resource: 'clientRecords',       moduleKey: 'clients', actions: ['view', 'create', 'update', 'delete'] },
+  { resource: 'clientContracts',     moduleKey: 'clients', actions: ['view', 'create', 'update', 'approve', 'delete', 'process'] },
+  { resource: 'clientInvoices',      moduleKey: 'clients', actions: ['view', 'create', 'update', 'send', 'post', 'reverse', 'delete'] },
+  { resource: 'clientCreditNotes',   moduleKey: 'clients', actions: ['view', 'create', 'reverse'] },
+  { resource: 'clientQuotes',        moduleKey: 'clients', actions: ['view', 'create', 'update'] },
+  { resource: 'clientBilling',       moduleKey: 'clients', actions: ['view', 'process'] },
+  { resource: 'clientRevenue',       moduleKey: 'clients', actions: ['view', 'process'] },
+  { resource: 'clientCollections',   moduleKey: 'clients', actions: ['view', 'manage'] },
+  { resource: 'clientReceipts',      moduleKey: 'clients', actions: ['view', 'create', 'reverse', 'manage', 'import'] },
+  { resource: 'clientReports',       moduleKey: 'clients', actions: ['view'] },
+  { resource: 'clientInteractions',  moduleKey: 'clients', actions: ['view', 'create', 'delete'] },
+  { resource: 'clientEtims',         moduleKey: 'clients', actions: ['view', 'manage', 'process'] },
 ];
 
 const LEGACY_ALIASES = {
@@ -248,17 +279,17 @@ const normalizeBoolean = (value) => value === true;
 export const ACCESS_MATRIX = DEFINITIONS;
 export const LEGACY_PERMISSION_ALIASES = LEGACY_ALIASES;
 
-export const buildEmptyPermissionMap = () =>
-  DEFINITIONS.reduce((acc, definition) => {
-    acc[definition.resource] = definition.actions.reduce((actionAcc, action) => {
-      actionAcc[action] = false;
-      return actionAcc;
-    }, {});
-    return acc;
-  }, {});
+// Returns a genuinely empty map — no pre-seeded keys. A key's mere ABSENCE is meaningful: it means
+// "nothing explicitly set here, fall back to the company's module-access tier" (see
+// hasCompanyActionPermission in permissionControl.js). Pre-seeding every action to `false` here used to
+// make that fallback unreachable — every unset action looked identical to a deliberate denial, so
+// "Full access" (and "View only"'s view/export baseline) never actually took effect for anything nobody
+// had explicitly touched. See MilikApi/scripts/migrateSparsePermissionMaps.js for the one-time cleanup
+// this required for data saved under the old (dense) behavior.
+export const buildEmptyPermissionMap = () => ({});
 
 export const sanitizePermissionMap = (rawPermissions = {}) => {
-  const normalized = buildEmptyPermissionMap();
+  const normalized = {};
   if (!rawPermissions || typeof rawPermissions !== 'object') {
     return normalized;
   }
@@ -269,22 +300,28 @@ export const sanitizePermissionMap = (rawPermissions = {}) => {
       const directNested = resourcePermissions && typeof resourcePermissions === 'object'
         ? resourcePermissions[action]
         : undefined;
-      if (typeof directNested === 'boolean') {
-        normalized[definition.resource][action] = directNested;
-        continue;
+      let value = typeof directNested === 'boolean' ? directNested : undefined;
+
+      if (value === undefined) {
+        const flatKeys = [
+          `${definition.resource}.${action}`,
+          `${definition.resource}:${action}`,
+          `${definition.resource}_${action}`,
+          `${action}_${definition.resource}`,
+          `${action}:${definition.resource}`,
+        ];
+        const legacyKeys = LEGACY_ALIASES?.[definition.resource]?.[action] || [];
+        const matchedKey = [...flatKeys, ...legacyKeys].find((key) => typeof rawPermissions?.[key] === 'boolean');
+        if (matchedKey) {
+          value = normalizeBoolean(rawPermissions[matchedKey]);
+        }
       }
 
-      const flatKeys = [
-        `${definition.resource}.${action}`,
-        `${definition.resource}:${action}`,
-        `${definition.resource}_${action}`,
-        `${action}_${definition.resource}`,
-        `${action}:${definition.resource}`,
-      ];
-      const legacyKeys = LEGACY_ALIASES?.[definition.resource]?.[action] || [];
-      const matchedKey = [...flatKeys, ...legacyKeys].find((key) => typeof rawPermissions?.[key] === 'boolean');
-      if (matchedKey) {
-        normalized[definition.resource][action] = normalizeBoolean(rawPermissions[matchedKey]);
+      // Only write a key when an explicit boolean was actually found — never synthesize one. A
+      // resource with no explicit keys at all is omitted entirely.
+      if (typeof value === 'boolean') {
+        if (!normalized[definition.resource]) normalized[definition.resource] = {};
+        normalized[definition.resource][action] = value;
       }
     }
   }

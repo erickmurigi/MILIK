@@ -1,14 +1,15 @@
 import express from 'express';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRKpi from '../models/HRKpi.js';
 import HRAppraisalCycle from '../models/HRAppraisalCycle.js';
 import { resolveCompanyId, currentUserId, escapeRegex } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrAppraisals', action, 'hr');
 
 // GET /api/hr/kpis
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { search, isActive, category } = req.query;
@@ -27,7 +28,7 @@ router.get('/', async (req, res) => {
 });
 
 // POST /api/hr/kpis
-router.post('/', async (req, res) => {
+router.post('/', can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { name, description, category, unit, maxScore } = req.body;
@@ -50,7 +51,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT /api/hr/kpis/:id
-router.put('/:id', async (req, res) => {
+router.put('/:id', can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const kpi = await HRKpi.findOne({ _id: req.params.id, company: companyId });
@@ -69,7 +70,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE /api/hr/kpis/:id
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const kpi = await HRKpi.findOne({ _id: req.params.id, company: companyId });

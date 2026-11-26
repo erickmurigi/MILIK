@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { validateParamId } from "../middleware/validateObjectId.js";
 import {
   getSettings,
@@ -13,12 +13,13 @@ import {
 const router = express.Router();
 
 router.use(verifyUser);
+const can = (action) => requireCompanyPermission("clientEtims", action, "clients");
 
-router.get("/settings",                  getSettings);
-router.put("/settings",                  updateSettings);
-router.post("/test-connection",          testConnection);
-router.get("/submissions",               listSubmissions);
-router.post("/invoices/:id/submit",      validateParamId(), submitInvoiceToEtims);
-router.post("/credit-notes/:id/submit",  validateParamId(), submitCreditNoteToEtims);
+router.get("/settings",                  can("view"), getSettings);
+router.put("/settings",                  can("manage"), updateSettings);
+router.post("/test-connection",          can("manage"), testConnection);
+router.get("/submissions",               can("view"), listSubmissions);
+router.post("/invoices/:id/submit",      validateParamId(), can("process"), submitInvoiceToEtims);
+router.post("/credit-notes/:id/submit",  validateParamId(), can("process"), submitCreditNoteToEtims);
 
 export default router;

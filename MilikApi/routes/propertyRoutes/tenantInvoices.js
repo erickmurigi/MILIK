@@ -24,23 +24,24 @@ import { generateNotePdf } from "../../services/notePdfService.js";
 
 const router = express.Router();
 
+const can = (action) => requireCompanyPermission("tenantInvoices", action, "propertyManagement");
 const canViewTakeOnBalances = requireCompanyPermission("takeOnBalances", "view", "propertyManagement");
 const canUpdateTakeOnBalance = requireCompanyPermission("takeOnBalances", "update", "propertyManagement");
 const canCreateTakeOnBalance = requireCompanyPermission("takeOnBalances", "create", "propertyManagement");
 
 // Static / collection routes — must come before any /:id patterns
-router.get("/", verifyUser, getTenantInvoicesList);
-router.get("/note-charge-types", verifyUser, getTenantInvoiceNoteChargeTypes);
-router.get("/notes", verifyUser, getTenantInvoiceNotes);
-router.get("/creditable", verifyUser, getCreditableTenantInvoices);
+router.get("/", verifyUser, can("view"), getTenantInvoicesList);
+router.get("/note-charge-types", verifyUser, can("view"), getTenantInvoiceNoteChargeTypes);
+router.get("/notes", verifyUser, can("view"), getTenantInvoiceNotes);
+router.get("/creditable", verifyUser, can("view"), getCreditableTenantInvoices);
 router.get("/take-on-balances", verifyUser, canViewTakeOnBalances, getTakeOnBalances);
 
-router.post("/", verifyUser, createTenantInvoice);
-router.post("/batch", verifyUser, createTenantInvoicesBatch);
-router.post("/batch-delete", verifyUser, deleteTenantInvoicesBatch);
-router.post("/notes", verifyUser, createTenantInvoiceNote);
-router.post("/notes/bulk-import", verifyUser, bulkImportInvoiceNotes);
-router.get("/notes/:id/pdf", verifyUser, async (req, res, next) => {
+router.post("/", verifyUser, can("create"), createTenantInvoice);
+router.post("/batch", verifyUser, can("create"), createTenantInvoicesBatch);
+router.post("/batch-delete", verifyUser, can("delete"), deleteTenantInvoicesBatch);
+router.post("/notes", verifyUser, can("create"), createTenantInvoiceNote);
+router.post("/notes/bulk-import", verifyUser, can("create"), bulkImportInvoiceNotes);
+router.get("/notes/:id/pdf", verifyUser, can("view"), async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
     const pdfBuffer = await generateNotePdf(req.params.id, businessId);
@@ -54,11 +55,11 @@ router.get("/notes/:id/pdf", verifyUser, async (req, res, next) => {
   }
 });
 router.post("/take-on/bulk-import", verifyUser, canCreateTakeOnBalance, bulkImportTakeOnBalances);
-router.post("/notes/:id/reverse", verifyUser, reverseTenantInvoiceNote);
+router.post("/notes/:id/reverse", verifyUser, can("reverse"), reverseTenantInvoiceNote);
 
 // Parameterised routes
-router.get("/:id", verifyUser, getTenantInvoiceById);
-router.get("/:id/pdf", verifyUser, async (req, res, next) => {
+router.get("/:id", verifyUser, can("view"), getTenantInvoiceById);
+router.get("/:id/pdf", verifyUser, can("view"), async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
     const pdfBuffer = await generateInvoicePdf(req.params.id, businessId);
@@ -72,7 +73,7 @@ router.get("/:id/pdf", verifyUser, async (req, res, next) => {
   }
 });
 router.put("/:id/take-on-balance", verifyUser, canUpdateTakeOnBalance, updateTakeOnBalance);
-router.delete("/:id", verifyUser, deleteTenantInvoice);
-router.delete("/notes/:id", verifyUser, reverseTenantInvoiceNote);
+router.delete("/:id", verifyUser, can("delete"), deleteTenantInvoice);
+router.delete("/notes/:id", verifyUser, can("reverse"), reverseTenantInvoiceNote);
 
 export default router;

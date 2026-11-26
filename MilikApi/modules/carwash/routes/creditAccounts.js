@@ -1,5 +1,5 @@
 import express from "express";
-import { requireCompanyModule, verifyUser } from "../../../controllers/verifyToken.js";
+import { requireCompanyModule, requireCompanyPermission, verifyUser } from "../../../controllers/verifyToken.js";
 import { ensureSystemChartOfAccounts } from "../../../services/chartOfAccountsService.js";
 import { resolveActiveBusinessId } from "../services/businessScope.js";
 import {
@@ -23,25 +23,29 @@ import {
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("carwash"));
+// No dedicated "credit accounts" resource exists in accessMatrix.js — these are corporate/monthly
+// credit-account payments and top-ups, so they ride on the same carwash-payments right that already
+// covers "record"-type money movement for car wash.
+const can = (action) => requireCompanyPermission("carwash-payments", action, "carwash");
 
-router.get("/",                                   listAccounts);
-router.post("/",                                  createAccount);
-router.get("/lookup/plate/:plate",                lookupAccountByPlate);
-router.get("/:id",                                getAccount);
-router.put("/:id",                                updateAccount);
-router.post("/:id/pay",                           recordAccountPayment);
-router.post("/:id/topup",                         recordAccountTopup);
-router.get("/:id/topups",                         listAccountTopups);
-router.post("/:id/topups/:topupId/void",          voidTopup);
-router.post("/topups/:topupId/void",              voidTopupDirect);
-router.post("/:id/statements",                    generateStatement);
-router.get("/:id/statements",                     listStatements);
-router.get("/:id/statements/:statementId",        getStatement);
-router.post("/:id/statements/:statementId/sms",   sendStatementSms);
-router.post("/:id/statements/:statementId/email", sendStatementEmail);
+router.get("/",                                   can("view"), listAccounts);
+router.post("/",                                  can("record"), createAccount);
+router.get("/lookup/plate/:plate",                can("view"), lookupAccountByPlate);
+router.get("/:id",                                can("view"), getAccount);
+router.put("/:id",                                can("record"), updateAccount);
+router.post("/:id/pay",                           can("record"), recordAccountPayment);
+router.post("/:id/topup",                         can("record"), recordAccountTopup);
+router.get("/:id/topups",                         can("view"), listAccountTopups);
+router.post("/:id/topups/:topupId/void",          can("record"), voidTopup);
+router.post("/topups/:topupId/void",              can("record"), voidTopupDirect);
+router.post("/:id/statements",                    can("record"), generateStatement);
+router.get("/:id/statements",                     can("view"), listStatements);
+router.get("/:id/statements/:statementId",        can("view"), getStatement);
+router.post("/:id/statements/:statementId/sms",   can("view"), sendStatementSms);
+router.post("/:id/statements/:statementId/email", can("view"), sendStatementEmail);
 
 // Force-seed all car wash system chart of accounts for this business
-router.post("/setup/seed-accounts", async (req, res, next) => {
+router.post("/setup/seed-accounts", requireCompanyPermission("carwash-settings", "manage", "carwash"), async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     await ensureSystemChartOfAccounts(business, { force: true });
@@ -50,7 +54,7 @@ router.post("/setup/seed-accounts", async (req, res, next) => {
 });
 
 // Admin/cron route — trigger auto-billing check for due monthly accounts on this business
-router.post("/admin/process-billing", async (req, res, next) => {
+router.post("/admin/process-billing", requireCompanyPermission("carwash-settings", "manage", "carwash"), async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const results = await processDueBilling(business);

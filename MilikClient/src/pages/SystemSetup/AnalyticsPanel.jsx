@@ -55,8 +55,9 @@ const FILTERS = [
   { value: "paying", label: "Paying clients" },
 ];
 
-/** Single-series bar chart: one bar per day, value on hover. No legend (the title names the series). */
-function DailyBars({ rows, valueKey, label, height = 64 }) {
+/** Single-series bar chart: one bar per day, value on hover. No legend (the title names the series).
+ * Exported so Overview can reuse the exact same platform-wide trend chart. */
+export function DailyBars({ rows, valueKey, label, height = 64 }) {
   const [hover, setHover] = useState(null);
   const max = Math.max(1, ...rows.map((r) => r[valueKey] || 0));
   if (!rows.length) return <p className="text-[11px] text-slate-500">No activity recorded yet.</p>;

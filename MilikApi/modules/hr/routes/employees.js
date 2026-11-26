@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import multer from 'multer';
 import mongoose from 'mongoose';
 import { v2 as cloudinary } from 'cloudinary';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HREmployee from '../models/HREmployee.js';
 import HRDepartment from '../models/HRDepartment.js';
 import HRLeaveApplication from '../models/HRLeaveApplication.js';
@@ -42,6 +42,7 @@ const photoUpload = multer({
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrEmployees', action, 'hr');
 
 const POPULATE_OPTS = [
   { path: 'department', select: 'name code' },
@@ -50,7 +51,7 @@ const POPULATE_OPTS = [
 ];
 
 // GET /api/hr/employees/stats  — dashboard summary
-router.get('/stats', verifyUser, async (req, res) => {
+router.get('/stats', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -148,7 +149,7 @@ router.get('/stats', verifyUser, async (req, res) => {
 });
 
 // GET /api/hr/employees/directory  — unpaginated, for printing
-router.get('/directory', verifyUser, async (req, res) => {
+router.get('/directory', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { search, department, status, employmentType } = req.query;
@@ -176,7 +177,7 @@ router.get('/directory', verifyUser, async (req, res) => {
 });
 
 // GET /api/hr/employees
-router.get('/', verifyUser, async (req, res) => {
+router.get('/', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { search, department, status, employmentType, page, limit } = req.query;
@@ -208,7 +209,7 @@ router.get('/', verifyUser, async (req, res) => {
 });
 
 // GET /api/hr/employees/:id
-router.get('/:id', verifyUser, async (req, res) => {
+router.get('/:id', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const emp = await HREmployee.findOne({ _id: req.params.id, company: companyId })
@@ -223,7 +224,7 @@ router.get('/:id', verifyUser, async (req, res) => {
 });
 
 // POST /api/hr/employees
-router.post('/', verifyUser, async (req, res) => {
+router.post('/', verifyUser, can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { surname, otherNames, phoneNumber, employmentType, dateJoined } = req.body;
@@ -261,7 +262,7 @@ router.post('/', verifyUser, async (req, res) => {
 });
 
 // PUT /api/hr/employees/:id
-router.put('/:id', verifyUser, async (req, res) => {
+router.put('/:id', verifyUser, can('update'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const emp = await HREmployee.findOne({ _id: req.params.id, company: companyId });
@@ -303,7 +304,7 @@ router.put('/:id', verifyUser, async (req, res) => {
 });
 
 // PATCH /api/hr/employees/:id/terminate
-router.patch('/:id/terminate', verifyUser, async (req, res) => {
+router.patch('/:id/terminate', verifyUser, can('terminate'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const emp = await HREmployee.findOne({ _id: req.params.id, company: companyId });
@@ -334,8 +335,8 @@ router.patch('/:id/terminate', verifyUser, async (req, res) => {
   }
 });
 
-// PATCH /api/hr/employees/:id/reinstate
-router.patch('/:id/reinstate', verifyUser, async (req, res) => {
+// PATCH /api/hr/employees/:id/reinstate — undoing a termination needs the same right as doing one
+router.patch('/:id/reinstate', verifyUser, can('terminate'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const emp = await HREmployee.findOne({ _id: req.params.id, company: companyId });
@@ -365,8 +366,10 @@ router.patch('/:id/reinstate', verifyUser, async (req, res) => {
   }
 });
 
-// DELETE /api/hr/employees/:id
-router.delete('/:id', verifyUser, async (req, res) => {
+// DELETE /api/hr/employees/:id — no separate "delete" grant exists for this resource (see
+// accessMatrix.js); deleting a record outright is at least as sensitive as terminating one, so it
+// requires the same "terminate" right rather than being left open to any editor.
+router.delete('/:id', verifyUser, can('terminate'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const emp = await HREmployee.findOne({ _id: req.params.id, company: companyId });
@@ -392,7 +395,7 @@ router.delete('/:id', verifyUser, async (req, res) => {
 });
 
 // POST /api/hr/employees/:id/photo
-router.post('/:id/photo', verifyUser, (req, res) => {
+router.post('/:id/photo', verifyUser, can('update'), (req, res) => {
   photoUpload(req, res, async (err) => {
     if (err) return res.status(400).json({ message: err.message });
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
@@ -432,7 +435,7 @@ function resolvePortalUrl(req) {
 }
 
 // PATCH /api/hr/employees/:id/ess-access  — enable/disable ESS + set password
-router.patch('/:id/ess-access', verifyUser, async (req, res) => {
+router.patch('/:id/ess-access', verifyUser, can('update'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const emp = await HREmployee.findOne({ _id: req.params.id, company: companyId });
@@ -490,7 +493,7 @@ router.patch('/:id/ess-access', verifyUser, async (req, res) => {
 });
 
 // POST /api/hr/employees/:id/ess-invite  — (re)send invite email
-router.post('/:id/ess-invite', verifyUser, async (req, res) => {
+router.post('/:id/ess-invite', verifyUser, can('update'), async (req, res) => {
   try {
     if (!hasSmtpConfig()) {
       return res.status(503).json({ message: 'Email service is not configured on this server' });
@@ -548,7 +551,7 @@ router.post('/:id/ess-invite', verifyUser, async (req, res) => {
 });
 
 // DELETE /api/hr/employees/:id/photo
-router.delete('/:id/photo', verifyUser, async (req, res) => {
+router.delete('/:id/photo', verifyUser, can('update'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const emp = await HREmployee.findOne({ _id: req.params.id, company: companyId });

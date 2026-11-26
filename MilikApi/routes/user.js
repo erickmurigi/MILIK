@@ -215,10 +215,12 @@ router.get('/', verifyUser, async (req, res) => {
         }
       : { isSystemAuditUser: { $ne: true } };
 
-    const andFilters = [];
+    // Filters that always apply, independent of the status tab — kept separate from the status
+    // clause so "locked" can be counted across the whole filtered set below, not just this page.
+    const commonFilters = [];
 
     if (search) {
-      andFilters.push({
+      commonFilters.push({
         $or: [
           { surname: { $regex: search, $options: 'i' } },
           { otherNames: { $regex: search, $options: 'i' } },
@@ -228,29 +230,30 @@ router.get('/', verifyUser, async (req, res) => {
       });
     }
 
-    const normalizedStatus = String(status || 'all').toLowerCase();
-    if (normalizedStatus === 'active') {
-      andFilters.push({ locked: { $ne: true }, isActive: { $ne: false } });
-    } else if (normalizedStatus === 'locked') {
-      andFilters.push({ locked: true });
-    } else if (normalizedStatus === 'inactive') {
-      andFilters.push({ isActive: false });
-    }
-
     if (moduleKey) {
-      andFilters.push({ [`companyAssignments.moduleAccess.${moduleKey}`]: { $in: ['View only', 'Full access'] } });
+      commonFilters.push({ [`companyAssignments.moduleAccess.${moduleKey}`]: { $in: ['View only', 'Full access'] } });
     }
 
     if (profile) {
       const profiles = String(profile).split(',').map((p) => p.trim()).filter(Boolean);
-      if (profiles.length) andFilters.push({ profile: profiles.length > 1 ? { $in: profiles } : profiles[0] });
+      if (profiles.length) commonFilters.push({ profile: profiles.length > 1 ? { $in: profiles } : profiles[0] });
     }
 
-    if (andFilters.length) query.$and = andFilters;
+    if (commonFilters.length) query.$and = commonFilters;
 
-    const [users, total] = await Promise.all([
-      User.find(query).sort({ createdAt: -1 }).skip((safePage - 1) * safeLimit).limit(safeLimit).lean(),
-      User.countDocuments(query),
+    const normalizedStatus = String(status || 'all').toLowerCase();
+    const statusClause = normalizedStatus === 'active' ? { locked: { $ne: true }, isActive: { $ne: false } }
+      : normalizedStatus === 'locked' ? { locked: true }
+      : normalizedStatus === 'inactive' ? { isActive: false }
+      : null;
+
+    const listQuery = statusClause ? { ...query, $and: [...commonFilters, statusClause] } : query;
+    const lockedQuery = { ...query, $and: [...commonFilters, { locked: true }] };
+
+    const [users, total, lockedTotal] = await Promise.all([
+      User.find(listQuery).sort({ createdAt: -1 }).skip((safePage - 1) * safeLimit).limit(safeLimit).lean(),
+      User.countDocuments(listQuery),
+      User.countDocuments(lockedQuery),
     ]);
 
     // Collect all company IDs referenced across all users in one pass — batch to avoid N+1
@@ -288,7 +291,7 @@ router.get('/', verifyUser, async (req, res) => {
       return { ...result, accessSummary: buildAccessSummary(result) };
     });
 
-    res.json({ users: serializedUsers, totalPages: Math.ceil(total / safeLimit), currentPage: safePage, total });
+    res.json({ users: serializedUsers, totalPages: Math.ceil(total / safeLimit), currentPage: safePage, total, lockedTotal });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -392,6 +395,7 @@ router.post('/', verifyUser, async (req, res) => {
       lastPasswordChangeAt: autoGeneratePassword ? null : new Date(),
       isActive: true,
       locked:   false,
+      userControl: normalizeBoolean(body.userControl, true),
       // Privilege flags — each guarded by caller role (system-access check already ran above)
       adminAccess:        isSystemAdmin(req.user)
                             ? normalizeBoolean(body.adminAccess, false)
@@ -503,6 +507,7 @@ router.put('/:id', verifyUser, async (req, res) => {
       phoneNumber:   body.phoneNumber,
       email:         body.email,
       profile:       body.profile,
+      userControl:   normalizeBoolean(body.userControl, existingUser.userControl),
       // Privilege flags — strictly guarded by caller role
       adminAccess:        isSystemAdmin(req.user)
                             ? normalizeBoolean(body.adminAccess, existingUser.adminAccess)

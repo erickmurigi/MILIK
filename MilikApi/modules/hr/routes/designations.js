@@ -1,14 +1,15 @@
 import express from 'express';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRDesignation from '../models/HRDesignation.js';
 import HREmployee from '../models/HREmployee.js';
 import { resolveCompanyId, currentUserId, escapeRegex } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrSetup', action, 'hr');
 
 // GET /api/hr/designations
-router.get('/', verifyUser, async (req, res) => {
+router.get('/', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { department, search, includeInactive } = req.query;
@@ -29,7 +30,7 @@ router.get('/', verifyUser, async (req, res) => {
 });
 
 // POST /api/hr/designations
-router.post('/', verifyUser, async (req, res) => {
+router.post('/', verifyUser, can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { name, department, gradeLevel, description } = req.body;
@@ -50,7 +51,7 @@ router.post('/', verifyUser, async (req, res) => {
 });
 
 // PUT /api/hr/designations/:id
-router.put('/:id', verifyUser, async (req, res) => {
+router.put('/:id', verifyUser, can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { name, department, gradeLevel, description, isActive } = req.body;
@@ -73,7 +74,7 @@ router.put('/:id', verifyUser, async (req, res) => {
 });
 
 // DELETE /api/hr/designations/:id
-router.delete('/:id', verifyUser, async (req, res) => {
+router.delete('/:id', verifyUser, can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const desig = await HRDesignation.findOne({ _id: req.params.id, company: companyId });

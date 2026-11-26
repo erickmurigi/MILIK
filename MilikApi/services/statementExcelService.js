@@ -2,6 +2,7 @@
 // sections, same summary lines), laid out as a working spreadsheet: real numbers (not text), a
 // two-row schedule header, frozen header rows, column widths and landscape print setup.
 import ExcelJS from "exceljs";
+import mongoose from "mongoose";
 import LandlordStatement from "../models/LandlordStatement.js";
 // registered here so the populates below work wherever this runs (server, scripts, tests)
 import "../models/Property.js";
@@ -10,7 +11,8 @@ import "../models/Company.js";
 import "../models/Tenant.js";
 import "../models/Unit.js";
 import { COMPANY_PRINT_FIELDS } from "../utils/printCompanyFields.js";
-import { buildStatementPrintModel, getRowStatementColumnAmount } from "./statementPdfService.js";
+import { buildStatementPrintModel, getRowStatementColumnAmount, buildStatementPdfCacheKey } from "./statementPdfService.js";
+import { getOrBuildDocument, documentEtag } from "../utils/documentCache.js";
 
 const GREEN = "FF0B3B2E";
 const LIGHT = "FFF0FAF5";
@@ -60,8 +62,8 @@ export const loadStatementForExport = (statementId, businessId) =>
     .populate("business", `${COMPANY_PRINT_FIELDS} slogan POBOX Street City updatedAt`)
     .lean();
 
-/** Builds the workbook; returns { buffer, filename }. Throws 404 when the statement isn't this business's. */
-export const generateStatementExcel = async (statementId, businessId) => {
+// The expensive part: loads everything and lays out the workbook. Only runs on a cache miss.
+const buildStatementExcelBuffer = async (statementId, businessId) => {
   const statement = await loadStatementForExport(statementId, businessId);
   if (!statement) {
     const e = new Error("Statement not found or access denied");
@@ -347,15 +349,44 @@ export const generateStatementExcel = async (statementId, businessId) => {
     line("Paid by tenants ahead of their rent bill (not yet due, not yet remitted)", summary.unappliedPayments);
   }
 
-  const buffer = Buffer.from(await wb.xlsx.writeBuffer());
-  const workspace = statement.metadata?.workspace || {};
+  return Buffer.from(await wb.xlsx.writeBuffer());
+};
+
+const notFound = () => {
+  const e = new Error("Statement not found or access denied");
+  e.status = 404;
+  return e;
+};
+
+/**
+ * Cheap lookup (one small read + the company's updatedAt) giving everything needed to answer a
+ * download without building it: the cache key, the ETag and the file name. Shared by PDF and Excel.
+ */
+export const statementDocumentInfo = async (statementId, businessId, ext) => {
+  const [lean, company] = await Promise.all([
+    LandlordStatement.findOne(
+      { _id: statementId, business: businessId },
+      "_id status updatedAt generatedAt statementNumber periodStart periodEnd property metadata.workspace.periodStart metadata.workspace.periodEnd metadata.workspace.propertyLabel metadata.workspace.summary.isSelfManaged"
+    ).populate("property", "propertyName name").lean(),
+    mongoose.connection.db.collection("companies").findOne({ _id: new mongoose.Types.ObjectId(String(businessId)) }, { projection: { updatedAt: 1 } }),
+  ]);
+  if (!lean) throw notFound();
+  const ws = lean.metadata?.workspace || {};
+  const key = buildStatementPdfCacheKey(lean, company?.updatedAt);
   const filename = statementFilename({
-    propertyName: m.propertyName,
-    isSelfManaged,
-    periodStart: statement.periodStart || workspace.periodStart,
-    periodEnd: statement.periodEnd || workspace.periodEnd,
-    periodLabel: m.statementPeriodLabel,
-    statementNumber: statement.statementNumber,
+    propertyName: lean.property?.propertyName || lean.property?.name || String(ws.propertyLabel || "").replace(/^\[[^\]]*\]\s*/, ""),
+    isSelfManaged: Boolean(ws.summary?.isSelfManaged),
+    periodStart: lean.periodStart || ws.periodStart,
+    periodEnd: lean.periodEnd || ws.periodEnd,
+    statementNumber: lean.statementNumber || String(statementId),
+    ext,
   });
-  return { buffer, filename };
+  return { lean, companyUpdatedAt: company?.updatedAt || null, key, etag: documentEtag(key, ext), filename };
+};
+
+/** The workbook for a statement — from the shared cache when this version was exported before. */
+export const generateStatementExcel = async (statementId, businessId, info = null) => {
+  const meta = info || (await statementDocumentInfo(statementId, businessId, "xlsx"));
+  const buffer = await getOrBuildDocument(meta.key, "xlsx", () => buildStatementExcelBuffer(statementId, businessId));
+  return { buffer, filename: meta.filename, etag: meta.etag };
 };

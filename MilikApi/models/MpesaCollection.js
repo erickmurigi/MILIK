@@ -182,4 +182,9 @@ MpesaCollectionSchema.index({ business: 1, shortCode: 1, transactionDate: -1 });
 // and transactionDate in the index above, which blocks using it for an unfiltered sort.
 MpesaCollectionSchema.index({ business: 1, transactionDate: -1 });
 
+// Every index above is business-prefixed. routes/platformHealth.js's payments() aggregates/findOne
+// filter by createdAt with NO business filter at all (platform-wide, Milik-admin-only health check)
+// — this is what backs that query instead of a full collection scan.
+MpesaCollectionSchema.index({ createdAt: -1 });
+
 export default mongoose.model("MpesaCollection", MpesaCollectionSchema);

@@ -133,7 +133,9 @@ export const refreshLicences = async ({ companyIds = null, req = null, now = new
       $set["licence.lockedByLicence"] = lock.lockedByLicence;
       if (lock.locked) locked += 1; else unlocked += 1;
     }
-    ops.push({ updateOne: { filter: { _id: company._id }, update: { $set } } });
+    // timestamps: false — an hourly status check must not bump Company.updatedAt: printed documents
+    // (statement PDFs/Excel) key their caches on it, so touching it re-rendered every document hourly
+    ops.push({ updateOne: { filter: { _id: company._id }, update: { $set }, timestamps: false } });
     if (result.status !== licence.status || lock) events.push({ company, from: licence.status, result, lock });
   }
   if (ops.length) await Company.bulkWrite(ops, { ordered: false });

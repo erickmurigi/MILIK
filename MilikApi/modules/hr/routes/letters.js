@@ -1,6 +1,6 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRLetter from '../models/HRLetter.js';
 import HREmployee from '../models/HREmployee.js';
 import HRSignatory from '../models/HRSignatory.js';
@@ -12,6 +12,9 @@ import { LETTER_META, renderLetterBody, applyCustomTemplate, renderWithCustomBod
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+// Letters are employee-record output (contracts, warnings, etc.) — no dedicated resource exists, so
+// this rides on the same "Update employee details" right as other employee-record edits.
+const can = (action) => requireCompanyPermission('hrEmployees', action, 'hr');
 
 // Resolve signatory: type-specific first, then default, in one query
 async function resolveSignatory(companyOid, letterType) {
@@ -51,12 +54,12 @@ function buildBody(letterType, employee, metadata, company, signatory, customTem
 }
 
 // ── Letter type metadata (fields needed per type) ────────────────────────────
-router.get('/meta', (req, res) => {
+router.get('/meta', can('view'), (req, res) => {
   res.json(LETTER_META);
 });
 
 // ── List letters ─────────────────────────────────────────────────────────────
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId = await resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -100,7 +103,7 @@ router.get('/', async (req, res) => {
 });
 
 // ── Get single letter ────────────────────────────────────────────────────────
-router.get('/:id', async (req, res) => {
+router.get('/:id', can('view'), async (req, res) => {
   try {
     requireOid(req.params.id, 'letter ID');
     const companyId = await resolveCompanyId(req);
@@ -125,7 +128,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // ── Create letter (generate from template) ───────────────────────────────────
-router.post('/', async (req, res) => {
+router.post('/', can('update'), async (req, res) => {
   try {
     const companyId = await resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -168,7 +171,7 @@ router.post('/', async (req, res) => {
 });
 
 // ── Update draft letter (edit body/subject/metadata) ─────────────────────────
-router.put('/:id', async (req, res) => {
+router.put('/:id', can('update'), async (req, res) => {
   try {
     requireOid(req.params.id, 'letter ID');
     const companyId = await resolveCompanyId(req);
@@ -193,7 +196,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // ── Regenerate body from template (if metadata changed) ───────────────────────
-router.post('/:id/regenerate', async (req, res) => {
+router.post('/:id/regenerate', can('update'), async (req, res) => {
   try {
     requireOid(req.params.id, 'letter ID');
     const companyId = await resolveCompanyId(req);
@@ -220,7 +223,7 @@ router.post('/:id/regenerate', async (req, res) => {
 });
 
 // ── Issue letter ──────────────────────────────────────────────────────────────
-router.patch('/:id/issue', async (req, res) => {
+router.patch('/:id/issue', can('update'), async (req, res) => {
   try {
     requireOid(req.params.id, 'letter ID');
     const companyId = await resolveCompanyId(req);
@@ -245,7 +248,7 @@ router.patch('/:id/issue', async (req, res) => {
 });
 
 // ── Revoke issued letter (admin only) ────────────────────────────────────────
-router.patch('/:id/revoke', async (req, res) => {
+router.patch('/:id/revoke', can('update'), async (req, res) => {
   try {
     requireOid(req.params.id, 'letter ID');
     if (!req.user?.adminAccess && !isSystemAdminUser(req.user)) {
@@ -275,7 +278,7 @@ router.patch('/:id/revoke', async (req, res) => {
 });
 
 // ── Delete draft letter ───────────────────────────────────────────────────────
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', can('update'), async (req, res) => {
   try {
     requireOid(req.params.id, 'letter ID');
     const companyId = await resolveCompanyId(req);

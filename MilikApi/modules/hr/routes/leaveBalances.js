@@ -1,6 +1,6 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HREmployee from '../models/HREmployee.js';
 import HRLeaveType from '../models/HRLeaveType.js';
 import HRLeaveApplication from '../models/HRLeaveApplication.js';
@@ -8,9 +8,10 @@ import { resolveCompanyId } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrLeave', action, 'hr');
 
 // GET /api/hr/leave-balances?year=&departmentId=&leaveTypeId=
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId   = resolveCompanyId(req);
     const companyOid  = new mongoose.Types.ObjectId(companyId);

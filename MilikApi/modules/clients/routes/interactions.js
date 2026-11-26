@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { validateParamId } from "../middleware/validateObjectId.js";
 import {
   listInteractions,
@@ -10,9 +10,10 @@ import {
 const router = express.Router();
 
 router.use(verifyUser);
+const can = (action) => requireCompanyPermission("clientInteractions", action, "clients");
 
-router.get("/",                            listInteractions);
-router.post("/",                           createInteraction);
-router.delete("/:id", validateParamId(),   deleteInteraction);
+router.get("/",                            can("view"), listInteractions);
+router.post("/",                           can("create"), createInteraction);
+router.delete("/:id", validateParamId(),   can("delete"), deleteInteraction);
 
 export default router;

@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import {
   arAging,
   dashboard,
@@ -14,14 +14,15 @@ import {
 const router = express.Router();
 
 router.use(verifyUser);
+const can = requireCompanyPermission("clientReports", "view", "clients");
 
-router.get("/ar-aging",           arAging);
-router.get("/dashboard",          dashboard);
-router.get("/billing-forecast",   billingForecast);
-router.get("/revenue",            revenue);
-router.get("/contract-register",  contractRegister);
-router.get("/renewals",           renewals);
-router.get("/sales-vat",          salesVat);
-router.get("/wht-certificates",   whtCertificates);
+router.get("/ar-aging",           can, arAging);
+router.get("/dashboard",          can, dashboard);
+router.get("/billing-forecast",   can, billingForecast);
+router.get("/revenue",            can, revenue);
+router.get("/contract-register",  can, contractRegister);
+router.get("/renewals",           can, renewals);
+router.get("/sales-vat",          can, salesVat);
+router.get("/wht-certificates",   can, whtCertificates);
 
 export default router;

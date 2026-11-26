@@ -1,5 +1,5 @@
 import express from 'express';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRPayrollPeriod from '../models/HRPayrollPeriod.js';
 import HRPayslip from '../models/HRPayslip.js';
 import HREmployee from '../models/HREmployee.js';
@@ -12,6 +12,7 @@ import { logAuditEvent } from '../../../utils/auditLogger.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrPayroll', action, 'hr');
 
 // ── Helper ───────────────────────────────────────────────────────────────────
 function buildPayslip(emp, periodId, companyId, userId, cfg) {
@@ -110,7 +111,7 @@ function sumPayslips(slips) {
 // ── Payroll Periods ───────────────────────────────────────────────────────────
 
 // GET /api/hr/payroll/periods
-router.get('/periods', verifyUser, async (req, res) => {
+router.get('/periods', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { page, limit, year, status } = req.query;
@@ -136,8 +137,9 @@ router.get('/periods', verifyUser, async (req, res) => {
   }
 });
 
-// POST /api/hr/payroll/periods
-router.post('/periods', verifyUser, async (req, res) => {
+// POST /api/hr/payroll/periods — no separate "create" grant for this resource; creating a period is
+// part of the same "Run payroll" capability as actually running it.
+router.post('/periods', verifyUser, can('run'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { month, year, notes } = req.body;
@@ -158,7 +160,7 @@ router.post('/periods', verifyUser, async (req, res) => {
 });
 
 // GET /api/hr/payroll/periods/:id
-router.get('/periods/:id', verifyUser, async (req, res) => {
+router.get('/periods/:id', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const period = await HRPayrollPeriod.findOne({ _id: req.params.id, company: companyId }).lean();
@@ -170,7 +172,7 @@ router.get('/periods/:id', verifyUser, async (req, res) => {
 });
 
 // POST /api/hr/payroll/periods/:id/run  — calculate and create payslips
-router.post('/periods/:id/run', verifyUser, async (req, res) => {
+router.post('/periods/:id/run', verifyUser, can('run'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const userId    = currentUserId(req);
@@ -215,7 +217,7 @@ router.post('/periods/:id/run', verifyUser, async (req, res) => {
 });
 
 // PATCH /api/hr/payroll/periods/:id/approve
-router.patch('/periods/:id/approve', verifyUser, async (req, res) => {
+router.patch('/periods/:id/approve', verifyUser, can('approve'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const userId    = currentUserId(req);
@@ -281,7 +283,7 @@ router.patch('/periods/:id/approve', verifyUser, async (req, res) => {
 });
 
 // PATCH /api/hr/payroll/periods/:id/resync-gl — retry GL posting for an approved period
-router.patch('/periods/:id/resync-gl', verifyUser, async (req, res) => {
+router.patch('/periods/:id/resync-gl', verifyUser, can('approve'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const userId    = currentUserId(req);
@@ -307,7 +309,7 @@ router.patch('/periods/:id/resync-gl', verifyUser, async (req, res) => {
 });
 
 // PATCH /api/hr/payroll/periods/:id/mark-paid
-router.patch('/periods/:id/mark-paid', verifyUser, async (req, res) => {
+router.patch('/periods/:id/mark-paid', verifyUser, can('approve'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const userId    = currentUserId(req);
@@ -344,8 +346,10 @@ router.patch('/periods/:id/mark-paid', verifyUser, async (req, res) => {
   }
 });
 
-// PATCH /api/hr/payroll/periods/:id/reverse  — reverse an Approved or Paid period (admin only)
-router.patch('/periods/:id/reverse', verifyUser, async (req, res) => {
+// PATCH /api/hr/payroll/periods/:id/reverse  — reverse an Approved or Paid period (admin only — the
+// inline adminAccess/system-admin check below is a stricter, pre-existing guard kept as-is; the
+// granular "reverse" permission is added on top of it, not instead of it)
+router.patch('/periods/:id/reverse', verifyUser, can('reverse'), async (req, res) => {
   try {
     if (!req.user?.adminAccess && !isSystemAdminUser(req.user)) {
       return res.status(403).json({ message: 'Only administrators can reverse a payroll period' });
@@ -406,8 +410,8 @@ router.patch('/periods/:id/reverse', verifyUser, async (req, res) => {
   }
 });
 
-// DELETE /api/hr/payroll/periods/:id  — only Draft periods
-router.delete('/periods/:id', verifyUser, async (req, res) => {
+// DELETE /api/hr/payroll/periods/:id  — only Draft periods; part of the "Run payroll" workflow
+router.delete('/periods/:id', verifyUser, can('run'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const period = await HRPayrollPeriod.findOne({ _id: req.params.id, company: companyId });
@@ -425,7 +429,7 @@ router.delete('/periods/:id', verifyUser, async (req, res) => {
 // ── Payslips ──────────────────────────────────────────────────────────────────
 
 // GET /api/hr/payroll/periods/:id/payslips
-router.get('/periods/:id/payslips', verifyUser, async (req, res) => {
+router.get('/periods/:id/payslips', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const period = await HRPayrollPeriod.findOne({ _id: req.params.id, company: companyId }).lean();
@@ -442,7 +446,7 @@ router.get('/periods/:id/payslips', verifyUser, async (req, res) => {
 });
 
 // GET /api/hr/payroll/payslips/:id
-router.get('/payslips/:id', verifyUser, async (req, res) => {
+router.get('/payslips/:id', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const payslip = await HRPayslip.findOne({ _id: req.params.id, company: companyId })
@@ -457,7 +461,7 @@ router.get('/payslips/:id', verifyUser, async (req, res) => {
 });
 
 // PATCH /api/hr/payroll/payslips/:id/adjust  — manually add bonuses / penalty deductions
-router.patch('/payslips/:id/adjust', verifyUser, async (req, res) => {
+router.patch('/payslips/:id/adjust', verifyUser, can('run'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const userId    = currentUserId(req);

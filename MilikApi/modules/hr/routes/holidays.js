@@ -1,13 +1,14 @@
 import express from 'express';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRHoliday from '../models/HRHoliday.js';
 import { resolveCompanyId, currentUserId } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrSetup', action, 'hr');
 
 // GET /api/hr/holidays
-router.get('/', verifyUser, async (req, res) => {
+router.get('/', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { includeInactive, year } = req.query;
@@ -27,7 +28,7 @@ router.get('/', verifyUser, async (req, res) => {
 });
 
 // POST /api/hr/holidays
-router.post('/', verifyUser, async (req, res) => {
+router.post('/', verifyUser, can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { name, date } = req.body;
@@ -50,7 +51,7 @@ router.post('/', verifyUser, async (req, res) => {
 });
 
 // PUT /api/hr/holidays/:id
-router.put('/:id', verifyUser, async (req, res) => {
+router.put('/:id', verifyUser, can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const holiday = await HRHoliday.findOne({ _id: req.params.id, company: companyId });
@@ -69,7 +70,7 @@ router.put('/:id', verifyUser, async (req, res) => {
 });
 
 // DELETE /api/hr/holidays/:id
-router.delete('/:id', verifyUser, async (req, res) => {
+router.delete('/:id', verifyUser, can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const holiday = await HRHoliday.findOne({ _id: req.params.id, company: companyId });

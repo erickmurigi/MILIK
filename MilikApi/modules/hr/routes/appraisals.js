@@ -1,13 +1,14 @@
 import express from 'express';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRAppraisal from '../models/HRAppraisal.js';
 import { resolveCompanyId, currentUserId, escapeRegex, parsePage, parseLimit, requireOid, toOid } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrAppraisals', action, 'hr');
 
 // GET /api/hr/appraisals?cycleId=&status=&search=&page=&limit=
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { cycleId, status, search, page, limit } = req.query;
@@ -41,7 +42,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/hr/appraisals/:id
-router.get('/:id', async (req, res) => {
+router.get('/:id', can('view'), async (req, res) => {
   try {
     requireOid(req.params.id, 'appraisal ID');
     const companyId = resolveCompanyId(req);
@@ -58,7 +59,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // PUT /api/hr/appraisals/:id  — save scores & notes
-router.put('/:id', async (req, res) => {
+router.put('/:id', can('complete'), async (req, res) => {
   try {
     requireOid(req.params.id, 'appraisal ID');
     const companyId = resolveCompanyId(req);
@@ -87,7 +88,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // POST /api/hr/appraisals/:id/submit
-router.post('/:id/submit', async (req, res) => {
+router.post('/:id/submit', can('complete'), async (req, res) => {
   try {
     requireOid(req.params.id, 'appraisal ID');
     const companyId = resolveCompanyId(req);

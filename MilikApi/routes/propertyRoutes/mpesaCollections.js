@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js";
 import {
   assignTenantToCollection,
   deleteMpesaCollection,
@@ -11,13 +11,14 @@ import {
 } from "../../controllers/propertyController/mpesaCollections.js";
 
 const router = express.Router();
+const can = (action) => requireCompanyPermission("mpesaCollections", action, "propertyManagement");
 
-router.get("/", verifyUser, listMpesaCollections);
-router.post("/register-urls", verifyUser, registerPmsPaybillUrls);
-router.post("/import-batch", verifyUser, importMpesaBatch);
-router.post("/:id/assign-tenant", verifyUser, assignTenantToCollection);
-router.post("/:id/ignore",    verifyUser, ignoreCollection);
-router.post("/:id/unignore",  verifyUser, unignoreCollection);
-router.delete("/:id", verifyUser, deleteMpesaCollection);
+router.get("/", verifyUser, can("view"), listMpesaCollections);
+router.post("/register-urls", verifyUser, can("create"), registerPmsPaybillUrls);
+router.post("/import-batch", verifyUser, can("create"), importMpesaBatch);
+router.post("/:id/assign-tenant", verifyUser, can("create"), assignTenantToCollection);
+router.post("/:id/ignore",    verifyUser, can("create"), ignoreCollection);
+router.post("/:id/unignore",  verifyUser, can("create"), unignoreCollection);
+router.delete("/:id", verifyUser, can("delete"), deleteMpesaCollection);
 
 export default router;

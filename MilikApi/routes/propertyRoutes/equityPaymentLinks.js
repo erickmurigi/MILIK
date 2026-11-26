@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js";
 import {
   listEquityPaymentLinks,
   createEquityPaymentLink,
@@ -8,10 +8,11 @@ import {
 } from "../../controllers/propertyController/equityPaymentLinks.js";
 
 const router = express.Router();
+const can = (action) => requireCompanyPermission("equityPaymentLinks", action, "propertyManagement");
 
-router.get("/",             verifyUser, listEquityPaymentLinks);
-router.post("/",            verifyUser, createEquityPaymentLink);
-router.post("/:id/cancel",  verifyUser, cancelEquityPaymentLink);
-router.delete("/:id",       verifyUser, deleteEquityPaymentLink);
+router.get("/",             verifyUser, can("view"), listEquityPaymentLinks);
+router.post("/",            verifyUser, can("create"), createEquityPaymentLink);
+router.post("/:id/cancel",  verifyUser, can("delete"), cancelEquityPaymentLink);
+router.delete("/:id",       verifyUser, can("delete"), deleteEquityPaymentLink);
 
 export default router;

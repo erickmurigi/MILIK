@@ -821,17 +821,22 @@ app.use("/api/inventory/pos-settings",     invPOSSettingsRoutes);
 app.use("/api/inventory/supplier-payments", invSupplierPaymentRoutes);
 // Client Management — sub-resource routes must be registered BEFORE the parent
 // so that /api/clients/contracts is not caught by the /:id handler in clientRoutes
-// a provider payment rechecks licences straight away (services/licenceService.js)
-app.use("/api/clients", licenceRecheckOnWrite);
-app.use("/api/clients/contracts",         clientContractRoutes);
-app.use("/api/clients/invoices",          clientInvoiceRoutes);
+// A provider write that can actually change what a licence owes (new/edited contract or
+// invoice, a credit note, a billing run, a receipt, or collections activity) rechecks licences
+// straight away (services/licenceService.js) — scoped to just those sub-routers, not the whole
+// /api/clients surface, since interactions/quotes/revenue/reports/etims/portal/plain client CRUD
+// can never change an overdue amount. This only affects how fast a change is reflected: the
+// hourly licence cron (see "Licence status cron" below) recomputes everything regardless, so a
+// path left out here is never wrong, just not instantly refreshed.
+app.use("/api/clients/contracts",         licenceRecheckOnWrite, clientContractRoutes);
+app.use("/api/clients/invoices",          licenceRecheckOnWrite, clientInvoiceRoutes);
 app.use("/api/clients/interactions",      clientInteractionRoutes);
-app.use("/api/clients/notes",             clientCreditNoteRoutes);
-app.use("/api/clients/billing",           clientBillingRoutes);
+app.use("/api/clients/notes",             licenceRecheckOnWrite, clientCreditNoteRoutes);
+app.use("/api/clients/billing",           licenceRecheckOnWrite, clientBillingRoutes);
 app.use("/api/clients/revenue",           clientRevenueRoutes);
 app.use("/api/clients/quotes",            clientQuoteRoutes);
-app.use("/api/clients/receipts",          clientReceiptRoutes);
-app.use("/api/clients/collections",       clientCollectionRoutes);
+app.use("/api/clients/receipts",          licenceRecheckOnWrite, clientReceiptRoutes);
+app.use("/api/clients/collections",       licenceRecheckOnWrite, clientCollectionRoutes);
 app.use("/api/clients/reports",           clientReportRoutes);
 app.use("/api/clients/etims",             clientEtimsRoutes);
 app.use("/api/clients/portal",            clientPortalRoutes);

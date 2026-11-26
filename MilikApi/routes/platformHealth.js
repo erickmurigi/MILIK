@@ -96,58 +96,73 @@ const payments = async (since7d) => {
   return results;
 };
 
-router.get("/", async (_req, res, next) => {
+const buildHealth = async () => {
+  const now = Date.now();
+  const since24h = new Date(now - DAY);
+  const since7d = new Date(now - 7 * DAY);
+
+  const [db, jobs, msg, pay, licenceCounts, attention, locked, security, viewAs] = await Promise.all([
+    pingDb(),
+    getJobHealth(now),
+    messaging(since7d, since24h),
+    payments(since7d),
+    Company.aggregate([{ $group: { _id: { $ifNull: ["$licence.status", "unmanaged"] }, count: { $sum: 1 } } }]),
+    Company.find({ "licence.status": { $in: ["grace", "suspended"] } })
+      .select("companyName licence.status licence.statusReason licence.suspendsOn licence.overdueAmount locked").sort({ "licence.status": -1 }).limit(20).lean(),
+    Company.countDocuments({ locked: true }),
+    AuditLog.aggregate([
+      { $match: { createdAt: { $gte: since24h }, action: { $in: ["auth.2fa_failed", "auth.2fa_recovery_used", "auth.2fa_reset"] } } },
+      { $group: { _id: "$action", count: { $sum: 1 }, lastAt: { $max: "$createdAt" } } },
+    ]),
+    AuditLog.find({ createdAt: { $gte: new Date(now - 7 * DAY) }, action: "support.view_as_started" })
+      .select("company message createdAt").sort({ createdAt: -1 }).limit(10).lean(),
+  ]);
+
+  // company names for every id shown
+  const ids = new Set();
+  msg.topFailing.forEach((r) => r._id.business && ids.add(String(r._id.business)));
+  pay.forEach((p) => p.byCompany.forEach((r) => r._id && ids.add(String(r._id))));
+  viewAs.forEach((v) => v.company && ids.add(String(v.company)));
+  const names = Object.fromEntries(
+    (await Company.find({ _id: { $in: [...ids] } }).select("companyName").lean()).map((c) => [String(c._id), c.companyName])
+  );
+
+  return {
+    generatedAt: new Date(now),
+    server: { ...getPressureSnapshot(), node: process.version, environment: process.env.NODE_ENV || "development" },
+    database: { ...db, state: mongoose.connection.readyState },
+    jobs,
+    messaging: {
+      totals: msg.totals,
+      topFailing: msg.topFailing.map((r) => ({ company: names[String(r._id.business)] || "—", channel: r._id.channel, failed: r.failed, lastAt: r.lastAt, lastError: r.lastError })),
+    },
+    payments: pay.map((p) => ({ ...p, byCompany: p.byCompany.map((r) => ({ company: names[String(r._id)] || "—", count: r.count, amount: r.amount })) })),
+    licences: {
+      counts: Object.fromEntries(licenceCounts.map((r) => [r._id, r.count])),
+      attention,
+      lockedCompanies: locked,
+    },
+    security: {
+      last24h: Object.fromEntries(security.map((r) => [r._id, { count: r.count, lastAt: r.lastAt }])),
+      viewAsSessions: viewAs.map((v) => ({ company: names[String(v.company)] || "—", message: v.message, at: v.createdAt })),
+    },
+  };
+};
+
+// Short-lived cache, same pattern as routes/usageAnalytics.js: this endpoint now has two callers
+// (the Health tab, which auto-polls every 60s, and System Admin Overview's status banner) that can
+// land within moments of each other, and every field here comes from several real aggregates across
+// SmsLog/Mpesa/Coop/Kcb/AuditLog/Company — not worth re-running twice for the same few seconds.
+// Short enough that "is everything OK right now" never feels stale; ?refresh=1 bypasses it.
+const CACHE_MS = 15 * 1000;
+let cache = { at: 0, data: null };
+
+router.get("/", async (req, res, next) => {
   try {
-    const now = Date.now();
-    const since24h = new Date(now - DAY);
-    const since7d = new Date(now - 7 * DAY);
-
-    const [db, jobs, msg, pay, licenceCounts, attention, locked, security, viewAs] = await Promise.all([
-      pingDb(),
-      getJobHealth(now),
-      messaging(since7d, since24h),
-      payments(since7d),
-      Company.aggregate([{ $group: { _id: { $ifNull: ["$licence.status", "unmanaged"] }, count: { $sum: 1 } } }]),
-      Company.find({ "licence.status": { $in: ["grace", "suspended"] } })
-        .select("companyName licence.status licence.statusReason licence.suspendsOn licence.overdueAmount locked").sort({ "licence.status": -1 }).limit(20).lean(),
-      Company.countDocuments({ locked: true }),
-      AuditLog.aggregate([
-        { $match: { createdAt: { $gte: since24h }, action: { $in: ["auth.2fa_failed", "auth.2fa_recovery_used", "auth.2fa_reset"] } } },
-        { $group: { _id: "$action", count: { $sum: 1 }, lastAt: { $max: "$createdAt" } } },
-      ]),
-      AuditLog.find({ createdAt: { $gte: new Date(now - 7 * DAY) }, action: "support.view_as_started" })
-        .select("company message createdAt").sort({ createdAt: -1 }).limit(10).lean(),
-    ]);
-
-    // company names for every id shown
-    const ids = new Set();
-    msg.topFailing.forEach((r) => r._id.business && ids.add(String(r._id.business)));
-    pay.forEach((p) => p.byCompany.forEach((r) => r._id && ids.add(String(r._id))));
-    viewAs.forEach((v) => v.company && ids.add(String(v.company)));
-    const names = Object.fromEntries(
-      (await Company.find({ _id: { $in: [...ids] } }).select("companyName").lean()).map((c) => [String(c._id), c.companyName])
-    );
-
-    res.json({
-      generatedAt: new Date(now),
-      server: { ...getPressureSnapshot(), node: process.version, environment: process.env.NODE_ENV || "development" },
-      database: { ...db, state: mongoose.connection.readyState },
-      jobs,
-      messaging: {
-        totals: msg.totals,
-        topFailing: msg.topFailing.map((r) => ({ company: names[String(r._id.business)] || "—", channel: r._id.channel, failed: r.failed, lastAt: r.lastAt, lastError: r.lastError })),
-      },
-      payments: pay.map((p) => ({ ...p, byCompany: p.byCompany.map((r) => ({ company: names[String(r._id)] || "—", count: r.count, amount: r.amount })) })),
-      licences: {
-        counts: Object.fromEntries(licenceCounts.map((r) => [r._id, r.count])),
-        attention,
-        lockedCompanies: locked,
-      },
-      security: {
-        last24h: Object.fromEntries(security.map((r) => [r._id, { count: r.count, lastAt: r.lastAt }])),
-        viewAsSessions: viewAs.map((v) => ({ company: names[String(v.company)] || "—", message: v.message, at: v.createdAt })),
-      },
-    });
+    if (req.query.refresh === "1" || !cache.data || Date.now() - cache.at > CACHE_MS) {
+      cache = { at: Date.now(), data: await buildHealth() };
+    }
+    res.json(cache.data);
   } catch (err) {
     next(err);
   }

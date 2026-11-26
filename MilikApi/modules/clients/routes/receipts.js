@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { validateParamId } from "../middleware/validateObjectId.js";
 import {
   listReceipts,
@@ -23,25 +23,26 @@ import {
 const router = express.Router();
 
 router.use(verifyUser);
+const can = (action) => requireCompanyPermission("clientReceipts", action, "clients");
 
 // Static paths first — "/:id" would otherwise swallow them.
-router.get("/allocation-suggestions",                 getAllocationSuggestions);
-router.post("/apply-credit",                          applyCredit);
-router.get("/refunds",                                listRefunds);
-router.post("/refunds/:refundId/reverse",             validateParamId("refundId"), reverseRefund);
-router.get("/wht-certificates",                       listWhtCertificates);
-router.patch("/wht-certificates/:certId",             validateParamId("certId"), updateWhtCertificate);
-router.get("/mpesa/unmatched",                        listUnmatchedMpesa);
-router.post("/mpesa/:collectionId/match",             validateParamId("collectionId"), matchMpesaCollection);
+router.get("/allocation-suggestions",                 can("view"), getAllocationSuggestions);
+router.post("/apply-credit",                          can("create"), applyCredit);
+router.get("/refunds",                                can("view"), listRefunds);
+router.post("/refunds/:refundId/reverse",             validateParamId("refundId"), can("reverse"), reverseRefund);
+router.get("/wht-certificates",                       can("view"), listWhtCertificates);
+router.patch("/wht-certificates/:certId",             validateParamId("certId"), can("manage"), updateWhtCertificate);
+router.get("/mpesa/unmatched",                        can("view"), listUnmatchedMpesa);
+router.post("/mpesa/:collectionId/match",             validateParamId("collectionId"), can("import"), matchMpesaCollection);
 
-router.get("/",                                       listReceipts);
-router.post("/",                                      createReceipt);
-router.get("/:id",                                    validateParamId(), getReceipt);
-router.post("/:id/apply",                             validateParamId(), applyCredit);
-router.post("/:id/allocations/:allocationId/reverse", validateParamId(), validateParamId("allocationId"), reverseAllocation);
-router.post("/:id/refund",                            validateParamId(), refundCredit);
-router.post("/:id/cheque-status",                     validateParamId(), updateChequeStatus);
-router.post("/:id/send-email",                        validateParamId(), emailReceipt);
-router.post("/:id/reverse",                           validateParamId(), reverseReceipt);
+router.get("/",                                       can("view"), listReceipts);
+router.post("/",                                      can("create"), createReceipt);
+router.get("/:id",                                    validateParamId(), can("view"), getReceipt);
+router.post("/:id/apply",                             validateParamId(), can("create"), applyCredit);
+router.post("/:id/allocations/:allocationId/reverse", validateParamId(), validateParamId("allocationId"), can("reverse"), reverseAllocation);
+router.post("/:id/refund",                            validateParamId(), can("reverse"), refundCredit);
+router.post("/:id/cheque-status",                     validateParamId(), can("manage"), updateChequeStatus);
+router.post("/:id/send-email",                        validateParamId(), can("view"), emailReceipt);
+router.post("/:id/reverse",                           validateParamId(), can("reverse"), reverseReceipt);
 
 export default router;

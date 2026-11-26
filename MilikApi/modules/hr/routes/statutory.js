@@ -1,14 +1,17 @@
 import express from 'express';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRStatutoryConfig from '../models/HRStatutoryConfig.js';
 import { DEFAULT_CONFIG } from '../services/hrStatutory.js';
 import { resolveCompanyId, currentUserId } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+// No "manage" action for this resource (only view/process) — rate configuration writes fold into
+// the one grantable write right, "Process statutory deductions".
+const can = (action) => requireCompanyPermission('hrStatutory', action, 'hr');
 
 // GET /api/hr/statutory-config
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const doc = await HRStatutoryConfig.findOne({ company: companyId }).lean();
@@ -20,7 +23,7 @@ router.get('/', async (req, res) => {
 });
 
 // PUT /api/hr/statutory-config
-router.put('/', async (req, res) => {
+router.put('/', can('process'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const userId    = currentUserId(req);
@@ -47,7 +50,7 @@ router.put('/', async (req, res) => {
 });
 
 // DELETE /api/hr/statutory-config  — reset to Kenya defaults
-router.delete('/', async (req, res) => {
+router.delete('/', can('process'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     await HRStatutoryConfig.deleteOne({ company: companyId });

@@ -1019,13 +1019,9 @@ const TopToolbar = ({
   const mainMenuItems = useMemo(() => {
     if (isSystemAdminWorkspace) {
       // One navbar word per section, like Company Setup — not one "Control Centre" dropdown.
+      // Overview has no menu entry of its own: it's the workspace's permanent, non-closable home
+      // tab (see workspaceRoutes.js's defaultTab), not a sibling choice alongside Companies/Licences/etc.
       return [
-        {
-          id: "sysadmin-overview-menu",
-          label: "Overview",
-          icon: FaChartBar,
-          submenu: [{ id: "overview", label: "Overview", icon: FaChartBar }],
-        },
         {
           id: "sysadmin-companies-menu",
           label: "Companies",

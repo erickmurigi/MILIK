@@ -26,7 +26,8 @@ import CompanyDataResetModal from "./CompanyDataResetModal";
 import LicencesPanel from "./LicencesPanel";
 import SecurityPanel from "./SecurityPanel";
 import HealthPanel from "./HealthPanel";
-import AnalyticsPanel from "./AnalyticsPanel";
+import AnalyticsPanel, { DailyBars } from "./AnalyticsPanel";
+import { computeHealthIssues } from "../../utils/platformHealthIssues";
 import {
   deleteCompany,
   deleteUser,
@@ -38,7 +39,7 @@ import {
   toggleUserLock,
 } from "../../redux/apiCalls";
 import { getCompanyOperatingModeLabel, getEnabledCompanyModuleKeys } from "../../utils/companyModules";
-import { selectCurrentUser, selectAllCompanies, selectCompanyIsFetching, selectAllUsers, selectUserIsFetching } from "../../redux/selectors";
+import { selectCurrentUser, selectAllCompanies, selectCompanyIsFetching, selectAllUsers, selectUserIsFetching, selectUserMutationVersion } from "../../redux/selectors";
 import AppSelect from "../../components/common/AppSelect";
 import StatusBadge, { DEFAULT_STATUS_MAP } from "../../components/common/StatusBadge";
 import ListToolbar from "../../components/common/ListToolbar";
@@ -221,7 +222,57 @@ const RefreshButton = ({ onRefresh, busy }) => (
 );
 
 // ─── Overview ─────────────────────────────────────────────────────────────────
-const OverviewPanel = ({ companies, users, companyReadiness, companyUserCounts, onAddCompany, onAddUser, onOpenCompanySetup, onOpenWorkspace, onRefresh, busy }) => {
+// A KPI tile for the summary row — bigger and bolder than a toolbar Chip, since these are the
+// headline numbers the page opens with, not secondary context.
+const Tile = ({ label, value, tone }) => (
+  <div className="border border-slate-200 bg-white px-3 py-2">
+    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</p>
+    <p className={`text-base font-black tabular-nums ${tone === "bad" ? "text-red-700" : tone === "warn" ? "text-amber-700" : "text-slate-900"}`}>{value}</p>
+  </div>
+);
+
+const SEVERITY_RANK = { critical: 2, important: 1, info: 0 };
+
+// Overview is the rollup of every other section (Companies/Licences/Security/Health/Analytics/
+// Audit), not a standalone list — it answers "what needs me right now" by pulling the one most
+// important signal from each, with a link to go deeper. One extra read each of /platform-health
+// and /usage-analytics (already computed for the Health and Analytics tabs) plus the same
+// /audit-logs the Audit tab uses — no new backend endpoints.
+const OverviewPanel = ({ companies, users, companyReadiness, companyUserCounts, onAddCompany, onAddUser, onOpenCompanySetup, onOpenWorkspace, onRefresh, busy, navigate }) => {
+  const [platformData, setPlatformData] = useState(null);
+  const [usageData, setUsageData] = useState(null);
+  const [activity, setActivity] = useState([]);
+  const [loadingExtra, setLoadingExtra] = useState(true);
+
+  // No synchronous setState at the top: the mount effect below only starts this promise chain,
+  // every setState happens inside a .then()/.finally() callback once the fetch actually settles.
+  // force=true (the manual Refresh button) bypasses both backends' short caches, same as Health's
+  // and Analytics' own Refresh buttons already do — a passive mount/tab-switch is happy to read them.
+  const fetchExtra = useCallback((force = false) => (
+    Promise.allSettled([
+      adminRequests.get("/platform-health", { params: force ? { refresh: 1 } : {} }),
+      adminRequests.get("/usage-analytics", { params: force ? { refresh: 1 } : {} }),
+      adminRequests.get("/audit-logs", { params: { companyId: "all", category: "all", severity: "all", limit: 50 } }),
+    ]).then(([health, usage, audit]) => {
+      if (health.status === "fulfilled") setPlatformData(health.value.data);
+      if (usage.status === "fulfilled") setUsageData(usage.value.data);
+      if (audit.status === "fulfilled") {
+        const logs = (Array.isArray(audit.value.data?.logs) ? audit.value.data.logs : [])
+          .slice()
+          .sort((a, b) => (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0) || new Date(b.createdAt) - new Date(a.createdAt))
+          .slice(0, 12);
+        setActivity(logs);
+      }
+    }).finally(() => setLoadingExtra(false))
+  ), []);
+
+  useEffect(() => { fetchExtra(); }, [fetchExtra]);
+
+  const refreshExtra = () => { setLoadingExtra(true); fetchExtra(true); };
+
+  const healthIssues = useMemo(() => computeHealthIssues(platformData), [platformData]);
+  const usageSummary = usageData?.summary;
+
   const { activeCount, attention, recentCompanies } = useMemo(() => {
     let activeCount = 0;
     const attention = [];
@@ -234,10 +285,35 @@ const OverviewPanel = ({ companies, users, companyReadiness, companyUserCounts, 
     return { activeCount, attention, recentCompanies };
   }, [companies, companyReadiness]);
 
-  const recentUsers = useMemo(
-    () => [...users].sort((a, b) => new Date(b?.createdAt || 0) - new Date(a?.createdAt || 0)).slice(0, 10),
-    [users]
-  );
+  // Merges three independent "needs a human" sources into one queue: setup readiness (ours),
+  // licence health (platform-health already flags grace/suspended), usage risk (analytics already
+  // flags at_risk). Each row still links into its own real section — this never replaces them.
+  const attentionQueue = useMemo(() => {
+    const rows = [];
+    attention.slice(0, 6).forEach((company) => {
+      const readiness = companyReadiness.get(normalizeId(company));
+      rows.push({
+        key: `setup-${normalizeId(company)}`,
+        label: company.companyName,
+        reason: `Setup ${readiness?.score || 0}%${readiness?.missing?.length ? ` — missing ${readiness.missing.slice(0, 2).join(", ")}` : ""}`,
+        action: () => onOpenCompanySetup(company),
+        actionLabel: "Setup",
+      });
+    });
+    (platformData?.licences?.attention || []).forEach((c) => {
+      rows.push({
+        key: `licence-${c._id}`,
+        label: c.companyName,
+        reason: `Licence ${c.licence?.status || "needs attention"}${c.licence?.statusReason ? ` — ${c.licence.statusReason}` : ""}`,
+        action: () => navigate("/system-setup/licences"),
+        actionLabel: "Licences",
+      });
+    });
+    (usageData?.companies || []).filter((c) => c.flags?.includes("at_risk")).slice(0, 5).forEach((c) => {
+      rows.push({ key: `risk-${c._id}`, label: c.companyName, reason: "At risk — low recent usage", action: () => navigate("/system-setup/analytics"), actionLabel: "Analytics" });
+    });
+    return rows;
+  }, [attention, companyReadiness, platformData, usageData, onOpenCompanySetup, navigate]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -247,26 +323,38 @@ const OverviewPanel = ({ companies, users, companyReadiness, companyUserCounts, 
         <Chip>Needs setup: {attention.length}</Chip>
         <Chip>Users: {users.length}</Chip>
         <ListToolbar.Divider />
-        <RefreshButton onRefresh={onRefresh} busy={busy} />
+        <RefreshButton onRefresh={() => { onRefresh(); refreshExtra(); }} busy={busy || loadingExtra} />
         <ListToolbar.Divider />
         <ListToolbar.Button icon={FaUserPlus} variant="outline" onClick={onAddUser}>Add User</ListToolbar.Button>
         <ListToolbar.Button icon={FaPlus} onClick={onAddCompany}>Register Company</ListToolbar.Button>
       </ListToolbar>
 
-      <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50 p-2">
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-slate-50 p-2">
+        <div className={`flex items-center justify-between gap-2 border px-3 py-1.5 text-[11px] font-bold ${!platformData ? "border-slate-200 bg-white text-slate-500" : healthIssues.length ? "border-amber-200 bg-amber-50 text-amber-800" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>
+          <span>{!platformData ? "Checking platform health…" : healthIssues.length ? `Needs attention — ${healthIssues.map(([, t]) => t).join(" · ")}` : "All systems operational"}</span>
+          {platformData && <LinkBtn onClick={() => navigate("/system-setup/health")}>View Health</LinkBtn>}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+          <Tile label="Active companies (7d)" value={usageSummary ? `${usageSummary.activeCompanies7} / ${usageSummary.companies}` : "…"} />
+          <Tile label="Active users (7d · 30d)" value={usageSummary ? `${usageSummary.activeUsers7} · ${usageSummary.activeUsers30}` : "…"} />
+          <Tile label="Monthly revenue" value={usageSummary ? `KES ${Number(usageSummary.mrr || 0).toLocaleString()}` : "…"} />
+          <Tile label="At risk" value={usageSummary ? (usageSummary.atRisk || 0) : "…"} tone={usageSummary?.atRisk ? "bad" : undefined} />
+          <Tile label="Upsell candidates" value={usageSummary ? (usageSummary.upsell || 0) : "…"} tone={usageSummary?.upsell ? "warn" : undefined} />
+          <Tile label="Needs setup" value={attention.length} tone={attention.length ? "warn" : undefined} />
+        </div>
+
+        {usageData?.daily?.length > 0 && (
+          <div className="border border-slate-200 bg-white p-2.5">
+            <DailyBars rows={usageData.daily} valueKey="users" label="Daily active users across all clients — last 30 days" height={48} />
+          </div>
+        )}
+
         <div className="grid gap-2 xl:grid-cols-3">
-          <Panel title={`Needs setup (${attention.length})`}>
-            {attention.length ? attention.slice(0, 10).map((company) => {
-              const readiness = companyReadiness.get(normalizeId(company));
-              return (
-                <PanelRow
-                  key={company._id}
-                  primary={company.companyName}
-                  secondary={readiness?.missing?.slice(0, 2).join(", ")}
-                  right={<><ReadinessBar score={readiness?.score || 0} /><LinkBtn onClick={() => onOpenCompanySetup(company)}>Setup</LinkBtn></>}
-                />
-              );
-            }) : <PanelEmpty>Every company is fully set up.</PanelEmpty>}
+          <Panel title={`Needs attention (${attentionQueue.length})`}>
+            {attentionQueue.length ? attentionQueue.map((row) => (
+              <PanelRow key={row.key} primary={row.label} secondary={row.reason} right={<LinkBtn onClick={row.action}>{row.actionLabel}</LinkBtn>} />
+            )) : <PanelEmpty>Nothing needs attention right now.</PanelEmpty>}
           </Panel>
 
           <Panel title="Recently registered companies">
@@ -280,15 +368,15 @@ const OverviewPanel = ({ companies, users, companyReadiness, companyUserCounts, 
             )) : <PanelEmpty>No companies yet.</PanelEmpty>}
           </Panel>
 
-          <Panel title="Recently added users">
-            {recentUsers.length ? recentUsers.map((user) => (
+          <Panel title="Recent activity">
+            {activity.length ? activity.map((log) => (
               <PanelRow
-                key={user._id}
-                primary={userName(user)}
-                secondary={fmtDate(user?.createdAt)}
-                right={<span className="text-[10px] font-semibold text-slate-600">{getUserRoleLabel(user)}</span>}
+                key={log._id || `${log.action}-${log.createdAt}`}
+                primary={log.message}
+                secondary={`${fmtDateTime(log.createdAt)}${log.actorName ? ` · ${log.actorName}` : ""}`}
+                right={<Status status={log.severity === "critical" ? "Critical" : log.severity === "important" ? "Important" : "Info"} />}
               />
-            )) : <PanelEmpty>No users yet.</PanelEmpty>}
+            )) : <PanelEmpty>{loadingExtra ? "Loading…" : "No recent activity."}</PanelEmpty>}
           </Panel>
         </div>
       </div>
@@ -438,34 +526,70 @@ const CompaniesPanel = ({ companies, companyReadiness, companyUserCounts, pendin
 };
 
 // ─── Users ────────────────────────────────────────────────────────────────────
-const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelectedCompanyIdChange, isFetching, onRefresh, onAddUser, onEditUser, onToggleUserLock, onDeleteUser, onResetPassword, onViewAs }) => {
+const UsersPanel = ({ companies, companyMap, selectedCompanyId, onSelectedCompanyIdChange, onRefresh, onAddUser, onEditUser, onToggleUserLock, onDeleteUser, onResetPassword, onViewAs }) => {
   const [search, setSearch] = useTabState("/system-setup/users:search", "");
   const [statusFilter, setStatusFilter] = useTabState("/system-setup/users:statusFilter", "all");
   const [page, setPage] = useTabState("/system-setup/users:page", 1);
   const [pageSize, setPageSize] = useTabState("/system-setup/users:pageSize", DEFAULT_PAGE_SIZE);
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  const [refreshKey, setRefreshKey] = useState(0);
+  // Bumped by any create/update/delete/lock-toggle anywhere in the app (even from the separate
+  // Add/Edit User tab), so this panel's own server-paginated fetch stays correct without having to
+  // hold the whole platform's users in memory the way a Redux-wide list would.
+  const mutationVersion = useSelector(selectUserMutationVersion);
 
   const companyOptions = useMemo(() => companies.map((c) => ({ value: c._id, label: c.companyName })), [companies]);
 
-  const filtered = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return users.filter((user) => {
-      const haystack = [userName(user), user?.email, user?.phoneNumber, getUserRoleLabel(user)].filter(Boolean).join(" ").toLowerCase();
-      const matchesSearch = !needle || haystack.includes(needle);
-      const matchesCompany = !selectedCompanyId || getUserAssignedCompanyIds(user).includes(selectedCompanyId);
-      const matchesStatus = statusFilter === "all" || normalizeText(getUserStatusLabel(user)) === statusFilter;
-      return matchesSearch && matchesCompany && matchesStatus;
-    });
-  }, [search, selectedCompanyId, statusFilter, users]);
+  // The result remembers which request it answered, so "loading" is simply "the result on screen is
+  // for a different request than the current filters" — no setState inside the effect.
+  const requestKey = JSON.stringify([selectedCompanyId, statusFilter, debouncedSearch, page, pageSize, refreshKey, mutationVersion]);
+  const [result, setResult] = useState({ key: null, data: { users: [], total: 0, totalPages: 1, lockedTotal: 0 } });
+  const rows = result.data.users;
+  const loading = result.key !== requestKey;
 
-  const lockedCount = useMemo(() => filtered.filter((u) => u?.locked).length, [filtered]);
-  const { pages, safePage, pageRows } = paginate(filtered, page, pageSize);
-  useChangeEffect(() => { setPage(1); }, [search, statusFilter, selectedCompanyId, pageSize]);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 350);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  useChangeEffect(() => { setPage(1); }, [debouncedSearch, statusFilter, selectedCompanyId, pageSize]);
+
+  useEffect(() => {
+    let cancelled = false;
+    adminRequests
+      .get("/users", {
+        params: {
+          companyId: selectedCompanyId || undefined,
+          search: debouncedSearch || undefined,
+          status: statusFilter,
+          page,
+          limit: pageSize,
+        },
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const data = res?.data || {};
+        setResult({ key: requestKey, data: { users: Array.isArray(data.users) ? data.users : [], total: data.total || 0, totalPages: data.totalPages || 1, lockedTotal: data.lockedTotal || 0 } });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setResult({ key: requestKey, data: { users: [], total: 0, totalPages: 1, lockedTotal: 0 } });
+        toast.error("Failed to load users.");
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestKey]);
+
+  const handleRefresh = () => {
+    onRefresh();
+    setRefreshKey((k) => k + 1);
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ListToolbar>
-        <Chip>Users: {filtered.length}</Chip>
-        {lockedCount > 0 && <Chip>Locked: {lockedCount}</Chip>}
+        <Chip>Users: {result.data.total}</Chip>
+        {result.data.lockedTotal > 0 && <Chip>Locked: {result.data.lockedTotal}</Chip>}
         <ListToolbar.Divider />
         <ListToolbar.Input width="w-56" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, email, phone, role…" />
         <AppSelect value={selectedCompanyId} onChange={(v) => onSelectedCompanyIdChange(v ?? "")} options={companyOptions} placeholder="Company" clearable searchable compact />
@@ -478,7 +602,7 @@ const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelecte
           compact
         />
         <ListToolbar.Divider />
-        <RefreshButton onRefresh={onRefresh} busy={isFetching} />
+        <RefreshButton onRefresh={handleRefresh} busy={loading} />
         <ListToolbar.Divider />
         <ListToolbar.Button icon={FaUserPlus} onClick={onAddUser}>Add User</ListToolbar.Button>
       </ListToolbar>
@@ -493,8 +617,8 @@ const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelecte
           { label: "Status", align: "center", width: "8%" },
           { label: "Created", align: "center", width: "8%" },
         ]}
-        rows={pageRows}
-        loading={isFetching && users.length === 0}
+        rows={rows}
+        loading={loading && rows.length === 0}
         empty="No users match these filters."
         tableFixed
         actionsWidth="130px"
@@ -527,7 +651,7 @@ const UsersPanel = ({ users, companies, companyMap, selectedCompanyId, onSelecte
         )}
       />
 
-      <PaginationBar page={safePage} pages={pages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="users" />
+      <PaginationBar page={page} pages={result.data.totalPages} total={result.data.total} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} loading={loading} label="users" />
     </div>
   );
 };
@@ -957,6 +1081,7 @@ export default function SystemSetupPage() {
                 onOpenWorkspace={handleOpenWorkspace}
                 onRefresh={handleRefresh}
                 busy={busy}
+                navigate={navigate}
               />
             )}
 
@@ -982,12 +1107,10 @@ export default function SystemSetupPage() {
 
             {activeSection === "users" && (
               <UsersPanel
-                users={userList}
                 companies={companyList}
                 companyMap={companyMap}
                 selectedCompanyId={selectedCompanyId}
                 onSelectedCompanyIdChange={handleCompanyFilterChange}
-                isFetching={usersFetching}
                 onRefresh={handleRefresh}
                 onAddUser={handleAddUser}
                 onEditUser={handleEditUser}

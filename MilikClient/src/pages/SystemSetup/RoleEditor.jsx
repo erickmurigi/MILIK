@@ -9,6 +9,7 @@ import {
   buildEmptyPermissionMap,
   normalizePermissionMap,
   setPermissionGroupValue,
+  getEffectivePermissionValue,
 } from "../../utils/accessMatrix";
 import { MODULE_KEY_MAP } from "../../utils/userProfileAssignment";
 
@@ -160,7 +161,9 @@ const RoleEditor = ({ role, currentCompany, onClose, onSaved }) => {
                   </div>
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1 lg:grid-cols-3">
                     {enabledPermissions.map((p) => {
-                      const checked = Boolean(permissions?.[p.resource]?.[p.action]);
+                      const pMappedKey = p.moduleKey ? (MODULE_KEY_MAP[p.moduleKey] || p.moduleKey) : null;
+                      const pTier = pMappedKey ? (moduleAccess[pMappedKey] || "View only") : null;
+                      const checked = getEffectivePermissionValue(permissions, pTier, p);
                       return (
                         <label key={`${p.resource}.${p.action}`} className="flex items-center gap-1.5 text-[11px] text-slate-700">
                           <input

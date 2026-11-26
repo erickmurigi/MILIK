@@ -1,6 +1,6 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HREmployee from '../models/HREmployee.js';
 import HRPayrollPeriod from '../models/HRPayrollPeriod.js';
 import HRPayslip from '../models/HRPayslip.js';
@@ -13,9 +13,10 @@ const MONTHS = ['', 'January', 'February', 'March', 'April', 'May', 'June',
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrReports', action, 'hr');
 
 // ── Headcount Report ─────────────────────────────────────────────────────────
-router.get('/headcount', async (req, res) => {
+router.get('/headcount', can('view'), async (req, res) => {
   try {
     const companyId = await resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -79,7 +80,7 @@ router.get('/headcount', async (req, res) => {
 });
 
 // ── Payroll Summary ──────────────────────────────────────────────────────────
-router.get('/payroll-summary', async (req, res) => {
+router.get('/payroll-summary', can('view'), async (req, res) => {
   try {
     const companyId = await resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -122,7 +123,7 @@ router.get('/payroll-summary', async (req, res) => {
 });
 
 // ── Leave Summary ────────────────────────────────────────────────────────────
-router.get('/leave-summary', async (req, res) => {
+router.get('/leave-summary', can('view'), async (req, res) => {
   try {
     const companyId = await resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -179,7 +180,7 @@ router.get('/leave-summary', async (req, res) => {
 });
 
 // ── P9 Form (Annual Tax Summary) ─────────────────────────────────────────────
-router.get('/p9', async (req, res) => {
+router.get('/p9', can('view'), async (req, res) => {
   try {
     const companyId = await resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -244,7 +245,7 @@ router.get('/p9', async (req, res) => {
 });
 
 // ── Employee list (for P9 selector) ─────────────────────────────────────────
-router.get('/employees-list', async (req, res) => {
+router.get('/employees-list', can('view'), async (req, res) => {
   try {
     const companyId = await resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -260,7 +261,7 @@ router.get('/employees-list', async (req, res) => {
 });
 
 // ── Payroll Register ─────────────────────────────────────────────────────────
-router.get('/payroll-register', async (req, res) => {
+router.get('/payroll-register', can('view'), async (req, res) => {
   try {
     const companyId = await resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -433,14 +434,14 @@ const remittanceHandler = (type) => async (req, res) => {
   }
 };
 
-router.get('/remittance/paye', remittanceHandler('paye'));
-router.get('/remittance/nhif', remittanceHandler('nhif'));
-router.get('/remittance/nssf', remittanceHandler('nssf'));
-router.get('/remittance/ahl',  remittanceHandler('ahl'));
-router.get('/remittance/bank', remittanceHandler('bank'));
+router.get('/remittance/paye', can('view'), remittanceHandler('paye'));
+router.get('/remittance/nhif', can('view'), remittanceHandler('nhif'));
+router.get('/remittance/nssf', can('view'), remittanceHandler('nssf'));
+router.get('/remittance/ahl',  can('view'), remittanceHandler('ahl'));
+router.get('/remittance/bank', can('view'), remittanceHandler('bank'));
 
 // ── Periods list (for report selectors) ─────────────────────────────────────
-router.get('/periods', async (req, res) => {
+router.get('/periods', can('view'), async (req, res) => {
   try {
     const companyId = await resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -460,7 +461,7 @@ router.get('/periods', async (req, res) => {
 
 // ── Attendance Summary Report ─────────────────────────────────────────────────
 // GET /api/hr/reports/attendance?month=&year=&employee=
-router.get('/attendance', async (req, res) => {
+router.get('/attendance', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);

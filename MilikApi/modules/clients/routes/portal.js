@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { validateParamId } from "../middleware/validateObjectId.js";
 import {
   portalSummary,
@@ -16,10 +16,10 @@ const router = express.Router();
 
 router.use(verifyUser);
 
-router.get("/:clientId/summary",    validateParamId("clientId"), portalSummary);
-router.get("/:clientId/invoices",   validateParamId("clientId"), portalInvoices);
-router.get("/:clientId/statement",  validateParamId("clientId"), portalStatement);
-router.get("/:clientId/receipts",   validateParamId("clientId"), portalReceipts);
-router.get("/:clientId/contracts",  validateParamId("clientId"), portalContracts);
+router.get("/:clientId/summary",    validateParamId("clientId"), requireCompanyPermission("clientRecords", "view", "clients"), portalSummary);
+router.get("/:clientId/invoices",   validateParamId("clientId"), requireCompanyPermission("clientInvoices", "view", "clients"), portalInvoices);
+router.get("/:clientId/statement",  validateParamId("clientId"), requireCompanyPermission("clientInvoices", "view", "clients"), portalStatement);
+router.get("/:clientId/receipts",   validateParamId("clientId"), requireCompanyPermission("clientReceipts", "view", "clients"), portalReceipts);
+router.get("/:clientId/contracts",  validateParamId("clientId"), requireCompanyPermission("clientContracts", "view", "clients"), portalContracts);
 
 export default router;

@@ -42,5 +42,10 @@ kcbCollectionSchema.index({ business: 1, tenantCode: 1 });
 kcbCollectionSchema.index({ business: 1, matchingStatus: 1, transactionDate: -1 });
 kcbCollectionSchema.index({ business: 1, transactionDate: -1 });
 
+// Every index above is business-prefixed. routes/platformHealth.js's payments() aggregates/findOne
+// filter by createdAt with NO business filter at all (platform-wide, Milik-admin-only health check)
+// — this is what backs that query instead of a full collection scan.
+kcbCollectionSchema.index({ createdAt: -1 });
+
 const KcbCollection = mongoose.model("KcbCollection", kcbCollectionSchema);
 export default KcbCollection;

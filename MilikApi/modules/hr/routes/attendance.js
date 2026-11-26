@@ -1,6 +1,6 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRAttendance from '../models/HRAttendance.js';
 import HREmployee from '../models/HREmployee.js';
 import { resolveCompanyId, currentUserId, parsePage, parseLimit, requireOid, toOid } from '../services/hrScope.js';
@@ -8,12 +8,14 @@ import { matchEmployeeIds } from '../services/hrSearch.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+// No dedicated attendance resource exists; this is employee-record data, so it rides on hrEmployees.
+const can = (action) => requireCompanyPermission('hrEmployees', action, 'hr');
 
 // GET /api/hr/attendance?employee=&search=&month=&year=&date=&from=&to=&page=&limit=
 //   date        exact YYYY-MM-DD (the UTC day stored on the record)
 //   from / to   ISO timestamps bounding checkIn, from inclusive, to exclusive (a local "day" for callers not on UTC, e.g. the mobile app in Kenya)
 //   search      the employee's name / number / phone / department
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { employee, month, year, date, from: fromQ, to: toQ, search, page, limit } = req.query;
@@ -68,7 +70,7 @@ router.get('/', async (req, res) => {
 });
 
 // POST /api/hr/attendance  — manual admin entry
-router.post('/', async (req, res) => {
+router.post('/', can('update'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { employee, date, checkIn, checkOut, note } = req.body;
@@ -112,7 +114,7 @@ router.post('/', async (req, res) => {
 });
 
 // PATCH /api/hr/attendance/:id  — edit an existing record
-router.patch('/:id', async (req, res) => {
+router.patch('/:id', can('update'), async (req, res) => {
   try {
     requireOid(req.params.id, 'attendance ID');
     const companyId = resolveCompanyId(req);
@@ -149,7 +151,7 @@ router.patch('/:id', async (req, res) => {
 });
 
 // DELETE /api/hr/attendance/:id
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', can('update'), async (req, res) => {
   try {
     requireOid(req.params.id, 'attendance ID');
     const companyId = resolveCompanyId(req);

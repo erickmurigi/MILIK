@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser, requireCompanyModule } from "../../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import InvSupplier from "../models/InvSupplier.js";
 import { resolveActiveBusinessId } from "../services/inventoryScope.js";
 import { resolveSupplierApAccount } from "../services/inventoryAccountingService.js";
@@ -9,9 +9,12 @@ import {
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("inventory"));
+const can = (action) => requireCompanyPermission("inv-suppliers", action, "inventory");
+// Only view/manage are real, separately-grantable rights — create/update/delete are all part of
+// the single "Create & manage suppliers" checkbox.
 
 // Backfill AP sub-accounts for existing suppliers that have none yet
-router.post("/backfill-ap-accounts", async (req, res, next) => {
+router.post("/backfill-ap-accounts", can("manage"), async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const suppliers = await InvSupplier.find({ business, apAccountId: { $in: [null, undefined] } }).lean();
@@ -26,10 +29,10 @@ router.post("/backfill-ap-accounts", async (req, res, next) => {
   }
 });
 
-router.get("/",       listSuppliers);
-router.get("/:id",    getSupplier);
-router.post("/",      createSupplier);
-router.put("/:id",    updateSupplier);
-router.delete("/:id", deleteSupplier);
+router.get("/",       can("view"), listSuppliers);
+router.get("/:id",    can("view"), getSupplier);
+router.post("/",      can("manage"), createSupplier);
+router.put("/:id",    can("manage"), updateSupplier);
+router.delete("/:id", can("manage"), deleteSupplier);
 
 export default router;

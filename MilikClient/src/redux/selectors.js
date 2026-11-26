@@ -46,6 +46,7 @@ export const selectAllUsers = createSelector(
   (users) => (Array.isArray(users) ? users : EMPTY_ARRAY)
 );
 export const selectUserIsFetching = (state) => state.user?.isFetching ?? false;
+export const selectUserMutationVersion = (state) => state.user?.mutationVersion ?? 0;
 
 // ─── Properties ────────────────────────────────────────────────────────────
 const selectPropertySlice = (state) => state.property?.properties;

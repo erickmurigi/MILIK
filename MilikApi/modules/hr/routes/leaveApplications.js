@@ -1,6 +1,6 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRLeaveApplication from '../models/HRLeaveApplication.js';
 import HRLeaveType from '../models/HRLeaveType.js';
 import HREmployee from '../models/HREmployee.js';
@@ -10,6 +10,7 @@ import { matchEmployeeIds } from '../services/hrSearch.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrLeave', action, 'hr');
 
 const POPULATE = [
   { path: 'employee',  select: 'surname otherNames employeeNumber department designation' },
@@ -45,7 +46,7 @@ const workingDays = async (start, end, companyId) => {
 };
 
 // GET /api/hr/leave-applications/stats
-router.get('/stats', verifyUser, async (req, res) => {
+router.get('/stats', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const yearStart = new Date(new Date().getFullYear(), 0, 1);
@@ -70,7 +71,7 @@ router.get('/stats', verifyUser, async (req, res) => {
 });
 
 // GET /api/hr/leave-applications
-router.get('/', verifyUser, async (req, res) => {
+router.get('/', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { employee, leaveType, status, search, page, limit } = req.query;
@@ -106,7 +107,7 @@ router.get('/', verifyUser, async (req, res) => {
 });
 
 // GET /api/hr/leave-applications/:id
-router.get('/:id', verifyUser, async (req, res) => {
+router.get('/:id', verifyUser, can('view'), async (req, res) => {
   try {
     requireOid(req.params.id, 'application ID');
     const companyId = resolveCompanyId(req);
@@ -120,7 +121,7 @@ router.get('/:id', verifyUser, async (req, res) => {
 });
 
 // POST /api/hr/leave-applications
-router.post('/', verifyUser, async (req, res) => {
+router.post('/', verifyUser, can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { employee, leaveType, startDate, endDate, reason } = req.body;
@@ -176,7 +177,7 @@ router.post('/', verifyUser, async (req, res) => {
 });
 
 // PATCH /api/hr/leave-applications/:id/approve
-router.patch('/:id/approve', verifyUser, async (req, res) => {
+router.patch('/:id/approve', verifyUser, can('approve'), async (req, res) => {
   try {
     requireOid(req.params.id, 'application ID');
     const companyId = resolveCompanyId(req);
@@ -197,7 +198,7 @@ router.patch('/:id/approve', verifyUser, async (req, res) => {
 });
 
 // PATCH /api/hr/leave-applications/:id/reject
-router.patch('/:id/reject', verifyUser, async (req, res) => {
+router.patch('/:id/reject', verifyUser, can('approve'), async (req, res) => {
   try {
     requireOid(req.params.id, 'application ID');
     const companyId = resolveCompanyId(req);
@@ -217,8 +218,9 @@ router.patch('/:id/reject', verifyUser, async (req, res) => {
   }
 });
 
-// PATCH /api/hr/leave-applications/:id/cancel
-router.patch('/:id/cancel', verifyUser, async (req, res) => {
+// PATCH /api/hr/leave-applications/:id/cancel — withdrawing your own pending/approved request is
+// part of the same "Apply for leave" capability, not a separate grant
+router.patch('/:id/cancel', verifyUser, can('create'), async (req, res) => {
   try {
     requireOid(req.params.id, 'application ID');
     const companyId = resolveCompanyId(req);
@@ -239,8 +241,8 @@ router.patch('/:id/cancel', verifyUser, async (req, res) => {
   }
 });
 
-// DELETE /api/hr/leave-applications/:id (draft/pending only)
-router.delete('/:id', verifyUser, async (req, res) => {
+// DELETE /api/hr/leave-applications/:id (draft/pending only) — same as cancel above
+router.delete('/:id', verifyUser, can('create'), async (req, res) => {
   try {
     requireOid(req.params.id, 'application ID');
     const companyId = resolveCompanyId(req);

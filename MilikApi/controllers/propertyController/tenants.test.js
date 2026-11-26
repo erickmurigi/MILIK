@@ -148,6 +148,24 @@ describe("getTenants pagination order", () => {
     expect(smallPage.payload.total).toBe(6);
     expect(largerPage.payload.total).toBe(6);
   });
+
+  it("filters through the sort query exactly as before: by unit, by property, by search and by status", async () => {
+    const { property, company } = await createTestProperty({});
+    const { property: other } = await createTestProperty({ company });
+    const user = await createTestUser({ company });
+    const made = [];
+    for (const [prop, unitNumber, name] of [[property, "1", "Alice Wanjiru"], [property, "2", "Brian Otieno"], [other, "9", "Carol Akinyi"]]) {
+      const { unit } = await createTestUnit({ property: prop, company, unitNumber });
+      made.push(await createTestTenant({ unit, property: prop, company, name, tenantCode: `TC-${unitNumber}` }));
+    }
+    const ids = (r) => r.payload.data.map((t) => t.name);
+    const q = (query) => callController(getTenants, { user, query: { business: String(company._id), ...query } });
+
+    expect(ids(await q({ property: String(property._id) }))).toEqual(["Alice Wanjiru", "Brian Otieno"]);
+    expect(ids(await q({ unit: String(made[1].unit._id) }))).toEqual(["Brian Otieno"]);
+    expect(ids(await q({ search: "akinyi" }))).toEqual(["Carol Akinyi"]);
+    expect((await q({ status: "active" })).payload.total).toBe(3);
+  });
 });
 
 describe("createTenant", () => {

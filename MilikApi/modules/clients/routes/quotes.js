@@ -19,11 +19,11 @@ router.use(verifyUser);
 
 const can = (action) => requireCompanyPermission("clientQuotes", action, "clients");
 
-router.get("/",                                listQuotes);
+router.get("/",                                can("view"), listQuotes);
 router.post("/",                               can("create"), createQuote);
-router.get("/:id",              validateParamId(), getQuote);
+router.get("/:id",              validateParamId(), can("view"), getQuote);
 router.put("/:id",              validateParamId(), can("update"), updateQuote);
-router.get("/:id/pdf",          validateParamId(), getQuotePdf);
+router.get("/:id/pdf",          validateParamId(), can("view"), getQuotePdf);
 router.post("/:id/send",        validateParamId(), can("update"), sendQuote);
 router.post("/:id/accept",      validateParamId(), can("update"), acceptQuote);
 router.post("/:id/decline",     validateParamId(), can("update"), declineQuote);

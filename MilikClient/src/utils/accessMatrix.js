@@ -457,14 +457,12 @@ export const RESOURCE_PERMISSION_MAP = ACCESS_SECTIONS.reduce((acc, section) => 
   return acc;
 }, {});
 
-export const buildEmptyPermissionMap = () =>
-  ACCESS_SECTIONS.reduce((acc, section) => {
-    section.permissions.forEach(({ resource, action }) => {
-      if (!acc[resource]) acc[resource] = {};
-      acc[resource][action] = false;
-    });
-    return acc;
-  }, {});
+// Returns a genuinely empty map — no pre-seeded keys. A key's mere ABSENCE is meaningful: it means
+// "nothing explicitly set here, fall back to the company's module-access tier" (mirrors
+// hasCompanyActionPermission in MilikApi/utils/permissionControl.js). Pre-seeding every action to
+// `false` here used to make that fallback unreachable on save — see getEffectivePermissionValue below
+// for how a checkbox should actually be *displayed* (tier-aware), independent of what's stored.
+export const buildEmptyPermissionMap = () => ({});
 
 export const LEGACY_PERMISSION_ALIASES = {
   dashboard:         { view: ['view_dashboard'] },
@@ -554,34 +552,54 @@ export const LEGACY_PERMISSION_ALIASES = {
 };
 
 export const normalizePermissionMap = (rawPermissions = {}) => {
-  const normalized = buildEmptyPermissionMap();
+  const normalized = {};
   if (!rawPermissions || typeof rawPermissions !== 'object') {
     return normalized;
   }
 
-  Object.entries(normalized).forEach(([resource, actions]) => {
-    Object.keys(actions).forEach((action) => {
+  ACCESS_SECTIONS.forEach((section) => {
+    section.permissions.forEach(({ resource, action }) => {
       const nestedValue = rawPermissions?.[resource] && typeof rawPermissions[resource] === 'object'
         ? rawPermissions[resource][action]
         : undefined;
-      if (typeof nestedValue === 'boolean') {
-        normalized[resource][action] = nestedValue;
-        return;
+      let value = typeof nestedValue === 'boolean' ? nestedValue : undefined;
+
+      if (value === undefined) {
+        const flatKeys = [
+          `${resource}.${action}`,
+          `${resource}:${action}`,
+          `${resource}_${action}`,
+          `${action}_${resource}`,
+          `${action}:${resource}`,
+        ];
+        const legacyKeys = LEGACY_PERMISSION_ALIASES?.[resource]?.[action] || [];
+        const matchedKey = [...flatKeys, ...legacyKeys].find((key) => typeof rawPermissions?.[key] === 'boolean');
+        if (matchedKey) value = rawPermissions[matchedKey] === true;
       }
-      const flatKeys = [
-        `${resource}.${action}`,
-        `${resource}:${action}`,
-        `${resource}_${action}`,
-        `${action}_${resource}`,
-        `${action}:${resource}`,
-      ];
-      const legacyKeys = LEGACY_PERMISSION_ALIASES?.[resource]?.[action] || [];
-      const matchedKey = [...flatKeys, ...legacyKeys].find((key) => typeof rawPermissions?.[key] === 'boolean');
-      if (matchedKey) normalized[resource][action] = rawPermissions[matchedKey] === true;
+
+      // Only write a key when an explicit boolean was actually found — never synthesize one.
+      if (typeof value === 'boolean') {
+        if (!normalized[resource]) normalized[resource] = {};
+        normalized[resource][action] = value;
+      }
     });
   });
 
   return normalized;
+};
+
+// Effective value for a checkbox: the explicit override if one was ever set, otherwise the module's
+// current tier baseline (mirrors hasCompanyActionPermission's own fallback ladder exactly). `tier` is
+// the resolved moduleAccess value for this permission's module ('Full access' | 'View only' | 'Not
+// allowed' | falsy), or `null` for an unscoped resource (e.g. users, dashboard, sms, email).
+export const getEffectivePermissionValue = (permissions, tier, { resource, action }) => {
+  if (isPermissionKeyPresent(permissions, resource, action)) {
+    return Boolean(permissions?.[resource]?.[action]);
+  }
+  if (tier == null) return action === 'view' || action === 'export';
+  if (tier === 'Full access') return true;
+  if (tier === 'View only') return action === 'view' || action === 'export';
+  return false;
 };
 
 // True if a saved permission record ever explicitly set resource.action, in any

@@ -1,6 +1,6 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRPayslip from '../models/HRPayslip.js';
 import HRPayrollPeriod from '../models/HRPayrollPeriod.js';
 import HRLetter from '../models/HRLetter.js';
@@ -12,6 +12,10 @@ import { buildPayslipEmail, buildLetterEmail, buildRegisterEmail } from '../util
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+// Emailing a payslip/register is distributing data someone must already be able to view — no
+// dedicated "send" grant exists for hrPayroll, so this rides on the "view" right.
+const canViewPayroll = requireCompanyPermission('hrPayroll', 'view', 'hr');
+const canViewEmployees = requireCompanyPermission('hrEmployees', 'view', 'hr');
 
 function noSmtp(res) {
   return res.status(503).json({ message: 'Email service is not configured on this server' });
@@ -28,7 +32,7 @@ async function resolveToEmail(req, fallbacks = []) {
 }
 
 // POST /api/hr/emails/payslip/:payslipId
-router.post('/payslip/:payslipId', async (req, res) => {
+router.post('/payslip/:payslipId', canViewPayroll, async (req, res) => {
   try {
     if (!hasSmtpConfig()) return noSmtp(res);
     const companyId = resolveCompanyId(req);
@@ -63,7 +67,7 @@ router.post('/payslip/:payslipId', async (req, res) => {
 });
 
 // POST /api/hr/emails/letter/:letterId
-router.post('/letter/:letterId', async (req, res) => {
+router.post('/letter/:letterId', canViewEmployees, async (req, res) => {
   try {
     if (!hasSmtpConfig()) return noSmtp(res);
     const companyId = resolveCompanyId(req);
@@ -95,7 +99,7 @@ router.post('/letter/:letterId', async (req, res) => {
 
 // POST /api/hr/emails/payroll-register  — send register to management
 // body: { periodId, email }
-router.post('/payroll-register', async (req, res) => {
+router.post('/payroll-register', canViewPayroll, async (req, res) => {
   try {
     if (!hasSmtpConfig()) return noSmtp(res);
     const companyId = resolveCompanyId(req);

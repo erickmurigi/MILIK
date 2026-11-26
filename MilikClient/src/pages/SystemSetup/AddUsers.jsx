@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  FaArrowLeft,
   FaBan,
   FaBuilding,
   FaChevronDown,
@@ -12,12 +12,10 @@ import {
   FaKey,
   FaSave,
   FaSearch,
-  FaShieldAlt,
   FaStar,
   FaRegStar,
   FaTimes,
   FaUnlockAlt,
-  FaUserPlus,
 } from 'react-icons/fa';
 import DashboardLayout from '../../components/Layout/DashboardLayout';
 import AppSelect from '../../components/common/AppSelect';
@@ -33,6 +31,7 @@ import {
   isPermissionKeyPresent,
   normalizePermissionMap,
   setPermissionGroupValue,
+  getEffectivePermissionValue,
 } from '../../utils/accessMatrix';
 import { MODULE_ROLE_PRESETS, applyModuleRole, detectModuleRole } from '../../utils/moduleRolePresets';
 import {
@@ -75,6 +74,35 @@ const SECTION_META = {
 const DANGER_ACTIONS = new Set(['delete', 'reverse', 'lock', 'approve', 'pay', 'process', 'repair', 'close', 'dispose']);
 
 const PROFILE_SELECT_OPTIONS = PROFILE_OPTIONS.map(({ value, label }) => ({ value, label }));
+
+// ─── House form standard (see reference_milik_ui_standard.md) — local copy, same as AddLandlord.jsx ───
+const inputClass = (hasError = false) =>
+  `h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 ${
+    hasError
+      ? "border-red-500 focus:border-red-500 focus:ring-red-500/20"
+      : "border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20"
+  }`;
+const labelClass = "mb-1 block text-xs font-bold text-slate-900";
+const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
+const FieldError = ({ error }) => (error ? <p className="mt-0.5 text-[11px] font-semibold text-red-600">{error}</p> : null);
+const Section = ({ title, right, children, className = "" }) => (
+  <div className={`border border-slate-200 bg-white ${className}`}>
+    <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+      <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">{title}</h3>
+      {right}
+    </div>
+    <div className="p-2.5">{children}</div>
+  </div>
+);
+// One consistent pill-style toggle for every checkbox in Account Status & Access — never colored
+// just for being sensitive (per house standard: color is for genuine blocking warnings only).
+const ToggleField = ({ checked, onChange, label, hint, disabled = false }) => (
+  <label className={`flex items-center gap-1.5 border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-slate-50"}`}>
+    <input type="checkbox" checked={checked} onChange={onChange} disabled={disabled} className="accent-[#0B3B2E]" />
+    {label}
+    {hint && <span className="font-normal text-slate-400">— {hint}</span>}
+  </label>
+);
 
 const normalizeUserToForm = (user, companies) => {
   const selectedCompanies = Array.isArray(user?.accessibleCompanies) && user.accessibleCompanies.length > 0
@@ -187,11 +215,25 @@ export default function AddUserPage() {
   const [permissionSearch, setPermissionSearch] = useState('');
   const [sensitiveOnly, setSensitiveOnly] = useState(false);
   const [companySearch, setCompanySearch] = useState('');
+  const [companyDropdownOpen, setCompanyDropdownOpen] = useState(false);
+  const [companyDropdownStyle, setCompanyDropdownStyle] = useState({});
+  const companyTriggerRef = useRef(null);
   // companyId -> Set('resource.action') the saved record never explicitly set.
   const [unreviewedByCompany, setUnreviewedByCompany] = useState({});
   // Keyed `${companyId}:${moduleKey}` — role-preset blocks collapse independently too.
   const [openRolePresets, setOpenRolePresets] = useState(() => new Set());
+  // Keyed by companyId — the whole granular checklist hides behind one toggle per company,
+  // since module level + role presets already cover the vast majority of cases.
+  const [openCustomizePermissions, setOpenCustomizePermissions] = useState(() => new Set());
   const seededOpenSectionsRef = useRef(false);
+
+  const toggleCustomizePermissions = (companyId) => {
+    setOpenCustomizePermissions((prev) => {
+      const next = new Set(prev);
+      next.has(companyId) ? next.delete(companyId) : next.add(companyId);
+      return next;
+    });
+  };
 
   const toggleSection = (companyId, sectionId) => {
     const key = `${companyId}:${sectionId}`;
@@ -333,13 +375,18 @@ export default function AddUserPage() {
   // Seed which sections / role-preset blocks start open, once: something only
   // needs attention if it's partially granted (not a clean all-or-nothing state),
   // doesn't cleanly match a standard role, or has something unreviewed. Runs once
-  // per page load so it never fights the admin's own manual toggling.
+  // per page load so it never fights the admin's own manual toggling. A brand-new
+  // user has nothing to flag yet — defaults (e.g. "View only" seeding some baseline
+  // permissions) just haven't been reviewed by anyone, so there's no reason to force
+  // every role block open; only existing users can have a genuinely scattered state.
   useEffect(() => {
     if (seededOpenSectionsRef.current) return;
     if (!form.companyAssignments.length) return;
     seededOpenSectionsRef.current = true;
+    if (!isEditing) return;
     const nextSections = new Set();
     const nextPresets = new Set();
+    const nextCustomize = new Set();
     form.companyAssignments.forEach((assignment) => {
       const enabledModuleKeys = enabledModuleKeysByCompany[assignment.company] || [];
       const unreviewed = unreviewedByCompany[assignment.company];
@@ -351,17 +398,28 @@ export default function AddUserPage() {
         const granted = sectionPermissionCount(assignment.permissions, enabledPermissions);
         const isMixed = granted > 0 && granted < enabledPermissions.length;
         const hasUnreviewed = unreviewed && enabledPermissions.some((p) => unreviewed.has(`${p.resource}.${p.action}`));
-        if (isMixed || hasUnreviewed) nextSections.add(`${assignment.company}:${section.id}`);
+        if (isMixed || hasUnreviewed) {
+          nextSections.add(`${assignment.company}:${section.id}`);
+          // A section worth flagging means the granular checklist itself needs a look,
+          // not just the role-preset summary above it — so unhide it for this company.
+          nextCustomize.add(assignment.company);
+        }
       });
       Object.keys(MODULE_ROLE_PRESETS).forEach((moduleKey) => {
         if (!enabledModuleKeys.includes(moduleKey)) return;
+        const preset = MODULE_ROLE_PRESETS[moduleKey];
         const role = detectModuleRole(assignment.permissions, moduleKey);
-        if (role === 'custom') nextPresets.add(`${assignment.company}:${moduleKey}`);
+        // A brand-new user starts with nothing granted for the module — that's not a
+        // scattered/custom state worth flagging, just unset. Only auto-open when some
+        // permission IS granted yet still doesn't cleanly match any standard role.
+        const anyGranted = preset.allPermissions.some((p) => assignment.permissions?.[p.resource]?.[p.action] === true);
+        if (role === 'custom' && anyGranted) nextPresets.add(`${assignment.company}:${moduleKey}`);
       });
     });
     setOpenSections(nextSections);
     setOpenRolePresets(nextPresets);
-  }, [form.companyAssignments, enabledModuleKeysByCompany, unreviewedByCompany]);
+    setOpenCustomizePermissions(nextCustomize);
+  }, [form.companyAssignments, enabledModuleKeysByCompany, unreviewedByCompany, isEditing]);
 
   const profileDesc = useMemo(
     () => PROFILE_OPTIONS.find((p) => p.value === form.profile)?.description,
@@ -421,6 +479,61 @@ export default function AddUserPage() {
         company.companyCode?.toLowerCase().includes(normalizedCompanySearch)
       )
     : availableCompanies;
+
+  const companyTriggerLabel = !form.accessibleCompanies.length
+    ? 'Select companies...'
+    : form.accessibleCompanies.length === 1
+      ? availableCompanies.find((c) => c._id === form.accessibleCompanies[0])?.companyName || '1 company selected'
+      : `${primaryCompanyName} +${form.accessibleCompanies.length - 1} more`;
+
+  const closeCompanyDropdown = useCallback(() => {
+    setCompanyDropdownOpen(false);
+    setCompanySearch('');
+  }, []);
+
+  const openCompanyDropdown = () => {
+    const rect = companyTriggerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const vp = window.innerHeight;
+    const spaceBelow = vp - rect.bottom;
+    const spaceAbove = rect.top;
+    const dropUp = spaceBelow < 320 && spaceAbove > spaceBelow;
+    setCompanyDropdownStyle({
+      position: 'fixed',
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 320) - 8)),
+      width: Math.max(rect.width, 320),
+      ...(dropUp ? { bottom: vp - rect.top + 4 } : { top: rect.bottom + 4 }),
+      zIndex: 9999,
+    });
+    setCompanyDropdownOpen(true);
+  };
+
+  useEffect(() => {
+    if (!companyDropdownOpen) return;
+    const handleClick = (e) => {
+      if (
+        !companyTriggerRef.current?.contains(e.target) &&
+        !document.getElementById('company-assignment-portal')?.contains(e.target)
+      ) {
+        closeCompanyDropdown();
+      }
+    };
+    const handleKey = (e) => { if (e.key === 'Escape') closeCompanyDropdown(); };
+    const handleScroll = (e) => {
+      if (document.getElementById('company-assignment-portal')?.contains(e.target)) return;
+      closeCompanyDropdown();
+    };
+    document.addEventListener('mousedown', handleClick);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('resize', handleScroll);
+    return () => {
+      document.removeEventListener('mousedown', handleClick);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('resize', handleScroll);
+    };
+  }, [companyDropdownOpen, closeCompanyDropdown]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -525,848 +638,832 @@ export default function AddUserPage() {
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-50">
-
-        {/* Dark green sticky header */}
-        <div className="flex-shrink-0 bg-[#0B3B2E] px-4 py-2.5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => navigate(returnTo)}
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#B7C9C0] hover:text-white transition"
-              >
-                <FaArrowLeft /> Back
-              </button>
-              <div className="h-4 w-px bg-[#2A5C4A]" />
-              <div>
-                <div className="text-[10px] font-black uppercase tracking-[0.18em] text-[#B7C9C0]">
-                  System Administration
-                </div>
-                <h1 className="text-sm font-black text-white leading-none">
-                  {isEditing ? 'Update User Access' : 'New User'}
-                </h1>
-              </div>
-            </div>
-            <span className="border border-[#2A5C4A] bg-[#0A3127] px-2.5 py-1 text-[10px] font-bold text-[#B7C9C0]">
-              {isSystemAdmin ? 'Multi-company enabled' : 'Single company'}
-            </span>
-          </div>
-        </div>
-
         {isLoading ? (
           <div className="flex flex-1 items-center justify-center text-sm text-slate-500">
             Loading user setup...
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-
+          <form id="user-form" onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {/* Scrollable content */}
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <div className="grid gap-3 lg:grid-cols-[1.1fr,0.9fr]">
-
-                {/* User details card */}
-                <div className="overflow-hidden border border-slate-200 bg-white shadow-sm">
-                  <div className="flex items-center gap-2 bg-[#0B3B2E] px-3 py-2">
-                    <FaUserPlus className="shrink-0 text-xs text-[#B7C9C0]" />
-                    <h2 className="text-[11px] font-bold uppercase tracking-wide text-white">User Details</h2>
-                  </div>
-                  <div className="p-3">
-                    <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-                      {[
-                        ['surname',       'Surname *',       null,          undefined],
-                        ['otherNames',    'Other names *',   null,          undefined],
-                        ['idNumber',      'ID / Passport *', null,          undefined],
-                        ['phoneNumber',   'Phone number *',  phoneError,    '0712 345 678'],
-                        ['email',         'Email *',         emailError,    'name@company.com'],
-                        ['postalAddress', 'Postal address',  null,          undefined],
-                      ].map(([field, label, error, placeholder]) => (
-                        <label key={field} className="text-xs font-semibold text-slate-700">
-                          <span className="mb-0.5 block">{label}</span>
-                          <input
-                            value={form[field]}
-                            onChange={(e) => updateForm(field, e.target.value)}
-                            placeholder={placeholder}
-                            autoComplete="off"
-                            className={`h-8 w-full border px-3 text-xs outline-none focus:ring-1 ${
-                              error
-                                ? 'border-red-300 focus:border-red-400 focus:ring-red-200'
-                                : 'border-slate-200 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20'
-                            }`}
-                          />
-                          {error && <span className="mt-0.5 block text-[10px] font-semibold text-red-500">{error}</span>}
-                        </label>
-                      ))}
-                      <AppSelect
-                        label="Gender"
-                        value={form.gender}
-                        onChange={(v) => updateForm('gender', v ?? '')}
-                        options={[
-                          { value: 'Male', label: 'Male' },
-                          { value: 'Female', label: 'Female' },
-                          { value: 'Other', label: 'Other' },
-                        ]}
-                        placeholder="Select gender"
-                        size="md"
-                      />
-                      <div>
-                        <AppSelect
-                          label="Profile *"
-                          value={form.profile}
-                          onChange={(v) => handleProfileChange(v ?? 'Property Agent')}
-                          options={PROFILE_SELECT_OPTIONS}
-                          size="md"
+              <div className="space-y-2.5">
+                <Section title="User Details" right={isSystemAdmin && <span className="text-[10px] font-bold text-slate-500">Multi-company enabled</span>}>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
+                    {[
+                      ['surname',       'Surname',       null,          undefined],
+                      ['otherNames',    'Other names',   null,          undefined],
+                      ['idNumber',      'ID / Passport', null,          undefined],
+                      ['phoneNumber',   'Phone number',  phoneError,    '0712 345 678'],
+                    ].map(([field, label, error, placeholder]) => (
+                      <div key={field}>
+                        <label className={labelClass} htmlFor={field}>{label}<Required /></label>
+                        <input
+                          id={field}
+                          value={form[field]}
+                          onChange={(e) => updateForm(field, e.target.value)}
+                          placeholder={placeholder}
+                          autoComplete="off"
+                          className={inputClass(Boolean(error))}
+                          aria-invalid={Boolean(error)}
                         />
-                        {profileDesc && (
-                          <p className="mt-1 text-[10px] text-slate-500 leading-relaxed">
-                            {profileDesc}
-                          </p>
-                        )}
+                        <FieldError error={error} />
                       </div>
-                      {(isEditing || !form.autoGeneratePassword) && (
-                        <>
-                          <div className="text-xs font-semibold text-slate-700">
-                            <span className="mb-0.5 block">Password {isEditing ? '(optional)' : '*'}</span>
-                            <div className="relative">
-                              <input
-                                type={showPw ? 'text' : 'password'}
-                                value={form.password}
-                                onChange={(e) => updateForm('password', e.target.value)}
-                                autoComplete="new-password"
-                                className={`h-8 w-full border px-3 pr-8 text-xs outline-none focus:ring-1 ${
-                                  passwordTooShort
-                                    ? 'border-red-300 focus:border-red-400 focus:ring-red-200'
-                                    : 'border-slate-200 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20'
-                                }`}
-                              />
-                              <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                                {showPw ? <FaEyeSlash size={10} /> : <FaEye size={10} />}
-                              </button>
-                            </div>
-                            {newPassword && (
-                              <span className={`mt-0.5 block text-[10px] font-semibold ${passwordTooShort ? 'text-red-500' : 'text-emerald-600'}`}>
-                                {passwordTooShort ? 'At least 8 characters required' : 'Looks good'}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-xs font-semibold text-slate-700">
-                            <span className="mb-0.5 block">Confirm password</span>
-                            <div className="relative">
-                              <input
-                                type={showCpw ? 'text' : 'password'}
-                                value={form.confirmPassword}
-                                onChange={(e) => updateForm('confirmPassword', e.target.value)}
-                                autoComplete="new-password"
-                                className={`h-8 w-full border px-3 pr-8 text-xs outline-none focus:ring-1 ${
-                                  passwordMismatch
-                                    ? 'border-red-300 focus:border-red-400 focus:ring-red-200'
-                                    : 'border-slate-200 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20'
-                                }`}
-                              />
-                              <button type="button" onClick={() => setShowCpw(!showCpw)} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                                {showCpw ? <FaEyeSlash size={10} /> : <FaEye size={10} />}
-                              </button>
-                            </div>
-                            {passwordMismatch && (
-                              <span className="mt-0.5 block text-[10px] font-semibold text-red-500">Passwords don't match</span>
-                            )}
-                          </div>
-                        </>
-                      )}
+                    ))}
+
+                    <div>
+                      <label className={labelClass} htmlFor="email">Email<Required /></label>
+                      <input
+                        id="email"
+                        value={form.email}
+                        onChange={(e) => updateForm('email', e.target.value)}
+                        placeholder="name@company.com"
+                        autoComplete="off"
+                        className={inputClass(Boolean(emailError))}
+                        aria-invalid={Boolean(emailError)}
+                      />
+                      <FieldError error={emailError} />
                     </div>
 
-                    {/* Access toggles, grouped by what they actually control */}
-                    <div className="mt-2 space-y-2">
-                      <div>
-                        <p className="mb-1 text-[9px] font-extrabold uppercase tracking-[0.14em] text-slate-400">
-                          Account status
-                        </p>
-                        <label className="flex cursor-pointer items-center gap-1.5 border border-slate-200 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(form.userControl)}
-                            onChange={(e) => updateForm('userControl', e.target.checked)}
-                            className="accent-[#0B3B2E]"
-                          />
-                          User control
-                          <span className="font-normal text-slate-400">— unchecked blocks this user from signing in</span>
-                        </label>
-                      </div>
+                    <div>
+                      <label className={labelClass} htmlFor="postalAddress">Postal address</label>
+                      <input
+                        id="postalAddress"
+                        value={form.postalAddress}
+                        onChange={(e) => updateForm('postalAddress', e.target.value)}
+                        autoComplete="off"
+                        className={inputClass()}
+                      />
+                    </div>
 
-                      {(currentUser?.adminAccess || isSystemAdmin) && (
-                        <div>
-                          <p className="mb-1 text-[9px] font-extrabold uppercase tracking-[0.14em] text-slate-400">
-                            Administrative privileges
-                          </p>
-                          <div className="flex flex-wrap gap-2">
-                            {[
-                              ['adminAccess',        'Company admin',        'bypasses granular permission checks for this company'],
-                              ['setupAccess',        'Operational settings', 'edit zones, chart of accounts, templates & setup data'],
-                              ['companySetupAccess', 'Company setup',        'edit company profile, branding & module activation'],
-                            ].map(([field, label, hint]) => (
-                              <label
-                                key={field}
-                                title={hint}
-                                className="flex cursor-pointer items-center gap-1.5 border border-slate-200 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(form[field])}
-                                  onChange={(e) => updateForm(field, e.target.checked)}
-                                  className="accent-[#0B3B2E]"
-                                />
-                                {label}
-                              </label>
-                            ))}
-                          </div>
-                        </div>
-                      )}
+                    <AppSelect
+                      label="Gender"
+                      value={form.gender}
+                      onChange={(v) => updateForm('gender', v ?? '')}
+                      options={[
+                        { value: 'Male', label: 'Male' },
+                        { value: 'Female', label: 'Female' },
+                        { value: 'Other', label: 'Other' },
+                      ]}
+                      placeholder="Select gender"
+                      size="sm"
+                    />
 
-                      {isSystemAdmin && (
+                    <div>
+                      <AppSelect
+                        label="Profile *"
+                        value={form.profile}
+                        onChange={(v) => handleProfileChange(v ?? 'Property Agent')}
+                        options={PROFILE_SELECT_OPTIONS}
+                        size="sm"
+                      />
+                    </div>
+
+                    {(isEditing || !form.autoGeneratePassword) && (
+                      <>
                         <div>
-                          <p className="mb-1 text-[9px] font-extrabold uppercase tracking-[0.14em] text-orange-400">
-                            System access
-                          </p>
-                          <label className="flex cursor-pointer items-center gap-1.5 border border-orange-200 bg-orange-50 px-2 py-1.5 text-xs font-semibold text-slate-700">
+                          <label className={labelClass} htmlFor="password">Password {isEditing ? '(optional)' : <Required />}</label>
+                          <div className="relative">
                             <input
-                              type="checkbox"
-                              checked={Boolean(form.superAdminAccess)}
-                              onChange={(e) => updateForm('superAdminAccess', e.target.checked)}
-                              className="accent-[#FF8C00]"
+                              id="password"
+                              type={showPw ? 'text' : 'password'}
+                              value={form.password}
+                              onChange={(e) => updateForm('password', e.target.value)}
+                              autoComplete="new-password"
+                              className={`${inputClass(passwordTooShort)} pr-8`}
                             />
-                            Milik super admin
-                            <span className="font-normal text-orange-700/70">— unrestricted access across every company</span>
-                          </label>
+                            <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                              {showPw ? <FaEyeSlash size={10} /> : <FaEye size={10} />}
+                            </button>
+                          </div>
+                          {newPassword && (
+                            <p className={`mt-0.5 text-[11px] font-semibold ${passwordTooShort ? 'text-red-600' : 'text-emerald-600'}`}>
+                              {passwordTooShort ? 'At least 8 characters required' : 'Looks good'}
+                            </p>
+                          )}
                         </div>
-                      )}
+                        <div>
+                          <label className={labelClass} htmlFor="confirmPassword">Confirm password</label>
+                          <div className="relative">
+                            <input
+                              id="confirmPassword"
+                              type={showCpw ? 'text' : 'password'}
+                              value={form.confirmPassword}
+                              onChange={(e) => updateForm('confirmPassword', e.target.value)}
+                              autoComplete="new-password"
+                              className={`${inputClass(passwordMismatch)} pr-8`}
+                            />
+                            <button type="button" onClick={() => setShowCpw(!showCpw)} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                              {showCpw ? <FaEyeSlash size={10} /> : <FaEye size={10} />}
+                            </button>
+                          </div>
+                          <FieldError error={passwordMismatch ? "Passwords don't match" : null} />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  {profileDesc && <p className="mt-2 text-[11px] text-slate-500">{profileDesc}</p>}
+                </Section>
+
+                <Section title="Account Status & Access">
+                  <div className="space-y-2.5">
+                    <div>
+                      <p className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">Account status</p>
+                      <ToggleField
+                        checked={Boolean(form.userControl)}
+                        onChange={(e) => updateForm('userControl', e.target.checked)}
+                        label="User control"
+                        hint="unchecked blocks this user from signing in"
+                      />
                     </div>
 
-                    {/* First-time sign-in options */}
+                    {(currentUser?.adminAccess || isSystemAdmin) && (
+                      <div>
+                        <p className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">Administrative privileges</p>
+                        <div className="flex flex-wrap gap-2">
+                          {[
+                            ['adminAccess',        'Company admin',        'bypasses granular permission checks for this company'],
+                            ['setupAccess',        'Operational settings', 'edit zones, chart of accounts, templates & setup data'],
+                            ['companySetupAccess', 'Company setup',        'edit company profile, branding & module activation'],
+                          ].map(([field, label, hint]) => (
+                            <ToggleField
+                              key={field}
+                              checked={Boolean(form[field])}
+                              onChange={(e) => updateForm(field, e.target.checked)}
+                              label={label}
+                              hint={hint}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {isSystemAdmin && (
+                      <div>
+                        <p className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">System access</p>
+                        <ToggleField
+                          checked={Boolean(form.superAdminAccess)}
+                          onChange={(e) => updateForm('superAdminAccess', e.target.checked)}
+                          label="Milik super admin"
+                          hint="unrestricted access across every company"
+                        />
+                      </div>
+                    )}
+
                     {!isEditing && (
-                      <div className="mt-2 flex flex-wrap items-center gap-3 border border-slate-200 bg-slate-50 p-2">
-                        <span className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wide text-[#0B3B2E]">
-                          <FaKey size={9} /> First-time sign-in:
-                        </span>
-                        <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                          <input
-                            type="checkbox"
+                      <div>
+                        <p className="mb-1 flex items-center gap-1 text-[10px] font-black uppercase tracking-wide text-slate-500">
+                          <FaKey size={9} /> First-time sign-in
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <ToggleField
                             checked={form.autoGeneratePassword}
                             onChange={(e) => updateForm('autoGeneratePassword', e.target.checked)}
-                            className="accent-[#0B3B2E]"
+                            label="Auto-generate password"
                           />
-                          Auto-generate password
-                        </label>
-                        <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                          <input
-                            type="checkbox"
+                          <ToggleField
                             checked={form.sendOnboardingEmail}
                             onChange={(e) => updateForm('sendOnboardingEmail', e.target.checked)}
                             disabled={!form.autoGeneratePassword}
-                            className="accent-[#0B3B2E]"
+                            label="Send onboarding email"
                           />
-                          Send onboarding email
-                        </label>
+                        </div>
                       </div>
                     )}
                   </div>
-                </div>
+                </Section>
 
-                {/* Company assignment card */}
-                <div className="overflow-hidden border border-slate-200 bg-white shadow-sm">
-                  <div className="flex items-center gap-2 bg-[#0B3B2E] px-3 py-2">
-                    <FaBuilding className="shrink-0 text-xs text-[#B7C9C0]" />
-                    <h2 className="text-[11px] font-bold uppercase tracking-wide text-white">Company Assignment</h2>
+                <Section title="Company Assignment">
+                  <div className="relative">
+                    <button
+                      ref={companyTriggerRef}
+                      type="button"
+                      onClick={() => (companyDropdownOpen ? closeCompanyDropdown() : openCompanyDropdown())}
+                      aria-haspopup="listbox"
+                      aria-expanded={companyDropdownOpen}
+                      className={`flex h-7 w-full items-center justify-between gap-1.5 border px-2.5 text-left text-xs transition-all focus:outline-none ${
+                        companyDropdownOpen
+                          ? 'border-[#0B3B2E] bg-white ring-2 ring-[#0B3B2E]/20'
+                          : 'border-slate-300 bg-white hover:border-slate-400'
+                      }`}
+                    >
+                      <span className={`flex-1 truncate ${form.accessibleCompanies.length ? 'font-bold text-slate-900' : 'text-slate-400'}`}>
+                        {companyTriggerLabel}
+                      </span>
+                      <FaChevronDown
+                        size={10}
+                        className={`shrink-0 text-slate-400 transition-transform duration-150 ${companyDropdownOpen ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+
+                    {companyDropdownOpen && createPortal(
+                      <div id="company-assignment-portal" style={companyDropdownStyle} className="border border-slate-300 bg-white shadow-lg">
+                        {availableCompanies.length > 6 && (
+                          <div className="flex items-center gap-2 border-b border-slate-100 px-2.5 py-1.5">
+                            <FaSearch size={10} className="shrink-0 text-slate-400" />
+                            <input
+                              autoFocus
+                              value={companySearch}
+                              onChange={(e) => setCompanySearch(e.target.value)}
+                              placeholder="Search companies by name or code..."
+                              className="flex-1 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                            />
+                            {companySearch && (
+                              <button
+                                type="button"
+                                onClick={() => setCompanySearch('')}
+                                className="shrink-0 text-slate-400 hover:text-slate-700"
+                              >
+                                <FaTimes size={9} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <ul role="listbox" className="max-h-72 overflow-y-auto py-0.5">
+                          {visibleCompanies.map((company) => {
+                            const checked = form.accessibleCompanies.includes(company._id);
+                            const isPrimary = checked && form.primaryCompany === company._id;
+                            const moduleCount = enabledModuleKeysByCompany[company._id]?.length ?? 0;
+                            return (
+                              <li
+                                key={company._id}
+                                role="option"
+                                aria-selected={checked}
+                                className={`flex items-center gap-2 px-2.5 py-1.5 text-xs transition-colors ${
+                                  checked ? 'bg-[#EDF5F1]' : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleCompany(company)}
+                                    className="accent-[#0B3B2E]"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="truncate font-bold text-slate-900">{company.companyName}</span>
+                                      {isPrimary && (
+                                        <span className="shrink-0 bg-[#0B3B2E] px-1.5 py-0.5 text-[8px] font-extrabold uppercase text-white">
+                                          Primary
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500">
+                                      {company.companyCode || 'No code'} · {moduleCount} module{moduleCount !== 1 ? 's' : ''} enabled
+                                    </div>
+                                  </div>
+                                </label>
+                                {checked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => makePrimaryCompany(company._id)}
+                                    title={isPrimary ? 'Primary company' : 'Set as primary company'}
+                                    className={`shrink-0 p-1 ${isPrimary ? 'text-amber-500' : 'text-slate-300 hover:text-amber-400'}`}
+                                  >
+                                    {isPrimary ? <FaStar size={12} /> : <FaRegStar size={12} />}
+                                  </button>
+                                )}
+                              </li>
+                            );
+                          })}
+                          {!visibleCompanies.length && (
+                            <li className="px-4 py-6 text-center text-[11px] text-slate-400">
+                              No companies match "{companySearch}"
+                            </li>
+                          )}
+                        </ul>
+                      </div>,
+                      document.body
+                    )}
                   </div>
-                  <div className="p-3">
-                    {availableCompanies.length > 6 && (
-                      <div className="relative mb-2">
+
+                  {!form.accessibleCompanies.length ? (
+                    <div className="mt-2 border border-dashed border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
+                      Select at least one company above — this user has no access anywhere yet.
+                    </div>
+                  ) : (
+                    <div className="mt-2 flex items-center gap-4 border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                      <span>
+                        <span className="font-black text-slate-900">{form.accessibleCompanies.length}</span>{' '}
+                        compan{form.accessibleCompanies.length === 1 ? 'y' : 'ies'} selected
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <FaStar className="text-amber-500" size={10} /> Primary:{' '}
+                        <span className="font-bold text-slate-900">{primaryCompanyName}</span>
+                      </span>
+                    </div>
+                  )}
+                </Section>
+
+                <Section
+                  title="Modules & Action Privileges"
+                  right={<span className="hidden text-[10px] font-normal normal-case text-slate-500 sm:block">Module level sets the ceiling — role presets &amp; checkboxes fine-tune within it</span>}
+                >
+                  <div className="-m-2.5">
+                    <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
+                      <div className="relative min-w-[180px] flex-1">
                         <FaSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400" />
                         <input
-                          value={companySearch}
-                          onChange={(e) => setCompanySearch(e.target.value)}
-                          placeholder="Search companies by name or code..."
-                          className="h-7 w-full border border-slate-200 bg-white pl-7 pr-7 text-[11px] outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                          value={permissionSearch}
+                          onChange={(e) => setPermissionSearch(e.target.value)}
+                          placeholder="Search permissions — e.g. &quot;commission&quot;, &quot;delete&quot;, &quot;journal&quot;"
+                          className={`${inputClass()} pl-7 pr-7`}
                         />
-                        {companySearch && (
+                        {permissionSearch && (
                           <button
                             type="button"
-                            onClick={() => setCompanySearch('')}
+                            onClick={() => setPermissionSearch('')}
                             className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                           >
                             <FaTimes size={10} />
                           </button>
                         )}
                       </div>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => setSensitiveOnly((v) => !v)}
+                        className={`inline-flex h-7 shrink-0 items-center gap-1.5 border px-2.5 text-[10px] font-bold transition-colors ${
+                          sensitiveOnly
+                            ? 'border-red-300 bg-red-50 text-red-700'
+                            : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                        }`}
+                      >
+                        <FaFilter size={9} /> Sensitive only
+                      </button>
+                    </div>
 
-                    <div className="max-h-[260px] space-y-1.5 overflow-y-auto pr-0.5">
-                      {visibleCompanies.map((company) => {
-                        const checked = form.accessibleCompanies.includes(company._id);
-                        const isPrimary = checked && form.primaryCompany === company._id;
-                        const moduleCount = enabledModuleKeysByCompany[company._id]?.length ?? 0;
+                    <div className="divide-y divide-slate-200">
+                      {form.companyAssignments.map((assignment) => {
+                        const company = availableCompanies.find((item) => item._id === assignment.company);
+                        const enabledModuleKeys = enabledModuleKeysByCompany[assignment.company] || [];
+
+                        const allEnabledPerms = ACCESS_SECTIONS.flatMap((s) =>
+                          s.permissions.filter((p) => !p.moduleKey || enabledModuleKeys.includes(p.moduleKey))
+                        );
+                        const totalGranted = sectionPermissionCount(assignment.permissions, allEnabledPerms);
+                        const unreviewedSet = unreviewedByCompany[assignment.company];
+                        const totalUnreviewed = unreviewedSet
+                          ? allEnabledPerms.filter((p) => unreviewedSet.has(`${p.resource}.${p.action}`)).length
+                          : 0;
+
                         return (
-                          <div
-                            key={company._id}
-                            className={`flex items-center gap-2 border px-3 py-2 text-xs transition ${
-                              checked
-                                ? 'border-[#0B3B2E]/30 bg-[#EDF5F1]'
-                                : 'border-slate-200 bg-white hover:border-slate-300'
-                            }`}
-                          >
-                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleCompany(company)}
-                                className="accent-[#0B3B2E]"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate font-black text-slate-900">{company.companyName}</span>
-                                  {isPrimary && (
-                                    <span className="shrink-0 bg-[#0B3B2E] px-1.5 py-0.5 text-[8px] font-extrabold uppercase text-white">
-                                      Primary
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-[10px] text-slate-500">
-                                  {company.companyCode || 'No code'} · {moduleCount} module{moduleCount !== 1 ? 's' : ''} enabled
-                                </div>
+                          <div key={assignment.company} className="p-3">
+                            {/* Company row */}
+                            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <FaBuilding className="text-[10px] text-slate-400" />
+                                <span className="text-xs font-black text-slate-900">
+                                  {company?.companyName || 'Company'}
+                                </span>
+                                <span className="border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                                  {enabledModuleKeys.length} modules
+                                </span>
                               </div>
-                            </label>
-                            {checked && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[10px] font-semibold text-slate-400">
+                                  {totalGranted} permission{totalGranted !== 1 ? 's' : ''} granted
+                                </span>
+                                {totalUnreviewed > 0 && (
+                                  <span className="inline-flex items-center gap-1 bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-700">
+                                    <FaExclamationTriangle size={8} /> {totalUnreviewed} new — not yet reviewed
+                                  </span>
+                                )}
+                                {(rolesByCompany[assignment.company] || []).length > 0 && (
+                                  <>
+                                    <div className="h-3 w-px bg-slate-200" />
+                                    <span className="text-[10px] font-bold text-slate-500">Role:</span>
+                                    <AppSelect
+                                      value=""
+                                      placeholder="Apply a role…"
+                                      onChange={(roleId) => {
+                                        if (!roleId) return;
+                                        const role = (rolesByCompany[assignment.company] || []).find((r) => r._id === roleId);
+                                        if (!role) return;
+                                        updateAssignment(assignment.company, (current) => applyRoleToAssignment(role, current));
+                                      }}
+                                      options={(rolesByCompany[assignment.company] || []).map((r) => ({ value: r._id, label: r.name }))}
+                                      size="sm"
+                                      className="w-40"
+                                    />
+                                  </>
+                                )}
+                                <div className="h-3 w-px bg-slate-200" />
+                                <span className="text-[10px] font-bold text-slate-500">Quick set:</span>
+                                {[
+                                  { key: 'none',     label: 'None',      cls: 'border-red-200 text-red-600 hover:bg-red-50'             },
+                                  { key: 'readonly', label: 'Read Only', cls: 'border-blue-200 text-blue-600 hover:bg-blue-50'          },
+                                  { key: 'full',     label: 'Full',      cls: 'border-emerald-200 text-emerald-700 hover:bg-emerald-50' },
+                                ].map(({ key, label, cls }) => (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    onClick={() =>
+                                      updateAssignment(assignment.company, (current) => ({
+                                        ...current,
+                                        permissions: applyPreset(key, enabledModuleKeys, current),
+                                      }))
+                                    }
+                                    className={`border px-2 py-0.5 text-[10px] font-extrabold transition-colors ${cls}`}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* Module access levels */}
+                            <div className="mb-2.5 border border-slate-200 bg-slate-50 p-2.5">
+                              <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+                                <p className="text-[10px] font-black uppercase tracking-wide text-slate-500">
+                                  Module Access Levels
+                                </p>
+                                <p className="text-[9px] text-slate-400">
+                                  <span className="font-bold text-red-500">None</span> no access ·{' '}
+                                  <span className="font-bold text-blue-500">View</span> see only ·{' '}
+                                  <span className="font-bold text-emerald-600">Full</span> create, edit &amp; delete
+                                </p>
+                              </div>
+                              <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+                                {enabledModuleKeys.map((moduleKey) => {
+                                  const mappedKey = MODULE_KEY_MAP[moduleKey] || moduleKey;
+                                  const currentAccess = assignment.moduleAccess?.[mappedKey] || 'View only';
+                                  const setAccess = (val) =>
+                                    updateAssignment(assignment.company, (current) => ({
+                                      ...current,
+                                      moduleAccess: { ...current.moduleAccess, [mappedKey]: val },
+                                    }));
+                                  const cardClass =
+                                    currentAccess === 'Not allowed'
+                                      ? 'border-red-200 bg-white'
+                                      : currentAccess === 'Full access'
+                                        ? 'border-emerald-300 bg-emerald-50'
+                                        : 'border-blue-200 bg-blue-50';
+                                  const dotClass =
+                                    currentAccess === 'Not allowed'
+                                      ? 'bg-red-400'
+                                      : currentAccess === 'Full access'
+                                        ? 'bg-emerald-500'
+                                        : 'bg-blue-400';
+
+                                  return (
+                                    <div key={moduleKey} className={`flex h-7 items-center justify-between gap-2 border px-2 ${cardClass}`}>
+                                      <div className="flex min-w-0 items-center gap-1.5">
+                                        <span className={`h-1.5 w-1.5 shrink-0 ${dotClass}`} />
+                                        <span className="truncate text-[11px] font-bold text-slate-800">
+                                          {MODULE_LABELS[moduleKey] || moduleKey}
+                                        </span>
+                                      </div>
+                                      <div className="flex shrink-0 overflow-hidden border border-slate-200 bg-white text-[9px] font-bold">
+                                        {[
+                                          { val: 'Not allowed', icon: <FaBan size={7} />,       label: 'None',  active: 'bg-red-500 text-white',     idle: 'text-slate-400 hover:bg-slate-50' },
+                                          { val: 'View only',   icon: <FaEye size={7} />,       label: 'View',  active: 'bg-blue-500 text-white',    idle: 'text-slate-400 hover:bg-slate-50' },
+                                          { val: 'Full access', icon: <FaUnlockAlt size={7} />, label: 'Full',  active: 'bg-emerald-500 text-white', idle: 'text-slate-400 hover:bg-slate-50' },
+                                        ].map(({ val, icon, label, active, idle }) => (
+                                          <button
+                                            key={val}
+                                            type="button"
+                                            onClick={() => setAccess(val)}
+                                            title={val}
+                                            className={`flex items-center gap-1 px-1.5 py-1 transition-colors ${
+                                              currentAccess === val ? active : idle
+                                            }`}
+                                          >
+                                            {icon}
+                                            <span>{label}</span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              {/* Carwash branch lock */}
+                              {enabledModuleKeys.includes('carwash') && assignment.moduleAccess?.carwash !== 'Not allowed' && (
+                                <div className="mt-2.5 border border-amber-200 bg-amber-50 p-2.5">
+                                  <p className="mb-1 text-[10px] font-black uppercase tracking-wide text-amber-700">
+                                    Car Wash Branch Restriction
+                                  </p>
+                                  <AppSelect
+                                    value={assignment.carwashBranch || ''}
+                                    onChange={(v) =>
+                                      updateAssignment(assignment.company, (current) => ({
+                                        ...current,
+                                        carwashBranch: v || null,
+                                      }))
+                                    }
+                                    options={(branchesByCompany[assignment.company] || []).map((b) => ({
+                                      value: b._id,
+                                      label: b.name,
+                                    }))}
+                                    placeholder="All branches (admin — no restriction)"
+                                    clearable
+                                    size="sm"
+                                  />
+                                  <p className="mt-1 text-[10px] text-amber-700/70">
+                                    Blank = full multi-branch access. Select a branch to lock this user to it only.
+                                  </p>
+                                </div>
+                              )}
+
+                              {/* Module role presets — one block per enabled module */}
+                              {Object.entries(MODULE_ROLE_PRESETS)
+                                .filter(([moduleKey]) => {
+                                  const accessKey = MODULE_KEY_MAP[moduleKey] ?? moduleKey;
+                                  return (
+                                    enabledModuleKeys.includes(moduleKey) &&
+                                    assignment.moduleAccess?.[accessKey] !== 'Not allowed'
+                                  );
+                                })
+                                .map(([moduleKey, preset]) => {
+                                  const currentRole = detectModuleRole(assignment.permissions, moduleKey);
+                                  const presetKey = `${assignment.company}:${moduleKey}`;
+                                  const isPresetOpen = openRolePresets.has(presetKey);
+                                  const currentRoleLabel = currentRole === 'custom'
+                                    ? 'Custom'
+                                    : preset.roles[currentRole]?.label || 'Not set';
+                                  return (
+                                    <div key={moduleKey} className={`mt-1.5 border px-2.5 py-1.5 ${preset.blockCls}`}>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleRolePreset(assignment.company, moduleKey)}
+                                        className="flex w-full items-center gap-2 text-left"
+                                      >
+                                        <span className={`flex-1 text-[10px] font-black uppercase tracking-wide ${preset.titleCls}`}>
+                                          {preset.label}
+                                        </span>
+                                        {!isPresetOpen && (
+                                          <span className={`px-2 py-0.5 text-[9px] font-extrabold ${
+                                            currentRole === 'custom'
+                                              ? 'bg-amber-100 text-amber-700'
+                                              : 'bg-white/70 text-slate-600'
+                                          }`}>
+                                            {currentRoleLabel}
+                                          </span>
+                                        )}
+                                        {isPresetOpen ? (
+                                          <FaChevronUp className="shrink-0 text-[10px] opacity-50" />
+                                        ) : (
+                                          <FaChevronDown className="shrink-0 text-[10px] opacity-50" />
+                                        )}
+                                      </button>
+                                      {isPresetOpen && <div className="mt-1.5 grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+                                        {Object.entries(preset.roles).map(([key, role]) => {
+                                          const active = currentRole === key;
+                                          return (
+                                            <button
+                                              key={key}
+                                              type="button"
+                                              title={role.description}
+                                              onClick={() =>
+                                                updateAssignment(assignment.company, (current) => ({
+                                                  ...current,
+                                                  permissions: applyModuleRole(current.permissions, moduleKey, key),
+                                                }))
+                                              }
+                                              className={`flex h-7 items-center truncate border px-2 text-left text-[10px] font-extrabold transition-colors ${
+                                                active ? preset.activeCls : preset.inactiveCls
+                                              }`}
+                                            >
+                                              {role.label}
+                                            </button>
+                                          );
+                                        })}
+                                        {currentRole === 'custom' && (
+                                          <div
+                                            title="Permissions were hand-edited below, away from any standard role"
+                                            className="flex h-7 items-center gap-1 truncate border border-amber-300 bg-amber-50 px-2 text-[10px] font-extrabold text-amber-700"
+                                          >
+                                            <FaExclamationTriangle className="shrink-0 text-amber-500" size={9} />
+                                            Custom — matches no preset
+                                          </div>
+                                        )}
+                                      </div>}
+                                      {isPresetOpen && (
+                                        <p className={`mt-1 text-[9px] ${preset.hintCls}`}>
+                                          Selecting a role overwrites the {preset.label.replace(' Role', '')} section of granular permissions below.
+                                        </p>
+                                      )}
+                                    </div>
+                                  );
+                                })
+                              }
+                            </div>
+
+                            {/* Granular action permissions — collapsed by default. Module level +
+                                role presets already cover the common case; this is for a one-off
+                                exception, so it stays out of the way until asked for. */}
+                            {(() => {
+                              const customizeOpen = isFiltering || openCustomizePermissions.has(assignment.company);
+                              return (
+                            <div className="border border-slate-200 bg-white">
                               <button
                                 type="button"
-                                onClick={() => makePrimaryCompany(company._id)}
-                                title={isPrimary ? 'Primary company' : 'Set as primary company'}
-                                className={`shrink-0 p-1 ${isPrimary ? 'text-amber-500' : 'text-slate-300 hover:text-amber-400'}`}
+                                onClick={() => toggleCustomizePermissions(assignment.company)}
+                                disabled={isFiltering}
+                                className="flex w-full items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-left transition-colors hover:bg-slate-100 disabled:cursor-default"
                               >
-                                {isPrimary ? <FaStar size={12} /> : <FaRegStar size={12} />}
+                                <span className="flex-1 text-[10px] font-black uppercase tracking-wide text-slate-500">
+                                  Customize permissions
+                                </span>
+                                <span className="text-[10px] font-semibold text-slate-400">
+                                  {totalGranted} granted{totalUnreviewed > 0 ? ` · ${totalUnreviewed} new` : ''}
+                                </span>
+                                {!isFiltering && (customizeOpen ? (
+                                  <FaChevronUp className="shrink-0 text-[10px] text-slate-400" />
+                                ) : (
+                                  <FaChevronDown className="shrink-0 text-[10px] text-slate-400" />
+                                ))}
                               </button>
-                            )}
+                              {customizeOpen && (
+                              <div className="divide-y divide-slate-200">
+                                {ACCESS_SECTIONS.map((section) => {
+                                  const enabledPermissions = section.permissions.filter(
+                                    (p) => !p.moduleKey || enabledModuleKeys.includes(p.moduleKey)
+                                  );
+                                  if (!enabledPermissions.length) return null;
+                                  const visiblePermissions = enabledPermissions.filter(matchesFilters);
+                                  if (isFiltering && !visiblePermissions.length) return null;
+
+                                  const granted = sectionPermissionCount(assignment.permissions, enabledPermissions);
+                                  const sectionKey = `${assignment.company}:${section.id}`;
+                                  const isOpen = isFiltering || openSections.has(sectionKey);
+                                  const meta = SECTION_META[section.id] || { bar: 'bg-slate-400' };
+                                  const allGranted = granted === enabledPermissions.length;
+                                  const sectionHasUnreviewed = unreviewedSet
+                                    ? enabledPermissions.some((p) => unreviewedSet.has(`${p.resource}.${p.action}`))
+                                    : false;
+                                  const bulkTargets = isFiltering ? visiblePermissions : enabledPermissions;
+
+                                  return (
+                                    <div key={section.id}>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleSection(assignment.company, section.id)}
+                                        disabled={isFiltering}
+                                        className="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-slate-50 disabled:cursor-default"
+                                      >
+                                        <span className={`h-2.5 w-1 shrink-0 ${meta.bar}`} />
+                                        <span className="flex-1 text-[11px] font-black text-slate-800">
+                                          {section.label}
+                                        </span>
+                                        {sectionHasUnreviewed && (
+                                          <span className="inline-flex items-center gap-1 bg-amber-100 px-1.5 py-0.5 text-[8px] font-extrabold uppercase text-amber-700">
+                                            <FaExclamationTriangle size={7} /> new
+                                          </span>
+                                        )}
+                                        <span
+                                          className={`px-2 py-0.5 text-[9px] font-extrabold ${
+                                            allGranted
+                                              ? 'bg-emerald-100 text-emerald-700'
+                                              : granted > 0
+                                                ? 'bg-blue-100 text-blue-700'
+                                                : 'bg-slate-100 text-slate-500'
+                                          }`}
+                                        >
+                                          {isFiltering ? `${visiblePermissions.length} match` : `${granted}/${enabledPermissions.length}`}
+                                        </span>
+                                        <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateAssignment(assignment.company, (current) => ({
+                                                ...current,
+                                                permissions: setPermissionGroupValue(
+                                                  current.permissions,
+                                                  bulkTargets,
+                                                  true
+                                                ),
+                                              }))
+                                            }
+                                            className="border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-700 hover:bg-emerald-100"
+                                          >
+                                            All
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateAssignment(assignment.company, (current) => ({
+                                                ...current,
+                                                permissions: setPermissionGroupValue(
+                                                  current.permissions,
+                                                  bulkTargets,
+                                                  false
+                                                ),
+                                              }))
+                                            }
+                                            className="border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-extrabold text-slate-500 hover:bg-slate-50"
+                                          >
+                                            Clear
+                                          </button>
+                                        </div>
+                                        {!isFiltering && (isOpen ? (
+                                          <FaChevronUp className="shrink-0 text-[10px] text-slate-400" />
+                                        ) : (
+                                          <FaChevronDown className="shrink-0 text-[10px] text-slate-400" />
+                                        ))}
+                                      </button>
+
+                                      {isOpen && (
+                                        <div className="grid gap-1.5 border-t border-slate-200 bg-slate-50 px-3 py-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                                          {(isFiltering ? visiblePermissions : enabledPermissions).map((permission) => {
+                                            const permModuleKey = permission.moduleKey
+                                              ? (MODULE_KEY_MAP[permission.moduleKey] || permission.moduleKey)
+                                              : null;
+                                            const permTier = permModuleKey ? (assignment.moduleAccess?.[permModuleKey] || 'View only') : null;
+                                            const checked = getEffectivePermissionValue(assignment.permissions, permTier, permission);
+                                            const isDanger = DANGER_ACTIONS.has(permission.action);
+                                            const isNew = Boolean(
+                                              unreviewedSet?.has(`${permission.resource}.${permission.action}`)
+                                            );
+                                            return (
+                                              <label
+                                                key={`${permission.resource}.${permission.action}`}
+                                                className={`flex cursor-pointer items-center gap-2 border px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
+                                                  isNew
+                                                    ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                                    : checked
+                                                      ? isDanger
+                                                        ? 'border-red-200 bg-red-50 text-red-800'
+                                                        : 'border-[#0B3B2E]/20 bg-[#EDF5F1] text-[#0B3B2E]'
+                                                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                                                }`}
+                                              >
+                                                <input
+                                                  type="checkbox"
+                                                  checked={checked}
+                                                  onChange={(e) =>
+                                                    updateAssignment(assignment.company, (current) => {
+                                                      const perms = normalizePermissionMap(current.permissions || {});
+                                                      return {
+                                                        ...current,
+                                                        permissions: {
+                                                          ...perms,
+                                                          [permission.resource]: {
+                                                            ...perms[permission.resource],
+                                                            [permission.action]: e.target.checked,
+                                                          },
+                                                        },
+                                                      };
+                                                    })
+                                                  }
+                                                  className="accent-[#0B3B2E]"
+                                                />
+                                                <span className="leading-tight">{permission.label}</span>
+                                                {isNew && (
+                                                  <span className="ml-auto shrink-0 bg-amber-200 px-1 text-[8px] font-extrabold uppercase text-amber-800">
+                                                    new
+                                                  </span>
+                                                )}
+                                                {!isNew && isDanger && checked && (
+                                                  <span className="ml-auto shrink-0 bg-red-100 px-1 text-[8px] font-extrabold uppercase text-red-600">
+                                                    sensitive
+                                                  </span>
+                                                )}
+                                              </label>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                              )}
+                            </div>
+                              );
+                            })()}
                           </div>
                         );
                       })}
-                      {!visibleCompanies.length && (
-                        <div className="border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-[11px] text-slate-500">
-                          No companies match "{companySearch}"
+
+                      {!form.companyAssignments.length && (
+                        <div className="p-8 text-center text-xs text-slate-500">
+                          Select at least one company above to configure modules and action permissions.
                         </div>
                       )}
                     </div>
-
-                    {!form.accessibleCompanies.length ? (
-                      <div className="mt-2 border border-dashed border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
-                        Select at least one company above — this user has no access anywhere yet.
-                      </div>
-                    ) : (
-                      <div className="mt-2 flex items-center gap-4 border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                        <span>
-                          <span className="font-black text-slate-900">{form.accessibleCompanies.length}</span>{' '}
-                          compan{form.accessibleCompanies.length === 1 ? 'y' : 'ies'} selected
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <FaStar className="text-amber-500" size={10} /> Primary:{' '}
-                          <span className="font-bold text-slate-900">{primaryCompanyName}</span>
-                        </span>
-                      </div>
-                    )}
                   </div>
-                </div>
-              </div>
-
-              {/* Modules & Privileges */}
-              <div className="mt-3 overflow-hidden border border-slate-200 bg-white shadow-sm">
-                <div className="flex items-center gap-2 bg-[#0B3B2E] px-3 py-2">
-                  <FaShieldAlt className="shrink-0 text-xs text-[#B7C9C0]" />
-                  <h2 className="flex-1 text-[11px] font-bold uppercase tracking-wide text-white">
-                    Modules &amp; Action Privileges
-                  </h2>
-                  <p className="hidden text-[10px] text-[#B7C9C0] sm:block">
-                    Module level sets the ceiling — role presets &amp; checkboxes fine-tune within it
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50/60 px-3 py-2">
-                  <div className="relative min-w-[180px] flex-1">
-                    <FaSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400" />
-                    <input
-                      value={permissionSearch}
-                      onChange={(e) => setPermissionSearch(e.target.value)}
-                      placeholder="Search permissions — e.g. &quot;commission&quot;, &quot;delete&quot;, &quot;journal&quot;"
-                      className="h-7 w-full border border-slate-200 bg-white pl-7 pr-7 text-[11px] outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
-                    />
-                    {permissionSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setPermissionSearch('')}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                      >
-                        <FaTimes size={10} />
-                      </button>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSensitiveOnly((v) => !v)}
-                    className={`inline-flex h-7 shrink-0 items-center gap-1.5 border px-2.5 text-[10px] font-bold transition-colors ${
-                      sensitiveOnly
-                        ? 'border-red-300 bg-red-50 text-red-700'
-                        : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
-                    }`}
-                  >
-                    <FaFilter size={9} /> Sensitive only
-                  </button>
-                </div>
-
-                <div className="divide-y divide-slate-100">
-                  {form.companyAssignments.map((assignment) => {
-                    const company = availableCompanies.find((item) => item._id === assignment.company);
-                    const enabledModuleKeys = enabledModuleKeysByCompany[assignment.company] || [];
-
-                    const allEnabledPerms = ACCESS_SECTIONS.flatMap((s) =>
-                      s.permissions.filter((p) => !p.moduleKey || enabledModuleKeys.includes(p.moduleKey))
-                    );
-                    const totalGranted = sectionPermissionCount(assignment.permissions, allEnabledPerms);
-                    const unreviewedSet = unreviewedByCompany[assignment.company];
-                    const totalUnreviewed = unreviewedSet
-                      ? allEnabledPerms.filter((p) => unreviewedSet.has(`${p.resource}.${p.action}`)).length
-                      : 0;
-
-                    return (
-                      <div key={assignment.company} className="p-4">
-                        {/* Company row */}
-                        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                          <div className="flex items-center gap-2">
-                            <FaBuilding className="text-[10px] text-slate-400" />
-                            <span className="text-xs font-black text-slate-900">
-                              {company?.companyName || 'Company'}
-                            </span>
-                            <span className="border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">
-                              {enabledModuleKeys.length} modules
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-semibold text-slate-400">
-                              {totalGranted} permission{totalGranted !== 1 ? 's' : ''} granted
-                            </span>
-                            {totalUnreviewed > 0 && (
-                              <span className="inline-flex items-center gap-1 bg-amber-100 px-2 py-0.5 text-[9px] font-extrabold text-amber-700">
-                                <FaExclamationTriangle size={8} /> {totalUnreviewed} new — not yet reviewed
-                              </span>
-                            )}
-                            {(rolesByCompany[assignment.company] || []).length > 0 && (
-                              <>
-                                <div className="h-3 w-px bg-slate-200" />
-                                <span className="text-[10px] font-bold text-slate-500">Role:</span>
-                                <AppSelect
-                                  value=""
-                                  placeholder="Apply a role…"
-                                  onChange={(roleId) => {
-                                    if (!roleId) return;
-                                    const role = (rolesByCompany[assignment.company] || []).find((r) => r._id === roleId);
-                                    if (!role) return;
-                                    updateAssignment(assignment.company, (current) => applyRoleToAssignment(role, current));
-                                  }}
-                                  options={(rolesByCompany[assignment.company] || []).map((r) => ({ value: r._id, label: r.name }))}
-                                  size="sm"
-                                  className="w-40"
-                                />
-                              </>
-                            )}
-                            <div className="h-3 w-px bg-slate-200" />
-                            <span className="text-[10px] font-bold text-slate-500">Quick set:</span>
-                            {[
-                              { key: 'none',     label: 'None',      cls: 'border-red-200 text-red-600 hover:bg-red-50'             },
-                              { key: 'readonly', label: 'Read Only', cls: 'border-blue-200 text-blue-600 hover:bg-blue-50'          },
-                              { key: 'full',     label: 'Full',      cls: 'border-emerald-200 text-emerald-700 hover:bg-emerald-50' },
-                            ].map(({ key, label, cls }) => (
-                              <button
-                                key={key}
-                                type="button"
-                                onClick={() =>
-                                  updateAssignment(assignment.company, (current) => ({
-                                    ...current,
-                                    permissions: applyPreset(key, enabledModuleKeys, current),
-                                  }))
-                                }
-                                className={`border px-2 py-0.5 text-[10px] font-extrabold transition-colors ${cls}`}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Module access levels */}
-                        <div className="mb-3 border border-slate-200 bg-slate-50/60 p-3">
-                          <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
-                            <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-slate-500">
-                              Module Access Levels
-                            </p>
-                            <p className="text-[9px] text-slate-400">
-                              <span className="font-bold text-red-500">None</span> no access ·{' '}
-                              <span className="font-bold text-blue-500">View</span> see only ·{' '}
-                              <span className="font-bold text-emerald-600">Full</span> create, edit &amp; delete
-                            </p>
-                          </div>
-                          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                            {enabledModuleKeys.map((moduleKey) => {
-                              const mappedKey = MODULE_KEY_MAP[moduleKey] || moduleKey;
-                              const currentAccess = assignment.moduleAccess?.[mappedKey] || 'View only';
-                              const setAccess = (val) =>
-                                updateAssignment(assignment.company, (current) => ({
-                                  ...current,
-                                  moduleAccess: { ...current.moduleAccess, [mappedKey]: val },
-                                }));
-                              const cardClass =
-                                currentAccess === 'Not allowed'
-                                  ? 'border-red-200 bg-white'
-                                  : currentAccess === 'Full access'
-                                    ? 'border-emerald-300 bg-emerald-50/50'
-                                    : 'border-blue-200 bg-blue-50/30';
-                              const dotClass =
-                                currentAccess === 'Not allowed'
-                                  ? 'bg-red-400'
-                                  : currentAccess === 'Full access'
-                                    ? 'bg-emerald-500'
-                                    : 'bg-blue-400';
-
-                              return (
-                                <div key={moduleKey} className={`border p-2.5 transition-all ${cardClass}`}>
-                                  <div className="mb-2 flex items-center gap-1.5">
-                                    <span className={`h-2 w-2 ${dotClass}`} />
-                                    <span className="text-[11px] font-black text-slate-800">
-                                      {MODULE_LABELS[moduleKey] || moduleKey}
-                                    </span>
-                                  </div>
-                                  <div className="flex overflow-hidden border border-slate-200 bg-white text-[10px] font-bold shadow-sm">
-                                    {[
-                                      { val: 'Not allowed', icon: <FaBan size={8} />,       label: 'None',  active: 'bg-red-500 text-white',     idle: 'text-slate-400 hover:bg-slate-50' },
-                                      { val: 'View only',   icon: <FaEye size={8} />,       label: 'View',  active: 'bg-blue-500 text-white',    idle: 'text-slate-400 hover:bg-slate-50' },
-                                      { val: 'Full access', icon: <FaUnlockAlt size={8} />, label: 'Full',  active: 'bg-emerald-500 text-white', idle: 'text-slate-400 hover:bg-slate-50' },
-                                    ].map(({ val, icon, label, active, idle }) => (
-                                      <button
-                                        key={val}
-                                        type="button"
-                                        onClick={() => setAccess(val)}
-                                        title={val}
-                                        className={`flex flex-1 items-center justify-center gap-1 px-1.5 py-1.5 transition-colors ${
-                                          currentAccess === val ? active : idle
-                                        }`}
-                                      >
-                                        {icon}
-                                        <span>{label}</span>
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-
-                          {/* Carwash branch lock */}
-                          {enabledModuleKeys.includes('carwash') && assignment.moduleAccess?.carwash !== 'Not allowed' && (
-                            <div className="mt-3 border border-amber-200 bg-amber-50 p-2.5">
-                              <div className="mb-1 text-[10px] font-extrabold uppercase tracking-[0.14em] text-amber-700">
-                                Car Wash Branch Restriction
-                              </div>
-                              <AppSelect
-                                value={assignment.carwashBranch || ''}
-                                onChange={(v) =>
-                                  updateAssignment(assignment.company, (current) => ({
-                                    ...current,
-                                    carwashBranch: v || null,
-                                  }))
-                                }
-                                options={(branchesByCompany[assignment.company] || []).map((b) => ({
-                                  value: b._id,
-                                  label: b.name,
-                                }))}
-                                placeholder="All branches (admin — no restriction)"
-                                clearable
-                                size="sm"
-                              />
-                              <p className="mt-1 text-[10px] text-amber-700/70">
-                                Blank = full multi-branch access. Select a branch to lock this user to it only.
-                              </p>
-                            </div>
-                          )}
-
-                          {/* Module role presets — one block per enabled module */}
-                          {Object.entries(MODULE_ROLE_PRESETS)
-                            .filter(([moduleKey]) => {
-                              const accessKey = MODULE_KEY_MAP[moduleKey] ?? moduleKey;
-                              return (
-                                enabledModuleKeys.includes(moduleKey) &&
-                                assignment.moduleAccess?.[accessKey] !== 'Not allowed'
-                              );
-                            })
-                            .map(([moduleKey, preset]) => {
-                              const currentRole = detectModuleRole(assignment.permissions, moduleKey);
-                              const presetKey = `${assignment.company}:${moduleKey}`;
-                              const isPresetOpen = openRolePresets.has(presetKey);
-                              const currentRoleLabel = currentRole === 'custom'
-                                ? 'Custom'
-                                : preset.roles[currentRole]?.label || 'Not set';
-                              return (
-                                <div key={moduleKey} className={`mt-3 border p-2.5 ${preset.blockCls}`}>
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleRolePreset(assignment.company, moduleKey)}
-                                    className="mb-0.5 flex w-full items-center gap-2 text-left"
-                                  >
-                                    <span className={`flex-1 text-[10px] font-extrabold uppercase tracking-[0.14em] ${preset.titleCls}`}>
-                                      {preset.label}
-                                    </span>
-                                    {!isPresetOpen && (
-                                      <span className={`px-2 py-0.5 text-[9px] font-extrabold ${
-                                        currentRole === 'custom'
-                                          ? 'bg-amber-100 text-amber-700'
-                                          : 'bg-white/70 text-slate-600'
-                                      }`}>
-                                        {currentRoleLabel}
-                                      </span>
-                                    )}
-                                    {isPresetOpen ? (
-                                      <FaChevronUp className="shrink-0 text-[10px] opacity-50" />
-                                    ) : (
-                                      <FaChevronDown className="shrink-0 text-[10px] opacity-50" />
-                                    )}
-                                  </button>
-                                  {isPresetOpen && <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 mt-2">
-                                    {Object.entries(preset.roles).map(([key, role]) => {
-                                      const active = currentRole === key;
-                                      return (
-                                        <button
-                                          key={key}
-                                          type="button"
-                                          onClick={() =>
-                                            updateAssignment(assignment.company, (current) => ({
-                                              ...current,
-                                              permissions: applyModuleRole(current.permissions, moduleKey, key),
-                                            }))
-                                          }
-                                          className={`border px-2.5 py-2 text-left transition-colors ${
-                                            active ? preset.activeCls : preset.inactiveCls
-                                          }`}
-                                        >
-                                          <p className="text-[11px] font-extrabold">{role.label}</p>
-                                          <p className={`mt-0.5 text-[10px] leading-tight ${active ? preset.activeDescCls : 'text-slate-400'}`}>
-                                            {role.description}
-                                          </p>
-                                        </button>
-                                      );
-                                    })}
-                                    {currentRole === 'custom' && (
-                                      <div className="flex items-start gap-1.5 border border-amber-300 bg-amber-50 px-2.5 py-2">
-                                        <FaExclamationTriangle className="mt-0.5 shrink-0 text-amber-500" size={10} />
-                                        <div>
-                                          <p className="text-[11px] font-extrabold text-amber-700">Custom — matches no preset</p>
-                                          <p className="mt-0.5 text-[10px] leading-tight text-amber-600/80">
-                                            Permissions were hand-edited below, away from any standard role
-                                          </p>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>}
-                                  {isPresetOpen && (
-                                    <p className={`mt-2 text-[10px] ${preset.hintCls}`}>
-                                      Selecting a role overwrites the {preset.label.replace(' Role', '')} section of granular permissions below.
-                                    </p>
-                                  )}
-                                </div>
-                              );
-                            })
-                          }
-                        </div>
-
-                        {/* Granular action permissions */}
-                        <div className="overflow-hidden border border-slate-200 bg-white">
-                          <div className="border-b border-slate-100 px-3 py-2">
-                            <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-slate-500">
-                              Granular Action Permissions
-                            </p>
-                          </div>
-                          <div className="divide-y divide-slate-100">
-                            {ACCESS_SECTIONS.map((section) => {
-                              const enabledPermissions = section.permissions.filter(
-                                (p) => !p.moduleKey || enabledModuleKeys.includes(p.moduleKey)
-                              );
-                              if (!enabledPermissions.length) return null;
-                              const visiblePermissions = enabledPermissions.filter(matchesFilters);
-                              if (isFiltering && !visiblePermissions.length) return null;
-
-                              const granted = sectionPermissionCount(assignment.permissions, enabledPermissions);
-                              const sectionKey = `${assignment.company}:${section.id}`;
-                              const isOpen = isFiltering || openSections.has(sectionKey);
-                              const meta = SECTION_META[section.id] || { bar: 'bg-slate-400' };
-                              const allGranted = granted === enabledPermissions.length;
-                              const sectionHasUnreviewed = unreviewedSet
-                                ? enabledPermissions.some((p) => unreviewedSet.has(`${p.resource}.${p.action}`))
-                                : false;
-                              const bulkTargets = isFiltering ? visiblePermissions : enabledPermissions;
-
-                              return (
-                                <div key={section.id}>
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleSection(assignment.company, section.id)}
-                                    disabled={isFiltering}
-                                    className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-slate-50 disabled:cursor-default"
-                                  >
-                                    <span className={`h-2.5 w-1 shrink-0 ${meta.bar}`} />
-                                    <span className="flex-1 text-[11px] font-black text-slate-800">
-                                      {section.label}
-                                    </span>
-                                    {sectionHasUnreviewed && (
-                                      <span className="inline-flex items-center gap-1 bg-amber-100 px-1.5 py-0.5 text-[8px] font-extrabold uppercase text-amber-700">
-                                        <FaExclamationTriangle size={7} /> new
-                                      </span>
-                                    )}
-                                    <span
-                                      className={`px-2 py-0.5 text-[9px] font-extrabold ${
-                                        allGranted
-                                          ? 'bg-emerald-100 text-emerald-700'
-                                          : granted > 0
-                                            ? 'bg-blue-100 text-blue-700'
-                                            : 'bg-slate-100 text-slate-500'
-                                      }`}
-                                    >
-                                      {isFiltering ? `${visiblePermissions.length} match` : `${granted}/${enabledPermissions.length}`}
-                                    </span>
-                                    <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          updateAssignment(assignment.company, (current) => ({
-                                            ...current,
-                                            permissions: setPermissionGroupValue(
-                                              current.permissions,
-                                              bulkTargets,
-                                              true
-                                            ),
-                                          }))
-                                        }
-                                        className="border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-700 hover:bg-emerald-100"
-                                      >
-                                        All
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          updateAssignment(assignment.company, (current) => ({
-                                            ...current,
-                                            permissions: setPermissionGroupValue(
-                                              current.permissions,
-                                              bulkTargets,
-                                              false
-                                            ),
-                                          }))
-                                        }
-                                        className="border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-extrabold text-slate-500 hover:bg-slate-50"
-                                      >
-                                        Clear
-                                      </button>
-                                    </div>
-                                    {!isFiltering && (isOpen ? (
-                                      <FaChevronUp className="shrink-0 text-[10px] text-slate-400" />
-                                    ) : (
-                                      <FaChevronDown className="shrink-0 text-[10px] text-slate-400" />
-                                    ))}
-                                  </button>
-
-                                  {isOpen && (
-                                    <div className="grid gap-1.5 border-t border-slate-100 bg-slate-50/40 px-3 py-2.5 sm:grid-cols-2 xl:grid-cols-3">
-                                      {(isFiltering ? visiblePermissions : enabledPermissions).map((permission) => {
-                                        const checked = Boolean(
-                                          assignment.permissions?.[permission.resource]?.[permission.action]
-                                        );
-                                        const isDanger = DANGER_ACTIONS.has(permission.action);
-                                        const isNew = Boolean(
-                                          unreviewedSet?.has(`${permission.resource}.${permission.action}`)
-                                        );
-                                        return (
-                                          <label
-                                            key={`${permission.resource}.${permission.action}`}
-                                            className={`flex cursor-pointer items-center gap-2 border px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
-                                              isNew
-                                                ? 'border-amber-300 bg-amber-50 text-amber-800'
-                                                : checked
-                                                  ? isDanger
-                                                    ? 'border-red-200 bg-red-50 text-red-800'
-                                                    : 'border-[#0B3B2E]/20 bg-[#EDF5F1] text-[#0B3B2E]'
-                                                  : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                                            }`}
-                                          >
-                                            <input
-                                              type="checkbox"
-                                              checked={checked}
-                                              onChange={(e) =>
-                                                updateAssignment(assignment.company, (current) => {
-                                                  const perms = normalizePermissionMap(current.permissions || {});
-                                                  return {
-                                                    ...current,
-                                                    permissions: {
-                                                      ...perms,
-                                                      [permission.resource]: {
-                                                        ...perms[permission.resource],
-                                                        [permission.action]: e.target.checked,
-                                                      },
-                                                    },
-                                                  };
-                                                })
-                                              }
-                                              className="accent-[#0B3B2E]"
-                                            />
-                                            <span className="leading-tight">{permission.label}</span>
-                                            {isNew && (
-                                              <span className="ml-auto shrink-0 bg-amber-200 px-1 text-[8px] font-extrabold uppercase text-amber-800">
-                                                new
-                                              </span>
-                                            )}
-                                            {!isNew && isDanger && checked && (
-                                              <span className="ml-auto shrink-0 bg-red-100 px-1 text-[8px] font-extrabold uppercase text-red-600">
-                                                sensitive
-                                              </span>
-                                            )}
-                                          </label>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {!form.companyAssignments.length && (
-                    <div className="border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
-                      Select at least one company above to configure modules and action permissions.
-                    </div>
-                  )}
-                </div>
+                </Section>
               </div>
             </div>
 
             {/* Sticky footer */}
-            <div className="flex-shrink-0 border-t border-slate-200 bg-[#F6FAF8] px-4 py-2.5">
+            <div className="flex-shrink-0 border-t border-slate-200 bg-white px-3 py-2">
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => navigate(returnTo)}
-                  className="border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  className="h-8 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-4 py-2 text-xs font-black text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex h-8 items-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-black text-white transition hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <FaSave />
+                  <FaSave size={11} />
                   {isSaving ? 'Saving...' : isEditing ? 'Update user access' : 'Create user'}
                 </button>
               </div>

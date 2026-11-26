@@ -13,8 +13,20 @@ export const filenameFrom = (disposition = "", fallback) => {
   return plain?.[1] || fallback;
 };
 
+// One request per document at a time: a double click (or Print then Download of the same thing)
+// shares the request already on its way instead of asking the server to build it twice.
+const inFlight = new Map();
+export const fetchDocumentBlob = (url, config = {}) => {
+  if (inFlight.has(url)) return inFlight.get(url);
+  const request = adminRequests
+    .get(url, { responseType: "blob", timeout: 90000, ...config })
+    .finally(() => inFlight.delete(url));
+  inFlight.set(url, request);
+  return request;
+};
+
 export const downloadStatementExcel = async (statementId, fallbackName = "Statement.xlsx") => {
-  const res = await adminRequests.get(`/statements/${statementId}/excel`, { responseType: "blob", timeout: 90000 });
+  const res = await fetchDocumentBlob(`/statements/${statementId}/excel`);
   const url = window.URL.createObjectURL(
     new Blob([res.data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })
   );

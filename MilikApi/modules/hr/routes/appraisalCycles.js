@@ -1,6 +1,6 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRAppraisalCycle from '../models/HRAppraisalCycle.js';
 import HRAppraisal from '../models/HRAppraisal.js';
 import HREmployee from '../models/HREmployee.js';
@@ -8,9 +8,10 @@ import { resolveCompanyId, currentUserId } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrAppraisals', action, 'hr');
 
 // GET /api/hr/appraisal-cycles
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { year, status } = req.query;
@@ -28,7 +29,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/hr/appraisal-cycles/:id
-router.get('/:id', async (req, res) => {
+router.get('/:id', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const cycle = await HRAppraisalCycle.findOne({ _id: req.params.id, company: companyId })
@@ -42,7 +43,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST /api/hr/appraisal-cycles
-router.post('/', async (req, res) => {
+router.post('/', can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const { name, year, periodType, startDate, endDate, kpis, notes } = req.body;
@@ -74,7 +75,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT /api/hr/appraisal-cycles/:id
-router.put('/:id', async (req, res) => {
+router.put('/:id', can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const cycle = await HRAppraisalCycle.findOne({ _id: req.params.id, company: companyId });
@@ -102,7 +103,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE /api/hr/appraisal-cycles/:id
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const cycle = await HRAppraisalCycle.findOne({ _id: req.params.id, company: companyId });
@@ -117,7 +118,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 // POST /api/hr/appraisal-cycles/:id/open  — generate appraisals for all active employees
-router.post('/:id/open', async (req, res) => {
+router.post('/:id/open', can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const cycle = await HRAppraisalCycle.findOne({ _id: req.params.id, company: companyId })
@@ -177,7 +178,7 @@ router.post('/:id/open', async (req, res) => {
 });
 
 // POST /api/hr/appraisal-cycles/:id/close
-router.post('/:id/close', async (req, res) => {
+router.post('/:id/close', can('create'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const cycle = await HRAppraisalCycle.findOne({ _id: req.params.id, company: companyId });

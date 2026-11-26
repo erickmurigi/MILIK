@@ -1,15 +1,16 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRLetterTemplate from '../models/HRLetterTemplate.js';
 import { resolveCompanyId, currentUserId } from '../services/hrScope.js';
 import { LETTER_META, getDefaultBodyHtml } from '../utils/letterTemplates.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+const can = (action) => requireCompanyPermission('hrSetup', action, 'hr');
 
 // GET all templates for company (sparse — only types that have been customised)
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const templates = await HRLetterTemplate.find({ company: companyId })
@@ -21,7 +22,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single template by type — returns null if company uses default
-router.get('/:letterType', async (req, res) => {
+router.get('/:letterType', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const template = await HRLetterTemplate.findOne({ company: companyId, letterType: req.params.letterType })
@@ -32,7 +33,7 @@ router.get('/:letterType', async (req, res) => {
 });
 
 // GET default body HTML for a type (so Setup can pre-fill the editor)
-router.get('/:letterType/default', (req, res) => {
+router.get('/:letterType/default', can('view'), (req, res) => {
   try {
     const { letterType } = req.params;
     if (!LETTER_META[letterType]) return res.status(400).json({ message: `Unknown letter type: ${letterType}` });
@@ -41,7 +42,7 @@ router.get('/:letterType/default', (req, res) => {
 });
 
 // PUT — upsert custom template for a letter type
-router.put('/:letterType', async (req, res) => {
+router.put('/:letterType', can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -62,7 +63,7 @@ router.put('/:letterType', async (req, res) => {
 });
 
 // DELETE — revert to default
-router.delete('/:letterType', async (req, res) => {
+router.delete('/:letterType', can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);

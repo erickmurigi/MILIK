@@ -15,11 +15,11 @@ router.use(verifyUser);
 
 const can = (action) => requireCompanyPermission("clientBilling", action, "clients");
 
-router.get("/preview",    previewBillingRun);
+router.get("/preview",    can("view"), previewBillingRun);
 router.post("/run",       can("process"), executeBillingRun);
-router.get("/runs",       listBillingRuns);
-router.get("/runs/:id",   validateParamId(), getBillingRun);
-router.get("/settings",   getBillingSettings);
+router.get("/runs",       can("view"), listBillingRuns);
+router.get("/runs/:id",   validateParamId(), can("view"), getBillingRun);
+router.get("/settings",   can("view"), getBillingSettings);
 router.put("/settings",   requireCompanyPermission("companySettings", "update"), updateBillingSettings);
 
 export default router;

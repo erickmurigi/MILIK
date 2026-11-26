@@ -3,6 +3,7 @@ import { FaRedoAlt } from "react-icons/fa";
 import ListToolbar from "../../components/common/ListToolbar";
 import { adminRequests, getErrorMessage } from "../../utils/requestMethods";
 import { fmtDateTime } from "../../utils/dates";
+import { computeHealthIssues } from "../../utils/platformHealthIssues";
 
 // System Administration → Health: is Milik working for every client right now? One read of
 // /platform-health, refreshed every minute while the page is open.
@@ -59,10 +60,12 @@ export default function HealthPanel() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
+  // The backend now caches this for 15s (it's also read by System Admin Overview) — the mount and
+  // the 60s auto-poll are happy to read that cache, but a manual Refresh click should mean it.
+  const load = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const res = await adminRequests.get("/platform-health");
+      const res = await adminRequests.get("/platform-health", { params: forceRefresh ? { refresh: 1 } : {} });
       setData(res.data);
       setError("");
     } catch (err) {
@@ -79,25 +82,7 @@ export default function HealthPanel() {
   }, [load]);
 
   // what needs a human, worst first
-  const issues = useMemo(() => {
-    if (!data) return [];
-    const out = [];
-    if (!data.database?.ok) out.push(["bad", "Database not answering"]);
-    const failing = data.jobs.filter((j) => j.state === "failing");
-    const late = data.jobs.filter((j) => j.state === "late");
-    if (failing.length) out.push(["bad", `${failing.length} job${failing.length > 1 ? "s" : ""} failing`]);
-    if (late.length) out.push(["warn", `${late.length} job${late.length > 1 ? "s" : ""} late`]);
-    for (const [ch, t] of Object.entries(data.messaging.totals || {})) {
-      if (t.failedDay >= 5 && pct(t.failedDay, t.sentDay) >= 20) out.push(["bad", `${ch.toUpperCase()} failing (${pct(t.failedDay, t.sentDay)}% today)`]);
-    }
-    const unmatched = data.payments.reduce((s, p) => s + p.unmatchedWeek, 0);
-    if (unmatched) out.push(["warn", `${unmatched} unmatched payment${unmatched > 1 ? "s" : ""} this week`]);
-    if (data.licences.counts?.suspended) out.push(["warn", `${data.licences.counts.suspended} licence(s) suspended`]);
-    const twoFa = data.security.last24h?.["auth.2fa_failed"]?.count || 0;
-    if (twoFa >= 5) out.push(["bad", `${twoFa} wrong admin 2FA codes today`]);
-    if ((data.server?.eventLoop?.lastMinuteP99Ms || 0) > (data.server?.eventLoop?.warnAtMs || 200)) out.push(["warn", "Server busy (event loop delay)"]);
-    return out;
-  }, [data]);
+  const issues = useMemo(() => computeHealthIssues(data), [data]);
 
   const s = data?.server;
   return (
@@ -106,7 +91,7 @@ export default function HealthPanel() {
         {data && (issues.length ? issues.map(([tone, text]) => <Chip key={text} tone={tone}>{text}</Chip>) : <Chip tone="good">All systems OK</Chip>)}
         {data && <Chip>Checked {ago(data.generatedAt)} · worker {s?.worker}</Chip>}
         <ListToolbar.Divider />
-        <ListToolbar.Button variant="outline" icon={FaRedoAlt} onClick={load} disabled={loading}>{loading ? "Checking…" : "Refresh"}</ListToolbar.Button>
+        <ListToolbar.Button variant="outline" icon={FaRedoAlt} onClick={() => load(true)} disabled={loading}>{loading ? "Checking…" : "Refresh"}</ListToolbar.Button>
       </ListToolbar>
 
       {error && <div className="border-b border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-700">{error}</div>}

@@ -1,6 +1,7 @@
 import { createSlice } from '@reduxjs/toolkit';
 import { normalizeCompanyCollection, normalizeCompanyEntity } from '../utils/companyModules';
 import { markSessionActivity } from '../utils/sessionTimeout';
+import { noteSignedInSession } from '../utils/sessionMemory';
 
 const normalizeUserCompanyContext = (user = null) => {
   if (!user || typeof user !== 'object') return user;
@@ -46,6 +47,7 @@ const authSlice = createSlice({
       localStorage.setItem('milik_token', action.payload.token);
       localStorage.setItem('milik_user', JSON.stringify(state.currentUser));
       markSessionActivity();
+      noteSignedInSession();
     },
     loginFailure: (state) => {
       state.isFetching = false;
@@ -105,7 +107,10 @@ const authSlice = createSlice({
       state.currentUser = normalizeUserCompanyContext(action.payload.user);
       state.token = action.payload.token;
       state.isLoggedIn = !!action.payload.token;
-      if (state.isLoggedIn) markSessionActivity();
+      if (state.isLoggedIn) {
+        markSessionActivity();
+        noteSignedInSession();
+      }
     },
 
     // Clear auth on error

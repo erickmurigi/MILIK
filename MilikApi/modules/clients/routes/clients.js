@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { validateParamId } from "../middleware/validateObjectId.js";
 import { documentsUpload, uploadBufferToCloudinary } from "../../../utils/cloudinaryUpload.js";
 import { resolveActiveBusinessId } from "../services/businessScope.js";
@@ -18,15 +18,16 @@ import {
 const router = express.Router();
 
 router.use(verifyUser);
+const can = (action) => requireCompanyPermission("clientRecords", action, "clients");
 
-router.get("/",                            listClients);
-router.post("/",                           createClient);
+router.get("/",                            can("view"), listClients);
+router.post("/",                           can("create"), createClient);
 // Before "/:id" so "duplicates" is not read as an id.
-router.get("/duplicates",                  checkDuplicateClients);
+router.get("/duplicates",                  can("view"), checkDuplicateClients);
 
 // One file (PDF or image) for client documents, signed contracts and WHT certificates → { url, name }.
 // The caller saves the returned URL on whatever record it belongs to.
-router.post("/uploads", documentsUpload.single("file"), async (req, res, next) => {
+router.post("/uploads", can("create"), documentsUpload.single("file"), async (req, res, next) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: "Choose a file to upload" });
     const business = resolveActiveBusinessId(req);
@@ -44,11 +45,11 @@ router.post("/uploads", documentsUpload.single("file"), async (req, res, next) =
     next(error);
   }
 });
-router.get("/:id",    validateParamId(),   getClient);
-router.get("/:id/summary", validateParamId(), getClientSummary);
-router.get("/:id/statement", validateParamId(), getClientStatement);
-router.post("/:id/send-sms", validateParamId(), sendClientSms);
-router.put("/:id",    validateParamId(),   updateClient);
-router.delete("/:id", validateParamId(),   deleteClient);
+router.get("/:id",    validateParamId(),   can("view"), getClient);
+router.get("/:id/summary", validateParamId(), can("view"), getClientSummary);
+router.get("/:id/statement", validateParamId(), can("view"), getClientStatement);
+router.post("/:id/send-sms", validateParamId(), can("view"), sendClientSms);
+router.put("/:id",    validateParamId(),   can("update"), updateClient);
+router.delete("/:id", validateParamId(),   can("delete"), deleteClient);
 
 export default router;

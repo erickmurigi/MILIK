@@ -85,6 +85,22 @@ const userSchema = new mongoose.Schema({
 // Ensure email is unique per company
 userSchema.index({ company: 1, email: 1 }, { unique: true });
 
+// routes/user.js's list endpoint (GET /) sorts every query by createdAt and scopes by one of
+// company/primaryCompany/accessibleCompanies ($or) for a normal admin, or by NONE of them at all
+// for a Milik system admin browsing "all companies" (no companyId query param) — before these,
+// every one of those fields was unindexed, so both the common single-company case and the
+// platform-wide System Admin Users view did a full collection scan. User is the fastest-growing
+// collection in the system (one row per real human per company, not one per company), so this
+// matters far more here than the smaller collections touched earlier in this pass.
+userSchema.index({ company: 1, createdAt: -1 });
+userSchema.index({ primaryCompany: 1, createdAt: -1 });
+userSchema.index({ accessibleCompanies: 1, createdAt: -1 });
+userSchema.index({ createdAt: -1 });
+// Status filters (?status=locked/inactive) are applied with $and on top of the scope above, and
+// also run unscoped from the System Admin "all companies" Locked/Inactive filter.
+userSchema.index({ locked: 1 });
+userSchema.index({ isActive: 1 });
+
 
 userSchema.pre('validate', function(next) {
   const companyId = this.company || this.primaryCompany;

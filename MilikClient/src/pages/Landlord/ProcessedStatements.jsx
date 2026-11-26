@@ -30,7 +30,9 @@ import RecordLandlordRecoveryModal from "../../components/Modals/RecordLandlordR
 import PostCommissionModal from "../../components/Modals/PostCommissionModal";
 import CommunicationComposerModal from "../../components/Communications/CommunicationComposerModal";
 import { adminRequests } from "../../utils/requestMethods";
+import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { downloadStatementExcel, excelErrorMessage } from "../../utils/downloadStatementExcel";
+import StatementPdfPreviewModal from "../../components/Landlord/StatementPdfPreviewModal";
 import { getChartOfAccounts } from "../../redux/apiCalls";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
 import AppSelect from "../../components/common/AppSelect";
@@ -412,7 +414,15 @@ const ProcessedStatements = () => {
     }
   };
 
-  const handleExcelStatement = async (statement) => {
+  // per-statement busy flags so Print / Excel can't be fired twice while one is still working
+  const [docBusy, setDocBusy] = useState({});
+  const withDocBusy = async (key, fn) => {
+    if (docBusy[key]) return;
+    setDocBusy((b) => ({ ...b, [key]: true }));
+    try { await fn(); } finally { setDocBusy((b) => { const n = { ...b }; delete n[key]; return n; }); }
+  };
+
+  const handleExcelStatement = (statement) => withDocBusy(`${statement._id}:excel`, async () => {
     if (!canExportProcessedStatement) {
       toast.warning("You do not have permission to export processed statements");
       return;
@@ -428,9 +438,14 @@ const ProcessedStatements = () => {
     } catch (error) {
       toast.error(await excelErrorMessage(error));
     }
-  };
+  });
 
-  const handlePrintStatement = async (statement) => {
+  // View / print: the same Milik statement viewer as the live Landlord Statement page, opened on
+  // the processed statement's source statement (the immutable document that was approved).
+  const [previewStatement, setPreviewStatement] = useState(null);
+  const closePreview = useCallback(() => setPreviewStatement(null), []);
+
+  const handlePrintStatement = (statement) => {
     if (!canExportProcessedStatement) {
       toast.warning("You do not have permission to print processed statements");
       return;
@@ -439,20 +454,21 @@ const ProcessedStatements = () => {
       statement?.sourceStatement?._id || (typeof statement?.sourceStatement === "string" ? statement.sourceStatement : "") || "";
 
     if (sourceStatementId) {
-      try {
-        // A cold Puppeteer render can exceed the client's default 30s timeout, especially
-        // under load — give this specific request more room.
-        const response = await adminRequests.get(`/statements/${sourceStatementId}/pdf`, {
-          responseType: "blob",
-          timeout: 90000,
-        });
-        await printPdfBlob(new Blob([response.data], { type: "application/pdf" }));
-        return;
-      } catch (error) {
-        toast.error(error?.response?.data?.message || "Failed to print statement PDF");
-        return;
-      }
+      const code = statement.property?.propertyCode;
+      const name = statement.property?.propertyName || statement.property?.name || "";
+      setPreviewStatement({
+        statementId: sourceStatementId,
+        propertyLabel: code ? `[${code}] ${name}` : name,
+        periodStart: statement.periodStart || statement.sourceStatement?.periodStart || "",
+        periodEnd: statement.periodEnd || statement.sourceStatement?.periodEnd || "",
+      });
+      return;
     }
+    printLegacyStatement(statement);
+  };
+
+  // statements processed before statement documents existed have no source statement: summary print
+  const printLegacyStatement = (statement) => {
 
     const negative = isNegativeProcessedStatement(statement);
     const stStatus = String(statement.status || "processed").toLowerCase();
@@ -788,7 +804,7 @@ const ProcessedStatements = () => {
                                       <button
                                         onClick={() => handlePrintStatement(statement)}
                                         disabled={!canExportProcessedStatement}
-                                        title={canExportProcessedStatement ? "Print" : "You do not have permission to print processed statements"}
+                                        title={canExportProcessedStatement ? "View & print the statement" : "You do not have permission to print processed statements"}
                                         className="inline-flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                                       >
                                         <FaPrint size={11} /> Print
@@ -800,7 +816,7 @@ const ProcessedStatements = () => {
                                         title={canExportProcessedStatement ? "Download as an Excel workbook" : "You do not have permission to export processed statements"}
                                         className="inline-flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                                       >
-                                        <FaFileExcel size={11} /> Excel
+                                        <FaFileExcel size={11} /> {docBusy[`${statement._id}:excel`] ? "Exporting…" : "Excel"}
                                       </button>
 
                                       {Number(statement.commissionAmount || 0) > 0 && (
@@ -896,6 +912,16 @@ const ProcessedStatements = () => {
           </div>
         </div>
       </DashboardLayout>
+
+      <StatementPdfPreviewModal
+        open={Boolean(previewStatement)}
+        statementId={previewStatement?.statementId || ""}
+        propertyLabel={previewStatement?.propertyLabel || ""}
+        periodStart={previewStatement?.periodStart || ""}
+        periodEnd={previewStatement?.periodEnd || ""}
+        onClose={closePreview}
+        isSelfManaged={isSelfManagingLandlordCompany(currentCompany)}
+      />
 
       <JournalEntriesDrawer
         open={!!glStatement}

@@ -610,6 +610,12 @@ export const createUnit = async (req, res, next) => {
 // one cache entry.
 const UNIT_SORT_CACHE_TTL_MS = 10_000;
 const _unitSortCache = new Map();
+// Built once: identical results to localeCompare(..., options), without constructing a collator per
+// comparison (that was ~240ms of pure sorting for 600 units).
+const BASE_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
+const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+// Search text is matched literally — typed "(" or "[" must not become a regex (500s / slow patterns).
+const escapeRegex = (value = "") => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // GET ALL UNITS
 export const getUnits = async (req, res, next) => {
@@ -632,7 +638,7 @@ export const getUnits = async (req, res, next) => {
       tenantName
         ? Tenant.find({
             business: businessId,
-            name: { $regex: tenantName, $options: "i" },
+            name: { $regex: escapeRegex(tenantName), $options: "i" },
             status: { $in: OCCUPYING_TENANT_STATUSES },
           })
             .select("unit additionalUnits")
@@ -650,7 +656,7 @@ export const getUnits = async (req, res, next) => {
 
     if (status) filter.status = status;
     if (unitType) filter.unitType = unitType;
-    if (unitNumber) filter.unitNumber = { $regex: unitNumber, $options: "i" };
+    if (unitNumber) filter.unitNumber = { $regex: escapeRegex(unitNumber), $options: "i" };
 
     // tenant name search: only units those tenants occupy
     if (tenantName) {
@@ -703,9 +709,9 @@ export const getUnits = async (req, res, next) => {
       allStubs.sort((a, b) => {
         const nameA = stubPropNameMap.get(String(a.property)) || "";
         const nameB = stubPropNameMap.get(String(b.property)) || "";
-        const nameCmp = nameA.localeCompare(nameB, undefined, { sensitivity: "base" });
+        const nameCmp = BASE_COLLATOR.compare(nameA, nameB);
         if (nameCmp !== 0) return nameCmp;
-        return String(a.unitNumber || "").localeCompare(String(b.unitNumber || ""), undefined, { numeric: true, sensitivity: "base" });
+        return NATURAL_COLLATOR.compare(String(a.unitNumber || ""), String(b.unitNumber || ""));
       });
 
       sortedStubIds = allStubs.map((u) => u._id);

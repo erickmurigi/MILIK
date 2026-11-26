@@ -19,6 +19,7 @@ import { LandlordPortalContextProvider } from "./context/LandlordPortalContext";
 import ErrorBoundary from "./components/common/ErrorBoundary";
 import StepUpPrompt from "./components/common/StepUpPrompt";
 import ViewAsBanner from "./components/common/ViewAsBanner";
+import { hadSignedInSessionThisPageLoad } from "./utils/sessionMemory";
 
 // ─── Page loader shown while lazy chunks are downloading ─────────────────────
 const PageLoader = () => (
@@ -523,7 +524,16 @@ function PublicOnlyRoute({ children }) {
   const storedSession = useMemo(() => getStoredAuthSession(), []);
   const resolvedUser = getResolvedAuthUser(currentUser, storedSession);
   const isAuthenticated = Boolean(resolvedUser || storedSession.token);
+  // Reached after a sign-out in this same page load (any path: Navbar, expired or revoked session):
+  // reload once so the next person starts with empty in-memory caches — see utils/sessionMemory.js.
+  // Nothing is rendered first, so a sign-in notice waiting in sessionStorage survives for the
+  // reloaded login page.
+  const mustStartFresh = !isAuthenticated && hadSignedInSessionThisPageLoad();
+  useEffect(() => {
+    if (mustStartFresh) window.location.replace(`${window.location.pathname}${window.location.search}`);
+  }, [mustStartFresh]);
 
+  if (mustStartFresh) return null;
   if (!isAuthenticated) return children;
   return <Navigate to={resolveDefaultAuthenticatedRoute(resolvedUser)} replace />;
 }

@@ -14,6 +14,7 @@ import { ensureSystemChartOfAccounts, findSystemAccountByCode } from "../../serv
 import { resolveConfiguredAccountingDefaultAccount } from "../../services/companyAccountingDefaultsService.js";
 import { getCompanyTaxConfiguration, resolveOutputVatAccount } from "../../services/taxCalculationService.js";
 import { generateLandlordStatement } from "../../services/landlordStatementService.js";
+import { warmStatementPdf } from "../../services/statementPdfService.js";
 import { writeStatementTenantBalanceSnapshots } from "../../services/statementSnapshotService.js";
 import { generateManagementFeeInvoicePdf } from "../../services/managementFeeInvoicePdfService.js";
 import { COMPANY_PRINT_FIELDS } from "../../utils/printCompanyFields.js";
@@ -1205,6 +1206,8 @@ export const closeStatement = async (req, res, next) => {
     }
 
     savedStatement = (await hydrateProcessedStatementForResponse(savedStatement)) || savedStatement;
+    // processing changes the source statement's status (a new document version): pre-render it
+    if (approvedStatement?._id) warmStatementPdf(approvedStatement._id, approvedStatement.business || business);
 
     res.status(201).json({
       success: true,

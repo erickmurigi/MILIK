@@ -7,6 +7,10 @@ export const userSlice = createSlice({
     isFetching: false,
     error: false,
     currentUser: null,
+    // Bumped on every create/update/delete/lock-toggle so components fetching users through their
+    // own server-paginated query (e.g. the System Admin Users list) know to refetch, without having
+    // to consume this slice's own bulk `users` array.
+    mutationVersion: 0,
   },
   reducers: {
     // Get all users
@@ -45,6 +49,7 @@ export const userSlice = createSlice({
     createUserSuccess: (state, action) => {
       state.isFetching = false;
       state.users.push(action.payload);
+      state.mutationVersion += 1;
     },
     createUserFailure: (state) => {
       state.isFetching = false;
@@ -63,6 +68,7 @@ export const userSlice = createSlice({
       if (index !== -1) {
         state.users[index] = { ...state.users[index], ...user };
       }
+      state.mutationVersion += 1;
     },
     updateUserFailure: (state) => {
       state.isFetching = false;
@@ -77,6 +83,7 @@ export const userSlice = createSlice({
     deleteUserSuccess: (state, action) => {
       state.isFetching = false;
       state.users = state.users.filter((item) => item._id !== action.payload);
+      state.mutationVersion += 1;
     },
     deleteUserFailure: (state) => {
       state.isFetching = false;
@@ -95,6 +102,7 @@ export const userSlice = createSlice({
       if (index !== -1) {
         state.users[index].locked = locked;
       }
+      state.mutationVersion += 1;
     },
     toggleUserLockFailure: (state) => {
       state.isFetching = false;

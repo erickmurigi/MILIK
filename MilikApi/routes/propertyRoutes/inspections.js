@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js";
 import {
   createInspection,
   deleteInspection,
@@ -10,12 +10,15 @@ import {
 } from "../../controllers/propertyController/inspection.js";
 
 const router = express.Router();
+const can = (action) => requireCompanyPermission("inspections", action, "propertyManagement");
+const inspectionUpdateAction = (req) =>
+  ["completed", "cancelled"].includes(String(req.body?.status || "").toLowerCase()) ? "close" : "update";
 
-router.post("/", verifyUser, createInspection);
-router.get("/", verifyUser, getInspections);
-router.get("/get/stats", verifyUser, getInspectionStats);
-router.get("/:id", verifyUser, getInspection);
-router.put("/:id", verifyUser, updateInspection);
-router.delete("/:id", verifyUser, deleteInspection);
+router.post("/", verifyUser, can("create"), createInspection);
+router.get("/", verifyUser, can("view"), getInspections);
+router.get("/get/stats", verifyUser, can("view"), getInspectionStats);
+router.get("/:id", verifyUser, can("view"), getInspection);
+router.put("/:id", verifyUser, can(inspectionUpdateAction), updateInspection);
+router.delete("/:id", verifyUser, can("delete"), deleteInspection);
 
 export default router;

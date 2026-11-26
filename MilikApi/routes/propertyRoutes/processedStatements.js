@@ -1,6 +1,6 @@
 // routes/propertyRoutes/processedStatements.js
 import express from "express";
-import { verifyToken, verifyAdmin } from "../../controllers/verifyToken.js";
+import { verifyToken, verifyAdmin, requireCompanyPermission } from "../../controllers/verifyToken.js";
 import {
   closeStatement,
   getStatementsByBusiness,
@@ -15,6 +15,7 @@ import {
 } from "../../controllers/propertyController/processedStatements.js";
 
 const router = express.Router();
+const can = (action) => requireCompanyPermission("processedStatements", action, "accounts");
 
 // Protect all routes with auth
 router.use(verifyToken);
@@ -23,16 +24,16 @@ router.use(verifyToken);
 router.post("/", verifyAdmin, closeStatement);
 
 // Get all statements for a business
-router.get("/business/:businessId", getStatementsByBusiness);
+router.get("/business/:businessId", can("view"), getStatementsByBusiness);
 
 // Get statements stats
-router.get("/stats/:businessId", getStatementStats);
+router.get("/stats/:businessId", can("view"), getStatementStats);
 
 // Get single statement
-router.get("/detail/:statementId", getStatementById);
+router.get("/detail/:statementId", can("view"), getStatementById);
 
 // Update statement
-router.put("/:statementId", updateStatement);
+router.put("/:statementId", can("update"), updateStatement);
 
 // Reverse statement — requires admin access
 router.post("/:statementId/reverse", verifyAdmin, reverseStatement);
@@ -44,7 +45,7 @@ router.post("/:statementId/admin-reverse", verifyAdmin, adminForceReverseStateme
 router.post("/admin-cleanup-orphaned-gl/:businessId", verifyAdmin, adminCleanupOrphanedGLEntries);
 
 // Management fee invoice PDF
-router.get("/:statementId/management-fee-invoice-pdf", getManagementFeeInvoicePdf);
+router.get("/:statementId/management-fee-invoice-pdf", can("export"), getManagementFeeInvoicePdf);
 
 // Delete statement — requires admin access
 router.delete("/:statementId", verifyAdmin, deleteStatement);

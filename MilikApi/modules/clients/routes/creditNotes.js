@@ -8,10 +8,12 @@ import { listNotes, getNote, reverseNote, getNotePdf, raiseLateInterest } from "
 const router = express.Router();
 router.use(verifyUser);
 
-router.get("/",                              listNotes);
-router.post("/late-interest", requireCompanyPermission("clientCreditNotes", "create", "clients"), raiseLateInterest);
-router.get("/:id",         validateParamId(), getNote);
-router.get("/:id/pdf",     validateParamId(), getNotePdf);
+const can = (action) => requireCompanyPermission("clientCreditNotes", action, "clients");
+
+router.get("/",                              can("view"), listNotes);
+router.post("/late-interest", can("create"), raiseLateInterest);
+router.get("/:id",         validateParamId(), can("view"), getNote);
+router.get("/:id/pdf",     validateParamId(), can("view"), getNotePdf);
 router.post("/:id/reverse", validateParamId(), requireCompanyPermission("clientCreditNotes", "reverse", "clients"), reverseNote);
 
 export default router;

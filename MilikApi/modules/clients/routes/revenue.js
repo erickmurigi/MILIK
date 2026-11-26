@@ -16,12 +16,12 @@ router.use(verifyUser);
 
 const can = (action) => requireCompanyPermission("clientRevenue", action, "clients");
 
-router.get("/schedules",                         listRevenueSchedules);
+router.get("/schedules",                         can("view"), listRevenueSchedules);
 router.post("/schedules/:id/milestone",          validateParamId(), can("process"), recognizeMilestoneHandler);
-router.get("/recognition/preview",               previewRecognition);
+router.get("/recognition/preview",               can("view"), previewRecognition);
 router.post("/recognition/run",                  can("process"), runRecognition);
-router.get("/reports/deferred-balance",          deferredBalanceReport);
-router.get("/reports/waterfall",                 waterfallReport);
-router.get("/reports/billed-vs-recognised",      billedVsRecognisedReport);
+router.get("/reports/deferred-balance",          can("view"), deferredBalanceReport);
+router.get("/reports/waterfall",                 can("view"), waterfallReport);
+router.get("/reports/billed-vs-recognised",      can("view"), billedVsRecognisedReport);
 
 export default router;

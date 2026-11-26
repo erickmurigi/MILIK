@@ -85,6 +85,28 @@ describe("getUnits", () => {
   });
 });
 
+describe("getUnits search and order", () => {
+  it("matches search text literally (no regex errors on '(' or '['), and sorts units naturally", async () => {
+    const company = await createTestCompany();
+    const { property } = await createTestProperty({ company });
+    for (const unitNumber of ["A10", "A2", "B.2", "B12", "A1"]) await createTestUnit({ property, company, unitNumber });
+    const user = await createTestUser({ company });
+
+    const all = await callController(getUnits, { user });
+    expect(all.payload.data.map((u) => u.unitNumber)).toEqual(["A1", "A2", "A10", "B.2", "B12"]);
+
+    const paren = await callController(getUnits, { user, query: { unitNumber: "A1(" } });
+    expect(paren.statusCode).toBe(200);
+    expect(paren.payload.total).toBe(0);
+    const bracket = await callController(getUnits, { user, query: { tenantName: "[" } });
+    expect(bracket.statusCode).toBe(200);
+
+    // "." is a dot, not "any character"
+    const dot = await callController(getUnits, { user, query: { unitNumber: "B.2" } });
+    expect(dot.payload.data.map((u) => u.unitNumber)).toEqual(["B.2"]);
+  });
+});
+
 describe("getUnit", () => {
   it("returns a single unit with currentTenant attached (null when vacant)", async () => {
     const company = await createTestCompany();

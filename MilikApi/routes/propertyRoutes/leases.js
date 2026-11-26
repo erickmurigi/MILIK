@@ -12,38 +12,42 @@ import {
   renewLease,
   generateLeaseDocument,
 } from "../../controllers/propertyController/lease.js"
-import { verifyUser } from "../../controllers/verifyToken.js"
+import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
 
 const router = express.Router()
+const can = (action) => requireCompanyPermission("leases", action, "propertyManagement")
+// PUT /:id is a generic status-aware update; a transition to "terminated" needs the stronger,
+// separately-grantable "Terminate leases" right — any other field edit only needs "update".
+const leaseUpdateAction = (req) => (String(req.body?.status || "").toLowerCase() === "terminated" ? "terminate" : "update")
 
 // Create lease
-router.post("/", verifyUser, createLease)
+router.post("/", verifyUser, can("create"), createLease)
 
 // Get all leases
-router.get("/", verifyUser, getLeases)
+router.get("/", verifyUser, can("view"), getLeases)
 
 // Get expiring leases
-router.get("/find/expiring", verifyUser, getExpiringLeases)
+router.get("/find/expiring", verifyUser, can("view"), getExpiringLeases)
 
 // Get single lease
-router.get("/:id", verifyUser, getLease)
+router.get("/:id", verifyUser, can("view"), getLease)
 
 // Sign lease (must be before /:id to avoid being intercepted)
-router.put("/sign/:id", verifyUser, signLease)
+router.put("/sign/:id", verifyUser, can("update"), signLease)
 
 // Renew lease (must be before /:id to avoid being intercepted)
-router.put("/renew/:id", verifyUser, renewLease)
+router.put("/renew/:id", verifyUser, can("update"), renewLease)
 
 // Update rent reviews / escalations only (lightweight — no full lease validation)
-router.patch("/:id/reviews", verifyUser, updateLeaseReviews)
+router.patch("/:id/reviews", verifyUser, can("update"), updateLeaseReviews)
 
 // Update lease
-router.put("/:id", verifyUser, updateLease)
+router.put("/:id", verifyUser, can(leaseUpdateAction), updateLease)
 
 // Delete lease
-router.delete("/:id", verifyUser, deleteLease)
+router.delete("/:id", verifyUser, can("delete"), deleteLease)
 
 // Generate PDF document
-router.post("/:id/generate-document", verifyUser, generateLeaseDocument)
+router.post("/:id/generate-document", verifyUser, can("view"), generateLeaseDocument)
 
 export default router

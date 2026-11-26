@@ -1,13 +1,15 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { verifyUser, requireCompanyModule } from '../../../controllers/verifyToken.js';
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from '../../../controllers/verifyToken.js';
 import HRSignatory from '../models/HRSignatory.js';
 import { resolveCompanyId } from '../services/hrScope.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
+// HR letter signatories are configuration, closest fit is the general "Manage ... " HR setup grant.
+const can = (action) => requireCompanyPermission('hrSetup', action, 'hr');
 
-router.get('/', async (req, res) => {
+router.get('/', can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const sigs = await HRSignatory.find({ company: companyId }).sort({ isDefault: -1, name: 1 }).lean();
@@ -15,7 +17,7 @@ router.get('/', async (req, res) => {
   } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
-router.post('/', async (req, res) => {
+router.post('/', can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -37,7 +39,7 @@ router.post('/', async (req, res) => {
   } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
-router.put('/:id', async (req, res) => {
+router.put('/:id', can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);
@@ -56,7 +58,7 @@ router.put('/:id', async (req, res) => {
   } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', can('manage'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const oid = new mongoose.Types.ObjectId(companyId);

@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser, requireCompanyModule } from "../../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import { resolveActiveBusinessId } from "../services/inventoryScope.js";
 import {
@@ -8,9 +8,15 @@ import {
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("inventory"));
+// NOTE: there is no dedicated resource for supplier *payments* in accessMatrix.js — only
+// inv-suppliers (view/manage), labeled "Create & manage suppliers" (supplier records, not cash
+// disbursements). Using it here is an imperfect stand-in: it means anyone who can edit a supplier
+// record can also pay/void supplier payments. This module would benefit from its own
+// inv-supplier-payments resource+checkbox in a future pass — flagging rather than guessing further.
+const can = (action) => requireCompanyPermission("inv-suppliers", action, "inventory");
 
 // Posting asset accounts available as cashbook/bank accounts for supplier payments
-router.get("/cashbook-accounts", async (req, res, next) => {
+router.get("/cashbook-accounts", can("view"), async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const accounts = await ChartOfAccount.find({
@@ -30,8 +36,8 @@ router.get("/cashbook-accounts", async (req, res, next) => {
   }
 });
 
-router.get("/",           listSupplierPayments);
-router.post("/",          createSupplierPayment);
-router.post("/:id/void",  voidSupplierPayment);
+router.get("/",           can("view"), listSupplierPayments);
+router.post("/",          can("manage"), createSupplierPayment);
+router.post("/:id/void",  can("manage"), voidSupplierPayment);
 
 export default router;

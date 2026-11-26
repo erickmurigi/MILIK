@@ -28,7 +28,10 @@ const canViewCompanyAudit = (user = {}, companyId = "") => {
     ...(Array.isArray(user?.companyAssignments) ? user.companyAssignments.map((item) => item?.company?._id || item?.company) : []),
   ].filter(Boolean).map(String);
 
-  const hasAdminRole = Boolean(user?.adminAccess || user?.setupAccess || user?.companySetupAccess || user?.userControl);
+  // userControl just means "allowed to sign in at all" (models/User.js) and defaults true for
+  // every normal user — it was wrongly OR'd in here, which made this effectively true for any
+  // active user assigned to the company, not just admins. Real admin-role flags only.
+  const hasAdminRole = Boolean(user?.adminAccess || user?.setupAccess || user?.companySetupAccess);
   return hasAdminRole && assignedIds.includes(String(companyId));
 };
 

@@ -5,10 +5,12 @@ import { requireCompanyPermission, verifyUser } from "../../controllers/verifyTo
 const router = express.Router();
 
 const canProcessCommission = requireCompanyPermission("commissions", "process", "propertyManagement");
+const canViewPayments = requireCompanyPermission("landlordPayments", "view", "accounts");
+const canProcessPayments = requireCompanyPermission("landlordPayments", "process", "accounts");
 
-router.get("/", verifyUser, listLandlordPayments);
-router.post("/pay", verifyUser, payLandlord);
-router.post("/record-recovery", verifyUser, recordRecoveryFromLandlord);
+router.get("/", verifyUser, canViewPayments, listLandlordPayments);
+router.post("/pay", verifyUser, canProcessPayments, payLandlord);
+router.post("/record-recovery", verifyUser, canProcessPayments, recordRecoveryFromLandlord);
 router.post("/post-commission", verifyUser, canProcessCommission, postCommission);
 
 export default router;

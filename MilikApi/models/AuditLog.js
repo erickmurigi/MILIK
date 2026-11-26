@@ -37,6 +37,11 @@ const auditLogSchema = new mongoose.Schema(
 auditLogSchema.index({ company: 1, createdAt: -1 });
 auditLogSchema.index({ company: 1, category: 1, createdAt: -1 });
 auditLogSchema.index({ company: 1, actor: 1, createdAt: -1 });
+// Every index above is company-prefixed, so a Milik-admin "all companies" query (routes/auditLogs.js
+// with companyId="all" — used by the Audit tab's own "all companies" view and by System Admin
+// Overview's recent-activity feed) has nothing to use and falls back to a full collection scan +
+// in-memory sort. This is the one that backs that specific, unfiltered, recency-sorted read.
+auditLogSchema.index({ createdAt: -1 });
 // No TTL — audit history is kept for the life of the company record, matching the retention
 // expectation for a financial system (KRA and most accounting regimes expect records retrievable
 // for several years). A self-deleting audit trail defeats its own purpose.

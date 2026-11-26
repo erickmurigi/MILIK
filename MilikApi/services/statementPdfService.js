@@ -6,6 +6,7 @@ import { BASE_CSS, footerHtml, letterheadHtml } from "../utils/printKitCore.js";
 import LandlordStatement from "../models/LandlordStatement.js";
 import LandlordStatementLine from "../models/LandlordStatementLine.js";
 import Company from "../models/Company.js";
+import { readCachedDocument, writeCachedDocument, hasCachedDocument } from "../utils/documentCache.js";
 
 // Module-level logo cache: URL → Base64 data URI.
 // Pre-fetching eliminates the outbound HTTP call Puppeteer would otherwise make per render.
@@ -338,7 +339,7 @@ const buildBusinessPostalAddress = (business = {}) =>
 // with the old name. `companyUpdatedAt` is passed in explicitly (rather than read off
 // statement.business) so the cheap isPdfCached() pre-check below, which never populates
 // business, can still compute the same key a full, populated render would.
-const buildStatementPdfCacheKey = (statement = {}, companyUpdatedAt = null) => {
+export const buildStatementPdfCacheKey = (statement = {}, companyUpdatedAt = null) => {
   const updatedAt = statement?.updatedAt
     ? new Date(statement.updatedAt).getTime()
     : statement?.generatedAt
@@ -376,6 +377,13 @@ const getCachedPdfBuffer = (cacheKey) => {
 // avoid an unnecessary fetch, never a correctness risk.
 export const isPdfCached = (leanStatement = {}, companyUpdatedAt = null) =>
   pdfBufferCache.has(buildStatementPdfCacheKey(leanStatement, companyUpdatedAt));
+
+// Same check, also looking in the shared disk cache (another worker, or before a restart, may have
+// rendered it).
+export const isPdfCachedAnywhere = async (leanStatement = {}, companyUpdatedAt = null) => {
+  const key = buildStatementPdfCacheKey(leanStatement, companyUpdatedAt);
+  return pdfBufferCache.has(key) || hasCachedDocument(key, "pdf");
+};
 
 const withTimeout = (promise, ms, message) =>
   Promise.race([
@@ -907,6 +915,12 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
   const cacheKey = buildStatementPdfCacheKey(statement, companyUpdatedAt);
   const cachedPdfBuffer = getCachedPdfBuffer(cacheKey);
   if (cachedPdfBuffer) return cachedPdfBuffer;
+  // rendered by another worker, or before the last restart
+  const diskPdf = await readCachedDocument(cacheKey, "pdf");
+  if (diskPdf) {
+    rememberPdfBuffer(cacheKey, diskPdf);
+    return diskPdf;
+  }
 
   if (pdfRenderPromises.has(cacheKey)) {
     return await pdfRenderPromises.get(cacheKey);
@@ -1372,6 +1386,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
       );
 
       rememberPdfBuffer(cacheKey, pdfBuffer);
+      writeCachedDocument(cacheKey, "pdf", Buffer.from(pdfBuffer)); // shared with every worker
       return pdfBuffer;
     } catch (error) {
       const msg = String(error?.message || "");
@@ -1395,6 +1410,19 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
   } finally {
     pdfRenderPromises.delete(cacheKey);
   }
+};
+
+/**
+ * Renders a statement's PDF in the background so the first Print/Download is instant (called after
+ * approve / process). Waits for a free render slot like any print, so it never starves real requests
+ * of more than one slot; failures are ignored — a later print simply renders on demand.
+ */
+export const warmStatementPdf = (statementId, businessId) => {
+  // never launch Chrome from the test suite
+  if (process.env.VITEST || process.env.NODE_ENV === "test" || process.env.DISABLE_PDF_WARM === "true") return;
+  setTimeout(() => {
+    generateStatementPdf(statementId, businessId).catch(() => {});
+  }, 1500).unref?.();
 };
 
 export default { generateStatementPdf, sanitizePrintableSections, isPdfCached, buildStatementPrintModel };

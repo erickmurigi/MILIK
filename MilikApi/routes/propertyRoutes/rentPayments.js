@@ -20,22 +20,22 @@ import { resolveBusinessId } from "../../utils/requestContext.js"
 import { generateReceiptPdf } from "../../services/receiptPdfService.js"
 
 const router = express.Router()
-
+const can = (action) => requireCompanyPermission("receipts", action, "propertyManagement")
 
 // Batch create receipts (must be before /:id routes)
-router.post("/batch", verifyUser, batchCreatePayments)
+router.post("/batch", verifyUser, can("create"), batchCreatePayments)
 
 // Create payment
-router.post("/", verifyUser, createPayment)
+router.post("/", verifyUser, can("create"), createPayment)
 
 // Get all payments
-router.get("/", verifyUser, getPayments)
+router.get("/", verifyUser, can("view"), getPayments)
 
 // Get payment summary
-router.get("/get/summary", verifyUser, getPaymentSummary)
+router.get("/get/summary", verifyUser, can("view"), getPaymentSummary)
 
 // Download/preview receipt PDF
-router.get("/:id/pdf", verifyUser, async (req, res, next) => {
+router.get("/:id/pdf", verifyUser, can("view"), async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
     const pdfBuffer = await generateReceiptPdf(req.params.id, businessId);
@@ -50,31 +50,35 @@ router.get("/:id/pdf", verifyUser, async (req, res, next) => {
 })
 
 // Get single payment
-router.get("/:id", verifyUser, getPayment)
+router.get("/:id", verifyUser, can("view"), getPayment)
 
 // Receipt allocation workspace
-router.get("/:id/allocation-options", verifyUser, getPaymentAllocationOptions)
+router.get("/:id/allocation-options", verifyUser, can("view"), getPaymentAllocationOptions)
 
 // Update receipt allocations without rewriting posted ledger entries — admin-grade, money-moving
 // action, gated on its own right rather than just whoever can record/view a receipt.
-router.put("/:id/allocations", verifyUser, requireCompanyPermission("receipts", "reallocate", "propertyManagement"), updatePaymentAllocations)
+router.put("/:id/allocations", verifyUser, can("reallocate"), updatePaymentAllocations)
 
-// Update payment
-router.put("/:id", verifyUser, updatePayment)
+// Update payment — no separate grantable right for this (see accessMatrix.js); treated as part of
+// the same "record receipts" capability as create.
+router.put("/:id", verifyUser, can("create"), updatePayment)
 
-// Delete payment
-router.delete("/:id", verifyUser, deletePayment)
+// Delete payment — was missing a permission check entirely (only verifyUser), so any user with
+// access to the company could delete any receipt, including reversed ones, regardless of their
+// "Delete receipt records" grant. Gated the same way landlordReceipts.js already gates its delete route.
+router.delete("/:id", verifyUser, can("delete"), deletePayment)
 
-// Confirm payment
-router.put("/confirm/:id", verifyUser, confirmPayment)
+// Confirm payment — same "record receipts" capability as create.
+router.put("/confirm/:id", verifyUser, can("create"), confirmPayment)
 
 // Unconfirm payment - allows unconfirming to enable deletion
-router.put("/unconfirm/:id", verifyUser, unconfirmPayment)
+router.put("/unconfirm/:id", verifyUser, can("create"), unconfirmPayment)
 
-// Cancel a reversal and restore original receipt (must be before /reverse/:id to avoid param collision)
-router.put("/reverse/cancel/:id", verifyUser, cancelReversal)
+// Cancel a reversal and restore original receipt (must be before /reverse/:id to avoid param collision) —
+// same right as reversing: restoring an original receipt is the inverse of reversing one.
+router.put("/reverse/cancel/:id", verifyUser, can("reverse"), cancelReversal)
 
-// Reverse payment/receipt (audit-safe alternative to delete)
-router.put("/reverse/:id", verifyUser, reversePayment)
+// Reverse payment/receipt (audit-safe alternative to delete) — was also missing a permission check.
+router.put("/reverse/:id", verifyUser, can("reverse"), reversePayment)
 
 export default router

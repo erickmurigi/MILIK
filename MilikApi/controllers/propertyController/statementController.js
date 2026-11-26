@@ -12,8 +12,8 @@ import {
   createRevision,
   validateStatementAudit,
 } from "../../services/statementSnapshotService.js";
-import { generateStatementPdf, isPdfCached } from "../../services/statementPdfService.js";
-import { generateStatementExcel, statementFilename, contentDisposition } from "../../services/statementExcelService.js";
+import { generateStatementPdf, isPdfCachedAnywhere, warmStatementPdf } from "../../services/statementPdfService.js";
+import { generateStatementExcel, statementDocumentInfo, contentDisposition } from "../../services/statementExcelService.js";
 import { emitToCompany } from "../../utils/socketManager.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { createError } from "../../utils/error.js";
@@ -402,6 +402,8 @@ export const approve = async (req, res, next) => {
       landlordId: result.statement.landlord,
       propertyId: result.statement.property,
     });
+    // render the approved PDF in the background so the first Print is instant
+    warmStatementPdf(statementId, businessId);
 
     res.status(200).json({
       success: true,
@@ -781,22 +783,16 @@ export const generatePdf = async (req, res, next) => {
       return next(createError(403, "Access denied"));
     }
 
-    // Cheap existence + cache-key check first (a repeated print/preview/download of an
-    // already-rendered statement is the common case) — only pay for the property/landlord/
-    // business populate joins below when the PDF isn't already cached.
-    const [leanStatement, companyStub] = await Promise.all([
-      LandlordStatement.findOne(
-        { _id: statementId, business: businessId },
-        "_id status updatedAt generatedAt statementNumber periodStart periodEnd property metadata.workspace.periodStart metadata.workspace.periodEnd metadata.workspace.summary.isSelfManaged"
-      ).populate("property", "propertyName name").lean(),
-      Company.findById(businessId).select("updatedAt").lean(),
-    ]);
+    // Cheap existence + version check first (a repeated print/preview/download is the common case):
+    // the browser already holding this version gets a 304 with no work at all; a version already
+    // rendered (this worker's memory or the shared disk cache) skips the populate joins below.
+    const info = await statementDocumentInfo(statementId, businessId, "pdf");
+    const leanStatement = info.lean;
+    res.setHeader("ETag", info.etag);
+    res.setHeader("Cache-Control", "private, no-cache");
+    if (req.headers?.["if-none-match"] === info.etag) return res.status(304).end();
 
-    if (!leanStatement) {
-      return next(createError(404, "Statement not found or access denied"));
-    }
-
-    const statement = isPdfCached(leanStatement, companyStub?.updatedAt)
+    const statement = (await isPdfCachedAnywhere(leanStatement, info.companyUpdatedAt))
       ? leanStatement
       : await LandlordStatement.findOne({ _id: statementId, business: businessId })
           .populate("property", "propertyCode propertyName name address city commissionPercentage commissionRecognitionBasis commissionPaymentMode commissionFixedAmount totalUnits")
@@ -810,21 +806,13 @@ export const generatePdf = async (req, res, next) => {
 
     const pdfBuffer = await generateStatementPdf(statementId, businessId, { statement });
 
-    const ws = leanStatement.metadata?.workspace || {};
-    const filename = statementFilename({
-      propertyName: leanStatement.property?.propertyName || leanStatement.property?.name,
-      isSelfManaged: Boolean(ws.summary?.isSelfManaged),
-      periodStart: leanStatement.periodStart || ws.periodStart,
-      periodEnd: leanStatement.periodEnd || ws.periodEnd,
-      statementNumber: leanStatement.statementNumber || String(statementId),
-      ext: "pdf",
-    });
     const disposition = req.query?.preview === "true" ? "inline" : "attachment";
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", contentDisposition(filename, disposition));
+    res.setHeader("Content-Disposition", contentDisposition(info.filename, disposition));
     res.setHeader("Content-Length", pdfBuffer.length);
     res.send(pdfBuffer);
   } catch (err) {
+    if (err?.status === 404) return next(createError(404, err.message));
     next(err);
   }
 };
@@ -839,7 +827,11 @@ export const generateExcel = async (req, res, next) => {
     if (!mongoose.Types.ObjectId.isValid(String(statementId || ""))) return next(createError(400, "Invalid statement"));
     const businessId = await resolveBusinessId(req);
     if (!businessId) return next(createError(403, "Access denied"));
-    const { buffer, filename } = await generateStatementExcel(statementId, businessId);
+    const info = await statementDocumentInfo(statementId, businessId, "xlsx");
+    res.setHeader("ETag", info.etag);
+    res.setHeader("Cache-Control", "private, no-cache");
+    if (req.headers?.["if-none-match"] === info.etag) return res.status(304).end();
+    const { buffer, filename } = await generateStatementExcel(statementId, businessId, info);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Disposition", contentDisposition(filename));
     res.setHeader("Content-Length", buffer.length);

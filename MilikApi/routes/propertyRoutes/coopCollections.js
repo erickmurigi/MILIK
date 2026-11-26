@@ -1,5 +1,5 @@
 import express from "express";
-import { verifyUser } from "../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js";
 import {
   listCoopCollections,
   assignTenantToCoopCollection,
@@ -9,11 +9,12 @@ import {
 } from "../../controllers/propertyController/coopB2BCollections.js";
 
 const router = express.Router();
+const can = (action) => requireCompanyPermission("coopCollections", action, "propertyManagement");
 
-router.get("/",                       verifyUser, listCoopCollections);
-router.post("/:id/assign-tenant",     verifyUser, assignTenantToCoopCollection);
-router.post("/:id/ignore",            verifyUser, ignoreCoopCollection);
-router.post("/:id/unignore",          verifyUser, unignoreCoopCollection);
-router.delete("/:id",                 verifyUser, deleteCoopCollection);
+router.get("/",                       verifyUser, can("view"), listCoopCollections);
+router.post("/:id/assign-tenant",     verifyUser, can("create"), assignTenantToCoopCollection);
+router.post("/:id/ignore",            verifyUser, can("create"), ignoreCoopCollection);
+router.post("/:id/unignore",          verifyUser, can("create"), unignoreCoopCollection);
+router.delete("/:id",                 verifyUser, can("delete"), deleteCoopCollection);
 
 export default router;
