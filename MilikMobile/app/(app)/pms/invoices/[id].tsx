@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, ActivityIndicator,
-  RefreshControl, TouchableOpacity,
+  RefreshControl, TouchableOpacity, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,6 +12,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import ListErrorState from '../../../../components/ui/ListErrorState';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
 import { invoiceStatusOf, INVOICE_STATUS_LABEL, INVOICE_CATEGORY_LABEL, rowsOf } from '../../../../utils/pmsBilling';
+import { sharePdf, printPdf } from '../../../../utils/pdfActions';
 
 type Note = {
   _id:            string;
@@ -127,6 +128,7 @@ export default function InvoiceDetailScreen() {
   const [stale,        setStale]        = useState(false);
   const [notes,        setNotes]        = useState<Note[]>([]);
   const [notesLoading, setNotesLoading] = useState(false);
+  const [pdfBusy,      setPdfBusy]      = useState<'share' | 'print' | null>(null);
 
   const load = useCallback(async () => {
     let found: InvoiceDetail | null = null;
@@ -187,6 +189,28 @@ export default function InvoiceDetailScreen() {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
+  const pdfFilename = `Invoice-${id}.pdf`;
+
+  const onShare = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('share');
+    try {
+      await sharePdf(`/tenant-invoices/${id}/pdf`, pdfFilename);
+    } catch (err) {
+      Alert.alert('Could not share invoice', apiError(err, 'Failed to prepare the invoice PDF.'));
+    } finally { setPdfBusy(null); }
+  }, [id, pdfBusy, pdfFilename]);
+
+  const onPrint = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('print');
+    try {
+      await printPdf(`/tenant-invoices/${id}/pdf`, pdfFilename);
+    } catch (err) {
+      Alert.alert('Could not print invoice', apiError(err, 'Failed to prepare the invoice PDF.'));
+    } finally { setPdfBusy(null); }
+  }, [id, pdfBusy, pdfFilename]);
+
   if (loading && !invoice) {
     return (
       <SafeAreaView style={styles.safe} edges={['bottom']}>
@@ -208,12 +232,15 @@ export default function InvoiceDetailScreen() {
   const st          = invoiceStatusOf(invoice);
   const sc          = STATUS_COLORS[st] ?? STATUS_COLORS.pending;
   const total       = Number(invoice.adjustedAmount ?? invoice.amount ?? 0);
-  const hasOutstanding = invoice.outstanding != null;
-  const outstanding = hasOutstanding
-    ? Number(invoice.outstanding)
-    : st === 'paid' || st === 'reversed' || st === 'cancelled' ? 0 : Math.max(0, total - Number(invoice.appliedAmount ?? 0));
-  const paid        = invoice.appliedAmount != null ? Number(invoice.appliedAmount) : Math.max(0, total - outstanding);
   const isVoided    = st === 'reversed' || st === 'cancelled';
+  const hasOutstanding = invoice.outstanding != null;
+  // A reversed/cancelled invoice's stored `outstanding` snapshot is stale pre-reversal data
+  // (the server only recomputes it for active invoices) — always treat it as settled here,
+  // regardless of what's still sitting in that field.
+  const outstanding = isVoided || st === 'paid'
+    ? 0
+    : hasOutstanding ? Number(invoice.outstanding) : Math.max(0, total - Number(invoice.appliedAmount ?? 0));
+  const paid        = invoice.appliedAmount != null ? Number(invoice.appliedAmount) : Math.max(0, total - outstanding);
   const canPay      = !isVoided && outstanding > 0.009;
   const allocations = invoice.receiptApplications ?? [];
   const creditNotes = Number(invoice.creditNoteTotal ?? 0);
@@ -272,6 +299,31 @@ export default function InvoiceDetailScreen() {
                 <Text style={styles.amount}>KES {fmtMoney(total)}</Text>
               </View>
             </View>
+          </View>
+
+          <View style={styles.pdfRow}>
+            <TouchableOpacity
+              style={[styles.pdfBtn, pdfBusy === 'share' && { opacity: 0.6 }]}
+              onPress={onShare}
+              disabled={!!pdfBusy}
+              activeOpacity={0.85}
+            >
+              {pdfBusy === 'share'
+                ? <ActivityIndicator size="small" color={Colors.primary} />
+                : <Ionicons name="share-outline" size={16} color={Colors.primary} />}
+              <Text style={styles.pdfBtnText}>Share</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.pdfBtn, pdfBusy === 'print' && { opacity: 0.6 }]}
+              onPress={onPrint}
+              disabled={!!pdfBusy}
+              activeOpacity={0.85}
+            >
+              {pdfBusy === 'print'
+                ? <ActivityIndicator size="small" color={Colors.primary} />
+                : <Ionicons name="print-outline" size={16} color={Colors.primary} />}
+              <Text style={styles.pdfBtnText}>Print</Text>
+            </TouchableOpacity>
           </View>
 
           {/* Financial details */}
@@ -462,6 +514,15 @@ const styles = StyleSheet.create({
   noteDesc:   { fontSize: 12, color: Colors.textMuted },
   noteDate:   { fontSize: 11, color: Colors.textMuted },
   noteAmount: { fontSize: 14, fontWeight: '800' },
+
+  pdfRow: { flexDirection: 'row', gap: 10 },
+  pdfBtn: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    backgroundColor: Colors.white, borderRadius: 12,
+    borderWidth: 1, borderColor: Colors.border,
+    paddingVertical: 11,
+  },
+  pdfBtnText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
 
   payBtn: {
     backgroundColor: Colors.primary, borderRadius: 14,

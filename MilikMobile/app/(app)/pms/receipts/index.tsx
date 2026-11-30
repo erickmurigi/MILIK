@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
   ActivityIndicator, RefreshControl,
@@ -10,6 +10,7 @@ import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import ListErrorState from '../../../../components/ui/ListErrorState';
+import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtMoney, fmtDate } from '../../../../utils/pmsFormat';
 import { Period, periodRange, PAYMENT_METHOD_LABEL, rowsOf } from '../../../../utils/pmsBilling';
@@ -73,9 +74,25 @@ export default function ReceiptsScreen() {
   const [period,   setPeriod]   = useState<Period>('3M');
   const q = useDebounced(search.trim(), 400);
 
+  const [properties,   setProperties]   = useState<DropdownItem[]>([]);
+  const [propId,       setPropId]       = useState('');
+  const [propLabel,    setPropLabel]    = useState('');
+  const [propOpen,     setPropOpen]     = useState(false);
+
+  useEffect(() => {
+    api.get('/properties', { params: { limit: 500 } })
+      .then(({ data }) =>
+        setProperties((data.data ?? []).map((p: { _id: string; propertyName?: string; propertyCode?: string }) => ({
+          _id: p._id, label: p.propertyName ?? '', sublabel: p.propertyCode,
+        })))
+      )
+      .catch(() => {});
+  }, []);
+
   const fetchPage = useCallback(async (page: number): Promise<Page<Receipt>> => {
     const params: Record<string, string | number> = { page, limit: LIMIT, status: filter };
     if (tenantId) params.tenant = tenantId;
+    if (propId)   params.property = propId;
     const { from, to } = periodRange(period);   // receipts API takes from / to
     if (from) params.from = from;
     if (to)   params.to   = to;
@@ -85,10 +102,10 @@ export default function ReceiptsScreen() {
     const items = rowsOf<Receipt>(data);
     const totalPages = Number(data?.pagination?.totalPages ?? 1);
     return { items, hasMore: page < totalPages };
-  }, [filter, period, q, tenantId]);
+  }, [filter, period, q, tenantId, propId]);
 
   const { items: receipts, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Receipt>(fetchPage, `${filter}|${period}|${q}|${tenantId}`);
+    usePagedList<Receipt>(fetchPage, `${filter}|${period}|${q}|${tenantId}|${propId}`);
 
   const renderItem = ({ item }: { item: Receipt }) => {
     const sc         = resolveStatus(item);
@@ -168,6 +185,21 @@ export default function ReceiptsScreen() {
           <TouchableOpacity onPress={() => setTenantId('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Ionicons name="close-circle" size={15} color={Colors.textMuted} />
           </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {/* Property filter (hidden once scoped to one tenant) */}
+      {!tenantId ? (
+        <View style={styles.propRow}>
+          <Dropdown
+            label="" placeholder="All properties"
+            selectedId={propId} selectedLabel={propLabel}
+            items={properties}
+            open={propOpen}
+            onToggle={() => setPropOpen(o => !o)}
+            onSelect={item => { setPropId(item._id); setPropLabel(item.label); setPropOpen(false); }}
+            onClear={() => { setPropId(''); setPropLabel(''); }}
+          />
         </View>
       ) : null}
 
@@ -289,6 +321,8 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: Colors.primary + '30',
   },
   scopeText: { flex: 1, fontSize: 12, fontWeight: '600', color: Colors.primary },
+
+  propRow: { paddingHorizontal: 16, paddingBottom: 8, zIndex: 20 },
 
   tabsRow:         { paddingHorizontal: 16, paddingBottom: 8, gap: 7 },
   tab:             { paddingHorizontal: 13, paddingVertical: 6, borderRadius: 20, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border },

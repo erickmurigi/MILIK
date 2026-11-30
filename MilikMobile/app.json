@@ -19,7 +19,7 @@
     "android": {
       "package": "com.milik.mobile",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 11,
+      "versionCode": 13,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
@@ -42,6 +42,12 @@
       "expo-router",
       "expo-image-picker",
       [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Milik to use Face ID to unlock the app."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "icon": "./assets/icon.png",
@@ -55,7 +61,10 @@
             "enableProguardInReleaseBuilds": true
           }
         }
-      ]
+      ],
+      "expo-font",
+      "expo-sharing",
+      "expo-file-system"
     ],
     "experiments": {
       "typedRoutes": true

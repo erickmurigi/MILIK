@@ -15,19 +15,22 @@ type QuickAction = {
   icon:      string;
   label:     string;
   route:     string;
-  badgeKey?: 'maint' | 'mpesa';
+  badgeKey?: 'maint' | 'mpesa' | 'inspect';
 };
 
 const QUICK_ACTIONS: QuickAction[] = [
   { icon: 'business-outline',       label: 'Properties',     route: '/pms/properties'  },
+  { icon: 'home-outline',           label: 'Landlords',      route: '/pms/landlords'   },
   { icon: 'people-outline',         label: 'Tenants',        route: '/pms/tenants'     },
   { icon: 'receipt-outline',        label: 'Invoices',       route: '/pms/invoices'    },
   { icon: 'cash-outline',           label: 'Receipts',       route: '/pms/receipts'    },
   { icon: 'phone-portrait-outline', label: 'M-Pesa',         route: '/pms/mpesa',        badgeKey: 'mpesa' },
   { icon: 'construct-outline',      label: 'Maintenance',    route: '/pms/maintenance',  badgeKey: 'maint' },
+  { icon: 'clipboard-outline',      label: 'Inspections',    route: '/pms/inspections',  badgeKey: 'inspect' },
   { icon: 'speedometer-outline',    label: 'Meter Readings', route: '/pms/meters'      },
   { icon: 'alert-circle-outline',   label: 'Delinquency',   route: '/pms/delinquency' },
   { icon: 'warning-outline',        label: 'Penalties',      route: '/pms/penalties'   },
+  { icon: 'map-outline',            label: 'Zones',          route: '/pms/zones'       },
 ];
 
 const fmtK = (n: number) => {
@@ -63,17 +66,19 @@ export default function PMSDashboard() {
   const [kpi,             setKpi]             = useState<KPI | null>(null);
   const [maintPending,    setMaintPending]    = useState(0);
   const [mpesaUnmatched,  setMpesaUnmatched]  = useState(0);
+  const [inspectScheduled, setInspectScheduled] = useState(0);
   const [overdueInvoices, setOverdueInvoices] = useState<OverdueInvoice[]>([]);
   const [overdueCount,    setOverdueCount]    = useState(0);
   const [loadError,       setLoadError]       = useState<string | null>(null);
 
   const load = useCallback(async () => {
     // "Issued" = pending + partially paid; snapshots give the real outstanding balance per invoice.
-    const [summaryRes, maintRes, mpesaRes, invRes] = await Promise.allSettled([
+    const [summaryRes, maintRes, mpesaRes, invRes, inspectRes] = await Promise.allSettled([
       api.get('/dashboard/summary'),
       api.get('/maintenances',       { params: { status: 'pending',   limit: 1 } }),
       api.get('/mpesa-collections',  { params: { status: 'unmatched', limit: 1 } }),
       api.get('/tenant-invoices',    { params: { status: 'Issued', limit: 40, includeSnapshots: 'true' } }),
+      api.get('/inspections',        { params: { status: 'scheduled', limit: 1 } }),
     ]);
 
     // Every request failed -> show a real error instead of a dashboard full of zeros / dashes.
@@ -98,6 +103,9 @@ export default function PMSDashboard() {
     if (mpesaRes.status === 'fulfilled') {
       // /mpesa-collections reports its total under pagination.total (there is no top-level total)
       setMpesaUnmatched(mpesaRes.value.data?.pagination?.total ?? 0);
+    }
+    if (inspectRes.status === 'fulfilled') {
+      setInspectScheduled(inspectRes.value.data?.total ?? 0);
     }
     if (invRes.status === 'fulfilled') {
       const rows: OverdueInvoice[] = invRes.value.data?.data ?? [];
@@ -142,7 +150,7 @@ export default function PMSDashboard() {
     );
   }
 
-  const badges: Record<string, number> = { maint: maintPending, mpesa: mpesaUnmatched };
+  const badges: Record<string, number> = { maint: maintPending, mpesa: mpesaUnmatched, inspect: inspectScheduled };
   const kpiItems = [
     { label: 'Occupancy', value: kpi?.occupancy ?? '—' },
     { label: 'Collected', value: kpi?.collected ?? '—' },

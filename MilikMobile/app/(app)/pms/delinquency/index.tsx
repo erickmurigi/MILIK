@@ -9,6 +9,7 @@ import { useRouter } from 'expo-router';
 import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
+import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
 import { apiError, fmtDate, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
 
@@ -69,15 +70,41 @@ export default function DelinquencyScreen() {
   const [bucket,     setBucket]     = useState<BucketFilter>('all');
   const reqRef = useRef(0);
 
+  // Property / zone narrowing (mutually exclusive — picking one clears the other)
+  const [properties,      setProperties]      = useState<DropdownItem[]>([]);
+  const [propFilterId,    setPropFilterId]    = useState('');
+  const [propFilterLabel, setPropFilterLabel] = useState('');
+  const [propFilterOpen,  setPropFilterOpen]  = useState(false);
+  const [zones,           setZones]           = useState<DropdownItem[]>([]);
+  const [zoneFilter,      setZoneFilter]      = useState('');
+  const [zoneFilterOpen,  setZoneFilterOpen]  = useState(false);
+
+  useEffect(() => {
+    api.get('/properties', { params: { limit: 500 } })
+      .then(({ data }) =>
+        setProperties((data.data ?? []).map((p: { _id: string; propertyName?: string; propertyCode?: string }) => ({
+          _id: p._id, label: p.propertyName ?? '', sublabel: p.propertyCode,
+        })))
+      )
+      .catch(() => {});
+    api.get('/zones', { params: { limit: 200, isActive: 'true' } })
+      .then(({ data }) =>
+        setZones((data.zones ?? []).map((z: { _id: string; name: string; code?: string }) => ({
+          _id: z.name, label: z.name, sublabel: z.code,
+        })))
+      )
+      .catch(() => {});
+  }, []);
+
   const load = useCallback(async (mode: 'initial' | 'refresh' = 'initial') => {
     const id = ++reqRef.current;
     if (mode === 'refresh') setRefreshing(true); else setLoading(true);
     try {
+      const params: Record<string, string> = { asOf: todayISO() };
+      if (propFilterId) params.property = propFilterId;
+      else if (zoneFilter) params.zone = zoneFilter;
       // Same 2-minute allowance as the web: the report recomputes allocations for every tenant with open invoices.
-      const { data } = await api.get('/financial-reports/ar-aging', {
-        params: { asOf: todayISO() },
-        timeout: 120_000,
-      });
+      const { data } = await api.get('/financial-reports/ar-aging', { params, timeout: 120_000 });
       if (id !== reqRef.current) return;
       setReport({
         rows:   Array.isArray(data?.rows) ? data.rows : [],
@@ -91,7 +118,7 @@ export default function DelinquencyScreen() {
     } finally {
       if (id === reqRef.current) { setLoading(false); setRefreshing(false); }
     }
-  }, []);
+  }, [propFilterId, zoneFilter]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -195,6 +222,31 @@ export default function DelinquencyScreen() {
         </View>
       </View>
 
+      <View style={styles.filtersRow}>
+        <View style={{ flex: 1, zIndex: 20 }}>
+          <Dropdown
+            label="" placeholder="All properties"
+            selectedId={propFilterId} selectedLabel={propFilterLabel}
+            items={properties}
+            open={propFilterOpen}
+            onToggle={() => { setPropFilterOpen(o => !o); setZoneFilterOpen(false); }}
+            onSelect={item => { setPropFilterId(item._id); setPropFilterLabel(item.label); setZoneFilter(''); setPropFilterOpen(false); }}
+            onClear={() => { setPropFilterId(''); setPropFilterLabel(''); }}
+          />
+        </View>
+        <View style={{ flex: 1, zIndex: 20 }}>
+          <Dropdown
+            label="" placeholder="All zones"
+            selectedId={zoneFilter} selectedLabel={zoneFilter}
+            items={zones}
+            open={zoneFilterOpen}
+            onToggle={() => { setZoneFilterOpen(o => !o); setPropFilterOpen(false); }}
+            onSelect={item => { setZoneFilter(item._id); setPropFilterId(''); setPropFilterLabel(''); setZoneFilterOpen(false); }}
+            onClear={() => setZoneFilter('')}
+          />
+        </View>
+      </View>
+
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
           {([{ key: 'all', label: 'All' }, ...BUCKETS] as { key: BucketFilter; label: string }[]).map(b => (
@@ -267,6 +319,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12, height: 42,
   },
   searchInput: { flex: 1, fontSize: 14, color: Colors.text },
+
+  filtersRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingBottom: 10 },
 
   chips: { paddingHorizontal: 16, paddingBottom: 10, gap: 6 },
   chip: {

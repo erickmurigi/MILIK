@@ -25,6 +25,7 @@ import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { isCashbookAccount } from "../../utils/cashbookUtils";
 import useScopedSessionDraft, { buildScopedDraftKey } from "../../hooks/useScopedSessionDraft";
 import { useTerms } from "../../hooks/useTerm";
+import { fmtDate } from "../../utils/dates";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
@@ -223,6 +224,8 @@ const AddReceipt = () => {
   // backend (server-side filtered by property) instead of client-filtering the giant,
   // page-1-capped Redux `tenants` list — see AddReceipt tenant-dropdown fix notes.
   const [propertyTenants, setPropertyTenants] = useState([]);
+  // read once per visit: the Invoice Preview marks invoices past their due date as overdue
+  const [nowMs] = useState(() => Date.now());
   const [propertyTenantsLoading, setPropertyTenantsLoading] = useState(false);
   const propertyTenantsRequestIdRef = useRef(0);
 
@@ -579,6 +582,11 @@ const AddReceipt = () => {
           narration,
           chargeType,
           chargeTypeLabel,
+          specificUtilityName,
+          dueDate: inv?.dueDate || null,
+          unitLabel: inv?.unit && typeof inv.unit === "object"
+            ? String(inv.unit.unitNumber || inv.unit.unitName || inv.unit.name || "").trim()
+            : "",
           billedAmount,
           paid,
           outstanding,
@@ -1369,23 +1377,27 @@ const AddReceipt = () => {
                     ) : outstandingInvoices.length > 0 ? (
                       <div className="overflow-auto">
                         <table className="w-full border-collapse text-[11px]">
-                          <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600">
+                          <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
                             <tr>
-                              <th className="w-9 px-3 py-1 border-r border-white/10" />
-                              <th className="px-3 py-1 text-left font-bold border-r border-white/10">Invoice</th>
-                              <th className="px-3 py-1 text-left font-bold border-r border-white/10">Period</th>
-                              <th className="px-3 py-1 text-left font-bold border-r border-white/10">Type</th>
-                              <th className="px-3 py-1 text-right font-bold border-r border-white/10">Invoiced</th>
-                              <th className="px-3 py-1 text-right font-bold border-r border-white/10">Paid</th>
-                              <th className="px-3 py-1 text-right font-bold border-r border-white/10">Outstanding</th>
-                              <th className="px-3 py-1 text-left font-bold border-r border-white/10">Status</th>
-                              <th className="w-16 px-3 py-1 text-center font-bold">Priority</th>
+                              <th className="w-8 px-2 py-1.5" />
+                              <th className="px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Invoice / Bill</th>
+                              <th className="w-28 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Class</th>
+                              <th className="w-40 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Period / Dates</th>
+                              <th className="w-24 px-2 py-1.5 text-right text-[9px] font-black uppercase tracking-widest">Invoiced</th>
+                              <th className="w-24 px-2 py-1.5 text-right text-[9px] font-black uppercase tracking-widest">Paid</th>
+                              <th className="w-28 px-2 py-1.5 text-right text-[9px] font-black uppercase tracking-widest">Outstanding</th>
+                              <th className="w-16 px-2 py-1.5 text-center text-[9px] font-black uppercase tracking-widest">Priority</th>
                             </tr>
                           </thead>
                           <tbody>
                             {orderedOutstandingInvoices.map((invoice, index) => {
                               const priorityIndex = getPriorityIndex(invoice.invoiceKey);
                               const isSelected = Boolean(priorityIndex);
+                              // same one-line identifier as the allocation workspace: number · description · unit
+                              const invoiceLine = [invoice.invoiceNumber, invoice.narration || invoice.invoiceLabel || invoice.period, invoice.unitLabel ? `Unit ${invoice.unitLabel}` : ""]
+                                .filter(Boolean)
+                                .join(" · ");
+                              const isOverdue = Boolean(invoice.dueDate) && new Date(invoice.dueDate).getTime() < nowMs;
                               return (
                                 <tr
                                   key={`${invoice.invoiceKey}-${index}`}
@@ -1394,7 +1406,7 @@ const AddReceipt = () => {
                                     isSelected ? "bg-[#0B3B2E]/5" : index % 2 === 0 ? "bg-white" : "bg-slate-50/40"
                                   }`}
                                 >
-                                  <td className="px-3 py-1 align-middle">
+                                  <td className="px-2 py-1 align-middle">
                                     <input
                                       type="checkbox"
                                       checked={isSelected}
@@ -1403,43 +1415,46 @@ const AddReceipt = () => {
                                       className="h-3.5 w-3.5 rounded border-slate-300 text-[#0B3B2E] focus:ring-[#0B3B2E]"
                                     />
                                   </td>
-                                  <td className="max-w-[220px] px-3 py-1" title={invoice.narration || invoice.invoiceLabel}>
-                                    <p className="truncate font-semibold text-slate-800">
-                                      {invoice.narration || invoice.invoiceLabel || invoice.period}
-                                    </p>
-                                    {invoice.invoiceNumber && (
-                                      <p className="truncate text-[9px] font-medium text-slate-400">
-                                        {invoice.invoiceNumber}
-                                      </p>
-                                    )}
+                                  <td className="max-w-0 px-2 py-1 align-middle" title={invoiceLine}>
+                                    <p className="truncate font-semibold text-slate-800">{invoiceLine}</p>
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-1 text-slate-500">{invoice.period}</td>
-                                  <td className="whitespace-nowrap px-3 py-1">
-                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
-                                      {invoice.chargeTypeLabel || getChargeTypeLabel(invoice.chargeType)}
-                                    </span>
+                                  <td className="px-2 py-1 align-middle">
+                                    <div className="flex flex-col gap-0.5">
+                                      <span className="inline-block w-fit rounded bg-slate-100 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-slate-600">
+                                        {getChargeTypeLabel(invoice.chargeType)}
+                                      </span>
+                                      {invoice.specificUtilityName ? (
+                                        <span className="inline-block w-fit rounded bg-teal-50 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-teal-700">
+                                          {invoice.specificUtilityName}
+                                        </span>
+                                      ) : null}
+                                    </div>
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-1 text-right text-slate-500">
+                                  <td className="px-2 py-1 align-middle text-[10px] text-slate-500">
+                                    <div className="space-y-0.5">
+                                      {invoice.period ? <div className="font-semibold text-slate-700">{invoice.period}</div> : null}
+                                      {invoice.dueDate ? (
+                                        <div className={isOverdue ? "font-bold text-red-600" : ""}>
+                                          {isOverdue ? "Overdue " : "Due "}{fmtDate(invoice.dueDate)}
+                                        </div>
+                                      ) : null}
+                                      <span className={`inline-block rounded px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${
+                                        invoice.status === "Partially Paid" ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"
+                                      }`}>
+                                        {invoice.status}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="whitespace-nowrap px-2 py-1 text-right align-middle tabular-nums text-slate-500">
                                     Ksh {invoice.billedAmount.toLocaleString()}
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-1 text-right text-slate-500">
+                                  <td className="whitespace-nowrap px-2 py-1 text-right align-middle tabular-nums text-slate-500">
                                     Ksh {invoice.paid.toLocaleString()}
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-1 text-right font-bold text-slate-900">
+                                  <td className="whitespace-nowrap px-2 py-1 text-right align-middle font-black tabular-nums text-slate-900">
                                     Ksh {invoice.outstanding.toLocaleString()}
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-1">
-                                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                                      invoice.status === "Open"
-                                        ? "border-amber-200 bg-amber-50 text-amber-700"
-                                        : invoice.status === "Partially Paid"
-                                        ? "border-blue-200 bg-blue-50 text-blue-700"
-                                        : "border-slate-200 bg-slate-50 text-slate-500"
-                                    }`}>
-                                      {invoice.status}
-                                    </span>
-                                  </td>
-                                  <td className="whitespace-nowrap px-3 py-1 text-center">
+                                  <td className="whitespace-nowrap px-2 py-1 text-center align-middle">
                                     {priorityIndex ? (
                                       <span className="border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-black text-slate-700">
                                         #{priorityIndex}
@@ -1466,7 +1481,7 @@ const AddReceipt = () => {
                               <td className="whitespace-nowrap px-3 py-2 text-right text-xs font-black text-[#0B3B2E]">
                                 Ksh {totalOutstanding.toLocaleString()}
                               </td>
-                              <td colSpan={2} />
+                              <td />
                             </tr>
                           </tfoot>
                         </table>

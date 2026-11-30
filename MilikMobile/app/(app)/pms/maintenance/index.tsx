@@ -47,15 +47,26 @@ const STATUS_LABELS: Record<string, string> = {
 const FILTER_TABS = ['all', 'pending', 'in_progress', 'completed', 'cancelled'] as const;
 type FilterTab = typeof FILTER_TABS[number];
 
+const PRIORITY_TABS = ['all', 'low', 'medium', 'high', 'emergency'] as const;
+type PriorityTab = typeof PRIORITY_TABS[number];
+const PRIORITY_TAB_LABEL: Record<PriorityTab, string> = {
+  all: 'All', low: 'Low', medium: 'Medium', high: 'High', emergency: 'Emergency',
+};
+
 export default function MaintenanceScreen() {
   const router = useRouter();
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<FilterTab>('pending');
+  const [search,   setSearch]   = useState('');
+  const [filter,   setFilter]   = useState<FilterTab>('pending');
+  const [priority, setPriority] = useState<PriorityTab>('all');
   const debouncedSearch = useDebounced(search.trim(), 400);
 
   const list = usePmsList<MaintenanceItem>({
     path: '/maintenances',
-    params: { status: filter === 'all' ? undefined : filter, search: debouncedSearch || undefined },
+    params: {
+      status:   filter === 'all' ? undefined : filter,
+      priority: priority === 'all' ? undefined : priority,
+      search:   debouncedSearch || undefined,
+    },
     parse: d => ({ rows: d?.data ?? [], pages: d?.pages, total: d?.total }),
   });
   useReloadOnFocus(list.reload);
@@ -119,7 +130,7 @@ export default function MaintenanceScreen() {
         </View>
       </View>
 
-      {/* Filter tabs */}
+      {/* Status filter tabs */}
       <View style={styles.tabs}>
         {FILTER_TABS.map(f => (
           <TouchableOpacity
@@ -129,6 +140,21 @@ export default function MaintenanceScreen() {
           >
             <Text style={[styles.tabText, filter === f && styles.tabTextActive]}>
               {f === 'all' ? 'All' : (STATUS_LABELS[f] ?? f.charAt(0).toUpperCase() + f.slice(1))}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {/* Priority filter tabs */}
+      <View style={[styles.tabs, { paddingTop: 0 }]}>
+        {PRIORITY_TABS.map(p => (
+          <TouchableOpacity
+            key={p}
+            style={[styles.tab, priority === p && styles.tabActive]}
+            onPress={() => setPriority(p)}
+          >
+            <Text style={[styles.tabText, priority === p && styles.tabTextActive]}>
+              {PRIORITY_TAB_LABEL[p]}
             </Text>
           </TouchableOpacity>
         ))}
@@ -154,7 +180,7 @@ export default function MaintenanceScreen() {
             <View style={styles.centered}>
               <Ionicons name="construct-outline" size={48} color={Colors.border} />
               <Text style={styles.emptyText}>
-                {debouncedSearch || filter !== 'all' ? 'No matching maintenance requests' : 'No maintenance requests'}
+                {debouncedSearch || filter !== 'all' || priority !== 'all' ? 'No matching maintenance requests' : 'No maintenance requests'}
               </Text>
             </View>
           }

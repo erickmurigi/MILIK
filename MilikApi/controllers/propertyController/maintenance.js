@@ -7,12 +7,21 @@ import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { createError } from "../../utils/error.js";
 import { matchTenantIds, matchUnitIds } from "../../utils/listSearch.js";
+import { uploadBufferToCloudinary, destroyCloudinaryAsset, publicIdFromCloudinaryUrl } from "../../utils/cloudinaryUpload.js";
+import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
+
+const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
 const scopedMaintenanceQuery = (req, id) => {
   const business = resolveBusinessId(req);
   if (!business) return null;
   return { _id: id, business };
 };
+
+const MAX_MAINTENANCE_IMAGES = 10;
+
+// Empty string ("no provider selected") must become null, not be cast as an ObjectId.
+const normalizeServiceProvider = (value) => (value && isValidObjectId(value) ? value : null);
 
 // Create maintenance request
 export const createMaintenance = async (req, res, next) => {
@@ -21,6 +30,7 @@ export const createMaintenance = async (req, res, next) => {
   for (const key of ["property", "unit", "tenant", ...MAINTENANCE_SAFE_FIELDS]) {
     if (key in req.body) safeCreate[key] = req.body[key];
   }
+  if ("serviceProvider" in safeCreate) safeCreate.serviceProvider = normalizeServiceProvider(safeCreate.serviceProvider);
   const newMaintenance = new Maintenance({ ...safeCreate, business });
 
   try {
@@ -79,6 +89,7 @@ export const getMaintenances = async (req, res, next) => {
       Maintenance.find(filter)
         .populate({ path: "unit", select: "unitNumber property", populate: { path: "property", select: "propertyName name address" } })
         .populate("tenant", "name phone")
+        .populate("serviceProvider", "name category phone")
         .sort({ priority: -1, createdAt: -1 })
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum)
@@ -105,6 +116,7 @@ export const getMaintenance = async (req, res, next) => {
     const maintenance = await Maintenance.findOne(query)
       .populate({ path: "unit", select: "unitNumber property", populate: { path: "property", select: "propertyName name address" } })
       .populate("tenant", "name phone email")
+      .populate("serviceProvider", "name category phone")
       .lean();
     if (!maintenance) return next(createError(404, "Maintenance request not found"));
 
@@ -124,7 +136,7 @@ export const getMaintenance = async (req, res, next) => {
 };
 
 const MAINTENANCE_SAFE_FIELDS = [
-  "title", "description", "priority", "status", "assignedTo",
+  "title", "description", "priority", "status", "assignedTo", "serviceProvider",
   "estimatedCost", "actualCost", "scheduledDate", "completedDate", "images",
 ];
 
@@ -135,8 +147,11 @@ export const updateMaintenance = async (req, res, next) => {
     for (const key of MAINTENANCE_SAFE_FIELDS) {
       if (key in req.body) safeUpdate[key] = req.body[key];
     }
+    if ("serviceProvider" in safeUpdate) safeUpdate.serviceProvider = normalizeServiceProvider(safeUpdate.serviceProvider);
     const query = scopedMaintenanceQuery(req, req.params.id);
-    const updatedMaintenance = await Maintenance.findOneAndUpdate(query, { $set: safeUpdate }, { new: true }).lean();
+    const updatedMaintenance = await Maintenance.findOneAndUpdate(query, { $set: safeUpdate }, { new: true })
+      .populate("serviceProvider", "name category phone")
+      .lean();
     if (!updatedMaintenance) return next(createError(404, "Maintenance request not found"));
     res.status(200).json(updatedMaintenance);
   } catch (err) {
@@ -163,7 +178,82 @@ export const updateMaintenanceStatus = async (req, res, next) => {
     const query = scopedMaintenanceQuery(req, req.params.id);
     const updatedMaintenance = await Maintenance.findOneAndUpdate(query, { $set: updateData }, { new: true }).lean();
     if (!updatedMaintenance) return next(createError(404, "Maintenance request not found"));
+
+    if (status === "completed" || status === "cancelled") {
+      const business = resolveBusinessId(req);
+      resolveUsersWithModuleAccess(business, "propertyMgmt")
+        .then((userIds) => sendPushToUsers(userIds, {
+          title: status === "completed" ? "Maintenance request completed" : "Maintenance request cancelled",
+          body: updatedMaintenance.title || "A maintenance request was updated",
+          data: { type: "maintenance_status_changed", maintenanceId: String(updatedMaintenance._id), status },
+        }))
+        .catch(() => {});
+    }
+
     res.status(200).json(updatedMaintenance);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Upload photos for a maintenance request (job-site evidence) — mirrors uploadPropertyImages
+// in property.js, scoped to this request's own business instead of a property.
+export const uploadMaintenanceImages = async (req, res, next) => {
+  try {
+    const query = scopedMaintenanceQuery(req, req.params.id);
+    const maintenance = query && (await Maintenance.findOne(query));
+    if (!maintenance) return next(createError(404, "Maintenance request not found"));
+
+    const files = req.files || [];
+    if (files.length === 0) return next(createError(400, "No image files provided"));
+
+    const existingCount = (maintenance.images || []).length;
+    if (existingCount + files.length > MAX_MAINTENANCE_IMAGES) {
+      return next(
+        createError(
+          400,
+          `A maintenance request can have at most ${MAX_MAINTENANCE_IMAGES} images (${existingCount} already uploaded).`
+        )
+      );
+    }
+
+    const uploaded = await Promise.all(
+      files.map((file) =>
+        uploadBufferToCloudinary(file.buffer, {
+          folder: `maintenance/${maintenance._id}`,
+          resource_type: "image",
+        })
+      )
+    );
+
+    maintenance.images = [...(maintenance.images || []), ...uploaded.map((r) => r.secure_url)];
+    const updated = await maintenance.save();
+
+    res.status(200).json({ images: updated.images });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Delete a single photo from a maintenance request
+export const deleteMaintenanceImage = async (req, res, next) => {
+  try {
+    const query = scopedMaintenanceQuery(req, req.params.id);
+    const maintenance = query && (await Maintenance.findOne(query));
+    if (!maintenance) return next(createError(404, "Maintenance request not found"));
+
+    const { url } = req.body || {};
+    if (!url || !(maintenance.images || []).includes(url)) {
+      return next(createError(400, "Image not found on this request"));
+    }
+
+    maintenance.images = (maintenance.images || []).filter((img) => img !== url);
+    const updated = await maintenance.save();
+
+    const publicId = publicIdFromCloudinaryUrl(url);
+    if (publicId) await destroyCloudinaryAsset(publicId);
+
+    res.status(200).json({ images: updated.images });
   } catch (err) {
     next(err);
   }

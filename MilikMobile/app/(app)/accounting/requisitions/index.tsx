@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
   ActivityIndicator, RefreshControl, Alert,
@@ -8,38 +8,34 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
+import ListErrorState from '../../../../components/ui/ListErrorState';
+import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
+import { apiError, fmtDate, fmtKES } from '../../../../utils/pmsFormat';
+import { REQUISITION_PRIORITY_OPTIONS, REQUISITION_STATUS_CFG } from '../../../../constants/accounting';
 
 const AC = '#064E3B';
 
-const fmt = (n: number) =>
-  `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+type Person = { surname?: string; otherNames?: string; firstName?: string; lastName?: string; username?: string; email?: string };
+const personName = (p?: Person | null) => {
+  if (!p) return '';
+  return [p.otherNames, p.surname].filter(Boolean).join(' ')
+    || [p.firstName, p.lastName].filter(Boolean).join(' ')
+    || p.username || p.email || '';
+};
 
 type Requisition = {
   _id:             string;
   requisitionNo?:  string;
   title:           string;
   amount:          number;
-  submittedBy?:    { surname?: string; otherNames?: string };
-  date?:           string;
+  requestedBy?:    Person;
+  requestDate?:    string;
   createdAt:       string;
   status:          string;
   priority?:       string;
 };
 
-const STATUS_CFG: Record<string, { bg: string; color: string; label: string }> = {
-  draft:     { bg: '#F1F5F9', color: '#64748B', label: 'Draft'     },
-  submitted: { bg: '#FEF3C7', color: '#D97706', label: 'Submitted' },
-  approved:  { bg: '#D1FAE5', color: '#065F46', label: 'Approved'  },
-  rejected:  { bg: '#FEE2E2', color: '#DC2626', label: 'Rejected'  },
-  converted: { bg: '#EDE9FE', color: '#7C3AED', label: 'Converted' },
-  cancelled: { bg: '#F1F5F9', color: '#94A3B8', label: 'Cancelled' },
-};
-
-const PRIORITY_CFG: Record<string, { color: string }> = {
-  low:    { color: '#64748B' },
-  medium: { color: '#D97706' },
-  high:   { color: '#DC2626' },
-};
+const PRIORITY_COLOR = Object.fromEntries(REQUISITION_PRIORITY_OPTIONS.map(p => [p.key, p.color]));
 
 const TABS = [
   { key: '',          label: 'All'       },
@@ -55,41 +51,21 @@ export default function RequisitionsScreen() {
 
   const [statusFilter, setStatusFilter] = useState(params.status ?? '');
   const [search,       setSearch]       = useState('');
-  const [items,        setItems]        = useState<Requisition[]>([]);
-  const [loading,      setLoading]      = useState(true);
-  const [refreshing,   setRefreshing]   = useState(false);
-  const [loadingMore,  setLoadingMore]  = useState(false);
-  const [page,         setPage]         = useState(1);
-  const [hasMore,      setHasMore]      = useState(true);
+  const q = useDebounced(search.trim(), 400);
 
-  const LIMIT     = 30;
-  const searchRef = useRef(search);
-  searchRef.current = search;
+  const LIMIT = 30;
 
-  const load = useCallback(async (pg = 1, isRefresh = false) => {
-    if (pg === 1) isRefresh ? setRefreshing(true) : setLoading(true);
-    else setLoadingMore(true);
-    try {
-      const p: Record<string, string> = { page: String(pg), limit: String(LIMIT) };
-      if (statusFilter)             p.status = statusFilter;
-      if (searchRef.current.trim()) p.search = searchRef.current.trim();
-      const { data } = await api.get('/expense-requisitions', { params: p });
-      const raw  = data?.data ?? data;
-      const rows: Requisition[] = Array.isArray(raw) ? raw : (raw?.requisitions ?? []);
-      setItems(prev => pg === 1 ? rows : [...prev, ...rows]);
-      setHasMore(rows.length === LIMIT);
-      setPage(pg);
-    } catch {
-      if (pg === 1) {
-        setItems([]);
-        Alert.alert('Error', 'Failed to load requisitions.');
-      }
-    }
-    finally { setLoading(false); setRefreshing(false); setLoadingMore(false); }
-  }, [statusFilter]);
+  const fetchPage = useCallback(async (page: number): Promise<Page<Requisition>> => {
+    const p: Record<string, string> = { page: String(page), limit: String(LIMIT) };
+    if (statusFilter) p.status = statusFilter;
+    if (q) p.search = q;
+    const { data } = await api.get('/expense-requisitions', { params: p });
+    const items: Requisition[] = Array.isArray(data?.data) ? data.data : [];
+    return { items, hasMore: page < Number(data?.pages ?? 0) };
+  }, [statusFilter, q]);
 
-  useEffect(() => { load(1); }, [load]);
-  useEffect(() => { const t = setTimeout(() => load(1), 400); return () => clearTimeout(t); }, [search]);
+  const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
+    usePagedList<Requisition>(fetchPage, `${statusFilter}|${q}`);
 
   const quickApprove = (item: Requisition) => {
     Alert.alert('Approve Requisition', `Approve "${item.title}"?`, [
@@ -99,9 +75,9 @@ export default function RequisitionsScreen() {
         onPress: async () => {
           try {
             await api.put(`/expense-requisitions/${item._id}/status`, { status: 'approved' });
-            load(1, true);
-          } catch (err: any) {
-            Alert.alert('Error', err?.response?.data?.message ?? 'Failed.');
+            refresh();
+          } catch (err: unknown) {
+            Alert.alert('Error', apiError(err, 'Failed to approve requisition.'));
           }
         },
       },
@@ -109,11 +85,9 @@ export default function RequisitionsScreen() {
   };
 
   const renderItem = ({ item }: { item: Requisition }) => {
-    const sc  = STATUS_CFG[item.status] ?? STATUS_CFG.draft;
-    const pri = item.priority ? PRIORITY_CFG[item.priority] : null;
-    const submitter = item.submittedBy
-      ? [item.submittedBy.surname, item.submittedBy.otherNames].filter(Boolean).join(' ')
-      : null;
+    const sc  = REQUISITION_STATUS_CFG[item.status] ?? REQUISITION_STATUS_CFG.draft;
+    const pri = item.priority ? PRIORITY_COLOR[item.priority] : null;
+    const submitter = personName(item.requestedBy) || null;
     return (
       <TouchableOpacity
         style={[styles.card, { borderLeftColor: sc.color }]}
@@ -135,14 +109,14 @@ export default function RequisitionsScreen() {
             <View style={[styles.badge, { backgroundColor: sc.bg }]}>
               <Text style={[styles.badgeTxt, { color: sc.color }]}>{sc.label}</Text>
             </View>
-            <Text style={styles.amount}>{fmt(item.amount)}</Text>
+            <Text style={styles.amount}>{fmtKES(item.amount)}</Text>
             {pri && item.priority && (
-              <Text style={[styles.urgencyTxt, { color: pri.color }]}>{item.priority.toUpperCase()}</Text>
+              <Text style={[styles.urgencyTxt, { color: pri }]}>{item.priority.toUpperCase()}</Text>
             )}
           </View>
         </View>
         <View style={styles.cardBottom}>
-          <Text style={styles.dateTxt}>{fmtDate(item.date ?? item.createdAt)}</Text>
+          <Text style={styles.dateTxt}>{fmtDate(item.requestDate ?? item.createdAt)}</Text>
           {item.status === 'submitted' && (
             <TouchableOpacity style={styles.approveBtn} onPress={() => quickApprove(item)}>
               <Ionicons name="checkmark" size={13} color={AC} />
@@ -177,10 +151,16 @@ export default function RequisitionsScreen() {
           data={items} keyExtractor={r => r._id} renderItem={renderItem}
           contentContainerStyle={styles.list}
           ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(1, true)} tintColor={AC} />}
-          onEndReached={() => { if (!loadingMore && hasMore) load(page + 1); }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={AC} />}
+          onEndReached={loadMore}
           onEndReachedThreshold={0.3}
-          ListEmptyComponent={<View style={styles.emptyWrap}><Ionicons name="list-circle-outline" size={48} color="#CBD5E1" /><Text style={styles.emptyTxt}>No requisitions</Text></View>}
+          ListEmptyComponent={
+            error ? (
+              <ListErrorState message={error} onRetry={retry} />
+            ) : (
+              <View style={styles.emptyWrap}><Ionicons name="list-circle-outline" size={48} color="#CBD5E1" /><Text style={styles.emptyTxt}>No requisitions</Text></View>
+            )
+          }
           ListFooterComponent={loadingMore ? <ActivityIndicator color={AC} style={{ padding: 20 }} /> : null}
         />
       )}
@@ -190,10 +170,6 @@ export default function RequisitionsScreen() {
       </TouchableOpacity>
     </SafeAreaView>
   );
-}
-
-function fmtDate(d: string) {
-  return new Date(d).toLocaleDateString('en-KE', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 const styles = StyleSheet.create({

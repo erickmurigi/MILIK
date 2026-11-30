@@ -9,8 +9,11 @@ import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { DateField } from '../../../../components/ui/DateField';
+import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
 import { apiError, fmtDate, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
+import { Period, periodRange } from '../../../../utils/pmsBilling';
+import { usePagedList, Page } from '../../../../hooks/usePagedList';
 
 // ── Types (shapes as returned by /late-penalties/*) ───────────────────────────
 type Rule = {
@@ -120,14 +123,40 @@ const ITEM_STATUS: Record<string, { label: string; color: string }> = {
 const itemStatus = (it: BatchItem) =>
   it.isDeleted ? 'deleted' : it.reversedAt ? 'reversed' : (it.status || 'processed');
 
+const STATUS_TABS = [
+  { key: '',              label: 'All'       },
+  { key: 'processed',     label: 'Processed' },
+  { key: 'partial',       label: 'Partial'   },
+  { key: 'failed',        label: 'Failed'    },
+  { key: 'reversed_ready',label: 'Reversed'  },
+] as const;
+
+const PERIOD_TABS: { key: Period; label: string }[] = [
+  { key: '1M',  label: '1 Mo'    },
+  { key: '3M',  label: '3 Mo'    },
+  { key: '6M',  label: '6 Mo'    },
+  { key: '1Y',  label: 'This Yr' },
+  { key: 'All', label: 'All'     },
+];
+
 // ── Screen ────────────────────────────────────────────────────────────────────
+const BATCH_LIMIT = 20;
+
 export default function PenaltiesScreen() {
   const [rules,      setRules]      = useState<Rule[]>([]);
-  const [batches,    setBatches]    = useState<Batch[]>([]);
-  const [loading,    setLoading]    = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error,      setError]      = useState<string | null>(null);
+  const [rulesError, setRulesError] = useState<string | null>(null);
   const reqRef = useRef(0);
+
+  // Batch filters
+  const [statusFilter, setStatusFilter] = useState<string>('');
+  const [period,        setPeriod]       = useState<Period>('All');
+  const [ruleFilterId,    setRuleFilterId]    = useState('');
+  const [ruleFilterLabel, setRuleFilterLabel] = useState('');
+  const [ruleFilterOpen,  setRuleFilterOpen]  = useState(false);
+  const [properties,      setProperties]      = useState<DropdownItem[]>([]);
+  const [propFilterId,    setPropFilterId]    = useState('');
+  const [propFilterLabel, setPropFilterLabel] = useState('');
+  const [propFilterOpen,  setPropFilterOpen]  = useState(false);
 
   // Run-batch modal state
   const [modalOpen,    setModalOpen]    = useState(false);
@@ -143,28 +172,47 @@ export default function PenaltiesScreen() {
   const [detailId,  setDetailId]  = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState<string | null>(null); // item id or 'batch'
 
-  const load = useCallback(async (mode: 'initial' | 'refresh' | 'silent' = 'initial') => {
+  const loadRules = useCallback(async () => {
     const id = ++reqRef.current;
-    if (mode === 'initial') setLoading(true);
-    else if (mode === 'refresh') setRefreshing(true);
     try {
-      const [rulesRes, batchesRes] = await Promise.all([
-        api.get('/late-penalties/rules'),
-        api.get('/late-penalties/batches'),
-      ]);
+      const { data } = await api.get('/late-penalties/rules');
       if (id !== reqRef.current) return;
-      setRules(Array.isArray(rulesRes.data?.rules) ? rulesRes.data.rules : []);
-      setBatches(Array.isArray(batchesRes.data?.batches) ? batchesRes.data.batches : []);
-      setError(null);
+      setRules(Array.isArray(data?.rules) ? data.rules : []);
+      setRulesError(null);
     } catch (err) {
       if (id !== reqRef.current) return;
-      setError(apiError(err, 'Could not load late penalties.'));
-    } finally {
-      if (id === reqRef.current) { setLoading(false); setRefreshing(false); }
+      setRulesError(apiError(err, 'Could not load penalty rules.'));
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadRules(); }, [loadRules]);
+
+  useEffect(() => {
+    api.get('/properties', { params: { limit: 500 } })
+      .then(({ data }) =>
+        setProperties((data.data ?? []).map((p: { _id: string; propertyName?: string; propertyCode?: string }) => ({
+          _id: p._id, label: p.propertyName ?? '', sublabel: p.propertyCode,
+        })))
+      )
+      .catch(() => {});
+  }, []);
+
+  const { from: dateFrom, to: dateTo } = periodRange(period);
+  const fetchBatchesPage = useCallback(async (page: number): Promise<Page<Batch>> => {
+    const params: Record<string, string | number> = { page, limit: BATCH_LIMIT };
+    if (statusFilter) params.status = statusFilter;
+    if (ruleFilterId) params.rule = ruleFilterId;
+    if (propFilterId) params.property = propFilterId;
+    if (dateFrom) params.dateFrom = dateFrom;
+    if (dateTo) params.dateTo = dateTo;
+    const { data } = await api.get('/late-penalties/batches', { params });
+    const items: Batch[] = Array.isArray(data?.batches) ? data.batches : [];
+    return { items, hasMore: page < Number(data?.pagination?.pages ?? 0) };
+  }, [statusFilter, ruleFilterId, propFilterId, dateFrom, dateTo]);
+
+  const {
+    items: batches, loading, refreshing, loadingMore, error, refresh, retry, loadMore,
+  } = usePagedList<Batch>(fetchBatchesPage, `${statusFilter}|${ruleFilterId}|${propFilterId}|${period}`);
 
   const activeRules = useMemo(() => rules.filter(r => r.active), [rules]);
   const detailBatch = useMemo(() => batches.find(b => b._id === detailId) ?? null, [batches, detailId]);
@@ -246,7 +294,7 @@ export default function PenaltiesScreen() {
               const s = data?.summary ?? {};
               setModalOpen(false);
               resetPreview();
-              load('silent');
+              retry();
               const parts = [`${s.processedCount ?? 0} penalty invoice(s) created`];
               if (s.duplicateCount) parts.push(`${s.duplicateCount} already existed`);
               if (s.failedCount) parts.push(`${s.failedCount} failed`);
@@ -276,7 +324,7 @@ export default function PenaltiesScreen() {
             setBatchBusy(item._id);
             try {
               await api.post('/late-penalties/reverse', { itemIds: [item._id], reason: 'Reversed from mobile app' });
-              await load('silent');
+              retry();
             } catch (err) {
               Alert.alert('Could not reverse', apiError(err, 'Failed to reverse penalty.'));
             } finally { setBatchBusy(null); }
@@ -302,7 +350,7 @@ export default function PenaltiesScreen() {
           try {
             await api.delete(`/late-penalties/batches/${batch._id}`);
             setDetailId(null);
-            await load('silent');
+            retry();
           } catch (err) {
             Alert.alert('Could not delete', apiError(err, 'Failed to delete batch.'));
           } finally { setBatchBusy(null); }
@@ -453,42 +501,104 @@ export default function PenaltiesScreen() {
     <SafeAreaView style={styles.safe} edges={['bottom']}>
       {loading ? (
         <MilikLoader fullscreen />
-      ) : error && rules.length === 0 && batches.length === 0 ? (
-        <ErrorState message={error} onRetry={() => load()} />
+      ) : error && batches.length === 0 ? (
+        <ErrorState message={error} onRetry={retry} />
       ) : (
-        <FlatList
-          data={batches}
-          keyExtractor={item => item._id}
-          renderItem={renderBatch}
-          contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={Colors.primary} />}
-          ListHeaderComponent={
-            <View style={{ gap: 12 }}>
-              {error ? <ErrorBanner message={error} onRetry={() => load('refresh')} /> : null}
-              <View style={styles.rulesCard}>
-                <Text style={styles.sectionTitle}>PENALTY RULES</Text>
-                {rules.length === 0 ? (
-                  <Text style={styles.dateHint}>No rules yet. Create a late penalty rule on the web app first.</Text>
-                ) : rules.map(r => (
-                  <View key={r._id} style={styles.ruleRow}>
-                    <Ionicons name={r.active ? 'checkmark-circle' : 'ellipse-outline'} size={16} color={r.active ? Colors.success : Colors.border} style={{ marginTop: 2 }} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.ruleLabel, !r.active && { color: Colors.textMuted }]}>{r.ruleName}</Text>
-                      <Text style={styles.dateHint}>{ruleSummary(r)}</Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
-              {batches.length > 0 ? <Text style={styles.sectionTitle}>RECENT BATCHES</Text> : null}
+        <>
+          {/* Batch filters */}
+          <View style={styles.filtersRow}>
+            <View style={{ flex: 1, zIndex: 20 }}>
+              <Dropdown
+                label="" placeholder="All rules"
+                selectedId={ruleFilterId} selectedLabel={ruleFilterLabel}
+                items={rules.map(r => ({ _id: r._id, label: r.ruleName }))}
+                open={ruleFilterOpen}
+                onToggle={() => { setRuleFilterOpen(o => !o); setPropFilterOpen(false); }}
+                onSelect={item => { setRuleFilterId(item._id); setRuleFilterLabel(item.label); setRuleFilterOpen(false); }}
+                onClear={() => { setRuleFilterId(''); setRuleFilterLabel(''); }}
+              />
             </View>
-          }
-          ListEmptyComponent={
-            <View style={styles.empty}>
+            <View style={{ flex: 1, zIndex: 20 }}>
+              <Dropdown
+                label="" placeholder="All properties"
+                selectedId={propFilterId} selectedLabel={propFilterLabel}
+                items={properties}
+                open={propFilterOpen}
+                onToggle={() => { setPropFilterOpen(o => !o); setRuleFilterOpen(false); }}
+                onSelect={item => { setPropFilterId(item._id); setPropFilterLabel(item.label); setPropFilterOpen(false); }}
+                onClear={() => { setPropFilterId(''); setPropFilterLabel(''); }}
+              />
+            </View>
+          </View>
+          <View style={styles.tabsRow}>
+            {STATUS_TABS.map(t => (
+              <TouchableOpacity
+                key={t.key || 'all-status'}
+                style={[styles.tab, statusFilter === t.key && styles.tabActive]}
+                onPress={() => setStatusFilter(t.key)}
+              >
+                <Text style={[styles.tabText, statusFilter === t.key && styles.tabTextActive]}>{t.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <View style={[styles.tabsRow, { paddingTop: 0 }]}>
+            <Ionicons name="calendar-outline" size={13} color={Colors.textMuted} style={{ marginRight: 2, alignSelf: 'center' }} />
+            {PERIOD_TABS.map(p => (
+              <TouchableOpacity
+                key={p.key}
+                style={[styles.tab, period === p.key && styles.tabActive]}
+                onPress={() => setPeriod(p.key)}
+              >
+                <Text style={[styles.tabText, period === p.key && styles.tabTextActive]}>{p.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <FlatList
+            data={batches}
+            keyExtractor={item => item._id}
+            renderItem={renderBatch}
+            contentContainerStyle={styles.list}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.primary} />}
+            onEndReached={loadMore}
+            onEndReachedThreshold={0.3}
+            ListHeaderComponent={
+              <View style={{ gap: 12 }}>
+                {error ? <ErrorBanner message={error} onRetry={retry} /> : null}
+                <View style={styles.rulesCard}>
+                  <Text style={styles.sectionTitle}>PENALTY RULES</Text>
+                  {rulesError ? (
+                    <Text style={[styles.dateHint, { color: Colors.danger }]}>{rulesError}</Text>
+                  ) : rules.length === 0 ? (
+                    <Text style={styles.dateHint}>No rules yet. Create a late penalty rule on the web app first.</Text>
+                  ) : rules.map(r => (
+                    <View key={r._id} style={styles.ruleRow}>
+                      <Ionicons name={r.active ? 'checkmark-circle' : 'ellipse-outline'} size={16} color={r.active ? Colors.success : Colors.border} style={{ marginTop: 2 }} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.ruleLabel, !r.active && { color: Colors.textMuted }]}>{r.ruleName}</Text>
+                        <Text style={styles.dateHint}>{ruleSummary(r)}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+                {batches.length > 0 ? <Text style={styles.sectionTitle}>RECENT BATCHES</Text> : null}
+              </View>
+            }
+            ListFooterComponent={
+              loadingMore ? (
+                <View style={{ padding: 20, alignItems: 'center' }}>
+                  <ActivityIndicator size="small" color={Colors.primary} />
+                </View>
+              ) : null
+            }
+            ListEmptyComponent={
+              <View style={styles.empty}>
               <Ionicons name="alert-circle-outline" size={48} color={Colors.border} />
               <Text style={styles.emptyText}>No penalty batches yet</Text>
             </View>
           }
         />
+        </>
       )}
 
       {/* FAB */}
@@ -604,6 +714,16 @@ const styles = StyleSheet.create({
   list:    { padding: 16, gap: 12, paddingBottom: 100 },
   empty:   { alignItems: 'center', paddingTop: 60, gap: 12 },
   emptyText: { fontSize: 15, color: Colors.textMuted },
+
+  filtersRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 12 },
+  tabsRow:    { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 8, gap: 7, flexWrap: 'wrap' },
+  tab: {
+    paddingHorizontal: 13, paddingVertical: 6, borderRadius: 20,
+    backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border,
+  },
+  tabActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  tabText:       { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
+  tabTextActive: { color: Colors.white },
 
   rulesCard: {
     backgroundColor: Colors.white, borderRadius: 14,

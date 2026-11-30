@@ -24,8 +24,14 @@ const MaintenanceSchema = new mongoose.Schema(
       enum: ['pending', 'in_progress', 'completed', 'cancelled'],
       default: 'pending' 
     },
-    assignedTo: { 
-      type: String,                             
+    assignedTo: {
+      type: String,
+    },
+    // Real vendor link, kept alongside assignedTo (free text) for ad-hoc assignments
+    // with no Service Provider record (e.g. a one-off handyman, not a tracked vendor).
+    serviceProvider: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ServiceProvider',
     },
     estimatedCost: { type: Number, default: 0 },
     actualCost: { type: Number, default: 0 },

@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Alert,
+  ActivityIndicator, RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
+import ListErrorState from '../../../../components/ui/ListErrorState';
+import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 
 const AC  = '#064E3B';
 const ACL = '#ECFDF5';
@@ -70,47 +72,24 @@ export default function JournalsScreen() {
   const [statusFilter, setStatusFilter] = useState(params.status ?? '');
   const [period,       setPeriod]       = useState<Period>('3M');
   const [search,       setSearch]       = useState('');
-  const [items,        setItems]        = useState<Journal[]>([]);
-  const [loading,      setLoading]      = useState(true);
-  const [refreshing,   setRefreshing]   = useState(false);
-  const [loadingMore,  setLoadingMore]  = useState(false);
-  const [page,         setPage]         = useState(1);
-  const [hasMore,      setHasMore]      = useState(true);
+  const q = useDebounced(search.trim(), 400);
 
-  const LIMIT     = 30;
-  const searchRef = useRef(search);
-  searchRef.current = search;
+  const LIMIT = 30;
 
-  const load = useCallback(async (pg = 1, isRefresh = false) => {
-    if (pg === 1) isRefresh ? setRefreshing(true) : setLoading(true);
-    else setLoadingMore(true);
-    try {
-      const p: Record<string, string> = { page: String(pg), limit: String(LIMIT) };
-      if (statusFilter) p.status = statusFilter;
-      const { startDate, endDate } = getPeriodDates(period);
-      if (startDate) p.startDate = startDate;
-      if (endDate)   p.endDate   = endDate;
-      if (searchRef.current.trim()) p.search = searchRef.current.trim();
-      const { data } = await api.get('/journals', { params: p });
-      const raw  = data?.data ?? data;
-      const rows: Journal[] = Array.isArray(raw) ? raw : (raw?.journals ?? []);
-      setItems(prev => pg === 1 ? rows : [...prev, ...rows]);
-      setHasMore(rows.length === LIMIT);
-      setPage(pg);
-    } catch {
-      if (pg === 1) {
-        setItems([]);
-        Alert.alert('Error', 'Failed to load journal entries.');
-      }
-    }
-    finally { setLoading(false); setRefreshing(false); setLoadingMore(false); }
-  }, [statusFilter, period]);
+  const fetchPage = useCallback(async (page: number): Promise<Page<Journal>> => {
+    const p: Record<string, string> = { page: String(page), limit: String(LIMIT) };
+    if (statusFilter) p.status = statusFilter;
+    const { startDate, endDate } = getPeriodDates(period);
+    if (startDate) p.startDate = startDate;
+    if (endDate)   p.endDate   = endDate;
+    if (q) p.search = q;
+    const { data } = await api.get('/journals', { params: p });
+    const items: Journal[] = Array.isArray(data?.data) ? data.data : [];
+    return { items, hasMore: page < Number(data?.pages ?? 0) };
+  }, [statusFilter, period, q]);
 
-  useEffect(() => { load(1); }, [load]);
-  useEffect(() => {
-    const t = setTimeout(() => load(1), 400);
-    return () => clearTimeout(t);
-  }, [search]);
+  const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
+    usePagedList<Journal>(fetchPage, `${statusFilter}|${period}|${q}`);
 
   const renderItem = ({ item }: { item: Journal }) => {
     const sc = STATUS_CFG[item.status] ?? STATUS_CFG.draft;
@@ -195,14 +174,18 @@ export default function JournalsScreen() {
           renderItem={renderItem}
           contentContainerStyle={styles.list}
           ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(1, true)} tintColor={AC} />}
-          onEndReached={() => { if (!loadingMore && hasMore) load(page + 1); }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={AC} />}
+          onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={
-            <View style={styles.emptyWrap}>
-              <Ionicons name="document-text-outline" size={48} color="#CBD5E1" />
-              <Text style={styles.emptyTxt}>No journal entries</Text>
-            </View>
+            error ? (
+              <ListErrorState message={error} onRetry={retry} />
+            ) : (
+              <View style={styles.emptyWrap}>
+                <Ionicons name="document-text-outline" size={48} color="#CBD5E1" />
+                <Text style={styles.emptyTxt}>No journal entries</Text>
+              </View>
+            )
           }
           ListFooterComponent={loadingMore ? <ActivityIndicator color={AC} style={{ padding: 20 }} /> : null}
         />

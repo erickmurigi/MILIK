@@ -7,7 +7,10 @@ import {
   getInspections,
   getInspectionStats,
   updateInspection,
+  uploadInspectionImages,
+  deleteInspectionImage,
 } from "../../controllers/propertyController/inspection.js";
+import { imagesUpload } from "../../utils/cloudinaryUpload.js";
 
 const router = express.Router();
 const can = (action) => requireCompanyPermission("inspections", action, "propertyManagement");
@@ -19,6 +22,11 @@ router.get("/", verifyUser, can("view"), getInspections);
 router.get("/get/stats", verifyUser, can("view"), getInspectionStats);
 router.get("/:id", verifyUser, can("view"), getInspection);
 router.put("/:id", verifyUser, can(inspectionUpdateAction), updateInspection);
+
+// Photos (move-in/move-out/damage evidence)
+router.post("/:id/images", verifyUser, can("update"), imagesUpload.array("images", 10), uploadInspectionImages);
+router.delete("/:id/images", verifyUser, can("update"), deleteInspectionImage);
+
 router.delete("/:id", verifyUser, can("delete"), deleteInspection);
 
 export default router;

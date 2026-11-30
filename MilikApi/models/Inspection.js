@@ -29,6 +29,7 @@ const inspectionSchema = new mongoose.Schema(
     tenantPresent: { type: Boolean, default: false },
     notes: { type: String, trim: true, default: "" },
     photosCount: { type: Number, min: 0, default: 0 },
+    images: { type: [String], default: [] },
   },
   { timestamps: true }
 );

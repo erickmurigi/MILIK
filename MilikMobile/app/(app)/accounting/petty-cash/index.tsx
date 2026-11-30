@@ -7,6 +7,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
+import ListErrorState from '../../../../components/ui/ListErrorState';
+import { usePagedList, Page } from '../../../../hooks/usePagedList';
+import { apiError } from '../../../../utils/pmsFormat';
 
 const AC  = '#064E3B';
 const ACL = '#ECFDF5';
@@ -70,10 +73,9 @@ const getPeriodDates = (p: Period): { startDate?: string; endDate?: string } => 
 export default function PettyCashScreen() {
   const [tab,           setTab]           = useState<Tab>('accounts');
   const [accounts,      setAccounts]      = useState<PettyCashAccount[]>([]);
-  const [disbursements, setDisbursements] = useState<Disbursement[]>([]);
   const [acctLoading,   setAcctLoading]   = useState(true);
-  const [disbLoading,   setDisbLoading]   = useState(false);
-  const [refreshing,    setRefreshing]    = useState(false);
+  const [acctError,     setAcctError]     = useState<string | null>(null);
+  const [acctRefreshing,setAcctRefreshing]= useState(false);
   const [disbFilter,    setDisbFilter]    = useState<DisbFilter>('all');
   const [period,        setPeriod]        = useState<Period>('3M');
 
@@ -87,41 +89,40 @@ export default function PettyCashScreen() {
   const [saving,        setSaving]        = useState(false);
 
   const loadAccounts = useCallback(async (isRefresh = false) => {
-    isRefresh ? setRefreshing(true) : setAcctLoading(true);
+    isRefresh ? setAcctRefreshing(true) : setAcctLoading(true);
     try {
       const res = await api.get('/petty-cash/accounts');
       const raw = res.data?.data ?? res.data;
       setAccounts(Array.isArray(raw) ? raw : (raw?.accounts ?? []));
-    } catch {
-      Alert.alert('Error', 'Failed to load petty cash accounts.');
+      setAcctError(null);
+    } catch (err) {
+      setAcctError(apiError(err, 'Could not load petty cash accounts.'));
+      if (!isRefresh) setAccounts([]);
     }
-    finally { setAcctLoading(false); setRefreshing(false); }
+    finally { setAcctLoading(false); setAcctRefreshing(false); }
   }, []);
 
-  const loadDisbursements = useCallback(async (isRefresh = false) => {
-    isRefresh ? setRefreshing(true) : setDisbLoading(true);
-    try {
-      const params: Record<string, string> = { limit: '50' };
-      if (disbFilter !== 'all') params.status = disbFilter;
-      const { startDate, endDate } = getPeriodDates(period);
-      if (startDate) params.startDate = startDate;
-      if (endDate)   params.endDate   = endDate;
+  useEffect(() => { loadAccounts(); }, [loadAccounts]);
 
-      const res = await api.get('/petty-cash/disbursements', { params });
-      const raw = res.data?.data ?? res.data;
-      setDisbursements(Array.isArray(raw) ? raw : (raw?.disbursements ?? []));
-    } catch {
-      Alert.alert('Error', 'Failed to load disbursements.');
-    }
-    finally { setDisbLoading(false); setRefreshing(false); }
+  const fetchDisbPage = useCallback(async (page: number): Promise<Page<Disbursement>> => {
+    const params: Record<string, string> = { page: String(page), limit: '50' };
+    if (disbFilter !== 'all') params.status = disbFilter;
+    const { startDate, endDate } = getPeriodDates(period);
+    if (startDate) params.startDate = startDate;
+    if (endDate)   params.endDate   = endDate;
+    const { data } = await api.get('/petty-cash/disbursements', { params });
+    const items: Disbursement[] = Array.isArray(data?.data) ? data.data : [];
+    return { items, hasMore: page < Number(data?.pages ?? 0) };
   }, [disbFilter, period]);
 
-  useEffect(() => { loadAccounts(); }, [loadAccounts]);
-  useEffect(() => { loadDisbursements(); }, [loadDisbursements]);
+  const {
+    items: disbursements, loading: disbLoading, refreshing: disbRefreshing, loadingMore: disbLoadingMore,
+    error: disbError, refresh: refreshDisb, retry: retryDisb, loadMore: loadMoreDisb,
+  } = usePagedList<Disbursement>(fetchDisbPage, `${disbFilter}|${period}`);
 
   const handleRefresh = () => {
     if (tab === 'accounts') loadAccounts(true);
-    else                    loadDisbursements(true);
+    else                    refreshDisb();
   };
 
   const handleDisburse = async () => {
@@ -140,7 +141,7 @@ export default function PettyCashScreen() {
       setShowDisbModal(false);
       setDDesc(''); setDAmount(''); setDPayee('');
       loadAccounts(true);
-      loadDisbursements(true);
+      refreshDisb();
     } catch (err: any) {
       Alert.alert('Error', err?.response?.data?.message ?? 'Failed.');
     } finally { setSaving(false); }
@@ -152,7 +153,7 @@ export default function PettyCashScreen() {
       {
         text: 'Void', style: 'destructive',
         onPress: async () => {
-          try { await api.put(`/petty-cash/disbursements/${id}/void`); loadDisbursements(true); loadAccounts(true); }
+          try { await api.put(`/petty-cash/disbursements/${id}/void`); refreshDisb(); loadAccounts(true); }
           catch (err: any) { Alert.alert('Error', err?.response?.data?.message ?? 'Failed.'); }
         },
       },
@@ -216,8 +217,14 @@ export default function PettyCashScreen() {
           keyExtractor={a => a._id}
           contentContainerStyle={styles.list}
           ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={AC} />}
-          ListEmptyComponent={<View style={styles.emptyWrap}><Ionicons name="wallet-outline" size={48} color="#CBD5E1" /><Text style={styles.emptyTxt}>No petty cash accounts</Text></View>}
+          refreshControl={<RefreshControl refreshing={acctRefreshing} onRefresh={handleRefresh} tintColor={AC} />}
+          ListEmptyComponent={
+            acctError ? (
+              <ListErrorState message={acctError} onRetry={() => loadAccounts()} />
+            ) : (
+              <View style={styles.emptyWrap}><Ionicons name="wallet-outline" size={48} color="#CBD5E1" /><Text style={styles.emptyTxt}>No petty cash accounts</Text></View>
+            )
+          }
           renderItem={({ item: acct }) => {
             const usedPct = acct.floatLimit > 0 ? Math.min(1, (acct.floatLimit - acct.balance) / acct.floatLimit) : 0;
             const isLow   = acct.balance < acct.floatLimit * 0.2;
@@ -259,8 +266,17 @@ export default function PettyCashScreen() {
             keyExtractor={d => d._id}
             contentContainerStyle={styles.list}
             ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={AC} />}
-            ListEmptyComponent={<View style={styles.emptyWrap}><Ionicons name="cash-outline" size={48} color="#CBD5E1" /><Text style={styles.emptyTxt}>No disbursements</Text></View>}
+            refreshControl={<RefreshControl refreshing={disbRefreshing} onRefresh={handleRefresh} tintColor={AC} />}
+            onEndReached={loadMoreDisb}
+            onEndReachedThreshold={0.3}
+            ListEmptyComponent={
+              disbError ? (
+                <ListErrorState message={disbError} onRetry={retryDisb} />
+              ) : (
+                <View style={styles.emptyWrap}><Ionicons name="cash-outline" size={48} color="#CBD5E1" /><Text style={styles.emptyTxt}>No disbursements</Text></View>
+              )
+            }
+            ListFooterComponent={disbLoadingMore ? <ActivityIndicator color={AC} style={{ padding: 20 }} /> : null}
             renderItem={({ item: disb }) => {
               const isVoid = disb.status === 'void';
               return (

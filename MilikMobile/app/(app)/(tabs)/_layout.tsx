@@ -52,6 +52,7 @@ export default function HomeTabsLayout() {
       <Tabs.Screen name="invoices"    options={{ href: null }} />
       <Tabs.Screen name="maintenance" options={{ href: null }} />
       <Tabs.Screen name="more"        options={{ href: null }} />
+      <Tabs.Screen name="settings"    options={{ href: null }} />
     </Tabs>
   );
 }

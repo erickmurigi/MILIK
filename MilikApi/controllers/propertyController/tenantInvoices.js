@@ -3527,6 +3527,8 @@ export const reverseTenantInvoiceNote = async (req, res, next) => {
     note.status = "reversed";
     note.postingStatus = "reversed";
     note.postingError = null;
+    // Same stale-snapshot risk as deleteTenantInvoice's outstanding reset above.
+    note.outstanding = 0;
     note.metadata = {
       ...(note.metadata || {}),
       reversalReason: req.body?.reason || `${normalizedNoteType === "CREDIT_NOTE" ? "Credit" : "Debit"} note reversed from notes workspace`,
@@ -5063,6 +5065,10 @@ export const deleteTenantInvoice = async (req, res, next) => {
     invoice.postingStatus = invoice.ledgerMode === "off_ledger" ? "not_applicable" : "reversed";
     invoice.postingError = null;
     invoice.metadata = nextMetadata;
+    // recomputeTenantFinancialState only recomputes active invoices, so this snapshot would
+    // otherwise keep showing its pre-reversal balance forever — e.g. mobile's invoice detail
+    // screen rendering "Outstanding: KES 5,000" in red under its own "reversed" banner.
+    invoice.outstanding = 0;
     await invoice.save();
 
     await syncLatePenaltyBatchItemsForInvoiceDeletion({

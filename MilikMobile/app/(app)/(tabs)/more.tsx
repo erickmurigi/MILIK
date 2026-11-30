@@ -43,7 +43,7 @@ export default function MoreScreen() {
 
   const menuItems: MenuItem[] = [
     { icon: 'notifications-outline', label: 'Notifications',    onPress: () => router.push('/notifications' as any) },
-    { icon: 'settings-outline',      label: 'Settings',         onPress: () => {} },
+    { icon: 'settings-outline',      label: 'Settings',         onPress: () => router.push('/settings' as any) },
     { icon: 'log-out-outline',       label: 'Sign Out',         onPress: handleLogout, danger: true },
   ];
 

@@ -205,6 +205,8 @@ TenantInvoiceSchema.index({ business: 1, category: 1, status: 1, dueDate: 1, inv
 TenantInvoiceSchema.index({ business: 1, category: 1, status: 1, dueDate: 1, tenant: 1 });
 TenantInvoiceSchema.index({ business: 1, unit: 1, status: 1 });
 TenantInvoiceSchema.index({ business: 1, status: 1, dueDate: 1 });
+// getARAgingReport's property-narrowed path (business+property+status+dueDate, all in one pass)
+TenantInvoiceSchema.index({ business: 1, property: 1, status: 1, dueDate: 1 });
 // The default RentalInvoices list view (no tenant/property/unit filter — the most common
 // page load) filters business+status and sorts by bookingDate (falling back to invoiceDate/
 // createdAt for ties) — nothing above covers that shape, forcing a full in-memory sort over

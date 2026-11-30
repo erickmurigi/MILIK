@@ -8,8 +8,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { Stack, useRouter } from 'expo-router';
 import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
-import { Dropdown } from '../../../../components/ui/Dropdown';
-import { apiError } from '../../../../utils/pmsFormat';
+import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
+import { DateField } from '../../../../components/ui/DateField';
+import PhotoPicker from '../../../../components/ui/PhotoPicker';
+import { apiError, cleanDecimal } from '../../../../utils/pmsFormat';
+import { uploadImages } from '../../../../utils/uploadImages';
 
 type DropItem = { _id: string; label: string; sublabel?: string };
 type UnitOption = DropItem & { tenantId?: string; tenantName?: string };
@@ -54,9 +57,22 @@ export default function NewMaintenanceScreen() {
   const [selectedPriorityLabel, setSelectedPriorityLabel] = useState('Medium');
 
   // Form fields
-  const [title,       setTitle]       = useState('');
-  const [description, setDescription] = useState('');
-  const [assignedTo,  setAssignedTo]  = useState('');
+  const [title,         setTitle]         = useState('');
+  const [description,   setDescription]  = useState('');
+  const [assignedTo,    setAssignedTo]   = useState('');
+  const [estimatedCost, setEstimatedCost] = useState('');
+
+  // Vendor (Service Provider link) — falls back to the plain assignedTo text input
+  // when /service-providers isn't reachable (Accounts module not enabled here).
+  const [providers,           setProviders]           = useState<DropdownItem[]>([]);
+  const [providersAvailable,  setProvidersAvailable]  = useState(true);
+  const [providersLoading,    setProvidersLoading]    = useState(true);
+  const [vendorProviderId,    setVendorProviderId]    = useState('');
+  const [vendorProviderLabel, setVendorProviderLabel] = useState('');
+  const [vendorOpen,          setVendorOpen]          = useState(false);
+  const [vendorFreeText,      setVendorFreeText]      = useState(false);
+  const [scheduledDate, setScheduledDate] = useState('');
+  const [photos,        setPhotos]        = useState<string[]>([]);
   const [submitting,  setSubmitting]  = useState(false);
   const submittingRef = useRef(false);
 
@@ -69,6 +85,13 @@ export default function NewMaintenanceScreen() {
       )
       .catch((err) => Alert.alert('Could not load properties', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropsLoading(false));
+
+    api.get('/service-providers', { params: { active: 'true', limit: 200 } })
+      .then(({ data }) =>
+        setProviders((data.data ?? []).map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category })))
+      )
+      .catch(() => { setProvidersAvailable(false); setVendorFreeText(true); })
+      .finally(() => setProvidersLoading(false));
   }, []);
 
   // Load units whenever the property changes
@@ -110,14 +133,25 @@ export default function NewMaintenanceScreen() {
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      await api.post('/maintenances', {
-        unit:        selectedUnitId,
-        tenant:      linkTenant && selectedUnit?.tenantId ? selectedUnit.tenantId : undefined,
-        title:       title.trim(),
-        description: description.trim(),
-        priority:    selectedPriority,
-        assignedTo:  assignedTo.trim() || undefined,
+      const { data: created } = await api.post('/maintenances', {
+        unit:          selectedUnitId,
+        tenant:        linkTenant && selectedUnit?.tenantId ? selectedUnit.tenantId : undefined,
+        title:         title.trim(),
+        description:   description.trim(),
+        priority:      selectedPriority,
+        serviceProvider: vendorFreeText ? undefined : (vendorProviderId || undefined),
+        assignedTo:      vendorFreeText ? (assignedTo.trim() || undefined) : undefined,
+        estimatedCost: estimatedCost ? Number(estimatedCost) : undefined,
+        scheduledDate: scheduledDate || undefined,
       });
+      // The request is already saved at this point — a photo upload failure shouldn't block the submit.
+      if (photos.length && created?._id) {
+        try {
+          await uploadImages(`/maintenances/${created._id}/images`, photos);
+        } catch (uploadErr) {
+          Alert.alert('Request saved', apiError(uploadErr, 'Request was saved, but photos could not be uploaded.'));
+        }
+      }
       router.back();
     } catch (err) {
       Alert.alert('Error', apiError(err, 'Failed to submit request.'));
@@ -267,18 +301,68 @@ export default function NewMaintenanceScreen() {
               />
             </View>
 
-            {/* Assigned to */}
+            {/* Vendor / Assigned to */}
+            {providersAvailable && !vendorFreeText ? (
+              <View style={{ gap: 6 }}>
+                <Dropdown
+                  label="Vendor (optional)"
+                  placeholder="Select a service provider"
+                  selectedId={vendorProviderId}
+                  selectedLabel={vendorProviderLabel}
+                  items={providers}
+                  loading={providersLoading}
+                  open={vendorOpen}
+                  onToggle={() => {
+                    setVendorOpen(v => !v);
+                    setPropOpen(false);
+                    setUnitOpen(false);
+                    setPriorityOpen(false);
+                  }}
+                  onSelect={(it) => { setVendorProviderId(it._id); setVendorProviderLabel(it.label); setVendorOpen(false); }}
+                  onClear={() => { setVendorProviderId(''); setVendorProviderLabel(''); }}
+                  emptyText="No service providers yet"
+                />
+                <TouchableOpacity onPress={() => { setVendorFreeText(true); setVendorOpen(false); }}>
+                  <Text style={styles.vendorToggle}>Not listed? Enter a name instead</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.fieldWrap}>
+                <Text style={styles.label}>Assigned To <Text style={styles.optional}>(optional)</Text></Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Technician or contractor name"
+                  placeholderTextColor={Colors.textMuted}
+                  value={assignedTo}
+                  onChangeText={setAssignedTo}
+                  maxLength={80}
+                />
+                {providersAvailable ? (
+                  <TouchableOpacity onPress={() => setVendorFreeText(false)}>
+                    <Text style={styles.vendorToggle}>Choose from vendor list instead</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            )}
+
+            {/* Estimated cost */}
             <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Assigned To <Text style={styles.optional}>(optional)</Text></Text>
+              <Text style={styles.label}>Estimated Cost <Text style={styles.optional}>(optional)</Text></Text>
               <TextInput
                 style={styles.input}
-                placeholder="Technician or contractor name"
+                placeholder="0.00"
                 placeholderTextColor={Colors.textMuted}
-                value={assignedTo}
-                onChangeText={setAssignedTo}
-                maxLength={80}
+                value={estimatedCost}
+                onChangeText={(t) => setEstimatedCost(cleanDecimal(t))}
+                keyboardType="decimal-pad"
               />
             </View>
+
+            {/* Scheduled date */}
+            <DateField label="SCHEDULED DATE" value={scheduledDate} onChange={setScheduledDate} optional />
+
+            {/* Photos */}
+            <PhotoPicker images={photos} onAdd={(uris) => setPhotos(p => [...p, ...uris])} onRemove={(i) => setPhotos(p => p.filter((_, idx) => idx !== i))} busy={submitting} />
 
             {/* Priority badge preview */}
             {selectedPriority ? (
@@ -320,6 +404,7 @@ const styles = StyleSheet.create({
   label:     { fontSize: 13, fontWeight: '700', color: Colors.textSecondary },
   required:  { color: Colors.danger },
   optional:  { fontSize: 12, fontWeight: '400', color: Colors.textMuted },
+  vendorToggle: { fontSize: 12, fontWeight: '700', color: Colors.primary },
 
   input: {
     backgroundColor: Colors.white,

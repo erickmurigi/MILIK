@@ -92,17 +92,23 @@ const buildSystemAdminUserPayload = (activeCompany = null) => {
   };
 };
 
-// Only keep `true` entries — missing keys are treated as false by the permission checker,
-// so stripping falsy values cuts the JWT size by ~90% for typical users.
+// Keep every explicit boolean — both `true` grants AND `false` denials — and drop only keys that
+// were never actually set. hasCompanyActionPermission (permissionControl.js) treats an explicit
+// `false` as a deliberate override that wins even under "Full access" (e.g. "Full access to
+// Accounts, but never allow deleting journal entries"); a genuinely untouched action has no key at
+// all and falls through to the module-tier default. This used to strip anything but `true`, which
+// silently discarded every explicit denial the moment a user's token was issued — req.user on every
+// subsequent request is this decoded JWT, not a fresh DB read (see verifyToken.js), so that denial
+// was never actually enforced for anyone, only in hand-built test fixtures that bypass this path.
 const compactPermissions = (perms) => {
   if (!perms || typeof perms !== "object") return {};
   const out = {};
   for (const [resource, actions] of Object.entries(perms)) {
     if (actions && typeof actions === "object") {
-      const granted = Object.fromEntries(Object.entries(actions).filter(([, v]) => v === true));
-      if (Object.keys(granted).length) out[resource] = granted;
-    } else if (actions === true) {
-      out[resource] = true;
+      const explicit = Object.fromEntries(Object.entries(actions).filter(([, v]) => typeof v === "boolean"));
+      if (Object.keys(explicit).length) out[resource] = explicit;
+    } else if (typeof actions === "boolean") {
+      out[resource] = actions;
     }
   }
   return out;
@@ -881,8 +887,18 @@ export const refreshToken = async (req, res) => {
       return res.status(200).json({ success: true, token, user: decoded });
     }
 
+    // Re-fetch the live user rather than just re-signing the decoded payload's own stale
+    // companyAssignments — otherwise a permission/role/module-access change an admin makes never
+    // reaches an already signed-in session (web or mobile) until an explicit logout, since this
+    // silent refresh (mobile's refreshAuthToken runs it proactively on every launch/foreground) was
+    // the only thing standing between a 7-day-old token and "permissions never actually update".
+    // The literal "milik-admin" env-based super admin has no real user document to re-fetch, so it
+    // keeps re-signing its own decoded payload exactly as before.
+    const liveUser = /^[0-9a-fA-F]{24}$/.test(String(decoded.id || ""))
+      ? await User.findById(decoded.id).lean()
+      : null;
     // createAuthToken expects user._id; the decoded payload carries id.
-    const newToken = createAuthToken({ ...decoded, _id: decoded.id });
+    const newToken = createAuthToken(liveUser || { ...decoded, _id: decoded.id });
 
     attachAuthCookie(res, newToken);
     await addToBlacklist(token, decoded.exp * 1000);

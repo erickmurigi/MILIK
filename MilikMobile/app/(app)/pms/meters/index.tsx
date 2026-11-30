@@ -48,9 +48,13 @@ const UTILITY_ICONS: Record<string, string> = {
 const FILTER_TABS = ['all', 'draft', 'billed', 'void'] as const;
 type FilterTab = typeof FILTER_TABS[number];
 
+const UTILITY_TABS = ['all', 'water', 'electricity', 'gas'] as const;
+type UtilityTab = typeof UTILITY_TABS[number];
+
 export default function MetersScreen() {
   const router = useRouter();
   const [filter,    setFilter]    = useState<FilterTab>('draft');
+  const [utility,   setUtility]   = useState<UtilityTab>('all');
   const [busyId,    setBusyId]    = useState<string | null>(null);
 
   const [properties,   setProperties]   = useState<DropdownItem[]>([]);
@@ -75,7 +79,11 @@ export default function MetersScreen() {
 
   const list = usePmsList<MeterReading>({
     path: '/meter-readings',
-    params: { status: filter === 'all' ? undefined : filter, property: propId || undefined },
+    params: {
+      status:      filter === 'all' ? undefined : filter,
+      property:    propId || undefined,
+      utilityType: utility === 'all' ? undefined : utility,
+    },
     parse: d => ({ rows: d?.data ?? [], pages: d?.pages, total: d?.total }),
   });
   useReloadOnFocus(list.reload);
@@ -258,6 +266,20 @@ export default function MetersScreen() {
           >
             <Text style={[styles.tabText, filter === f && styles.tabTextActive]}>
               {f.charAt(0).toUpperCase() + f.slice(1)}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <View style={[styles.tabs, { paddingTop: 0 }]}>
+        {UTILITY_TABS.map(u => (
+          <TouchableOpacity
+            key={u}
+            style={[styles.tab, utility === u && styles.tabActive]}
+            onPress={() => setUtility(u)}
+          >
+            <Text style={[styles.tabText, utility === u && styles.tabTextActive]}>
+              {u.charAt(0).toUpperCase() + u.slice(1)}
             </Text>
           </TouchableOpacity>
         ))}

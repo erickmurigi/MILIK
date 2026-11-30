@@ -1973,6 +1973,20 @@ export const getARAgingReport = async (req, res, next) => {
     const asOf = req.query.asOf ? new Date(req.query.asOf) : new Date();
     asOf.setHours(23, 59, 59, 999);
 
+    // Optional property/zone narrowing — a zone is matched by name against Property.zoneRegion
+    // (a plain string field, not a Zone ref), mirroring the exact resolution getZoneVacancyReport
+    // (zones.js) already uses for the same "zone name -> property ids" lookup.
+    let propertyFilterIds = null;
+    if (req.query.property && mongoose.Types.ObjectId.isValid(String(req.query.property))) {
+      propertyFilterIds = [req.query.property];
+    } else if (req.query.zone) {
+      const zoneProps = await Property.find(
+        { business: businessId, zoneRegion: { $regex: `^${escapeRegex(String(req.query.zone).trim())}$`, $options: "i" } },
+        { _id: 1 }
+      ).lean();
+      propertyFilterIds = zoneProps.map((p) => p._id);
+    }
+
     // Fetch outstanding invoices AND debit notes in parallel — both are receivable documents.
     // The per-document "outstanding" figure below comes from computeTenantInvoiceSnapshotsBatch
     // (the same allocation-replay engine used across the app, batched by tenant — handles legacy
@@ -1980,13 +1994,14 @@ export const getARAgingReport = async (req, res, next) => {
     // Mongo $group the way a simple sum could be. The status+dueDate filter here already scopes
     // this to genuinely outstanding-as-of-today documents (not "every invoice ever raised" — that
     // was getTakeOnBalances' bug, not this one), so the real fix is a realistic ceiling instead of
-    // an arbitrary low one: 5000 open invoices/notes company-wide is a plausible count for a large,
-    // successful portfolio and WAS silently truncating real receivables past it.
+    // an arbitrary low one: 50000 open invoices/notes company-wide is a plausible count for a
+    // large, successful portfolio and WAS silently truncating real receivables past it.
     const [invoices, debitNotes] = await Promise.all([
       TenantInvoice.find({
         business: businessId,
         status: { $in: ["pending", "partially_paid"] },
         dueDate: { $lte: asOf },
+        ...(propertyFilterIds ? { property: { $in: propertyFilterIds } } : {}),
       })
         .populate("tenant", "tenantName name email phone")
         .populate("property", "propertyName name")
@@ -1997,6 +2012,7 @@ export const getARAgingReport = async (req, res, next) => {
         business: businessId,
         noteType: "DEBIT_NOTE",
         status: { $nin: ["paid", "cancelled", "reversed"] },
+        ...(propertyFilterIds ? { property: { $in: propertyFilterIds } } : {}),
         noteDate: { $lte: asOf },
       })
         .populate("tenant", "tenantName name email phone")

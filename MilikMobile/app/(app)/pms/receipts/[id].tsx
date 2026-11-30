@@ -12,6 +12,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import ListErrorState from '../../../../components/ui/ListErrorState';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
 import { INVOICE_CATEGORY_LABEL, PAYMENT_METHOD_LABEL } from '../../../../utils/pmsBilling';
+import { sharePdf, printPdf } from '../../../../utils/pdfActions';
 
 type Allocation = {
   invoiceNumber?:   string;
@@ -68,6 +69,7 @@ export default function ReceiptDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error,      setError]      = useState<string | null>(null);
+  const [pdfBusy,    setPdfBusy]    = useState<'share' | 'print' | null>(null);
 
   const fetchReceipt = useCallback(async (): Promise<Receipt> => {
     const { data } = await api.get(`/rent-payments/${id}`);
@@ -117,6 +119,28 @@ export default function ReceiptDetailScreen() {
       ],
     );
   }, [confirming, doConfirm]);
+
+  const pdfFilename = `Receipt-${id}.pdf`;
+
+  const onShare = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('share');
+    try {
+      await sharePdf(`/rent-payments/${id}/pdf`, pdfFilename);
+    } catch (err) {
+      Alert.alert('Could not share receipt', apiError(err, 'Failed to prepare the receipt PDF.'));
+    } finally { setPdfBusy(null); }
+  }, [id, pdfBusy, pdfFilename]);
+
+  const onPrint = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('print');
+    try {
+      await printPdf(`/rent-payments/${id}/pdf`, pdfFilename);
+    } catch (err) {
+      Alert.alert('Could not print receipt', apiError(err, 'Failed to prepare the receipt PDF.'));
+    } finally { setPdfBusy(null); }
+  }, [id, pdfBusy, pdfFilename]);
 
   if (loading) {
     return (
@@ -225,6 +249,31 @@ export default function ReceiptDetailScreen() {
                 <Text style={styles.amount}>KES {fmtMoney(receipt.amount)}</Text>
               </View>
             </View>
+          </View>
+
+          <View style={styles.pdfRow}>
+            <TouchableOpacity
+              style={[styles.pdfBtn, pdfBusy === 'share' && { opacity: 0.6 }]}
+              onPress={onShare}
+              disabled={!!pdfBusy}
+              activeOpacity={0.85}
+            >
+              {pdfBusy === 'share'
+                ? <ActivityIndicator size="small" color={Colors.primary} />
+                : <Ionicons name="share-outline" size={16} color={Colors.primary} />}
+              <Text style={styles.pdfBtnText}>Share</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.pdfBtn, pdfBusy === 'print' && { opacity: 0.6 }]}
+              onPress={onPrint}
+              disabled={!!pdfBusy}
+              activeOpacity={0.85}
+            >
+              {pdfBusy === 'print'
+                ? <ActivityIndicator size="small" color={Colors.primary} />
+                : <Ionicons name="print-outline" size={16} color={Colors.primary} />}
+              <Text style={styles.pdfBtnText}>Print</Text>
+            </TouchableOpacity>
           </View>
 
           {/* Payment details */}
@@ -388,6 +437,15 @@ const styles = StyleSheet.create({
     padding: 10, marginTop: 4,
   },
   unappliedText: { flex: 1, fontSize: 13, color: Colors.warning, fontWeight: '600' },
+
+  pdfRow: { flexDirection: 'row', gap: 10 },
+  pdfBtn: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    backgroundColor: Colors.white, borderRadius: 12,
+    borderWidth: 1, borderColor: Colors.border,
+    paddingVertical: 11,
+  },
+  pdfBtnText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
 
   confirmBtn: {
     backgroundColor: Colors.primary, borderRadius: 14,

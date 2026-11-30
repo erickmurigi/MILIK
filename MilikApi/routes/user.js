@@ -583,6 +583,18 @@ router.put('/:id', verifyUser, async (req, res) => {
       updatePayload.permissions || existingUser.permissions || {}
     );
 
+    // Revoke this user's already-issued tokens the instant their rights/company scope actually
+    // change (verifyToken.js rejects any token issued before this stamp) — but only when one of
+    // these fields was genuinely part of the request, so saving an unrelated field like a phone
+    // number doesn't needlessly force a re-login.
+    const RIGHTS_FIELDS = [
+      'companyAssignments', 'moduleAccess', 'permissions', 'rights',
+      'adminAccess', 'setupAccess', 'companySetupAccess', 'primaryCompany', 'accessibleCompanies',
+    ];
+    if (RIGHTS_FIELDS.some((key) => body[key] !== undefined)) {
+      updatePayload.permissionsChangedAt = new Date();
+    }
+
     const user = await User.findByIdAndUpdate(req.params.id, { $set: updatePayload }, { new: true, runValidators: true });
     await logAuditEvent({
       req,

@@ -6,6 +6,9 @@ import { emitToCompany } from "../../utils/socketManager.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { createError } from "../../utils/error.js";
+import { uploadBufferToCloudinary, destroyCloudinaryAsset, publicIdFromCloudinaryUrl } from "../../utils/cloudinaryUpload.js";
+
+const MAX_INSPECTION_IMAGES = 10;
 
 const scopedInspectionQuery = (req, id) => {
   const business = resolveBusinessId(req);
@@ -147,8 +150,71 @@ export const getInspection = async (req, res, next) => {
 const INSPECTION_SAFE_FIELDS = [
   "property", "unit", "tenant", "inspectionNumber", "type", "status",
   "inspectorName", "scheduledDate", "completedDate", "score", "issuesFound",
-  "recommendations", "nextInspectionDate", "tenantPresent", "notes", "photosCount",
+  "recommendations", "nextInspectionDate", "tenantPresent", "notes", "photosCount", "images",
 ];
+
+// Upload photos for an inspection (move-in/move-out/damage evidence) — mirrors
+// uploadMaintenanceImages in maintenance.js.
+export const uploadInspectionImages = async (req, res, next) => {
+  try {
+    const query = scopedInspectionQuery(req, req.params.id);
+    const inspection = query && (await Inspection.findOne(query));
+    if (!inspection) return next(createError(404, "Inspection not found"));
+
+    const files = req.files || [];
+    if (files.length === 0) return next(createError(400, "No image files provided"));
+
+    const existingCount = (inspection.images || []).length;
+    if (existingCount + files.length > MAX_INSPECTION_IMAGES) {
+      return next(
+        createError(
+          400,
+          `An inspection can have at most ${MAX_INSPECTION_IMAGES} images (${existingCount} already uploaded).`
+        )
+      );
+    }
+
+    const uploaded = await Promise.all(
+      files.map((file) =>
+        uploadBufferToCloudinary(file.buffer, {
+          folder: `inspections/${inspection._id}`,
+          resource_type: "image",
+        })
+      )
+    );
+
+    inspection.images = [...(inspection.images || []), ...uploaded.map((r) => r.secure_url)];
+    const updated = await inspection.save();
+
+    res.status(200).json({ images: updated.images });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Delete a single photo from an inspection
+export const deleteInspectionImage = async (req, res, next) => {
+  try {
+    const query = scopedInspectionQuery(req, req.params.id);
+    const inspection = query && (await Inspection.findOne(query));
+    if (!inspection) return next(createError(404, "Inspection not found"));
+
+    const { url } = req.body || {};
+    if (!url || !(inspection.images || []).includes(url)) {
+      return next(createError(400, "Image not found on this inspection"));
+    }
+
+    inspection.images = (inspection.images || []).filter((img) => img !== url);
+    const updated = await inspection.save();
+
+    const publicId = publicIdFromCloudinaryUrl(url);
+    if (publicId) await destroyCloudinaryAsset(publicId);
+
+    res.status(200).json({ images: updated.images });
+  } catch (err) {
+    next(err);
+  }
+};
 
 export const updateInspection = async (req, res, next) => {
   try {

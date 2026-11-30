@@ -92,7 +92,7 @@ export default function PropertiesScreen() {
       <TouchableOpacity
         style={styles.card}
         activeOpacity={0.8}
-        onPress={() => router.push({ pathname: '/pms/tenants' as any, params: { property: item._id, propertyName: item.propertyName } })}
+        onPress={() => router.push(`/pms/properties/${item._id}` as any)}
       >
         <View style={styles.cardHeader}>
           <View style={styles.iconWrap}>

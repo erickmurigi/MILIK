@@ -8,6 +8,7 @@ export const STORAGE_KEYS = {
   COMPANY:       'milik_company',
   PUSH_TOKEN:    'milik_push_token',
   LAST_COMPANY:  'milik_last_company_id',
+  BIOMETRIC_LOCK_ENABLED: 'milik_biometric_lock_enabled',
   // Landlord Portal — kept fully separate from the staff keys above so a landlord's
   // session and a staff member's session can never clear/overwrite one another.
   LANDLORD_PORTAL_TOKEN:    'landlord_portal_token',

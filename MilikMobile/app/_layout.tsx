@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
-import { AppState } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -12,6 +13,95 @@ import { STORAGE_KEYS } from '../constants';
 import { Colors } from '../constants/colors';
 import { refreshAuthToken } from '../services/api';
 import { registerForPushNotificationsAsync, attachNotificationResponseListener } from '../services/pushNotifications';
+import MilikLoader from '../components/ui/MilikLoader';
+import UpdateBanner from '../components/ui/UpdateBanner';
+import { isBiometricLockEnabled, authenticateWithBiometrics } from '../utils/biometricLock';
+import { isPlayStoreUpdateAvailable } from '../utils/appUpdates';
+
+// A short trip to the system camera/photo picker also fires a background->active
+// transition — only treat time away past this threshold as "left the app" worth
+// re-locking for; anything shorter is just a native picker sheet.
+const RELOCK_AFTER_BACKGROUND_MS = 60_000;
+
+function BiometricGate({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<'checking' | 'locked' | 'unlocked'>('checking');
+  const backgroundedAt = useRef<number | null>(null);
+  const authInFlight   = useRef(false);
+
+  const evaluate = useCallback(async () => {
+    const enabled = await isBiometricLockEnabled();
+    if (!enabled) { setState('unlocked'); return; }
+    const [token, lpToken] = await Promise.all([
+      AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN),
+      AsyncStorage.getItem(STORAGE_KEYS.LANDLORD_PORTAL_TOKEN),
+    ]);
+    setState(token || lpToken ? 'locked' : 'unlocked');
+  }, []);
+
+  const tryUnlock = useCallback(async () => {
+    if (authInFlight.current) return;
+    authInFlight.current = true;
+    try {
+      const ok = await authenticateWithBiometrics();
+      if (ok) setState('unlocked');
+    } finally {
+      authInFlight.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    evaluate();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'background') {
+        backgroundedAt.current = Date.now();
+      } else if (next === 'active') {
+        const awayMs = backgroundedAt.current ? Date.now() - backgroundedAt.current : 0;
+        if (awayMs > RELOCK_AFTER_BACKGROUND_MS) evaluate();
+      }
+    });
+    return () => sub.remove();
+  }, [evaluate]);
+
+  useEffect(() => {
+    if (state === 'locked') tryUnlock();
+  }, [state, tryUnlock]);
+
+  if (state === 'checking') return <MilikLoader fullscreen />;
+
+  if (state === 'locked') {
+    return (
+      <View style={lockStyles.wrap}>
+        <View style={lockStyles.iconCircle}>
+          <Ionicons name="lock-closed" size={28} color={Colors.primary} />
+        </View>
+        <Text style={lockStyles.title}>Milik is locked</Text>
+        <Text style={lockStyles.sub}>Verify to continue</Text>
+        <TouchableOpacity style={lockStyles.btn} onPress={tryUnlock} activeOpacity={0.85}>
+          <Ionicons name="finger-print-outline" size={18} color={Colors.white} />
+          <Text style={lockStyles.btnText}>Unlock</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  return <>{children}</>;
+}
+
+const lockStyles = StyleSheet.create({
+  wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.background, gap: 6 },
+  iconCircle: {
+    width: 64, height: 64, borderRadius: 32, backgroundColor: Colors.primaryFaded,
+    alignItems: 'center', justifyContent: 'center', marginBottom: 8,
+  },
+  title: { fontSize: 18, fontWeight: '800', color: Colors.text },
+  sub:   { fontSize: 13, color: Colors.textMuted, marginBottom: 20 },
+  btn: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: Colors.primary, paddingHorizontal: 24, paddingVertical: 12,
+    borderRadius: 14,
+  },
+  btnText: { color: Colors.white, fontSize: 15, fontWeight: '700' },
+});
 
 function AuthRestorer() {
   const dispatch = useDispatch();
@@ -82,16 +172,25 @@ function AuthRestorer() {
 }
 
 export default function RootLayout() {
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+
+  useEffect(() => {
+    isPlayStoreUpdateAvailable().then(setUpdateAvailable);
+  }, []);
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <Provider store={store}>
         <AuthRestorer />
         <StatusBar style="light" />
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="(auth)" />
-          <Stack.Screen name="(app)" />
-          <Stack.Screen name="(landlord-portal)" />
-        </Stack>
+        <BiometricGate>
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="(auth)" />
+            <Stack.Screen name="(app)" />
+            <Stack.Screen name="(landlord-portal)" />
+          </Stack>
+          <UpdateBanner visible={updateAvailable} onDismiss={() => setUpdateAvailable(false)} />
+        </BiometricGate>
       </Provider>
     </GestureHandlerRootView>
   );

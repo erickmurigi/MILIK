@@ -31,6 +31,8 @@ const QUICK_ACTIONS = [
   { label: 'Requisitions',   icon: 'list-circle-outline',     route: '/accounting/requisitions', color: '#D97706' },
   { label: 'Petty Cash',     icon: 'wallet-outline',          route: '/accounting/petty-cash',   color: '#DC2626' },
   { label: 'Reports',        icon: 'bar-chart-outline',       route: '/accounting/reports',      color: AC       },
+  { label: 'Chart of Accounts', icon: 'layers-outline',       route: '/accounting/chart-of-accounts', color: '#0891B2' },
+  { label: 'Service Providers', icon: 'business-outline',     route: '/accounting/service-providers', color: '#0D9488' },
 ] as const;
 
 export default function AccountingDashboard() {
@@ -51,8 +53,8 @@ export default function AccountingDashboard() {
         api.get('/accounting-periods', { params: { status: 'open', limit: 1 } }),
         api.get('/financial-reports/income-statement', { params: { startDate: yearStart, endDate: today } }),
         api.get('/journals',              { params: { status: 'pending_review', limit: 1 } }),
-        api.get('/payment-vouchers',      { params: { status: 'pending',        limit: 1 } }),
-        api.get('/expense-requisitions',  { params: { status: 'pending',        limit: 1 } }),
+        api.get('/payment-vouchers',      { params: { status: 'draft',          limit: 1 } }),
+        api.get('/expense-requisitions',  { params: { status: 'submitted',      limit: 1 } }),
       ]);
 
       if (perRes.status === 'fulfilled') {
@@ -163,7 +165,7 @@ export default function AccountingDashboard() {
               {pendingCounts.vouchers > 0 && (
                 <TouchableOpacity
                   style={styles.pendingItem}
-                  onPress={() => router.push('/accounting/vouchers?status=pending' as any)}
+                  onPress={() => router.push('/accounting/vouchers?status=draft' as any)}
                 >
                   <Text style={styles.pendingCount}>{pendingCounts.vouchers}</Text>
                   <Text style={styles.pendingItemLabel}>Vouchers</Text>
@@ -172,7 +174,7 @@ export default function AccountingDashboard() {
               {pendingCounts.requisitions > 0 && (
                 <TouchableOpacity
                   style={styles.pendingItem}
-                  onPress={() => router.push('/accounting/requisitions?status=pending' as any)}
+                  onPress={() => router.push('/accounting/requisitions?status=submitted' as any)}
                 >
                   <Text style={styles.pendingCount}>{pendingCounts.requisitions}</Text>
                   <Text style={styles.pendingItemLabel}>Requisitions</Text>

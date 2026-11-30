@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { invalidate } from '../utils/cacheBus.js';
 
 const userSchema = new mongoose.Schema({
   // Personal Information (from AddUserPage)
@@ -80,6 +81,13 @@ const userSchema = new mongoose.Schema({
   locked: { type: Boolean, default: false },
   isSystemAuditUser: { type: Boolean, default: false, index: true },
   lastLogin: Date,
+
+  // Bumped whenever an admin changes this user's rights/company scope (routes/user.js's PUT /:id).
+  // verifyToken.js rejects any already-issued token stamped (its `iat`) before this moment as a
+  // revoked session — the same message/handling as an explicit logout already uses on both clients
+  // — so a permission change reaches an active session on its very next request instead of waiting
+  // out the token's remaining life.
+  permissionsChangedAt: { type: Date, default: null },
 }, { timestamps: true });
 
 // Ensure email is unique per company
@@ -100,6 +108,12 @@ userSchema.index({ createdAt: -1 });
 // also run unscoped from the System Admin "all companies" Locked/Inactive filter.
 userSchema.index({ locked: 1 });
 userSchema.index({ isActive: 1 });
+// resolveUsersWithModuleAccess/resolveActiveCompanyUsers/resolveCarwashRecipients (pushNotify.js)
+// all $elemMatch on companyAssignments.company for a secondary-company user — previously
+// unindexed, so that half of their $or always fell back to a full collection scan. These run on
+// every incoming payment and (as of this pass) every maintenance status change and late-penalty
+// batch completion, so this is no longer an occasional path.
+userSchema.index({ "companyAssignments.company": 1, isActive: 1 });
 
 
 userSchema.pre('validate', function(next) {
@@ -138,5 +152,22 @@ userSchema.pre('save', async function(next) {
 userSchema.methods.comparePassword = async function(candidatePassword) {
   return await bcrypt.compare(candidatePassword, this.password);
 };
+
+// Every write announces itself so each PM2 worker drops its cached permissionsChangedAt stamp
+// (controllers/verifyToken.js) immediately — mirrors Company.js's identical COMPANY_CACHE_TOPIC
+// pattern for the same reason (locking a company takes effect everywhere at once; so should
+// revoking a user's now-stale token the moment their rights change).
+export const USER_SECURITY_CACHE_TOPIC = 'user-security';
+const isSingleId = (id) => typeof id === 'string' || id instanceof mongoose.Types.ObjectId;
+const announceUserFromQuery = function announceUserFromQuery(doc) {
+  const id = doc?._id ?? this.getFilter?.()?._id;
+  invalidate(USER_SECURITY_CACHE_TOPIC, isSingleId(id) ? String(id) : null);
+};
+userSchema.post('save', (doc) => invalidate(USER_SECURITY_CACHE_TOPIC, String(doc._id)));
+userSchema.post(
+  ['findOneAndUpdate', 'findOneAndDelete', 'findOneAndReplace', 'updateOne', 'updateMany', 'replaceOne', 'deleteOne', 'deleteMany'],
+  { document: false, query: true },
+  announceUserFromQuery
+);
 
 export default mongoose.model('User', userSchema);

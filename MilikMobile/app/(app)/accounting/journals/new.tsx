@@ -1,19 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Modal, FlatList,
+  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { DateField } from '../../../../components/ui/DateField';
+import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 
 const AC  = '#064E3B';
 const ACL = '#ECFDF5';
 
-type Account = { _id: string; name: string; code?: string; type?: string };
-type Line    = { id: string; accountId: string; accountName: string; description: string; debit: string; credit: string };
+type Line = { id: string; accountId: string; accountName: string; description: string; debit: string; credit: string };
 
 const mkLine = (): Line => ({
   id: String(Date.now() + Math.random()),
@@ -30,26 +30,21 @@ export default function NewJournalScreen() {
   const [submitting, setSubmitting] = useState(false);
 
   // Account picker
-  const [accounts,    setAccounts]    = useState<Account[]>([]);
-  const [acctSearch,  setAcctSearch]  = useState('');
-  const [pickerFor,   setPickerFor]   = useState<string | null>(null); // line id
+  const [accounts,    setAccounts]    = useState<DropdownItem[]>([]);
   const [acctLoading, setAcctLoading] = useState(false);
+  const [openLineId,  setOpenLineId]  = useState<string | null>(null);
 
   useEffect(() => {
     setAcctLoading(true);
     api.get('/chart-of-accounts', { params: { limit: 500 } })
       .then(res => {
         const raw = res.data?.data ?? res.data;
-        setAccounts(Array.isArray(raw) ? raw : (raw?.accounts ?? []));
+        const rows = Array.isArray(raw) ? raw : (raw?.accounts ?? []);
+        setAccounts(rows.map((a: any) => ({ _id: a._id, label: a.name, sublabel: a.code })));
       })
       .catch(() => {})
       .finally(() => setAcctLoading(false));
   }, []);
-
-  const filteredAccounts = accounts.filter(a => {
-    const q = acctSearch.toLowerCase();
-    return a.name.toLowerCase().includes(q) || (a.code ?? '').toLowerCase().includes(q);
-  });
 
   const updateLine = (id: string, patch: Partial<Line>) =>
     setLines(prev => prev.map(l => l.id === id ? { ...l, ...patch } : l));
@@ -94,10 +89,9 @@ export default function NewJournalScreen() {
   };
 
   return (
-    <>
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
 
             {/* Header fields */}
             <View style={styles.section}>
@@ -143,13 +137,18 @@ export default function NewJournalScreen() {
                       </TouchableOpacity>
                     )}
                   </View>
-                  <TouchableOpacity style={styles.accountPicker} onPress={() => { setPickerFor(line.id); setAcctSearch(''); }}>
-                    <Ionicons name="albums-outline" size={14} color={line.accountId ? AC : '#94A3B8'} />
-                    <Text style={[styles.accountPickerTxt, line.accountId && { color: '#0F172A' }]} numberOfLines={1}>
-                      {line.accountName || 'Select account...'}
-                    </Text>
-                    <Ionicons name="chevron-down" size={14} color="#94A3B8" />
-                  </TouchableOpacity>
+                  <Dropdown
+                    label="ACCOUNT"
+                    placeholder="Select account"
+                    selectedId={line.accountId}
+                    selectedLabel={line.accountName}
+                    items={accounts}
+                    loading={acctLoading}
+                    open={openLineId === line.id}
+                    onToggle={() => setOpenLineId(openLineId === line.id ? null : line.id)}
+                    onSelect={(item) => { updateLine(line.id, { accountId: item._id, accountName: item.label }); setOpenLineId(null); }}
+                    onClear={() => updateLine(line.id, { accountId: '', accountName: '' })}
+                  />
                   <TextInput
                     style={[styles.input, { fontSize: 13 }]}
                     value={line.description} onChangeText={v => updateLine(line.id, { description: v })}
@@ -210,60 +209,8 @@ export default function NewJournalScreen() {
               )}
             </TouchableOpacity>
           </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-
-      {/* Account picker modal */}
-      <Modal visible={!!pickerFor} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setPickerFor(null)}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }} edges={['top', 'bottom']}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Select Account</Text>
-            <TouchableOpacity onPress={() => setPickerFor(null)}>
-              <Ionicons name="close" size={24} color="#475569" />
-            </TouchableOpacity>
-          </View>
-          <View style={styles.modalSearch}>
-            <Ionicons name="search-outline" size={16} color="#94A3B8" />
-            <TextInput
-              style={{ flex: 1, fontSize: 15, color: '#0F172A' }}
-              placeholder="Search accounts..." placeholderTextColor="#94A3B8"
-              value={acctSearch} onChangeText={setAcctSearch}
-              autoFocus
-            />
-          </View>
-          {acctLoading ? (
-            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-              <ActivityIndicator color={AC} />
-            </View>
-          ) : (
-            <FlatList
-              data={filteredAccounts}
-              keyExtractor={a => a._id}
-              contentContainerStyle={{ padding: 16, gap: 4 }}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item: acct }) => (
-                <TouchableOpacity
-                  style={styles.acctRow}
-                  onPress={() => {
-                    if (pickerFor) updateLine(pickerFor, { accountId: acct._id, accountName: acct.name });
-                    setPickerFor(null);
-                  }}
-                >
-                  {acct.code ? <Text style={styles.acctCode}>{acct.code}</Text> : null}
-                  <Text style={styles.acctName} numberOfLines={1}>{acct.name}</Text>
-                  {acct.type ? <Text style={styles.acctType}>{acct.type}</Text> : null}
-                </TouchableOpacity>
-              )}
-              ListEmptyComponent={
-                <View style={{ alignItems: 'center', paddingTop: 40 }}>
-                  <Text style={{ color: '#94A3B8' }}>No accounts found</Text>
-                </View>
-              }
-            />
-          )}
-        </SafeAreaView>
-      </Modal>
-    </>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
@@ -291,13 +238,6 @@ const styles = StyleSheet.create({
   lineTop:  { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   lineNum:  { fontSize: 11, fontWeight: '700', color: '#94A3B8' },
 
-  accountPicker: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11,
-  },
-  accountPickerTxt: { flex: 1, fontSize: 14, color: '#94A3B8', fontWeight: '500' },
-
   drcrRow:   { flexDirection: 'row', gap: 0, backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0', overflow: 'hidden' },
   drcrField: { flex: 1, padding: 10 },
   drcrSep:   { width: 1, backgroundColor: '#E2E8F0' },
@@ -314,13 +254,4 @@ const styles = StyleSheet.create({
   draftBtnTxt: { fontSize: 15, fontWeight: '700', color: '#475569' },
   postBtn:  { flex: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: AC, borderRadius: 12, paddingVertical: 14 },
   postBtnTxt: { fontSize: 15, fontWeight: '800', color: '#fff' },
-
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
-  modalTitle:  { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-  modalSearch: { flexDirection: 'row', alignItems: 'center', gap: 10, margin: 16, marginTop: 12, backgroundColor: '#F8FAFC', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 12, height: 46 },
-
-  acctRow:  { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: '#F1F5F9' },
-  acctCode: { fontSize: 11, fontWeight: '800', color: '#94A3B8', minWidth: 40 },
-  acctName: { flex: 1, fontSize: 14, fontWeight: '600', color: '#0F172A' },
-  acctType: { fontSize: 10, fontWeight: '600', color: '#94A3B8', backgroundColor: '#F1F5F9', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2 },
 });

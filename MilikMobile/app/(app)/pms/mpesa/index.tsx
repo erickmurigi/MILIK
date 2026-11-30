@@ -11,6 +11,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
 import { useDebounced, usePmsList } from '../../../../hooks/usePmsList';
 import { apiError, fmtDateTime, fmtKES } from '../../../../utils/pmsFormat';
+import { Period, periodRange } from '../../../../utils/pmsBilling';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Collection = {
@@ -51,6 +52,14 @@ const FILTER_TABS = [
 ] as const;
 type FilterTab = typeof FILTER_TABS[number]['key'];
 
+const PERIOD_TABS: { key: Period; label: string }[] = [
+  { key: '1M',  label: '1 Mo'    },
+  { key: '3M',  label: '3 Mo'    },
+  { key: '6M',  label: '6 Mo'    },
+  { key: '1Y',  label: 'This Yr' },
+  { key: 'All', label: 'All'     },
+];
+
 const INACTIVE_TENANT = ['terminated', 'moved_out', 'inactive', 'evicted'];
 
 const isPending  = (c: Collection) => c.matchingStatus === 'unmatched' || c.matchingStatus === 'matched_tenant';
@@ -67,13 +76,19 @@ const parseCollections = (d: any) => ({
 // ── Screen ───────────────────────────────────────────────────────────────────
 export default function MpesaNotificationsScreen() {
   const [filter, setFilter] = useState<FilterTab>('all');
+  const [period, setPeriod] = useState<Period>('All');
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounced(search.trim(), 400);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const { from: dateFrom, to: dateTo } = periodRange(period);
   const list = usePmsList<Collection, SummaryRow[]>({
     path: '/mpesa-collections',
-    params: { status: filter === 'all' ? undefined : filter, search: debouncedSearch || undefined },
+    params: {
+      status: filter === 'all' ? undefined : filter,
+      search: debouncedSearch || undefined,
+      dateFrom, dateTo,
+    },
     parse: parseCollections,
   });
   const { items, reload } = list;
@@ -376,6 +391,19 @@ export default function MpesaNotificationsScreen() {
             onPress={() => setFilter(f.key)}
           >
             <Text style={[styles.tabText, filter === f.key && styles.tabTextActive]}>{f.label}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <View style={[styles.tabs, { paddingTop: 0 }]}>
+        <Ionicons name="calendar-outline" size={13} color={Colors.textMuted} style={{ marginRight: 2, alignSelf: 'center' }} />
+        {PERIOD_TABS.map(p => (
+          <TouchableOpacity
+            key={p.key}
+            style={[styles.tab, period === p.key && styles.tabActive]}
+            onPress={() => setPeriod(p.key)}
+          >
+            <Text style={[styles.tabText, period === p.key && styles.tabTextActive]}>{p.label}</Text>
           </TouchableOpacity>
         ))}
       </View>

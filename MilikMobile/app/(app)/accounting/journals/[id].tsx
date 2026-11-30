@@ -5,9 +5,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
+import ListErrorState from '../../../../components/ui/ListErrorState';
+import { apiError } from '../../../../utils/pmsFormat';
 
 const AC  = '#064E3B';
 const ACL = '#ECFDF5';
@@ -74,18 +76,23 @@ function getActions(status: string): Action[] {
 
 export default function JournalDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
 
   const [journal,    setJournal]    = useState<Journal | null>(null);
   const [loading,    setLoading]    = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [acting,     setActing]     = useState(false);
+  const [error,      setError]      = useState<string | null>(null);
 
   const load = useCallback(async (isRefresh = false) => {
     isRefresh ? setRefreshing(true) : setLoading(true);
     try {
       const { data } = await api.get(`/journals/${id}`);
       setJournal(data?.data ?? data);
-    } catch {}
+      setError(null);
+    } catch (err) {
+      setError(apiError(err, 'Could not load this journal entry.'));
+    }
     finally { setLoading(false); setRefreshing(false); }
   }, [id]);
 
@@ -114,10 +121,7 @@ export default function JournalDetailScreen() {
     <>
       <Stack.Screen options={{ title: 'Journal Entry' }} />
       <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <View style={styles.centered}>
-          <Ionicons name="alert-circle-outline" size={48} color="#CBD5E1" />
-          <Text style={styles.emptyTxt}>Not found</Text>
-        </View>
+        <ListErrorState message={error ?? 'Journal entry not found'} onRetry={() => load()} />
       </SafeAreaView>
     </>
   );
@@ -176,7 +180,13 @@ export default function JournalDetailScreen() {
               return (
                 <View key={line._id ?? i} style={[styles.lineRow, i === lines.length - 1 && { borderBottomWidth: 0 }]}>
                   <View style={{ flex: 2 }}>
-                    <Text style={styles.acctName} numberOfLines={1}>{acct?.name ?? '—'}</Text>
+                    {acct?._id ? (
+                      <TouchableOpacity onPress={() => router.push(`/accounting/chart-of-accounts/${acct._id}` as any)}>
+                        <Text style={[styles.acctName, styles.acctNameLink]} numberOfLines={1}>{acct.name}</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={styles.acctName} numberOfLines={1}>{acct?.name ?? '—'}</Text>
+                    )}
                     {acct?.code ? <Text style={styles.acctCode}>{acct.code}</Text> : null}
                     {line.description ? <Text style={styles.lineDesc} numberOfLines={1}>{line.description}</Text> : null}
                   </View>
@@ -254,6 +264,7 @@ const styles = StyleSheet.create({
   colHdr:     { fontSize: 9, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.6 },
   lineRow:    { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F8FAFC', gap: 4 },
   acctName:   { fontSize: 13, fontWeight: '600', color: '#0F172A' },
+  acctNameLink: { color: AC, fontWeight: '700', textDecorationLine: 'underline' },
   acctCode:   { fontSize: 10, color: '#94A3B8', marginTop: 1 },
   lineDesc:   { fontSize: 11, color: '#64748B', marginTop: 2 },
   drAmt:      { fontSize: 12, fontWeight: '700', color: '#1D4ED8', textAlign: 'right' },

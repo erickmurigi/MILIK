@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import Company from "../models/Company.js";
+import User, { USER_SECURITY_CACHE_TOPIC } from "../models/User.js";
 import { createError } from "../utils/error.js";
 import { hasModuleAccess, serializeCompanyForClient } from "../utils/companyModules.js";
 import { getAccessibleCompanyIds, hasCompanyActionPermission, isSystemAdminUser } from "../utils/permissionControl.js";
@@ -40,6 +41,32 @@ onInvalidate(COMPANY_CACHE_TOPIC, (companyId) => {
 export const invalidateCompanyCache = (companyId) => {
   if (companyId) invalidate(COMPANY_CACHE_TOPIC, String(companyId));
 };
+
+// In-process cache: userId → { changedAt, cachedAt }. Same shape/TTL/eviction as the company
+// cache above, for the same reason — this is checked on every authenticated request, so it must
+// stay a cheap in-memory lookup, not a DB round-trip, while still reacting within ~60s worst case
+// (and instantly on the worker that actually made the change, via the bus below) to an admin
+// changing this specific user's rights.
+const _userStampCache = new Map();
+const USER_STAMP_CACHE_TTL_MS = 60_000;
+const USER_STAMP_CACHE_MAX    = 2000;
+
+const getCachedPermissionsChangedAt = async (userId) => {
+  const hit = _userStampCache.get(userId);
+  if (hit && Date.now() - hit.cachedAt < USER_STAMP_CACHE_TTL_MS) return hit.changedAt;
+  const doc = await User.findById(userId).select("permissionsChangedAt").lean();
+  const changedAt = doc?.permissionsChangedAt ? new Date(doc.permissionsChangedAt) : null;
+  if (_userStampCache.size >= USER_STAMP_CACHE_MAX) {
+    _userStampCache.delete(_userStampCache.keys().next().value);
+  }
+  _userStampCache.set(userId, { changedAt, cachedAt: Date.now() });
+  return changedAt;
+};
+
+onInvalidate(USER_SECURITY_CACHE_TOPIC, (userId) => {
+  if (userId == null) _userStampCache.clear();
+  else _userStampCache.delete(String(userId));
+});
 
 const getJWTSecret = () => {
   const secret = process.env.JWT_SECRET;
@@ -201,6 +228,22 @@ export const verifyToken = (req, res, next) => {
         }
       } catch (_e) {
         // company lookup failure must not lock anyone out
+      }
+    }
+    // A user's rights can change while their token is still well within its 7-day life (routes/
+    // user.js's PUT /:id bumps permissionsChangedAt the moment an admin touches their company
+    // assignments/module access/permissions/scope). Without this, that change would otherwise only
+    // reach an already-signed-in session once /auth/refresh happens to rotate the token near expiry
+    // — up to several days later. Rejecting here as a revoked session matches the exact message
+    // both clients' axios interceptors already redirect to login on, so no client change is needed.
+    if (user?.id && !isSystemAdminUser(user)) {
+      try {
+        const changedAt = await getCachedPermissionsChangedAt(String(user.id));
+        if (changedAt && Number(user.iat) * 1000 < changedAt.getTime()) {
+          return next(createError(401, "Session has been revoked. Please log in again."));
+        }
+      } catch (_e) {
+        // stamp lookup failure must not lock anyone out
       }
     }
     next();

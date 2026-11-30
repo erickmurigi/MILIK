@@ -1,15 +1,18 @@
 // routes/maintenance.js
 import express from "express"
-import { 
-  createMaintenance, 
-  getMaintenance, 
-  getMaintenances, 
-  updateMaintenance, 
+import {
+  createMaintenance,
+  getMaintenance,
+  getMaintenances,
+  updateMaintenance,
   deleteMaintenance,
   updateMaintenanceStatus,
-  getMaintenanceStats 
+  getMaintenanceStats,
+  uploadMaintenanceImages,
+  deleteMaintenanceImage,
 } from "../../controllers/propertyController/maintenance.js"
 import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
+import { imagesUpload } from "../../utils/cloudinaryUpload.js"
 
 const router = express.Router()
 const can = (action) => requireCompanyPermission("maintenances", action, "propertyManagement")
@@ -33,6 +36,10 @@ router.put("/status/:id", verifyUser, can(maintenanceStatusAction), updateMainte
 
 // Update maintenance
 router.put("/:id", verifyUser, can("update"), updateMaintenance)
+
+// Photos (job-site evidence)
+router.post("/:id/images", verifyUser, can("update"), imagesUpload.array("images", 10), uploadMaintenanceImages)
+router.delete("/:id/images", verifyUser, can("update"), deleteMaintenanceImage)
 
 // Delete maintenance
 router.delete("/:id", verifyUser, can("delete"), deleteMaintenance)

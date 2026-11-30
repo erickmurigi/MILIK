@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
   ActivityIndicator, Alert, RefreshControl, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,7 +10,10 @@ import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorState } from '../../../../components/ui/PmsStates';
-import { apiError, fmtDate, fmtDateTime, fmtMoney } from '../../../../utils/pmsFormat';
+import PhotoPicker from '../../../../components/ui/PhotoPicker';
+import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
+import { apiError, cleanDecimal, fmtDate, fmtDateTime, fmtMoney } from '../../../../utils/pmsFormat';
+import { uploadImages } from '../../../../utils/uploadImages';
 
 type Maintenance = {
   _id:            string;
@@ -19,10 +22,12 @@ type Maintenance = {
   priority:       string;
   status:         string;
   assignedTo?:    string;
+  serviceProvider?: { _id: string; name: string; category?: string; phone?: string } | null;
   estimatedCost?: number;
   actualCost?:    number;
   scheduledDate?: string;
   completedDate?: string;
+  images?:        string[];
   createdAt:      string;
   updatedAt:      string;
   tenant?: { name?: string; phone?: string; email?: string } | null;
@@ -54,6 +59,24 @@ export default function MaintenanceDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [updating,   setUpdating]   = useState(false);
   const [error,      setError]      = useState<string | null>(null);
+  const [photoBusy,     setPhotoBusy]     = useState(false);
+  const [editingCosts,  setEditingCosts]  = useState(false);
+  const [costEstimate,  setCostEstimate]  = useState('');
+  const [costActual,    setCostActual]    = useState('');
+  const [savingCosts,   setSavingCosts]   = useState(false);
+
+  // Vendor (Service Provider link, falling back to free text where /service-providers
+  // isn't reachable — e.g. the Accounts module isn't enabled on this company).
+  const [editingVendor,       setEditingVendor]       = useState(false);
+  const [savingVendor,        setSavingVendor]        = useState(false);
+  const [providers,           setProviders]           = useState<DropdownItem[]>([]);
+  const [providersAvailable,  setProvidersAvailable]  = useState(true);
+  const [providersLoading,    setProvidersLoading]    = useState(false);
+  const [vendorProviderId,    setVendorProviderId]    = useState('');
+  const [vendorProviderLabel, setVendorProviderLabel] = useState('');
+  const [vendorOpen,          setVendorOpen]          = useState(false);
+  const [vendorFreeText,      setVendorFreeText]      = useState(false);
+  const [vendorAssignedTo,    setVendorAssignedTo]    = useState('');
 
   const load = useCallback(async (mode: 'initial' | 'refresh' | 'silent' = 'initial') => {
     if (mode === 'refresh') setRefreshing(true);
@@ -68,6 +91,88 @@ export default function MaintenanceDetailScreen() {
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
+
+  const addPhotos = async (uris: string[]) => {
+    setPhotoBusy(true);
+    try {
+      const images = await uploadImages(`/maintenances/${id}/images`, uris);
+      setItem(prev => (prev ? { ...prev, images } : prev));
+    } catch (err) {
+      Alert.alert('Could not upload', apiError(err, 'Failed to upload photos.'));
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const removePhoto = async (index: number) => {
+    const url = item?.images?.[index];
+    if (!url) return;
+    setPhotoBusy(true);
+    try {
+      const { data } = await api.delete(`/maintenances/${id}/images`, { data: { url } });
+      setItem(prev => (prev ? { ...prev, images: data?.images ?? prev.images } : prev));
+    } catch (err) {
+      Alert.alert('Could not remove photo', apiError(err, 'Failed to remove photo.'));
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const startEditingCosts = () => {
+    setCostEstimate(item?.estimatedCost ? String(item.estimatedCost) : '');
+    setCostActual(item?.actualCost ? String(item.actualCost) : '');
+    setEditingCosts(true);
+  };
+
+  const saveCosts = async () => {
+    setSavingCosts(true);
+    try {
+      await api.put(`/maintenances/${id}`, {
+        estimatedCost: costEstimate ? Number(costEstimate) : 0,
+        actualCost:    costActual ? Number(costActual) : 0,
+      });
+      setEditingCosts(false);
+      await load('silent');
+    } catch (err) {
+      Alert.alert('Could not save', apiError(err, 'Failed to update costs.'));
+    } finally {
+      setSavingCosts(false);
+    }
+  };
+
+  const startEditingVendor = () => {
+    setVendorProviderId(item?.serviceProvider?._id ?? '');
+    setVendorProviderLabel(item?.serviceProvider?.name ?? '');
+    setVendorAssignedTo(item?.assignedTo ?? '');
+    setVendorFreeText(!item?.serviceProvider && !!item?.assignedTo);
+    setEditingVendor(true);
+    if (providers.length === 0 && providersAvailable) {
+      setProvidersLoading(true);
+      api.get('/service-providers', { params: { active: 'true', limit: 200 } })
+        .then(({ data }) =>
+          setProviders((data.data ?? []).map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category })))
+        )
+        .catch(() => { setProvidersAvailable(false); setVendorFreeText(true); })
+        .finally(() => setProvidersLoading(false));
+    }
+  };
+
+  const saveVendor = async () => {
+    setSavingVendor(true);
+    try {
+      const { data } = await api.put(`/maintenances/${id}`, {
+        serviceProvider: vendorFreeText ? '' : vendorProviderId,
+        assignedTo:      vendorFreeText ? vendorAssignedTo.trim() : '',
+      });
+      setItem(prev => (prev ? { ...prev, serviceProvider: data?.serviceProvider ?? null, assignedTo: data?.assignedTo ?? '' } : prev));
+      setEditingVendor(false);
+      setVendorOpen(false);
+    } catch (err) {
+      Alert.alert('Could not save', apiError(err, 'Failed to update vendor.'));
+    } finally {
+      setSavingVendor(false);
+    }
+  };
 
   const updateStatus = (newStatus: string) => {
     Alert.alert(
@@ -168,10 +273,13 @@ export default function MaintenanceDetailScreen() {
               </View>
             ) : null}
 
-            {item.assignedTo ? (
+            {item.serviceProvider?.name || item.assignedTo ? (
               <View style={styles.infoRow}>
                 <Ionicons name="hammer-outline" size={16} color={Colors.textMuted} />
-                <Text style={styles.infoText}>Assigned: {item.assignedTo}</Text>
+                <Text style={styles.infoText}>
+                  Assigned: {item.serviceProvider?.name || item.assignedTo}
+                  {item.serviceProvider?.category ? ` (${item.serviceProvider.category})` : ''}
+                </Text>
               </View>
             ) : null}
 
@@ -204,9 +312,52 @@ export default function MaintenanceDetailScreen() {
             </View>
           ) : null}
 
-          {hasCosts && (
-            <View style={styles.section}>
+          <View style={styles.section}>
+            <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionTitle}>COSTS</Text>
+              {!editingCosts ? (
+                <TouchableOpacity onPress={startEditingCosts} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <Text style={styles.editLink}>Edit</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            {editingCosts ? (
+              <View style={{ gap: 12 }}>
+                <View style={styles.costInputRow}>
+                  <View style={{ flex: 1, gap: 6 }}>
+                    <Text style={styles.costInputLabel}>Estimated</Text>
+                    <TextInput
+                      style={styles.costInput}
+                      placeholder="0.00"
+                      placeholderTextColor={Colors.textMuted}
+                      value={costEstimate}
+                      onChangeText={(t) => setCostEstimate(cleanDecimal(t))}
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                  <View style={{ flex: 1, gap: 6 }}>
+                    <Text style={styles.costInputLabel}>Actual</Text>
+                    <TextInput
+                      style={styles.costInput}
+                      placeholder="0.00"
+                      placeholderTextColor={Colors.textMuted}
+                      value={costActual}
+                      onChangeText={(t) => setCostActual(cleanDecimal(t))}
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                </View>
+                <View style={styles.costEditActions}>
+                  <TouchableOpacity style={styles.costCancelBtn} onPress={() => setEditingCosts(false)} disabled={savingCosts}>
+                    <Text style={styles.costCancelText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.costSaveBtn} onPress={saveCosts} disabled={savingCosts}>
+                    {savingCosts ? <ActivityIndicator size="small" color={Colors.white} /> : <Text style={styles.costSaveText}>Save</Text>}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : hasCosts ? (
               <View style={styles.costsRow}>
                 {(item.estimatedCost ?? 0) > 0 && (
                   <View style={styles.costCell}>
@@ -221,8 +372,89 @@ export default function MaintenanceDetailScreen() {
                   </View>
                 )}
               </View>
+            ) : (
+              <Text style={styles.noCostsText}>No costs recorded yet</Text>
+            )}
+          </View>
+
+          <View style={styles.section}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>VENDOR</Text>
+              {!editingVendor ? (
+                <TouchableOpacity onPress={startEditingVendor} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <Text style={styles.editLink}>Edit</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
-          )}
+
+            {editingVendor ? (
+              <View style={{ gap: 12 }}>
+                {providersAvailable && !vendorFreeText ? (
+                  <>
+                    <Dropdown
+                      label="Service provider"
+                      placeholder="Select a vendor"
+                      selectedId={vendorProviderId}
+                      selectedLabel={vendorProviderLabel}
+                      items={providers}
+                      loading={providersLoading}
+                      open={vendorOpen}
+                      onToggle={() => setVendorOpen(v => !v)}
+                      onSelect={(it) => { setVendorProviderId(it._id); setVendorProviderLabel(it.label); setVendorOpen(false); }}
+                      onClear={() => { setVendorProviderId(''); setVendorProviderLabel(''); }}
+                      emptyText="No service providers yet"
+                    />
+                    <TouchableOpacity onPress={() => { setVendorFreeText(true); setVendorOpen(false); }}>
+                      <Text style={styles.editLink}>Not listed? Enter a name instead</Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <View style={{ gap: 6 }}>
+                    <Text style={styles.costInputLabel}>Assigned to</Text>
+                    <TextInput
+                      style={styles.costInput}
+                      placeholder="Technician or contractor name"
+                      placeholderTextColor={Colors.textMuted}
+                      value={vendorAssignedTo}
+                      onChangeText={setVendorAssignedTo}
+                      maxLength={80}
+                    />
+                    {providersAvailable ? (
+                      <TouchableOpacity onPress={() => setVendorFreeText(false)}>
+                        <Text style={styles.editLink}>Choose from vendor list instead</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                )}
+                <View style={styles.costEditActions}>
+                  <TouchableOpacity style={styles.costCancelBtn} onPress={() => setEditingVendor(false)} disabled={savingVendor}>
+                    <Text style={styles.costCancelText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.costSaveBtn} onPress={saveVendor} disabled={savingVendor}>
+                    {savingVendor ? <ActivityIndicator size="small" color={Colors.white} /> : <Text style={styles.costSaveText}>Save</Text>}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : item.serviceProvider?.name || item.assignedTo ? (
+              <View style={{ gap: 2 }}>
+                <Text style={styles.description}>{item.serviceProvider?.name || item.assignedTo}</Text>
+                {item.serviceProvider?.phone ? <Text style={styles.noCostsText}>{item.serviceProvider.phone}</Text> : null}
+              </View>
+            ) : (
+              <Text style={styles.noCostsText}>No vendor assigned yet</Text>
+            )}
+          </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>PHOTOS</Text>
+            <PhotoPicker
+              images={item.images ?? []}
+              onAdd={addPhotos}
+              onRemove={removePhoto}
+              busy={photoBusy}
+              label=""
+            />
+          </View>
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>UPDATE STATUS</Text>
@@ -295,6 +527,24 @@ const styles = StyleSheet.create({
 
   section:      { backgroundColor: Colors.white, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 16, gap: 12 },
   sectionTitle: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
+  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  editLink:         { fontSize: 12, fontWeight: '700', color: Colors.primary },
+  noCostsText:      { fontSize: 13, color: Colors.textMuted },
+
+  costInputRow:    { flexDirection: 'row', gap: 12 },
+  costInputLabel:  { fontSize: 11, fontWeight: '700', color: Colors.textMuted },
+  costInput: {
+    backgroundColor: Colors.white, borderRadius: 10, borderWidth: 1.5, borderColor: Colors.border,
+    paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: Colors.text,
+  },
+  costEditActions: { flexDirection: 'row', gap: 10, justifyContent: 'flex-end' },
+  costCancelBtn:   { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10 },
+  costCancelText:  { fontSize: 13, fontWeight: '700', color: Colors.textMuted },
+  costSaveBtn: {
+    backgroundColor: Colors.primary, paddingHorizontal: 20, paddingVertical: 10,
+    borderRadius: 10, minWidth: 72, alignItems: 'center',
+  },
+  costSaveText: { fontSize: 13, fontWeight: '700', color: Colors.white },
   description:  { fontSize: 14, color: Colors.text, lineHeight: 22 },
 
   costsRow:       { flexDirection: 'row' },

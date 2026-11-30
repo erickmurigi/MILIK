@@ -13,6 +13,7 @@ import { postReversal } from "../../services/ledgerPostingService.js";
 import { createError } from "../../utils/error.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { round2 } from "../../utils/math.js";
+import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -24,6 +25,12 @@ const normalizeDate = (value, fallback = new Date()) => {
 const startOfDay = (value) => {
   const d = normalizeDate(value);
   d.setHours(0, 0, 0, 0);
+  return d;
+};
+
+const endOfDay = (value) => {
+  const d = normalizeDate(value);
+  d.setHours(23, 59, 59, 999);
   return d;
 };
 
@@ -830,12 +837,23 @@ export const processLatePenalties = async (req, res, next) => {
       .populate("items.penaltyInvoice", "invoiceNumber amount status")
       .lean();
 
+    const processedCount = results.filter((row) => row.status === "processed").length;
+    if (processedCount > 0) {
+      resolveUsersWithModuleAccess(businessId, "propertyMgmt")
+        .then((userIds) => sendPushToUsers(userIds, {
+          title: "Late penalties processed",
+          body: `${processedCount} penalty invoice${processedCount === 1 ? "" : "s"} raised (KES ${round2(batch.totalPenaltyAmount).toLocaleString()}) — ${rule.ruleName}`,
+          data: { type: "late_penalty_batch_completed", batchId: String(batch._id) },
+        }))
+        .catch(() => {});
+    }
+
     return res.status(201).json({
       message: "Late penalties processed successfully.",
       batch: savedBatch,
       summary: {
         selectedCount: rowsToProcess.length,
-        processedCount: results.filter((row) => row.status === "processed").length,
+        processedCount,
         duplicateCount: results.filter((row) => row.status === "duplicate").length,
         failedCount: results.filter((row) => row.status === "failed").length,
         totalPenaltyAmount: batch.totalPenaltyAmount,
@@ -849,17 +867,36 @@ export const processLatePenalties = async (req, res, next) => {
 export const getLatePenaltyBatches = async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
-    const rows = await LatePenaltyBatch.find({ business: businessId })
-      .populate("rule", "ruleName")
-      .populate("processedBy", "surname otherNames email")
-      .populate("items.sourceInvoice", "invoiceNumber amount status category")
-      .populate("items.penaltyInvoice", "invoiceNumber amount status category")
-      .populate("items.tenant", "name tenantCode")
-      .populate("items.property", "propertyName propertyCode")
-      .populate("items.unit", "unitNumber")
-      .sort({ runDate: -1, createdAt: -1 })
-      .limit(50)
-      .lean();
+
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const skip = (page - 1) * limit;
+
+    const filter = { business: businessId };
+    if (req.query.status) filter.status = req.query.status;
+    if (req.query.rule && isValidObjectId(req.query.rule)) filter.rule = req.query.rule;
+    if (req.query.property && isValidObjectId(req.query.property)) filter["items.property"] = req.query.property;
+    if (req.query.dateFrom || req.query.dateTo) {
+      filter.runDate = {};
+      if (req.query.dateFrom) filter.runDate.$gte = startOfDay(req.query.dateFrom);
+      if (req.query.dateTo) filter.runDate.$lte = endOfDay(req.query.dateTo);
+    }
+
+    const [rows, total] = await Promise.all([
+      LatePenaltyBatch.find(filter)
+        .populate("rule", "ruleName")
+        .populate("processedBy", "surname otherNames email")
+        .populate("items.sourceInvoice", "invoiceNumber amount status category")
+        .populate("items.penaltyInvoice", "invoiceNumber amount status category")
+        .populate("items.tenant", "name tenantCode")
+        .populate("items.property", "propertyName propertyCode")
+        .populate("items.unit", "unitNumber")
+        .sort({ runDate: -1, createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      LatePenaltyBatch.countDocuments(filter),
+    ]);
 
     // Batch-check invoice statuses across all batches — one query instead of one per batch
     const allLinkedInvoiceIds = [
@@ -899,7 +936,10 @@ export const getLatePenaltyBatches = async (req, res, next) => {
       return { ...row, canDeleteBatch: deleteBlockers.length === 0, deleteBlockers };
     });
 
-    return res.status(200).json({ batches: hydratedRows });
+    return res.status(200).json({
+      batches: hydratedRows,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    });
   } catch (error) {
     next(error);
   }
