@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,8 +10,9 @@ import MilikLoader from '../../../components/ui/MilikLoader';
 import { ErrorBanner, ErrorState } from '../../../components/ui/PmsStates';
 import { useReloadOnFocus } from '../../../hooks/usePmsList';
 import { useSaleSettings } from '../../../hooks/useSaleSettings';
-import { fmtDate, fmtKES } from '../../../utils/pmsFormat';
+import { fmtDate, fmtKES, apiError } from '../../../utils/pmsFormat';
 import { DEAL_STATUS_STYLE, SBG, SC, humanize, refName, saleError } from '../../../utils/sales';
+import { sharePdf, printPdf } from '../../../utils/pdfActions';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -83,6 +84,22 @@ export default function SalesDashboardScreen() {
 
   const go = (path: string) => router.push(path as any);
 
+  const [pdfBusy, setPdfBusy] = useState<'share' | 'print' | null>(null);
+  const onSharePdf = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('share');
+    try { await sharePdf('/sale/reports/pdf/receivables', 'receivables-aging.pdf'); }
+    catch (err) { Alert.alert('Could not share report', apiError(err, 'Failed to prepare the PDF.')); }
+    finally { setPdfBusy(null); }
+  }, [pdfBusy]);
+  const onPrintPdf = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('print');
+    try { await printPdf('/sale/reports/pdf/receivables', 'receivables-aging.pdf'); }
+    catch (err) { Alert.alert('Could not print report', apiError(err, 'Failed to prepare the PDF.')); }
+    finally { setPdfBusy(null); }
+  }, [pdfBusy]);
+
   if (loading && !dash) {
     return <SafeAreaView style={styles.safe} edges={['bottom']}><MilikLoader fullscreen /></SafeAreaView>;
   }
@@ -151,6 +168,18 @@ export default function SalesDashboardScreen() {
               </Text>
             </View>
           </View>
+          {receivable ? (
+            <View style={styles.heroPdfRow}>
+              <TouchableOpacity style={styles.heroPdfBtn} onPress={onSharePdf} disabled={!!pdfBusy}>
+                <Ionicons name="share-outline" size={14} color="#fff" />
+                <Text style={styles.heroPdfTxt}>{pdfBusy === 'share' ? 'Preparing…' : 'Share Receivables PDF'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.heroPdfBtn} onPress={onPrintPdf} disabled={!!pdfBusy}>
+                <Ionicons name="print-outline" size={14} color="#fff" />
+                <Text style={styles.heroPdfTxt}>{pdfBusy === 'print' ? 'Preparing…' : 'Print'}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
 
         {/* Stat cards */}
@@ -274,8 +303,12 @@ export default function SalesDashboardScreen() {
         <View style={{ gap: 8 }}>
           {([
             { label: T.saleLeads,    icon: 'people-outline',    route: '/sales/leads',    color: '#1D4ED8' },
+            { label: T.saleOffers,   icon: 'pricetag-outline',  route: '/sales/offers',   color: '#D97706' },
             { label: T.saleDeals,    icon: 'briefcase-outline', route: '/sales/deals',    color: SC        },
             { label: T.saleListings, icon: 'home-outline',      route: '/sales/listings', color: '#065F46' },
+            { label: T.saleBuyers,   icon: 'person-outline',    route: '/sales/buyers',   color: '#7C3AED' },
+            { label: T.saleAgents,   icon: 'ribbon-outline',    route: '/sales/agents',   color: '#0E7490' },
+            { label: 'Reports',      icon: 'bar-chart-outline', route: '/sales/reports',  color: '#334155' },
           ] as { label: string; icon: Icon; route: string; color: string }[]).map(a => (
             <TouchableOpacity key={a.route} style={styles.actionCard} onPress={() => go(a.route)} activeOpacity={0.75}>
               <View style={[styles.actionIcon, { backgroundColor: a.color + '12' }]}>
@@ -307,6 +340,10 @@ const styles = StyleSheet.create({
   heroStat:    { flex: 1 },
   heroStatVal: { fontSize: 15, fontWeight: '900', color: '#fff' },
   heroStatLbl: { fontSize: 10, color: 'rgba(255,255,255,0.65)', marginTop: 2, fontWeight: '500' },
+
+  heroPdfRow: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  heroPdfBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 10, paddingVertical: 8 },
+  heroPdfTxt: { fontSize: 11, fontWeight: '700', color: '#fff' },
 
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   statCard: {

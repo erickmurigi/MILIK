@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Image, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSelector } from 'react-redux';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
+import PhotoPicker from '../../../../components/ui/PhotoPicker';
 import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
+import { uploadImages } from '../../../../utils/uploadImages';
 import { fmtDate, fmtKES, fmtNumber } from '../../../../utils/pmsFormat';
 import { LISTING_STATUS_STYLE, SBG, SC, humanize, refName, saleError } from '../../../../utils/sales';
+import { API_BASE_URL } from '../../../../constants';
+import type { RootState } from '../../../../redux/store';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -36,16 +41,20 @@ type Listing = {
   project?:       { name?: string; projectNumber?: string } | null;
   effectiveAgent?: { fullName?: string; phone?: string } | null;
   agentInherited?: boolean;
+  images?:        string[];
 };
 
 export default function ListingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
   const { terms: T } = useSaleSettings();
+  const authToken = useSelector((s: RootState) => s.auth.token);
 
   const [listing,    setListing]    = useState<Listing | null>(null);
   const [loading,    setLoading]    = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error,      setError]      = useState<string | null>(null);
+  const [photoBusy,  setPhotoBusy]  = useState(false);
   const reqRef = useRef(0);
   const termRef = useRef(T);
   termRef.current = T;
@@ -67,6 +76,26 @@ export default function ListingDetailScreen() {
   }, [id]);
 
   useEffect(() => { load('initial'); }, [load]);
+
+  const addPhotos = async (uris: string[]) => {
+    setPhotoBusy(true);
+    try {
+      const images = await uploadImages(`/sale/listings/${id}/images`, uris);
+      setListing(prev => (prev ? { ...prev, images } : prev));
+    } catch (err) {
+      Alert.alert('Not uploaded', saleError(err, 'Failed to upload photos.'));
+    } finally { setPhotoBusy(false); }
+  };
+
+  const removePhoto = async (url: string) => {
+    setPhotoBusy(true);
+    try {
+      const { data } = await api.delete(`/sale/listings/${id}/images`, { data: { url } });
+      setListing(prev => (prev ? { ...prev, images: Array.isArray(data?.images) ? data.images : prev.images } : prev));
+    } catch (err) {
+      Alert.alert('Not removed', saleError(err, 'Failed to remove this photo.'));
+    } finally { setPhotoBusy(false); }
+  };
 
   if (loading && !listing) return <MilikLoader fullscreen />;
   if (!listing) {
@@ -132,7 +161,63 @@ export default function ListingDetailScreen() {
             </View>
           </View>
         ) : null}
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>PHOTOS</Text>
+          {(listing.images ?? []).length > 0 ? (
+            <View style={styles.photoGrid}>
+              {(listing.images ?? []).map(path => {
+                const uri = `${API_BASE_URL}${path}`;
+                return (
+                  <View key={path} style={styles.photoWrap}>
+                    <Image
+                      source={{ uri, headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined }}
+                      style={styles.photo}
+                    />
+                    {!photoBusy ? (
+                      <TouchableOpacity
+                        style={styles.photoRemove}
+                        onPress={() => removePhoto(path)}
+                        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                      >
+                        <Ionicons name="close-circle" size={20} color="#DC2626" />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+          <PhotoPicker
+            images={[]}
+            onAdd={addPhotos}
+            max={Math.max(0, 10 - (listing.images ?? []).length)}
+            label=""
+            busy={photoBusy}
+          />
+        </View>
       </ScrollView>
+
+      {['available', 'reserved'].includes(listing.status) ? (
+        <View style={styles.actionsWrap}>
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.actionBtnSecondary]}
+            onPress={() => router.push(`/sales/offers/new?listing=${listing._id}` as any)}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="pricetag-outline" size={18} color={SC} />
+            <Text style={[styles.actionTxt, styles.actionTxtSecondary]}>Make an {T.saleOffer}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.actionBtn}
+            onPress={() => router.push(`/sales/deals/new?listing=${listing._id}` as any)}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="briefcase-outline" size={18} color="#fff" />
+            <Text style={styles.actionTxt}>Create {T.saleDeal}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -175,4 +260,18 @@ const styles = StyleSheet.create({
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip:     { backgroundColor: '#F1F5F9', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 },
   chipTxt:  { fontSize: 12, fontWeight: '600', color: '#475569' },
+
+  photoGrid:   { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  photoWrap:   { width: 76, height: 76 },
+  photo:       { width: '100%', height: '100%', borderRadius: 12, backgroundColor: '#F1F5F9' },
+  photoRemove: { position: 'absolute', top: -6, right: -6, backgroundColor: '#fff', borderRadius: 10 },
+
+  actionsWrap: { flexDirection: 'row', gap: 10, borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16 },
+  actionBtn: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    backgroundColor: SC, borderRadius: 14, paddingVertical: 14,
+  },
+  actionBtnSecondary: { backgroundColor: '#fff', borderWidth: 1.5, borderColor: SC },
+  actionTxt:          { fontSize: 14, fontWeight: '800', color: '#fff' },
+  actionTxtSecondary: { color: SC },
 });

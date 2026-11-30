@@ -15,12 +15,16 @@ export type SaleSettingsData = {
   sources: Choice[];
   /** Company wording for Deal / Buyer / Listing ... */
   terms:   SaleTerms;
+  /** "on_save" (default — every payment confirms immediately) or "on_review" (payments land as
+   * "pending" until someone with sale-payments.process confirms them — see SaleSettings.js). */
+  paymentConfirmation: 'on_save' | 'on_review';
 };
 
 const FALLBACK: SaleSettingsData = {
   stages:  DEFAULT_LEAD_STAGES.map(v => ({ value: v, label: humanize(v) })),
   sources: DEFAULT_LEAD_SOURCES.map(v => ({ value: v, label: humanize(v) })),
   terms:   resolveTerms(null),
+  paymentConfirmation: 'on_save',
 };
 
 const TTL = 5 * 60_000;
@@ -49,6 +53,7 @@ async function fetchSettings(companyId: string): Promise<{ data: SaleSettingsDat
       stages:  stages.length  ? stages  : FALLBACK.stages,
       sources: sources.length ? sources : FALLBACK.sources,
       terms:   resolveTerms(company.status === 'fulfilled' ? company.value.data?.terminology : null),
+      paymentConfirmation: s?.paymentConfirmation === 'on_review' ? 'on_review' : 'on_save',
     },
   };
 }

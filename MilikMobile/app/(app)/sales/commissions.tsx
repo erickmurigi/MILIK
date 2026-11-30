@@ -1,14 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import MilikLoader from '../../../components/ui/MilikLoader';
 import { ErrorBanner, ErrorState } from '../../../components/ui/PmsStates';
 import { usePmsList, useReloadOnFocus } from '../../../hooks/usePmsList';
-import { fmtDate, fmtKES } from '../../../utils/pmsFormat';
+import { fmtDate, fmtKES, apiError } from '../../../utils/pmsFormat';
 import { SBG, SC, pageOf, refName } from '../../../utils/sales';
+import { sharePdf, printPdf } from '../../../utils/pdfActions';
 
 type Commission = {
   _id: string;
@@ -48,6 +49,22 @@ export default function CommissionsDueScreen() {
 
   const totalDue = list.items.reduce((s, c) => s + Number(c.commissionAmount || 0), 0);
 
+  const [pdfBusy, setPdfBusy] = useState<'share' | 'print' | null>(null);
+  const onShare = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('share');
+    try { await sharePdf('/sale/reports/pdf/commissions', 'commissions.pdf'); }
+    catch (err) { Alert.alert('Could not share report', apiError(err, 'Failed to prepare the PDF.')); }
+    finally { setPdfBusy(null); }
+  }, [pdfBusy]);
+  const onPrint = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('print');
+    try { await printPdf('/sale/reports/pdf/commissions', 'commissions.pdf'); }
+    catch (err) { Alert.alert('Could not print report', apiError(err, 'Failed to prepare the PDF.')); }
+    finally { setPdfBusy(null); }
+  }, [pdfBusy]);
+
   const renderItem = ({ item }: { item: Commission }) => {
     const st = STATUS_STYLE[item.status] ?? STATUS_STYLE.pending;
     return (
@@ -82,6 +99,17 @@ export default function CommissionsDueScreen() {
             <Text style={[styles.tabTxt, statusFilter === t.key && styles.tabTxtActive]}>{t.label}</Text>
           </TouchableOpacity>
         ))}
+      </View>
+
+      <View style={styles.pdfRow}>
+        <TouchableOpacity style={styles.pdfBtn} onPress={onShare} disabled={!!pdfBusy}>
+          <Ionicons name="share-outline" size={14} color={SC} />
+          <Text style={styles.pdfBtnTxt}>{pdfBusy === 'share' ? 'Preparing…' : 'Share PDF'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.pdfBtn} onPress={onPrint} disabled={!!pdfBusy}>
+          <Ionicons name="print-outline" size={14} color={SC} />
+          <Text style={styles.pdfBtnTxt}>{pdfBusy === 'print' ? 'Preparing…' : 'Print'}</Text>
+        </TouchableOpacity>
       </View>
 
       {list.loading ? <MilikLoader fullscreen /> : list.error && list.items.length === 0 ? (
@@ -126,6 +154,10 @@ const styles = StyleSheet.create({
   tabActive:   { backgroundColor: SC, borderColor: SC },
   tabTxt:      { fontSize: 12, fontWeight: '600', color: '#475569' },
   tabTxtActive:{ color: '#fff' },
+
+  pdfRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
+  pdfBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, paddingVertical: 7, backgroundColor: '#fff' },
+  pdfBtnTxt: { fontSize: 11, fontWeight: '700', color: SC },
 
   list: { paddingHorizontal: 16, paddingBottom: 40 },
 

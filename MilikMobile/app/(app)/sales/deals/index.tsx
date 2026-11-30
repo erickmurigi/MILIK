@@ -163,6 +163,10 @@ export default function DealsScreen() {
           />
         </>
       )}
+
+      <TouchableOpacity style={styles.fab} onPress={() => router.push('/sales/deals/new' as any)} activeOpacity={0.85}>
+        <Ionicons name="add" size={26} color="#fff" />
+      </TouchableOpacity>
     </SafeAreaView>
   );
 }
@@ -211,4 +215,12 @@ const styles = StyleSheet.create({
   paidTxt:    { fontSize: 12, color: '#64748B' },
   balTxt:     { fontSize: 12, color: '#64748B' },
   closing:    { fontSize: 11, color: '#94A3B8', marginTop: -4 },
+
+  fab: {
+    position: 'absolute', bottom: 28, right: 20,
+    width: 56, height: 56, borderRadius: 28, backgroundColor: SC,
+    alignItems: 'center', justifyContent: 'center',
+    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25, shadowRadius: 8, elevation: 8,
+  },
 });

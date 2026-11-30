@@ -119,6 +119,16 @@ export const PAYMENT_METHOD_LABEL: Record<string, string> = {
   cash: 'Cash', mpesa: 'M-Pesa', bank_transfer: 'Bank Transfer', cheque: 'Cheque', other: 'Other',
 };
 
+/** SaleDeal.paymentPlan — drives whether an Expected Closing Date is asked for (cash deals skip it). */
+export const PAYMENT_PLANS = ['cash', 'installment', 'mortgage', 'off_plan'] as const;
+
+/** SaleDeal.legalStatus.status — a dedicated, audited field; never inferred from any other action. */
+export const LEGAL_STATUSES = ['not_prepared', 'under_preparation', 'sent_to_customer', 'pending_signature', 'signed_confirmed', 'cancelled'] as const;
+export const LEGAL_STATUS_LABEL: Record<string, string> = {
+  not_prepared: 'Not Prepared', under_preparation: 'Under Preparation', sent_to_customer: 'Sent to Customer',
+  pending_signature: 'Pending Signature', signed_confirmed: 'Signed & Confirmed', cancelled: 'Cancelled',
+};
+
 /** Money still owed on a deal (never negative). */
 export const dealBalance = (d: { agreedPrice?: number; totalPaid?: number; balance?: number } | null | undefined): number =>
   Math.max(0, Number(d?.balance ?? (Number(d?.agreedPrice || 0) - Number(d?.totalPaid || 0))));
@@ -137,4 +147,42 @@ export const LISTING_STATUS_STYLE: Record<string, { bg: string; color: string; l
   under_contract: { bg: '#DBEAFE', color: '#1D4ED8', label: 'Under Contract' },
   sold:           { bg: '#F1F5F9', color: '#64748B', label: 'Sold'           },
   withdrawn:      { bg: '#FEE2E2', color: '#DC2626', label: 'Withdrawn'      },
+};
+
+// ─── Offers ────────────────────────────────────────────────────────────────────
+
+/** SaleOffer.status. */
+export const OFFER_STATUSES = ['pending', 'negotiating', 'accepted', 'rejected', 'expired', 'withdrawn'] as const;
+
+export const OFFER_STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
+  pending:     { bg: '#FEF3C7', color: '#D97706', label: 'Pending'     },
+  negotiating: { bg: '#FFEDD5', color: '#EA580C', label: 'Negotiating' },
+  accepted:    { bg: '#D1FAE5', color: '#065F46', label: 'Accepted'    },
+  rejected:    { bg: '#FEE2E2', color: '#DC2626', label: 'Rejected'    },
+  expired:     { bg: '#F1F5F9', color: '#64748B', label: 'Expired'     },
+  withdrawn:   { bg: '#F1F5F9', color: '#64748B', label: 'Withdrawn'   },
+};
+
+/**
+ * Server-enforced offer status transitions (offersController.js's OFFER_TRANSITIONS) — mirrored
+ * here only to drive which buttons the status action-bar shows; the server remains the real gate.
+ */
+export const OFFER_TRANSITIONS: Record<string, string[]> = {
+  pending:     ['negotiating', 'accepted', 'rejected', 'expired', 'withdrawn'],
+  negotiating: ['accepted', 'rejected', 'expired', 'withdrawn'],
+  accepted:    ['withdrawn'],
+  rejected:    [],
+  expired:     [],
+  withdrawn:   [],
+};
+
+// ─── Buyers ────────────────────────────────────────────────────────────────────
+
+/** SaleBuyer.kycStatus — changed through the same generic PUT /sale/buyers/:id as every other field. */
+export const KYC_STATUSES = ['pending', 'verified', 'rejected'] as const;
+
+export const KYC_STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
+  pending:  { bg: '#FEF3C7', color: '#D97706', label: 'Pending'  },
+  verified: { bg: '#D1FAE5', color: '#065F46', label: 'Verified' },
+  rejected: { bg: '#FEE2E2', color: '#DC2626', label: 'Rejected' },
 };

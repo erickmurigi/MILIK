@@ -92,6 +92,14 @@ export default function LeadDetailScreen() {
   const [idNumber,     setIdNumber]     = useState('');
   const [converting,   setConverting]   = useState(false);
 
+  // Convert-to-offer sheet
+  const [offerModal,     setOfferModal]     = useState(false);
+  const [offerListings,  setOfferListings]  = useState<{ _id: string; title: string; listingNumber?: string; askingPrice?: number }[]>([]);
+  const [offerListingId, setOfferListingId] = useState('');
+  const [offerAmount,    setOfferAmount]    = useState('');
+  const [offerValidity,  setOfferValidity]  = useState('');
+  const [convertingOffer, setConvertingOffer] = useState(false);
+
   // Activity sheet
   const [actModal,   setActModal]   = useState(false);
   const [actType,    setActType]    = useState<string>('call');
@@ -158,6 +166,35 @@ export default function LeadDetailScreen() {
     } catch (err) {
       Alert.alert('Not converted', saleError(err, `Failed to convert the ${T.saleLead.toLowerCase()}.`));
     } finally { busyRef.current = false; setConverting(false); }
+  };
+
+  const openOfferModal = () => {
+    setOfferListingId(''); setOfferAmount(''); setOfferValidity('');
+    setOfferModal(true);
+    if (!offerListings.length) {
+      api.get('/sale/listings', { params: { status: 'available', limit: 100 } })
+        .then(({ data }) => setOfferListings(Array.isArray(data?.data) ? data.data : []))
+        .catch(() => {});
+    }
+  };
+
+  const convertToOffer = async () => {
+    if (busyRef.current || !offerListingId || !offerAmount.trim()) return;
+    busyRef.current = true; setConvertingOffer(true);
+    try {
+      const { data } = await api.post(`/sale/leads/${id}/convert-to-offer`, {
+        listing: offerListingId,
+        offerAmount: Number(offerAmount),
+        validityDate: offerValidity || null,
+        agent: lead?.assignedAgent ? (lead.assignedAgent as any)._id : undefined,
+      });
+      setOfferModal(false);
+      const offerId = data?.offer?._id;
+      if (offerId) router.push(`/sales/offers/${offerId}` as any);
+      else await load('silent');
+    } catch (err) {
+      Alert.alert('Not converted', saleError(err, `Failed to create an ${T.saleOffer.toLowerCase()}.`));
+    } finally { busyRef.current = false; setConvertingOffer(false); }
   };
 
   const openActivity = () => {
@@ -321,18 +358,24 @@ export default function LeadDetailScreen() {
       </ScrollView>
 
       {/* Action bar */}
-      {!converted && (
-        <View style={styles.actionsWrap}>
+      <View style={styles.actionsWrap}>
+        {!converted ? (
           <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#fff', borderWidth: 1.5, borderColor: SC }]} onPress={openStatus} activeOpacity={0.85}>
             <Ionicons name="swap-horizontal-outline" size={16} color={SC} />
             <Text style={[styles.actionTxt, { color: SC }]}>Change status</Text>
           </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#fff', borderWidth: 1.5, borderColor: SC }]} onPress={openOfferModal} activeOpacity={0.85}>
+          <Ionicons name="pricetag-outline" size={16} color={SC} />
+          <Text style={[styles.actionTxt, { color: SC }]}>{T.saleOffer}</Text>
+        </TouchableOpacity>
+        {!converted ? (
           <TouchableOpacity style={[styles.actionBtn, { backgroundColor: SC }]} onPress={() => setConvertModal(true)} activeOpacity={0.85}>
             <Ionicons name="person-add-outline" size={16} color="#fff" />
             <Text style={styles.actionTxt}>Convert to {T.saleBuyer}</Text>
           </TouchableOpacity>
-        </View>
-      )}
+        ) : null}
+      </View>
 
       {/* Status sheet */}
       <Modal visible={statusModal} animationType="slide" transparent onRequestClose={() => !savingStatus && setStatusModal(false)}>
@@ -379,6 +422,52 @@ export default function LeadDetailScreen() {
             <TouchableOpacity style={[styles.submitBtn, converting && { opacity: 0.6 }]} onPress={convert} disabled={converting} activeOpacity={0.85}>
               {converting ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Convert to {T.saleBuyer}</Text>}
             </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Convert-to-offer sheet */}
+      <Modal visible={offerModal} animationType="slide" transparent onRequestClose={() => !convertingOffer && setOfferModal(false)}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => !convertingOffer && setOfferModal(false)} />
+          <View style={[styles.sheet, { maxHeight: height * 0.85 }]}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <Text style={styles.sheetTitle}>Make an {T.saleOffer.toLowerCase()}</Text>
+              <Text style={styles.sheetText}>
+                Creates an {T.saleOffer.toLowerCase()} for {lead.fullName}
+                {!converted ? ` — this also converts the ${T.saleLead.toLowerCase()} to a ${T.saleBuyer.toLowerCase()}.` : '.'}
+              </Text>
+
+              <Text style={styles.label}>{T.saleListing}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 12, flexGrow: 0 }}>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {offerListings.length === 0 ? (
+                    <Text style={styles.emptyTxt}>Loading available {T.saleListings.toLowerCase()}…</Text>
+                  ) : offerListings.map(l => (
+                    <TouchableOpacity key={l._id} style={[styles.chip, offerListingId === l._id && styles.chipActive]} onPress={() => setOfferListingId(l._id)}>
+                      <Text style={[styles.chipTxt, offerListingId === l._id && styles.chipTxtActive]} numberOfLines={1}>
+                        {l.listingNumber || l.title}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </ScrollView>
+
+              <Text style={styles.label}>Offer amount (KES)</Text>
+              <TextInput style={[styles.input, { marginBottom: 10 }]} value={offerAmount} onChangeText={setOfferAmount}
+                keyboardType="numeric" placeholder="0" placeholderTextColor="#94A3B8" />
+
+              <View style={{ marginBottom: 16 }}>
+                <DateField label="VALID UNTIL" value={offerValidity} onChange={setOfferValidity} optional />
+              </View>
+
+              <TouchableOpacity
+                style={[styles.submitBtn, (convertingOffer || !offerListingId || !offerAmount.trim()) && { opacity: 0.6 }]}
+                onPress={convertToOffer} disabled={convertingOffer || !offerListingId || !offerAmount.trim()} activeOpacity={0.85}
+              >
+                {convertingOffer ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Create {T.saleOffer.toLowerCase()}</Text>}
+              </TouchableOpacity>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
