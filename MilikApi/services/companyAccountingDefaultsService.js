@@ -82,6 +82,17 @@ const ACCOUNTING_DEFAULT_KEYS = {
       { nameRegex: "other income", type: "income" },
     ],
   },
+  otherDepositIncomeAccount: {
+    label: "Other Deposit Income Account",
+    allowedTypes: ["income"],
+    fallbackCandidates: [
+      { nameRegex: "^other deposit income$", type: "income" },
+      { nameRegex: "other deposit", type: "income" },
+      { nameRegex: "^other property income$", type: "income" },
+      { nameRegex: "other property income", type: "income" },
+      { nameRegex: "other income", type: "income" },
+    ],
+  },
   accountsPayableAccount: {
     label: "Accounts Payable (supplier vouchers)",
     allowedTypes: ["liability"],

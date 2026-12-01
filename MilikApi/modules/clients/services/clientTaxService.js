@@ -2,9 +2,12 @@
 // (CompanySettings.taxCodes via services/taxCalculationService.js), so client invoices honour
 // zero-rated / exempt / custom-rate codes instead of a flat vatRate.
 //
-// Unlike tenant invoices, the PMS "taxSettings.enabled" switch is NOT consulted: that flag decides
-// whether rent/utility charges are taxable, while client service invoices have always carried VAT
-// (the old flat vatRate defaulted to 16). A line opts out with taxCodeKey "no_tax"/"vat_exempt".
+// Unlike tenant invoices, the PMS "taxSettings.enabled" switch is NOT consulted here: that flag
+// (and its rent/utility/penalty/deposit breakdown) is shaped around PMS charge categories that
+// don't include client contracts. What DOES now flow through correctly is defaultCodeKey below —
+// Company.taxRegime (VAT/VAT Exempt/No Tax) seeds CompanySettings.taxSettings.defaultTaxCodeKey
+// (controllers/company.js), so a "No Tax" company's client invoices default to "no_tax" lines too,
+// not a hardcoded "vat_standard". A line still always opts in/out explicitly via taxCodeKey.
 import { getCompanyTaxConfiguration, resolveTaxCode, DEFAULT_TAX_CODES } from "../../../services/taxCalculationService.js";
 import { createError } from "../../../utils/error.js";
 

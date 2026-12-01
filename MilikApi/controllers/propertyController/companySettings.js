@@ -1,4 +1,5 @@
 import CompanySettings from "../../models/CompanySettings.js";
+import Company from "../../models/Company.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import mongoose from "mongoose";
 import { createError } from "../../utils/error.js";
@@ -14,8 +15,10 @@ import { ensureSystemChartOfAccounts } from "../../services/chartOfAccountsServi
 import {
   DEFAULT_TAX_CODES,
   DEFAULT_TAX_SETTINGS,
+  buildTaxSettingsForRegime,
   normalizeCompanyTaxConfiguration,
 } from "../../services/taxCalculationService.js";
+import { normalizeCompanyTaxRegime } from "../../utils/companyModules.js";
 import {
   DEFAULT_BILLING_PERIODS,
   buildBillingPeriodRecord,
@@ -143,16 +146,68 @@ const findCompanySettings = (companyId) => CompanySettings.findOne({ company: co
 const createSettingsIfMissing = (companyId) =>
   CompanySettings.findOneAndUpdate({ company: companyId }, { $setOnInsert: { company: companyId } }, { upsert: true, new: true });
 
-const buildDefaultTaxConfiguration = () => ({
-  taxSettings: {
-    ...DEFAULT_TAX_SETTINGS,
-    invoiceTaxabilityByCategory: { ...DEFAULT_TAX_SETTINGS.invoiceTaxabilityByCategory },
-  },
-  taxCodes: DEFAULT_TAX_CODES.map((code) => ({
-    _id: new mongoose.Types.ObjectId(),
-    ...code,
-  })),
-});
+// `taxRegime` is the company profile's simple VAT / VAT Exempt / No Tax picker (Company.taxRegime) —
+// when given, it decides {enabled, defaultTaxCodeKey, invoiceTaxableByDefault} here instead of this
+// engine's own hardcoded fallback (VAT standard, but disabled), so a company's very first settings
+// document actually reflects what was chosen at registration.
+const buildDefaultTaxConfiguration = (taxRegime) => {
+  const regimeDefaults = taxRegime ? buildTaxSettingsForRegime(normalizeCompanyTaxRegime(taxRegime)) : {};
+  return {
+    taxSettings: {
+      ...DEFAULT_TAX_SETTINGS,
+      ...regimeDefaults,
+      invoiceTaxabilityByCategory: { ...DEFAULT_TAX_SETTINGS.invoiceTaxabilityByCategory },
+    },
+    taxCodes: DEFAULT_TAX_CODES.map((code) => ({
+      _id: new mongoose.Types.ObjectId(),
+      ...code,
+      isDefault: regimeDefaults.defaultTaxCodeKey ? code.key === regimeDefaults.defaultTaxCodeKey : code.isDefault,
+    })),
+  };
+};
+
+// The full set of defaults a brand-new company's settings document gets — used both the first time
+// anything asks for Settings (see getCompanySettings below) and eagerly right after a company is
+// registered (controllers/company.js createCompany), so PMS tax resolution (which reads
+// CompanySettings directly, not through getCompanySettings) honours the chosen regime immediately
+// rather than only once someone opens the Settings page.
+export const buildDefaultCompanySettingsData = (companyId, { taxRegime } = {}) => {
+  const defaults = buildDefaultTaxConfiguration(taxRegime);
+  const defaultMaintenanceCategoryId = new mongoose.Types.ObjectId();
+  const defaultSuppliesCategoryId = new mongoose.Types.ObjectId();
+  return {
+    company: companyId,
+    utilityTypes: [
+      { _id: new mongoose.Types.ObjectId(), name: "Electricity", category: "utility" },
+      { _id: new mongoose.Types.ObjectId(), name: "Water", category: "utility" },
+      { _id: new mongoose.Types.ObjectId(), name: "Garbage", category: "service_charge" },
+      { _id: new mongoose.Types.ObjectId(), name: "Security", category: "service_charge" },
+    ],
+    billingPeriods: DEFAULT_BILLING_PERIODS.map((period) =>
+      buildBillingPeriodRecord({
+        _id: new mongoose.Types.ObjectId(),
+        ...period,
+      })
+    ),
+    commissions: [{ _id: new mongoose.Types.ObjectId(), name: "Default", percentage: 10, applicableTo: "rent" }],
+    expenseCategories: [
+      { _id: defaultMaintenanceCategoryId, name: "Maintenance" },
+      { _id: defaultSuppliesCategoryId, name: "Supplies" },
+    ],
+    expenseItems: [
+      { _id: new mongoose.Types.ObjectId(), name: "Maintenance", category: defaultMaintenanceCategoryId },
+      { _id: new mongoose.Types.ObjectId(), name: "Cleaning", category: defaultSuppliesCategoryId },
+      { _id: new mongoose.Types.ObjectId(), name: "Repairs", category: defaultMaintenanceCategoryId },
+    ],
+    depositTypes: DEFAULT_DEPOSIT_TYPES.map((item) => ({
+      _id: new mongoose.Types.ObjectId(),
+      ...item,
+      isActive: true,
+    })),
+    taxSettings: defaults.taxSettings,
+    taxCodes: defaults.taxCodes,
+  };
+};
 
 const ensureSettingsTaxConfiguration = (settings) => {
   if (!settings) return settings;
@@ -181,6 +236,7 @@ const ACCOUNTING_DEFAULT_FIELDS = [
   "depositLiabilityAccount",
   "managementCommissionIncomeAccount",
   "leaseAgreementFeeIncomeAccount",
+  "otherDepositIncomeAccount",
   "accountsPayableAccount",
 ];
 
@@ -291,43 +347,11 @@ export const getCompanySettings = async (req, res, next) => {
     let settings = await findCompanySettings(businessId);
 
     if (!settings) {
-      const defaults = buildDefaultTaxConfiguration();
-      // Default expense items need real category records to point at (category is an ObjectId into
-      // expenseCategories, not a fixed string, since expense categories became admin-configurable).
-      const defaultMaintenanceCategoryId = new mongoose.Types.ObjectId();
-      const defaultSuppliesCategoryId = new mongoose.Types.ObjectId();
-      settings = new CompanySettings({
-        company: businessId,
-        utilityTypes: [
-          { _id: new mongoose.Types.ObjectId(), name: "Electricity", category: "utility" },
-          { _id: new mongoose.Types.ObjectId(), name: "Water", category: "utility" },
-          { _id: new mongoose.Types.ObjectId(), name: "Garbage", category: "service_charge" },
-          { _id: new mongoose.Types.ObjectId(), name: "Security", category: "service_charge" },
-        ],
-        billingPeriods: DEFAULT_BILLING_PERIODS.map((period) =>
-          buildBillingPeriodRecord({
-            _id: new mongoose.Types.ObjectId(),
-            ...period,
-          })
-        ),
-        commissions: [{ _id: new mongoose.Types.ObjectId(), name: "Default", percentage: 10, applicableTo: "rent" }],
-        expenseCategories: [
-          { _id: defaultMaintenanceCategoryId, name: "Maintenance" },
-          { _id: defaultSuppliesCategoryId, name: "Supplies" },
-        ],
-        expenseItems: [
-          { _id: new mongoose.Types.ObjectId(), name: "Maintenance", category: defaultMaintenanceCategoryId },
-          { _id: new mongoose.Types.ObjectId(), name: "Cleaning", category: defaultSuppliesCategoryId },
-          { _id: new mongoose.Types.ObjectId(), name: "Repairs", category: defaultMaintenanceCategoryId },
-        ],
-        depositTypes: DEFAULT_DEPOSIT_TYPES.map((item) => ({
-          _id: new mongoose.Types.ObjectId(),
-          ...item,
-          isActive: true,
-        })),
-        taxSettings: defaults.taxSettings,
-        taxCodes: defaults.taxCodes,
-      });
+      // Pre-existing companies that reach this branch (created before eager seeding existed, or
+      // whose eager seeding failed) still get a regime-aware default by reading whatever Tax
+      // Regime is currently on their company profile.
+      const company = await Company.findById(businessId).select("taxRegime").lean();
+      settings = new CompanySettings(buildDefaultCompanySettingsData(businessId, { taxRegime: company?.taxRegime }));
 
       try {
         await settings.save();

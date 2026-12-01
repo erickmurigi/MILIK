@@ -4,6 +4,8 @@ import path from "path";
 import { fileURLToPath } from "url";
 import fs from "fs";
 import Lease from "../../models/Lease.js";
+import Company from "../../models/Company.js";
+import { mapOperationPeriodToCycleKey } from "../../utils/companyModules.js";
 import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import Tenant from "../../models/Tenant.js";
 import Unit from "../../models/Unit.js";
@@ -182,6 +184,14 @@ const ensureTenantAndUnitMatchBusiness = async ({ businessId, tenantId, unitId }
   return { tenant, unit };
 };
 
+// PMS billing periods are monthly/quarterly/semi_annual/annual (services/billingPeriodService.js) —
+// there is no "weekly" period defined, so a company whose Billing Cycle is "Weekly" still falls
+// back to monthly here, same as it always has.
+const resolveCompanyDefaultBillingPeriodKey = async (businessId) => {
+  const company = await Company.findById(businessId).select("operationPeriodType").lean();
+  return mapOperationPeriodToCycleKey(company?.operationPeriodType, ["monthly", "quarterly", "semi_annual", "annual"]);
+};
+
 const ensureNoConflictingAgreement = async ({
   businessId,
   tenantId,
@@ -266,6 +276,21 @@ const sanitizeLeasePayload = async ({ req, payload = {}, existingLease = null, e
 
   const agreementNumber = normalizeString(payload.agreementNumber || existingLease?.agreementNumber);
 
+  const explicitBillingPeriodKey =
+    payload.billingPeriodKey ??
+    payload.billingFrequency ??
+    existingLease?.billingPeriodKey ??
+    existingLease?.billingFrequency ??
+    unit?.billingPeriodKey ??
+    unit?.billingFrequency ??
+    null;
+
+  // Nothing set anywhere (new lease, unit never configured) — fall back to the company's own
+  // Billing Cycle default (Company.operationPeriodType) instead of a hardcoded "monthly".
+  const billingPeriodKey = canonicalizeBillingPeriodKey(
+    explicitBillingPeriodKey || (await resolveCompanyDefaultBillingPeriodKey(businessId))
+  );
+
   return {
     business: businessId,
     agreementNumber: agreementNumber || (existingLease?.agreementNumber || (await buildAgreementNumber(businessId))),
@@ -281,15 +306,7 @@ const sanitizeLeasePayload = async ({ req, payload = {}, existingLease = null, e
     rentAmount: normalizeMoney(payload.rentAmount, existingLease?.rentAmount ?? tenant?.rent ?? unit?.rent ?? 0),
     depositAmount: normalizeMoney(payload.depositAmount, existingLease?.depositAmount ?? tenant?.depositAmount ?? 0),
     paymentDueDay: normalizeDay(payload.paymentDueDay, existingLease?.paymentDueDay || 5),
-    billingPeriodKey: canonicalizeBillingPeriodKey(
-      payload.billingPeriodKey ??
-        payload.billingFrequency ??
-        existingLease?.billingPeriodKey ??
-        existingLease?.billingFrequency ??
-        unit?.billingPeriodKey ??
-        unit?.billingFrequency ??
-        "monthly"
-    ),
+    billingPeriodKey,
     noticePeriodDays: Math.max(0, Number(payload.noticePeriodDays ?? existingLease?.noticePeriodDays ?? 30) || 0),
     lateFee: normalizeMoney(payload.lateFee, existingLease?.lateFee ?? 0),
     terms: normalizeString(payload.terms, existingLease?.terms || ""),

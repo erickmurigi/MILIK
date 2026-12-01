@@ -202,6 +202,10 @@ const buildOverview = async (now = Date.now()) => {
   });
 
   const liveRows = rows.filter((r) => r.live);
+  // MRR reflects actual billing (any company on an active/grace licence), not the account-engagement
+  // "live" flag — otherwise a company deactivated for an unrelated reason silently drops out of
+  // reported revenue even while still being billed. Matches the Licences panel's own total exactly.
+  const mrr = rows.filter((r) => ["active", "grace"].includes(r.licenceStatus)).reduce((s, r) => s + r.mrr, 0);
   const summary = {
     companies: liveRows.length,
     activeCompanies7: liveRows.filter((r) => r.activeUsers7 > 0).length,
@@ -209,7 +213,7 @@ const buildOverview = async (now = Date.now()) => {
     activeUsers7: liveRows.reduce((s, r) => s + r.activeUsers7, 0),
     activeUsers30: liveRows.reduce((s, r) => s + r.activeUsers30, 0),
     totalUsers: liveRows.reduce((s, r) => s + r.totalUsers, 0),
-    mrr: liveRows.reduce((s, r) => s + r.mrr, 0),
+    mrr,
     atRisk: liveRows.filter((r) => r.flags.includes("at_risk")).length,
     unusedModules: liveRows.filter((r) => r.flags.includes("unused_modules")).length,
     upsell: liveRows.filter((r) => r.flags.includes("upsell")).length,

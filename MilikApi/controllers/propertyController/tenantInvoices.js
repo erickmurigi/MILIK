@@ -759,7 +759,7 @@ const mapInvoiceCategoryToLedgerCategory = (invoiceCategory) => {
   }
 };
 
-const resolveInvoiceIncomeAccount = async ({ businessId, category, chartAccountValue }) => {
+const resolveInvoiceIncomeAccount = async ({ businessId, category, chartAccountValue, billItemKey }) => {
   const normalizedCategory = String(category || "").toUpperCase();
 
   if (normalizedCategory === "DEPOSIT_CHARGE") {
@@ -800,6 +800,40 @@ const resolveInvoiceIncomeAccount = async ({ businessId, category, chartAccountV
     return ensurePostingChartAccount(account, {
       expectedTypes: ["income"],
       purpose: "late penalty posting",
+    });
+  }
+
+  if (normalizedCategory === "OTHER_CHARGE" && billItemKey === "other_deposit") {
+    if (!String(chartAccountValue || "").trim()) {
+      const configuredOtherDepositIncome = await resolveConfiguredAccountingDefaultAccount({
+        businessId,
+        field: "otherDepositIncomeAccount",
+      });
+      if (configuredOtherDepositIncome?._id) {
+        return ensurePostingChartAccount(configuredOtherDepositIncome, {
+          expectedTypes: ["income"],
+          purpose: "other deposit posting",
+        });
+      }
+    }
+
+    const account = await findAnyChartAccount(businessId, chartAccountValue, [
+      { nameRegex: "^other deposit income$", type: "income" },
+      { nameRegex: "other deposit", type: "income" },
+      { nameRegex: "^other property income$", type: "income" },
+      { nameRegex: "other property income", type: "income" },
+      { nameRegex: "other income", type: "income" },
+    ]);
+
+    if (!account?._id) {
+      throw new Error(
+        "Other Deposit Income account not found. Configure Other Deposit Income Account under Accounting Defaults or create a suitable income chart account before charging a non-refundable deposit."
+      );
+    }
+
+    return ensurePostingChartAccount(account, {
+      expectedTypes: ["income"],
+      purpose: "other deposit posting",
     });
   }
 
@@ -3872,11 +3906,20 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
   // for a period cron already invoiced, now fails at the database with a duplicate-key error
   // instead of creating a second invoice for the same tenant/unit/period.
   if (!normalizedIdempotencyKey && schedulePeriodKey && ["RENT_CHARGE", "UTILITY_CHARGE", "DEPOSIT_CHARGE"].includes(normalizedCategory)) {
+    // Reuses the utilityType slot as a generic per-category sub-key: for DEPOSIT_CHARGE this is the
+    // deposit type (unset/"" for the plain rent deposit, so its key is unchanged), so a "Key Deposit"
+    // and the rent deposit for the same tenant/unit/period get distinct idempotency keys instead of
+    // the second one being silently treated as a duplicate of the first.
     normalizedIdempotencyKey = buildRecurringChargeIdempotencyKey({
       tenantId: tenant,
       unitId: unit,
       category: normalizedCategory,
-      utilityType: normalizedCategory === "UTILITY_CHARGE" ? normalizedMetadata?.utilityType : "",
+      utilityType:
+        normalizedCategory === "UTILITY_CHARGE"
+          ? normalizedMetadata?.utilityType
+          : normalizedCategory === "DEPOSIT_CHARGE"
+          ? normalizedMetadata?.depositType
+          : "",
       periodKey: schedulePeriodKey,
     });
   }
@@ -3925,10 +3968,12 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
 
   let postingAccount;
   try {
+    const billItemKey = metadata?.billItemKey;
     const postingAccountCacheKey = [
       String(businessId),
       String(normalizedCategory),
       String(requestedChartAccountValue || "auto").trim().toLowerCase(),
+      String(billItemKey || ""),
     ].join(":");
 
     if (!batchContext && normalizedCategory !== "DEPOSIT_CHARGE") {
@@ -3941,6 +3986,7 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
           businessId,
           category: normalizedCategory,
           chartAccountValue: requestedChartAccountValue,
+          billItemKey,
         });
         singleInvoiceAccountCache.set(postingAccountCacheKey, { account: postingAccount, cachedAt: Date.now() });
       }
@@ -3953,6 +3999,7 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
             businessId: businessId,
             category: normalizedCategory,
             chartAccountValue: requestedChartAccountValue,
+            billItemKey,
           })
       );
     }

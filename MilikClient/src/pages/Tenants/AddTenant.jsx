@@ -232,8 +232,25 @@ const buildUtilitiesPayload = ({ inheritedUtilities = [], customUtilities = [] }
   ]);
 
 
-const inputClass = "h-7 w-full border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
+// ─── House form standard (see reference_milik_ui_standard.md) — local copy, same as AddLandlord.jsx / AddUsers.jsx ───
+const inputClass = (hasError = false) =>
+  `h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 ${
+    hasError
+      ? "border-red-500 focus:border-red-500 focus:ring-red-500/20"
+      : "border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20"
+  }`;
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
+const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
+const FieldError = ({ error }) => (error ? <p className="mt-0.5 text-[11px] font-semibold text-red-600">{error}</p> : null);
+const Section = ({ title, right, children, className = "" }) => (
+  <div className={`border border-slate-200 bg-white ${className}`}>
+    <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+      <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">{title}</h3>
+      {right}
+    </div>
+    <div className="p-2.5">{children}</div>
+  </div>
+);
 const DUPLICATE_CHECK_FIELDS = new Set(["tenantCode", "name", "idNumber", "emergencyContactName"]);
 
 const AddTenant = () => {
@@ -298,6 +315,7 @@ const AddTenant = () => {
     leaseType: "at_will",
     rent: "",
     depositAmount: "",
+    otherDeposits: [],
     depositHeldBy: isSelfManagingLandlordMode ? "Landlord" : "Management Company",
     depositForfeitTo: "",
     status: "active",
@@ -330,6 +348,14 @@ const AddTenant = () => {
       (storedSettings?.utilityTypes || []).filter((item) => item?.isActive !== false && item?.name).map((item) => String(item.name))
     )),
     [storedSettings?.utilityTypes]
+  );
+  // The same company-wide deposit catalog AddUnit.jsx's "Deposit type" dropdown uses, so a
+  // manually-added deposit at tenant level stays named consistently with what's configured on units.
+  const depositTypeCatalog = useMemo(
+    () =>
+      (storedSettings?.depositTypes || [])
+        .filter((item) => item?.isActive !== false && item?.name && !String(item.name).toLowerCase().includes("rent")),
+    [storedSettings?.depositTypes]
   );
   const draftStorageKey = currentCompany?._id ? `milik:new-tenant-draft:${currentCompany._id}:${currentUser?._id || currentUser?.id || currentUser?.email || "user"}` : null;
   const draftRestoredRef = useRef(false);
@@ -550,12 +576,38 @@ useEffect(() => {
       return;
     }
 
+    // The unit's "other" deposit types (Key Deposit, Utility Deposit, ...) — excludes the rent
+    // deposit entry (handled above via the singular `deposit` field), same exclusion AddUnit.jsx
+    // uses when pulling these from the property. Only seeds when the form has none yet, so it never
+    // clobbers values the admin already adjusted or that were loaded for edit.
+    const unitOtherDeposits = Array.isArray(selectedUnit.deposits)
+      ? selectedUnit.deposits
+          .filter((dep) => dep?.depositType && !String(dep.depositType).toLowerCase().includes("rent"))
+          .map((dep) => {
+            const configuredAmount = Number(dep.amount || 0);
+            const isPercentage = dep.chargeMode === "Percentage";
+            // Resolve a percentage-of-rent type to a concrete Ksh figure up front, same as the
+            // rent deposit itself always shows a resolved number, never a raw percentage.
+            const resolvedAmount = isPercentage
+              ? Math.round(((configuredAmount / 100) * Number(selectedUnit.rent || 0)) * 100) / 100
+              : configuredAmount;
+            return {
+              depositType: dep.depositType,
+              amount: resolvedAmount,
+              chargeMode: isPercentage ? "Percentage" : "Fixed Amount",
+              refundable: dep.refundable !== false,
+              currency: dep.currency === "USD" ? "USD" : "KES",
+            };
+          })
+      : [];
+
     setFormData((prev) => ({
       ...prev,
       depositAmount:
         prev.depositAmount !== "" && prev.depositAmount !== null && prev.depositAmount !== undefined
           ? prev.depositAmount
           : String(selectedUnit.deposit || selectedUnit.rent || ""),
+      otherDeposits: Array.isArray(prev.otherDeposits) && prev.otherDeposits.length > 0 ? prev.otherDeposits : unitOtherDeposits,
       utilities: mappedUtilities,
     }));
   }, [availableUnits, formData.additionalUnits, formData.unit]);
@@ -811,6 +863,15 @@ useEffect(() => {
             tenant.depositAmount !== undefined && tenant.depositAmount !== null
               ? String(tenant.depositAmount)
               : "",
+          otherDeposits: Array.isArray(tenant.otherDeposits)
+            ? tenant.otherDeposits.map((dep) => ({
+                depositType: dep.depositType || "",
+                amount: Number(dep.amount || 0),
+                chargeMode: dep.chargeMode === "Percentage" ? "Percentage" : "Fixed Amount",
+                refundable: dep.refundable !== false,
+                currency: dep.currency === "USD" ? "USD" : "KES",
+              }))
+            : [],
           depositHeldBy: tenant.depositHeldBy || "Management Company",
           depositForfeitTo: tenant.depositForfeitTo || "",
           status: tenant.status || "active",
@@ -944,8 +1005,20 @@ useEffect(() => {
       });
     }
 
+    (Array.isArray(formData.otherDeposits) ? formData.otherDeposits : []).forEach((dep, idx) => {
+      const amount = Number(dep?.amount || 0);
+      if (!dep?.depositType || amount <= 0) return;
+      items.push({
+        key: `other_deposit_${idx}`,
+        title: dep.depositType,
+        amount,
+        detail: dep.refundable ? "Refundable deposit" : "Non-refundable charge",
+        otherDeposit: dep,
+      });
+    });
+
     return items;
-  }, [combinedUtilitiesPreview, effectiveFirstMonthRent, formData.depositAmount, formData.depositHeldBy, proratedInfo, selectedUnitRecord]);
+  }, [combinedUtilitiesPreview, effectiveFirstMonthRent, formData.depositAmount, formData.depositHeldBy, formData.otherDeposits, proratedInfo, selectedUnitRecord]);
 
 
   const buildTenantInvoiceContext = (savedTenantPayload) => {
@@ -1020,6 +1093,36 @@ useEffect(() => {
     if (generalError) {
       setGeneralError("");
     }
+  };
+
+  const updateOtherDeposit = (index, patch) => {
+    setFormData((prev) => ({
+      ...prev,
+      otherDeposits: (prev.otherDeposits || []).map((dep, i) => (i === index ? { ...dep, ...patch } : dep)),
+    }));
+  };
+
+  const addOtherDeposit = () => {
+    setFormData((prev) => ({
+      ...prev,
+      otherDeposits: [...(prev.otherDeposits || []), { depositType: "", amount: 0, chargeMode: "Fixed Amount", refundable: true, currency: "KES" }],
+    }));
+  };
+
+  const removeOtherDeposit = (index) => {
+    setFormData((prev) => ({
+      ...prev,
+      otherDeposits: (prev.otherDeposits || []).filter((_, i) => i !== index),
+    }));
+  };
+
+  const selectOtherDepositType = (index, depositTypeName) => {
+    const catalogMatch = depositTypeCatalog.find((item) => item.name === depositTypeName);
+    updateOtherDeposit(index, {
+      depositType: depositTypeName,
+      amount: catalogMatch ? Number(catalogMatch.defaultAmount || 0) : 0,
+      refundable: catalogMatch ? catalogMatch.refundable !== false : true,
+    });
   };
 
   const fullUtilityOptions = useMemo(
@@ -1153,6 +1256,9 @@ useEffect(() => {
           : [],
         rent: parseFloat(formData.rent),
         depositAmount: parseFloat(formData.depositAmount || 0),
+        otherDeposits: (Array.isArray(formData.otherDeposits) ? formData.otherDeposits : [])
+          .map((dep) => ({ ...dep, amount: Number(dep.amount || 0) }))
+          .filter((dep) => dep.depositType && dep.amount > 0),
         business: currentCompany?._id,
         utilities: buildUtilitiesPayload({
           inheritedUtilities: inheritedUnitUtilities,
@@ -1307,6 +1413,43 @@ useEffect(() => {
         }
       }
 
+      pendingInvoiceContext.items
+        .filter((item) => item.key.startsWith("other_deposit_") && checkedInvoiceItems.has(item.key) && Number(item.amount || 0) > 0)
+        .forEach((item) => {
+          const dep = item.otherDeposit || {};
+          if (dep.refundable) {
+            invoiceItems.push({
+              ...baseRequest,
+              category: "DEPOSIT_CHARGE",
+              amount: Number(item.amount),
+              depositHeldBy: normalizedDepositHolder,
+              ledgerMode: depositLedgerMode,
+              description: `${dep.depositType || item.title} - ${unitName}`.trim(),
+              metadata: {
+                billItemKey: "other_deposit",
+                billItemLabel: dep.depositType || item.title,
+                depositType: dep.depositType || item.title,
+                invoicePriorityCategory: "deposit",
+                depositHeldBy: normalizedDepositHolder,
+                ledgerMode: depositLedgerMode,
+              },
+            });
+          } else {
+            invoiceItems.push({
+              ...baseRequest,
+              category: "OTHER_CHARGE",
+              amount: Number(item.amount),
+              description: `${dep.depositType || item.title} - ${unitName}`.trim(),
+              metadata: {
+                billItemKey: "other_deposit",
+                billItemLabel: dep.depositType || item.title,
+                depositType: dep.depositType || item.title,
+                invoicePriorityCategory: "other",
+              },
+            });
+          }
+        });
+
       await createTenantInvoicesBatch({ business: pendingInvoiceContext.business, items: invoiceItems });
 
       toast.success(`${termTenant} saved and opening ${termInvoices.toLowerCase()} created successfully.`);
@@ -1377,31 +1520,28 @@ useEffect(() => {
               <div className="space-y-2">
 
               {/* ── Tenant Information ── */}
-              <div className="border border-slate-200 bg-white">
-                <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-2.5 py-1.5">
+              <Section
+                title={`${termTenant} Information`}
+                right={
+                  <input
+                    type="text"
+                    name="tenantCode"
+                    value={formData.tenantCode}
+                    onChange={handleInputChange}
+                    placeholder={`${termTenant} Code (auto)`}
+                    className="h-7 w-36 border border-slate-200 bg-white px-2 text-xs font-mono text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/30"
+                  />
+                }
+              >
+                <div className="grid grid-cols-1 gap-x-3 gap-y-2 md:grid-cols-2 xl:grid-cols-4">
                   <div>
-                    <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">{termTenant} Information</h3>
-                  </div>
-                  <div className="ml-auto">
-                    <input
-                      type="text"
-                      name="tenantCode"
-                      value={formData.tenantCode}
-                      onChange={handleInputChange}
-                      placeholder={`${termTenant} Code (auto)`}
-                      className="h-7 w-36 border border-slate-200 bg-white px-2 text-xs font-mono text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/30"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 gap-x-3 gap-y-2 p-2.5 md:grid-cols-2 xl:grid-cols-4">
-                  <div>
-                    <label className={labelClass}>Full Name <span className="text-red-500">*</span></label>
+                    <label className={labelClass}>Full Name <Required /></label>
                     <div className="relative">
                       <FaUser className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={11} />
                       <input type="text" name="name" value={formData.name} onChange={handleInputChange} placeholder="John Doe"
-                        className={`${inputClass} pl-8 ${fieldErrors.name ? "border-red-400" : ""}`} />
+                        className={`${inputClass(Boolean(fieldErrors.name))} pl-8`} />
                     </div>
-                    {fieldErrors.name && <p className="mt-1 text-xs text-red-600">{fieldErrors.name}</p>}
+                    <FieldError error={fieldErrors.name} />
                   </div>
 
                   <div>
@@ -1409,9 +1549,9 @@ useEffect(() => {
                     <div className="relative">
                       <FaPhone className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={11} />
                       <input type="tel" name="phone" value={formData.phone} onChange={handleInputChange} placeholder="+254 712 345 678"
-                        className={`${inputClass} pl-8 ${fieldErrors.phone ? "border-red-400" : ""}`} />
+                        className={`${inputClass(Boolean(fieldErrors.phone))} pl-8`} />
                     </div>
-                    {fieldErrors.phone && <p className="mt-1 text-xs text-red-600">{fieldErrors.phone}</p>}
+                    <FieldError error={fieldErrors.phone} />
                   </div>
 
                   <div>
@@ -1419,9 +1559,9 @@ useEffect(() => {
                     <div className="relative">
                       <FaEnvelope className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={11} />
                       <input type="email" name="email" value={formData.email} onChange={handleInputChange} placeholder="tenant@example.com"
-                        className={`${inputClass} pl-8 ${fieldErrors.email ? "border-red-400" : ""}`} />
+                        className={`${inputClass(Boolean(fieldErrors.email))} pl-8`} />
                     </div>
-                    {fieldErrors.email && <p className="mt-1 text-xs text-red-600">{fieldErrors.email}</p>}
+                    <FieldError error={fieldErrors.email} />
                   </div>
 
                   <div>
@@ -1429,21 +1569,16 @@ useEffect(() => {
                     <div className="relative">
                       <FaIdCard className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={11} />
                       <input type="text" name="idNumber" value={formData.idNumber} onChange={handleInputChange} placeholder="12345678"
-                        className={`${inputClass} pl-8 ${fieldErrors.idNumber ? "border-red-400" : ""}`} />
+                        className={`${inputClass(Boolean(fieldErrors.idNumber))} pl-8`} />
                     </div>
-                    {fieldErrors.idNumber && <p className="mt-1 text-xs text-red-600">{fieldErrors.idNumber}</p>}
+                    <FieldError error={fieldErrors.idNumber} />
                   </div>
                 </div>
-              </div>
+              </Section>
 
               {/* ── Property & Unit ── */}
-              <div className="border border-slate-200 bg-white">
-                <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-2.5 py-1.5">
-                  <div>
-                    <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">{termProperty} &amp; {termUnit}</h3>
-                  </div>
-                </div>
-                <div className="p-2.5 space-y-2">
+              <Section title={`${termProperty} & ${termUnit}`}>
+                <div className="space-y-2">
 
                   {preselectedUnitBanner && !isEditMode && (
                     <div className="mb-2 border border-slate-200 bg-slate-50 p-2.5">
@@ -1611,117 +1746,99 @@ useEffect(() => {
                   )}
 
                 </div>
-              </div>
+              </Section>
 
               {/* ── Emergency Contact ── */}
-              <div className="border border-slate-200 bg-white">
-                <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-2.5 py-1.5">
+              <Section title="Emergency Contact">
+                <div className="grid grid-cols-1 gap-x-3 gap-y-2 md:grid-cols-3">
                   <div>
-                    <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">Emergency Contact</h3>
+                    <label className={labelClass}>Contact Name</label>
+                    <input
+                      type="text"
+                      name="emergencyContactName"
+                      value={formData.emergencyContactName}
+                      onChange={handleInputChange}
+                      placeholder="Jane Doe"
+                      className={inputClass()}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Contact Phone</label>
+                    <input
+                      type="tel"
+                      name="emergencyContactPhone"
+                      value={formData.emergencyContactPhone}
+                      onChange={handleInputChange}
+                      placeholder="+254 700 000 000"
+                      className={inputClass()}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Relationship</label>
+                    <AppSelect
+                      value={formData.emergencyContactRelationship}
+                      onChange={(v) => handleInputChange({ target: { name: "emergencyContactRelationship", value: v ?? "Family" } })}
+                      options={[
+                        { value: "Family", label: "Family" },
+                        { value: "Friend", label: "Friend" },
+                        { value: "Guardian", label: "Guardian" },
+                        { value: "Colleague", label: "Colleague" },
+                        { value: "Other", label: "Other" },
+                      ]}
+                      size="sm"
+                    />
                   </div>
                 </div>
-                <div className="p-4">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className={labelClass}>Contact Name</label>
-                      <input
-                        type="text"
-                        name="emergencyContactName"
-                        value={formData.emergencyContactName}
-                        onChange={handleInputChange}
-                        placeholder="Jane Doe"
-                        className={inputClass}
-                      />
-                    </div>
-
-                    <div>
-                      <label className={labelClass}>Contact Phone</label>
-                      <input
-                        type="tel"
-                        name="emergencyContactPhone"
-                        value={formData.emergencyContactPhone}
-                        onChange={handleInputChange}
-                        placeholder="+254 700 000 000"
-                        className={inputClass}
-                      />
-                    </div>
-
-                    <div>
-                      <label className={labelClass}>Relationship</label>
-                      <AppSelect
-                        value={formData.emergencyContactRelationship}
-                        onChange={(v) => handleInputChange({ target: { name: "emergencyContactRelationship", value: v ?? "Family" } })}
-                        options={[
-                          { value: "Family", label: "Family" },
-                          { value: "Friend", label: "Friend" },
-                          { value: "Guardian", label: "Guardian" },
-                          { value: "Colleague", label: "Colleague" },
-                          { value: "Other", label: "Other" },
-                        ]}
-                        size="md"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
+              </Section>
 
               </div>
               <div className="space-y-2">
               {/* ── Billing Information ── */}
-              <div className="border border-slate-200 bg-white">
-                <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-2.5 py-1.5">
-                  <div>
-                    <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">Billing Information</h3>
-                  </div>
-                </div>
-                <div className="p-2.5 space-y-2">
+              <Section title="Billing Information">
+                <div className="space-y-2">
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
                     <div>
                       <label className={labelClass}>
-                        Move-In Date (Billing Anchor) <span className="text-red-500">*</span>
+                        Move-In Date (Billing Anchor) <Required />
                       </label>
                       <input
                         type="date"
                         name="moveInDate"
                         value={formData.moveInDate}
                         onChange={handleInputChange}
-                        className={`${inputClass} ${fieldErrors.moveInDate ? "border-red-500" : ""}`}
+                        className={inputClass(Boolean(fieldErrors.moveInDate))}
                       />
-                      {fieldErrors.moveInDate && (
-                        <p className="mt-1 text-xs text-red-600">{fieldErrors.moveInDate}</p>
-                      )}
+                      <FieldError error={fieldErrors.moveInDate} />
                     </div>
 
                     <div>
                       <label className={labelClass}>
-                        Monthly {termRent} (Ksh) <span className="text-red-500">*</span>
+                        Monthly {termRent} (Ksh) <Required />
                       </label>
                       <CurrencyInput
                         name="rent"
                         value={formData.rent}
                         onChange={handleInputChange}
                         placeholder="30,000.00"
-                        inputClassName={`${inputClass.replace("px-2.5", "pl-10 pr-2.5")} ${fieldErrors.rent ? "border-red-500" : ""}`}
+                        inputClassName={inputClass(Boolean(fieldErrors.rent)).replace("px-2.5", "pl-10 pr-2.5")}
                       />
-                      {fieldErrors.rent && (
-                        <p className="mt-1 text-xs text-red-600">{fieldErrors.rent}</p>
-                      )}
+                      <FieldError error={fieldErrors.rent} />
                     </div>
 
                     <div>
                       <label className={labelClass}>
-                        Deposit Amount (Ksh) <span className="text-red-500">*</span>
+                        Deposit Amount (Ksh) <Required />
                       </label>
                       <CurrencyInput
                         name="depositAmount"
                         value={formData.depositAmount}
                         onChange={handleInputChange}
                         placeholder="30,000.00"
-                        inputClassName={`${inputClass.replace("px-2.5", "pl-10 pr-2.5")} ${fieldErrors.depositAmount ? "border-red-500" : ""}`}
+                        inputClassName={inputClass(Boolean(fieldErrors.depositAmount)).replace("px-2.5", "pl-10 pr-2.5")}
                       />
-                      {fieldErrors.depositAmount && (
-                        <p className="mt-1 text-xs text-red-600">{fieldErrors.depositAmount}</p>
-                      )}
+                      <FieldError error={fieldErrors.depositAmount} />
                     </div>
 
                     <div>
@@ -1736,11 +1853,9 @@ useEffect(() => {
                         }
                         disabled={isSelfManagingLandlordMode}
                         error={fieldErrors.depositHeldBy || ""}
-                        size="md"
+                        size="sm"
                       />
-                      {fieldErrors.depositHeldBy && (
-                        <p className="mt-1 text-xs text-red-600">{fieldErrors.depositHeldBy}</p>
-                      )}
+                      <FieldError error={fieldErrors.depositHeldBy} />
                     </div>
 
                     {!isSelfManagingLandlordMode && (
@@ -1754,7 +1869,7 @@ useEffect(() => {
                             { value: "landlord", label: termLandlord },
                             { value: "propertyManager", label: "Manager" },
                           ]}
-                          size="md"
+                          size="sm"
                         />
                       </div>
                     )}
@@ -1812,7 +1927,7 @@ useEffect(() => {
                           { value: "at_will", label: "At Will" },
                           { value: "fixed", label: "Fixed Term" },
                         ]}
-                        size="md"
+                        size="sm"
                       />
                     </div>
 </div>
@@ -1858,23 +1973,21 @@ useEffect(() => {
                           <div>
                             <label className={labelClass}>
                               {isLettingProperty ? "Letting Fee Amount (Ksh)" : `${termLease} / Agreement Fee Amount (Ksh)`}{" "}
-                              <span className="text-red-500">*</span>
+                              <Required />
                             </label>
                             <CurrencyInput
                               name="leaseFeeAmount"
                               value={formData.leaseFeeAmount}
                               onChange={handleInputChange}
                               placeholder="5,000.00"
-                              inputClassName={`${inputClass.replace("px-2.5", "pl-10 pr-2.5")} ${fieldErrors.leaseFeeAmount ? "border-red-500" : ""}`}
+                              inputClassName={inputClass(Boolean(fieldErrors.leaseFeeAmount)).replace("px-2.5", "pl-10 pr-2.5")}
                             />
                             {isLettingProperty && computedLettingFee > 0 && (
                               <p className="mt-1 text-xs text-slate-500">
                                 Auto-computed: Ksh {computedLettingFee.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} — adjust if needed
                               </p>
                             )}
-                            {fieldErrors.leaseFeeAmount && (
-                              <p className="mt-1 text-xs text-red-600">{fieldErrors.leaseFeeAmount}</p>
-                            )}
+                            <FieldError error={fieldErrors.leaseFeeAmount} />
                           </div>
 
                           <div>
@@ -1885,7 +1998,7 @@ useEffect(() => {
                               value={formData.leaseFeeDescription}
                               onChange={handleInputChange}
                               placeholder={isLettingProperty ? "Letting fee" : `${termLease} preparation and agreement fee`}
-                              className={inputClass}
+                              className={inputClass()}
                             />
                             <p className="mt-1 text-xs text-slate-500">
                               Posting uses the {termLease} / Agreement Fee Income Account under Accounting Defaults when configured.
@@ -1900,18 +2013,16 @@ useEffect(() => {
                   {formData.leaseType === "fixed" && (
                     <div className="mt-4">
                       <label className={labelClass}>
-                        Move-Out Date (End of {termLease}) <span className="text-red-500">*</span>
+                        Move-Out Date (End of {termLease}) <Required />
                       </label>
                       <input
                         type="date"
                         name="moveOutDate"
                         value={formData.moveOutDate}
                         onChange={handleInputChange}
-                        className={`${inputClass} ${fieldErrors.moveOutDate ? "border-red-500" : ""}`}
+                        className={inputClass(Boolean(fieldErrors.moveOutDate))}
                       />
-                      {fieldErrors.moveOutDate && (
-                        <p className="mt-1 text-xs text-red-600">{fieldErrors.moveOutDate}</p>
-                      )}
+                      <FieldError error={fieldErrors.moveOutDate} />
                     </div>
                   )}
 
@@ -1955,16 +2066,76 @@ useEffect(() => {
                     </div>
                   )}
                 </div>
-              </div>
+              </Section>
+
+              {/* ── Other Deposits ── */}
+              <Section
+                title="Other Deposits"
+                right={
+                  <button
+                    type="button"
+                    onClick={addOtherDeposit}
+                    className="flex items-center gap-1 text-[11px] font-bold text-[#0B3B2E] hover:underline"
+                  >
+                    <FaPlus size={9} /> Add deposit
+                  </button>
+                }
+              >
+                <p className="-mt-1 mb-2 text-[11px] text-slate-500">
+                  Auto-picked from the {termUnit.toLowerCase()}'s configured deposit types — adjust or remove as needed, or add one for this {termTenant.toLowerCase()} only.
+                </p>
+                {(!Array.isArray(formData.otherDeposits) || formData.otherDeposits.length === 0) ? (
+                  <p className="px-2.5 py-2 text-[11px] italic text-slate-500">No other deposits.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {formData.otherDeposits.map((dep, idx) => (
+                      <div key={idx} className="grid grid-cols-1 items-end gap-x-3 gap-y-2 p-2.5 md:grid-cols-[1fr_1fr_auto_auto]">
+                        <div>
+                          <label className={labelClass}>Deposit type</label>
+                          <AppSelect
+                            size="sm"
+                            placeholder="Select type"
+                            value={dep.depositType}
+                            onChange={(val) => selectOtherDepositType(idx, val ?? "")}
+                            options={depositTypeCatalog.map((item) => ({ value: item.name, label: item.name }))}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelClass}>Amount (Ksh)</label>
+                          <CurrencyInput
+                            value={dep.amount}
+                            onChange={(e) => updateOtherDeposit(idx, { amount: e.target.value })}
+                            placeholder="0.00"
+                            inputClassName={inputClass().replace("px-2.5", "pl-10 pr-2.5")}
+                          />
+                        </div>
+                        <label className="flex h-7 items-center gap-2 text-xs font-bold text-slate-900">
+                          <input
+                            type="checkbox"
+                            checked={dep.refundable !== false}
+                            onChange={(e) => updateOtherDeposit(idx, { refundable: e.target.checked })}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#0B3B2E] focus:ring-[#0B3B2E]/30"
+                          />
+                          Refundable
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => removeOtherDeposit(idx)}
+                          className="flex h-7 items-center justify-center px-2 text-slate-500 hover:text-red-600"
+                          title="Remove"
+                        >
+                          <FaTrash size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Section>
 
               {/* ── Additional Utilities ── */}
-              <div ref={additionalUtilitiesSectionRef} className="border border-slate-200 bg-white">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-2.5 py-1.5">
-                  <div className="flex items-center gap-2.5">
-                    <div>
-                      <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">Additional {termUtilities}</h3>
-                    </div>
-                  </div>
+              <Section
+                title={`Additional ${termUtilities}`}
+                right={
                   <button
                     type="button"
                     onClick={addAdditionalUtility}
@@ -1972,8 +2143,9 @@ useEffect(() => {
                   >
                     <FaPlus size={10} /> Add Utility
                   </button>
-                </div>
-                <div className="p-2.5 space-y-2">
+                }
+              >
+                <div ref={additionalUtilitiesSectionRef} className="space-y-2">
 
                   {additionalUtilities.length === 0 ? (
                     <div className="text-center py-6 text-xs text-slate-500">
@@ -2006,7 +2178,7 @@ useEffect(() => {
                               onChange={(e) =>
                                 updateAdditionalUtility(idx, "unitCharge", e.target.value)
                               }
-                              inputClassName={inputClass.replace("px-2.5", "pl-10 pr-2.5")}
+                              inputClassName={inputClass().replace("px-2.5", "pl-10 pr-2.5")}
                             />
                           </div>
 
@@ -2044,7 +2216,7 @@ useEffect(() => {
                     <p className="mt-3 text-xs text-red-600">{fieldErrors.additionalUtilities}</p>
                   )}
                 </div>
-              </div>
+              </Section>
 
               </div>
             </div>
@@ -2058,7 +2230,7 @@ useEffect(() => {
             <button
               type="button"
               onClick={handleCancel}
-              className="h-7 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              className="h-8 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
               Cancel
             </button>
@@ -2067,7 +2239,7 @@ useEffect(() => {
                 type="button"
                 onClick={handleReset}
                 disabled={loading}
-                className="h-7 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="h-8 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 Reset
               </button>
@@ -2076,7 +2248,7 @@ useEffect(() => {
               type="submit"
               form="tenant-form"
               disabled={loading || tenantLoading}
-              className={`flex h-7 items-center gap-1.5 px-3 text-xs font-black text-white transition ${loading || tenantLoading ? "bg-slate-400 cursor-not-allowed" : "bg-[#0B3B2E] hover:bg-[#0A3127]"}`}
+              className={`flex h-8 items-center gap-1.5 px-3 text-xs font-black text-white transition ${loading || tenantLoading ? "bg-slate-400 cursor-not-allowed" : "bg-[#0B3B2E] hover:bg-[#0A3127]"}`}
             >
               {loading ? <Spinner size="sm" /> : <FaSave />}
               {loading ? (isEditMode ? "Updating…" : "Saving…") : (isEditMode ? `Update ${termTenant}` : `Save ${termTenant}`)}

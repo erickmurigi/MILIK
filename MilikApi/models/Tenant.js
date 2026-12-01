@@ -28,6 +28,20 @@ const tenantUtilitySchema = new mongoose.Schema(
   { _id: true }
 );
 
+// Mirrors Unit.deposits' shape (models/Unit.js's unitDepositSchema) — a snapshot, for this tenant, of
+// the unit's configured "other" deposit types (Key Deposit, Utility Deposit, ...), auto-picked when the
+// tenant is added and editable from there. Separate from depositAmount, which is the rent deposit only.
+const tenantDepositSchema = new mongoose.Schema(
+  {
+    depositType: { type: String, trim: true },
+    amount: { type: Number, default: 0, min: 0 },
+    chargeMode: { type: String, enum: ["Percentage", "Fixed Amount"], default: "Fixed Amount" },
+    refundable: { type: Boolean, default: true },
+    currency: { type: String, enum: ["KES", "USD"], default: "KES" },
+  },
+  { _id: true }
+);
+
 const TenantSchema = new mongoose.Schema(
   {
     tenantCode: {
@@ -151,6 +165,14 @@ const TenantSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: 0,
+    },
+
+    // Snapshot of the unit's "other" deposit types expected from this tenant (Key Deposit, Utility
+    // Deposit, ...). Share depositAmount's single combined held/refund pool once collected — see
+    // tenantDepositSchema above.
+    otherDeposits: {
+      type: [tenantDepositSchema],
+      default: [],
     },
 
     depositHeldBy: {

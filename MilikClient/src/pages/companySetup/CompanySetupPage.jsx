@@ -1749,6 +1749,11 @@ export default function CompanySetupPage() {
       return false;
     }
 
+    if (company.taxRegime === "VAT Exempt" && !String(company.taxExemptCode || "").trim()) {
+      toast.error("Enter the KRA VAT exemption certificate number");
+      return false;
+    }
+
     setSavingDetails(true);
     try {
       await dispatch(updateCompany(currentCompany._id, buildCompanySetupPayload()));
@@ -3041,9 +3046,11 @@ export default function CompanySetupPage() {
             <FieldRow editing={isEditingProfile} label="Phone Number" value={company.phoneNo}>
               <ProfileInput value={company.phoneNo} onChange={(e) => handleCompanyFieldChange("phoneNo", e.target.value)} placeholder="0700 000 000" />
             </FieldRow>
-            <FieldRow editing={isEditingProfile} label="Tax Exempt Code" value={company.taxExemptCode}>
-              <ProfileInput value={company.taxExemptCode} onChange={(e) => handleCompanyFieldChange("taxExemptCode", e.target.value)} placeholder="Optional" />
-            </FieldRow>
+            {company.taxRegime === "VAT Exempt" && (
+              <FieldRow editing={isEditingProfile} label={<>Tax Exempt Code<Required /></>} value={company.taxExemptCode}>
+                <ProfileInput value={company.taxExemptCode} onChange={(e) => handleCompanyFieldChange("taxExemptCode", e.target.value)} placeholder="KRA VAT exemption certificate no." />
+              </FieldRow>
+            )}
             <FieldRow editing={isEditingProfile} label="Logo" value={logoLabel}>
               <ProfileInput value={company.logo} onChange={(e) => handleCompanyFieldChange("logo", e.target.value)} placeholder="https://.../logo.png" />
             </FieldRow>
@@ -3082,7 +3089,7 @@ export default function CompanySetupPage() {
             <AppSelect
               value={company.taxRegime}
               onChange={(v) => handleCompanyFieldChange("taxRegime", v ?? "")}
-              options={[{ value: "VAT", label: "VAT" }, { value: "No Tax", label: "No Tax" }, { value: "GST", label: "GST" }]}
+              options={[{ value: "VAT", label: "VAT" }, { value: "VAT Exempt", label: "VAT Exempt" }, { value: "No Tax", label: "No Tax" }]}
               size="sm"
             />
           </FieldRow>

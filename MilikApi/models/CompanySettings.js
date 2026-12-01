@@ -275,6 +275,14 @@ const accountingDefaultsSchema = new mongoose.Schema(
       ref: "ChartOfAccount",
       default: null,
     },
+    // Non-refundable "other deposit" types (e.g. a one-off admin/key-cutting fee) post here as
+    // income, distinct from leaseAgreementFeeIncomeAccount. Refundable other-deposit types instead
+    // reuse depositLiabilityAccount, same as the rent deposit.
+    otherDepositIncomeAccount: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ChartOfAccount",
+      default: null,
+    },
     // Fallback payable for supplier vouchers whose lines have no expense item payable
     accountsPayableAccount: {
       type: mongoose.Schema.Types.ObjectId,

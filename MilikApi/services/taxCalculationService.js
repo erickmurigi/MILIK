@@ -31,6 +31,21 @@ export const DEFAULT_TAX_SETTINGS = {
   },
 };
 
+// The company profile's simple "Tax Regime" picker (Company.taxRegime) is the front door to this
+// engine's finer-grained CompanySettings.taxSettings. Only these three values are offered on the
+// company form — picking one seeds/updates exactly {enabled, defaultTaxCodeKey, invoiceTaxableByDefault}
+// here, never the custom taxCodes list or per-category breakdown an admin may have tuned in Settings.
+export const buildTaxSettingsForRegime = (regime = "VAT") => {
+  const normalized = String(regime || "").trim().toLowerCase();
+  if (normalized === "no tax" || normalized === "no_tax") {
+    return { enabled: false, defaultTaxCodeKey: "no_tax", invoiceTaxableByDefault: false };
+  }
+  if (normalized === "vat exempt" || normalized === "vat_exempt") {
+    return { enabled: true, defaultTaxCodeKey: "vat_exempt", invoiceTaxableByDefault: true };
+  }
+  return { enabled: true, defaultTaxCodeKey: "vat_standard", invoiceTaxableByDefault: true };
+};
+
 const normalizeCodeKey = (value, fallback = "no_tax") => String(value || fallback).trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_");
 
 const normalizeEmbeddedTaxCodeId = (value) => {

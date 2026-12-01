@@ -29,10 +29,13 @@ import {
   normalizeCompanyModules,
   normalizeCompanyOperatingMode,
   normalizeCompanyIdentityFields,
+  normalizeCompanyTaxRegime,
   normalizePhoneCountryCode,
   normalizeSmsProvider,
   serializeCompanyForClient,
 } from "../utils/companyModules.js";
+import { buildTaxSettingsForRegime } from "../services/taxCalculationService.js";
+import { buildDefaultCompanySettingsData } from "./propertyController/companySettings.js";
 import { canAccessCompanyId, normalizeCompanyId, invalidateCompanyCache } from "./verifyToken.js";
 import { isSystemAdminUser, hasCompanySetupAccess } from "../utils/permissionControl.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
@@ -60,6 +63,29 @@ const buildCompanyCode = (companyName = "") =>
 const serializeCompanyResponse = (companyDoc, user = null) => {
   const company = companyDoc?.toObject ? companyDoc.toObject() : companyDoc;
   return serializeCompanyForClient(company, user);
+};
+
+// Keeps the simple regime picker honest on every subsequent edit, without disturbing a custom
+// taxCodes list or per-category breakdown the admin may have since tuned in Settings — only the
+// three fields the regime actually controls are touched, via dot-notation so nothing else in
+// taxSettings is overwritten. Deliberately NOT an upsert: a company with no CompanySettings
+// document yet hasn't been through Settings at all, and creating a bare-minimum doc here would
+// permanently skip the richer first-time defaults (utility types, billing periods, commissions...)
+// that only get seeded once, in createCompany/getCompanySettings. If no document exists, the next
+// time one of those two paths creates it, it reads the company's current (now-updated) taxRegime
+// directly — so this is a no-op for that case, not a gap.
+const syncCompanyTaxRegime = async (companyId, taxRegime) => {
+  const regimeDefaults = buildTaxSettingsForRegime(normalizeCompanyTaxRegime(taxRegime));
+  await CompanySettings.findOneAndUpdate(
+    { company: companyId },
+    {
+      $set: {
+        "taxSettings.enabled": regimeDefaults.enabled,
+        "taxSettings.defaultTaxCodeKey": regimeDefaults.defaultTaxCodeKey,
+        "taxSettings.invoiceTaxableByDefault": regimeDefaults.invoiceTaxableByDefault,
+      },
+    }
+  );
 };
 
 const normalizeText = (value) => (typeof value === "string" ? value.trim() : "");
@@ -1472,6 +1498,11 @@ export const createCompany = async (req, res, next) => {
       return next(createError(400, "Company with this name already exists"));
     }
 
+    const normalizedTaxRegime = normalizeCompanyTaxRegime(taxRegime);
+    if (normalizedTaxRegime === "VAT Exempt" && !String(taxExemptCode || "").trim()) {
+      return next(createError(400, "Enter the KRA VAT exemption certificate number before registering a VAT Exempt company."));
+    }
+
     const newCompany = new Company({
       companyName: String(companyName).trim(),
       companyCode: buildCompanyCode(companyName),
@@ -1485,7 +1516,7 @@ export const createCompany = async (req, res, next) => {
       latitude,
       longitude,
       baseCurrency,
-      taxRegime,
+      taxRegime: normalizedTaxRegime,
       fiscalStartMonth,
       fiscalStartYear: fiscalStartYear || new Date().getFullYear(),
       companyMode: normalizeCompanyOperatingMode(companyMode),
@@ -1508,6 +1539,22 @@ export const createCompany = async (req, res, next) => {
     } catch (seedError) {
       await Company.findByIdAndDelete(savedCompany._id);
       throw new Error(`Company created but default chart seeding failed: ${seedError.message}`);
+    }
+
+    // Seed CompanySettings now, not on first Settings-page visit, so the regime chosen here
+    // (VAT / VAT Exempt / No Tax) is already live for tenant/client invoice tax resolution —
+    // which reads CompanySettings directly and would otherwise see no document and silently
+    // default to VAT disabled (see DEFAULT_TAX_SETTINGS in taxCalculationService.js).
+    try {
+      await CompanySettings.create(
+        buildDefaultCompanySettingsData(savedCompany._id, { taxRegime: savedCompany.taxRegime })
+      );
+    } catch (settingsSeedError) {
+      if (settingsSeedError?.code !== 11000) {
+        await Company.findByIdAndDelete(savedCompany._id);
+        throw new Error(`Company created but settings seeding failed: ${settingsSeedError.message}`);
+      }
+      // another request already created settings for this brand-new company: nothing to do
     }
 
     res.status(201).json({
@@ -1738,6 +1785,13 @@ export const updateCompany = async (req, res, next) => {
       company.companyMode = normalizeCompanyOperatingMode(req.body.companyMode);
     }
 
+    if (req.body.taxRegime !== undefined) {
+      company.taxRegime = normalizeCompanyTaxRegime(req.body.taxRegime);
+      if (company.taxRegime === "VAT Exempt" && !String(req.body.taxExemptCode ?? company.taxExemptCode ?? "").trim()) {
+        return next(createError(400, "Enter the KRA VAT exemption certificate number before saving VAT Exempt as the tax regime."));
+      }
+    }
+
     const identityFields = await normalizeCompanyIdentityFields(req.body);
     Object.entries(identityFields).forEach(([key, value]) => {
       if (key === "unitTypes") {
@@ -1843,6 +1897,10 @@ export const updateCompany = async (req, res, next) => {
 
     const updatedCompany = await company.save();
     invalidateCompanyCache(String(company._id));
+
+    if (req.body.taxRegime !== undefined) {
+      await syncCompanyTaxRegime(updatedCompany._id, updatedCompany.taxRegime);
+    }
 
     await logAuditEvent({
       req,

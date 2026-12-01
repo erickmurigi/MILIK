@@ -541,6 +541,21 @@ const sanitizeEmergencyContact = (contact = {}) => ({
   relationship: normalizeString(contact?.relationship) || "",
 });
 
+// Mirrors sanitizeDeposits in controllers/propertyController/units.js — the unit's own version of
+// this same shape (depositType/amount/chargeMode/refundable/currency).
+const sanitizeOtherDeposits = (deposits = []) => {
+  if (!Array.isArray(deposits)) return [];
+  return deposits
+    .map((item) => ({
+      depositType: normalizeString(item?.depositType) || "",
+      amount: Number(item?.amount || 0),
+      chargeMode: item?.chargeMode === "Percentage" ? "Percentage" : "Fixed Amount",
+      refundable: item?.refundable !== false,
+      currency: item?.currency === "USD" ? "USD" : "KES",
+    }))
+    .filter((item) => item.depositType && item.amount > 0);
+};
+
 const authorizeTenantAccess = (req, tenant) => {
   if (!tenant) {
     return { allowed: false, status: 404, message: "Tenant not found" };
@@ -918,6 +933,7 @@ export const createTenant = async (req, res, next) => {
       additionalUnits: requestedUnits.additional,
       rent: assignedRent,
       depositAmount: defaultDepositAmount,
+      otherDeposits: sanitizeOtherDeposits(req.body.otherDeposits),
       depositHeldBy: normalizeDepositHolder(req.body.depositHeldBy, effectivePropertyDepositHolder),
       depositForfeitTo: ["landlord", "propertyManager"].includes(req.body.depositForfeitTo) ? req.body.depositForfeitTo : null,
       status: normalizeTenantStatus(req.body.status || "active"),
@@ -1442,6 +1458,10 @@ export const updateTenant = async (req, res, next) => {
         return next(createError(400, "Deposit amount cannot be negative"));
       }
       normalizedPayload.depositAmount = depositAmount;
+    }
+
+    if (normalizedPayload.otherDeposits !== undefined) {
+      normalizedPayload.otherDeposits = sanitizeOtherDeposits(normalizedPayload.otherDeposits);
     }
 
     // Refund state is derived from the actual refund vouchers / landlord refund records (see

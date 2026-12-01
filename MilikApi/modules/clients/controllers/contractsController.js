@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import { createError } from "../../../utils/error.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { emitToCompany } from "../../../utils/socketManager.js";
+import Company from "../../../models/Company.js";
+import { mapOperationPeriodToCycleKey } from "../../../utils/companyModules.js";
 import ClientContract, { CONTRACT_STATUSES, CONTRACT_TYPES } from "../models/ClientContract.js";
 import ClientContractVersion from "../models/ClientContractVersion.js";
 import ClientBillingSchedule from "../models/ClientBillingSchedule.js";
@@ -39,7 +41,7 @@ const has = (body, key) => Object.prototype.hasOwnProperty.call(body || {}, key)
 const toBool = (v) => v === true || v === "true";
 const objectIdOrNull = (v) => (v && mongoose.Types.ObjectId.isValid(String(v)) ? String(v) : null);
 
-const sanitizeContractPayload = (body = {}) => {
+const sanitizeContractPayload = (body = {}, defaultBillingCycle = "monthly") => {
   const baseValue    = Math.max(0, Number(body.baseValue || 0));
   const currentValue = body.currentValue != null ? Math.max(0, Number(body.currentValue)) : undefined;
   const openEnded    = toBool(body.openEnded);
@@ -60,7 +62,7 @@ const sanitizeContractPayload = (body = {}) => {
     renewalTermMonths:    Math.max(1, Number(body.renewalTermMonths || 12)),
     baseValue,
     currentValue:         currentValue !== undefined ? currentValue : baseValue,
-    billingCycle:         ALLOWED_BILLING_CYCLES.includes(body.billingCycle) ? body.billingCycle : "monthly",
+    billingCycle:         ALLOWED_BILLING_CYCLES.includes(body.billingCycle) ? body.billingCycle : defaultBillingCycle,
     taxMode:              body.taxMode === "inclusive" ? "inclusive" : "exclusive",
     billingDay:           billingDay >= 1 && billingDay <= 28 ? Math.trunc(billingDay) : null,
     prorationRule:        body.prorationRule === "daily" ? "daily" : "none",
@@ -212,7 +214,12 @@ export const createContract = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId   = currentUserId(req);
-    const payload  = sanitizeContractPayload(req.body);
+    let defaultBillingCycle = "monthly";
+    if (req.body.billingCycle === undefined) {
+      const company = await Company.findById(business).select("operationPeriodType").lean();
+      defaultBillingCycle = mapOperationPeriodToCycleKey(company?.operationPeriodType, ALLOWED_BILLING_CYCLES);
+    }
+    const payload  = sanitizeContractPayload(req.body, defaultBillingCycle);
 
     if (!payload.client) return next(createError(400, "Client is required"));
     validateDates(payload);

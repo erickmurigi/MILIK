@@ -305,6 +305,33 @@ export const getCompanyOperatingModeLabel = (value = '') => {
   return labels[mode] || 'Other';
 };
 
+// The three regimes the company form actually offers — anything else (legacy "GST"/"Sales Tax"
+// saved before this was tightened) falls back to "VAT" rather than being rejected, since neither
+// the tax engine nor KRA eTIMS integration can compute GST/Sales Tax math today.
+export const COMPANY_TAX_REGIMES = ['VAT', 'VAT Exempt', 'No Tax'];
+
+export const normalizeCompanyTaxRegime = (value = 'VAT') => {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (normalized === 'no tax' || normalized === 'no_tax') return 'No Tax';
+  if (normalized === 'vat exempt' || normalized === 'vat_exempt') return 'VAT Exempt';
+  return 'VAT';
+};
+
+// Maps the company's simple Billing Cycle picker onto whatever cadence enum the caller's module
+// actually supports, since PMS (monthly/quarterly/semi_annual/annual) and Contract Management
+// (monthly/quarterly/annually) don't share identical spellings, and neither has a "Weekly" period
+// defined anywhere — "Weekly" always falls back to "monthly" rather than producing an undefined period.
+export const mapOperationPeriodToCycleKey = (operationPeriodType, allowedKeys = ['monthly', 'quarterly', 'annual']) => {
+  const normalized = String(operationPeriodType || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (allowedKeys.includes(normalized)) return normalized;
+  if (normalized === 'annual' && allowedKeys.includes('annually')) return 'annually';
+  if (normalized === 'annually' && allowedKeys.includes('annual')) return 'annual';
+  return allowedKeys.includes('monthly') ? 'monthly' : allowedKeys[0];
+};
+
 const normalizeText = (value = '') => String(value || '').trim();
 const DEFAULT_COMPANY_UNIT_TYPES = ['studio', '1bed', '2bed', '3bed', '4bed', 'commercial'];
 
