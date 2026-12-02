@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import PaginationBar from '../../components/PaginationBar';
 import { formatMoney } from "../../utils/money";
 import { fmtDate } from "../../utils/dates";
@@ -226,6 +226,36 @@ const TenantPrepayments = () => {
   const totalPages = Math.max(1, Number(pagination?.totalPages || 1));
   const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
 
+  // useCallback-stabilized so they don't defeat MilikTable's own React.memo.
+  const renderPrepaymentRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{row.referenceNumber}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{fmtDate(row.paymentDate)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.tenantName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.unitName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">{formatMoney(row.amount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-emerald-700">{formatMoney(row.allocatedAmount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-amber-700">{formatMoney(row.unappliedAmount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+          row.isConfirmed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"
+        }`}>
+          {row.isConfirmed ? "Confirmed" : "Pending"}
+        </span>
+      </td>
+    </>
+  ), []);
+
+  const renderPrepaymentActions = useCallback((row) => (
+    <button
+      onClick={() => navigate(`/receipts?receipt=${row._id}`)}
+      className="inline-flex items-center gap-1 rounded-full bg-[#0B3B2E] px-2.5 py-0.5 text-[10px] font-bold text-white hover:bg-[#0A3127]"
+    >
+      <FaArrowRight size={9} /> Manage
+    </button>
+  ), [navigate]);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-50 p-2 pb-10">
@@ -286,33 +316,8 @@ const TenantPrepayments = () => {
               loading={isLoading}
               empty="No unapplied receipt balances matched the current filters."
               minWidth={1100}
-              renderRow={(row) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{row.referenceNumber}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{fmtDate(row.paymentDate)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.tenantName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.unitName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">{formatMoney(row.amount)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-emerald-700">{formatMoney(row.allocatedAmount)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-amber-700">{formatMoney(row.unappliedAmount)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold border ${
-                      row.isConfirmed ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"
-                    }`}>
-                      {row.isConfirmed ? "Confirmed" : "Pending"}
-                    </span>
-                  </td>
-                </>
-              )}
-              renderActions={(row) => (
-                <button
-                  onClick={() => navigate(`/receipts?receipt=${row._id}`)}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#0B3B2E] px-2.5 py-0.5 text-[10px] font-bold text-white hover:bg-[#0A3127]"
-                >
-                  <FaArrowRight size={9} /> Manage
-                </button>
-              )}
+              renderRow={renderPrepaymentRow}
+              renderActions={renderPrepaymentActions}
             />
 
             <PaginationBar

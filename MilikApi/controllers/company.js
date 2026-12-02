@@ -21,6 +21,7 @@ import {
   getPrimarySmsProfile,
   getRawEmailProfiles,
   getRawMpesaPaybillConfigs,
+  getRawCoopB2BConfigs,
   getRawKcbB2BConfigs,
   getRawEquityB2BConfigs,
   getRawSmsProfiles,
@@ -121,10 +122,7 @@ const setCompanyMpesaConfigs = (company, configs = []) => {
   };
 };
 
-const getCompanyCoopConfigs = (company) =>
-  Array.isArray(company?.paymentIntegration?.coopB2BConfigs)
-    ? company.paymentIntegration.coopB2BConfigs
-    : [];
+const getCompanyCoopConfigs = (company) => getRawCoopB2BConfigs(company?.paymentIntegration || {});
 
 const setCompanyCoopConfigs = (company, configs = []) => {
   const cur = company.paymentIntegration?.toObject
@@ -158,6 +156,9 @@ const assertCoopIdentityUnique = async ({ company, config, skipConfigId = "" }) 
   }
 };
 
+// connectionPassword is checked byte-for-byte against every inbound Co-op call's Basic Auth header
+// (coopB2BCollections.js), so it's encrypted here before storage — same chokepoint pattern as
+// M-Pesa/KCB/Equity's secrets above. getRawCoopB2BConfigs decrypts on the way back out.
 const applyCoopB2BMutation = async ({ company, payload, actorUserId }) => {
   const action   = normalizeText(payload?.action).toLowerCase();
   const configId = normalizeText(payload?.configId);
@@ -179,7 +180,7 @@ const applyCoopB2BMutation = async ({ company, payload, actorUserId }) => {
       institutionCode:          normalizeText(cfg.institutionCode),
       institutionName:          normalizeText(cfg.institutionName),
       connectionID:             normalizeText(cfg.connectionID),
-      connectionPassword:       normalizeText(cfg.connectionPassword),
+      connectionPassword:       normalizeText(cfg.connectionPassword) ? encryptStoredSecret(normalizeText(cfg.connectionPassword)) : "",
       coopBankAccountNumber:    normalizeText(cfg.coopBankAccountNumber),
       paybillNumber:            normalizeText(cfg.paybillNumber),
       defaultCashbookAccountId: cfg.defaultCashbookAccountId || null,
@@ -210,7 +211,7 @@ const applyCoopB2BMutation = async ({ company, payload, actorUserId }) => {
     institutionCode:          cfg.institutionCode !== undefined   ? normalizeText(cfg.institutionCode)         : prev.institutionCode,
     institutionName:          cfg.institutionName !== undefined   ? normalizeText(cfg.institutionName)         : prev.institutionName,
     connectionID:             cfg.connectionID !== undefined      ? normalizeText(cfg.connectionID)            : prev.connectionID,
-    connectionPassword:       normalizeText(cfg.connectionPassword) || prev.connectionPassword,
+    connectionPassword:       normalizeText(cfg.connectionPassword) ? encryptStoredSecret(normalizeText(cfg.connectionPassword)) : prev.connectionPassword,
     coopBankAccountNumber:    cfg.coopBankAccountNumber !== undefined ? normalizeText(cfg.coopBankAccountNumber) : prev.coopBankAccountNumber,
     paybillNumber:            cfg.paybillNumber !== undefined     ? normalizeText(cfg.paybillNumber)           : prev.paybillNumber,
     defaultCashbookAccountId: cfg.defaultCashbookAccountId !== undefined ? (cfg.defaultCashbookAccountId || null) : prev.defaultCashbookAccountId,

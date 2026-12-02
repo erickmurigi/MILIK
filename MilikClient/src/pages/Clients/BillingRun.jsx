@@ -69,6 +69,7 @@ const BillingRun = () => {
   const [clientId, setClientId] = useState('');
   const [contractId, setContractId] = useState('');
   const [groupBy, setGroupBy] = useState('client');
+  const [currentOnly, setCurrentOnly] = useState(false);
   const [issueDate, setIssueDate] = useState(todayIso());
   const [draftChoice, setDraftChoice] = useState(null); // null = follow settings
   const postAsDraft = draftChoice ?? Boolean(settings?.billingRunPostsAsDraft);
@@ -83,7 +84,7 @@ const BillingRun = () => {
   const clientName = (cid) => clientMap.get(String(cid))?.name || 'Client';
 
   const params = () => {
-    const p = { period, scope, groupBy, issueDate };
+    const p = { period, scope, groupBy, issueDate, currentOnly };
     if (scope === 'client') p.clientId = clientId;
     if (scope === 'contract') p.contractId = contractId;
     return p;
@@ -125,6 +126,7 @@ const BillingRun = () => {
   const blocked = invoices.filter((i) => i.creditCheck?.level === 'block');
   const warned = invoices.filter((i) => i.creditCheck?.level === 'warn');
   const billable = invoices.filter((i) => i.creditCheck?.level !== 'block');
+  const catchUp = invoices.filter((i) => i.earlierPeriods > 0);
   const billableTotal = billable.reduce((s, i) => s + Number(i.total || 0), 0);
 
   return (
@@ -141,6 +143,9 @@ const BillingRun = () => {
           <input type="date" className={`${controlCls} w-[108px]`} value={issueDate} onChange={(e) => { setIssueDate(e.target.value); setPreview(null); }} />
           <label className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-[10px] font-semibold text-slate-700" title={settingsLoaded ? `Company default: ${settings?.billingRunPostsAsDraft ? 'drafts' : 'post'}` : ''}>
             <input type="checkbox" className="accent-[#0B3B2E]" checked={postAsDraft} onChange={(e) => setDraftChoice(e.target.checked)} /> Post as draft
+          </label>
+          <label className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-[10px] font-semibold text-slate-700" title="Bill only periods due in this month — earlier unbilled periods are left out">
+            <input type="checkbox" className="accent-[#0B3B2E]" checked={currentOnly} onChange={(e) => { setCurrentOnly(e.target.checked); setPreview(null); }} /> This month only
           </label>
           <ListToolbar.Divider />
           <ListToolbar.Button variant="accent" icon={FaEye} onClick={runPreview} disabled={previewing}>{previewing ? 'Building…' : 'Preview'}</ListToolbar.Button>
@@ -173,6 +178,13 @@ const BillingRun = () => {
             <Chip>Total: KES {money(preview.total)}</Chip>
             {warned.length > 0 && <Chip title="Over a soft credit limit — will still be billed">Credit warnings: {warned.length}</Chip>}
             {blocked.length > 0 && <Chip title="Credit hold / blacklisted / hard limit — will be skipped">Blocked: {blocked.length}</Chip>}
+          </div>
+        )}
+        {preview && catchUp.length > 0 && (
+          <div className="flex-none border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+            <b>{catchUp.length} client(s) include months before {fmtMonth(preview.period)}:</b>{' '}
+            {catchUp.map((inv) => `${clientName(inv.client)} (${inv.earlierPeriods} earlier, from ${fmtDate(inv.firstPeriodStart)})`).join(' · ')}.{' '}
+            If those months were already invoiced by hand, set <b>Billed outside Milik</b> on the contract's Schedule tab — or tick <b>This month only</b>.
           </div>
         )}
 
@@ -217,7 +229,10 @@ const BillingRun = () => {
             <>
               <td className={cell}><span className="block truncate font-semibold text-slate-900">{clientName(inv.client)}</span>{inv.poNumber && <span className="block text-[10px] text-slate-500">PO {inv.poNumber}</span>}</td>
               <td className={`${cell} text-slate-700`}>{(inv.contractNumbers || []).join(', ')}<span className="block text-[10px] text-slate-500">{(inv.lines || []).length} line(s){inv.currency !== 'KES' ? ` · ${inv.currency}` : ''}</span></td>
-              <td className={`${cell} whitespace-nowrap text-slate-700`}>{fmtDate(inv.periodStart)} – {fmtDate(inv.periodEnd)}</td>
+              <td className={`${cell} whitespace-nowrap text-slate-700`}>
+                {fmtDate(inv.periodStart)} – {fmtDate(inv.periodEnd)}
+                {inv.earlierPeriods > 0 && <span className="block text-[10px] font-bold text-amber-700">+{inv.earlierPeriods} earlier period(s)</span>}
+              </td>
               <td className={numCell}>{money(inv.subtotal)}</td>
               <td className={numCell}>{money(inv.taxAmount)}</td>
               <td className={`${numCell} font-bold text-slate-900`}>{money(inv.total)}</td>
@@ -239,8 +254,9 @@ const BillingRun = () => {
         )}>
           <div className="space-y-1.5 text-xs text-slate-700">
             <p>Raise <b>{billable.length}</b> invoice(s) totalling <b className="tabular-nums">KES {money(billableTotal)}</b>, issued {fmtDate(issueDate)}.</p>
-            <p>{postAsDraft ? 'They are created as drafts — review and post them from Invoices.' : 'They are posted to the ledger immediately (not emailed).'}</p>
+            <p>{postAsDraft ? 'They are created as drafts — review them, then post and email them from the run (Email invoices).' : 'They are posted to the ledger immediately. Email them afterwards from the run (Email invoices).'}</p>
             {blocked.length > 0 && <p className="font-semibold text-amber-800">{blocked.length} client(s) on credit hold will be skipped.</p>}
+            {catchUp.length > 0 && <p className="font-semibold text-amber-800">{catchUp.length} invoice(s) include months before {fmtMonth(preview.period)} — make sure those weren't already invoiced by hand.</p>}
           </div>
         </Modal>
       )}

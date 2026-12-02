@@ -191,7 +191,7 @@ const ServiceProviders = () => {
     setShowModal(true);
   };
 
-  const openEdit = (row) => {
+  const openEdit = useCallback((row) => {
     if (!canUpdate) { toast.warning("You don't have permission to edit service providers"); return; }
     setEditingId(row._id);
     setForm({
@@ -215,7 +215,7 @@ const ServiceProviders = () => {
       notes: row.notes || "",
     });
     setShowModal(true);
-  };
+  }, [canUpdate]);
 
   const handleSave = async () => {
     if (!form.name.trim()) {
@@ -255,7 +255,7 @@ const ServiceProviders = () => {
     }
   };
 
-  const handleDelete = async (row) => {
+  const handleDelete = useCallback(async (row) => {
     if (!canDelete) { toast.warning("You don't have permission to delete service providers"); return; }
     if (!await confirm({ title: "Delete Service Provider", message: `Delete service provider ${row.name}?`, confirmText: "Delete", isDangerous: true })) return;
     try {
@@ -269,7 +269,7 @@ const ServiceProviders = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete service provider");
     }
-  };
+  }, [canDelete, confirm, currentCompany]);
 
   const clearFilters = () => {
     setSearch("");
@@ -277,7 +277,7 @@ const ServiceProviders = () => {
     setActiveFilter("");
   };
 
-  const openStatement = async (row) => {
+  const openStatement = useCallback(async (row) => {
     setStatementRow(row);
     setStatement(null);
     setStatementLoading(true);
@@ -292,7 +292,7 @@ const ServiceProviders = () => {
     } finally {
       setStatementLoading(false);
     }
-  };
+  }, [currentCompany]);
 
   const closeStatement = () => {
     setStatementRow(null);
@@ -325,7 +325,7 @@ const ServiceProviders = () => {
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   };
 
-  const openTakeOn = (row) => {
+  const openTakeOn = useCallback((row) => {
     if (!canRecordTakeOn) { toast.warning("You don't have permission to record vendor opening balances"); return; }
     setTakeOnRow(row);
     setTakeOnForm({
@@ -334,7 +334,7 @@ const ServiceProviders = () => {
       effectiveDate: new Date().toISOString().split("T")[0],
       notes: "",
     });
-  };
+  }, [canRecordTakeOn]);
 
   const closeTakeOn = () => {
     setTakeOnRow(null);
@@ -370,6 +370,34 @@ const ServiceProviders = () => {
       setSavingTakeOn(false);
     }
   };
+
+  const renderServiceProviderRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 font-mono font-bold text-slate-900 whitespace-nowrap">{row.providerCode}</td>
+      <td className="px-3 py-1 border-r border-gray-100 max-w-[180px] truncate text-slate-900 font-bold" title={row.name}>
+        {row.name}
+        {row.subjectToWht && <span className="ml-1.5 inline-flex border border-amber-200 bg-amber-50 px-1 py-0 text-[9px] font-black text-amber-700 align-middle">WHT {row.whtRate}%</span>}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 max-w-[220px] truncate text-slate-700" title={[row.contactPerson, row.phone || row.email].filter(Boolean).join(" · ")}>
+        {row.contactPerson ? <>{row.contactPerson}{(row.phone || row.email) && <span className="text-slate-400"> · {row.phone || row.email}</span>}</> : (row.phone || row.email || "-")}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap text-slate-700 capitalize">{row.category || "general"}</td>
+      <td className="px-3 py-1 border-r border-gray-100 max-w-[160px] truncate text-slate-700">{row.bankName || row.paybillNumber || row.accountNumber || "-"}</td>
+      <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap text-right font-mono font-bold">
+        <span className={row.outstanding > 0 ? "text-rose-700" : "text-slate-500"}>{formatMoney(row.outstanding)}</span>
+      </td>
+      <td className="px-3 py-1 text-center"><span className={`inline-flex border px-2 py-0.5 text-[10px] font-black ${row.isActive !== false ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"}`}>{row.isActive !== false ? "Active" : "Inactive"}</span></td>
+    </>
+  ), []);
+
+  const renderServiceProviderActions = useCallback((row) => (
+    <div className="flex justify-end gap-1">
+      <button onClick={() => openStatement(row)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Creditor Statement"><FaFileInvoiceDollar size={12} /></button>
+      {canRecordTakeOn && <button onClick={() => openTakeOn(row)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Record Opening Balance"><FaHistory size={12} /></button>}
+      <button onClick={() => openEdit(row)} disabled={!canUpdate} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40" title="Edit Provider"><FaEdit size={12} /></button>
+      <button onClick={() => handleDelete(row)} disabled={!canDelete} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-40" title="Delete Provider"><FaTrash size={12} /></button>
+    </div>
+  ), [openStatement, canRecordTakeOn, openTakeOn, openEdit, canUpdate, handleDelete, canDelete]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -423,32 +451,8 @@ const ServiceProviders = () => {
             loading={loading}
             empty="No service providers found."
             minWidth="1150px"
-            renderRow={(row) => (
-              <>
-                <td className="px-3 py-1 border-r border-gray-100 font-mono font-bold text-slate-900 whitespace-nowrap">{row.providerCode}</td>
-                <td className="px-3 py-1 border-r border-gray-100 max-w-[180px] truncate text-slate-900 font-bold" title={row.name}>
-                  {row.name}
-                  {row.subjectToWht && <span className="ml-1.5 inline-flex border border-amber-200 bg-amber-50 px-1 py-0 text-[9px] font-black text-amber-700 align-middle">WHT {row.whtRate}%</span>}
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100 max-w-[220px] truncate text-slate-700" title={[row.contactPerson, row.phone || row.email].filter(Boolean).join(" · ")}>
-                  {row.contactPerson ? <>{row.contactPerson}{(row.phone || row.email) && <span className="text-slate-400"> · {row.phone || row.email}</span>}</> : (row.phone || row.email || "-")}
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap text-slate-700 capitalize">{row.category || "general"}</td>
-                <td className="px-3 py-1 border-r border-gray-100 max-w-[160px] truncate text-slate-700">{row.bankName || row.paybillNumber || row.accountNumber || "-"}</td>
-                <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap text-right font-mono font-bold">
-                  <span className={row.outstanding > 0 ? "text-rose-700" : "text-slate-500"}>{formatMoney(row.outstanding)}</span>
-                </td>
-                <td className="px-3 py-1 text-center"><span className={`inline-flex border px-2 py-0.5 text-[10px] font-black ${row.isActive !== false ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"}`}>{row.isActive !== false ? "Active" : "Inactive"}</span></td>
-              </>
-            )}
-            renderActions={(row) => (
-              <div className="flex justify-end gap-1">
-                <button onClick={() => openStatement(row)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Creditor Statement"><FaFileInvoiceDollar size={12} /></button>
-                {canRecordTakeOn && <button onClick={() => openTakeOn(row)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Record Opening Balance"><FaHistory size={12} /></button>}
-                <button onClick={() => openEdit(row)} disabled={!canUpdate} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40" title="Edit Provider"><FaEdit size={12} /></button>
-                <button onClick={() => handleDelete(row)} disabled={!canDelete} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-40" title="Delete Provider"><FaTrash size={12} /></button>
-              </div>
-            )}
+            renderRow={renderServiceProviderRow}
+            renderActions={renderServiceProviderActions}
           />
           <PaginationBar
             page={currentPage}

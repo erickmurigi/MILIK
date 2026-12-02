@@ -205,6 +205,23 @@ const RentalInvoiceVATReport = () => {
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   }, [canExportReports, currentCompany, filteredRows, totals, termTenant, termProperty, termUnit]);
 
+  const renderVatRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">{row?.invoiceNumber || '-'}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row?.tenant?.tenantName || row?.tenant?.name || '-'}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row?.property?.propertyName || '-'}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row?.unit?.unitNumber || '-'}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{String(row?.category || '').replace(/_/g, ' ')}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{fmtDate(row?.invoiceDate)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{fmtDate(row?.dueDate)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row?.taxSnapshot?.taxCodeName || '-'} ({Number(row?.taxSnapshot?.taxRate || 0)}%)</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold text-slate-900">{formatMoney(row?.taxSnapshot?.netAmount || 0)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold text-amber-700">{formatMoney(row?.taxSnapshot?.taxAmount || 0)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-[#0B3B2E]">{formatMoney(row?.taxSnapshot?.grossAmount || row?.amount || 0)}</td>
+      <td className="px-3 py-1 text-slate-700">{row?.status || '-'}</td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="print-only-wrapper">
@@ -346,22 +363,7 @@ const RentalInvoiceVATReport = () => {
                 loading={loading}
                 rowKey="_id"
                 empty="No taxable rental invoices found for the current filter selection."
-                renderRow={(row) => (
-                  <>
-                    <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">{row?.invoiceNumber || '-'}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row?.tenant?.tenantName || row?.tenant?.name || '-'}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row?.property?.propertyName || '-'}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row?.unit?.unitNumber || '-'}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{String(row?.category || '').replace(/_/g, ' ')}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{fmtDate(row?.invoiceDate)}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{fmtDate(row?.dueDate)}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row?.taxSnapshot?.taxCodeName || '-'} ({Number(row?.taxSnapshot?.taxRate || 0)}%)</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold text-slate-900">{formatMoney(row?.taxSnapshot?.netAmount || 0)}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold text-amber-700">{formatMoney(row?.taxSnapshot?.taxAmount || 0)}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-[#0B3B2E]">{formatMoney(row?.taxSnapshot?.grossAmount || row?.amount || 0)}</td>
-                    <td className="px-3 py-1 text-slate-700">{row?.status || '-'}</td>
-                  </>
-                )}
+                renderRow={renderVatRow}
               />
             </div>
             <PaginationBar

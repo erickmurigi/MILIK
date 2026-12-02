@@ -4,34 +4,75 @@ import { useTabState } from '../../hooks/useTabState';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
-import { FaArrowLeft, FaEye, FaPlay } from 'react-icons/fa';
+import { FaArrowLeft, FaEnvelope, FaEye, FaPlay } from 'react-icons/fa';
+import Modal from '../../components/common/Modal';
 import ClientsShell from './ClientsShell';
 import ListToolbar from '../../components/common/ListToolbar';
 import MilikTable from '../../components/common/MilikTable';
 import Spinner from '../../components/common/Spinner';
 import PaginationBar from '../../components/PaginationBar';
-import { Chip, Metric, Section, StatusPill, EmptyNote, cell, cellLast, numCell, iconBtn } from '../../components/Clients/Billing/BillingUi';
+import { Chip, Metric, Section, StatusPill, EmptyNote, cell, cellLast, numCell, iconBtn, footerBtn, footerPrimary } from '../../components/Clients/Billing/BillingUi';
 import { PAGE_SIZES, fmtMonth, money, useBillingClients, useServerList, userName } from '../../components/Clients/Billing/billingShared';
 import { billingApi, apiError } from '../../services/clientsBillingApi';
 import { fmtDate, fmtDateTime } from '../../utils/dates';
-import { selectCurrentCompany } from '../../redux/selectors';
+import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
+import { hasCompanyPermission } from '../../utils/permissions';
 
 const scopeLabel = (r) => (r.scope === 'all' ? 'All contracts' : r.scope === 'auto_bill' ? 'Auto-bill (scheduled)' : `One ${r.scope}`);
 
 const RunDetail = ({ id }) => {
   const navigate = useNavigate();
   const company = useSelector(selectCurrentCompany);
+  const user = useSelector(selectCurrentUser);
+  const canSend = hasCompanyPermission(user, company, 'clientInvoices', 'send', 'clients');
   const { clients } = useBillingClients(company?._id || '');
   const clientMap = useMemo(() => new Map(clients.map((c) => [String(c._id), c.name])), [clients]);
   const [run, setRun] = useState(null);
   const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [confirmSend, setConfirmSend] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendResult, setSendResult] = useState(null);
+  const [progress, setProgress] = useState(null); // { done, total } while emailing
   useEffect(() => {
     let alive = true;
     billingApi.getRun(id)
       .then((res) => { if (alive) setRun(res.data?.run || res.data?.data); })
       .catch((err) => { if (alive) setError(apiError(err, 'Could not load the billing run')); });
     return () => { alive = false; };
-  }, [id]);
+  }, [id, reloadKey]);
+
+  const unsent = (run?.invoices || []).filter((inv) => !inv.sentAt && inv.status !== 'cancelled');
+  const unsentDrafts = unsent.filter((inv) => inv.status === 'draft').length;
+  // Emails in batches of 5 so no request hits the 30-second limit; failed invoices are passed back
+  // as `exclude` so the loop moves on instead of retrying them.
+  const sendAll = async () => {
+    const total = unsent.length;
+    const sent = [];
+    const failed = [];
+    setSending(true);
+    setProgress({ done: 0, total });
+    try {
+      for (let guard = 0; guard < 200; guard += 1) {
+        const res = await billingApi.sendRun(id, { limit: 5, exclude: failed.map((f) => f.invoiceId) });
+        const body = res.data?.data || res.data || {};
+        sent.push(...(body.sent || []));
+        failed.push(...(body.failed || []));
+        setProgress({ done: sent.length + failed.length, total });
+        if (!body.remaining || !(body.sent || []).length && !(body.failed || []).length) break;
+      }
+      if (failed.length) toast.warning(`${sent.length} of ${sent.length + failed.length} invoice(s) emailed; ${failed.length} failed`);
+      else toast.success(`${sent.length} invoice(s) emailed`);
+      setConfirmSend(false);
+    } catch (err) {
+      toast.error(`${sent.length ? `${sent.length} emailed, then: ` : ''}${apiError(err, 'Could not email the invoices')}`);
+    } finally {
+      setSendResult({ sent, failed });
+      setSending(false);
+      setProgress(null);
+      setReloadKey((k) => k + 1);
+    }
+  };
 
   if (!run) {
     return <div className="flex flex-1 items-center justify-center gap-2 text-slate-400">{error ? <span className="text-xs font-semibold text-red-600">{error}</span> : <><Spinner size="sm" /><span className="text-xs font-semibold">Loading run…</span></>}</div>;
@@ -43,6 +84,12 @@ const RunDetail = ({ id }) => {
         <ListToolbar.Divider />
         <Chip>{run.triggeredBy === 'cron' ? 'Scheduled run' : `Run by ${userName(run.runBy) || 'user'}`}</Chip>
         <Chip>{fmtDateTime(run.createdAt)}</Chip>
+        {canSend && unsent.length > 0 && (
+          <>
+            <ListToolbar.Divider />
+            <ListToolbar.Button icon={FaEnvelope} onClick={() => setConfirmSend(true)} disabled={sending}>Email invoices ({unsent.length})</ListToolbar.Button>
+          </>
+        )}
       </ListToolbar>
       <div className="flex-none border-b border-slate-200 bg-white px-3 py-2">
         <div className="mb-1.5 flex items-center gap-2">
@@ -60,6 +107,20 @@ const RunDetail = ({ id }) => {
         </div>
       </div>
       <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
+        {sendResult && sendResult.failed.length > 0 && (
+          <Section title={`Not emailed (${sendResult.failed.length}) — fix and press Email invoices again`} bodyClass="p-0">
+            <table className="w-full text-[11px]">
+              <tbody className="divide-y divide-slate-100">
+                {sendResult.failed.map((f) => (
+                  <tr key={f.invoiceId}>
+                    <td className="w-32 px-3 py-1.5 font-bold text-[#0B3B2E]">{f.invoiceNumber}</td>
+                    <td className="px-3 py-1.5 text-red-700">{f.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Section>
+        )}
         {(run.failures || []).length > 0 && (
           <Section title={`Not invoiced (${run.failures.length})`} bodyClass="p-0">
             <table className="w-full text-[11px]">
@@ -79,7 +140,7 @@ const RunDetail = ({ id }) => {
           {(run.invoices || []).length ? (
             <table className="w-full text-[11px]">
               <thead className="bg-slate-50 text-left text-[10px] font-bold uppercase tracking-wide text-slate-600">
-                <tr><th className="px-3 py-1">Invoice</th><th className="px-3 py-1">Client</th><th className="px-3 py-1">Status</th><th className="px-3 py-1 text-right">Total</th></tr>
+                <tr><th className="px-3 py-1">Invoice</th><th className="px-3 py-1">Client</th><th className="px-3 py-1">Status</th><th className="px-3 py-1">Emailed</th><th className="px-3 py-1 text-right">Total</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {run.invoices.map((inv) => (
@@ -87,6 +148,7 @@ const RunDetail = ({ id }) => {
                     <td className="px-3 py-1.5 font-bold text-[#0B3B2E]">{inv.invoiceNumber}</td>
                     <td className="px-3 py-1.5 text-slate-900">{inv.client?.name || '—'}</td>
                     <td className="px-3 py-1.5"><StatusPill status={inv.status} /></td>
+                    <td className={`px-3 py-1.5 ${inv.sentAt ? 'text-slate-700' : 'font-semibold text-amber-700'}`}>{inv.sentAt ? fmtDateTime(inv.sentAt) : inv.status === 'cancelled' ? '—' : 'Not sent'}</td>
                     <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{money(inv.total)}</td>
                   </tr>
                 ))}
@@ -95,6 +157,20 @@ const RunDetail = ({ id }) => {
           ) : <EmptyNote>No invoices were raised by this run.</EmptyNote>}
         </Section>
       </div>
+      {confirmSend && (
+        <Modal title="Email invoices" size="sm" onClose={sending ? () => {} : () => setConfirmSend(false)} footer={(
+          <>
+            <button type="button" className={footerBtn} onClick={() => setConfirmSend(false)} disabled={sending}>Cancel</button>
+            <button type="button" className={footerPrimary} onClick={sendAll} disabled={sending}>{sending ? `Sending… ${progress?.done || 0} of ${progress?.total || unsent.length}` : `Email ${unsent.length} invoice(s)`}</button>
+          </>
+        )}>
+          <div className="space-y-1.5 text-xs text-slate-700">
+            <p>Email <b>{unsent.length}</b> invoice(s) that haven't been sent yet, each with its PDF attached and your payment details, to the client and the contacts marked to receive invoices.</p>
+            {unsentDrafts > 0 && <p className="font-semibold text-amber-800">{unsentDrafts} of them are drafts — they will be posted to the ledger first.</p>}
+            <p>Any that can't be emailed (for example a client with no email address) stay unsent and are listed with the reason.</p>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

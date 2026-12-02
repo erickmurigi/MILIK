@@ -342,7 +342,7 @@ export default function Zones() {
 
   const onEnter = (e) => { if (e.key === 'Enter') applyFilters(); };
 
-  const handleToggle = async (zone) => {
+  const handleToggle = useCallback(async (zone) => {
     try {
       await adminRequests.put(`/zones/${zone._id}`, { isActive: !zone.isActive });
       toast.success(`Zone ${zone.isActive ? 'deactivated' : 'activated'}`);
@@ -350,9 +350,9 @@ export default function Zones() {
     } catch {
       toast.error('Failed to update zone');
     }
-  };
+  }, [loadZones]);
 
-  const handleDelete = async (zone) => {
+  const handleDelete = useCallback(async (zone) => {
     if (!await confirm({ message: `Delete zone "${zone.name}"? This cannot be undone.`, confirmText: "Delete", isDangerous: true })) return;
     setDeleting(zone._id);
     try {
@@ -364,7 +364,71 @@ export default function Zones() {
     } finally {
       setDeleting(null);
     }
-  };
+  }, [confirm, loadZones]);
+
+  const renderZoneActions = useCallback((zone) => (
+    <div className="flex items-center justify-center gap-1">
+      <button
+        onClick={() => setModalZone(zone)}
+        title="Edit"
+        className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 text-slate-500 hover:border-[#0B3B2E] hover:text-[#0B3B2E] transition-colors"
+      >
+        <FaEdit size={9} />
+      </button>
+      <button
+        onClick={() => handleToggle(zone)}
+        title={zone.isActive ? 'Deactivate' : 'Activate'}
+        className={`flex h-6 w-6 items-center justify-center rounded border transition-colors ${zone.isActive ? 'border-amber-200 text-amber-500 hover:border-amber-500 hover:text-amber-700' : 'border-emerald-200 text-emerald-500 hover:border-emerald-600 hover:text-emerald-700'}`}
+      >
+        {zone.isActive ? <FaToggleOff size={9} /> : <FaToggleOn size={9} />}
+      </button>
+      <button
+        onClick={() => handleDelete(zone)}
+        disabled={deleting === zone._id}
+        title="Delete"
+        className="flex h-6 w-6 items-center justify-center rounded border border-red-200 text-red-400 hover:border-red-500 hover:text-red-600 transition-colors disabled:opacity-40"
+      >
+        <FaTrash size={9} />
+      </button>
+    </div>
+  ), [handleToggle, handleDelete, deleting]);
+
+  const renderZoneRow = useCallback((zone, idx) => (
+    <>
+      <td className="px-3 py-1.5 text-center text-slate-400 font-mono border-r border-gray-100">
+        {(page - 1) * pageSize + idx + 1}
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100">
+        <span
+          className="inline-block h-4 w-4 rounded-full"
+          style={{ backgroundColor: zone.color || '#0B3B2E' }}
+        />
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="font-semibold text-slate-900 truncate block">{zone.name}</span>
+        <span className="font-mono text-[10px] text-slate-400 tracking-wide">{zone.code}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${TYPE_BADGE[zone.type] || TYPE_BADGE.other}`}>
+          {TYPE_OPTIONS.find((t) => t.value === zone.type)?.label || zone.type}
+        </span>
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-slate-700">
+        {zone.propertyCount || 0}
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-slate-700">
+        {(zone.fieldOfficers || []).length}
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-slate-700">
+        {(zone.supervisors || []).length}
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100">
+        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${zone.isActive ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+          {zone.isActive ? 'Active' : 'Inactive'}
+        </span>
+      </td>
+    </>
+  ), [page, pageSize]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -429,68 +493,8 @@ export default function Zones() {
               loading={loading}
               empty={search || typeFilter || statusFilter ? 'No zones match your filters' : 'No zones yet — create your first zone to start grouping properties'}
               actionsWidth="86px"
-              renderActions={(zone) => (
-                <div className="flex items-center justify-center gap-1">
-                  <button
-                    onClick={() => setModalZone(zone)}
-                    title="Edit"
-                    className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 text-slate-500 hover:border-[#0B3B2E] hover:text-[#0B3B2E] transition-colors"
-                  >
-                    <FaEdit size={9} />
-                  </button>
-                  <button
-                    onClick={() => handleToggle(zone)}
-                    title={zone.isActive ? 'Deactivate' : 'Activate'}
-                    className={`flex h-6 w-6 items-center justify-center rounded border transition-colors ${zone.isActive ? 'border-amber-200 text-amber-500 hover:border-amber-500 hover:text-amber-700' : 'border-emerald-200 text-emerald-500 hover:border-emerald-600 hover:text-emerald-700'}`}
-                  >
-                    {zone.isActive ? <FaToggleOff size={9} /> : <FaToggleOn size={9} />}
-                  </button>
-                  <button
-                    onClick={() => handleDelete(zone)}
-                    disabled={deleting === zone._id}
-                    title="Delete"
-                    className="flex h-6 w-6 items-center justify-center rounded border border-red-200 text-red-400 hover:border-red-500 hover:text-red-600 transition-colors disabled:opacity-40"
-                  >
-                    <FaTrash size={9} />
-                  </button>
-                </div>
-              )}
-              renderRow={(zone, idx) => (
-                <>
-                  <td className="px-3 py-1.5 text-center text-slate-400 font-mono border-r border-gray-100">
-                    {(page - 1) * pageSize + idx + 1}
-                  </td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100">
-                    <span
-                      className="inline-block h-4 w-4 rounded-full"
-                      style={{ backgroundColor: zone.color || '#0B3B2E' }}
-                    />
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="font-semibold text-slate-900 truncate block">{zone.name}</span>
-                    <span className="font-mono text-[10px] text-slate-400 tracking-wide">{zone.code}</span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${TYPE_BADGE[zone.type] || TYPE_BADGE.other}`}>
-                      {TYPE_OPTIONS.find((t) => t.value === zone.type)?.label || zone.type}
-                    </span>
-                  </td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-slate-700">
-                    {zone.propertyCount || 0}
-                  </td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-slate-700">
-                    {(zone.fieldOfficers || []).length}
-                  </td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-slate-700">
-                    {(zone.supervisors || []).length}
-                  </td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${zone.isActive ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
-                      {zone.isActive ? 'Active' : 'Inactive'}
-                    </span>
-                  </td>
-                </>
-              )}
+              renderActions={renderZoneActions}
+              renderRow={renderZoneRow}
             />
 
             {/* Pagination footer */}

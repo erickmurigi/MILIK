@@ -329,6 +329,24 @@ const CommissionReports = () => {
   const companyName = currentCompany?.name || currentCompany?.companyName || currentCompany?.businessName || "Milik";
   const preparedBy = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "Milik Admin";
 
+  const renderCommissionRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-slate-100 font-semibold text-slate-900">{fmtDate(row.recognitionDate)}</td>
+      <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.statementNumber}</td>
+      <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.propertyName}</td>
+      <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.landlordName}</td>
+      <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.recognitionBasis}</td>
+      <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.structureLabel}</td>
+      <td className="px-3 py-1.5 border-r border-slate-100 text-right font-bold text-[#0B3B2E]">{formatCurrency(row.recognizedAmount)}</td>
+      <td className="px-3 py-1.5 border-r border-slate-100 text-right font-bold text-red-600">{formatCurrency(row.reversedAmount)}</td>
+      <td className="px-3 py-1.5">
+        <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-black ${row.status === 'Reversed' ? 'border-red-200 bg-red-50 text-red-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>
+          {row.status}
+        </span>
+      </td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="print-only-wrapper">
@@ -465,23 +483,7 @@ const CommissionReports = () => {
                     <td />
                   </>
                 ) : undefined}
-                renderRow={(row) => (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-slate-100 font-semibold text-slate-900">{fmtDate(row.recognitionDate)}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.statementNumber}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.propertyName}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.landlordName}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.recognitionBasis}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-100 text-slate-700">{row.structureLabel}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-100 text-right font-bold text-[#0B3B2E]">{formatCurrency(row.recognizedAmount)}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-100 text-right font-bold text-red-600">{formatCurrency(row.reversedAmount)}</td>
-                    <td className="px-3 py-1.5">
-                      <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-black ${row.status === 'Reversed' ? 'border-red-200 bg-red-50 text-red-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>
-                        {row.status}
-                      </span>
-                    </td>
-                  </>
-                )}
+                renderRow={renderCommissionRow}
               />
             </div>
             <PaginationBar

@@ -1739,6 +1739,104 @@ const confirmTransferUnit = useCallback(async () => {
   const uniquePropertyOptions = useMemo(() => uniqueProperties.filter((p) => p !== "any").map((p) => ({ value: p, label: p })), [uniqueProperties]);
   const statusSelectOptions   = useMemo(() => statusOptions.filter((s) => s !== "any").map((s) => ({ value: s, label: s.charAt(0).toUpperCase() + s.slice(1) })), [statusOptions]);
 
+  // useCallback-stabilized so it doesn't defeat MilikTable's own React.memo — an inline arrow
+  // function here would get a new reference every render (every filter keystroke), forcing the
+  // whole table (up to pageSize rows) to re-render even though the row data itself hasn't changed.
+  const renderRow = useCallback((tenant) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
+        <span className="font-medium text-slate-700 truncate block">{toListingCaps(tenant.unitNumber)}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
+        <span className="font-mono text-[10px] text-slate-500 tracking-wide truncate block">{toListingCaps(tenant.tenantCode)}{tenant.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(tenant.lastSmsAt)}`}>SMS</span>}{tenant.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(tenant.lastEmailAt)}`}>EMAIL</span>}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden group/name">
+        <div className="flex items-center gap-1 min-w-0">
+          <span className="shrink-0 max-w-[60%] truncate font-semibold text-slate-900 leading-tight" title={toListingCaps(tenant.tenantName)}>{toListingCaps(tenant.tenantName)}</span>
+          {tenant.email && tenant.email !== "-" && (
+            <span className="min-w-0 truncate text-[10px] normal-case text-slate-500" title={tenant.email}>{tenant.email}</span>
+          )}
+          <button
+            onClick={(e) => { e.stopPropagation(); const firstName = (tenant.tenantName || "Tenant").split(" ")[0]; navigate(`/tenant/${tenant.id}/statement`, { state: { tabTitle: `${firstName}-${tenant.tenantCode || "TT0000"}` } }); }}
+            className="flex-shrink-0 opacity-0 group-hover/name:opacity-100 rounded p-0.5 text-[#0B3B2E] hover:bg-[#0B3B2E] hover:text-white transition-all"
+            title="Open statement"
+          ><FaChartLine size={9} /></button>
+        </div>
+        {tenant.expiryWarning?.hasWarning && <div className="text-[10px] font-semibold text-red-600 leading-tight truncate">{tenant.expiryWarning.summary}</div>}
+      </td>
+      {isTerminatedView ? (
+        <>
+          <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden"><span className="truncate block">{tenant.terminationDate}</span></td>
+          <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden"><span className="truncate block">{tenant.moveOutDate}</span></td>
+          <td className="px-3 py-1.5 border-r border-gray-100 text-right whitespace-nowrap">
+            {tenant.balance < -0.009 ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">CR&nbsp;{Math.abs(tenant.balance).toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+            ) : tenant.balance > 0.009 ? (
+              <span className="font-bold text-red-600">Ksh {tenant.balance.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            ) : <span className="text-slate-300">—</span>}
+          </td>
+          <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums text-slate-700 whitespace-nowrap">
+            {tenant.depositHeld > 0.009
+              ? `Ksh ${tenant.depositHeld.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              : <span className="text-slate-300">—</span>}
+          </td>
+          <td className="px-3 py-1.5 border-r border-gray-100 text-center" onClick={(e) => e.stopPropagation()}>
+            {tenant.settlementStatus === "DEPOSIT_TO_SETTLE" ? (
+              <button
+                type="button"
+                title="Settle this deposit"
+                onClick={() => setDepositSettlementTenantId(tenant.id)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"
+              ><FaHandshake size={9} /> Settle Deposit</button>
+            ) : (
+              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                tenant.settlementStatus === "SETTLED" ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : tenant.settlementStatus === "CREDIT_DUE" ? "bg-blue-50 text-blue-700 border-blue-200"
+                : "bg-red-50 text-red-700 border-red-200"
+              }`}>{tenant.settlementStatus.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}</span>
+            )}
+          </td>
+          <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{tenant.depositHeldBy}</td>
+        </>
+      ) : (
+        <>
+          <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
+            {tenant.phone && tenant.phone !== "-"
+              ? <span className="text-[11px] font-medium text-slate-700 truncate block">{tenant.phone}</span>
+              : <span className="text-slate-300">—</span>}
+          </td>
+          <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-700 whitespace-nowrap">{tenant.rent}</td>
+          <td className="px-3 py-1.5 border-r border-gray-100 text-right whitespace-nowrap">
+            {tenant.balance < -0.009 ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">CR&nbsp;{Math.abs(tenant.balance).toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
+            ) : tenant.balance > 0.009 ? (
+              <span className="font-bold text-red-600">Ksh {tenant.balance.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            ) : <span className="text-slate-300">—</span>}
+          </td>
+          <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap">
+            {tenant.startDate === "-" && tenant.endDate === "-" ? (
+              <span className="text-slate-300">—</span>
+            ) : (
+              <>
+                <span className="text-slate-600">{tenant.startDate}</span>
+                <span className="text-slate-300 mx-1.5">→</span>
+                {tenant.endDate === "-" ? <span className="text-slate-400 italic text-[10px]">open</span> : <span className={tenant.expiryWarning?.hasWarning ? "font-semibold text-red-600" : "text-slate-600"}>{tenant.endDate}</span>}
+              </>
+            )}
+          </td>
+          <td className="px-3 py-1.5 text-center">
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+              tenant.status === "active" ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+              : tenant.status === "terminated" ? "bg-red-50 text-red-700 border-red-200"
+              : "bg-slate-100 text-slate-600 border-slate-200"
+            }`}>{tenant.statusLabel}</span>
+            {tenant.expiryWarning?.hasWarning && <div className="mt-0.5"><span className="inline-flex items-center rounded-full bg-red-50 border border-red-200 px-1.5 py-0.5 text-[9px] font-bold text-red-600">Expiring</span></div>}
+          </td>
+        </>
+      )}
+    </>
+  ), [isTerminatedView, navigate]);
+
   // ===== RENDER =====
   return (
     <DashboardLayout lockContentScroll>
@@ -1938,100 +2036,7 @@ const confirmTransferUnit = useCallback(async () => {
           onRowClick={(tenant) => handleSelectTenant(tenant.id)}
           isSelected={(tenant) => selectedTenantsSet.has(tenant.id)}
           rowClassName={(tenant) => tenant.expiryWarning?.hasWarning ? "border-red-200 bg-red-50/60 hover:bg-red-100/60" : ""}
-          renderRow={(tenant) => (
-            <>
-              <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
-                <span className="font-medium text-slate-700 truncate block">{toListingCaps(tenant.unitNumber)}</span>
-              </td>
-              <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
-                <span className="font-mono text-[10px] text-slate-500 tracking-wide truncate block">{toListingCaps(tenant.tenantCode)}{tenant.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(tenant.lastSmsAt)}`}>SMS</span>}{tenant.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(tenant.lastEmailAt)}`}>EMAIL</span>}</span>
-              </td>
-              <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden group/name">
-                <div className="flex items-center gap-1 min-w-0">
-                  <span className="shrink-0 max-w-[60%] truncate font-semibold text-slate-900 leading-tight" title={toListingCaps(tenant.tenantName)}>{toListingCaps(tenant.tenantName)}</span>
-                  {tenant.email && tenant.email !== "-" && (
-                    <span className="min-w-0 truncate text-[10px] normal-case text-slate-500" title={tenant.email}>{tenant.email}</span>
-                  )}
-                  <button
-                    onClick={(e) => { e.stopPropagation(); const firstName = (tenant.tenantName || "Tenant").split(" ")[0]; navigate(`/tenant/${tenant.id}/statement`, { state: { tabTitle: `${firstName}-${tenant.tenantCode || "TT0000"}` } }); }}
-                    className="flex-shrink-0 opacity-0 group-hover/name:opacity-100 rounded p-0.5 text-[#0B3B2E] hover:bg-[#0B3B2E] hover:text-white transition-all"
-                    title="Open statement"
-                  ><FaChartLine size={9} /></button>
-                </div>
-                {tenant.expiryWarning?.hasWarning && <div className="text-[10px] font-semibold text-red-600 leading-tight truncate">{tenant.expiryWarning.summary}</div>}
-              </td>
-              {isTerminatedView ? (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden"><span className="truncate block">{tenant.terminationDate}</span></td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden"><span className="truncate block">{tenant.moveOutDate}</span></td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right whitespace-nowrap">
-                    {tenant.balance < -0.009 ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">CR&nbsp;{Math.abs(tenant.balance).toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
-                    ) : tenant.balance > 0.009 ? (
-                      <span className="font-bold text-red-600">Ksh {tenant.balance.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    ) : <span className="text-slate-300">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums text-slate-700 whitespace-nowrap">
-                    {tenant.depositHeld > 0.009
-                      ? `Ksh ${tenant.depositHeld.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                      : <span className="text-slate-300">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center" onClick={(e) => e.stopPropagation()}>
-                    {tenant.settlementStatus === "DEPOSIT_TO_SETTLE" ? (
-                      <button
-                        type="button"
-                        title="Settle this deposit"
-                        onClick={() => setDepositSettlementTenantId(tenant.id)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"
-                      ><FaHandshake size={9} /> Settle Deposit</button>
-                    ) : (
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                        tenant.settlementStatus === "SETTLED" ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        : tenant.settlementStatus === "CREDIT_DUE" ? "bg-blue-50 text-blue-700 border-blue-200"
-                        : "bg-red-50 text-red-700 border-red-200"
-                      }`}>{tenant.settlementStatus.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{tenant.depositHeldBy}</td>
-                </>
-              ) : (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
-                    {tenant.phone && tenant.phone !== "-"
-                      ? <span className="text-[11px] font-medium text-slate-700 truncate block">{tenant.phone}</span>
-                      : <span className="text-slate-300">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-700 whitespace-nowrap">{tenant.rent}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right whitespace-nowrap">
-                    {tenant.balance < -0.009 ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">CR&nbsp;{Math.abs(tenant.balance).toLocaleString("en-KE", { minimumFractionDigits: 2 })}</span>
-                    ) : tenant.balance > 0.009 ? (
-                      <span className="font-bold text-red-600">Ksh {tenant.balance.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    ) : <span className="text-slate-300">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap">
-                    {tenant.startDate === "-" && tenant.endDate === "-" ? (
-                      <span className="text-slate-300">—</span>
-                    ) : (
-                      <>
-                        <span className="text-slate-600">{tenant.startDate}</span>
-                        <span className="text-slate-300 mx-1.5">→</span>
-                        {tenant.endDate === "-" ? <span className="text-slate-400 italic text-[10px]">open</span> : <span className={tenant.expiryWarning?.hasWarning ? "font-semibold text-red-600" : "text-slate-600"}>{tenant.endDate}</span>}
-                      </>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5 text-center">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                      tenant.status === "active" ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : tenant.status === "terminated" ? "bg-red-50 text-red-700 border-red-200"
-                      : "bg-slate-100 text-slate-600 border-slate-200"
-                    }`}>{tenant.statusLabel}</span>
-                    {tenant.expiryWarning?.hasWarning && <div className="mt-0.5"><span className="inline-flex items-center rounded-full bg-red-50 border border-red-200 px-1.5 py-0.5 text-[9px] font-bold text-red-600">Expiring</span></div>}
-                  </td>
-                </>
-              )}
-            </>
-          )}
+          renderRow={renderRow}
         />
 
         <PaginationBar

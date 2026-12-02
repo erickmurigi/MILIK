@@ -407,7 +407,7 @@ const LandlordStandingOrders = () => {
     setShowModal(true);
   };
 
-  const openEdit = (row) => {
+  const openEdit = useCallback((row) => {
     if (!canWrite) { toast.warning("You don't have permission to edit standing orders"); return; }
     const destination = row?.destination || {};
     setEditingId(row._id);
@@ -432,7 +432,7 @@ const LandlordStandingOrders = () => {
       status: row.status || "draft",
     });
     setShowModal(true);
-  };
+  }, [canWrite]);
 
   const filteredProperties = useMemo(() => {
     if (!form.landlord) return activeProperties;
@@ -491,7 +491,7 @@ const LandlordStandingOrders = () => {
     }
   };
 
-  const handleStatus = async (row, status) => {
+  const handleStatus = useCallback(async (row, status) => {
     try {
       const saved = await updateLandlordStandingOrderStatus(row._id, {
         status,
@@ -503,9 +503,9 @@ const LandlordStandingOrders = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || `Failed to mark standing order ${status}`);
     }
-  };
+  }, [currentCompany?._id]);
 
-  const openRunModal = (row) => {
+  const openRunModal = useCallback((row) => {
     if (row?.status !== "active") {
       toast.info("Only active standing orders can be processed. Activate the order first.");
       return;
@@ -524,7 +524,7 @@ const LandlordStandingOrders = () => {
       amount: String(Number(row.amount || firstPeriod.scheduledAmount || 0)),
       note: row.narration || row.title || "",
     });
-  };
+  }, []);
 
   const selectedRunPeriod = useMemo(() => {
     if (!runModal?.row) return null;
@@ -568,13 +568,13 @@ const LandlordStandingOrders = () => {
     setSelectedIds(selectableRowIds);
   };
 
-  const toggleRowSelection = (rowId) => {
+  const toggleRowSelection = useCallback((rowId) => {
     const normalizedId = String(rowId || "");
     if (!normalizedId) return;
     setSelectedIds((prev) =>
       prev.includes(normalizedId) ? prev.filter((id) => id !== normalizedId) : [...prev, normalizedId]
     );
-  };
+  }, []);
 
   const handleRunSelected = async () => {
     if (!selectedIds.length) {
@@ -653,7 +653,7 @@ const LandlordStandingOrders = () => {
     }
   };
 
-  const handleReverseRun = async (row, period) => {
+  const handleReverseRun = useCallback(async (row, period) => {
     if (!row?._id || !period?.id) return;
     if (period.isCancelled) {
       toast.info("This standing order period is already reversed.");
@@ -679,9 +679,9 @@ const LandlordStandingOrders = () => {
     } finally {
       setReversingRunId("");
     }
-  };
+  }, [confirm, currentCompany?._id]);
 
-  const handleDelete = async (row) => {
+  const handleDelete = useCallback(async (row) => {
     if (!canWrite) { toast.warning("You don't have permission to delete standing orders"); return; }
     if (!await confirm({ title: "Delete Standing Order", message: `Delete standing order ${row.standingOrderNo || row.referenceNo}?`, confirmText: "Delete", isDangerous: true })) return;
     try {
@@ -691,7 +691,193 @@ const LandlordStandingOrders = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete standing order");
     }
-  };
+  }, [canWrite, confirm, currentCompany?._id]);
+
+  const renderOrderRow = useCallback((row) => {
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="shrink-0 font-black text-slate-900">{row.standingOrderNo || row.referenceNo}</span>
+            <span className="min-w-0 truncate text-[10px] text-slate-500" title={row.title}>{row.title}</span>
+          </div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="shrink-0 font-semibold text-slate-900 truncate max-w-[60%]">{getLandlordLabel(row.landlord)}</span>
+            <span className="min-w-0 truncate text-[10px] text-slate-500">{row.property?.propertyName || row.property?.name || "No property"}</span>
+          </div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden">
+          <span className="truncate block">
+            <span className="font-semibold">{frequencyLabel(row.frequency)}</span>
+            {canUseDayOfMonth(row.frequency) && <span className="text-[10px] text-slate-500"> · Day {row.dayOfMonth || new Date(row.startDate || Date.now()).getDate()}</span>}
+            <span className="text-[10px] text-slate-500"> · Next: {row.nextEligiblePeriod?.periodLabel || "No open period"}</span>
+          </span>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden">
+          <span className="truncate block">
+            <span className="font-semibold">
+              {paymentMethodOptions.find((item) => item.value === normalizePaymentMethod(row.paymentMethod))?.label || frequencyLabel(row.paymentMethod)}
+            </span>
+            <span className="text-[10px] text-slate-500"> · {getPaymentDestinationSummary(row)}</span>
+          </span>
+        </td>
+        <td className="px-3 py-1.5 text-right border-r border-gray-100 font-black text-slate-900 whitespace-nowrap">{money(row.amount)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <span className={`inline-flex px-2 py-0.5 text-[10px] font-bold border ${
+            row.status === "active" ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+            : row.status === "paused" ? "bg-amber-50 text-amber-700 border-amber-200"
+            : row.status === "stopped" ? "bg-red-50 text-red-700 border-red-200"
+            : "bg-slate-100 text-slate-600 border-slate-200"
+          }`}>
+            {row.status}
+          </span>
+        </td>
+      </>
+    );
+  }, []);
+
+  const renderOrderActions = useCallback((row) => {
+    return (
+      <div className="inline-flex flex-wrap justify-end gap-1.5">
+        <button
+          onClick={() => openEdit(row)}
+          disabled={!canWrite}
+          className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <FaEdit size={10} /> Edit
+        </button>
+        {row.status !== "active" && (
+          <button
+            onClick={() => handleStatus(row, "active")}
+            className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+          >
+            <FaPlay size={10} /> Activate
+          </button>
+        )}
+        {row.status === "active" && (
+          <button
+            onClick={() => handleStatus(row, "paused")}
+            className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+          >
+            <FaPause size={10} /> Pause
+          </button>
+        )}
+        {row.status !== "stopped" && (
+          <button
+            onClick={() => handleStatus(row, "stopped")}
+            className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+          >
+            <FaStop size={10} /> Stop
+          </button>
+        )}
+        <button
+          onClick={() => openRunModal(row)}
+          className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+        >
+          <FaCalendarAlt size={10} /> Run
+        </button>
+        <button
+          onClick={() => setGlOrder(row)}
+          className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+          title="View GL Entries"
+        >
+          <FaBook size={10} /> GL
+        </button>
+        <button
+          onClick={() => handleDelete(row)}
+          disabled={!canWrite}
+          className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <FaTrash size={10} /> Delete
+        </button>
+      </div>
+    );
+  }, [openEdit, canWrite, handleStatus, openRunModal, handleDelete]);
+
+  const renderOrderExpanded = useCallback((row) => {
+    const scheduleRows = row.fullSchedule || [];
+    return (
+      <div className="border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+          <p className="text-[11px] font-black uppercase tracking-wide text-slate-700">
+            {frequencyLabel(row.frequency)} Schedule · {fmtDate(row.startDate)} – {row.endDate ? fmtDate(row.endDate) : "Ongoing"}
+          </p>
+        </div>
+        {scheduleRows.length === 0 ? (
+          <p className="px-3 py-2.5 text-xs text-slate-500">No scheduled periods.</p>
+        ) : (
+          <div className="max-h-80 overflow-y-auto">
+            <table className="w-full text-[11px]">
+              <thead className="sticky top-0">
+                <tr className="border-b border-slate-200 bg-slate-50">
+                  <th className="px-3 py-1 text-left font-bold uppercase tracking-wide text-slate-500">Period</th>
+                  <th className="px-3 py-1 text-left font-bold uppercase tracking-wide text-slate-500">Due</th>
+                  <th className="px-3 py-1 text-right font-bold uppercase tracking-wide text-slate-500">Amount</th>
+                  <th className="px-3 py-1 text-center font-bold uppercase tracking-wide text-slate-500">Status</th>
+                  <th className="px-3 py-1 text-right font-bold uppercase tracking-wide text-slate-500">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {scheduleRows.map((item) => {
+                  const processed = item.processed;
+                  const isCancelled = Boolean(processed?.isCancelled);
+                  const statusLabel = processed ? (isCancelled ? "Reversed" : "Processed") : item.isEligible ? "Due" : "Upcoming";
+                  const statusCls = processed
+                    ? (isCancelled ? "border-slate-200 bg-slate-100 text-slate-600" : "border-emerald-200 bg-emerald-50 text-emerald-700")
+                    : item.isEligible
+                    ? "border-amber-200 bg-amber-50 text-amber-700"
+                    : "border-slate-200 bg-slate-50 text-slate-400";
+                  return (
+                    <tr key={item.periodKey} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                      <td className="px-3 py-1.5 font-semibold text-slate-900 border-r border-gray-100">{item.periodLabel}</td>
+                      <td className="px-3 py-1.5 text-slate-600 border-r border-gray-100">{fmtDate(item.dueDate)}</td>
+                      <td className={`px-3 py-1.5 text-right font-bold tabular-nums border-r border-gray-100 ${isCancelled ? "text-slate-400 line-through" : "text-slate-900"}`}>
+                        {money(processed?.amount ?? row.amount)}
+                      </td>
+                      <td className="px-3 py-1.5 text-center border-r border-gray-100">
+                        <span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${statusCls}`}>
+                          {statusLabel}
+                        </span>
+                      </td>
+                      <td className="px-3 py-1.5 text-right">
+                        {processed ? (
+                          <button
+                            onClick={() => !isCancelled && handleReverseRun(row, processed)}
+                            disabled={isCancelled || reversingRunId === String(processed.id)}
+                            title={isCancelled ? "Already reversed" : undefined}
+                            className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-300"
+                          >
+                            <FaUndo size={9} /> {reversingRunId === String(processed.id) ? "..." : "Reverse"}
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() =>
+                              item.isEligible &&
+                              openRunModal({
+                                ...row,
+                                eligiblePeriods: [item, ...(row.eligiblePeriods || []).filter((entry) => entry.periodKey !== item.periodKey)],
+                              })
+                            }
+                            disabled={!item.isEligible}
+                            title={!item.isEligible ? "Not yet due" : undefined}
+                            className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-300"
+                          >
+                            <FaCalendarAlt size={9} /> Run
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  }, [handleReverseRun, reversingRunId, openRunModal]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -785,189 +971,9 @@ const LandlordStandingOrders = () => {
                 const runnable = row.status === "active" && (row.eligiblePeriods || []).length > 0;
                 if (runnable) toggleRowSelection(row._id);
               }}
-              renderRow={(row) => {
-                return (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="shrink-0 font-black text-slate-900">{row.standingOrderNo || row.referenceNo}</span>
-                        <span className="min-w-0 truncate text-[10px] text-slate-500" title={row.title}>{row.title}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="shrink-0 font-semibold text-slate-900 truncate max-w-[60%]">{getLandlordLabel(row.landlord)}</span>
-                        <span className="min-w-0 truncate text-[10px] text-slate-500">{row.property?.propertyName || row.property?.name || "No property"}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden">
-                      <span className="truncate block">
-                        <span className="font-semibold">{frequencyLabel(row.frequency)}</span>
-                        {canUseDayOfMonth(row.frequency) && <span className="text-[10px] text-slate-500"> · Day {row.dayOfMonth || new Date(row.startDate || Date.now()).getDate()}</span>}
-                        <span className="text-[10px] text-slate-500"> · Next: {row.nextEligiblePeriod?.periodLabel || "No open period"}</span>
-                      </span>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden">
-                      <span className="truncate block">
-                        <span className="font-semibold">
-                          {paymentMethodOptions.find((item) => item.value === normalizePaymentMethod(row.paymentMethod))?.label || frequencyLabel(row.paymentMethod)}
-                        </span>
-                        <span className="text-[10px] text-slate-500"> · {getPaymentDestinationSummary(row)}</span>
-                      </span>
-                    </td>
-                    <td className="px-3 py-1.5 text-right border-r border-gray-100 font-black text-slate-900 whitespace-nowrap">{money(row.amount)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100">
-                      <span className={`inline-flex px-2 py-0.5 text-[10px] font-bold border ${
-                        row.status === "active" ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        : row.status === "paused" ? "bg-amber-50 text-amber-700 border-amber-200"
-                        : row.status === "stopped" ? "bg-red-50 text-red-700 border-red-200"
-                        : "bg-slate-100 text-slate-600 border-slate-200"
-                      }`}>
-                        {row.status}
-                      </span>
-                    </td>
-                  </>
-                );
-              }}
-              renderActions={(row) => {
-                return (
-                  <div className="inline-flex flex-wrap justify-end gap-1.5">
-                    <button
-                      onClick={() => openEdit(row)}
-                      disabled={!canWrite}
-                      className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <FaEdit size={10} /> Edit
-                    </button>
-                    {row.status !== "active" && (
-                      <button
-                        onClick={() => handleStatus(row, "active")}
-                        className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-                      >
-                        <FaPlay size={10} /> Activate
-                      </button>
-                    )}
-                    {row.status === "active" && (
-                      <button
-                        onClick={() => handleStatus(row, "paused")}
-                        className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-                      >
-                        <FaPause size={10} /> Pause
-                      </button>
-                    )}
-                    {row.status !== "stopped" && (
-                      <button
-                        onClick={() => handleStatus(row, "stopped")}
-                        className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-                      >
-                        <FaStop size={10} /> Stop
-                      </button>
-                    )}
-                    <button
-                      onClick={() => openRunModal(row)}
-                      className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-                    >
-                      <FaCalendarAlt size={10} /> Run
-                    </button>
-                    <button
-                      onClick={() => setGlOrder(row)}
-                      className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-                      title="View GL Entries"
-                    >
-                      <FaBook size={10} /> GL
-                    </button>
-                    <button
-                      onClick={() => handleDelete(row)}
-                      disabled={!canWrite}
-                      className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <FaTrash size={10} /> Delete
-                    </button>
-                  </div>
-                );
-              }}
-              renderExpanded={(row) => {
-                const scheduleRows = row.fullSchedule || [];
-                return (
-                  <div className="border border-slate-200 bg-white">
-                    <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
-                      <p className="text-[11px] font-black uppercase tracking-wide text-slate-700">
-                        {frequencyLabel(row.frequency)} Schedule · {fmtDate(row.startDate)} – {row.endDate ? fmtDate(row.endDate) : "Ongoing"}
-                      </p>
-                    </div>
-                    {scheduleRows.length === 0 ? (
-                      <p className="px-3 py-2.5 text-xs text-slate-500">No scheduled periods.</p>
-                    ) : (
-                      <div className="max-h-80 overflow-y-auto">
-                        <table className="w-full text-[11px]">
-                          <thead className="sticky top-0">
-                            <tr className="border-b border-slate-200 bg-slate-50">
-                              <th className="px-3 py-1 text-left font-bold uppercase tracking-wide text-slate-500">Period</th>
-                              <th className="px-3 py-1 text-left font-bold uppercase tracking-wide text-slate-500">Due</th>
-                              <th className="px-3 py-1 text-right font-bold uppercase tracking-wide text-slate-500">Amount</th>
-                              <th className="px-3 py-1 text-center font-bold uppercase tracking-wide text-slate-500">Status</th>
-                              <th className="px-3 py-1 text-right font-bold uppercase tracking-wide text-slate-500">Action</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {scheduleRows.map((item) => {
-                              const processed = item.processed;
-                              const isCancelled = Boolean(processed?.isCancelled);
-                              const statusLabel = processed ? (isCancelled ? "Reversed" : "Processed") : item.isEligible ? "Due" : "Upcoming";
-                              const statusCls = processed
-                                ? (isCancelled ? "border-slate-200 bg-slate-100 text-slate-600" : "border-emerald-200 bg-emerald-50 text-emerald-700")
-                                : item.isEligible
-                                ? "border-amber-200 bg-amber-50 text-amber-700"
-                                : "border-slate-200 bg-slate-50 text-slate-400";
-                              return (
-                                <tr key={item.periodKey} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
-                                  <td className="px-3 py-1.5 font-semibold text-slate-900 border-r border-gray-100">{item.periodLabel}</td>
-                                  <td className="px-3 py-1.5 text-slate-600 border-r border-gray-100">{fmtDate(item.dueDate)}</td>
-                                  <td className={`px-3 py-1.5 text-right font-bold tabular-nums border-r border-gray-100 ${isCancelled ? "text-slate-400 line-through" : "text-slate-900"}`}>
-                                    {money(processed?.amount ?? row.amount)}
-                                  </td>
-                                  <td className="px-3 py-1.5 text-center border-r border-gray-100">
-                                    <span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${statusCls}`}>
-                                      {statusLabel}
-                                    </span>
-                                  </td>
-                                  <td className="px-3 py-1.5 text-right">
-                                    {processed ? (
-                                      <button
-                                        onClick={() => !isCancelled && handleReverseRun(row, processed)}
-                                        disabled={isCancelled || reversingRunId === String(processed.id)}
-                                        title={isCancelled ? "Already reversed" : undefined}
-                                        className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-300"
-                                      >
-                                        <FaUndo size={9} /> {reversingRunId === String(processed.id) ? "..." : "Reverse"}
-                                      </button>
-                                    ) : (
-                                      <button
-                                        onClick={() =>
-                                          item.isEligible &&
-                                          openRunModal({
-                                            ...row,
-                                            eligiblePeriods: [item, ...(row.eligiblePeriods || []).filter((entry) => entry.periodKey !== item.periodKey)],
-                                          })
-                                        }
-                                        disabled={!item.isEligible}
-                                        title={!item.isEligible ? "Not yet due" : undefined}
-                                        className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-300"
-                                      >
-                                        <FaCalendarAlt size={9} /> Run
-                                      </button>
-                                    )}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                );
-              }}
+              renderRow={renderOrderRow}
+              renderActions={renderOrderActions}
+              renderExpanded={renderOrderExpanded}
             />
           </div>
 

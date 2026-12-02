@@ -446,10 +446,20 @@ const AddTenant = () => {
   useEffect(() => {
     if (!formData.property) {
       lastPropertyRef.current = "";
-      setAvailableUnits([]);
+      setAvailableUnits((prev) => (prev.length === 0 ? prev : []));
       setShowAdditionalUnits(false);
-      setFormData((prev) => ({ ...prev, unit: "", additionalUnits: [], utilities: [] }));
-      setAdditionalUtilities([]);
+      // Bail out to the SAME object when nothing would actually change — formData.additionalUnits
+      // is this effect's own dependency, so a fresh [] literal here every run (even though "empty"
+      // both times) is a new reference every time, which re-triggers this very effect forever and
+      // hangs the tab (confirmed root cause of the Add Tenant navigation freeze).
+      setFormData((prev) => {
+        const alreadyEmpty =
+          prev.unit === "" &&
+          (!Array.isArray(prev.additionalUnits) || prev.additionalUnits.length === 0) &&
+          (!Array.isArray(prev.utilities) || prev.utilities.length === 0);
+        return alreadyEmpty ? prev : { ...prev, unit: "", additionalUnits: [], utilities: [] };
+      });
+      setAdditionalUtilities((prev) => (prev.length === 0 ? prev : []));
       return;
     }
 
@@ -1413,41 +1423,38 @@ useEffect(() => {
         }
       }
 
+      // Same category, account and metadata shape as the Tenant Deposits module (TenantDeposits.jsx)
+      // uses for every configured deposit type — "refundable" is informational metadata there too,
+      // never a different GL account, so an other-deposit invoiced here lines up with one invoiced
+      // from that screen instead of posting to a different account depending on which screen was used.
       pendingInvoiceContext.items
         .filter((item) => item.key.startsWith("other_deposit_") && checkedInvoiceItems.has(item.key) && Number(item.amount || 0) > 0)
         .forEach((item) => {
           const dep = item.otherDeposit || {};
-          if (dep.refundable) {
-            invoiceItems.push({
-              ...baseRequest,
-              category: "DEPOSIT_CHARGE",
-              amount: Number(item.amount),
+          const catalogMatch = depositTypeCatalog.find((c) => c.name === dep.depositType);
+          const depositTypeKey = slugifyTakeOnValue(catalogMatch?.code || dep.depositType || item.title);
+          invoiceItems.push({
+            ...baseRequest,
+            category: "DEPOSIT_CHARGE",
+            amount: Number(item.amount),
+            depositHeldBy: normalizedDepositHolder,
+            ledgerMode: depositLedgerMode,
+            description: `${dep.depositType || item.title} - ${unitName}`.trim(),
+            metadata: {
+              billItemKey: `deposit:${depositTypeKey}`,
+              billItemLabel: dep.depositType || item.title,
+              depositTypeId: catalogMatch?._id || "",
+              depositTypeCode: catalogMatch?.code || "",
+              depositTypeName: dep.depositType || item.title,
+              refundable: dep.refundable !== false,
+              invoicePriorityCategory: "deposit",
+              sourceTransactionType: "tenant_onboarding",
+              includeInLandlordStatement: false,
+              includeInCategoryTotals: false,
               depositHeldBy: normalizedDepositHolder,
               ledgerMode: depositLedgerMode,
-              description: `${dep.depositType || item.title} - ${unitName}`.trim(),
-              metadata: {
-                billItemKey: "other_deposit",
-                billItemLabel: dep.depositType || item.title,
-                depositType: dep.depositType || item.title,
-                invoicePriorityCategory: "deposit",
-                depositHeldBy: normalizedDepositHolder,
-                ledgerMode: depositLedgerMode,
-              },
-            });
-          } else {
-            invoiceItems.push({
-              ...baseRequest,
-              category: "OTHER_CHARGE",
-              amount: Number(item.amount),
-              description: `${dep.depositType || item.title} - ${unitName}`.trim(),
-              metadata: {
-                billItemKey: "other_deposit",
-                billItemLabel: dep.depositType || item.title,
-                depositType: dep.depositType || item.title,
-                invoicePriorityCategory: "other",
-              },
-            });
-          }
+            },
+          });
         });
 
       await createTenantInvoicesBatch({ business: pendingInvoiceContext.business, items: invoiceItems });

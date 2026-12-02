@@ -57,7 +57,7 @@ export const processRenewalReminders = async () => {
     for (const contract of contracts) {
       try {
         const [client, company] = await Promise.all([
-          Client.findOne({ _id: contract.client, business: contract.business }).select("name email phone").lean(),
+          Client.findOne({ _id: contract.client, business: contract.business }).select("name email phone contactPersons").lean(),
           Company.findById(contract.business).lean(),
         ]);
 

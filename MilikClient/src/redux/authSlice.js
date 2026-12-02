@@ -107,10 +107,9 @@ const authSlice = createSlice({
       state.currentUser = normalizeUserCompanyContext(action.payload.user);
       state.token = action.payload.token;
       state.isLoggedIn = !!action.payload.token;
-      if (state.isLoggedIn) {
-        markSessionActivity();
-        noteSignedInSession();
-      }
+      // Restoring a stored session on page load is not activity: stamping it here reset the idle
+      // clock on every reload/reopen, so a tab idle for 10-59 min came back signed in.
+      if (state.isLoggedIn) noteSignedInSession();
     },
 
     // Clear auth on error

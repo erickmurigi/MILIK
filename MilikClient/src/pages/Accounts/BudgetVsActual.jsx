@@ -358,6 +358,24 @@ const BudgetVsActual = () => {
 
   const resetFilters = () => { setSearchInput(""); setStatusFilter(""); setYearFilter(""); };
 
+  const renderBudgetActions = useCallback((b) => b.status === "draft" && (
+    <button onClick={(e) => handleDelete(b._id, e)}
+      className="rounded p-1 text-slate-300 hover:bg-red-50 hover:text-red-500">
+      <FaTrash size={10} />
+    </button>
+  ), [handleDelete]);
+
+  const renderBudgetRow = useCallback((b) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-800">{b.name}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-500">{fmtDate(b.periodStart)} — {fmtDate(b.periodEnd)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-center">{statusPill(b.status)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-500">{b.lineCount}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-semibold text-slate-700">{fmt(b.totalBudgeted)}</td>
+      <td className="max-w-[180px] truncate px-3 py-1 border-r border-gray-100 text-slate-400">{b.notes || "—"}</td>
+    </>
+  ), []);
+
   // ════════════════════════════════════════════════════════════════════════════
   // LIST VIEW
   // ════════════════════════════════════════════════════════════════════════════
@@ -484,22 +502,8 @@ const BudgetVsActual = () => {
               loading={loadingList && budgets.length === 0}
               empty={budgets.length === 0 ? "No budgets yet. Click “New Budget” to get started." : "No budgets match these filters."}
               onRowClick={openBudget}
-              renderActions={(b) => b.status === "draft" && (
-                <button onClick={(e) => handleDelete(b._id, e)}
-                  className="rounded p-1 text-slate-300 hover:bg-red-50 hover:text-red-500">
-                  <FaTrash size={10} />
-                </button>
-              )}
-              renderRow={(b) => (
-                <>
-                  <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-800">{b.name}</td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-slate-500">{fmtDate(b.periodStart)} — {fmtDate(b.periodEnd)}</td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-center">{statusPill(b.status)}</td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-500">{b.lineCount}</td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-semibold text-slate-700">{fmt(b.totalBudgeted)}</td>
-                  <td className="max-w-[180px] truncate px-3 py-1 border-r border-gray-100 text-slate-400">{b.notes || "—"}</td>
-                </>
-              )}
+              renderActions={renderBudgetActions}
+              renderRow={renderBudgetRow}
             />
           </div>
         </div>

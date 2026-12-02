@@ -259,7 +259,7 @@ const Properties = () => {
 
 
   // Delete
-  const handleDelete = (propertyId) => {
+  const handleDelete = useCallback((propertyId) => {
     setConfirmDialog({
       isOpen: true,
       title: `Delete ${termProperty}`,
@@ -277,7 +277,7 @@ const Properties = () => {
         }
       },
     });
-  };
+  }, [termProperty, dispatch, reloadProperties]);
 
   const handleBulkDelete = async () => {
     if (selectedProperties.length === 0) {
@@ -448,133 +448,7 @@ const Properties = () => {
     });
   };
 
-  return (
-    <DashboardLayout lockContentScroll>
-      <div className="flex flex-col h-full min-h-0 p-0 bg-white overflow-hidden">
-        {/* Toolbar — single scrollable row */}
-        <ListToolbar>
-          <AppSelect
-            value={draftFilters.status}
-            onChange={(v) => setDraftFilters((p) => ({ ...p, status: v ?? "" }))}
-            options={[
-              { value: "active", label: "Active" },
-              { value: "maintenance", label: "Maintenance" },
-              { value: "closed", label: "Closed" },
-              { value: "archived", label: "Archived" },
-            ]}
-            placeholder="All Status"
-            clearable
-            compact
-          />
-
-          <AppSelect
-            value={draftFilters.category}
-            onChange={(v) => setDraftFilters((p) => ({ ...p, category: v ?? "" }))}
-            options={[
-              { value: "Residential", label: "Residential" },
-              { value: "Commercial", label: "Commercial" },
-              { value: "Mixed Use", label: "Mixed Use" },
-              { value: "Industrial", label: "Industrial" },
-              { value: "Agricultural", label: "Agricultural" },
-            ]}
-            placeholder="All Categories"
-            clearable
-            compact
-          />
-
-          <AppSelect
-            value={draftFilters.landlord}
-            onChange={(v) => setDraftFilters((p) => ({ ...p, landlord: v ?? "" }))}
-            options={landlordOptions}
-            placeholder={`All ${termLandlords}`}
-            searchable
-            clearable
-            compact
-          />
-
-          <ListToolbar.Divider />
-
-          <ListToolbar.Input width="w-[4.5rem]" value={draftFilters.code} onChange={(e) => setDraftFilters((p) => ({ ...p, code: normalizeUppercaseInput(e.target.value) }))}
-            onKeyDown={onFilterEnter} placeholder="Code" />
-          <ListToolbar.Input value={draftFilters.name} onChange={(e) => setDraftFilters((p) => ({ ...p, name: normalizeUppercaseInput(e.target.value) }))}
-            onKeyDown={onFilterEnter} placeholder="Name" />
-
-          <ListToolbar.Divider />
-
-          <ListToolbar.Button icon={FaSearch} variant="accent" onClick={applySearch}>Search</ListToolbar.Button>
-          <ListToolbar.Button icon={FaRedoAlt} onClick={resetFilters}>Reset</ListToolbar.Button>
-          <ListToolbar.Button
-            icon={allRowsExpanded ? FaCompressAlt : FaExpandAlt}
-            variant={allRowsExpanded ? "toggle" : "primary"}
-            disabled={!properties || properties.length === 0}
-            onClick={allRowsExpanded ? collapseAllRows : expandAllRows}
-          >
-            {allRowsExpanded ? "Collapse" : "Expand"}
-          </ListToolbar.Button>
-          {canUpdateProperty && (
-            <ListToolbar.Button icon={FaEdit} disabled={selectedProperties.length !== 1} onClick={() => openEditProperty(selectedProperties[0])}>
-              Edit
-            </ListToolbar.Button>
-          )}
-
-          {(canUpdateProperty || canDeleteProperty) && (
-            <div className="shrink-0">
-              <ListToolbar.Button
-                icon={FaChevronDown}
-                ref={actionMenuBtnRef}
-                disabled={selectedProperties.length === 0}
-                onClick={() => setActionMenuOpen((v) => !v)}
-              >
-                Actions{selectedProperties.length > 0 ? ` (${selectedProperties.length})` : ""}
-              </ListToolbar.Button>
-              <ListToolbar.Menu open={actionMenuOpen && selectedProperties.length > 0} onClose={() => setActionMenuOpen(false)} anchorRef={actionMenuBtnRef}>
-                {canUpdateProperty && <ListToolbar.MenuItem icon={FaArchive} onClick={archiveSelected}>Archive</ListToolbar.MenuItem>}
-                {canUpdateProperty && <ListToolbar.MenuItem icon={FaUndo} onClick={restoreSelected}>Restore</ListToolbar.MenuItem>}
-                {canDeleteProperty && <ListToolbar.MenuItem icon={FaTrash} onClick={handleBulkDelete}>Delete</ListToolbar.MenuItem>}
-              </ListToolbar.Menu>
-            </div>
-          )}
-          {canCreateProperty && (
-            <Link to="/properties/new" className="shrink-0">
-              <ListToolbar.Button icon={FaPlus}>Add</ListToolbar.Button>
-            </Link>
-          )}
-          <ListToolbar.Button icon={FaFileImport} variant="outlineOk" onClick={() => setShowImportModal(true)}>Import</ListToolbar.Button>
-          <ListToolbar.Button icon={FaPrint} variant="dark" onClick={handlePrintList}>Print</ListToolbar.Button>
-          <ListToolbar.Button icon={FaFileExport} variant="outline" onClick={handleExport}>Export</ListToolbar.Button>
-        </ListToolbar>
-
-        {/* Table Card */}
-        <div className="flex-1 min-h-0 px-2 pb-2 overflow-hidden">
-          <div className="bg-white border border-gray-200 rounded-lg shadow-sm h-full flex flex-col">
-            <MilikTable
-              tableFixed
-              columns={[
-                { label: "Code" },
-                { label: "Name" },
-                { label: termLandlord },
-                { label: "Category" },
-                { label: "Address" },
-                { label: "Mode", width: "96px" },
-                { label: `Total ${termUnits}`, align: "center", width: "92px" },
-                { label: "Occupancy", align: "center", width: "104px" },
-                { label: "Status" },
-              ]}
-              rows={properties || []}
-              loading={propertiesBlank}
-              rowKey="_id"
-              empty={`No ${termProperties.toLowerCase()} found. Use the filter fields above, then click Search.`}
-              checkboxes
-              allChecked={selectAll && (properties || []).length > 0}
-              someChecked={selectedProperties.length > 0 && !selectAll}
-              onCheckAll={handleSelectAll}
-              isChecked={(property) => selectedProperties.includes(property._id)}
-              onCheckRow={(property) => handleSelectProperty(property._id)}
-              onRowClick={(property) => handleSelectProperty(property._id)}
-              isSelected={(property) => selectedProperties.includes(property._id)}
-              expandedKeys={expandedRows}
-              onExpandedKeysChange={setExpandedRows}
-              renderExpanded={(property) => (
+  const renderPropertyExpanded = useCallback((property) => (
                                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                                     {/* Property Details */}
                                     <div className="space-y-3 p-3 bg-white rounded-lg shadow-sm border border-gray-100">
@@ -714,45 +588,175 @@ const Properties = () => {
                                       </div>
                                     </div>
                                   </div>
-              )}
-              renderRow={(property) => (
-                <>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="font-semibold text-slate-900 truncate block">{toListingCaps(property.propertyCode)}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="font-semibold text-slate-900 truncate block">{toListingCaps(property.propertyName)}</span>
-                    {getLedgerBadge(property) && (
-                      <span className="block text-[10px] font-semibold text-slate-500">
-                        {termProperty} GL{property.propertyLedgerEnabled ? "" : " (off)"}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-700 truncate block">{toListingCaps(getPrimaryLandlord(property.landlords))}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-700 truncate block">{property.propertyType || "—"}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-700 truncate block">{toListingCaps(getFullAddress(property) || "—")}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-700 truncate block">{property.letManage || "—"}</span>
-                  </td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-slate-900 tabular-nums">
-                    {property.totalUnits || 0}
-                  </td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100 tabular-nums text-slate-900">
-                    {property.occupiedUnits || 0} / {property.totalUnits || 0}
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getStatusColor(property.status)}`}>
-                      {property.status || "N/A"}
-                    </span>
-                  </td>
-                </>
-              )}
+  ), [termProperty, termLandlord, termLandlords, termInvoice, canUpdateProperty, canDeleteProperty, handleDelete]);
+
+  const renderPropertyRow = useCallback((property) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="font-semibold text-slate-900 truncate block">{toListingCaps(property.propertyCode)}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="font-semibold text-slate-900 truncate block">{toListingCaps(property.propertyName)}</span>
+        {getLedgerBadge(property) && (
+          <span className="block text-[10px] font-semibold text-slate-500">
+            {termProperty} GL{property.propertyLedgerEnabled ? "" : " (off)"}
+          </span>
+        )}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-700 truncate block">{toListingCaps(getPrimaryLandlord(property.landlords))}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-700 truncate block">{property.propertyType || "—"}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-700 truncate block">{toListingCaps(getFullAddress(property) || "—")}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-700 truncate block">{property.letManage || "—"}</span>
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-slate-900 tabular-nums">
+        {property.totalUnits || 0}
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100 tabular-nums text-slate-900">
+        {property.occupiedUnits || 0} / {property.totalUnits || 0}
+      </td>
+      <td className="px-3 py-1.5">
+        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getStatusColor(property.status)}`}>
+          {property.status || "N/A"}
+        </span>
+      </td>
+    </>
+  ), [termProperty]);
+
+  return (
+    <DashboardLayout lockContentScroll>
+      <div className="flex flex-col h-full min-h-0 p-0 bg-white overflow-hidden">
+        {/* Toolbar — single scrollable row */}
+        <ListToolbar>
+          <AppSelect
+            value={draftFilters.status}
+            onChange={(v) => setDraftFilters((p) => ({ ...p, status: v ?? "" }))}
+            options={[
+              { value: "active", label: "Active" },
+              { value: "maintenance", label: "Maintenance" },
+              { value: "closed", label: "Closed" },
+              { value: "archived", label: "Archived" },
+            ]}
+            placeholder="All Status"
+            clearable
+            compact
+          />
+
+          <AppSelect
+            value={draftFilters.category}
+            onChange={(v) => setDraftFilters((p) => ({ ...p, category: v ?? "" }))}
+            options={[
+              { value: "Residential", label: "Residential" },
+              { value: "Commercial", label: "Commercial" },
+              { value: "Mixed Use", label: "Mixed Use" },
+              { value: "Industrial", label: "Industrial" },
+              { value: "Agricultural", label: "Agricultural" },
+            ]}
+            placeholder="All Categories"
+            clearable
+            compact
+          />
+
+          <AppSelect
+            value={draftFilters.landlord}
+            onChange={(v) => setDraftFilters((p) => ({ ...p, landlord: v ?? "" }))}
+            options={landlordOptions}
+            placeholder={`All ${termLandlords}`}
+            searchable
+            clearable
+            compact
+          />
+
+          <ListToolbar.Divider />
+
+          <ListToolbar.Input width="w-[4.5rem]" value={draftFilters.code} onChange={(e) => setDraftFilters((p) => ({ ...p, code: normalizeUppercaseInput(e.target.value) }))}
+            onKeyDown={onFilterEnter} placeholder="Code" />
+          <ListToolbar.Input value={draftFilters.name} onChange={(e) => setDraftFilters((p) => ({ ...p, name: normalizeUppercaseInput(e.target.value) }))}
+            onKeyDown={onFilterEnter} placeholder="Name" />
+
+          <ListToolbar.Divider />
+
+          <ListToolbar.Button icon={FaSearch} variant="accent" onClick={applySearch}>Search</ListToolbar.Button>
+          <ListToolbar.Button icon={FaRedoAlt} onClick={resetFilters}>Reset</ListToolbar.Button>
+          <ListToolbar.Button
+            icon={allRowsExpanded ? FaCompressAlt : FaExpandAlt}
+            variant={allRowsExpanded ? "toggle" : "primary"}
+            disabled={!properties || properties.length === 0}
+            onClick={allRowsExpanded ? collapseAllRows : expandAllRows}
+          >
+            {allRowsExpanded ? "Collapse" : "Expand"}
+          </ListToolbar.Button>
+          {canUpdateProperty && (
+            <ListToolbar.Button icon={FaEdit} disabled={selectedProperties.length !== 1} onClick={() => openEditProperty(selectedProperties[0])}>
+              Edit
+            </ListToolbar.Button>
+          )}
+
+          {(canUpdateProperty || canDeleteProperty) && (
+            <div className="shrink-0">
+              <ListToolbar.Button
+                icon={FaChevronDown}
+                ref={actionMenuBtnRef}
+                disabled={selectedProperties.length === 0}
+                onClick={() => setActionMenuOpen((v) => !v)}
+              >
+                Actions{selectedProperties.length > 0 ? ` (${selectedProperties.length})` : ""}
+              </ListToolbar.Button>
+              <ListToolbar.Menu open={actionMenuOpen && selectedProperties.length > 0} onClose={() => setActionMenuOpen(false)} anchorRef={actionMenuBtnRef}>
+                {canUpdateProperty && <ListToolbar.MenuItem icon={FaArchive} onClick={archiveSelected}>Archive</ListToolbar.MenuItem>}
+                {canUpdateProperty && <ListToolbar.MenuItem icon={FaUndo} onClick={restoreSelected}>Restore</ListToolbar.MenuItem>}
+                {canDeleteProperty && <ListToolbar.MenuItem icon={FaTrash} onClick={handleBulkDelete}>Delete</ListToolbar.MenuItem>}
+              </ListToolbar.Menu>
+            </div>
+          )}
+          {canCreateProperty && (
+            <Link to="/properties/new" className="shrink-0">
+              <ListToolbar.Button icon={FaPlus}>Add</ListToolbar.Button>
+            </Link>
+          )}
+          <ListToolbar.Button icon={FaFileImport} variant="outlineOk" onClick={() => setShowImportModal(true)}>Import</ListToolbar.Button>
+          <ListToolbar.Button icon={FaPrint} variant="dark" onClick={handlePrintList}>Print</ListToolbar.Button>
+          <ListToolbar.Button icon={FaFileExport} variant="outline" onClick={handleExport}>Export</ListToolbar.Button>
+        </ListToolbar>
+
+        {/* Table Card */}
+        <div className="flex-1 min-h-0 px-2 pb-2 overflow-hidden">
+          <div className="bg-white border border-gray-200 rounded-lg shadow-sm h-full flex flex-col">
+            <MilikTable
+              tableFixed
+              columns={[
+                { label: "Code" },
+                { label: "Name" },
+                { label: termLandlord },
+                { label: "Category" },
+                { label: "Address" },
+                { label: "Mode", width: "96px" },
+                { label: `Total ${termUnits}`, align: "center", width: "92px" },
+                { label: "Occupancy", align: "center", width: "104px" },
+                { label: "Status" },
+              ]}
+              rows={properties || []}
+              loading={propertiesBlank}
+              rowKey="_id"
+              empty={`No ${termProperties.toLowerCase()} found. Use the filter fields above, then click Search.`}
+              checkboxes
+              allChecked={selectAll && (properties || []).length > 0}
+              someChecked={selectedProperties.length > 0 && !selectAll}
+              onCheckAll={handleSelectAll}
+              isChecked={(property) => selectedProperties.includes(property._id)}
+              onCheckRow={(property) => handleSelectProperty(property._id)}
+              onRowClick={(property) => handleSelectProperty(property._id)}
+              isSelected={(property) => selectedProperties.includes(property._id)}
+              expandedKeys={expandedRows}
+              onExpandedKeysChange={setExpandedRows}
+              renderExpanded={renderPropertyExpanded}
+              renderRow={renderPropertyRow}
             />
 
             <PaginationBar

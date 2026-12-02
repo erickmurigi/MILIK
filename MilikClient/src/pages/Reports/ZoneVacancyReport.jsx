@@ -140,6 +140,50 @@ export default function ZoneVacancyReport() {
     URL.revokeObjectURL(url);
   };
 
+  const renderZoneRow = useCallback((z) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <div className="flex items-center gap-2">
+          <span className="inline-block h-3 w-3 rounded-full shrink-0" style={{ backgroundColor: z.zoneColor || '#0B3B2E' }} />
+          <span className="font-semibold text-slate-900">{z.zoneName}</span>
+          <span className="text-[10px] text-slate-400 font-mono">{z.zoneCode}</span>
+        </div>
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100 text-slate-600">{z.totalUnits}</td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-amber-600">{z.vacantUnits}</td>
+      <td className={`px-3 py-1.5 text-center border-r border-gray-100 ${vacancyColor(z.vacancyRate)}`}>{pct(z.vacancyRate)}</td>
+      <td className="px-3 py-1.5 text-right font-mono text-red-600 font-semibold">{fmt(z.potentialRent)}</td>
+    </>
+  ), []);
+
+  const renderVacantUnitFooter = useCallback(() => (
+    <>
+      <td colSpan={6} className="px-3 py-2 font-black text-slate-900">{rows.length} vacant unit{rows.length !== 1 ? 's' : ''}</td>
+      <td className="px-3 py-2 text-right font-black text-red-600 font-mono">{fmt(filteredPotentialRent)}</td>
+    </>
+  ), [rows.length, filteredPotentialRent]);
+
+  const renderVacantUnitRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-semibold text-slate-700">{row.unitNumber}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{row.propertyName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <div className="flex items-center gap-1.5">
+          <span className="inline-block h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: row.zoneColor }} />
+          <span className="text-slate-600">{row.zoneName}</span>
+        </div>
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100 text-slate-600">
+        {UNIT_TYPE_LABELS[row.unitType] || row.unitType}
+      </td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100 text-slate-500">{fmtDate(row.vacantSince)}</td>
+      <td className={`px-3 py-1.5 text-center border-r border-gray-100 font-bold ${row.daysVacant > 60 ? 'text-red-600' : row.daysVacant > 30 ? 'text-amber-600' : 'text-slate-600'}`}>
+        {row.daysVacant}
+      </td>
+      <td className="px-3 py-1.5 text-right font-mono text-slate-700">{fmt(row.rent)}</td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gradient-to-br from-slate-50 via-white to-slate-100 p-2">
@@ -170,21 +214,7 @@ export default function ZoneVacancyReport() {
                 rows={summary}
                 rowKey={(z) => String(z.zoneId || z.zoneName)}
                 loading={loading}
-                renderRow={(z) => (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-gray-100">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-block h-3 w-3 rounded-full shrink-0" style={{ backgroundColor: z.zoneColor || '#0B3B2E' }} />
-                        <span className="font-semibold text-slate-900">{z.zoneName}</span>
-                        <span className="text-[10px] text-slate-400 font-mono">{z.zoneCode}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 py-1.5 text-center border-r border-gray-100 text-slate-600">{z.totalUnits}</td>
-                    <td className="px-3 py-1.5 text-center border-r border-gray-100 font-semibold text-amber-600">{z.vacantUnits}</td>
-                    <td className={`px-3 py-1.5 text-center border-r border-gray-100 ${vacancyColor(z.vacancyRate)}`}>{pct(z.vacancyRate)}</td>
-                    <td className="px-3 py-1.5 text-right font-mono text-red-600 font-semibold">{fmt(z.potentialRent)}</td>
-                  </>
-                )}
+                renderRow={renderZoneRow}
               />
             </div>
           )}
@@ -205,32 +235,8 @@ export default function ZoneVacancyReport() {
               rowKey="unitId"
               loading={loading}
               empty="No vacant units"
-              renderFooter={rows.length > 0 ? () => (
-                <>
-                  <td colSpan={6} className="px-3 py-2 font-black text-slate-900">{rows.length} vacant unit{rows.length !== 1 ? 's' : ''}</td>
-                  <td className="px-3 py-2 text-right font-black text-red-600 font-mono">{fmt(filteredPotentialRent)}</td>
-                </>
-              ) : undefined}
-              renderRow={(row) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-semibold text-slate-700">{row.unitNumber}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{row.propertyName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <div className="flex items-center gap-1.5">
-                      <span className="inline-block h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: row.zoneColor }} />
-                      <span className="text-slate-600">{row.zoneName}</span>
-                    </div>
-                  </td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100 text-slate-600">
-                    {UNIT_TYPE_LABELS[row.unitType] || row.unitType}
-                  </td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100 text-slate-500">{fmtDate(row.vacantSince)}</td>
-                  <td className={`px-3 py-1.5 text-center border-r border-gray-100 font-bold ${row.daysVacant > 60 ? 'text-red-600' : row.daysVacant > 30 ? 'text-amber-600' : 'text-slate-600'}`}>
-                    {row.daysVacant}
-                  </td>
-                  <td className="px-3 py-1.5 text-right font-mono text-slate-700">{fmt(row.rent)}</td>
-                </>
-              )}
+              renderFooter={rows.length > 0 ? renderVacantUnitFooter : undefined}
+              renderRow={renderVacantUnitRow}
             />
           </div>
         </div>

@@ -342,6 +342,36 @@ const BatchReceipts = () => {
   const allManualChecked = propertyTenants.length > 0 && propertyTenants.every((t) => manualRows[String(t._id)]?.checked);
   const postedTotal     = results?.succeeded.reduce((s, r) => s + (r.amount || 0), 0) || 0;
 
+  // useCallback-stabilized so it doesn't defeat MilikTable's own React.memo — only reads its own
+  // `col` param plus module-level fmt/fmtDate, so it never needs to change.
+  const renderMpesaRow = useCallback((col) => {
+    const tenant = col.tenant;
+    const propName = tenant?.unit?.property?.propertyName || tenant?.unit?.property?.name || "—";
+    const unitNo = tenant?.unit?.unitNumber || "";
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-600">{fmtDate(col.transactionDate)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-black text-slate-900">{fmt(col.amount)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <span className="bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">{col.transactionCode || "—"}</span>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{col.payerName || col.msisdn || "—"}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{col.accountReference || col.billRefNumber || "—"}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{propName}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          {tenant ? (
+            <span>
+              <span className="font-semibold text-slate-900">{tenant.name || "—"}</span>
+              {unitNo && <span className="ml-1.5 text-[10px] text-slate-400">· {unitNo}</span>}
+            </span>
+          ) : (
+            <span className="border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-600">Unmatched</span>
+          )}
+        </td>
+      </>
+    );
+  }, []);
+
   // ─── Render ───────────────────────────────────────────────────────────────────
   return (
     <DashboardLayout>
@@ -554,33 +584,7 @@ const BatchReceipts = () => {
                 onCheckRow={(col) => toggleMpesa(String(col._id))}
                 onRowClick={(col) => toggleMpesa(String(col._id))}
                 isSelected={(col) => mpesaSel.has(String(col._id))}
-                renderRow={(col) => {
-                  const tenant = col.tenant;
-                  const propName = tenant?.unit?.property?.propertyName || tenant?.unit?.property?.name || "—";
-                  const unitNo = tenant?.unit?.unitNumber || "";
-                  return (
-                    <>
-                      <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-600">{fmtDate(col.transactionDate)}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-black text-slate-900">{fmt(col.amount)}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100">
-                        <span className="bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">{col.transactionCode || "—"}</span>
-                      </td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{col.payerName || col.msisdn || "—"}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{col.accountReference || col.billRefNumber || "—"}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{propName}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100">
-                        {tenant ? (
-                          <span>
-                            <span className="font-semibold text-slate-900">{tenant.name || "—"}</span>
-                            {unitNo && <span className="ml-1.5 text-[10px] text-slate-400">· {unitNo}</span>}
-                          </span>
-                        ) : (
-                          <span className="border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-600">Unmatched</span>
-                        )}
-                      </td>
-                    </>
-                  );
-                }}
+                renderRow={renderMpesaRow}
               />
             </div>
           )}

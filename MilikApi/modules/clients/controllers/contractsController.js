@@ -23,6 +23,7 @@ import {
 } from "../services/clientContractService.js";
 import {
   changeScheduleRowStatus,
+  applyBilledOutside,
   holdScheduleForSuspension,
   releaseScheduleAfterSuspension,
   syncContractSchedule,
@@ -689,6 +690,37 @@ export const changeSchedulePeriod = (action) => async (req, res, next) => {
     });
     await audit(req, contract, `schedule_${action}`, `Contract ${contract.contractNumber} period ${row.periodKey} (${row.itemName}) ${action === "release" ? "released" : action === "hold" ? "held" : "skipped"}${row.statusReason ? `: ${row.statusReason}` : ""}`, { rowId: row._id, periodKey: row.periodKey });
     res.status(200).json({ success: true, data: row, row });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// POST /:id/billed-outside { until: "YYYY-MM-DD" | null, reference, dryRun }
+// Marks the periods invoiced outside Milik (up to `until`) so no billing run bills them again.
+// dryRun returns the periods that would be marked/released without changing anything.
+export const setBilledOutside = async (req, res, next) => {
+  try {
+    const { business, contract } = await loadContract(req);
+    if (contract.status === "cancelled") return next(createError(400, "A cancelled contract has no billing to mark"));
+    const raw = req.body?.until;
+    const until = raw ? toUTCDate(raw) : null;
+    if (raw && !until) return next(createError(400, "until must be a valid date"));
+    const reference = String(req.body?.reference || "").trim().slice(0, 120);
+    const dryRun = req.body?.dryRun === true || req.body?.dryRun === "true";
+    const draft = { _id: contract._id, business, billedOutsideUntil: until, billedOutsideReference: reference };
+
+    if (dryRun) {
+      const plan = await applyBilledOutside({ contract: draft, dryRun: true });
+      return res.status(200).json({ success: true, data: plan, ...plan });
+    }
+    await ClientContract.updateOne({ _id: contract._id, business }, { $set: { billedOutsideUntil: until, billedOutsideReference: reference } });
+    const result = await applyBilledOutside({ contract: draft, userId: currentUserId(req) });
+    await audit(req, contract, "billed_outside",
+      until
+        ? `Contract ${contract.contractNumber}: periods up to ${toUTCDate(until).toISOString().slice(0, 10)} marked billed outside Milik${reference ? ` (${reference})` : ""} — ${result.skipped} marked, ${result.released} released`
+        : `Contract ${contract.contractNumber}: "billed outside Milik" date cleared — ${result.released} period(s) billable again`,
+      { until, reference, ...result });
+    res.status(200).json({ success: true, data: { ...result, billedOutsideUntil: until, billedOutsideReference: reference }, ...result, billedOutsideUntil: until, billedOutsideReference: reference });
   } catch (error) {
     next(error);
   }

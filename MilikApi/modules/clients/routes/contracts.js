@@ -22,6 +22,7 @@ import {
   rejectContractVersion,
   getContractSchedule,
   changeSchedulePeriod,
+  setBilledOutside,
   runEscalations,
 } from "../controllers/contractsController.js";
 import {
@@ -66,6 +67,7 @@ router.get("/:id/schedule",   validateParamId(),                 can("view"), ge
 router.post("/:id/schedule/:rowId/hold",    validateParamId(), validateParamId("rowId"), can("update"), changeSchedulePeriod("hold"));
 router.post("/:id/schedule/:rowId/skip",    validateParamId(), validateParamId("rowId"), can("update"), changeSchedulePeriod("skip"));
 router.post("/:id/schedule/:rowId/release", validateParamId(), validateParamId("rowId"), can("update"), changeSchedulePeriod("release"));
+router.post("/:id/billed-outside", validateParamId(), can("update"), setBilledOutside);
 
 router.get("/:id/pdf",        validateParamId(),                 can("view"), getContractPdf);
 router.post("/:id/signed-copy", validateParamId(), can("update"), recordSignedContract);

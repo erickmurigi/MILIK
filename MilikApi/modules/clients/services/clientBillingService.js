@@ -27,16 +27,17 @@ const SCHEDULE_SYNC_STATUSES = ["active", "pending_renewal", "suspended"];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // period "YYYY-MM" bills everything due up to that month's end; asOf bills up to a specific day.
+// `from` is the first day of that month: rows due before it are catch-up (earlier months).
 export const resolveBillingCutoff = ({ period = "", asOf = null } = {}) => {
   if (asOf) {
     const d = toUTCDate(asOf);
     if (!d) throw createError(400, "asOf must be a valid date");
-    return { cutoff: d, period: isoDay(d).slice(0, 7) };
+    return { cutoff: d, period: isoDay(d).slice(0, 7), from: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)) };
   }
   const key = String(period || "").trim() || isoDay(new Date()).slice(0, 7);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(key)) throw createError(400, "period must be YYYY-MM");
   const [y, m] = key.split("-").map(Number);
-  return { cutoff: new Date(Date.UTC(y, m, 0)), period: key };
+  return { cutoff: new Date(Date.UTC(y, m, 0)), period: key, from: new Date(Date.UTC(y, m - 1, 1)) };
 };
 
 const contractScopeFilter = ({ business, scope, scopeId }) => {
@@ -88,8 +89,9 @@ const rowToInvoiceLine = (row, taxCtx, taxMode) => {
 };
 
 // Builds (but does not save) the invoices the due rows would produce.
-export const buildBillingProposal = async ({ business, period = "", asOf = null, scope = "all", scopeId = null, groupBy = "client", issueDate = null, rows: givenRows = null, syncSchedules = true }) => {
-  const { cutoff, period: periodKey } = resolveBillingCutoff({ period, asOf });
+// currentOnly: bill only periods due in the chosen month — earlier unbilled periods are left for later.
+export const buildBillingProposal = async ({ business, period = "", asOf = null, scope = "all", scopeId = null, groupBy = "client", issueDate = null, currentOnly = false, rows: givenRows = null, syncSchedules = true }) => {
+  const { cutoff, period: periodKey, from: monthStart } = resolveBillingCutoff({ period, asOf });
   const group = groupBy === "contract" ? "contract" : "client";
   const contractFilter = contractScopeFilter({ business, scope, scopeId });
 
@@ -100,7 +102,7 @@ export const buildBillingProposal = async ({ business, period = "", asOf = null,
   }
 
   const contracts = await ClientContract.find({ ...contractFilter, status: { $in: BILLABLE_CONTRACT_STATUSES } })
-    .select("_id client contractNumber currency taxMode paymentTermsDays poNumber version terms status")
+    .select("_id client contractNumber currency taxMode paymentTermsDays poNumber version terms status billedOutsideUntil")
     .lean();
   const contractById = new Map(contracts.map((c) => [String(c._id), c]));
 
@@ -109,7 +111,7 @@ export const buildBillingProposal = async ({ business, period = "", asOf = null,
         business,
         contract: { $in: contracts.map((c) => c._id) },
         status: "scheduled",
-        billingDate: { $lte: cutoff },
+        billingDate: currentOnly ? { $gte: monthStart, $lte: cutoff } : { $lte: cutoff },
       }).sort({ billingDate: 1, lineKey: 1 }).lean()
     : []);
 
@@ -118,6 +120,8 @@ export const buildBillingProposal = async ({ business, period = "", asOf = null,
   for (const row of rows) {
     const contract = contractById.get(String(row.contract));
     if (!contract) continue;
+    // Invoiced outside Milik — never bill it (sync normally marks these skipped already).
+    if (contract.billedOutsideUntil && new Date(row.to) <= new Date(contract.billedOutsideUntil)) continue;
     // Never mix currencies or tax modes on one invoice.
     const key = group === "contract"
       ? String(row.contract)
@@ -152,6 +156,9 @@ export const buildBillingProposal = async ({ business, period = "", asOf = null,
       periodStart: new Date(Math.min(...g.rows.map((r) => new Date(r.from).getTime()))),
       periodEnd: new Date(Math.max(...g.rows.map((r) => new Date(r.to).getTime()))),
       rowIds: g.rows.map((r) => r._id),
+      // periods due before the chosen month (catch-up) — the preview flags these
+      earlierPeriods: g.rows.filter((r) => new Date(r.billingDate) < monthStart).length,
+      firstPeriodStart: new Date(Math.min(...g.rows.map((r) => new Date(r.from).getTime()))),
       lines,
       subtotal,
       taxAmount,
@@ -169,6 +176,9 @@ export const buildBillingProposal = async ({ business, period = "", asOf = null,
   return {
     period: periodKey,
     cutoff,
+    monthStart,
+    currentOnly: Boolean(currentOnly),
+    catchUpInvoiceCount: invoices.filter((i) => i.earlierPeriods > 0).length,
     scope,
     groupBy: group,
     invoiceCount: invoices.length,
@@ -186,10 +196,10 @@ const releaseRows = (rowIds, runId) =>
     { $set: { status: "scheduled", billingRun: null, claimedAt: null } }
   );
 
-export const runBilling = async ({ business, period = "", asOf = null, scope = "all", scopeId = null, groupBy = "client", issueDate = null, userId = null, triggeredBy = "manual", postAsDraft = null, req = null }) => {
+export const runBilling = async ({ business, period = "", asOf = null, scope = "all", scopeId = null, groupBy = "client", issueDate = null, currentOnly = false, userId = null, triggeredBy = "manual", postAsDraft = null, req = null }) => {
   const settings = await getClientBillingSettings(business);
   const asDraft = postAsDraft === null || postAsDraft === undefined ? Boolean(settings.billingRunPostsAsDraft) : Boolean(postAsDraft);
-  const proposal = await buildBillingProposal({ business, period, asOf, scope, scopeId, groupBy, issueDate });
+  const proposal = await buildBillingProposal({ business, period, asOf, scope, scopeId, groupBy, issueDate, currentOnly });
 
   const run = await ClientBillingRun.create({
     business,
@@ -225,7 +235,7 @@ export const runBilling = async ({ business, period = "", asOf = null, scope = "
       // Rebuild from exactly the claimed rows (identical to the preview unless rows were taken).
       const rebuilt = claimedRows.length === planned.rowIds.length
         ? planned
-        : (await buildBillingProposal({ business, period, asOf, scope, scopeId, groupBy, issueDate, rows: claimedRows, syncSchedules: false })).invoices[0];
+        : (await buildBillingProposal({ business, period, asOf, scope, scopeId, groupBy, issueDate, currentOnly, rows: claimedRows, syncSchedules: false })).invoices[0];
 
       invoice = new ClientInvoice({
         business,

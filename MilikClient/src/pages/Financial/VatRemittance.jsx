@@ -71,49 +71,55 @@ const Field = ({ label, required, children }) => (
 );
 
 // ── RemittanceTable ───────────────────────────────────────────────────────────
-const RemittanceTable = ({ rows, showPeriod, voidingId, onVoid, canVoid, loading }) => (
-  <MilikTable
-    columns={[
-      ...(showPeriod ? [{ label: "Period" }] : []),
-      { label: "Payment Date" },
-      { label: "KRA Reference (PRN)" },
-      { label: "Amount", align: "right" },
-      { label: "Status" },
-    ]}
-    rows={rows}
-    rowKey="_id"
-    loading={loading && rows.length === 0}
-    empty="No remittances recorded"
-    rowClassName={(r) => (r.status === "voided" ? "opacity-50" : "")}
-    renderActions={(r) => r.status !== "voided" && canVoid && (
-      <button
-        type="button"
-        onClick={() => onVoid(r)}
-        disabled={voidingId === r._id}
-        className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide text-slate-400 hover:text-red-600 disabled:opacity-40"
-      >
-        <FaBan size={9} />
-        {voidingId === r._id ? "Voiding…" : "Void"}
-      </button>
-    )}
-    renderRow={(r) => {
-      const isVoided = r.status === "voided";
-      return (
-        <>
-          {showPeriod && (
-            <td className="px-2 py-1.5 border-r border-gray-100 font-semibold text-slate-700">
-              {MONTHS[(r.periodMonth || 1) - 1]} {r.periodYear}
-            </td>
-          )}
-          <td className="px-2 py-1.5 border-r border-gray-100 text-slate-600">{fmtDate(r.paymentDate)}</td>
-          <td className="px-2 py-1.5 border-r border-gray-100 font-mono text-[10px] text-slate-500">{r.paymentReference || "—"}</td>
-          <td className="px-2 py-1.5 border-r border-gray-100 text-right font-extrabold text-slate-800">{fmtKES(r.amountRemitted)}</td>
-          <td className="px-2 py-1.5"><SharedStatusBadge status={isVoided ? "voided" : "remitted"} map={VAT_STATUS_MAP} /></td>
-        </>
-      );
-    }}
-  />
-);
+const RemittanceTable = React.memo(({ rows, showPeriod, voidingId, onVoid, canVoid, loading }) => {
+  const renderActions = useCallback((r) => r.status !== "voided" && canVoid && (
+    <button
+      type="button"
+      onClick={() => onVoid(r)}
+      disabled={voidingId === r._id}
+      className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide text-slate-400 hover:text-red-600 disabled:opacity-40"
+    >
+      <FaBan size={9} />
+      {voidingId === r._id ? "Voiding…" : "Void"}
+    </button>
+  ), [canVoid, onVoid, voidingId]);
+
+  const renderRow = useCallback((r) => {
+    const isVoided = r.status === "voided";
+    return (
+      <>
+        {showPeriod && (
+          <td className="px-2 py-1.5 border-r border-gray-100 font-semibold text-slate-700">
+            {MONTHS[(r.periodMonth || 1) - 1]} {r.periodYear}
+          </td>
+        )}
+        <td className="px-2 py-1.5 border-r border-gray-100 text-slate-600">{fmtDate(r.paymentDate)}</td>
+        <td className="px-2 py-1.5 border-r border-gray-100 font-mono text-[10px] text-slate-500">{r.paymentReference || "—"}</td>
+        <td className="px-2 py-1.5 border-r border-gray-100 text-right font-extrabold text-slate-800">{fmtKES(r.amountRemitted)}</td>
+        <td className="px-2 py-1.5"><SharedStatusBadge status={isVoided ? "voided" : "remitted"} map={VAT_STATUS_MAP} /></td>
+      </>
+    );
+  }, [showPeriod]);
+
+  return (
+    <MilikTable
+      columns={[
+        ...(showPeriod ? [{ label: "Period" }] : []),
+        { label: "Payment Date" },
+        { label: "KRA Reference (PRN)" },
+        { label: "Amount", align: "right" },
+        { label: "Status" },
+      ]}
+      rows={rows}
+      rowKey="_id"
+      loading={loading && rows.length === 0}
+      empty="No remittances recorded"
+      rowClassName={(r) => (r.status === "voided" ? "opacity-50" : "")}
+      renderActions={renderActions}
+      renderRow={renderRow}
+    />
+  );
+});
 
 // ── main component ────────────────────────────────────────────────────────────
 export default function VatRemittance() {
@@ -206,7 +212,7 @@ export default function VatRemittance() {
     }
   };
 
-  const handleVoid = async (record) => {
+  const handleVoid = useCallback(async (record) => {
     const ok = await confirm({
       title:        "Void Remittance",
       message:      `This will reverse the GL entries for ${fmtKES(record.amountRemitted)} remitted on ${fmtDate(record.paymentDate)}. The VAT balance will be restored.`,
@@ -225,7 +231,7 @@ export default function VatRemittance() {
     } finally {
       setVoidingId(null);
     }
-  };
+  }, [company?._id, confirm, load]);
 
   // ── derived ───────────────────────────────────────────────────────────────
   const bd            = summary?.balanceDue ?? 0;
@@ -280,6 +286,29 @@ export default function VatRemittance() {
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   }, [company, periodLabel, summary, bd, periodRemit, history]);
+
+  const renderBreakdownFooter = useCallback(() => (
+    <>
+      <td className="px-2 py-1.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Total</td>
+      <td className="px-2 py-1.5 text-right font-extrabold text-slate-800">{fmtKES(summary?.totalCollected)}</td>
+      <td className="px-2 py-1.5 text-right font-extrabold text-blue-700">{fmtKES(summary?.totalRemitted)}</td>
+      <td className={`px-2 py-1.5 text-right font-extrabold ${bd > 0 ? "text-red-600" : "text-emerald-600"}`}>{fmtKES(bd)}</td>
+    </>
+  ), [summary?.totalCollected, summary?.totalRemitted, bd]);
+
+  const renderBreakdownRow = useCallback((b) => (
+    <>
+      <td className="px-2 py-1.5 border-r border-gray-100 text-slate-700">
+        <span className="mr-1.5 font-mono text-[10px] text-slate-400">{b.accountCode}</span>
+        {b.accountName}
+      </td>
+      <td className="px-2 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-700">{fmtKES(b.vatCollected)}</td>
+      <td className="px-2 py-1.5 border-r border-gray-100 text-right text-blue-700">{fmtKES(b.vatRemitted)}</td>
+      <td className={`px-2 py-1.5 text-right font-extrabold ${b.balance > 0 ? "text-red-600" : "text-emerald-600"}`}>
+        {fmtKES(b.balance)}
+      </td>
+    </>
+  ), []);
 
   // ── render ────────────────────────────────────────────────────────────────
   return (
@@ -342,27 +371,8 @@ export default function VatRemittance() {
                 rows={summary.breakdown}
                 loading={loading}
                 rowKey="accountId"
-                renderFooter={() => (
-                  <>
-                    <td className="px-2 py-1.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Total</td>
-                    <td className="px-2 py-1.5 text-right font-extrabold text-slate-800">{fmtKES(summary.totalCollected)}</td>
-                    <td className="px-2 py-1.5 text-right font-extrabold text-blue-700">{fmtKES(summary.totalRemitted)}</td>
-                    <td className={`px-2 py-1.5 text-right font-extrabold ${bd > 0 ? "text-red-600" : "text-emerald-600"}`}>{fmtKES(bd)}</td>
-                  </>
-                )}
-                renderRow={(b) => (
-                  <>
-                    <td className="px-2 py-1.5 border-r border-gray-100 text-slate-700">
-                      <span className="mr-1.5 font-mono text-[10px] text-slate-400">{b.accountCode}</span>
-                      {b.accountName}
-                    </td>
-                    <td className="px-2 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-700">{fmtKES(b.vatCollected)}</td>
-                    <td className="px-2 py-1.5 border-r border-gray-100 text-right text-blue-700">{fmtKES(b.vatRemitted)}</td>
-                    <td className={`px-2 py-1.5 text-right font-extrabold ${b.balance > 0 ? "text-red-600" : "text-emerald-600"}`}>
-                      {fmtKES(b.balance)}
-                    </td>
-                  </>
-                )}
+                renderFooter={renderBreakdownFooter}
+                renderRow={renderBreakdownRow}
               />
             </div>
           )}

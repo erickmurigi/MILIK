@@ -221,6 +221,44 @@ const PaymentAgedAnalysis = () => {
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   }, [filteredRows, bucketTotals, asOf, currentCompany, termProperty]);
 
+  const renderPendingRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 font-mono text-slate-500">{row.reference}</td>
+      <td className="max-w-[180px] truncate px-3 py-1 border-r border-gray-100 text-slate-700" title={row.narration}>{row.narration}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-500">{row.propertyName}</td>
+      <td className="max-w-[160px] truncate px-3 py-1 border-r border-gray-100 text-slate-700" title={payeeOf(row)}>
+        {row.vendorName && <span className="mr-1 text-[9px] font-bold uppercase text-sky-600">Vendor</span>}
+        {payeeOf(row)}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-center">
+        <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_COLORS[row.status] || "border-slate-200 bg-slate-100 text-slate-500"}`}>
+          {STATUS_LABELS[row.status] || row.status}
+        </span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-500">
+        {new Date(row.dueDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold">
+        {row.daysOverdue <= 0
+          ? <span className="text-emerald-600">Current</span>
+          : <span className={
+              row.daysOverdue > 90 ? "text-red-800" :
+              row.daysOverdue > 60 ? "text-red-500" :
+              row.daysOverdue > 30 ? "text-orange-600" : "text-yellow-600"
+            }>{row.daysOverdue}d</span>
+        }
+      </td>
+      {BUCKETS.map((b) => (
+        <td key={b.key} className="px-3 py-1 border-r border-gray-100 text-right font-mono last:border-r-0">
+          {row.bucket === b.key
+            ? <span className={`font-semibold ${b.valueCls}`}>{fmt(row.amount)}</span>
+            : <span className="select-none text-slate-200">—</span>
+          }
+        </td>
+      ))}
+    </>
+  ), []);
+
   // ── Render ────────────────────────────────────────────────────────────────
   return (
     <DashboardLayout lockContentScroll>
@@ -364,43 +402,7 @@ const PaymentAgedAnalysis = () => {
                 ))}
               </>
             ) : undefined}
-            renderRow={(row) => (
-              <>
-                <td className="px-3 py-1 border-r border-gray-100 font-mono text-slate-500">{row.reference}</td>
-                <td className="max-w-[180px] truncate px-3 py-1 border-r border-gray-100 text-slate-700" title={row.narration}>{row.narration}</td>
-                <td className="px-3 py-1 border-r border-gray-100 text-slate-500">{row.propertyName}</td>
-                <td className="max-w-[160px] truncate px-3 py-1 border-r border-gray-100 text-slate-700" title={payeeOf(row)}>
-                  {row.vendorName && <span className="mr-1 text-[9px] font-bold uppercase text-sky-600">Vendor</span>}
-                  {payeeOf(row)}
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100 text-center">
-                  <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_COLORS[row.status] || "border-slate-200 bg-slate-100 text-slate-500"}`}>
-                    {STATUS_LABELS[row.status] || row.status}
-                  </span>
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-500">
-                  {new Date(row.dueDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })}
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold">
-                  {row.daysOverdue <= 0
-                    ? <span className="text-emerald-600">Current</span>
-                    : <span className={
-                        row.daysOverdue > 90 ? "text-red-800" :
-                        row.daysOverdue > 60 ? "text-red-500" :
-                        row.daysOverdue > 30 ? "text-orange-600" : "text-yellow-600"
-                      }>{row.daysOverdue}d</span>
-                  }
-                </td>
-                {BUCKETS.map((b) => (
-                  <td key={b.key} className="px-3 py-1 border-r border-gray-100 text-right font-mono last:border-r-0">
-                    {row.bucket === b.key
-                      ? <span className={`font-semibold ${b.valueCls}`}>{fmt(row.amount)}</span>
-                      : <span className="select-none text-slate-200">—</span>
-                    }
-                  </td>
-                ))}
-              </>
-            )}
+            renderRow={renderPendingRow}
           />
         </div>
       </div>

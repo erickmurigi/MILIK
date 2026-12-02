@@ -120,7 +120,7 @@ export default function SecurityPanel() {
     }
   };
 
-  const removeDevice = async (device) => {
+  const removeDevice = useCallback(async (device) => {
     const ok = await confirm({
       title: "Stop trusting this device?",
       message: `${device.label || "This browser"} will need an authenticator code at its next sign-in.`,
@@ -134,10 +134,29 @@ export default function SecurityPanel() {
     } catch (err) {
       toast.error(getErrorMessage(err, "Could not remove the device"));
     }
-  };
+  }, [confirm]);
 
   const devices = data?.devices || [];
   const codesLeft = data?.recoveryCodesLeft ?? 0;
+
+  const renderDeviceRow = useCallback((d) => (
+    <>
+      <td className={`${CELL} truncate`}>
+        <span className="font-semibold text-slate-900">{d.label || "Browser"}</span>
+        {d.current && <span className="ml-1.5 border border-emerald-200 bg-emerald-50 px-1 text-[10px] font-bold text-emerald-700">This browser</span>}
+      </td>
+      <td className={`${CELL} truncate tabular-nums text-slate-700`}>{d.ip || "—"}</td>
+      <td className={`${CELL} text-slate-700`}>{fmtDate(d.createdAt)}</td>
+      <td className={`${CELL} text-slate-700`}>{fmtDateTime(d.lastUsedAt)}</td>
+      <td className={`${LAST_CELL} text-slate-700`}>{fmtDate(d.expiresAt)}</td>
+    </>
+  ), []);
+
+  const renderDeviceActions = useCallback((d) => (
+    <div className="flex justify-end">
+      <button type="button" onClick={() => removeDevice(d)} className={DANGER_BTN} title="Stop trusting this device"><FaTrash size={12} /></button>
+    </div>
+  ), [removeDevice]);
 
   return (
     <div className="flex h-full flex-col">
@@ -185,23 +204,8 @@ export default function SecurityPanel() {
         empty="No trusted devices. Tick “Trust this device” when signing in to skip the code on that browser for 30 days."
         tableFixed
         actionsWidth="44px"
-        renderRow={(d) => (
-          <>
-            <td className={`${CELL} truncate`}>
-              <span className="font-semibold text-slate-900">{d.label || "Browser"}</span>
-              {d.current && <span className="ml-1.5 border border-emerald-200 bg-emerald-50 px-1 text-[10px] font-bold text-emerald-700">This browser</span>}
-            </td>
-            <td className={`${CELL} truncate tabular-nums text-slate-700`}>{d.ip || "—"}</td>
-            <td className={`${CELL} text-slate-700`}>{fmtDate(d.createdAt)}</td>
-            <td className={`${CELL} text-slate-700`}>{fmtDateTime(d.lastUsedAt)}</td>
-            <td className={`${LAST_CELL} text-slate-700`}>{fmtDate(d.expiresAt)}</td>
-          </>
-        )}
-        renderActions={(d) => (
-          <div className="flex justify-end">
-            <button type="button" onClick={() => removeDevice(d)} className={DANGER_BTN} title="Stop trusting this device"><FaTrash size={12} /></button>
-          </div>
-        )}
+        renderRow={renderDeviceRow}
+        renderActions={renderDeviceActions}
       />
 
       {newCodes && <CodesModal email={data?.email} codes={newCodes} onClose={() => setNewCodes(null)} />}

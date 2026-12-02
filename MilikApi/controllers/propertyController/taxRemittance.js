@@ -177,6 +177,7 @@ export const getRemittanceHistory = async (req, res, next) => {
 
     const remittances = await TaxRemittance.find(filter)
       .sort({ periodYear: -1, periodMonth: -1, createdAt: -1 })
+      .limit(500)
       .populate("cashbookAccountId", "code name")
       .populate("createdBy", "username")
       .lean();

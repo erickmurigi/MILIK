@@ -495,6 +495,41 @@ const Landlords = () => {
     });
   };
 
+  const renderLandlordRow = useCallback((landlord) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="font-semibold text-slate-900 truncate block">{toListingCaps(landlord.landlordCode || landlord.code)}{landlord.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(landlord.lastSmsAt)}`}>SMS</span>}{landlord.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(landlord.lastEmailAt)}`}>EMAIL</span>}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="font-semibold text-slate-900 truncate block">{toListingCaps(landlord.fullName || landlord.landlordName || landlord.name || landlord.firstName || "-")}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100">
+        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+          String(landlord.status || "Active") === "Active"
+            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+            : "bg-slate-100 text-slate-600 border-slate-200"
+        }`}>
+          {landlord.status || "Active"}
+        </span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-700 truncate block">{landlord.taxPin || "—"}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-700 truncate block">{landlord.email || "—"}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-700 truncate block">{landlord.phoneNumber || landlord.phone || "—"}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-900 tabular-nums">{landlord.activeProperties ?? 0}</span>
+        {Number(landlord.archivedProperties || 0) > 0 && (
+          <span className="ml-1 text-[10px] text-slate-500">({landlord.archivedProperties} archived)</span>
+        )}
+      </td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white p-0">
@@ -610,40 +645,7 @@ const Landlords = () => {
               isSelected={(landlord) => selectedLandlords.includes(landlord._id)}
               onCheckRow={(landlord) => handleSelectLandlord(landlord._id)}
               onRowClick={(landlord) => handleSelectLandlord(landlord._id)}
-              renderRow={(landlord) => (
-                <>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="font-semibold text-slate-900 truncate block">{toListingCaps(landlord.landlordCode || landlord.code)}{landlord.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(landlord.lastSmsAt)}`}>SMS</span>}{landlord.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(landlord.lastEmailAt)}`}>EMAIL</span>}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="font-semibold text-slate-900 truncate block">{toListingCaps(landlord.fullName || landlord.landlordName || landlord.name || landlord.firstName || "-")}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                      String(landlord.status || "Active") === "Active"
-                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        : "bg-slate-100 text-slate-600 border-slate-200"
-                    }`}>
-                      {landlord.status || "Active"}
-                    </span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-700 truncate block">{landlord.taxPin || "—"}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-700 truncate block">{landlord.email || "—"}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-700 truncate block">{landlord.phoneNumber || landlord.phone || "—"}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-900 tabular-nums">{landlord.activeProperties ?? 0}</span>
-                    {Number(landlord.archivedProperties || 0) > 0 && (
-                      <span className="ml-1 text-[10px] text-slate-500">({landlord.archivedProperties} archived)</span>
-                    )}
-                  </td>
-                </>
-              )}
+              renderRow={renderLandlordRow}
             />
 
             <PaginationBar

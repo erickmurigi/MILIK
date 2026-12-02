@@ -136,8 +136,12 @@ const InvoiceForm = () => {
         await invoicesApi.post(inv._id);
         toast.success(`Invoice ${inv.invoiceNumber} posted`);
       } else if (then === 'send') {
-        const sent = await invoicesApi.send(inv._id);
-        toast.success(sent.data?.message || `Invoice ${inv.invoiceNumber} posted & sent`);
+        try {
+          const sent = await invoicesApi.send(inv._id);
+          toast.success(sent.data?.message || `Invoice ${inv.invoiceNumber} posted & sent`);
+        } catch (sendErr) {
+          toast.error(apiError(sendErr, `Invoice ${inv.invoiceNumber} was saved but not emailed`));
+        }
       } else {
         toast.success(`Draft ${inv.invoiceNumber} saved`);
       }

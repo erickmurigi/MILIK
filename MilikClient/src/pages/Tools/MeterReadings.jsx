@@ -878,10 +878,10 @@ const MeterReadings = () => {
     .filter((item) => getMeterPaymentStatus(item) === "vacant")
     .reduce((sum, item) => sum + Number(item?.amount || 0), 0);
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setForm(emptyForm);
     setEditingId("");
-  };
+  }, []);
 
   const openAddSectionForNew = () => {
     resetForm();
@@ -906,7 +906,7 @@ const MeterReadings = () => {
     });
   };
 
-  const handleEdit = (reading) => {
+  const handleEdit = useCallback((reading) => {
     if (reading.status !== "draft") {
       toast.info("Only draft meter readings can be edited.");
       return;
@@ -930,9 +930,9 @@ const MeterReadings = () => {
       isMeterReset: Boolean(reading?.isMeterReset),
     });
     setShowAddModal(true);
-  };
+  }, []);
 
-  const refreshReadings = async () => {
+  const refreshReadings = useCallback(async () => {
     if (!businessId) return;
     try {
       const list = await getMeterReadings({ business: businessId });
@@ -950,7 +950,7 @@ const MeterReadings = () => {
           "Failed to refresh meter readings."
       );
     }
-  };
+  }, [businessId]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -1029,7 +1029,7 @@ const MeterReadings = () => {
     }
   };
 
-  const handleDeleteSingle = async (reading) => {
+  const handleDeleteSingle = useCallback(async (reading) => {
     if (!canDeleteReading) return;
 
     const isBilled = String(reading?.status || "") === "billed";
@@ -1059,9 +1059,9 @@ const MeterReadings = () => {
     } finally {
       setRowActionKey("");
     }
-  };
+  }, [canDeleteReading, confirm, editingId, refreshReadings, resetForm]);
 
-  const handleVoidSingle = async (reading) => {
+  const handleVoidSingle = useCallback(async (reading) => {
     if (!canDeleteReading) return;
     if (!await confirm({ title: "Void Meter Reading", message: "Void this meter reading? This action cannot be undone.", confirmText: "Void", isDangerous: true })) return;
 
@@ -1086,9 +1086,9 @@ const MeterReadings = () => {
     } finally {
       setRowActionKey("");
     }
-  };
+  }, [canDeleteReading, confirm, editingId, refreshReadings, resetForm]);
 
-  const handleBillSingle = async (reading) => {
+  const handleBillSingle = useCallback(async (reading) => {
     if (!canProcessReading) return;
     if (!await confirm({ title: "Generate Utility Invoice", message: "Convert this meter reading into a tenant utility invoice?", confirmText: "Generate Invoice" })) return;
 
@@ -1119,12 +1119,12 @@ const MeterReadings = () => {
     } finally {
       setRowActionKey("");
     }
-  };
+  }, [canProcessReading, confirm, editingId, refreshReadings, resetForm]);
 
   // Reuses the same PDF endpoint/template as Rental Invoices — a billed meter reading
   // is a real TenantInvoice (category UTILITY_CHARGE) under the hood, so no separate
   // print pipeline is needed here.
-  const handlePrintInvoice = async (reading) => {
+  const handlePrintInvoice = useCallback(async (reading) => {
     const invoiceId = reading?.billedInvoice?._id || reading?.billedInvoice;
     if (!invoiceId) return;
     try {
@@ -1135,7 +1135,7 @@ const MeterReadings = () => {
     } catch {
       toast.error("Failed to open invoice PDF. Try again.");
     }
-  };
+  }, []);
 
   const toggleRowSelection = (readingId) => {
     setSelectedReadingIds((prev) =>
@@ -1286,6 +1286,101 @@ const MeterReadings = () => {
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   };
+
+  const renderMeterReadingRow = useCallback((reading) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap">
+        <span className="font-bold text-blue-700">{reading.billingPeriod || "-"}</span>
+        <span className="ml-1.5 text-[10px] text-slate-400">{fmtDate(reading.readingDate)}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100">
+        <span className="font-bold text-slate-900">{reading?.tenant?.name || "Auto / Not linked"}</span>
+        {reading?.tenant?.tenantCode && <span className="ml-1.5 text-[10px] text-slate-400">{reading.tenant.tenantCode}</span>}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900 whitespace-nowrap">
+        {reading?.property?.propertyName || "-"}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">
+        {reading?.unit?.unitNumber || "-"}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap">
+        <span className="font-semibold text-orange-700">{reading.utilityType || "-"}</span>
+        {reading.meterNumber && <span className="ml-1.5 text-[10px] text-slate-400">· {reading.meterNumber}</span>}
+        {reading.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(reading.lastSmsAt)}`}>SMS</span>}{reading.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(reading.lastEmailAt)}`}>EMAIL</span>}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-700 tabular-nums">
+        {formatNumber(reading.previousReading)}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-700 tabular-nums">
+        {formatNumber(reading.currentReading)}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold text-slate-900 tabular-nums">
+        {formatNumber(reading.unitsConsumed)}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-700 tabular-nums">
+        {formatNumber(reading.rate)}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+        {formatMoney(reading.amount)}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-center">
+        {(() => {
+          const ps = getMeterPaymentStatus(reading);
+          return (
+            <span
+              className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${PAYMENT_BADGE[ps]}`}
+              title={ps === "vacant" ? "No active tenant to bill yet — edit and save once a tenant moves in, or void it" : undefined}
+            >
+              {PAYMENT_LABEL[ps]}
+              {reading.isMeterReset && <span className="ml-1 opacity-70">· Reset</span>}
+            </span>
+          );
+        })()}
+      </td>
+    </>
+  ), []);
+
+  const renderMeterReadingActions = useCallback((reading) => {
+    const isVoid = reading.status === "void";
+    const deleteBusy = rowActionKey === `delete-${reading._id}`;
+    const voidBusy = rowActionKey === `void-${reading._id}`;
+    const billBusy = rowActionKey === `bill-${reading._id}`;
+    // Billable one at a time: draft, has a linked tenant (vacant readings have
+    // no tenant to invoice — bill via bulk-select once one is attached instead).
+    const canBillThis = reading.status === "draft" && Boolean(reading?.tenant);
+    return (
+      <div className="flex justify-end gap-1">
+        {!isVoid && (
+          <button onClick={() => handleEdit(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Edit meter reading" disabled={!canUpdateReading}>
+            <FaEdit size={12} />
+          </button>
+        )}
+        {canBillThis && (
+          <button onClick={() => handleBillSingle(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Generate utility invoice" disabled={!canProcessReading || billBusy}>
+            <FaFileInvoiceDollar size={12} />
+          </button>
+        )}
+        {reading.status === "billed" && reading?.billedInvoice && (
+          <button onClick={() => handlePrintInvoice(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Print invoice">
+            <FaPrint size={12} />
+          </button>
+        )}
+        {!isVoid && (
+          <button onClick={() => handleVoidSingle(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Void meter reading" disabled={!canDeleteReading || voidBusy}>
+            <FaBan size={12} />
+          </button>
+        )}
+        {reading?.tenant && reading.status !== "deleted" && (
+          <button type="button" onClick={() => setCommunicationModal({ contextType: "meter_reading", recordIds: [reading._id], title: "Notify Affected Tenant", subtitle: "Preview the final meter or usage notification before sending.", allowedChannels: ["sms", "email"], defaultChannel: "sms" })} className="rounded p-1 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800" title="Notify tenant">
+            <FaSms size={12} />
+          </button>
+        )}
+        <button onClick={() => handleDeleteSingle(reading)} className="rounded p-1 text-red-600 hover:bg-red-50 hover:text-red-800" title={isVoid ? "Delete voided meter reading" : "Delete meter reading and reverse linked invoice"} disabled={!canDeleteReading || deleteBusy}>
+          <FaTrash size={12} />
+        </button>
+      </div>
+    );
+  }, [rowActionKey, canUpdateReading, canProcessReading, canDeleteReading, handleEdit, handleBillSingle, handlePrintInvoice, handleVoidSingle, handleDeleteSingle]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -1905,101 +2000,8 @@ const MeterReadings = () => {
               onCheckRow={(reading) => toggleRowSelection(reading._id)}
               onRowClick={(reading) => handleRowClick(reading)}
               isSelected={(reading) => selectedReadingSet.has(reading._id)}
-              renderRow={(reading) => {
-                return (
-                  <>
-                    <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap">
-                      <span className="font-bold text-blue-700">{reading.billingPeriod || "-"}</span>
-                      <span className="ml-1.5 text-[10px] text-slate-400">{fmtDate(reading.readingDate)}</span>
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100">
-                      <span className="font-bold text-slate-900">{reading?.tenant?.name || "Auto / Not linked"}</span>
-                      {reading?.tenant?.tenantCode && <span className="ml-1.5 text-[10px] text-slate-400">{reading.tenant.tenantCode}</span>}
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900 whitespace-nowrap">
-                      {reading?.property?.propertyName || "-"}
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">
-                      {reading?.unit?.unitNumber || "-"}
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap">
-                      <span className="font-semibold text-orange-700">{reading.utilityType || "-"}</span>
-                      {reading.meterNumber && <span className="ml-1.5 text-[10px] text-slate-400">· {reading.meterNumber}</span>}
-                      {reading.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(reading.lastSmsAt)}`}>SMS</span>}{reading.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(reading.lastEmailAt)}`}>EMAIL</span>}
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-700 tabular-nums">
-                      {formatNumber(reading.previousReading)}
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-700 tabular-nums">
-                      {formatNumber(reading.currentReading)}
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold text-slate-900 tabular-nums">
-                      {formatNumber(reading.unitsConsumed)}
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-700 tabular-nums">
-                      {formatNumber(reading.rate)}
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
-                      {formatMoney(reading.amount)}
-                    </td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-center">
-                      {(() => {
-                        const ps = getMeterPaymentStatus(reading);
-                        return (
-                          <span
-                            className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${PAYMENT_BADGE[ps]}`}
-                            title={ps === "vacant" ? "No active tenant to bill yet — edit and save once a tenant moves in, or void it" : undefined}
-                          >
-                            {PAYMENT_LABEL[ps]}
-                            {reading.isMeterReset && <span className="ml-1 opacity-70">· Reset</span>}
-                          </span>
-                        );
-                      })()}
-                    </td>
-                  </>
-                );
-              }}
-              renderActions={(reading) => {
-                const isVoid = reading.status === "void";
-                const deleteBusy = rowActionKey === `delete-${reading._id}`;
-                const voidBusy = rowActionKey === `void-${reading._id}`;
-                const billBusy = rowActionKey === `bill-${reading._id}`;
-                // Billable one at a time: draft, has a linked tenant (vacant readings have
-                // no tenant to invoice — bill via bulk-select once one is attached instead).
-                const canBillThis = reading.status === "draft" && Boolean(reading?.tenant);
-                return (
-                  <div className="flex justify-end gap-1">
-                    {!isVoid && (
-                      <button onClick={() => handleEdit(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Edit meter reading" disabled={!canUpdateReading}>
-                        <FaEdit size={12} />
-                      </button>
-                    )}
-                    {canBillThis && (
-                      <button onClick={() => handleBillSingle(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Generate utility invoice" disabled={!canProcessReading || billBusy}>
-                        <FaFileInvoiceDollar size={12} />
-                      </button>
-                    )}
-                    {reading.status === "billed" && reading?.billedInvoice && (
-                      <button onClick={() => handlePrintInvoice(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Print invoice">
-                        <FaPrint size={12} />
-                      </button>
-                    )}
-                    {!isVoid && (
-                      <button onClick={() => handleVoidSingle(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Void meter reading" disabled={!canDeleteReading || voidBusy}>
-                        <FaBan size={12} />
-                      </button>
-                    )}
-                    {reading?.tenant && reading.status !== "deleted" && (
-                      <button type="button" onClick={() => setCommunicationModal({ contextType: "meter_reading", recordIds: [reading._id], title: "Notify Affected Tenant", subtitle: "Preview the final meter or usage notification before sending.", allowedChannels: ["sms", "email"], defaultChannel: "sms" })} className="rounded p-1 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800" title="Notify tenant">
-                        <FaSms size={12} />
-                      </button>
-                    )}
-                    <button onClick={() => handleDeleteSingle(reading)} className="rounded p-1 text-red-600 hover:bg-red-50 hover:text-red-800" title={isVoid ? "Delete voided meter reading" : "Delete meter reading and reverse linked invoice"} disabled={!canDeleteReading || deleteBusy}>
-                      <FaTrash size={12} />
-                    </button>
-                  </div>
-                );
-              }}
+              renderRow={renderMeterReadingRow}
+              renderActions={renderMeterReadingActions}
             />
 
             <PaginationBar

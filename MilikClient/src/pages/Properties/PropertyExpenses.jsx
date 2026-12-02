@@ -389,7 +389,7 @@ const PropertyExpenses = () => {
     load();
   };
 
-  const handleDelete = async (exp) => {
+  const handleDelete = useCallback(async (exp) => {
     if (!await confirm({ message: `Delete expense "${exp.description}" (${formatMoney(exp.amount)})? This cannot be undone.`, confirmText: "Delete", isDangerous: true })) return;
     setDeleting(exp._id);
     try {
@@ -401,7 +401,7 @@ const PropertyExpenses = () => {
     } finally {
       setDeleting(null);
     }
-  };
+  }, [confirm, dispatch, load]);
 
   // ─── CSV export ───────────────────────────────────────────────────────────
   const handleExport = () => {
@@ -427,6 +427,70 @@ const PropertyExpenses = () => {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const renderExpenseFooter = useCallback(() => (
+    <>
+      <td colSpan={4} className="px-3 py-2 text-[10px] font-extrabold uppercase tracking-widest text-[#4a6b5e]">
+        Total ({filtered.length} expense{filtered.length !== 1 ? 's' : ''})
+      </td>
+      <td className="px-3 py-2 font-extrabold text-[#0B3B2E]" colSpan={4}>
+        {formatMoney(summary.total)}
+      </td>
+    </>
+  ), [filtered.length, summary.total]);
+
+  const renderExpenseRow = useCallback((exp) => {
+    const propName = propertyMap.get(normalizeId(exp.property)) || '—';
+    const unitNum  = unitMap.get(normalizeId(exp.unit)) || null;
+    return (
+      <>
+        <td className="whitespace-nowrap px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-700">
+          <div className="flex items-center gap-1.5">
+            <FaCalendarAlt size={9} className="text-slate-400 shrink-0" />
+            {toInput(exp.date)}
+          </div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <div className="font-semibold text-slate-800 truncate max-w-[160px]">{propName}</div>
+          {unitNum && <div className="text-[10px] text-slate-500">{termUnit} {unitNum}</div>}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <span className={`inline-flex border px-2 py-0.5 text-[10px] font-bold ${CATEGORY_COLORS[exp.category] || CATEGORY_COLORS.other}`}>
+            {humanize(exp.category)}
+          </span>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 max-w-[220px]">
+          <div className="truncate font-medium text-slate-700" title={exp.description}>{exp.description}</div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900 whitespace-nowrap">
+          {formatMoney(exp.amount)}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{humanize(exp.paymentMethod)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 whitespace-nowrap">{exp.cashbook || '—'}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">
+          {exp.receiptNumber && <div className="font-medium text-slate-600">{exp.receiptNumber}</div>}
+          {exp.paidBy && <div className="text-[10px] text-slate-400">{exp.paidBy}</div>}
+        </td>
+      </>
+    );
+  }, [propertyMap, unitMap, termUnit]);
+
+  const renderExpenseActions = useCallback((exp) => (
+    <div className="flex items-center gap-1">
+      {canUpdateExpense && (
+        <button onClick={() => { setEditing(exp); setModalOpen(true); }}
+          className="h-6 border border-slate-300 bg-white px-2 text-slate-700 hover:bg-slate-50" title="Edit">
+          <FaEdit size={11} />
+        </button>
+      )}
+      {canDeleteExpense && (
+        <button onClick={() => handleDelete(exp)} disabled={deleting === exp._id}
+          className="h-6 border border-red-300 bg-white px-2 text-red-600 hover:bg-red-50 disabled:opacity-40" title="Delete">
+          <FaTrash size={11} />
+        </button>
+      )}
+    </div>
+  ), [canUpdateExpense, canDeleteExpense, handleDelete, deleting]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -517,68 +581,10 @@ const PropertyExpenses = () => {
                 )}
               </div>
             }
-            renderFooter={() => (
-              <>
-                <td colSpan={4} className="px-3 py-2 text-[10px] font-extrabold uppercase tracking-widest text-[#4a6b5e]">
-                  Total ({filtered.length} expense{filtered.length !== 1 ? 's' : ''})
-                </td>
-                <td className="px-3 py-2 font-extrabold text-[#0B3B2E]" colSpan={4}>
-                  {formatMoney(summary.total)}
-                </td>
-              </>
-            )}
-            renderRow={(exp) => {
-              const propName = propertyMap.get(normalizeId(exp.property)) || '—';
-              const unitNum  = unitMap.get(normalizeId(exp.unit)) || null;
-              return (
-                <>
-                  <td className="whitespace-nowrap px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-700">
-                    <div className="flex items-center gap-1.5">
-                      <FaCalendarAlt size={9} className="text-slate-400 shrink-0" />
-                      {toInput(exp.date)}
-                    </div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <div className="font-semibold text-slate-800 truncate max-w-[160px]">{propName}</div>
-                    {unitNum && <div className="text-[10px] text-slate-500">{termUnit} {unitNum}</div>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <span className={`inline-flex border px-2 py-0.5 text-[10px] font-bold ${CATEGORY_COLORS[exp.category] || CATEGORY_COLORS.other}`}>
-                      {humanize(exp.category)}
-                    </span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 max-w-[220px]">
-                    <div className="truncate font-medium text-slate-700" title={exp.description}>{exp.description}</div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900 whitespace-nowrap">
-                    {formatMoney(exp.amount)}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{humanize(exp.paymentMethod)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 whitespace-nowrap">{exp.cashbook || '—'}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">
-                    {exp.receiptNumber && <div className="font-medium text-slate-600">{exp.receiptNumber}</div>}
-                    {exp.paidBy && <div className="text-[10px] text-slate-400">{exp.paidBy}</div>}
-                  </td>
-                </>
-              );
-            }}
+            renderFooter={renderExpenseFooter}
+            renderRow={renderExpenseRow}
             actionsWidth="80px"
-            renderActions={(exp) => (
-              <div className="flex items-center gap-1">
-                {canUpdateExpense && (
-                  <button onClick={() => { setEditing(exp); setModalOpen(true); }}
-                    className="h-6 border border-slate-300 bg-white px-2 text-slate-700 hover:bg-slate-50" title="Edit">
-                    <FaEdit size={11} />
-                  </button>
-                )}
-                {canDeleteExpense && (
-                  <button onClick={() => handleDelete(exp)} disabled={deleting === exp._id}
-                    className="h-6 border border-red-300 bg-white px-2 text-red-600 hover:bg-red-50 disabled:opacity-40" title="Delete">
-                    <FaTrash size={11} />
-                  </button>
-                )}
-              </div>
-            )}
+            renderActions={renderExpenseActions}
           />
 
           {/* Pagination */}

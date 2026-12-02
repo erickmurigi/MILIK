@@ -349,7 +349,7 @@ export default function AccountingPeriods() {
     }
   };
 
-  const runRowAction = async (period, label, fn, message) => {
+  const runRowAction = useCallback(async (period, label, fn, message) => {
     const ok = await confirm({ title: `${label} ${period.name}`, message, confirmText: label, isDangerous: label !== "Close" });
     if (!ok) return;
     setBusyId(period._id);
@@ -362,7 +362,7 @@ export default function AccountingPeriods() {
     } finally {
       setBusyId(null);
     }
-  };
+  }, [confirm, load]);
 
   const yearOptions = useMemo(() => [
     ...years.map((y) => ({ value: y.key, label: `${y.label}${y.yearClosed ? " · closed" : ""}` })),
@@ -380,6 +380,94 @@ export default function AccountingPeriods() {
   ];
 
   const cell = "px-3 py-1.5 border-r border-gray-100";
+
+  const renderPeriodRow = useCallback((p) => {
+    const s = STATUS[p.status] || STATUS.open;
+    const change = lastChange(p);
+    return (
+      <>
+        <td className={`${cell} normal-case`}>
+          <span className="font-bold text-slate-900">{p.name}</span>
+          {p.yearEndClosed && <span className="ml-1.5 border border-slate-300 bg-slate-50 px-1 text-[9px] font-bold text-slate-600">Year closed</span>}
+          {p.notes && <span className="block truncate text-[10px] text-slate-500">{p.notes}</span>}
+          {(p.postingWindows || []).map((w) => (
+            <span key={w.userKey} className="block text-[10px] font-semibold text-amber-800" title={w.reason}>
+              <FaKey size={8} className="mr-1 inline" />Posting open to {w.userKey === myKey ? "you" : w.userName || "a user"} until {fmtTime(w.until)}
+            </span>
+          ))}
+        </td>
+        <td className={`${cell} normal-case text-slate-700`}>{fmtYmd(p.startYmd)} – {fmtYmd(p.endYmd)}</td>
+        <td className={cell}>
+          <span className={`inline-flex items-center gap-1 border px-1.5 py-0.5 text-[9px] font-bold ${s.cls}`}>
+            {p.status === "locked" && <FaLock size={7} />}{s.label}
+          </span>
+        </td>
+        <td className={`${cell} text-right tabular-nums text-slate-700`}>{p.entries ? p.entries.toLocaleString() : "—"}</td>
+        <td className={`${cell} text-right tabular-nums text-slate-700`}>{p.entries ? fmtMoney(p.debit) : "—"}</td>
+        <td className={`${cell} text-right tabular-nums text-slate-700`}>{p.entries ? fmtMoney(p.credit) : "—"}</td>
+        <td className="px-3 py-1.5 normal-case text-slate-600">
+          {change ? (
+            <>
+              <span className="font-semibold text-slate-800">{ACTION_LABEL[change.action]}</span>
+              <span className="ml-1.5 text-slate-500">{change.byName || "—"} · {fmtWhen(change.at)}</span>
+            </>
+          ) : "—"}
+        </td>
+      </>
+    );
+  }, [myKey]);
+
+  const renderPeriodActions = useCallback((p) => {
+    const busy = busyId === p._id;
+    const btn = "p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40";
+    return (
+      <div className="flex items-center justify-end gap-0.5">
+        {p.status !== "locked" && <button type="button" title="Edit" disabled={busy} onClick={() => setForm(p)} className={btn}><FaEdit size={12} /></button>}
+        {p.status === "open" && <button type="button" title="Close period" disabled={busy} onClick={() => setClosing({ kind: "period", period: p })} className={btn}><FaDoorClosed size={12} /></button>}
+        {p.status === "closed" && ((p.postingWindows || []).some((w) => w.userKey === myKey) ? (
+          <button type="button" title="End my posting window" disabled={busy} className={btn}
+            onClick={() => runRowAction(p, "End", endPostingWindow, `End your posting window on ${p.name}? It goes back to closed for you too.`)}>
+            <FaStopCircle size={12} />
+          </button>
+        ) : (
+          <button type="button" title="Post into this period for a few minutes" disabled={busy} onClick={() => setWindowFor(p)} className={btn}><FaKey size={12} /></button>
+        ))}
+        {p.status === "closed" && <button type="button" title="Reopen" disabled={busy} onClick={() => setReopening(p)} className={btn}><FaUnlock size={12} /></button>}
+        {p.status === "closed" && (
+          <button type="button" title="Lock permanently" disabled={busy} className={btn}
+            onClick={() => runRowAction(p, "Lock", lockAccountingPeriod, `Lock ${p.name} permanently? A locked period can never be reopened.`)}>
+            <FaLock size={12} />
+          </button>
+        )}
+        {p.status === "open" && (
+          <button type="button" title="Delete" disabled={busy} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800 disabled:opacity-40"
+            onClick={() => runRowAction(p, "Delete", deleteAccountingPeriod, `Delete ${p.name}? No entries are changed; its dates just stop being covered by a period.`)}>
+            <FaTrash size={12} />
+          </button>
+        )}
+      </div>
+    );
+  }, [busyId, myKey, runRowAction]);
+
+  const renderPeriodExpanded = useCallback((p) => (
+    <div className="max-w-2xl normal-case">
+      <div className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">History</div>
+      {(p.history || []).length ? (
+        <table className="w-full text-[11px]">
+          <tbody>
+            {[...p.history].reverse().map((h, i) => (
+              <tr key={i} className="border-b border-slate-100">
+                <td className="w-28 py-1 pr-3 font-semibold text-slate-800">{ACTION_LABEL[h.action] || h.action}</td>
+                <td className="w-40 py-1 pr-3 text-slate-600">{h.byName || "—"}</td>
+                <td className="w-40 py-1 pr-3 text-slate-500">{fmtWhen(h.at)}</td>
+                <td className="py-1 text-slate-600">{h.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <p className="text-[11px] text-slate-500">No history recorded.</p>}
+    </div>
+  ), []);
 
   return (
     <DashboardLayout>
@@ -433,91 +521,9 @@ export default function AccountingPeriods() {
             minWidth={900}
             actionsWidth="140px"
             empty={data?.suggestions?.length ? "No periods yet. Use Generate Year to create this fiscal year's twelve months." : "No periods yet."}
-            renderRow={(p) => {
-              const s = STATUS[p.status] || STATUS.open;
-              const change = lastChange(p);
-              return (
-                <>
-                  <td className={`${cell} normal-case`}>
-                    <span className="font-bold text-slate-900">{p.name}</span>
-                    {p.yearEndClosed && <span className="ml-1.5 border border-slate-300 bg-slate-50 px-1 text-[9px] font-bold text-slate-600">Year closed</span>}
-                    {p.notes && <span className="block truncate text-[10px] text-slate-500">{p.notes}</span>}
-                    {(p.postingWindows || []).map((w) => (
-                      <span key={w.userKey} className="block text-[10px] font-semibold text-amber-800" title={w.reason}>
-                        <FaKey size={8} className="mr-1 inline" />Posting open to {w.userKey === myKey ? "you" : w.userName || "a user"} until {fmtTime(w.until)}
-                      </span>
-                    ))}
-                  </td>
-                  <td className={`${cell} normal-case text-slate-700`}>{fmtYmd(p.startYmd)} – {fmtYmd(p.endYmd)}</td>
-                  <td className={cell}>
-                    <span className={`inline-flex items-center gap-1 border px-1.5 py-0.5 text-[9px] font-bold ${s.cls}`}>
-                      {p.status === "locked" && <FaLock size={7} />}{s.label}
-                    </span>
-                  </td>
-                  <td className={`${cell} text-right tabular-nums text-slate-700`}>{p.entries ? p.entries.toLocaleString() : "—"}</td>
-                  <td className={`${cell} text-right tabular-nums text-slate-700`}>{p.entries ? fmtMoney(p.debit) : "—"}</td>
-                  <td className={`${cell} text-right tabular-nums text-slate-700`}>{p.entries ? fmtMoney(p.credit) : "—"}</td>
-                  <td className="px-3 py-1.5 normal-case text-slate-600">
-                    {change ? (
-                      <>
-                        <span className="font-semibold text-slate-800">{ACTION_LABEL[change.action]}</span>
-                        <span className="ml-1.5 text-slate-500">{change.byName || "—"} · {fmtWhen(change.at)}</span>
-                      </>
-                    ) : "—"}
-                  </td>
-                </>
-              );
-            }}
-            renderActions={(p) => {
-              const busy = busyId === p._id;
-              const btn = "p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40";
-              return (
-                <div className="flex items-center justify-end gap-0.5">
-                  {p.status !== "locked" && <button type="button" title="Edit" disabled={busy} onClick={() => setForm(p)} className={btn}><FaEdit size={12} /></button>}
-                  {p.status === "open" && <button type="button" title="Close period" disabled={busy} onClick={() => setClosing({ kind: "period", period: p })} className={btn}><FaDoorClosed size={12} /></button>}
-                  {p.status === "closed" && ((p.postingWindows || []).some((w) => w.userKey === myKey) ? (
-                    <button type="button" title="End my posting window" disabled={busy} className={btn}
-                      onClick={() => runRowAction(p, "End", endPostingWindow, `End your posting window on ${p.name}? It goes back to closed for you too.`)}>
-                      <FaStopCircle size={12} />
-                    </button>
-                  ) : (
-                    <button type="button" title="Post into this period for a few minutes" disabled={busy} onClick={() => setWindowFor(p)} className={btn}><FaKey size={12} /></button>
-                  ))}
-                  {p.status === "closed" && <button type="button" title="Reopen" disabled={busy} onClick={() => setReopening(p)} className={btn}><FaUnlock size={12} /></button>}
-                  {p.status === "closed" && (
-                    <button type="button" title="Lock permanently" disabled={busy} className={btn}
-                      onClick={() => runRowAction(p, "Lock", lockAccountingPeriod, `Lock ${p.name} permanently? A locked period can never be reopened.`)}>
-                      <FaLock size={12} />
-                    </button>
-                  )}
-                  {p.status === "open" && (
-                    <button type="button" title="Delete" disabled={busy} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800 disabled:opacity-40"
-                      onClick={() => runRowAction(p, "Delete", deleteAccountingPeriod, `Delete ${p.name}? No entries are changed; its dates just stop being covered by a period.`)}>
-                      <FaTrash size={12} />
-                    </button>
-                  )}
-                </div>
-              );
-            }}
-            renderExpanded={(p) => (
-              <div className="max-w-2xl normal-case">
-                <div className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">History</div>
-                {(p.history || []).length ? (
-                  <table className="w-full text-[11px]">
-                    <tbody>
-                      {[...p.history].reverse().map((h, i) => (
-                        <tr key={i} className="border-b border-slate-100">
-                          <td className="w-28 py-1 pr-3 font-semibold text-slate-800">{ACTION_LABEL[h.action] || h.action}</td>
-                          <td className="w-40 py-1 pr-3 text-slate-600">{h.byName || "—"}</td>
-                          <td className="w-40 py-1 pr-3 text-slate-500">{fmtWhen(h.at)}</td>
-                          <td className="py-1 text-slate-600">{h.reason}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : <p className="text-[11px] text-slate-500">No history recorded.</p>}
-              </div>
-            )}
+            renderRow={renderPeriodRow}
+            renderActions={renderPeriodActions}
+            renderExpanded={renderPeriodExpanded}
           />
         </div>
       </div>

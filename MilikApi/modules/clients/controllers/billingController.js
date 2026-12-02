@@ -19,6 +19,7 @@ const readRunParams = (src = {}) => {
     scopeId: scope === "client" ? src.clientId || src.scopeId : scope === "contract" ? src.contractId || src.scopeId : null,
     groupBy: src.groupBy === "contract" ? "contract" : "client",
     issueDate: src.issueDate || null,
+    currentOnly: src.currentOnly === true || src.currentOnly === "true",
   };
 };
 
@@ -66,7 +67,7 @@ export const getBillingRun = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const run = await ClientBillingRun.findOne({ _id: req.params.id, business })
       .populate("runBy", "surname otherNames")
-      .populate({ path: "invoices", select: "invoiceNumber client total status", populate: { path: "client", select: "name clientCode" } })
+      .populate({ path: "invoices", select: "invoiceNumber client total status sentAt", populate: { path: "client", select: "name clientCode" } })
       .lean();
     if (!run) return next(createError(404, "Billing run not found"));
     res.status(200).json({ success: true, data: run, run });

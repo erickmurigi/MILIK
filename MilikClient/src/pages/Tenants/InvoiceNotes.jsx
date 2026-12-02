@@ -945,11 +945,11 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
 
   };
 
-  const handleReverseNote = (note) => {
+  const handleReverseNote = useCallback((note) => {
     const noteId = String(note?._id || "");
     if (!noteId) return;
     setReverseNoteModal({ open: true, note, reason: "", loading: false });
-  };
+  }, []);
 
   const handleReverseNoteConfirm = async () => {
     const { note, reason } = reverseNoteModal;
@@ -970,7 +970,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
     }
   };
 
-  const canReverseNote = (note) => isActiveNote(note);
+  const canReverseNote = useCallback((note) => isActiveNote(note), []);
 
   const resetWorkspaceFilters = () => {
     setFilters({
@@ -986,6 +986,94 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
   const handleSearchFilters = () => {
     setCurrentPage(1);
   };
+
+  // useCallback-stabilized so they don't defeat MilikTable's own React.memo — every closed-over
+  // value here is module-level/stable, a useMemo'd Map, a useState setter, or already a
+  // useCallback above.
+  const renderNoteRow = useCallback((note) => {
+    const statusLabel = getNotePaymentLabel(note);
+    const notePaid = Number(note?.amountPaid ?? note?.paidAmount ?? note?.metadata?.amountPaid ?? 0);
+    const noteBalance = Number(note?.balance ?? note?.outstanding ?? note?.metadata?.balance ?? 0);
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <p className="font-semibold text-blue-700">{note.noteNumber || note.invoiceNumber}</p>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{note?.tenant?.name || note?.tenantName || "-"}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
+          {resolvePropertyName(note, propertyMap)}
+          <span className="ml-1.5 font-normal text-slate-500">· {resolveUnitName(note, tenantMap)}</span>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-orange-700">{note.description || note.metadata?.billItemLabel || `${humanizeCategory(note.noteType || note.documentType)} - ${humanizeCategory(note.category || "Charge")}`}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{fmtDate(note.noteDate || note.invoiceDate || note.createdAt)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{note.sourceInvoiceNumber || note?.sourceInvoice?.invoiceNumber || "-"}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900 tabular-nums">{fmtAmountKE(note.amount)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums">
+          {notePaid > 0.005 ? <span className="text-emerald-700">{fmtAmountKE(notePaid)}</span> : <span className="text-slate-400">—</span>}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold tabular-nums">
+          {noteBalance > 0.005 ? <span className="text-red-600">{fmtAmountKE(noteBalance)}</span> : <span className="text-slate-400">—</span>}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-center">
+          <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${INV_STATUS_BADGE[statusLabel] || INV_STATUS_BADGE_DEFAULT}`}>{statusLabel}</span>
+        </td>
+      </>
+    );
+  }, [propertyMap, tenantMap]);
+
+  const renderNoteExpanded = useCallback((note) => {
+    const paymentState = { label: getNotePaymentLabel(note), className: INV_STATUS_BADGE[getNotePaymentLabel(note)] || INV_STATUS_BADGE_DEFAULT };
+    return (
+      <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-4">
+        <div>
+          <span className="font-black uppercase tracking-[0.12em] text-emerald-700">Note Details</span>
+          <p className="mt-1 font-semibold text-slate-900">{note.noteNumber || note.invoiceNumber}</p>
+          <p className="text-slate-600">{fmtDate(note.noteDate || note.invoiceDate || note.createdAt)}</p>
+          <p className="text-slate-600">{humanizeCategory(note.noteType || note.documentType)}</p>
+        </div>
+        <div>
+          <span className="font-black uppercase tracking-[0.12em] text-blue-700">Source Invoice</span>
+          <p className="mt-1 font-semibold text-slate-900">{note.sourceInvoiceNumber || note?.sourceInvoice?.invoiceNumber || "-"}</p>
+          <p className="text-slate-600">{humanizeCategory(note.category || "-")}</p>
+          <p className="font-semibold text-[#0B3B2E]">{formatCurrency(note.amount)}</p>
+        </div>
+        <div>
+          <span className="font-black uppercase tracking-[0.12em] text-amber-700">{`${termTenant} & ${termProperty}`}</span>
+          <p className="mt-1 font-semibold text-slate-900">{note?.tenant?.name || note?.tenantName || "-"}</p>
+          <p className="text-slate-600">{resolvePropertyName(note, propertyMap)}</p>
+          <p className="text-slate-600">{resolveUnitName(note, tenantMap)}</p>
+        </div>
+        <div>
+          <span className="font-black uppercase tracking-[0.12em] text-violet-700">Description & Status</span>
+          <p className="mt-1 text-slate-700">{note.description || note.metadata?.billItemLabel || `${humanizeCategory(note.noteType || note.documentType)} - ${humanizeCategory(note.category || "Charge")}`}</p>
+          <p className="mt-1 flex flex-wrap gap-1">
+            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase ${getStatusChip(note?.status)}`}>{note?.status || "posted"}</span>
+            <span className={`inline-flex rounded px-2 py-0.5 text-[10px] font-semibold ${paymentState.className}`}>{paymentState.label}</span>
+          </p>
+        </div>
+      </div>
+    );
+  }, [termTenant, termProperty, propertyMap, tenantMap]);
+
+  const renderNoteActions = useCallback((note) => {
+    const noteId = String(note._id);
+    return (
+      <div className="inline-flex items-center gap-1">
+        <button type="button" onClick={() => downloadNotePdf(noteId, { preview: true })} className="rounded p-1 text-[#0B3B2E] hover:bg-slate-100" title="Print note">
+          <FaPrint size={12} />
+        </button>
+        {canReverseNote(note) ? (
+          <button type="button" onClick={() => handleReverseNote(note)} disabled={busyNoteId === noteId} className="rounded p-1 text-amber-600 hover:bg-amber-50 hover:text-amber-800 disabled:cursor-not-allowed disabled:opacity-40" title={String(note?.noteType || "").toUpperCase() === "DEBIT_NOTE" ? "Reverse this debit note only if it is still unpaid" : "Reverse this credit note and restore the source invoice amount"}>
+            <FaUndo size={12} />
+          </button>
+        ) : (
+          <span className="inline-flex cursor-not-allowed rounded p-1 text-slate-300" title={String(note?.status || "").toLowerCase() === "reversed" ? "Already reversed" : "Cannot reverse a cancelled note"}>
+            <FaUndo size={12} />
+          </span>
+        )}
+      </div>
+    );
+  }, [busyNoteId, canReverseNote, handleReverseNote]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -1096,88 +1184,9 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
               onCheckRow={(note) => toggleNoteSelect(String(note._id))}
               onRowClick={(note) => toggleNoteSelect(String(note._id))}
               isSelected={(note) => selectedNotesSet.has(String(note._id))}
-              renderRow={(note) => {
-                const statusLabel = getNotePaymentLabel(note);
-                const notePaid = Number(note?.amountPaid ?? note?.paidAmount ?? note?.metadata?.amountPaid ?? 0);
-                const noteBalance = Number(note?.balance ?? note?.outstanding ?? note?.metadata?.balance ?? 0);
-                return (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-gray-100">
-                      <p className="font-semibold text-blue-700">{note.noteNumber || note.invoiceNumber}</p>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{note?.tenant?.name || note?.tenantName || "-"}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
-                      {resolvePropertyName(note, propertyMap)}
-                      <span className="ml-1.5 font-normal text-slate-500">· {resolveUnitName(note, tenantMap)}</span>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-orange-700">{note.description || note.metadata?.billItemLabel || `${humanizeCategory(note.noteType || note.documentType)} - ${humanizeCategory(note.category || "Charge")}`}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{fmtDate(note.noteDate || note.invoiceDate || note.createdAt)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{note.sourceInvoiceNumber || note?.sourceInvoice?.invoiceNumber || "-"}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900 tabular-nums">{fmtAmountKE(note.amount)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums">
-                      {notePaid > 0.005 ? <span className="text-emerald-700">{fmtAmountKE(notePaid)}</span> : <span className="text-slate-400">—</span>}
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold tabular-nums">
-                      {noteBalance > 0.005 ? <span className="text-red-600">{fmtAmountKE(noteBalance)}</span> : <span className="text-slate-400">—</span>}
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                      <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${INV_STATUS_BADGE[statusLabel] || INV_STATUS_BADGE_DEFAULT}`}>{statusLabel}</span>
-                    </td>
-                  </>
-                );
-              }}
-              renderExpanded={(note) => {
-                const paymentState = { label: getNotePaymentLabel(note), className: INV_STATUS_BADGE[getNotePaymentLabel(note)] || INV_STATUS_BADGE_DEFAULT };
-                return (
-                  <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-4">
-                    <div>
-                      <span className="font-black uppercase tracking-[0.12em] text-emerald-700">Note Details</span>
-                      <p className="mt-1 font-semibold text-slate-900">{note.noteNumber || note.invoiceNumber}</p>
-                      <p className="text-slate-600">{fmtDate(note.noteDate || note.invoiceDate || note.createdAt)}</p>
-                      <p className="text-slate-600">{humanizeCategory(note.noteType || note.documentType)}</p>
-                    </div>
-                    <div>
-                      <span className="font-black uppercase tracking-[0.12em] text-blue-700">Source Invoice</span>
-                      <p className="mt-1 font-semibold text-slate-900">{note.sourceInvoiceNumber || note?.sourceInvoice?.invoiceNumber || "-"}</p>
-                      <p className="text-slate-600">{humanizeCategory(note.category || "-")}</p>
-                      <p className="font-semibold text-[#0B3B2E]">{formatCurrency(note.amount)}</p>
-                    </div>
-                    <div>
-                      <span className="font-black uppercase tracking-[0.12em] text-amber-700">{`${termTenant} & ${termProperty}`}</span>
-                      <p className="mt-1 font-semibold text-slate-900">{note?.tenant?.name || note?.tenantName || "-"}</p>
-                      <p className="text-slate-600">{resolvePropertyName(note, propertyMap)}</p>
-                      <p className="text-slate-600">{resolveUnitName(note, tenantMap)}</p>
-                    </div>
-                    <div>
-                      <span className="font-black uppercase tracking-[0.12em] text-violet-700">Description & Status</span>
-                      <p className="mt-1 text-slate-700">{note.description || note.metadata?.billItemLabel || `${humanizeCategory(note.noteType || note.documentType)} - ${humanizeCategory(note.category || "Charge")}`}</p>
-                      <p className="mt-1 flex flex-wrap gap-1">
-                        <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase ${getStatusChip(note?.status)}`}>{note?.status || "posted"}</span>
-                        <span className={`inline-flex rounded px-2 py-0.5 text-[10px] font-semibold ${paymentState.className}`}>{paymentState.label}</span>
-                      </p>
-                    </div>
-                  </div>
-                );
-              }}
-              renderActions={(note) => {
-                const noteId = String(note._id);
-                return (
-                  <div className="inline-flex items-center gap-1">
-                    <button type="button" onClick={() => downloadNotePdf(noteId, { preview: true })} className="rounded p-1 text-[#0B3B2E] hover:bg-slate-100" title="Print note">
-                      <FaPrint size={12} />
-                    </button>
-                    {canReverseNote(note) ? (
-                      <button type="button" onClick={() => handleReverseNote(note)} disabled={busyNoteId === noteId} className="rounded p-1 text-amber-600 hover:bg-amber-50 hover:text-amber-800 disabled:cursor-not-allowed disabled:opacity-40" title={String(note?.noteType || "").toUpperCase() === "DEBIT_NOTE" ? "Reverse this debit note only if it is still unpaid" : "Reverse this credit note and restore the source invoice amount"}>
-                        <FaUndo size={12} />
-                      </button>
-                    ) : (
-                      <span className="inline-flex cursor-not-allowed rounded p-1 text-slate-300" title={String(note?.status || "").toLowerCase() === "reversed" ? "Already reversed" : "Cannot reverse a cancelled note"}>
-                        <FaUndo size={12} />
-                      </span>
-                    )}
-                  </div>
-                );
-              }}
+              renderRow={renderNoteRow}
+              renderExpanded={renderNoteExpanded}
+              renderActions={renderNoteActions}
             />
 
             {/* ── FOOTER PAGINATION ── */}

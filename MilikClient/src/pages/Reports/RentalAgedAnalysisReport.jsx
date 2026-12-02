@@ -234,6 +234,21 @@ const RentalAgedAnalysisReport = () => {
     a.click();
   };
 
+  const renderAgedRow = useCallback((row) => (
+    <>
+      <td className="px-2 py-1 border-r border-gray-100 font-semibold text-slate-900">{row.tenantName}</td>
+      <td className="px-2 py-1 border-r border-gray-100 text-slate-700">{row.propertyName}</td>
+      <td className="px-2 py-1 border-r border-gray-100 text-slate-700">{row.unitNumber}</td>
+      <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-emerald-700">{formatMoney(row.current)}</td>
+      <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-amber-600">{formatMoney(row.days30)}</td>
+      <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-orange-600">{formatMoney(row.days60)}</td>
+      <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-red-500">{formatMoney(row.days90)}</td>
+      <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-red-700">{formatMoney(row.days90Plus)}</td>
+      <td className="px-2 py-1 border-r border-gray-100 text-right font-black text-slate-900">{formatMoney(row.total)}</td>
+      <td className="px-2 py-1 text-slate-700">{row.oldestDueDate ? fmtDate(row.oldestDueDate) : '-'}</td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="print-only-wrapper">
@@ -380,20 +395,7 @@ const RentalAgedAnalysisReport = () => {
                 rowKey="tenantId"
                 loading={loading}
                 empty="No aged receivables found for the current filters."
-                renderRow={(row) => (
-                  <>
-                    <td className="px-2 py-1 border-r border-gray-100 font-semibold text-slate-900">{row.tenantName}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-slate-700">{row.propertyName}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-slate-700">{row.unitNumber}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-emerald-700">{formatMoney(row.current)}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-amber-600">{formatMoney(row.days30)}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-orange-600">{formatMoney(row.days60)}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-red-500">{formatMoney(row.days90)}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-right font-semibold text-red-700">{formatMoney(row.days90Plus)}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-right font-black text-slate-900">{formatMoney(row.total)}</td>
-                    <td className="px-2 py-1 text-slate-700">{row.oldestDueDate ? fmtDate(row.oldestDueDate) : '-'}</td>
-                  </>
-                )}
+                renderRow={renderAgedRow}
               />
             </div>
             <PaginationBar

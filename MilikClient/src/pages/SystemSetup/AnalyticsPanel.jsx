@@ -223,8 +223,32 @@ export default function AnalyticsPanel() {
   const safePage = Math.min(page, pages);
   const pageRows = rows.slice((safePage - 1) * pageSize, safePage * pageSize);
   const s = data?.summary;
-  const labels = data?.moduleLabels || {};
+  const labels = useMemo(() => data?.moduleLabels || {}, [data?.moduleLabels]);
   const trackingDays = s?.trackingSince ? Math.floor((Date.now() - Date.parse(`${s.trackingSince}T00:00:00Z`)) / 86400000) + 1 : 0;
+
+  const handleRowClick = useCallback((r) => setOpen(r), []);
+
+  const renderCompanyAnalyticsRow = useCallback((c) => (
+    <>
+      <td className={`${CELL} truncate`}>
+        <span className="font-bold text-slate-900">{c.companyName}</span>
+        {c.companyCode && <span className="ml-1.5 font-normal text-slate-500">· {c.companyCode}</span>}
+      </td>
+      <td className={`${CELL} text-center`}><Score value={c.score} /></td>
+      <td className={`${CELL} ${c.idleDays == null || c.idleDays >= 14 ? "font-semibold text-red-700" : "text-slate-700"}`} title={c.lastActiveAt ? fmtDateTime(c.lastActiveAt) : ""}>{ago(c.lastActiveAt)}</td>
+      <td className={`${CELL} text-right tabular-nums text-slate-800`}>{c.activeUsers7} · {c.activeUsers30}<span className="text-slate-500"> / {c.totalUsers}{c.maxUsers ? ` (${c.maxUsers})` : ""}</span></td>
+      <td className={`${CELL} truncate text-slate-700`} title={c.modulesEnabled.map((k) => `${labels[k] || k}${c.modulesUsed.includes(k) ? "" : " (not opened)"}`).join(", ")}>
+        <span className="font-semibold text-slate-900">{c.modulesUsed.length}/{c.modulesEnabled.length}</span>
+        <span className="ml-1.5 text-slate-500">{c.modulesUsed.map((k) => labels[k] || k).join(", ")}</span>
+      </td>
+      <td className={`${CELL} text-right tabular-nums ${c.trendPct == null ? "text-slate-400" : c.trendPct <= -30 ? "font-semibold text-red-700" : c.trendPct >= 20 ? "font-semibold text-emerald-700" : "text-slate-700"}`}>
+        {c.trendPct == null ? "—" : `${c.trendPct > 0 ? "▲" : c.trendPct < 0 ? "▼" : ""} ${Math.abs(c.trendPct)}%`}
+      </td>
+      <td className={`${CELL} text-right tabular-nums text-slate-800`}>{c.work30.toLocaleString()}</td>
+      <td className={`${CELL} truncate capitalize text-slate-700`}>{c.plan === "none" ? "Not managed" : c.plan}{c.mrr ? <span className="block text-[10px] normal-case text-slate-500">{money(c.mrr)}/mo</span> : null}</td>
+      <td className={`${LAST_CELL} truncate`}>{c.flags.length ? c.flags.map((f) => <Flag key={f} flag={f} />) : <span className="text-slate-400">—</span>}</td>
+    </>
+  ), [labels]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -276,28 +300,8 @@ export default function AnalyticsPanel() {
         loading={loading && pageRows.length === 0}
         empty={data ? "No companies match." : "Loading…"}
         tableFixed
-        onRowClick={(r) => setOpen(r)}
-        renderRow={(c) => (
-          <>
-            <td className={`${CELL} truncate`}>
-              <span className="font-bold text-slate-900">{c.companyName}</span>
-              {c.companyCode && <span className="ml-1.5 font-normal text-slate-500">· {c.companyCode}</span>}
-            </td>
-            <td className={`${CELL} text-center`}><Score value={c.score} /></td>
-            <td className={`${CELL} ${c.idleDays == null || c.idleDays >= 14 ? "font-semibold text-red-700" : "text-slate-700"}`} title={c.lastActiveAt ? fmtDateTime(c.lastActiveAt) : ""}>{ago(c.lastActiveAt)}</td>
-            <td className={`${CELL} text-right tabular-nums text-slate-800`}>{c.activeUsers7} · {c.activeUsers30}<span className="text-slate-500"> / {c.totalUsers}{c.maxUsers ? ` (${c.maxUsers})` : ""}</span></td>
-            <td className={`${CELL} truncate text-slate-700`} title={c.modulesEnabled.map((k) => `${labels[k] || k}${c.modulesUsed.includes(k) ? "" : " (not opened)"}`).join(", ")}>
-              <span className="font-semibold text-slate-900">{c.modulesUsed.length}/{c.modulesEnabled.length}</span>
-              <span className="ml-1.5 text-slate-500">{c.modulesUsed.map((k) => labels[k] || k).join(", ")}</span>
-            </td>
-            <td className={`${CELL} text-right tabular-nums ${c.trendPct == null ? "text-slate-400" : c.trendPct <= -30 ? "font-semibold text-red-700" : c.trendPct >= 20 ? "font-semibold text-emerald-700" : "text-slate-700"}`}>
-              {c.trendPct == null ? "—" : `${c.trendPct > 0 ? "▲" : c.trendPct < 0 ? "▼" : ""} ${Math.abs(c.trendPct)}%`}
-            </td>
-            <td className={`${CELL} text-right tabular-nums text-slate-800`}>{c.work30.toLocaleString()}</td>
-            <td className={`${CELL} truncate capitalize text-slate-700`}>{c.plan === "none" ? "Not managed" : c.plan}{c.mrr ? <span className="block text-[10px] normal-case text-slate-500">{money(c.mrr)}/mo</span> : null}</td>
-            <td className={`${LAST_CELL} truncate`}>{c.flags.length ? c.flags.map((f) => <Flag key={f} flag={f} />) : <span className="text-slate-400">—</span>}</td>
-          </>
-        )}
+        onRowClick={handleRowClick}
+        renderRow={renderCompanyAnalyticsRow}
       />
 
       <PaginationBar page={safePage} pages={pages} total={rows.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="companies" />

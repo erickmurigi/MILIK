@@ -477,6 +477,72 @@ const BankReconciliation = () => {
 
   const isLocked = activeRecon?.status === "reconciled";
 
+  const renderHistoryActions = useCallback((r) => r.status !== "reconciled" && (
+    <button
+      onClick={(e) => handleDelete(r._id, e)}
+      className="p-1 text-slate-300 hover:bg-red-50 hover:text-red-500"
+      title="Delete draft"
+    >
+      <FaTrash size={10} />
+    </button>
+  ), [handleDelete]);
+
+  const renderHistoryRow = useCallback((r) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">
+        <span className="font-mono text-slate-400 mr-1">{r.accountCode || r.account?.code}</span>
+        {r.accountName || r.account?.name}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">
+        {fmtDate(r.periodStart)} — {fmtDate(r.periodEnd)}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold text-slate-700">
+        {fmt(r.statementClosingBalance)}
+      </td>
+      <td className={`px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold ${Math.abs(r.difference) < 0.005 ? "text-emerald-600" : "text-red-600"}`}>
+        {fmt(r.difference)}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center">
+        <StatusBadge status={r.status === "reconciled" ? "reconciled" : "draft"} map={RECON_STATUS_MAP} />
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">
+        {r.status === "reconciled" && r.reconciledBy ? (
+          <>
+            {[r.reconciledBy.surname, r.reconciledBy.otherNames].filter(Boolean).join(" ")}
+            <span className="ml-1 text-[10px] text-slate-400">{fmtDate(r.reconciledAt)}</span>
+          </>
+        ) : "—"}
+      </td>
+      <td className="max-w-[160px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-400" title={r.notes}>{r.notes || "—"}</td>
+    </>
+  ), []);
+
+  const renderEntryRow = useCallback((e) => {
+    const id = String(e._id);
+    const isClear = cleared.has(id);
+    const amt = Number(e.amount || 0);
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 whitespace-nowrap">{fmtDate(e.transactionDate)}</td>
+        <td className="max-w-[240px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-700" title={e.notes}>{e.notes || "—"}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-400 capitalize">{(e.sourceTransactionType || "").replace(/_/g, " ")}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold">
+          {e.direction === "debit" ? <span className="text-emerald-700">{fmt(amt)}</span> : <span className="text-slate-200">—</span>}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold">
+          {e.direction === "credit" ? <span className="text-red-600">{fmt(amt)}</span> : <span className="text-slate-200">—</span>}
+        </td>
+        <td className="px-3 py-1.5 text-center">
+          {isClear && (
+            <span className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+              <FaCheck size={7} /> Cleared
+            </span>
+          )}
+        </td>
+      </>
+    );
+  }, [cleared]);
+
   // ── Render: LIST view ─────────────────────────────────────────────────────
   if (view === VIEW.LIST) {
     return (
@@ -573,44 +639,8 @@ const BankReconciliation = () => {
               loading={loadingHistory && history.length === 0}
               empty="No reconciliations yet. Click “New Reconciliation” to get started."
               onRowClick={openRecon}
-              renderActions={(r) => r.status !== "reconciled" && (
-                <button
-                  onClick={(e) => handleDelete(r._id, e)}
-                  className="p-1 text-slate-300 hover:bg-red-50 hover:text-red-500"
-                  title="Delete draft"
-                >
-                  <FaTrash size={10} />
-                </button>
-              )}
-              renderRow={(r) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">
-                    <span className="font-mono text-slate-400 mr-1">{r.accountCode || r.account?.code}</span>
-                    {r.accountName || r.account?.name}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">
-                    {fmtDate(r.periodStart)} — {fmtDate(r.periodEnd)}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold text-slate-700">
-                    {fmt(r.statementClosingBalance)}
-                  </td>
-                  <td className={`px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold ${Math.abs(r.difference) < 0.005 ? "text-emerald-600" : "text-red-600"}`}>
-                    {fmt(r.difference)}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                    <StatusBadge status={r.status === "reconciled" ? "reconciled" : "draft"} map={RECON_STATUS_MAP} />
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">
-                    {r.status === "reconciled" && r.reconciledBy ? (
-                      <>
-                        {[r.reconciledBy.surname, r.reconciledBy.otherNames].filter(Boolean).join(" ")}
-                        <span className="ml-1 text-[10px] text-slate-400">{fmtDate(r.reconciledAt)}</span>
-                      </>
-                    ) : "—"}
-                  </td>
-                  <td className="max-w-[160px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-400" title={r.notes}>{r.notes || "—"}</td>
-                </>
-              )}
+              renderActions={renderHistoryActions}
+              renderRow={renderHistoryRow}
             />
           </div>
         </div>
@@ -814,31 +844,7 @@ const BankReconciliation = () => {
                 <td />
               </>
             )}
-            renderRow={(e) => {
-              const id = String(e._id);
-              const isClear = cleared.has(id);
-              const amt = Number(e.amount || 0);
-              return (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 whitespace-nowrap">{fmtDate(e.transactionDate)}</td>
-                  <td className="max-w-[240px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-700" title={e.notes}>{e.notes || "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-400 capitalize">{(e.sourceTransactionType || "").replace(/_/g, " ")}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold">
-                    {e.direction === "debit" ? <span className="text-emerald-700">{fmt(amt)}</span> : <span className="text-slate-200">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold">
-                    {e.direction === "credit" ? <span className="text-red-600">{fmt(amt)}</span> : <span className="text-slate-200">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 text-center">
-                    {isClear && (
-                      <span className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                        <FaCheck size={7} /> Cleared
-                      </span>
-                    )}
-                  </td>
-                </>
-              );
-            }}
+            renderRow={renderEntryRow}
           />
         </div>
       </div>

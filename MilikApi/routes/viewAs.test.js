@@ -66,7 +66,7 @@ describe("support view as user", () => {
     await expect(callController(startViewAs, { user: admin, body: { userId: String(a.user._id) } })).rejects.toThrow(/can't be viewed as/);
 
     const b = await seedUser({ isActive: false });
-    await expect(callController(startViewAs, { user: admin, body: { userId: String(b.user._id) } })).rejects.toThrow(/inactive or locked/);
+    await expect(callController(startViewAs, { user: admin, body: { userId: String(b.user._id) } })).rejects.toThrow(/inactive, locked, or has account access disabled/);
 
     const c = await seedUser();
     await Company.updateOne({ _id: c.company._id }, { $set: { locked: true } });

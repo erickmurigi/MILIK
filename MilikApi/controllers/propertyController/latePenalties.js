@@ -3,11 +3,14 @@ import LatePenaltyRule from "../../models/LatePenaltyRule.js";
 import LatePenaltyBatch from "../../models/LatePenaltyBatch.js";
 import TenantInvoice from "../../models/TenantInvoice.js";
 import Property from "../../models/Property.js";
+import Unit from "../../models/Unit.js";
+import Tenant from "../../models/Tenant.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
-import { createTenantInvoiceRecord, resolveActorUserId, computeTenantInvoiceSnapshots, computeTenantInvoiceSnapshotsBatch, recomputeTenantFinancialState } from "./tenantInvoices.js";
+import { createTenantInvoiceRecord, resolveActorUserId, computeTenantInvoiceSnapshots, computeTenantInvoiceSnapshotsBatch, recomputeTenantFinancialState, BATCH_INVOICE_RECOMPUTE_JOB } from "./tenantInvoices.js";
 import { ensureSystemChartOfAccounts } from "../../services/chartOfAccountsService.js";
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
+import { enqueueJob } from "../../services/jobQueue.js";
 import { getAccessibleCompanyIds } from "../../utils/permissionControl.js";
 import { postReversal } from "../../services/ledgerPostingService.js";
 import { createError } from "../../utils/error.js";
@@ -760,6 +763,36 @@ export const processLatePenalties = async (req, res, next) => {
       existingPenalties.map((inv) => [String(inv.metadata?.penaltySourceInvoiceId || ""), inv])
     );
 
+    // Same batching pattern createTenantInvoicesBatch uses: one ensure-accounts call and one
+    // bulk $in prefetch of property/unit/tenant docs instead of createTenantInvoiceRecord
+    // re-fetching + re-resolving them cold for every row, which previously made a run over
+    // hundreds of overdue invoices a fully serial chain of request-equivalent round trips.
+    await ensureSystemChartOfAccounts(businessId);
+    const batchContext = {
+      accountingContextCache: new Map(),
+      propertyDocCache: new Map(),
+      unitDocCache: new Map(),
+      tenantDocCache: new Map(),
+      postingAccountCache: new Map(),
+      monthlyInvoiceCache: new Map(),
+      companyTaxConfigCache: new Map(),
+      receivableAccountCache: new Map(),
+    };
+    const uniquePropertyIds = [...new Set(rowsToProcess.map((r) => String(r.propertyId || "")).filter(Boolean))];
+    const uniqueUnitIds = [...new Set(rowsToProcess.map((r) => String(r.unitId || "")).filter(Boolean))];
+    const uniqueTenantIds = [...new Set(rowsToProcess.map((r) => String(r.tenantId || "")).filter(Boolean))];
+    const [prefetchedProperties, prefetchedUnits, prefetchedTenants] = await Promise.all([
+      uniquePropertyIds.length ? Property.find({ _id: { $in: uniquePropertyIds }, business: businessId }).select("_id business landlords depositHeldBy").lean() : [],
+      uniqueUnitIds.length ? Unit.find({ _id: { $in: uniqueUnitIds }, business: businessId }).select("_id business property").lean() : [],
+      uniqueTenantIds.length ? Tenant.find({ _id: { $in: uniqueTenantIds }, business: businessId }).select("_id business unit additionalUnits depositHeldBy").lean() : [],
+    ]);
+    prefetchedProperties.forEach((doc) => batchContext.propertyDocCache.set([String(businessId), String(doc._id)].join(":"), Promise.resolve(doc)));
+    prefetchedUnits.forEach((doc) => batchContext.unitDocCache.set([String(businessId), String(doc._id)].join(":"), Promise.resolve(doc)));
+    prefetchedTenants.forEach((doc) => batchContext.tenantDocCache.set([String(businessId), String(doc._id)].join(":"), Promise.resolve(doc)));
+
+    const touchedTenantIds = new Set();
+    const touchedAccountIds = new Set();
+
     const results = [];
     for (const row of rowsToProcess) {
       const duplicate = duplicateMap.get(String(row.sourceInvoiceId));
@@ -770,7 +803,7 @@ export const processLatePenalties = async (req, res, next) => {
       }
 
       try {
-        const penaltyInvoice = await createTenantInvoiceRecord({
+        const result = await createTenantInvoiceRecord({
           req,
           payload: {
             business: businessId,
@@ -798,12 +831,36 @@ export const processLatePenalties = async (req, res, next) => {
               isLatePenalty: true,
             },
           },
+          options: { skipEnsureSystemAccounts: true, deferPostProcessing: true, actorUserId, batchContext },
         });
 
-        results.push({ ...row, status: "processed", reason: "", penaltyInvoiceId: String(penaltyInvoice._id), penaltyInvoiceNumber: penaltyInvoice.invoiceNumber, invoiced: true });
+        if (result?.tenantId) touchedTenantIds.add(String(result.tenantId));
+        for (const accountId of result?.touchedAccountIds || []) {
+          if (accountId) touchedAccountIds.add(String(accountId));
+        }
+        // Deferred creation skips createTenantInvoiceRecord's own tagged-prepayment auto-apply —
+        // re-run it here, same as autoRentInvoicingService.js does for the same reason.
+        if (result?.tenantId && result?.invoice) {
+          try {
+            const { autoApplyPrepayments } = await import("./rentPayment.js");
+            await autoApplyPrepayments({ businessId: String(businessId), tenantId: String(result.tenantId), invoice: result.invoice, actorId: actorUserId || null });
+          } catch (prepErr) {
+            console.error(`[LatePenalties] prepayment auto-apply failed for tenant ${result.tenantId}:`, prepErr?.message);
+          }
+        }
+
+        results.push({ ...row, status: "processed", reason: "", penaltyInvoiceId: String(result.invoice._id), penaltyInvoiceNumber: result.invoice.invoiceNumber, invoiced: true });
       } catch (error) {
         results.push({ ...row, status: "failed", reason: error.message || "Failed to create penalty invoice", invoiced: false });
       }
+    }
+
+    if (touchedTenantIds.size > 0 || touchedAccountIds.size > 0) {
+      await enqueueJob(
+        BATCH_INVOICE_RECOMPUTE_JOB,
+        { businessId: String(businessId), tenantIds: Array.from(touchedTenantIds), accountIds: Array.from(touchedAccountIds) },
+        { businessId }
+      );
     }
 
     batch.items = results.map((row) => ({

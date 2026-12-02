@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import useDebounce from "../../hooks/useDebounce";
 import { useDispatch, useSelector } from "react-redux";
@@ -1725,11 +1725,11 @@ export default function CompanySetupPage() {
     setPaymentModalOpen(true);
   };
 
-  const beginEditPaymentConfig = (config) => {
+  const beginEditPaymentConfig = useCallback((config) => {
     setSelectedPaymentConfigId(String(config._id));
     setPaymentForm(normalizePaymentEditor(config));
     setPaymentModalOpen(true);
-  };
+  }, [setSelectedPaymentConfigId]);
 
   const resetPaymentEditor = () => {
     if (selectedPaymentConfigId === PAYMENT_DRAFT_ID) {
@@ -1767,7 +1767,7 @@ export default function CompanySetupPage() {
     }
   };
 
-  const mutatePaymentConfig = async ({ action, configId = "", config = null, successMessage, onSuccess = null }) => {
+  const mutatePaymentConfig = useCallback(async ({ action, configId = "", config = null, successMessage, onSuccess = null }) => {
     if (!currentCompany?._id) {
       toast.error("No active company selected");
       return null;
@@ -1799,7 +1799,7 @@ export default function CompanySetupPage() {
     } finally {
       setSavingPayments(false);
     }
-  };
+  }, [currentCompany?._id, dispatch]);
 
   const handleSavePaymentConfig = async () => {
     const trimmedName = paymentForm.name.trim();
@@ -1888,7 +1888,7 @@ export default function CompanySetupPage() {
     }
   };
 
-  const handleDeletePaymentConfig = async (config) => {
+  const handleDeletePaymentConfig = useCallback(async (config) => {
     if (!await confirm({ title: "Delete Paybill Config", message: `Delete ${config.name}? This only removes the saved Paybill configuration.`, confirmText: "Delete", isDangerous: true })) {
       return;
     }
@@ -1908,9 +1908,9 @@ export default function CompanySetupPage() {
         }
       },
     });
-  };
+  }, [confirm, mutatePaymentConfig, setSelectedPaymentConfigId]);
 
-  const handleQuickUpdate = async (config, patch, successMessage) => {
+  const handleQuickUpdate = useCallback(async (config, patch, successMessage) => {
     await mutatePaymentConfig({
       action: "update",
       configId: String(config._id),
@@ -1925,9 +1925,9 @@ export default function CompanySetupPage() {
         }
       },
     });
-  };
+  }, [mutatePaymentConfig, selectedPaymentConfigId]);
 
-  const mutateCoopConfig = async ({ action, configId = "", config = null, successMessage }) => {
+  const mutateCoopConfig = useCallback(async ({ action, configId = "", config = null, successMessage }) => {
     if (!currentCompany?._id) { toast.error("No active company selected"); return null; }
     setSavingCoop(true);
     try {
@@ -1942,7 +1942,7 @@ export default function CompanySetupPage() {
     } finally {
       setSavingCoop(false);
     }
-  };
+  }, [currentCompany?._id, dispatch]);
 
   const handleSaveCoopConfig = async () => {
     if (!coopForm.name.trim()) { toast.error("Enter a configuration name"); return; }
@@ -1970,10 +1970,10 @@ export default function CompanySetupPage() {
     setCoopModalOpen(false);
   };
 
-  const handleDeleteCoopConfig = async (cfg) => {
+  const handleDeleteCoopConfig = useCallback(async (cfg) => {
     if (!await confirm({ title: "Delete Co-op B2B Config", message: `Delete "${cfg.name}"?`, confirmText: "Delete", isDangerous: true })) return;
     await mutateCoopConfig({ action: "delete", configId: String(cfg._id), successMessage: "Co-op B2B configuration deleted" });
-  };
+  }, [confirm, mutateCoopConfig]);
 
   const beginCreateCoopConfig = () => {
     setSelectedCoopConfigId(COOP_DRAFT_ID);
@@ -2001,15 +2001,15 @@ export default function CompanySetupPage() {
     setCoopForm((p) => ({ ...p, [field]: isId ? generateConnectionId() : generateConnectionPassword() }));
   };
 
-  const beginEditCoopConfig = (cfg) => {
+  const beginEditCoopConfig = useCallback((cfg) => {
     setSelectedCoopConfigId(String(cfg._id));
     setCoopForm({
       ...cfg, connectionPassword: "", _id: String(cfg._id),
     });
     setCoopModalOpen(true);
-  };
+  }, [setSelectedCoopConfigId]);
 
-  const mutateKcbConfig = async ({ action, configId = "", config = null, successMessage }) => {
+  const mutateKcbConfig = useCallback(async ({ action, configId = "", config = null, successMessage }) => {
     if (!currentCompany?._id) { toast.error("No active company selected"); return null; }
     setSavingKcb(true);
     try {
@@ -2024,7 +2024,7 @@ export default function CompanySetupPage() {
     } finally {
       setSavingKcb(false);
     }
-  };
+  }, [currentCompany?._id, dispatch]);
 
   const handleSaveKcbConfig = async () => {
     if (!kcbForm.name.trim()) { toast.error("Enter a configuration name"); return; }
@@ -2049,10 +2049,10 @@ export default function CompanySetupPage() {
     setKcbModalOpen(false);
   };
 
-  const handleDeleteKcbConfig = async (cfg) => {
+  const handleDeleteKcbConfig = useCallback(async (cfg) => {
     if (!await confirm({ title: "Delete KCB Bank Config", message: `Delete "${cfg.name}"?`, confirmText: "Delete", isDangerous: true })) return;
     await mutateKcbConfig({ action: "delete", configId: String(cfg._id), successMessage: "KCB Bank configuration deleted" });
-  };
+  }, [confirm, mutateKcbConfig]);
 
   const beginCreateKcbConfig = () => {
     setSelectedKcbConfigId(KCB_DRAFT_ID);
@@ -2065,15 +2065,15 @@ export default function CompanySetupPage() {
     setKcbModalOpen(true);
   };
 
-  const beginEditKcbConfig = (cfg) => {
+  const beginEditKcbConfig = useCallback((cfg) => {
     setSelectedKcbConfigId(String(cfg._id));
     setKcbForm({
       ...cfg, consumerKey: "", consumerSecret: "", _id: String(cfg._id),
     });
     setKcbModalOpen(true);
-  };
+  }, [setSelectedKcbConfigId]);
 
-  const mutateEquityConfig = async ({ action, configId = "", config = null, successMessage }) => {
+  const mutateEquityConfig = useCallback(async ({ action, configId = "", config = null, successMessage }) => {
     if (!currentCompany?._id) { toast.error("No active company selected"); return null; }
     setSavingEquity(true);
     try {
@@ -2088,7 +2088,7 @@ export default function CompanySetupPage() {
     } finally {
       setSavingEquity(false);
     }
-  };
+  }, [currentCompany?._id, dispatch]);
 
   const handleSaveEquityConfig = async () => {
     if (!equityForm.name.trim()) { toast.error("Enter a configuration name"); return; }
@@ -2115,10 +2115,10 @@ export default function CompanySetupPage() {
     setEquityModalOpen(false);
   };
 
-  const handleDeleteEquityConfig = async (cfg) => {
+  const handleDeleteEquityConfig = useCallback(async (cfg) => {
     if (!await confirm({ title: "Delete Equity Bank Config", message: `Delete "${cfg.name}"?`, confirmText: "Delete", isDangerous: true })) return;
     await mutateEquityConfig({ action: "delete", configId: String(cfg._id), successMessage: "Equity Bank configuration deleted" });
-  };
+  }, [confirm, mutateEquityConfig]);
 
   const beginCreateEquityConfig = () => {
     setSelectedEquityConfigId(EQUITY_DRAFT_ID);
@@ -2132,13 +2132,13 @@ export default function CompanySetupPage() {
     setEquityModalOpen(true);
   };
 
-  const beginEditEquityConfig = (cfg) => {
+  const beginEditEquityConfig = useCallback((cfg) => {
     setSelectedEquityConfigId(String(cfg._id));
     setEquityForm({
       ...cfg, apiKey: "", consumerSecret: "", privateKeyPem: "", ipnPassword: "", _id: String(cfg._id),
     });
     setEquityModalOpen(true);
-  };
+  }, [setSelectedEquityConfigId]);
 
   const selectedExistingEmailProfile = useMemo(
     () => emailProfiles.find((profile) => String(profile._id) === String(selectedEmailProfileId)) || null,
@@ -2382,11 +2382,11 @@ export default function CompanySetupPage() {
     setEmailModalOpen(true);
   };
 
-  const beginEditEmailProfile = (profile) => {
+  const beginEditEmailProfile = useCallback((profile) => {
     setSelectedEmailProfileId(String(profile._id));
     setEmailForm(normalizeEmailEditor(profile));
     setEmailModalOpen(true);
-  };
+  }, [setSelectedEmailProfileId]);
 
   const resetEmailEditor = () => {
     if (selectedEmailProfileId === EMAIL_DRAFT_ID) {
@@ -2399,7 +2399,7 @@ export default function CompanySetupPage() {
     }
   };
 
-  const mutateEmailProfile = async ({ action, profileId = "", profile = null, successMessage, onSuccess = null }) => {
+  const mutateEmailProfile = useCallback(async ({ action, profileId = "", profile = null, successMessage, onSuccess = null }) => {
     if (!currentCompany?._id) {
       toast.error("No active company selected");
       return null;
@@ -2431,7 +2431,7 @@ export default function CompanySetupPage() {
     } finally {
       setSavingEmails(false);
     }
-  };
+  }, [currentCompany?._id, dispatch]);
 
   const handleSaveEmailProfile = async () => {
     const trimmedName = emailForm.name.trim();
@@ -2500,7 +2500,7 @@ export default function CompanySetupPage() {
     });
   };
 
-  const handleDeleteEmailProfile = async (profile) => {
+  const handleDeleteEmailProfile = useCallback(async (profile) => {
     if (!await confirm({ title: "Delete Email Profile", message: `Delete ${profile.name}? This only removes the saved email profile.`, confirmText: "Delete", isDangerous: true })) {
       return;
     }
@@ -2520,9 +2520,9 @@ export default function CompanySetupPage() {
         }
       },
     });
-  };
+  }, [confirm, mutateEmailProfile, currentCompany?.companyName, setSelectedEmailProfileId]);
 
-  const handleQuickEmailUpdate = async (profile, patch, successMessage) => {
+  const handleQuickEmailUpdate = useCallback(async (profile, patch, successMessage) => {
     await mutateEmailProfile({
       action: "update",
       profileId: String(profile._id),
@@ -2537,7 +2537,7 @@ export default function CompanySetupPage() {
         }
       },
     });
-  };
+  }, [mutateEmailProfile, selectedEmailProfileId]);
 
   const toggleUsageTag = (tag) => {
     setEmailForm((prev) => ({
@@ -2548,7 +2548,7 @@ export default function CompanySetupPage() {
     }));
   };
 
-  const handleSendTestEmail = async (profile = null) => {
+  const handleSendTestEmail = useCallback(async (profile = null) => {
     const targetProfileId = profile?._id || (selectedEmailProfileId !== EMAIL_DRAFT_ID ? selectedEmailProfileId : "");
     if (!currentCompany?._id) {
       toast.error("No active company selected");
@@ -2578,7 +2578,7 @@ export default function CompanySetupPage() {
     } finally {
       setTestingEmail(false);
     }
-  };
+  }, [currentCompany?._id, currentCompany?.email, selectedEmailProfileId, emailForm.testRecipient, dispatch]);
 
   const switchSmsSection = (sectionKey) => {
     const nextParams = new URLSearchParams(searchParams);
@@ -2592,11 +2592,11 @@ export default function CompanySetupPage() {
     setSmsConfigModalOpen(true);
   };
 
-  const beginEditSmsProfile = (profile) => {
+  const beginEditSmsProfile = useCallback((profile) => {
     setSelectedSmsProfileId(String(profile._id));
     setSmsForm(normalizeSmsEditor(profile));
     setSmsConfigModalOpen(true);
-  };
+  }, [setSelectedSmsProfileId]);
 
   const resetSmsEditor = () => {
     if (selectedSmsProfileId === SMS_DRAFT_ID) {
@@ -2614,7 +2614,7 @@ export default function CompanySetupPage() {
     resetSmsEditor();
   };
 
-  const mutateSmsProfile = async ({ action, profileId = "", profile = null, successMessage, onSuccess = null }) => {
+  const mutateSmsProfile = useCallback(async ({ action, profileId = "", profile = null, successMessage, onSuccess = null }) => {
     if (!currentCompany?._id) {
       toast.error("No active company selected");
       return null;
@@ -2646,7 +2646,7 @@ export default function CompanySetupPage() {
     } finally {
       setSavingSmsProfiles(false);
     }
-  };
+  }, [currentCompany?._id, dispatch]);
 
   const handleSaveSmsProfile = async () => {
     const trimmedName = smsForm.name.trim();
@@ -2707,7 +2707,7 @@ export default function CompanySetupPage() {
     });
   };
 
-  const handleDeleteSmsProfile = async (profile) => {
+  const handleDeleteSmsProfile = useCallback(async (profile) => {
     if (!await confirm({ title: "Delete SMS Config", message: `Delete ${profile.name}? This only removes the saved SMS configuration.`, confirmText: "Delete", isDangerous: true })) {
       return;
     }
@@ -2727,9 +2727,9 @@ export default function CompanySetupPage() {
         }
       },
     });
-  };
+  }, [confirm, mutateSmsProfile, setSelectedSmsProfileId]);
 
-  const handleQuickSmsProfileUpdate = async (profile, patch, successMessage) => {
+  const handleQuickSmsProfileUpdate = useCallback(async (profile, patch, successMessage) => {
     await mutateSmsProfile({
       action: "update",
       profileId: String(profile._id),
@@ -2744,7 +2744,7 @@ export default function CompanySetupPage() {
         }
       },
     });
-  };
+  }, [mutateSmsProfile, selectedSmsProfileId]);
 
   const insertPlaceholderAtCursor = (placeholder) => {
     const tag = `{${placeholder}}`;
@@ -2764,7 +2764,7 @@ export default function CompanySetupPage() {
     });
   };
 
-  const openSmsTemplateEditor = (template) => {
+  const openSmsTemplateEditor = useCallback((template) => {
     setSmsTemplateForm({
       _id: template._id,
       key: template.key,
@@ -2778,14 +2778,14 @@ export default function CompanySetupPage() {
       placeholders: Array.isArray(template.placeholders) ? template.placeholders : [],
     });
     setSmsTemplateModalOpen(true);
-  };
+  }, []);
 
   const closeSmsTemplateModal = () => {
     setSmsTemplateModalOpen(false);
     setSmsTemplateForm(null);
   };
 
-  const mutateSmsTemplate = async ({ templateId = "", templateKey = "", template = {}, action = "update", successMessage }) => {
+  const mutateSmsTemplate = useCallback(async ({ templateId = "", templateKey = "", template = {}, action = "update", successMessage }) => {
     if (!currentCompany?._id) {
       toast.error("No active company selected");
       return null;
@@ -2813,7 +2813,7 @@ export default function CompanySetupPage() {
     } finally {
       setSavingSmsTemplates(false);
     }
-  };
+  }, [currentCompany?._id, dispatch]);
 
   const handleSaveSmsTemplate = async () => {
     if (!smsTemplateForm) return;
@@ -2856,14 +2856,14 @@ export default function CompanySetupPage() {
     }
   };
 
-  const handleQuickSmsTemplateUpdate = async (template, patch, successMessage) => {
+  const handleQuickSmsTemplateUpdate = useCallback(async (template, patch, successMessage) => {
     await mutateSmsTemplate({
       templateId: String(template._id),
       templateKey: template.key,
       template: patch,
       successMessage,
     });
-  };
+  }, [mutateSmsTemplate]);
 
   const handleResetSmsTemplates = async () => {
     if (!await confirm({ title: "Reset SMS Templates", message: "Reset SMS templates back to the MILIK defaults for this company? Your custom templates will be replaced.", confirmText: "Reset" })) {
@@ -2894,7 +2894,7 @@ export default function CompanySetupPage() {
     });
   };
 
-  const openEmailTemplateEditor = (template) => {
+  const openEmailTemplateEditor = useCallback((template) => {
     setEmailTemplateForm({
       _id: template._id,
       key: template.key,
@@ -2909,14 +2909,14 @@ export default function CompanySetupPage() {
       placeholders: Array.isArray(template.placeholders) ? template.placeholders : [],
     });
     setEmailTemplateModalOpen(true);
-  };
+  }, []);
 
   const closeEmailTemplateModal = () => {
     setEmailTemplateModalOpen(false);
     setEmailTemplateForm(null);
   };
 
-  const mutateEmailTemplate = async ({ templateId = "", templateKey = "", template = {}, action = "update", successMessage }) => {
+  const mutateEmailTemplate = useCallback(async ({ templateId = "", templateKey = "", template = {}, action = "update", successMessage }) => {
     if (!currentCompany?._id) {
       toast.error("No active company selected");
       return null;
@@ -2944,7 +2944,7 @@ export default function CompanySetupPage() {
     } finally {
       setSavingEmailTemplates(false);
     }
-  };
+  }, [currentCompany?._id, dispatch]);
 
   const handleSaveEmailTemplate = async () => {
     if (!emailTemplateForm) return;
@@ -2993,14 +2993,14 @@ export default function CompanySetupPage() {
     }
   };
 
-  const handleQuickEmailTemplateUpdate = async (template, patch, successMessage) => {
+  const handleQuickEmailTemplateUpdate = useCallback(async (template, patch, successMessage) => {
     await mutateEmailTemplate({
       templateId: String(template._id),
       templateKey: template.key,
       template: patch,
       successMessage,
     });
-  };
+  }, [mutateEmailTemplate]);
 
   const handleResetEmailTemplates = async () => {
     if (!await confirm({ title: "Reset Email Templates", message: "Reset email templates back to the MILIK defaults for this company? Your custom templates will be replaced.", confirmText: "Reset" })) {
@@ -3313,36 +3313,8 @@ export default function CompanySetupPage() {
           rows={filteredPaymentConfigs}
           rowKey="_id"
           onRowClick={(config) => beginEditPaymentConfig(config)}
-          renderRow={(config, idx) => {
-            const status = buildPaymentStatus(config);
-            const theme = statusTheme[status.code] || statusTheme.not_configured;
-            return (
-              <>
-                <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
-                <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                  <span className="font-semibold text-slate-900">{config.name}</span>
-                  {config.shortCode && <span className="ml-1.5 font-normal text-slate-500">· {config.shortCode}</span>}
-                  {!config.isActive && <span className="block text-[10px] text-slate-400">Inactive</span>}
-                </td>
-                <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
-                  {config.defaultCashbookAccountName || <span className="text-slate-400">—</span>}
-                </td>
-                <td className="px-3 py-1.5 text-center normal-case">
-                  <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${theme.badge}`}>
-                    {theme.icon} {status.label}
-                  </span>
-                </td>
-              </>
-            );
-          }}
-          renderActions={(config) => (
-            <div className="flex items-center justify-end gap-0.5">
-              <button title="Edit" onClick={() => beginEditPaymentConfig(config)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
-              <button title={config.enabled ? "Disable" : "Enable"} onClick={() => handleQuickUpdate(config, { enabled: !config.enabled, isActive: config.enabled ? false : config.isActive }, config.enabled ? "Paybill disabled" : "Paybill enabled")} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPowerOff size={12} className={config.enabled ? "text-emerald-600" : "text-slate-400"} /></button>
-              <button title={config.isActive ? "Set inactive" : "Activate"} onClick={() => handleQuickUpdate(config, { enabled: true, isActive: !config.isActive }, config.isActive ? "Paybill set inactive" : "Paybill activated")} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaCheckCircle size={12} className={config.isActive ? "text-blue-500" : "text-slate-400"} /></button>
-              <button title="Delete" onClick={() => handleDeletePaymentConfig(config)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
-            </div>
-          )}
+          renderRow={renderPaymentConfigRow}
+          renderActions={renderPaymentConfigActions}
           empty='No paybill configuration added yet — click "Add Paybill" to get started.'
         />
       </div>
@@ -3373,30 +3345,8 @@ export default function CompanySetupPage() {
           rows={coopConfigs}
           rowKey="_id"
           onRowClick={(cfg) => beginEditCoopConfig(cfg)}
-          renderRow={(cfg, idx) => (
-            <>
-              <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                <span className="font-semibold text-slate-900">{cfg.name}</span>
-                {cfg.institutionCode && <span className="ml-1.5 font-normal text-slate-500">· {cfg.institutionCode}</span>}
-              </td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
-                {cfg.coopBankAccountNumber || <span className="text-slate-400">—</span>}
-                {cfg.paybillNumber && <span className="ml-1.5 font-normal text-slate-500">· {cfg.paybillNumber}</span>}
-              </td>
-              <td className="px-3 py-1.5 text-center normal-case">
-                {cfg.enabled
-                  ? <span className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Enabled</span>
-                  : <span className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">Disabled</span>}
-              </td>
-            </>
-          )}
-          renderActions={(cfg) => (
-            <div className="flex items-center justify-end gap-0.5">
-              <button title="Edit" onClick={() => beginEditCoopConfig(cfg)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
-              <button title="Delete" onClick={() => handleDeleteCoopConfig(cfg)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
-            </div>
-          )}
+          renderRow={renderCoopConfigRow}
+          renderActions={renderCoopConfigActions}
           empty='No Co-op Bank B2B configuration yet — click "Add Co-op Config" to set up.'
         />
       </div>
@@ -3427,29 +3377,8 @@ export default function CompanySetupPage() {
           rows={kcbConfigs}
           rowKey="_id"
           onRowClick={(cfg) => beginEditKcbConfig(cfg)}
-          renderRow={(cfg, idx) => (
-            <>
-              <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                <span className="font-semibold text-slate-900">{cfg.name}</span>
-              </td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
-                {cfg.tillNumber || <span className="text-slate-400">—</span>}
-                {cfg.organizationShortCode && <span className="ml-1.5 font-normal text-slate-500">· {cfg.organizationShortCode}</span>}
-              </td>
-              <td className="px-3 py-1.5 text-center normal-case">
-                {cfg.enabled
-                  ? <span className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Enabled</span>
-                  : <span className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">Disabled</span>}
-              </td>
-            </>
-          )}
-          renderActions={(cfg) => (
-            <div className="flex items-center justify-end gap-0.5">
-              <button title="Edit" onClick={() => beginEditKcbConfig(cfg)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
-              <button title="Delete" onClick={() => handleDeleteKcbConfig(cfg)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
-            </div>
-          )}
+          renderRow={renderKcbConfigRow}
+          renderActions={renderKcbConfigActions}
           empty='No KCB Bank configuration yet — click "Add KCB Config" to set up.'
         />
       </div>
@@ -3480,28 +3409,8 @@ export default function CompanySetupPage() {
           rows={equityConfigs}
           rowKey="_id"
           onRowClick={(cfg) => beginEditEquityConfig(cfg)}
-          renderRow={(cfg, idx) => (
-            <>
-              <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                <span className="font-semibold text-slate-900">{cfg.name}</span>
-              </td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
-                {cfg.merchantCode || <span className="text-slate-400">—</span>}
-              </td>
-              <td className="px-3 py-1.5 text-center normal-case">
-                {cfg.enabled
-                  ? <span className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Enabled</span>
-                  : <span className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">Disabled</span>}
-              </td>
-            </>
-          )}
-          renderActions={(cfg) => (
-            <div className="flex items-center justify-end gap-0.5">
-              <button title="Edit" onClick={() => beginEditEquityConfig(cfg)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
-              <button title="Delete" onClick={() => handleDeleteEquityConfig(cfg)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
-            </div>
-          )}
+          renderRow={renderEquityConfigRow}
+          renderActions={renderEquityConfigActions}
           empty='No Equity Bank configuration yet — click "Add Equity Config" to set up.'
         />
       </div>
@@ -3593,50 +3502,8 @@ export default function CompanySetupPage() {
               rows={filteredEmailProfiles}
               rowKey="_id"
               onRowClick={(profile) => beginEditEmailProfile(profile)}
-              renderRow={(profile, idx) => {
-                const status = buildEmailStatus(profile);
-                const theme = statusTheme[status.code] || statusTheme.not_configured;
-                return (
-                  <>
-                    <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
-                    <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                      <span className="font-semibold text-slate-900">{profile.name}</span>
-                      {profile.isDefault && <span className="ml-1.5 border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700">Default</span>}
-                    </td>
-                    <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
-                      {profile.senderEmail || <span className="text-slate-400">Not set</span>}
-                    </td>
-                    <td className="border-r border-gray-100 px-3 py-1.5 normal-case font-mono text-slate-600">
-                      {profile.smtpHost || <span className="text-slate-400">Not set</span>}
-                    </td>
-                    <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
-                      <span className={`inline-flex border px-2 py-0.5 text-[10px] font-bold ${resolveEmailTestBadge(profile.lastTestStatus)}`}>
-                        {profile.lastTestStatus || "never"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-1.5 text-center normal-case">
-                      <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${theme.badge}`}>
-                        {status.label}
-                      </span>
-                    </td>
-                  </>
-                );
-              }}
-              renderActions={(profile) => (
-                <div className="flex items-center justify-end gap-0.5">
-                  <button title="Edit" onClick={() => beginEditEmailProfile(profile)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
-                  <button
-                    title={profile.enabled ? "Disable" : "Enable"}
-                    onClick={() => handleQuickEmailUpdate(profile, { enabled: !profile.enabled, isDefault: profile.enabled ? false : profile.isDefault }, profile.enabled ? "Profile disabled" : "Profile enabled")}
-                    className={`p-1 ${profile.enabled ? "text-red-600 hover:bg-red-50" : "text-emerald-600 hover:bg-emerald-50"}`}
-                  >
-                    <FaPowerOff size={12} />
-                  </button>
-                  <button title="Set as default" onClick={() => handleQuickEmailUpdate(profile, { isDefault: true, enabled: true }, "Set as default")} className="p-1 text-blue-600 hover:bg-blue-50"><FaCheckCircle size={12} /></button>
-                  <button title="Send test email" onClick={() => handleSendTestEmail(profile)} className="p-1 text-emerald-600 hover:bg-emerald-50"><FaPaperPlane size={12} /></button>
-                  <button title="Delete" onClick={() => handleDeleteEmailProfile(profile)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
-                </div>
-              )}
+              renderRow={renderEmailProfileRow}
+              renderActions={renderEmailProfileActions}
               empty='No email profiles configured yet — click "Add Email Profile" to get started.'
             />
           </div>
@@ -3783,43 +3650,8 @@ export default function CompanySetupPage() {
         rows={filteredSmsProfiles}
         rowKey="_id"
         onRowClick={(profile) => beginEditSmsProfile(profile)}
-        renderRow={(profile, idx) => {
-          const status = buildSmsStatus(profile);
-          const theme = statusTheme[status.code] || statusTheme.not_configured;
-          const providerLabel = smsProviderOptions.find((o) => o.value === profile.provider)?.label || profile.provider;
-          return (
-            <>
-              <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                <span className="font-semibold text-slate-900">{profile.name}</span>
-                {profile.isDefault && <span className="ml-1.5 border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700">Default</span>}
-                {profile.useSandbox && <span className="ml-1.5 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">Sandbox</span>}
-              </td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">{providerLabel}</td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">{profile.senderId || <span className="text-slate-400">—</span>}</td>
-              <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case text-slate-600">{profile.defaultCountryCode || "+254"}</td>
-              <td className="px-3 py-1.5 text-center normal-case">
-                <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${theme.badge}`}>
-                  {status.label}
-                </span>
-              </td>
-            </>
-          );
-        }}
-        renderActions={(profile) => (
-          <div className="flex items-center justify-end gap-0.5">
-            <button title="Edit" onClick={() => beginEditSmsProfile(profile)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
-            <button
-              title={profile.enabled ? "Disable" : "Enable"}
-              onClick={() => handleQuickSmsProfileUpdate(profile, { enabled: !profile.enabled, isDefault: profile.enabled ? false : profile.isDefault }, profile.enabled ? "SMS profile disabled" : "SMS profile enabled")}
-              className={`p-1 ${profile.enabled ? "text-red-600 hover:bg-red-50" : "text-emerald-600 hover:bg-emerald-50"}`}
-            >
-              <FaPowerOff size={12} />
-            </button>
-            <button title="Set as default" onClick={() => handleQuickSmsProfileUpdate(profile, { isDefault: true, enabled: true }, "SMS profile set as default")} className="p-1 text-blue-600 hover:bg-blue-50"><FaCheckCircle size={12} /></button>
-            <button title="Delete" onClick={() => handleDeleteSmsProfile(profile)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
-          </div>
-        )}
+        renderRow={renderSmsProfileRow}
+        renderActions={renderSmsProfileActions}
         empty='No SMS configuration added yet — click "Add Configuration" to get started.'
       />
     </div>
@@ -3897,65 +3729,8 @@ export default function CompanySetupPage() {
           rows={filteredTemplates}
           rowKey="_id"
           onRowClick={(template) => openSmsTemplateEditor(template)}
-          renderRow={(template, idx) => {
-            const smsInfo = countSmsInfo(template.messageBody || "");
-            return (
-              <>
-                <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
-                <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                  <span className="font-semibold text-slate-900">{template.name}</span>
-                  <div className="mt-0.5 text-[10px] text-slate-500">{template.description}</div>
-                  <div className="mt-0.5 text-[10px] text-slate-400">Profile: {template.usesDefaultProfile ? "Company default" : (template.profileName || "Specific profile")}</div>
-                </td>
-                <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
-                  <span className="inline-flex items-center gap-1 border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
-                    {smsRecipientLabels[template.recipientType] || template.recipientType}
-                  </span>
-                </td>
-                <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
-                  <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${template.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-500"}`}>
-                    {template.enabled ? "Enabled" : "Disabled"}
-                  </span>
-                </td>
-                <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
-                  <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${template.sendMode === "automatic" ? "border-blue-200 bg-blue-50 text-blue-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
-                    {template.sendMode === "automatic" ? "Auto" : "Manual"}
-                  </span>
-                </td>
-                <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
-                  <div className={`font-semibold ${smsInfo.segments > 1 ? "text-amber-700" : "text-slate-800"}`}>{smsInfo.chars} ch</div>
-                  <div className="text-[10px] text-slate-400">{smsInfo.segments} SMS · {smsInfo.encoding}</div>
-                </td>
-                <td className="px-3 py-1.5 normal-case">
-                  <div className="font-mono text-[11px] leading-relaxed text-slate-700 line-clamp-2">
-                    {renderMessageWithPlaceholders(template.messageBody)}
-                  </div>
-                  {Array.isArray(template.placeholders) && template.placeholders.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {template.placeholders.slice(0, 7).map((p) => (
-                        <span key={p} className="border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">{`{${p}}`}</span>
-                      ))}
-                      {template.placeholders.length > 7 && (
-                        <span className="border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500">+{template.placeholders.length - 7} more</span>
-                      )}
-                    </div>
-                  )}
-                </td>
-              </>
-            );
-          }}
-          renderActions={(template) => (
-            <div className="flex items-center justify-end gap-0.5">
-              <button title="Edit" onClick={() => openSmsTemplateEditor(template)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
-              <button
-                title={template.enabled ? "Disable" : "Enable"}
-                onClick={() => handleQuickSmsTemplateUpdate(template, { enabled: !template.enabled }, template.enabled ? "Template disabled" : "Template enabled")}
-                className={`p-1 ${template.enabled ? "text-red-600 hover:bg-red-50" : "text-emerald-600 hover:bg-emerald-50"}`}
-              >
-                <FaPowerOff size={12} />
-              </button>
-            </div>
-          )}
+          renderRow={renderSmsTemplateRow}
+          renderActions={renderSmsTemplateActions}
           empty="No templates match the current filters."
         />
       </div>
@@ -4031,59 +3806,8 @@ export default function CompanySetupPage() {
           rows={filteredTemplates}
           rowKey="_id"
           onRowClick={(template) => openEmailTemplateEditor(template)}
-          renderRow={(template, idx) => (
-            <>
-              <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
-              <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                <span className="font-semibold text-slate-900">{template.name}</span>
-                <div className="mt-0.5 text-[10px] text-slate-500">{template.description}</div>
-                <div className="mt-0.5 text-[10px] text-slate-400">Profile: {template.usesDefaultProfile ? "Company default" : (template.profileName || "Specific profile")}</div>
-              </td>
-              <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
-                <span className="inline-flex items-center gap-1 border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
-                  {emailRecipientLabels[template.recipientType] || template.recipientType}
-                </span>
-              </td>
-              <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
-                <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${template.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-500"}`}>
-                  {template.enabled ? "Enabled" : "Disabled"}
-                </span>
-              </td>
-              <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
-                <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${template.sendMode === "automatic" ? "border-blue-200 bg-blue-50 text-blue-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
-                  {template.sendMode === "automatic" ? "Auto" : "Manual"}
-                </span>
-              </td>
-              <td className="px-3 py-1.5 normal-case">
-                <div className="font-semibold text-slate-800 truncate">{template.subject}</div>
-                <div className="mt-0.5 font-mono text-[11px] leading-relaxed text-slate-700 line-clamp-2">
-                  {renderMessageWithPlaceholders(template.messageBody)}
-                </div>
-                {Array.isArray(template.placeholders) && template.placeholders.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1">
-                    {template.placeholders.slice(0, 7).map((p) => (
-                      <span key={p} className="border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">{`{${p}}`}</span>
-                    ))}
-                    {template.placeholders.length > 7 && (
-                      <span className="border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500">+{template.placeholders.length - 7} more</span>
-                    )}
-                  </div>
-                )}
-              </td>
-            </>
-          )}
-          renderActions={(template) => (
-            <div className="flex items-center justify-end gap-0.5">
-              <button title="Edit" onClick={() => openEmailTemplateEditor(template)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
-              <button
-                title={template.enabled ? "Disable" : "Enable"}
-                onClick={() => handleQuickEmailTemplateUpdate(template, { enabled: !template.enabled }, template.enabled ? "Template disabled" : "Template enabled")}
-                className={`p-1 ${template.enabled ? "text-red-600 hover:bg-red-50" : "text-emerald-600 hover:bg-emerald-50"}`}
-              >
-                <FaPowerOff size={12} />
-              </button>
-            </div>
-          )}
+          renderRow={renderEmailTemplateRow}
+          renderActions={renderEmailTemplateActions}
           empty="No templates match the current filters."
         />
       </div>
@@ -4334,32 +4058,7 @@ export default function CompanySetupPage() {
                 rows={actSlice}
                 rowKey="_id"
                 loading={loadingAudit && actSlice.length === 0}
-                renderRow={(log, idx) => (
-                  <>
-                    <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{(actPage - 1) * ACTIVITIES_PAGE_SIZE + idx + 1}</td>
-                    <td className="border-r border-gray-100 px-3 py-1.5 whitespace-nowrap normal-case text-slate-500">{formatDateTime(log.createdAt)}</td>
-                    <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                      <div className="font-semibold text-slate-900">{log.actorName || log.actorEmail || "System"}</div>
-                      {log.actorEmail && log.actorName ? <div className="text-[10px] text-slate-400">{log.actorEmail}</div> : null}
-                    </td>
-                    <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                      <div className="font-semibold text-slate-800">{log.message}</div>
-                      {log.action ? <div className="text-[10px] text-slate-400">{log.action}</div> : null}
-                      {Array.isArray(log.changes) && log.changes.length > 0 && (
-                        <div className="mt-0.5 text-[10px] text-slate-500">
-                          {log.changes.slice(0, 3).map((c) => `${c.field}: ${c.from ?? "—"} → ${c.to ?? "—"}`).join(" · ")}
-                          {log.changes.length > 3 ? ` +${log.changes.length - 3} more` : ""}
-                        </div>
-                      )}
-                    </td>
-                    <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
-                      <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${log.severity === "critical" ? "border-rose-200 bg-rose-50 text-rose-700" : log.severity === "info" ? "border-slate-200 bg-slate-50 text-slate-500" : "border-blue-200 bg-blue-50 text-blue-700"}`}>
-                        {log.category}
-                      </span>
-                    </td>
-                    <td className="px-3 py-1.5 normal-case text-slate-500">{log.targetName || log.targetType || "—"}</td>
-                  </>
-                )}
+                renderRow={renderActivityLogRow}
                 empty={searchLower ? "No events match your search." : "No activity has been logged yet."}
               />
               <PaginationBar page={actPage} pages={actTotalPages} total={filteredLogs.length} pageSize={ACTIVITIES_PAGE_SIZE} onPageChange={setActivitiesPage} onPageSizeChange={(n) => { setActivitiesPageSize(n); setActivitiesPage(1); }} label="events" />
@@ -4377,24 +4076,7 @@ export default function CompanySetupPage() {
                 rows={sesSlice}
                 rowKey="_id"
                 loading={loadingAudit && sesSlice.length === 0}
-                renderRow={(user, idx) => {
-                  const status = getSessionStatus(user);
-                  const name = `${user.surname || ""} ${user.otherNames || ""}`.trim() || user.email || "User";
-                  return (
-                    <>
-                      <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{(sesPage - 1) * SESSIONS_PAGE_SIZE + idx + 1}</td>
-                      <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
-                        <div className="font-semibold text-slate-900">{name}</div>
-                        <div className="text-[10px] text-slate-400">{user.email}</div>
-                      </td>
-                      <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-600">{user.adminAccess ? "Company Admin" : (user.setupAccess || user.companySetupAccess) ? "Setup Admin" : user.profile || "User"}</td>
-                      <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-500">{user.lastLogin ? formatDateTime(user.lastLogin) : "Never"}</td>
-                      <td className="px-3 py-1.5 text-center normal-case">
-                        <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${status.className}`}>{status.label}</span>
-                      </td>
-                    </>
-                  );
-                }}
+                renderRow={renderUserSessionRow}
                 empty="No users found for this company."
               />
               <PaginationBar page={sesPage} pages={sesTotalPages} total={userSessions.length} pageSize={SESSIONS_PAGE_SIZE} onPageChange={setSessionsPage} onPageSizeChange={(n) => { setSessionsPageSize(n); setSessionsPage(1); }} label="users" />
@@ -4427,6 +4109,360 @@ export default function CompanySetupPage() {
         );
     }
   };
+
+  const renderPaymentConfigRow = useCallback((config, idx) => {
+    const status = buildPaymentStatus(config);
+    const theme = statusTheme[status.code] || statusTheme.not_configured;
+    return (
+      <>
+        <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+          <span className="font-semibold text-slate-900">{config.name}</span>
+          {config.shortCode && <span className="ml-1.5 font-normal text-slate-500">· {config.shortCode}</span>}
+          {!config.isActive && <span className="block text-[10px] text-slate-400">Inactive</span>}
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
+          {config.defaultCashbookAccountName || <span className="text-slate-400">—</span>}
+        </td>
+        <td className="px-3 py-1.5 text-center normal-case">
+          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${theme.badge}`}>
+            {theme.icon} {status.label}
+          </span>
+        </td>
+      </>
+    );
+  }, []);
+
+  const renderPaymentConfigActions = useCallback((config) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button title="Edit" onClick={() => beginEditPaymentConfig(config)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
+      <button title={config.enabled ? "Disable" : "Enable"} onClick={() => handleQuickUpdate(config, { enabled: !config.enabled, isActive: config.enabled ? false : config.isActive }, config.enabled ? "Paybill disabled" : "Paybill enabled")} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPowerOff size={12} className={config.enabled ? "text-emerald-600" : "text-slate-400"} /></button>
+      <button title={config.isActive ? "Set inactive" : "Activate"} onClick={() => handleQuickUpdate(config, { enabled: true, isActive: !config.isActive }, config.isActive ? "Paybill set inactive" : "Paybill activated")} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaCheckCircle size={12} className={config.isActive ? "text-blue-500" : "text-slate-400"} /></button>
+      <button title="Delete" onClick={() => handleDeletePaymentConfig(config)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
+    </div>
+  ), [beginEditPaymentConfig, handleQuickUpdate, handleDeletePaymentConfig]);
+
+  const renderCoopConfigRow = useCallback((cfg, idx) => (
+    <>
+      <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
+      <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+        <span className="font-semibold text-slate-900">{cfg.name}</span>
+        {cfg.institutionCode && <span className="ml-1.5 font-normal text-slate-500">· {cfg.institutionCode}</span>}
+      </td>
+      <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
+        {cfg.coopBankAccountNumber || <span className="text-slate-400">—</span>}
+        {cfg.paybillNumber && <span className="ml-1.5 font-normal text-slate-500">· {cfg.paybillNumber}</span>}
+      </td>
+      <td className="px-3 py-1.5 text-center normal-case">
+        {cfg.enabled
+          ? <span className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Enabled</span>
+          : <span className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">Disabled</span>}
+      </td>
+    </>
+  ), []);
+
+  const renderCoopConfigActions = useCallback((cfg) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button title="Edit" onClick={() => beginEditCoopConfig(cfg)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
+      <button title="Delete" onClick={() => handleDeleteCoopConfig(cfg)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
+    </div>
+  ), [beginEditCoopConfig, handleDeleteCoopConfig]);
+
+  const renderKcbConfigRow = useCallback((cfg, idx) => (
+    <>
+      <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
+      <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+        <span className="font-semibold text-slate-900">{cfg.name}</span>
+      </td>
+      <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
+        {cfg.tillNumber || <span className="text-slate-400">—</span>}
+        {cfg.organizationShortCode && <span className="ml-1.5 font-normal text-slate-500">· {cfg.organizationShortCode}</span>}
+      </td>
+      <td className="px-3 py-1.5 text-center normal-case">
+        {cfg.enabled
+          ? <span className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Enabled</span>
+          : <span className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">Disabled</span>}
+      </td>
+    </>
+  ), []);
+
+  const renderKcbConfigActions = useCallback((cfg) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button title="Edit" onClick={() => beginEditKcbConfig(cfg)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
+      <button title="Delete" onClick={() => handleDeleteKcbConfig(cfg)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
+    </div>
+  ), [beginEditKcbConfig, handleDeleteKcbConfig]);
+
+  const renderEquityConfigRow = useCallback((cfg, idx) => (
+    <>
+      <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
+      <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+        <span className="font-semibold text-slate-900">{cfg.name}</span>
+      </td>
+      <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
+        {cfg.merchantCode || <span className="text-slate-400">—</span>}
+      </td>
+      <td className="px-3 py-1.5 text-center normal-case">
+        {cfg.enabled
+          ? <span className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Enabled</span>
+          : <span className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-500">Disabled</span>}
+      </td>
+    </>
+  ), []);
+
+  const renderEquityConfigActions = useCallback((cfg) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button title="Edit" onClick={() => beginEditEquityConfig(cfg)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
+      <button title="Delete" onClick={() => handleDeleteEquityConfig(cfg)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
+    </div>
+  ), [beginEditEquityConfig, handleDeleteEquityConfig]);
+
+  const renderEmailProfileRow = useCallback((profile, idx) => {
+    const status = buildEmailStatus(profile);
+    const theme = statusTheme[status.code] || statusTheme.not_configured;
+    return (
+      <>
+        <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+          <span className="font-semibold text-slate-900">{profile.name}</span>
+          {profile.isDefault && <span className="ml-1.5 border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700">Default</span>}
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">
+          {profile.senderEmail || <span className="text-slate-400">Not set</span>}
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case font-mono text-slate-600">
+          {profile.smtpHost || <span className="text-slate-400">Not set</span>}
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
+          <span className={`inline-flex border px-2 py-0.5 text-[10px] font-bold ${resolveEmailTestBadge(profile.lastTestStatus)}`}>
+            {profile.lastTestStatus || "never"}
+          </span>
+        </td>
+        <td className="px-3 py-1.5 text-center normal-case">
+          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${theme.badge}`}>
+            {status.label}
+          </span>
+        </td>
+      </>
+    );
+  }, []);
+
+  const renderEmailProfileActions = useCallback((profile) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button title="Edit" onClick={() => beginEditEmailProfile(profile)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
+      <button
+        title={profile.enabled ? "Disable" : "Enable"}
+        onClick={() => handleQuickEmailUpdate(profile, { enabled: !profile.enabled, isDefault: profile.enabled ? false : profile.isDefault }, profile.enabled ? "Profile disabled" : "Profile enabled")}
+        className={`p-1 ${profile.enabled ? "text-red-600 hover:bg-red-50" : "text-emerald-600 hover:bg-emerald-50"}`}
+      >
+        <FaPowerOff size={12} />
+      </button>
+      <button title="Set as default" onClick={() => handleQuickEmailUpdate(profile, { isDefault: true, enabled: true }, "Set as default")} className="p-1 text-blue-600 hover:bg-blue-50"><FaCheckCircle size={12} /></button>
+      <button title="Send test email" onClick={() => handleSendTestEmail(profile)} className="p-1 text-emerald-600 hover:bg-emerald-50"><FaPaperPlane size={12} /></button>
+      <button title="Delete" onClick={() => handleDeleteEmailProfile(profile)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
+    </div>
+  ), [beginEditEmailProfile, handleQuickEmailUpdate, handleSendTestEmail, handleDeleteEmailProfile]);
+
+  const renderSmsProfileRow = useCallback((profile, idx) => {
+    const status = buildSmsStatus(profile);
+    const theme = statusTheme[status.code] || statusTheme.not_configured;
+    const providerLabel = smsProviderOptions.find((o) => o.value === profile.provider)?.label || profile.provider;
+    return (
+      <>
+        <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+          <span className="font-semibold text-slate-900">{profile.name}</span>
+          {profile.isDefault && <span className="ml-1.5 border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700">Default</span>}
+          {profile.useSandbox && <span className="ml-1.5 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">Sandbox</span>}
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">{providerLabel}</td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-700">{profile.senderId || <span className="text-slate-400">—</span>}</td>
+        <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case text-slate-600">{profile.defaultCountryCode || "+254"}</td>
+        <td className="px-3 py-1.5 text-center normal-case">
+          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${theme.badge}`}>
+            {status.label}
+          </span>
+        </td>
+      </>
+    );
+  }, []);
+
+  const renderSmsProfileActions = useCallback((profile) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button title="Edit" onClick={() => beginEditSmsProfile(profile)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
+      <button
+        title={profile.enabled ? "Disable" : "Enable"}
+        onClick={() => handleQuickSmsProfileUpdate(profile, { enabled: !profile.enabled, isDefault: profile.enabled ? false : profile.isDefault }, profile.enabled ? "SMS profile disabled" : "SMS profile enabled")}
+        className={`p-1 ${profile.enabled ? "text-red-600 hover:bg-red-50" : "text-emerald-600 hover:bg-emerald-50"}`}
+      >
+        <FaPowerOff size={12} />
+      </button>
+      <button title="Set as default" onClick={() => handleQuickSmsProfileUpdate(profile, { isDefault: true, enabled: true }, "SMS profile set as default")} className="p-1 text-blue-600 hover:bg-blue-50"><FaCheckCircle size={12} /></button>
+      <button title="Delete" onClick={() => handleDeleteSmsProfile(profile)} className="p-1 text-red-600 hover:bg-red-50"><FaTrashAlt size={12} /></button>
+    </div>
+  ), [beginEditSmsProfile, handleQuickSmsProfileUpdate, handleDeleteSmsProfile]);
+
+  const renderSmsTemplateRow = useCallback((template, idx) => {
+    const smsInfo = countSmsInfo(template.messageBody || "");
+    return (
+      <>
+        <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+          <span className="font-semibold text-slate-900">{template.name}</span>
+          <div className="mt-0.5 text-[10px] text-slate-500">{template.description}</div>
+          <div className="mt-0.5 text-[10px] text-slate-400">Profile: {template.usesDefaultProfile ? "Company default" : (template.profileName || "Specific profile")}</div>
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
+          <span className="inline-flex items-center gap-1 border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+            {smsRecipientLabels[template.recipientType] || template.recipientType}
+          </span>
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
+          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${template.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-500"}`}>
+            {template.enabled ? "Enabled" : "Disabled"}
+          </span>
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
+          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${template.sendMode === "automatic" ? "border-blue-200 bg-blue-50 text-blue-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
+            {template.sendMode === "automatic" ? "Auto" : "Manual"}
+          </span>
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
+          <div className={`font-semibold ${smsInfo.segments > 1 ? "text-amber-700" : "text-slate-800"}`}>{smsInfo.chars} ch</div>
+          <div className="text-[10px] text-slate-400">{smsInfo.segments} SMS · {smsInfo.encoding}</div>
+        </td>
+        <td className="px-3 py-1.5 normal-case">
+          <div className="font-mono text-[11px] leading-relaxed text-slate-700 line-clamp-2">
+            {renderMessageWithPlaceholders(template.messageBody)}
+          </div>
+          {Array.isArray(template.placeholders) && template.placeholders.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {template.placeholders.slice(0, 7).map((p) => (
+                <span key={p} className="border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">{`{${p}}`}</span>
+              ))}
+              {template.placeholders.length > 7 && (
+                <span className="border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500">+{template.placeholders.length - 7} more</span>
+              )}
+            </div>
+          )}
+        </td>
+      </>
+    );
+  }, []);
+
+  const renderSmsTemplateActions = useCallback((template) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button title="Edit" onClick={() => openSmsTemplateEditor(template)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
+      <button
+        title={template.enabled ? "Disable" : "Enable"}
+        onClick={() => handleQuickSmsTemplateUpdate(template, { enabled: !template.enabled }, template.enabled ? "Template disabled" : "Template enabled")}
+        className={`p-1 ${template.enabled ? "text-red-600 hover:bg-red-50" : "text-emerald-600 hover:bg-emerald-50"}`}
+      >
+        <FaPowerOff size={12} />
+      </button>
+    </div>
+  ), [openSmsTemplateEditor, handleQuickSmsTemplateUpdate]);
+
+  const renderEmailTemplateRow = useCallback((template, idx) => (
+    <>
+      <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{idx + 1}</td>
+      <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+        <span className="font-semibold text-slate-900">{template.name}</span>
+        <div className="mt-0.5 text-[10px] text-slate-500">{template.description}</div>
+        <div className="mt-0.5 text-[10px] text-slate-400">Profile: {template.usesDefaultProfile ? "Company default" : (template.profileName || "Specific profile")}</div>
+      </td>
+      <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
+        <span className="inline-flex items-center gap-1 border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+          {emailRecipientLabels[template.recipientType] || template.recipientType}
+        </span>
+      </td>
+      <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
+        <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${template.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-500"}`}>
+          {template.enabled ? "Enabled" : "Disabled"}
+        </span>
+      </td>
+      <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
+        <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${template.sendMode === "automatic" ? "border-blue-200 bg-blue-50 text-blue-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
+          {template.sendMode === "automatic" ? "Auto" : "Manual"}
+        </span>
+      </td>
+      <td className="px-3 py-1.5 normal-case">
+        <div className="font-semibold text-slate-800 truncate">{template.subject}</div>
+        <div className="mt-0.5 font-mono text-[11px] leading-relaxed text-slate-700 line-clamp-2">
+          {renderMessageWithPlaceholders(template.messageBody)}
+        </div>
+        {Array.isArray(template.placeholders) && template.placeholders.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {template.placeholders.slice(0, 7).map((p) => (
+              <span key={p} className="border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">{`{${p}}`}</span>
+            ))}
+            {template.placeholders.length > 7 && (
+              <span className="border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500">+{template.placeholders.length - 7} more</span>
+            )}
+          </div>
+        )}
+      </td>
+    </>
+  ), []);
+
+  const renderEmailTemplateActions = useCallback((template) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button title="Edit" onClick={() => openEmailTemplateEditor(template)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaPen size={12} /></button>
+      <button
+        title={template.enabled ? "Disable" : "Enable"}
+        onClick={() => handleQuickEmailTemplateUpdate(template, { enabled: !template.enabled }, template.enabled ? "Template disabled" : "Template enabled")}
+        className={`p-1 ${template.enabled ? "text-red-600 hover:bg-red-50" : "text-emerald-600 hover:bg-emerald-50"}`}
+      >
+        <FaPowerOff size={12} />
+      </button>
+    </div>
+  ), [openEmailTemplateEditor, handleQuickEmailTemplateUpdate]);
+
+  const renderActivityLogRow = useCallback((log, idx) => (
+    <>
+      <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{(activitiesPage - 1) * ACTIVITIES_PAGE_SIZE + idx + 1}</td>
+      <td className="border-r border-gray-100 px-3 py-1.5 whitespace-nowrap normal-case text-slate-500">{formatDateTime(log.createdAt)}</td>
+      <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+        <div className="font-semibold text-slate-900">{log.actorName || log.actorEmail || "System"}</div>
+        {log.actorEmail && log.actorName ? <div className="text-[10px] text-slate-400">{log.actorEmail}</div> : null}
+      </td>
+      <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+        <div className="font-semibold text-slate-800">{log.message}</div>
+        {log.action ? <div className="text-[10px] text-slate-400">{log.action}</div> : null}
+        {Array.isArray(log.changes) && log.changes.length > 0 && (
+          <div className="mt-0.5 text-[10px] text-slate-500">
+            {log.changes.slice(0, 3).map((c) => `${c.field}: ${c.from ?? "—"} → ${c.to ?? "—"}`).join(" · ")}
+            {log.changes.length > 3 ? ` +${log.changes.length - 3} more` : ""}
+          </div>
+        )}
+      </td>
+      <td className="border-r border-gray-100 px-3 py-1.5 text-center normal-case">
+        <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${log.severity === "critical" ? "border-rose-200 bg-rose-50 text-rose-700" : log.severity === "info" ? "border-slate-200 bg-slate-50 text-slate-500" : "border-blue-200 bg-blue-50 text-blue-700"}`}>
+          {log.category}
+        </span>
+      </td>
+      <td className="px-3 py-1.5 normal-case text-slate-500">{log.targetName || log.targetType || "—"}</td>
+    </>
+  ), [activitiesPage, ACTIVITIES_PAGE_SIZE]);
+
+  const renderUserSessionRow = useCallback((user, idx) => {
+    const status = getSessionStatus(user);
+    const name = `${user.surname || ""} ${user.otherNames || ""}`.trim() || user.email || "User";
+    return (
+      <>
+        <td className="border-r border-gray-100 px-3 py-1.5 font-semibold text-slate-500">{(sessionsPage - 1) * SESSIONS_PAGE_SIZE + idx + 1}</td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case">
+          <div className="font-semibold text-slate-900">{name}</div>
+          <div className="text-[10px] text-slate-400">{user.email}</div>
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-600">{user.adminAccess ? "Company Admin" : (user.setupAccess || user.companySetupAccess) ? "Setup Admin" : user.profile || "User"}</td>
+        <td className="border-r border-gray-100 px-3 py-1.5 normal-case text-slate-500">{user.lastLogin ? formatDateTime(user.lastLogin) : "Never"}</td>
+        <td className="px-3 py-1.5 text-center normal-case">
+          <span className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${status.className}`}>{status.label}</span>
+        </td>
+      </>
+    );
+  }, [sessionsPage, SESSIONS_PAGE_SIZE]);
 
   return (
     <DashboardLayout lockContentScroll>

@@ -1,4 +1,5 @@
 import SequenceCounter from "../../../models/SequenceCounter.js";
+import Client from "../models/Client.js";
 
 /**
  * Atomically increments a named counter for the given business and returns
@@ -13,8 +14,15 @@ const nextNumber = async (business, key, prefix, padLength = 5) => {
   return `${prefix}-${String(counter.sequence).padStart(padLength, "0")}`;
 };
 
-export const nextClientCode = (businessId) =>
-  nextNumber(businessId, `clients_client_${businessId}`, "CLT");
+// Skips codes already in use (clients imported or keyed in with their own codes, a reset counter)
+// instead of failing the create with a duplicate-key error.
+export const nextClientCode = async (businessId) => {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const code = await nextNumber(businessId, `clients_client_${businessId}`, "CLT");
+    if (!(await Client.exists({ business: businessId, clientCode: code }))) return code;
+  }
+  throw new Error("Could not find a free client code — check the client code counter");
+};
 
 export const nextContractNumber = (businessId) =>
   nextNumber(businessId, `clients_contract_${businessId}`, "CTR");

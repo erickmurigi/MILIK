@@ -214,13 +214,37 @@ const TrialBalanceReport = () => {
 
   const preparedBy = currentUser?.name || currentUser?.username || currentUser?.email || "System";
 
-  const handleRowClick = (row) => {
+  const handleRowClick = useCallback((row) => {
     // computed lines (Retained Earnings from prior years) have no account to drill into
     if (!row?._id || row.isComputed) return;
     navigate(`/accounts/chart-of-accounts/${row._id}/activity`, {
       state: { trialBalanceDrillDown: { endDate: filters.asOfDate } },
     });
-  };
+  }, [navigate, filters.asOfDate]);
+
+  const renderTrialBalanceFooter = useCallback(() => (
+    <>
+      <td colSpan={5} className="px-3 py-1.5 border-r border-gray-100 text-right font-black text-slate-900 normal-case">TOTAL</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-black text-slate-900 tabular-nums">{formatMoney(report.totals?.debit)}</td>
+      <td className="px-3 py-1.5 text-right font-black text-slate-900 tabular-nums">{formatMoney(report.totals?.credit)}</td>
+    </>
+  ), [report.totals]);
+
+  const renderTrialBalanceRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900 normal-case">{row.code}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900 normal-case">{row.name}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-600 capitalize">{row.type}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-600 normal-case">{row.group}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-600 normal-case">{row.subGroup || "-"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums">
+        {row.debitBalance ? formatMoney(row.debitBalance) : "-"}
+      </td>
+      <td className="px-3 py-1.5 text-right font-bold text-slate-900 tabular-nums">
+        {row.creditBalance ? formatMoney(row.creditBalance) : "-"}
+      </td>
+    </>
+  ), []);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -491,28 +515,8 @@ const TrialBalanceReport = () => {
                 loading={loading}
                 onRowClick={handleRowClick}
                 empty="No trial balance rows found for the selected date."
-                renderFooter={report.rows?.length > 0 ? () => (
-                  <>
-                    <td colSpan={5} className="px-3 py-1.5 border-r border-gray-100 text-right font-black text-slate-900 normal-case">TOTAL</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-black text-slate-900 tabular-nums">{formatMoney(report.totals?.debit)}</td>
-                    <td className="px-3 py-1.5 text-right font-black text-slate-900 tabular-nums">{formatMoney(report.totals?.credit)}</td>
-                  </>
-                ) : undefined}
-                renderRow={(row) => (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900 normal-case">{row.code}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900 normal-case">{row.name}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-600 capitalize">{row.type}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-600 normal-case">{row.group}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-600 normal-case">{row.subGroup || "-"}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums">
-                      {row.debitBalance ? formatMoney(row.debitBalance) : "-"}
-                    </td>
-                    <td className="px-3 py-1.5 text-right font-bold text-slate-900 tabular-nums">
-                      {row.creditBalance ? formatMoney(row.creditBalance) : "-"}
-                    </td>
-                  </>
-                )}
+                renderFooter={report.rows?.length > 0 ? renderTrialBalanceFooter : undefined}
+                renderRow={renderTrialBalanceRow}
               />
             </div>
           </div>

@@ -1416,7 +1416,7 @@ const visibleInvoiceKeys = useMemo(
     setInvoiceDetailOpen(true);
   }, []);
 
-  const handlePrintInvoice = async (invoice) => {
+  const handlePrintInvoice = useCallback(async (invoice) => {
     if (!canExportInvoice) { toast.warning("You do not have permission to print invoices"); return; }
     if (!invoice?._id) return;
     try {
@@ -1424,9 +1424,9 @@ const visibleInvoiceKeys = useMemo(
     } catch {
       toast.error("Failed to open invoice PDF. Try downloading instead.");
     }
-  };
+  }, [canExportInvoice]);
 
-  const handleDownloadInvoice = async (invoice) => {
+  const handleDownloadInvoice = useCallback(async (invoice) => {
     if (!canExportInvoice) { toast.warning("You do not have permission to download invoices"); return; }
     if (!invoice?._id) return;
     try {
@@ -1435,7 +1435,7 @@ const visibleInvoiceKeys = useMemo(
     } catch {
       toast.error("Failed to download invoice PDF.");
     }
-  };
+  }, [canExportInvoice]);
 
   const handlePrintList = async () => {
     if (!canExportInvoice) {
@@ -2246,7 +2246,7 @@ const createInvoiceForTenant = async (
     }
   };
 
-  const handleDeleteSingle = async (invoice) => {
+  const handleDeleteSingle = useCallback(async (invoice) => {
     if (!canDeleteInvoice) {
       toast.warning("You do not have permission to delete invoices");
       return;
@@ -2281,11 +2281,55 @@ const createInvoiceForTenant = async (
     } finally {
       setDeletingInvoiceIds((prev) => prev.filter((id) => String(id) !== String(invoice._id)));
     }
-  };
+  }, [canDeleteInvoice, activeInvoice, closeInvoiceDetail]);
 
   const handleViewTenantStatement = useCallback((targetTenantId) => {
     navigate(`/tenant/${targetTenantId}/statement`);
   }, [navigate]);
+
+  // useCallback-stabilized so it doesn't defeat MilikTable's own React.memo — every closed-over
+  // value here is itself already stable (useCallback handlers, or a useMemo'd permission flag).
+  const renderInvoiceRow = useCallback((invoice) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <button type="button" className="font-bold text-blue-700 hover:text-blue-900 hover:underline focus:outline-none" onClick={(e) => { e.stopPropagation(); handleViewInvoice(invoice); }}>{invoice.id}</button>{invoice.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(invoice.lastSmsAt)}`}>SMS</span>}{invoice.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(invoice.lastEmailAt)}`}>EMAIL</span>}
+      </td>
+      {!tenantId && <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{invoice.tenantName}</td>}
+      {!tenantId ? (
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-semibold text-slate-900">
+          {invoice.propertyName}
+          <span className="ml-1.5 font-normal text-slate-500">· {invoice.unitName}</span>
+        </td>
+      ) : (
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-semibold text-slate-900">{invoice.unitName}</td>
+      )}
+      <td className="max-w-0 px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">
+        <div className="truncate" title={invoice.invoiceDescription || invoice.period}>{invoice.invoiceDescription || invoice.period}</div>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-700">{invoice.invoiceDateLabel}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-700">{invoice.dueDateLabel}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums">{fmtAmountKE(invoice.amount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums">
+        {Number(invoice.appliedAmount || 0) > 0.005 ? <span className="text-emerald-700">{fmtAmountKE(invoice.appliedAmount)}</span> : <span className="text-slate-400">—</span>}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold tabular-nums">
+        {invoice.outstandingAmount > 0.005 ? <span className="text-red-600">{fmtAmountKE(invoice.outstandingAmount)}</span> : <span className="text-slate-400">—</span>}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center">
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${INV_STATUS_BADGE[invoice.status] || INV_STATUS_BADGE_DEFAULT}`}>{invoice.status}</span>
+      </td>
+    </>
+  ), [tenantId, handleViewInvoice]);
+
+  const renderInvoiceActions = useCallback((invoice) => (
+    <div className="flex justify-end gap-1">
+      <button onClick={() => handleViewInvoice(invoice)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="View Invoice"><FaEye size={12} /></button>
+      {canExportInvoice && <button onClick={() => handlePrintInvoice(invoice)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Print Invoice"><FaPrint size={12} /></button>}
+      {canExportInvoice && <button onClick={() => handleDownloadInvoice(invoice)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Download Invoice"><FaDownload size={12} /></button>}
+      {canDeleteInvoice && <button onClick={() => handleDeleteSingle(invoice)} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800" title="Delete Invoice"><FaTrash size={12} /></button>}
+      {!tenantId && <button onClick={() => handleViewTenantStatement(invoice.tenantId)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title={`View ${termTenant} Statement`}><FaArrowRight size={12} /></button>}
+    </div>
+  ), [tenantId, canExportInvoice, canDeleteInvoice, termTenant, handleViewInvoice, handlePrintInvoice, handleDownloadInvoice, handleDeleteSingle, handleViewTenantStatement]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -2401,46 +2445,8 @@ const createInvoiceForTenant = async (
               onCheckRow={(invoice) => toggleRowSelection(invoice.key)}
               onRowClick={(invoice) => toggleRowSelection(invoice.key)}
               isSelected={(invoice) => selectedInvoicesSet.has(invoice.key)}
-              renderRow={(invoice) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <button type="button" className="font-bold text-blue-700 hover:text-blue-900 hover:underline focus:outline-none" onClick={(e) => { e.stopPropagation(); handleViewInvoice(invoice); }}>{invoice.id}</button>{invoice.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(invoice.lastSmsAt)}`}>SMS</span>}{invoice.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(invoice.lastEmailAt)}`}>EMAIL</span>}
-                  </td>
-                  {!tenantId && <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{invoice.tenantName}</td>}
-                  {!tenantId ? (
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-semibold text-slate-900">
-                      {invoice.propertyName}
-                      <span className="ml-1.5 font-normal text-slate-500">· {invoice.unitName}</span>
-                    </td>
-                  ) : (
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-semibold text-slate-900">{invoice.unitName}</td>
-                  )}
-                  <td className="max-w-0 px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">
-                    <div className="truncate" title={invoice.invoiceDescription || invoice.period}>{invoice.invoiceDescription || invoice.period}</div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-700">{invoice.invoiceDateLabel}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-700">{invoice.dueDateLabel}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums">{fmtAmountKE(invoice.amount)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums">
-                    {Number(invoice.appliedAmount || 0) > 0.005 ? <span className="text-emerald-700">{fmtAmountKE(invoice.appliedAmount)}</span> : <span className="text-slate-400">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold tabular-nums">
-                    {invoice.outstandingAmount > 0.005 ? <span className="text-red-600">{fmtAmountKE(invoice.outstandingAmount)}</span> : <span className="text-slate-400">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${INV_STATUS_BADGE[invoice.status] || INV_STATUS_BADGE_DEFAULT}`}>{invoice.status}</span>
-                  </td>
-                </>
-              )}
-              renderActions={(invoice) => (
-                <div className="flex justify-end gap-1">
-                  <button onClick={() => handleViewInvoice(invoice)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="View Invoice"><FaEye size={12} /></button>
-                  {canExportInvoice && <button onClick={() => handlePrintInvoice(invoice)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Print Invoice"><FaPrint size={12} /></button>}
-                  {canExportInvoice && <button onClick={() => handleDownloadInvoice(invoice)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Download Invoice"><FaDownload size={12} /></button>}
-                  {canDeleteInvoice && <button onClick={() => handleDeleteSingle(invoice)} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800" title="Delete Invoice"><FaTrash size={12} /></button>}
-                  {!tenantId && <button onClick={() => handleViewTenantStatement(invoice.tenantId)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title={`View ${termTenant} Statement`}><FaArrowRight size={12} /></button>}
-                </div>
-              )}
+              renderRow={renderInvoiceRow}
+              renderActions={renderInvoiceActions}
             />
 
             <PaginationBar

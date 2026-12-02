@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import { FaBook, FaCalculator, FaEye, FaPlay, FaSyncAlt } from "react-icons/fa";
@@ -81,6 +81,35 @@ const FixedAssetsDepreciation = () => {
   const activeRows  = useMemo(() => (preview?.preview || []).filter((p) => p.amountDue > 0), [preview]);
   const skippedRows = useMemo(() => (preview?.preview || []).filter((p) => !(p.amountDue > 0)), [preview]);
 
+  const renderDepreciationRow = useCallback((p) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-bold text-[#0B3B2E]">{p.code || "—"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">{p.name}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{p.category || "—"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{methodLabel(p.depreciationMethod)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono text-slate-700">{fmt(p.bookValue)}</td>
+      <td className={`px-3 py-1.5 border-r border-gray-100 text-right font-mono ${p.amountDue > 0 ? "font-semibold text-rose-600" : "text-slate-300"}`}>
+        {p.amountDue > 0 ? fmt(p.amountDue) : "—"}
+      </td>
+      <td className={`px-3 py-1.5 border-r border-gray-100 text-right font-mono ${p.monthsDue > 1 ? "font-bold text-amber-600" : "text-slate-500"}`}>
+        {p.monthsDue > 0 ? p.monthsDue : "—"}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-400">
+        {p.lastDepreciationDate
+          ? new Date(p.lastDepreciationDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })
+          : "Never"}
+      </td>
+      <td className="px-3 py-1.5 text-center">
+        <div className="flex items-center justify-center gap-2">
+          <StatusBadge status={p.amountDue > 0 ? "yes" : "skip"} map={POST_STATUS_MAP} />
+          {p.amountDue > 0 && (
+            <button onClick={() => setGlAsset(p)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="View past GL entries for this asset"><FaBook size={10} /></button>
+          )}
+        </div>
+      </td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-[calc(100dvh-152px)] flex-col overflow-hidden">
@@ -156,34 +185,7 @@ const FixedAssetsDepreciation = () => {
                   <td colSpan={3} />
                 </>
               ) : undefined}
-              renderRow={(p) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-bold text-[#0B3B2E]">{p.code || "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">{p.name}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{p.category || "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{methodLabel(p.depreciationMethod)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono text-slate-700">{fmt(p.bookValue)}</td>
-                  <td className={`px-3 py-1.5 border-r border-gray-100 text-right font-mono ${p.amountDue > 0 ? "font-semibold text-rose-600" : "text-slate-300"}`}>
-                    {p.amountDue > 0 ? fmt(p.amountDue) : "—"}
-                  </td>
-                  <td className={`px-3 py-1.5 border-r border-gray-100 text-right font-mono ${p.monthsDue > 1 ? "font-bold text-amber-600" : "text-slate-500"}`}>
-                    {p.monthsDue > 0 ? p.monthsDue : "—"}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-400">
-                    {p.lastDepreciationDate
-                      ? new Date(p.lastDepreciationDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })
-                      : "Never"}
-                  </td>
-                  <td className="px-3 py-1.5 text-center">
-                    <div className="flex items-center justify-center gap-2">
-                      <StatusBadge status={p.amountDue > 0 ? "yes" : "skip"} map={POST_STATUS_MAP} />
-                      {p.amountDue > 0 && (
-                        <button onClick={() => setGlAsset(p)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="View past GL entries for this asset"><FaBook size={10} /></button>
-                      )}
-                    </div>
-                  </td>
-                </>
-              )}
+              renderRow={renderDepreciationRow}
             />
           )}
 

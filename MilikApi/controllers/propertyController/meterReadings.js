@@ -8,8 +8,10 @@ import Unit from "../../models/Unit.js";
 import Tenant from "../../models/Tenant.js";
 import Utility from "../../models/Utility.js";
 import CompanySettings from "../../models/CompanySettings.js";
-import { createTenantInvoiceRecord } from "./tenantInvoices.js";
+import { createTenantInvoiceRecord, BATCH_INVOICE_RECOMPUTE_JOB } from "./tenantInvoices.js";
 import { resolvePropertyAccountingContext } from "../../services/propertyAccountingService.js";
+import { ensureSystemChartOfAccounts } from "../../services/chartOfAccountsService.js";
+import { enqueueJob } from "../../services/jobQueue.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { getAccessibleCompanyIds } from "../../utils/permissionControl.js";
 import { createError } from "../../utils/error.js";
@@ -907,81 +909,109 @@ export const voidMeterReading = async (req, res, next) => {
   }
 };
 
+// Shared by the single-item route and the batch-bill loop below. The batch loop passes a
+// `batchContext` so createTenantInvoiceRecord reuses one set of property/unit/tenant/account
+// caches across the whole batch instead of every reading cold-resolving its own; see the
+// identical pattern in latePenalties.js's processLatePenalties.
+const performBillMeterReading = async ({ req, readingId, invoiceDate: invoiceDateOverride, dueDate: dueDateOverride, description: descriptionOverride, chartAccountId: chartAccountIdOverride, actorUserId: actorUserIdOverride = null, batchContext = null }) => {
+  const reading = await MeterReading.findById(readingId);
+  if (!reading) {
+    throw createError(404, "Meter reading not found.");
+  }
+
+  ensureReadingAccess(req, reading);
+
+  if (reading.status === "void") {
+    throw createError(400, "Voided meter readings cannot be billed.");
+  }
+
+  if (reading.status === "deleted") {
+    throw createError(400, "Deleted meter readings cannot be billed.");
+  }
+
+  if (reading.status === "billed" || reading.billedInvoice) {
+    throw createError(400, "This meter reading has already been billed.");
+  }
+
+  const accountingContext = await resolvePropertyAccountingContext({
+    propertyId: reading.property,
+    landlordId: null,
+    businessId: reading.business,
+  });
+
+  const activeTenant = await resolveBillableTenantForReading(reading);
+
+  const invoiceDate = normalizeDate(invoiceDateOverride || reading.readingDate || new Date());
+  const dueDate = normalizeDate(dueDateOverride || invoiceDate, invoiceDate);
+
+  const invoiceDescription =
+    descriptionOverride ||
+    `${reading.utilityType} meter reading for ${reading.billingPeriod} (${reading.previousReading} to ${reading.currentReading}, ${reading.unitsConsumed} units @ ${reading.rate})`;
+
+  const creationResult = await createTenantInvoiceRecord({
+    req,
+    payload: {
+      business: String(reading.business),
+      property: String(accountingContext.propertyId),
+      landlord: String(accountingContext.landlordId),
+      tenant: String(activeTenant._id),
+      unit: String(reading.unit),
+      category: "UTILITY_CHARGE",
+      amount: Number(reading.amount || 0),
+      description: invoiceDescription,
+      invoiceDate,
+      dueDate,
+      chartAccountId: chartAccountIdOverride || null,
+      metadata: {
+        includeInLandlordStatement: true,
+        includeInCategoryTotals: true,
+        sourceTransactionType: "meter_reading",
+        meterReadingId: String(reading._id),
+        utilityType: reading.utilityType,
+        meterUtilityType: reading.utilityType,
+        billingPeriod: reading.billingPeriod,
+      },
+    },
+    options: batchContext ? { skipEnsureSystemAccounts: true, deferPostProcessing: true, batchContext } : {},
+  });
+
+  const invoice = batchContext ? creationResult.invoice : creationResult;
+  const touchedAccountIds = batchContext ? creationResult.touchedAccountIds || [] : [];
+
+  const actorUserId = actorUserIdOverride || (await resolveActorUserId(req, { businessId: String(reading.business || "") }));
+  reading.tenant = activeTenant._id;
+  reading.status = "billed";
+  reading.billedInvoice = invoice._id;
+  reading.billedAt = new Date();
+  reading.updatedBy = actorUserId;
+  await reading.save();
+
+  const populatedReading = await populateReadingQuery(MeterReading.findById(reading._id));
+
+  return {
+    reading: populatedReading,
+    invoice,
+    tenantId: String(activeTenant._id),
+    touchedAccountIds,
+    actorUserId,
+  };
+};
+
 export const billMeterReading = async (req, res, next) => {
   try {
-    const reading = await MeterReading.findById(req.params.id);
-    if (!reading) {
-      return next(createError(404, "Meter reading not found."));
-    }
-
-    ensureReadingAccess(req, reading);
-
-    if (reading.status === "void") {
-      return next(createError(400, "Voided meter readings cannot be billed."));
-    }
-
-    if (reading.status === "deleted") {
-      return next(createError(400, "Deleted meter readings cannot be billed."));
-    }
-
-    if (reading.status === "billed" || reading.billedInvoice) {
-      return next(createError(400, "This meter reading has already been billed."));
-    }
-
-    const accountingContext = await resolvePropertyAccountingContext({
-      propertyId: reading.property,
-      landlordId: null,
-      businessId: reading.business,
-    });
-
-    const activeTenant = await resolveBillableTenantForReading(reading);
-
-    const invoiceDate = normalizeDate(req.body.invoiceDate || reading.readingDate || new Date());
-    const dueDate = normalizeDate(req.body.dueDate || invoiceDate, invoiceDate);
-
-    const invoiceDescription =
-      req.body.description ||
-      `${reading.utilityType} meter reading for ${reading.billingPeriod} (${reading.previousReading} to ${reading.currentReading}, ${reading.unitsConsumed} units @ ${reading.rate})`;
-
-    const invoice = await createTenantInvoiceRecord({
+    const result = await performBillMeterReading({
       req,
-      payload: {
-        business: String(reading.business),
-        property: String(accountingContext.propertyId),
-        landlord: String(accountingContext.landlordId),
-        tenant: String(activeTenant._id),
-        unit: String(reading.unit),
-        category: "UTILITY_CHARGE",
-        amount: Number(reading.amount || 0),
-        description: invoiceDescription,
-        invoiceDate,
-        dueDate,
-        chartAccountId: req.body.chartAccountId || null,
-        metadata: {
-          includeInLandlordStatement: true,
-          includeInCategoryTotals: true,
-          sourceTransactionType: "meter_reading",
-          meterReadingId: String(reading._id),
-          utilityType: reading.utilityType,
-          meterUtilityType: reading.utilityType,
-          billingPeriod: reading.billingPeriod,
-        },
-      },
+      readingId: req.params.id,
+      invoiceDate: req.body.invoiceDate,
+      dueDate: req.body.dueDate,
+      description: req.body.description,
+      chartAccountId: req.body.chartAccountId,
     });
-
-    reading.tenant = activeTenant._id;
-    reading.status = "billed";
-    reading.billedInvoice = invoice._id;
-    reading.billedAt = new Date();
-    reading.updatedBy = await resolveActorUserId(req, { businessId: String(reading.business || "") });
-    await reading.save();
-
-    const populatedReading = await populateReadingQuery(MeterReading.findById(reading._id));
 
     return res.status(200).json({
       message: "Meter reading billed successfully.",
-      reading: populatedReading,
-      invoice,
+      reading: result.reading,
+      invoice: result.invoice,
     });
   } catch (err) {
     next(err);
@@ -1042,38 +1072,109 @@ export const billMeterReadingsBatch = async (req, res, next) => {
       return next(createError(400, "At least one meter reading id is required."));
     }
 
-    const readings = await MeterReading.find({ _id: { $in: validIds } }).select("readingDate").lean();
+    const readings = await MeterReading.find({ _id: { $in: validIds } })
+      .select("business property unit tenant readingDate")
+      .lean();
     const readingById = new Map(readings.map((r) => [String(r._id), r]));
 
     const succeeded = [];
     const failed = [];
 
+    // Group by business so one ensureSystemChartOfAccounts + one $in prefetch of property/unit/tenant
+    // docs serves every reading in that company, instead of each reading in the batch cold-resolving
+    // its own accounting context, posting account and tax config the way the single-item route does.
+    const idsByBusiness = new Map();
     for (const readingId of validIds) {
       const readingDoc = readingById.get(readingId);
+      if (!readingDoc) {
+        failed.push({ id: readingId, reason: "Meter reading not found." });
+        continue;
+      }
+      const businessKey = String(readingDoc.business);
+      if (!idsByBusiness.has(businessKey)) idsByBusiness.set(businessKey, []);
+      idsByBusiness.get(businessKey).push(readingId);
+    }
+
+    for (const [businessId, groupIds] of idsByBusiness) {
+      const groupReadings = groupIds.map((id) => readingById.get(id));
+
+      let batchContext = null;
       try {
-        const { statusCode, payload } = await invokeMeterReadingAction({
-          req,
-          handler: billMeterReading,
-          readingId,
-          body: {
+        await ensureSystemChartOfAccounts(businessId);
+        batchContext = {
+          accountingContextCache: new Map(),
+          propertyDocCache: new Map(),
+          unitDocCache: new Map(),
+          tenantDocCache: new Map(),
+          postingAccountCache: new Map(),
+          monthlyInvoiceCache: new Map(),
+          companyTaxConfigCache: new Map(),
+          receivableAccountCache: new Map(),
+        };
+        const uniquePropertyIds = [...new Set(groupReadings.map((r) => String(r.property || "")).filter(Boolean))];
+        const uniqueUnitIds = [...new Set(groupReadings.map((r) => String(r.unit || "")).filter(Boolean))];
+        const uniqueTenantIds = [...new Set(groupReadings.map((r) => String(r.tenant || "")).filter(Boolean))];
+        const [prefetchedProperties, prefetchedUnits, prefetchedTenants] = await Promise.all([
+          uniquePropertyIds.length ? Property.find({ _id: { $in: uniquePropertyIds }, business: businessId }).lean() : [],
+          uniqueUnitIds.length ? Unit.find({ _id: { $in: uniqueUnitIds }, business: businessId }).lean() : [],
+          uniqueTenantIds.length ? Tenant.find({ _id: { $in: uniqueTenantIds }, business: businessId }).lean() : [],
+        ]);
+        prefetchedProperties.forEach((doc) => batchContext.propertyDocCache.set([businessId, String(doc._id)].join(":"), Promise.resolve(doc)));
+        prefetchedUnits.forEach((doc) => batchContext.unitDocCache.set([businessId, String(doc._id)].join(":"), Promise.resolve(doc)));
+        prefetchedTenants.forEach((doc) => batchContext.tenantDocCache.set([businessId, String(doc._id)].join(":"), Promise.resolve(doc)));
+      } catch {
+        // A prefetch hiccup shouldn't fail the whole group — each reading just falls back to resolving cold.
+        batchContext = null;
+      }
+
+      const actorUserId = await resolveActorUserId(req, { businessId }).catch(() => null);
+      const touchedTenantIds = new Set();
+      const touchedAccountIds = new Set();
+
+      for (const readingId of groupIds) {
+        const readingDoc = readingById.get(readingId);
+        try {
+          const result = await performBillMeterReading({
+            req,
+            readingId,
             invoiceDate: readingDoc?.readingDate,
             dueDate: readingDoc?.readingDate,
-          },
-        });
+            actorUserId,
+            batchContext,
+          });
 
-        if (Number(statusCode || 200) >= 400) {
-          failed.push({ id: readingId, reason: payload?.message || payload?.error || "Failed to bill meter reading." });
-          continue;
+          if (result.tenantId) touchedTenantIds.add(result.tenantId);
+          for (const accountId of result.touchedAccountIds || []) {
+            if (accountId) touchedAccountIds.add(accountId);
+          }
+          // Deferred creation skips createTenantInvoiceRecord's own tagged-prepayment auto-apply —
+          // re-run it here, same as autoRentInvoicingService.js/latePenalties.js do for the same reason.
+          if (batchContext && result.tenantId && result.invoice) {
+            try {
+              const { autoApplyPrepayments } = await import("./rentPayment.js");
+              await autoApplyPrepayments({ businessId, tenantId: result.tenantId, invoice: result.invoice, actorId: actorUserId || null });
+            } catch (prepErr) {
+              console.error(`[MeterReadings] prepayment auto-apply failed for tenant ${result.tenantId}:`, prepErr?.message);
+            }
+          }
+
+          succeeded.push({
+            id: readingId,
+            reading: result.reading,
+            invoice: result.invoice,
+            message: "Meter reading billed successfully.",
+          });
+        } catch (error) {
+          failed.push({ id: readingId, reason: error?.message || "Failed to bill meter reading." });
         }
+      }
 
-        succeeded.push({
-          id: readingId,
-          reading: payload?.reading,
-          invoice: payload?.invoice,
-          message: payload?.message || "Meter reading billed successfully.",
-        });
-      } catch (error) {
-        failed.push({ id: readingId, reason: error?.message || "Failed to bill meter reading." });
+      if (batchContext && (touchedTenantIds.size > 0 || touchedAccountIds.size > 0)) {
+        await enqueueJob(
+          BATCH_INVOICE_RECOMPUTE_JOB,
+          { businessId, tenantIds: Array.from(touchedTenantIds), accountIds: Array.from(touchedAccountIds) },
+          { businessId }
+        );
       }
     }
 

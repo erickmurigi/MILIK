@@ -797,6 +797,29 @@ export default function LandlordStatementAllocations() {
     finally { setReallocSaving(false); }
   }, [reallocPanel, reallocReason, reallocValid, reallocRows, reallocAmt, bizId, closeReallocPanel, runSearch]);
 
+  const renderHistoryRow = useCallback((h) => (
+    <>
+      <td className="px-2 py-1 text-[11px] text-slate-500">{fmtDate(h.createdAt)}</td>
+      <td className="px-2 py-1 text-[11px] font-semibold text-slate-800">
+        {h.actor?.firstName ? `${h.actor.firstName} ${h.actor.lastName || ""}`.trim() : h.actor?.username || "-"}
+      </td>
+      <td className="px-2 py-1">
+        <span className={`inline-block  px-1.5 py-px text-[9px] font-bold ${
+          h.action === "booking_date_adjusted" ? "bg-amber-50 text-amber-700 border border-amber-200"
+          : h.action === "prepayment_recognized" ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+          : "bg-blue-50 text-blue-700 border border-blue-200"}`}>
+          {h.action === "booking_date_adjusted" ? "Date Adjusted" : h.action === "prepayment_recognized" ? "Prepayment Recognized" : "Reallocated"}
+        </span>
+      </td>
+      <td className="px-2 py-1 text-[11px] font-mono text-slate-700">{h.targetName || "-"}</td>
+      <td className="px-2 py-1 text-[11px] text-slate-500 max-w-xs truncate" title={h.metadata?.reason || h.message}>
+        {h.action === "prepayment_recognized"
+          ? `Ksh ${fmtKES(h.metadata?.amount)} → ${h.metadata?.invoiceNumber || "invoice"} (held since ${fmtDate(h.metadata?.heldSince)})`
+          : (h.metadata?.reason || "-")}
+      </td>
+    </>
+  ), []);
+
   if (!isMilikAdmin) {
     return (
       <DashboardLayout>
@@ -1020,28 +1043,7 @@ export default function LandlordStatementAllocations() {
                     rowKey="_id"
                     loading={histLoading}
                     empty="No adjustments recorded yet"
-                    renderRow={(h) => (
-                      <>
-                        <td className="px-2 py-1 text-[11px] text-slate-500">{fmtDate(h.createdAt)}</td>
-                        <td className="px-2 py-1 text-[11px] font-semibold text-slate-800">
-                          {h.actor?.firstName ? `${h.actor.firstName} ${h.actor.lastName || ""}`.trim() : h.actor?.username || "-"}
-                        </td>
-                        <td className="px-2 py-1">
-                          <span className={`inline-block  px-1.5 py-px text-[9px] font-bold ${
-                            h.action === "booking_date_adjusted" ? "bg-amber-50 text-amber-700 border border-amber-200"
-                            : h.action === "prepayment_recognized" ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "bg-blue-50 text-blue-700 border border-blue-200"}`}>
-                            {h.action === "booking_date_adjusted" ? "Date Adjusted" : h.action === "prepayment_recognized" ? "Prepayment Recognized" : "Reallocated"}
-                          </span>
-                        </td>
-                        <td className="px-2 py-1 text-[11px] font-mono text-slate-700">{h.targetName || "-"}</td>
-                        <td className="px-2 py-1 text-[11px] text-slate-500 max-w-xs truncate" title={h.metadata?.reason || h.message}>
-                          {h.action === "prepayment_recognized"
-                            ? `Ksh ${fmtKES(h.metadata?.amount)} → ${h.metadata?.invoiceNumber || "invoice"} (held since ${fmtDate(h.metadata?.heldSince)})`
-                            : (h.metadata?.reason || "-")}
-                        </td>
-                      </>
-                    )}
+                    renderRow={renderHistoryRow}
                   />
                   <PaginationBar
                     page={histPage}

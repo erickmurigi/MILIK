@@ -123,6 +123,7 @@ const TRANSACTIONS = [
   ["SalePayment", "Property Sale", "Payments"],
   ["SalePaymentSchedule", "Property Sale", "Payment schedules"],
   ["SaleOffer", "Property Sale", "Offers"],
+  ["SaleInvoice", "Property Sale", "Deal invoices"],
   ["SaleDeal", "Property Sale", "Deals"],
   ["SaleActivity", "Property Sale", "Activities"],
   ["SaleLead", "Property Sale", "Leads"],

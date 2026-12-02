@@ -492,7 +492,7 @@ const TenantAgreements = () => {
     setModalOpen(true);
   };
 
-  const openEditModal = (row) => {
+  const openEditModal = useCallback((row) => {
     setForm({
       _id: row.id,
       agreementNumber: row.agreementNumber,
@@ -511,7 +511,7 @@ const TenantAgreements = () => {
       documentUrl: row.raw?.documentUrl || "",
     });
     setModalOpen(true);
-  };
+  }, []);
 
   const handleTenantChange = (tenantId) => {
     const tenant = tenantsById.get(tenantId) || null;
@@ -586,7 +586,7 @@ const TenantAgreements = () => {
     }
   };
 
-  const handleGenerateDocument = async (row) => {
+  const handleGenerateDocument = useCallback(async (row) => {
     setGeneratingDocId(row.id);
     try {
       const updated = await generateLeaseDocument(dispatch, row.id);
@@ -599,18 +599,18 @@ const TenantAgreements = () => {
     } finally {
       setGeneratingDocId(null);
     }
-  };
+  }, [dispatch]);
 
-  const handleSign = async (row, signedBy) => {
+  const handleSign = useCallback(async (row, signedBy) => {
     try {
       await signLease(dispatch, row.id, { signedBy, business: currentCompany?._id });
       toast.success(`${signedBy === "tenant" ? termTenant : termLandlord} signature recorded.`);
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || "Failed to sign agreement.");
     }
-  };
+  }, [dispatch, currentCompany, termTenant, termLandlord]);
 
-  const handleTerminate = async (row) => {
+  const handleTerminate = useCallback(async (row) => {
     const confirmed = await confirm({ title: "Terminate Agreement", message: `Terminate agreement ${row.agreementNumber}? This action cannot be undone.`, confirmText: "Terminate", isDangerous: true });
     if (!confirmed) return;
 
@@ -625,11 +625,11 @@ const TenantAgreements = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || "Failed to terminate agreement.");
     }
-  };
+  }, [confirm, dispatch, currentCompany]);
 
-  const handleRenew = (row) => {
+  const handleRenew = useCallback((row) => {
     setRenewModal({ open: true, row, newEndDate: formatDateInput(row.endDate), loading: false });
-  };
+  }, []);
 
   const handleRenewConfirm = async () => {
     const { row, newEndDate } = renewModal;
@@ -651,7 +651,7 @@ const TenantAgreements = () => {
     }
   };
 
-  const handleDelete = async (row) => {
+  const handleDelete = useCallback(async (row) => {
     const isAutoCreated = Boolean(row.raw?.autoCreatedFromTenant);
     const message = isAutoCreated
       ? `Delete the auto-generated agreement ${row.agreementNumber} for ${row.tenantName}? Once deleted, the tenant record can be permanently removed.`
@@ -666,7 +666,7 @@ const TenantAgreements = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || "Failed to delete agreement.");
     }
-  };
+  }, [confirm, dispatch]);
 
   const handleBulkDelete = async () => {
     const selectedRows = agreementRows.filter((r) => selectedAgreements.includes(r.id));
@@ -698,6 +698,91 @@ const TenantAgreements = () => {
 
     setSelectedAgreements([]);
   };
+
+  // useCallback-stabilized so they don't defeat MilikTable's own React.memo — every closed-over
+  // value here is itself module-level/stable, a useState setter, or already a useCallback above.
+  const renderAgreementRow = useCallback((row) => {
+    const hasDocument = Boolean(String(row.raw?.documentUrl || "").trim());
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-mono font-bold text-[#0B3B2E]">
+          {toListingCaps(row.agreementNumber)}
+          <span className="ml-2 font-sans font-normal text-gray-500">{getStatusLabel(row.leaseType)}</span>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap">
+          <span className="font-bold text-gray-900">{toListingCaps(row.tenantName)}</span>
+          <span className="ml-2 text-[10px] text-gray-500">{toListingCaps(row.tenantCode || "No code")}</span>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-semibold text-gray-900">
+          {row.propertyCode ? `${row.propertyCode} • ${row.propertyName}` : row.propertyName}
+          {hasDocument && <a href={row.raw.documentUrl} target="_blank" rel="noreferrer" className="ml-2 text-[10px] font-bold uppercase tracking-wide text-[#0B3B2E] underline">Document</a>}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-gray-900">{toListingCaps(row.unitLabel !== "-" ? row.unitLabel : "No unit linked")}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-center">
+          <div className="flex items-center justify-center gap-1.5 whitespace-nowrap" title={[!row.signedByTenant && `${termTenant} unsigned`, !row.signedByLandlord && `${termLandlord} unsigned`].filter(Boolean).join(" · ") || "All parties signed"}>
+          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${getStatusTone(row.status)}`}>{getStatusLabel(row.status)}</span>
+            <span className={`text-[10px] font-bold ${(row.signedByTenant ? 1 : 0) + (row.signedByLandlord ? 1 : 0) === 2 ? "text-slate-900" : "text-slate-500"}`}>{(row.signedByTenant ? 1 : 0) + (row.signedByLandlord ? 1 : 0)}/2 signed</span>
+          </div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-gray-900">{formatDateLabel(row.startDate)}</td>
+        <td className={`px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-bold ${row.isExpiring ? "text-red-700" : "text-gray-900"}`}>
+          {formatDateLabel(row.endDate)}
+          {row.isExpiring && <span className="ml-2 text-[10px] font-semibold">{row.daysToExpiry} day{row.daysToExpiry === 1 ? "" : "s"} left</span>}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-gray-900">{formatCurrency(row.rentAmount)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-gray-900">{formatCurrency(row.depositAmount)}</td>
+      </>
+    );
+  }, [termTenant, termLandlord]);
+
+  const renderAgreementExpanded = useCallback((row) => (
+    <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-4">
+      <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">{termLease} period</span><p className="font-semibold text-slate-900">{formatDateLabel(row.startDate)} → {formatDateLabel(row.endDate)}</p></div>
+      <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">{termRent}</span><p className="font-semibold text-slate-900">{formatCurrency(row.rentAmount)}</p></div>
+      <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Deposit</span><p className="font-semibold text-slate-900">{formatCurrency(row.depositAmount)}</p></div>
+      <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Signature status</span><p className="font-semibold text-slate-900">{termTenant}: {row.signedByTenant ? "Signed" : "Pending"} · {termLandlord}: {row.signedByLandlord ? "Signed" : "Pending"}</p></div>
+    </div>
+  ), [termLease, termRent, termTenant, termLandlord]);
+
+  const renderAgreementActions = useCallback((row) => {
+    const normalizedStatus = String(row.status || "").toLowerCase();
+    const tenantPending = !row.signedByTenant;
+    const landlordPending = !row.signedByLandlord;
+    const isAutoCreated = Boolean(row.raw?.autoCreatedFromTenant);
+    const hasDocument = Boolean(String(row.raw?.documentUrl || "").trim());
+    const canEdit = !["renewed", "terminated", "cancelled"].includes(normalizedStatus);
+    const canSign = !["renewed", "terminated", "cancelled", "expired"].includes(normalizedStatus);
+    const canRenew = ["active", "expired"].includes(normalizedStatus);
+    const canTerminate = ["draft", "pending_signature", "active", "expired"].includes(normalizedStatus);
+    const canDelete = (["draft", "cancelled"].includes(normalizedStatus) && tenantPending && landlordPending) || isAutoCreated;
+    return (
+      <div className="flex items-center gap-1.5">
+        {canEdit && (
+          <button onClick={() => openEditModal(row)} className="inline-flex items-center gap-1 h-6 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50">
+            <FaEdit size={10} /> Edit
+          </button>
+        )}
+        <div className="relative">
+          <button onClick={() => setOpenDropdownId((prev) => (prev === row.id ? null : row.id))} className="inline-flex items-center gap-1 h-6 border border-slate-300 bg-white px-2 text-slate-700 hover:bg-slate-50">
+            <FaEllipsisV size={10} />
+          </button>
+          {openDropdownId === row.id && (
+            <div className="absolute right-0 z-50 mt-1 w-44 overflow-hidden border border-slate-300 bg-white shadow-lg" onClick={(e) => e.stopPropagation()}>
+              <button onClick={() => { handleGenerateDocument(row); setOpenDropdownId(null); }} disabled={generatingDocId === row.id} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60">
+                <FaFilePdf size={11} /> {generatingDocId === row.id ? "Generating…" : hasDocument ? "Regenerate Doc" : "Generate Doc"}
+              </button>
+              {canSign && tenantPending && <button onClick={() => { handleSign(row, "tenant"); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"><FaFileSignature size={11} /> {termTenant} Sign</button>}
+              {canSign && landlordPending && <button onClick={() => { handleSign(row, "landlord"); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"><FaCheck size={11} /> {termLandlord} Sign</button>}
+              {canRenew && <button onClick={() => { handleRenew(row); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"><FaClock size={11} /> Renew</button>}
+              <button onClick={() => { navigate(`/tenant/${row.tenantId}/statement`, { state: { tabTitle: `${row.tenantName} Statement` } }); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"><FaFileContract size={11} /> Statement</button>
+              {canTerminate && <button onClick={() => { handleTerminate(row); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 border-t border-slate-100 px-3 py-2 text-left text-xs font-semibold text-red-700 transition hover:bg-red-50"><FaTimes size={11} /> Terminate</button>}
+              {canDelete && <button onClick={() => { handleDelete(row); setOpenDropdownId(null); }} className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold transition ${isAutoCreated ? "text-red-700 hover:bg-red-50 border-t border-slate-100" : "text-slate-600 hover:bg-slate-50"}`}><FaTrash size={11} /> {isAutoCreated ? "Delete (Wrong Add)" : "Delete"}</button>}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }, [openDropdownId, generatingDocId, termTenant, termLandlord, openEditModal, handleGenerateDocument, handleSign, handleRenew, handleTerminate, handleDelete, navigate]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -792,86 +877,9 @@ const TenantAgreements = () => {
               onCheckRow={(row) => toggleAgreementSelect(row.id)}
               onRowClick={(row) => toggleAgreementSelect(row.id)}
               isSelected={(row) => selectedAgreementsSet.has(row.id)}
-              renderRow={(row) => {
-                const hasDocument = Boolean(String(row.raw?.documentUrl || "").trim());
-                return (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-mono font-bold text-[#0B3B2E]">
-                      {toListingCaps(row.agreementNumber)}
-                      <span className="ml-2 font-sans font-normal text-gray-500">{getStatusLabel(row.leaseType)}</span>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap">
-                      <span className="font-bold text-gray-900">{toListingCaps(row.tenantName)}</span>
-                      <span className="ml-2 text-[10px] text-gray-500">{toListingCaps(row.tenantCode || "No code")}</span>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-semibold text-gray-900">
-                      {row.propertyCode ? `${row.propertyCode} • ${row.propertyName}` : row.propertyName}
-                      {hasDocument && <a href={row.raw.documentUrl} target="_blank" rel="noreferrer" className="ml-2 text-[10px] font-bold uppercase tracking-wide text-[#0B3B2E] underline">Document</a>}
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-gray-900">{toListingCaps(row.unitLabel !== "-" ? row.unitLabel : "No unit linked")}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                      <div className="flex items-center justify-center gap-1.5 whitespace-nowrap" title={[!row.signedByTenant && `${termTenant} unsigned`, !row.signedByLandlord && `${termLandlord} unsigned`].filter(Boolean).join(" · ") || "All parties signed"}>
-                      <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${getStatusTone(row.status)}`}>{getStatusLabel(row.status)}</span>
-                        <span className={`text-[10px] font-bold ${(row.signedByTenant ? 1 : 0) + (row.signedByLandlord ? 1 : 0) === 2 ? "text-slate-900" : "text-slate-500"}`}>{(row.signedByTenant ? 1 : 0) + (row.signedByLandlord ? 1 : 0)}/2 signed</span>
-                      </div>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-gray-900">{formatDateLabel(row.startDate)}</td>
-                    <td className={`px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-bold ${row.isExpiring ? "text-red-700" : "text-gray-900"}`}>
-                      {formatDateLabel(row.endDate)}
-                      {row.isExpiring && <span className="ml-2 text-[10px] font-semibold">{row.daysToExpiry} day{row.daysToExpiry === 1 ? "" : "s"} left</span>}
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-gray-900">{formatCurrency(row.rentAmount)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-gray-900">{formatCurrency(row.depositAmount)}</td>
-                  </>
-                );
-              }}
-              renderExpanded={(row) => (
-                <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-4">
-                  <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">{termLease} period</span><p className="font-semibold text-slate-900">{formatDateLabel(row.startDate)} → {formatDateLabel(row.endDate)}</p></div>
-                  <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">{termRent}</span><p className="font-semibold text-slate-900">{formatCurrency(row.rentAmount)}</p></div>
-                  <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Deposit</span><p className="font-semibold text-slate-900">{formatCurrency(row.depositAmount)}</p></div>
-                  <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Signature status</span><p className="font-semibold text-slate-900">{termTenant}: {row.signedByTenant ? "Signed" : "Pending"} · {termLandlord}: {row.signedByLandlord ? "Signed" : "Pending"}</p></div>
-                </div>
-              )}
-              renderActions={(row) => {
-                const normalizedStatus = String(row.status || "").toLowerCase();
-                const tenantPending = !row.signedByTenant;
-                const landlordPending = !row.signedByLandlord;
-                const isAutoCreated = Boolean(row.raw?.autoCreatedFromTenant);
-                const hasDocument = Boolean(String(row.raw?.documentUrl || "").trim());
-                const canEdit = !["renewed", "terminated", "cancelled"].includes(normalizedStatus);
-                const canSign = !["renewed", "terminated", "cancelled", "expired"].includes(normalizedStatus);
-                const canRenew = ["active", "expired"].includes(normalizedStatus);
-                const canTerminate = ["draft", "pending_signature", "active", "expired"].includes(normalizedStatus);
-                const canDelete = (["draft", "cancelled"].includes(normalizedStatus) && tenantPending && landlordPending) || isAutoCreated;
-                return (
-                  <div className="flex items-center gap-1.5">
-                    {canEdit && (
-                      <button onClick={() => openEditModal(row)} className="inline-flex items-center gap-1 h-6 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50">
-                        <FaEdit size={10} /> Edit
-                      </button>
-                    )}
-                    <div className="relative">
-                      <button onClick={() => setOpenDropdownId((prev) => (prev === row.id ? null : row.id))} className="inline-flex items-center gap-1 h-6 border border-slate-300 bg-white px-2 text-slate-700 hover:bg-slate-50">
-                        <FaEllipsisV size={10} />
-                      </button>
-                      {openDropdownId === row.id && (
-                        <div className="absolute right-0 z-50 mt-1 w-44 overflow-hidden border border-slate-300 bg-white shadow-lg" onClick={(e) => e.stopPropagation()}>
-                          <button onClick={() => { handleGenerateDocument(row); setOpenDropdownId(null); }} disabled={generatingDocId === row.id} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60">
-                            <FaFilePdf size={11} /> {generatingDocId === row.id ? "Generating…" : hasDocument ? "Regenerate Doc" : "Generate Doc"}
-                          </button>
-                          {canSign && tenantPending && <button onClick={() => { handleSign(row, "tenant"); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"><FaFileSignature size={11} /> {termTenant} Sign</button>}
-                          {canSign && landlordPending && <button onClick={() => { handleSign(row, "landlord"); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"><FaCheck size={11} /> {termLandlord} Sign</button>}
-                          {canRenew && <button onClick={() => { handleRenew(row); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"><FaClock size={11} /> Renew</button>}
-                          <button onClick={() => { navigate(`/tenant/${row.tenantId}/statement`, { state: { tabTitle: `${row.tenantName} Statement` } }); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-50"><FaFileContract size={11} /> Statement</button>
-                          {canTerminate && <button onClick={() => { handleTerminate(row); setOpenDropdownId(null); }} className="flex w-full items-center gap-2 border-t border-slate-100 px-3 py-2 text-left text-xs font-semibold text-red-700 transition hover:bg-red-50"><FaTimes size={11} /> Terminate</button>}
-                          {canDelete && <button onClick={() => { handleDelete(row); setOpenDropdownId(null); }} className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold transition ${isAutoCreated ? "text-red-700 hover:bg-red-50 border-t border-slate-100" : "text-slate-600 hover:bg-slate-50"}`}><FaTrash size={11} /> {isAutoCreated ? "Delete (Wrong Add)" : "Delete"}</button>}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              }}
+              renderRow={renderAgreementRow}
+              renderExpanded={renderAgreementExpanded}
+              renderActions={renderAgreementActions}
             />
 
             <PaginationBar

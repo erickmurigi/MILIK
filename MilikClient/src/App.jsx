@@ -8,7 +8,7 @@ import { getAccessibleCompanies, refreshAccessToken } from "./redux/apiCalls";
 import { refreshCompanySettings } from "./redux/companySettingsRedux";
 import useInactivityLogout from "./hooks/useInactivityLogout";
 import { clearClientSessionStorage } from "./utils/sessionCleanup";
-import { hasSessionTimedOut } from "./utils/sessionTimeout";
+import { hasSessionTimedOut, getLastActivityAt, SIGNOUT_BROADCAST_KEY } from "./utils/sessionTimeout";
 import "./App.css";
 import { checkUserModuleAccess, hasCompanyPermission } from "./utils/permissions";
 import { selectCurrentUser, selectCurrentCompany } from "./redux/selectors";
@@ -366,11 +366,18 @@ const isTokenExpired = (token) => {
   return Date.now() >= Number(payload.exp) * 1000;
 };
 
-const clearExpiredStoredSession = () => {
+// reason: "inactive" (idle too long while the page wasn't running — e.g. the computer slept) or
+// "expired" (the login itself ran out). Recorded for the login page after the clear, which wipes
+// sessionStorage; the last activity time is read before it is cleared.
+const clearExpiredStoredSession = (reason = "expired") => {
+  const lastActivityAt = getLastActivityAt();
   clearClientSessionStorage();
   EXTRA_SESSION_KEYS.forEach((key) => {
     try { localStorage.removeItem(key); } catch { /* ignore */ }
   });
+  try {
+    sessionStorage.setItem("milik_signout_notice", JSON.stringify({ reason, lastActivityAt: lastActivityAt || null }));
+  } catch { /* storage blocked: no notice */ }
 };
 
 const getStoredAuthSession = () => {
@@ -379,7 +386,7 @@ const getStoredAuthSession = () => {
 
   const user = getStoredUser();
   if (hasSessionTimedOut()) {
-    clearExpiredStoredSession();
+    clearExpiredStoredSession("inactive");
     return { token: null, user: null };
   }
   if (isTokenExpired(token)) {
@@ -666,7 +673,15 @@ function App() {
     const handleStorageChange = (event) => {
       if (event.key !== "milik_token") return;
       if (!event.newValue) {
+        // Why: the tab that timed out leaves its reason in localStorage (fresh = under a minute old);
+        // otherwise someone signed out in another tab.
+        let notice = JSON.stringify({ reason: "elsewhere" });
+        try {
+          const shared = localStorage.getItem(SIGNOUT_BROADCAST_KEY);
+          if (shared && Date.now() - Number(JSON.parse(shared).at) < 60_000) notice = shared;
+        } catch { /* ignore */ }
         clearClientSessionStorage();
+        try { sessionStorage.setItem("milik_signout_notice", notice); } catch { /* ignore */ }
         dispatch(logoutSuccess());
         if (!window.location.pathname.startsWith("/login")) {
           window.location.replace("/login");

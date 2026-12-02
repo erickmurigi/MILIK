@@ -61,6 +61,7 @@ const InvoiceDetail = () => {
       reload();
     } catch (err) {
       toast.error(apiError(err));
+      reload(); // a failed email can still have posted a draft
     }
   };
   const pdf = async (preview) => {

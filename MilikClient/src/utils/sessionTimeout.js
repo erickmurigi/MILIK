@@ -1,4 +1,6 @@
 export const SESSION_LAST_ACTIVITY_KEY = "milik_last_activity_at";
+// Why the last sign-out happened, shared so every open tab can show it (see useInactivityLogout).
+export const SIGNOUT_BROADCAST_KEY = "milik_signout_broadcast";
 // Default timeout for modules with no shorter tier of their own (currently: Car Wash only —
 // a lower-risk, high-throughput, till-side module where frequent re-logins would be disruptive).
 export const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 60 minutes

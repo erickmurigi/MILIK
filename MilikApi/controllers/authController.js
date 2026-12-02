@@ -922,8 +922,13 @@ export const switchCompany = async (req, res, next) => {
       return next(createError(404, "Company not found"));
     }
 
-    if ((targetCompany.isActive === false || String(targetCompany.accountStatus || "").toLowerCase() === "archived") && !isSystemAdminUser(req.user)) {
-      return next(createError(403, "This company is not active and cannot be selected. Contact Milik/System Admin."));
+    // `isActive` is a billing/reporting classification, not a reliable "disable this company" switch —
+    // a company can legitimately be isActive:false while still fully operational (see the Monthly
+    // Revenue audit this flag caused), and neither loginUser nor the CompanySwitcher UI gates on it
+    // (both key off `locked` only). Gating here too made switching into such a company 403 with a
+    // confusing error even though the UI showed it as selectable. `archived` stays a real gate.
+    if (String(targetCompany.accountStatus || "").toLowerCase() === "archived" && !isSystemAdminUser(req.user)) {
+      return next(createError(403, "This company has been archived and cannot be selected. Contact Milik/System Admin."));
     }
 
     if (targetCompany.locked && !isSystemAdminUser(req.user)) {

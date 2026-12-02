@@ -264,14 +264,14 @@ const LedgerAccountActivity = () => {
   };
 
   // ── Move / reclassify (the account list loads only when needed) ──
-  const openMove = (entry) => {
+  const openMove = useCallback((entry) => {
     setMoveModal({ open: true, entry, newAccountId: "", reason: `Move from ${account?.code} ${account?.name}` });
     if (!moveAccounts) {
       getChartOfAccounts({ business: businessId })
         .then((list) => setMoveAccounts(Array.isArray(list) ? list : []))
         .catch(() => setMoveAccounts([]));
     }
-  };
+  }, [account, moveAccounts, businessId]);
   const moveOptions = useMemo(
     () => (moveAccounts || [])
       .filter((a) => a?._id !== accountId && a?.isPosting !== false && !a?.isHeader && a?.isActive !== false)
@@ -299,11 +299,11 @@ const LedgerAccountActivity = () => {
     }
   };
 
-  const openSource = (entry) => {
+  const openSource = useCallback((entry) => {
     const target = sourcePage(entry);
     if (!target) { toast.info(`No page configured for "${entry?.sourceTransactionType}"`); return; }
     navigate(typeof target[0] === "function" ? target[0](entry.sourceTransactionId) : target[0]);
-  };
+  }, [navigate]);
 
   // Print every entry for the current filters, not just the page on screen.
   const handlePrint = async () => {
@@ -351,6 +351,70 @@ const LedgerAccountActivity = () => {
 
   const type = account?.type;
   const closing = Number(data?.closingBalance || 0);
+
+  const renderLedgerRow = useCallback((entry) => {
+    const badge = auditBadge(entry);
+    const balance = entry.runningBalance;
+    return (
+      <>
+        <td className="whitespace-nowrap border-r border-gray-100 px-3 py-1 font-medium text-slate-700">{fmtDate(entry.transactionDate)}</td>
+        <td className="border-r border-gray-100 px-3 py-1">
+          <span className="bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">{shortRef(entry.sourceTransactionId || entry._id)}</span>
+        </td>
+        <td className="whitespace-nowrap border-r border-gray-100 px-3 py-1 text-slate-700">{sourceLabel(entry)}</td>
+        <td className="max-w-xs border-r border-gray-100 px-3 py-1 text-slate-600">
+          <p className="truncate" title={entry.displayNarration || ""}>{entry.displayNarration || entry.notes || entry.category || "—"}</p>
+          {(entry?.reversalOf || entry?.reversedByEntry) && (
+            <p className="truncate font-mono text-[10px] text-slate-400">
+              {entry?.reversalOf ? `↩ reversal of ${shortRef(entry.reversalOf)}` : `↩ reversed by ${entry?.reversedByUserName || shortRef(entry.reversedByEntry)}`}
+            </p>
+          )}
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1 text-right font-semibold tabular-nums">
+          {entry.debit ? <span className="text-slate-900">{formatMoney(entry.debit)}</span> : <span className="text-slate-300">—</span>}
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1 text-right font-semibold tabular-nums">
+          {entry.credit ? <span className="text-slate-900">{formatMoney(entry.credit)}</span> : <span className="text-slate-300">—</span>}
+        </td>
+        <td className={`whitespace-nowrap border-r border-gray-100 px-3 py-1 text-right font-bold tabular-nums ${balance !== null && balance < -0.005 ? "text-rose-700" : "text-slate-800"}`}>
+          {balance === null ? <span className="text-slate-300">—</span> : sided(type, balance)}
+        </td>
+        <td className="border-r border-gray-100 px-3 py-1">
+          <span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-bold uppercase ${badge.cls}`}>{badge.label}</span>
+        </td>
+        <td className="whitespace-nowrap border-r border-gray-100 px-3 py-1 text-[10px] text-slate-600">{entry.createdByName || ""}</td>
+      </>
+    );
+  }, [type]);
+
+  const renderLedgerActions = useCallback((entry) => {
+    const target = entry.sourceTransactionId ? sourcePage(entry) : null;
+    const canReverse = canManage && !entry?.isReversalEntry && !entry?.isReversedOriginal && !entry?.reversedByEntry
+      && ["rent_payment", "tenant_invoice"].includes(String(entry?.sourceTransactionType || "").toLowerCase());
+    return (
+      <div className="flex items-center justify-end gap-1">
+        {target && (
+          <button type="button" onClick={() => openSource(entry)} title={`Source: ${entry.sourceTransactionType}`}
+            className="h-6 border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">
+            {target[1] === "Open" ? "Open" : `→ ${target[1]}`}
+          </button>
+        )}
+        {canManage && !entry?.isReversalEntry && !entry?.isReversedOriginal && (
+          <button type="button" onClick={() => openMove(entry)}
+            className="flex h-6 items-center gap-1 bg-[#0B3B2E] px-2 text-[10px] font-bold text-white hover:bg-[#0A3127]">
+            <FaExchangeAlt size={8} /> Move
+          </button>
+        )}
+        {canReverse && (
+          <button type="button" disabled={actingKey === `${entry._id}:reverse`}
+            onClick={() => setReverseModal({ open: true, entry, reason: "", loading: false })}
+            className="flex h-6 items-center gap-1 bg-rose-600 px-2 text-[10px] font-bold text-white hover:bg-rose-700 disabled:opacity-60">
+            <FaTrashAlt size={8} /> {String(entry.sourceTransactionType).toLowerCase() === "tenant_invoice" ? "Delete" : "Reverse"}
+          </button>
+        )}
+      </div>
+    );
+  }, [canManage, actingKey, openSource, openMove]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -431,68 +495,8 @@ const LedgerAccountActivity = () => {
             empty="No ledger entries for the selected period and filters."
             minWidth="1200px"
             rowClassName={(entry) => (entry?.isReversalEntry ? "!bg-blue-50/40" : entry?.isReversedOriginal ? "!bg-amber-50/40" : "")}
-            renderRow={(entry) => {
-              const badge = auditBadge(entry);
-              const balance = entry.runningBalance;
-              return (
-                <>
-                  <td className="whitespace-nowrap border-r border-gray-100 px-3 py-1 font-medium text-slate-700">{fmtDate(entry.transactionDate)}</td>
-                  <td className="border-r border-gray-100 px-3 py-1">
-                    <span className="bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">{shortRef(entry.sourceTransactionId || entry._id)}</span>
-                  </td>
-                  <td className="whitespace-nowrap border-r border-gray-100 px-3 py-1 text-slate-700">{sourceLabel(entry)}</td>
-                  <td className="max-w-xs border-r border-gray-100 px-3 py-1 text-slate-600">
-                    <p className="truncate" title={entry.displayNarration || ""}>{entry.displayNarration || entry.notes || entry.category || "—"}</p>
-                    {(entry?.reversalOf || entry?.reversedByEntry) && (
-                      <p className="truncate font-mono text-[10px] text-slate-400">
-                        {entry?.reversalOf ? `↩ reversal of ${shortRef(entry.reversalOf)}` : `↩ reversed by ${entry?.reversedByUserName || shortRef(entry.reversedByEntry)}`}
-                      </p>
-                    )}
-                  </td>
-                  <td className="border-r border-gray-100 px-3 py-1 text-right font-semibold tabular-nums">
-                    {entry.debit ? <span className="text-slate-900">{formatMoney(entry.debit)}</span> : <span className="text-slate-300">—</span>}
-                  </td>
-                  <td className="border-r border-gray-100 px-3 py-1 text-right font-semibold tabular-nums">
-                    {entry.credit ? <span className="text-slate-900">{formatMoney(entry.credit)}</span> : <span className="text-slate-300">—</span>}
-                  </td>
-                  <td className={`whitespace-nowrap border-r border-gray-100 px-3 py-1 text-right font-bold tabular-nums ${balance !== null && balance < -0.005 ? "text-rose-700" : "text-slate-800"}`}>
-                    {balance === null ? <span className="text-slate-300">—</span> : sided(type, balance)}
-                  </td>
-                  <td className="border-r border-gray-100 px-3 py-1">
-                    <span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-bold uppercase ${badge.cls}`}>{badge.label}</span>
-                  </td>
-                  <td className="whitespace-nowrap border-r border-gray-100 px-3 py-1 text-[10px] text-slate-600">{entry.createdByName || ""}</td>
-                </>
-              );
-            }}
-            renderActions={(entry) => {
-              const target = entry.sourceTransactionId ? sourcePage(entry) : null;
-              const canReverse = canManage && !entry?.isReversalEntry && !entry?.isReversedOriginal && !entry?.reversedByEntry
-                && ["rent_payment", "tenant_invoice"].includes(String(entry?.sourceTransactionType || "").toLowerCase());
-              return (
-                <div className="flex items-center justify-end gap-1">
-                  {target && (
-                    <button type="button" onClick={() => openSource(entry)} title={`Source: ${entry.sourceTransactionType}`}
-                      className="h-6 border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">
-                      {target[1] === "Open" ? "Open" : `→ ${target[1]}`}
-                    </button>
-                  )}
-                  {canManage && !entry?.isReversalEntry && !entry?.isReversedOriginal && (
-                    <button type="button" onClick={() => openMove(entry)}
-                      className="flex h-6 items-center gap-1 bg-[#0B3B2E] px-2 text-[10px] font-bold text-white hover:bg-[#0A3127]">
-                      <FaExchangeAlt size={8} /> Move
-                    </button>
-                  )}
-                  {canReverse && (
-                    <button type="button" disabled={actingKey === `${entry._id}:reverse`}
-                      onClick={() => setReverseModal({ open: true, entry, reason: "", loading: false })}
-                      className="flex h-6 items-center gap-1 bg-rose-600 px-2 text-[10px] font-bold text-white hover:bg-rose-700 disabled:opacity-60">
-                      <FaTrashAlt size={8} /> {String(entry.sourceTransactionType).toLowerCase() === "tenant_invoice" ? "Delete" : "Reverse"}
-                    </button>
-                  )}
-                </div>
-              );
-            }}
+            renderRow={renderLedgerRow}
+            renderActions={renderLedgerActions}
           />
 
           <PaginationBar

@@ -711,7 +711,7 @@ const PaymentVouchers = () => {
     navigate("/accounts/payment-vouchers/new");
   };
 
-  const openEdit = (voucher) => {
+  const openEdit = useCallback((voucher) => {
     setEditingVoucherId(voucher._id);
     setForm({
       category: voucher.category || "landlord_maintenance",
@@ -744,7 +744,7 @@ const PaymentVouchers = () => {
       sourceRequisitionNo: voucher.sourceRequisitionNo || "",
     });
     setShowModal(true);
-  };
+  }, []);
 
   const validateForm = () => {
     if (selectedCategoryMeta?.propertyRequired && !form.propertyId) return "Property is required for this voucher category";
@@ -816,7 +816,7 @@ const PaymentVouchers = () => {
     }
   };
 
-  const updateStatus = async (voucher, status, overrideSettlementId = null) => {
+  const updateStatus = useCallback(async (voucher, status, overrideSettlementId = null) => {
     const id = voucher?._id;
     if (!id) return;
 
@@ -840,7 +840,7 @@ const PaymentVouchers = () => {
     } finally {
       setRowActionKey("");
     }
-  };
+  }, [currentCompany?._id]);
 
   const confirmPendingPay = async () => {
     if (!pendingPaySettlementId) return toast.warning("Please select a settlement account");
@@ -849,7 +849,7 @@ const PaymentVouchers = () => {
     await updateStatus(voucher, "paid", pendingPaySettlementId);
   };
 
-  const removeVoucher = async (voucher) => {
+  const removeVoucher = useCallback(async (voucher) => {
     if (!await confirm({ title: "Delete Voucher", message: `Delete voucher ${voucher?.voucherNo || ""}?`, confirmText: "Delete", isDangerous: true })) return;
     setRowActionKey(`${voucher._id}:delete`);
     try {
@@ -862,9 +862,9 @@ const PaymentVouchers = () => {
     } finally {
       setRowActionKey("");
     }
-  };
+  }, [confirm, currentCompany?._id]);
 
-  const handlePrintVoucher = (voucher) => {
+  const handlePrintVoucher = useCallback((voucher) => {
     const catLabel = categories.find((c) => c.value === voucher.category)?.label || voucher.category || "—";
     const preparedByName = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "Milik Admin";
     const STATUS_TONE = { draft: "warning", approved: "info", paid: "success", reversed: "danger" };
@@ -895,9 +895,9 @@ const PaymentVouchers = () => {
       preparedBy: preparedByName,
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
-  };
+  }, [categories, currentUser, currentCompany]);
 
-  const downloadVoucherPdf = async (voucher) => {
+  const downloadVoucherPdf = useCallback(async (voucher) => {
     try {
       const response = await adminRequests.get(`/payment-vouchers/${voucher._id}/pdf`, {
         params: { business: currentCompany?._id, company: currentCompany?._id },
@@ -914,7 +914,7 @@ const PaymentVouchers = () => {
     } catch {
       toast.error("Failed to download PDF");
     }
-  };
+  }, [currentCompany?._id]);
 
   const toggleSelect = (id) => setSelectedIds((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]);
   const toggleSelectAll = () => setSelectedIds((prev) => prev.length === filtered.length ? [] : filtered.map((voucher) => voucher._id));
@@ -936,6 +936,42 @@ const PaymentVouchers = () => {
     if (failed.length) toast.error(`${selectedRows.length - failed.length} removed, ${failed.length} failed — ${failed[0]}`);
     else toast.success("Selected vouchers removed");
   };
+
+  const renderVoucherRow = useCallback((voucher) => {
+    const isOverdue = voucher.dueDate && voucher.status !== "paid" && voucher.status !== "reversed" && new Date(voucher.dueDate) < new Date();
+    return (
+      <>
+        <td className="px-3 py-1 border-r border-gray-100 font-bold text-slate-900 whitespace-nowrap" title={voucher.narration || ""}>{voucher.voucherNo}</td>
+        <td className="px-3 py-1 border-r border-gray-100 text-slate-600 max-w-[110px] truncate">{isRawObjectId(voucher.reference) ? "—" : voucher.reference || "—"}</td>
+        <td className="px-3 py-1 border-r border-gray-100 text-slate-700 max-w-[160px] truncate">{categories.find((c) => c.value === voucher.category)?.label || voucher.category}</td>
+        <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900 max-w-[160px] truncate">{voucher.payeeDisplay || "—"}</td>
+        <td className="px-3 py-1 border-r border-gray-100 text-slate-700 max-w-[140px] truncate">{voucher.propertyName || "—"}</td>
+        <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-slate-900">{Number(voucher.amount || 0).toLocaleString()}</td>
+        <td className={`px-3 py-1 border-r border-gray-100 whitespace-nowrap ${isOverdue ? "text-red-600 font-semibold" : "text-slate-700"}`}>{voucher.dueDate ? new Date(voucher.dueDate).toLocaleDateString("en-GB") : "—"}{isOverdue && <span className="ml-1 text-[9px] font-bold">OVERDUE</span>}</td>
+        <td className="px-3 py-1 border-r border-gray-100 text-slate-700 whitespace-nowrap">{voucher.paidDate ? new Date(voucher.paidDate).toLocaleDateString("en-GB") : "—"}</td>
+        <td className="px-3 py-1 border-r border-gray-100 text-center">
+          <span className={`inline-flex border px-2 py-0.5 text-[10px] font-bold ${statusColors[voucher.status] || statusColors.draft}`}>{voucher.status}</span>
+        </td>
+      </>
+    );
+  }, [categories]);
+
+  const renderVoucherActions = useCallback((voucher) => {
+    const isBusy = (action) => rowActionKey === `${voucher._id}:${action}`;
+    const btn = "p-1 text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-40";
+    return (
+      <div className="flex justify-end gap-0.5">
+        <button onClick={() => setGlVoucher(voucher)} className={btn} title="View GL Entries"><FaBook size={11} /></button>
+        <button onClick={() => handlePrintVoucher(voucher)} className={btn} title="Print"><FaPrint size={11} /></button>
+        <button onClick={() => downloadVoucherPdf(voucher)} className={btn} title="Download PDF"><FaFilePdf size={11} /></button>
+        {voucher.status === "draft" && canUpdateVoucher && <button onClick={() => openEdit(voucher)} className={btn} title="Edit"><FaEdit size={11} /></button>}
+        {voucher.status === "draft" && canApproveVoucher && <button onClick={() => updateStatus(voucher, "approved")} disabled={!!rowActionKey} className={btn} title={isBusy("approved") ? "Working…" : "Approve"}><FaCheck size={11} /></button>}
+        {(voucher.status === "draft" || voucher.status === "approved") && canUpdateVoucher && <button onClick={() => updateStatus(voucher, "paid")} disabled={!!rowActionKey} className={btn} title={isBusy("paid") ? "Working…" : "Mark Paid"}><FaSave size={11} /></button>}
+        {voucher.status !== "reversed" && canReverseVoucher && <button onClick={() => updateStatus(voucher, "reversed")} disabled={!!rowActionKey} className={btn} title={isBusy("reversed") ? "Working…" : "Reverse"}><FaUndo size={11} /></button>}
+        {canDeleteVoucher && <button onClick={() => removeVoucher(voucher)} disabled={!!rowActionKey} className="p-1 text-rose-600 hover:bg-rose-50 disabled:opacity-40" title={isBusy("delete") ? "Working…" : "Delete"}><FaTrash size={11} /></button>}
+      </div>
+    );
+  }, [rowActionKey, handlePrintVoucher, downloadVoucherPdf, canUpdateVoucher, openEdit, canApproveVoucher, updateStatus, canReverseVoucher, canDeleteVoucher, removeVoucher]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -1540,40 +1576,8 @@ const PaymentVouchers = () => {
               isChecked={(voucher) => selectedIds.includes(voucher._id)}
               isSelected={(voucher) => selectedIds.includes(voucher._id)}
               onCheckRow={(voucher) => toggleSelect(voucher._id)}
-              renderRow={(voucher) => {
-                const isOverdue = voucher.dueDate && voucher.status !== "paid" && voucher.status !== "reversed" && new Date(voucher.dueDate) < new Date();
-                return (
-                  <>
-                    <td className="px-3 py-1 border-r border-gray-100 font-bold text-slate-900 whitespace-nowrap" title={voucher.narration || ""}>{voucher.voucherNo}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-600 max-w-[110px] truncate">{isRawObjectId(voucher.reference) ? "—" : voucher.reference || "—"}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700 max-w-[160px] truncate">{categories.find((c) => c.value === voucher.category)?.label || voucher.category}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900 max-w-[160px] truncate">{voucher.payeeDisplay || "—"}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700 max-w-[140px] truncate">{voucher.propertyName || "—"}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-slate-900">{Number(voucher.amount || 0).toLocaleString()}</td>
-                    <td className={`px-3 py-1 border-r border-gray-100 whitespace-nowrap ${isOverdue ? "text-red-600 font-semibold" : "text-slate-700"}`}>{voucher.dueDate ? new Date(voucher.dueDate).toLocaleDateString("en-GB") : "—"}{isOverdue && <span className="ml-1 text-[9px] font-bold">OVERDUE</span>}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700 whitespace-nowrap">{voucher.paidDate ? new Date(voucher.paidDate).toLocaleDateString("en-GB") : "—"}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-center">
-                      <span className={`inline-flex border px-2 py-0.5 text-[10px] font-bold ${statusColors[voucher.status] || statusColors.draft}`}>{voucher.status}</span>
-                    </td>
-                  </>
-                );
-              }}
-              renderActions={(voucher) => {
-                const isBusy = (action) => rowActionKey === `${voucher._id}:${action}`;
-                const btn = "p-1 text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-40";
-                return (
-                  <div className="flex justify-end gap-0.5">
-                    <button onClick={() => setGlVoucher(voucher)} className={btn} title="View GL Entries"><FaBook size={11} /></button>
-                    <button onClick={() => handlePrintVoucher(voucher)} className={btn} title="Print"><FaPrint size={11} /></button>
-                    <button onClick={() => downloadVoucherPdf(voucher)} className={btn} title="Download PDF"><FaFilePdf size={11} /></button>
-                    {voucher.status === "draft" && canUpdateVoucher && <button onClick={() => openEdit(voucher)} className={btn} title="Edit"><FaEdit size={11} /></button>}
-                    {voucher.status === "draft" && canApproveVoucher && <button onClick={() => updateStatus(voucher, "approved")} disabled={!!rowActionKey} className={btn} title={isBusy("approved") ? "Working…" : "Approve"}><FaCheck size={11} /></button>}
-                    {(voucher.status === "draft" || voucher.status === "approved") && canUpdateVoucher && <button onClick={() => updateStatus(voucher, "paid")} disabled={!!rowActionKey} className={btn} title={isBusy("paid") ? "Working…" : "Mark Paid"}><FaSave size={11} /></button>}
-                    {voucher.status !== "reversed" && canReverseVoucher && <button onClick={() => updateStatus(voucher, "reversed")} disabled={!!rowActionKey} className={btn} title={isBusy("reversed") ? "Working…" : "Reverse"}><FaUndo size={11} /></button>}
-                    {canDeleteVoucher && <button onClick={() => removeVoucher(voucher)} disabled={!!rowActionKey} className="p-1 text-rose-600 hover:bg-rose-50 disabled:opacity-40" title={isBusy("delete") ? "Working…" : "Delete"}><FaTrash size={11} /></button>}
-                  </div>
-                );
-              }}
+              renderRow={renderVoucherRow}
+              renderActions={renderVoucherActions}
             />
             <PaginationBar
               page={currentPage}

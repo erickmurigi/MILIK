@@ -5,6 +5,7 @@ import {
   isEmailEnabled,
 } from "../../../utils/smtpMailer.js";
 import { getPrimaryEmailProfile, getRawEmailProfiles } from "../../../utils/companyModules.js";
+import { buildPaymentInstructions } from "./clientInvoicePdfService.js";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -48,26 +49,55 @@ const resolveEmailProfile = (company) => {
 
 // ─── Invoice email ───────────────────────────────────────────────────────────
 
+// Who gets a client's invoices: the client's own email plus contact persons marked "to" go in To,
+// contacts marked "cc" in Cc (the same people payment reminders go to).
+export const invoiceEmailRecipients = (client) => {
+  const norm = (e) => String(e || "").trim().toLowerCase();
+  const to = [];
+  const cc = [];
+  if (client?.email) to.push(norm(client.email));
+  for (const contact of client?.contactPersons || []) {
+    if (!contact?.email) continue;
+    if (contact.receivesInvoices === "to") to.push(norm(contact.email));
+    else if (contact.receivesInvoices === "cc") cc.push(norm(contact.email));
+  }
+  const toList = [...new Set(to.filter(Boolean))];
+  return { to: toList, cc: [...new Set(cc.filter(Boolean))].filter((e) => !toList.includes(e)) };
+};
+
+// nodemailer To/Cc/Bcc for a client email: invoice recipients plus the company's internal copy.
+const clientMailRecipients = (client, profile) => {
+  const { to, cc } = invoiceEmailRecipients(client);
+  const internal = buildCompanyInternalCopyRecipients(profile);
+  const ccAll = [...new Set([...cc, internal.cc].filter(Boolean))];
+  return { to, ...(ccAll.length ? { cc: ccAll } : {}), ...(internal.bcc ? { bcc: internal.bcc } : {}) };
+};
+
+// Why this company can't email at all right now, or null.
+export const companyEmailBlocker = (company) => {
+  if (!isEmailEnabled()) return "Email sending is switched off on this server";
+  if (!resolveEmailProfile(company)) return "No email account is set up for this company yet — set up the company's SMTP email first";
+  return null;
+};
+
+// Why this invoice can't be emailed to this client right now, or null when it can.
+export const invoiceEmailBlocker = (client, company) =>
+  companyEmailBlocker(company) ||
+  (invoiceEmailRecipients(client).to.length ? null : `${client?.name || "This client"} has no email address — add one on the client, or mark a contact person to receive invoices`);
+
 /**
- * Build and send an invoice email to the client.
- * Returns { success: true } on send, or { success: false, reason } if SMTP is not configured.
- * Never throws — errors are logged and returned as { success: false, reason }.
+ * Emails an invoice to the client's invoice recipients, with the PDF attached when given and the
+ * payment instructions (bank, M-Pesa paybill + account) in the body.
+ * Returns { success: true, to, cc } or { success: false, reason }. Never throws.
  */
-export const sendInvoiceEmail = async (invoice, client, company) => {
-  if (!isEmailEnabled()) {
-    return { success: false, reason: "email_globally_disabled" };
-  }
-
+export const sendInvoiceEmail = async (invoice, client, company, { pdf = null, billing = {} } = {}) => {
+  const blocker = invoiceEmailBlocker(client, company);
+  if (blocker) return { success: false, reason: blocker };
   const profile = resolveEmailProfile(company);
-  if (!profile) {
-    console.warn("[clientEmailService] No active email profile for business", company?._id);
-    return { success: false, reason: "smtp_not_configured" };
-  }
-
-  const toEmail = String(client?.email || "").trim();
-  if (!toEmail) {
-    return { success: false, reason: "client_email_missing" };
-  }
+  const { to: toList, cc: ccList } = invoiceEmailRecipients(client);
+  const internalCopy = buildCompanyInternalCopyRecipients(profile);
+  const cc = [...new Set([...ccList, internalCopy.cc].filter(Boolean))];
+  const paymentLines = buildPaymentInstructions({ company, billing, client });
 
   const currency = invoice.currency || "KES";
   const vatRate = Number(invoice.vatRate || 0);
@@ -117,17 +147,17 @@ export const sendInvoiceEmail = async (invoice, client, company) => {
 
           <!-- Header -->
           <tr>
-            <td style="background:#1e3a5f;padding:24px 32px;">
+            <td style="background:#0B3B2E;padding:24px 32px;">
               ${company?.logoUrl ? `<img src="${escapeHtml(company.logoUrl)}" alt="${companyName}" style="max-height:48px;margin-bottom:8px;display:block;" />` : ""}
               <div style="color:#ffffff;font-size:20px;font-weight:bold;">${companyName}</div>
-              ${companyAddress ? `<div style="color:#93c5fd;font-size:12px;margin-top:4px;">${companyAddress}</div>` : ""}
+              ${companyAddress ? `<div style="color:#d1fae5;font-size:12px;margin-top:4px;">${companyAddress}</div>` : ""}
             </td>
           </tr>
 
           <!-- Invoice title -->
           <tr>
             <td style="padding:24px 32px 8px;">
-              <div style="font-size:22px;font-weight:bold;color:#1e3a5f;">TAX INVOICE</div>
+              <div style="font-size:22px;font-weight:bold;color:#0B3B2E;">TAX INVOICE</div>
             </td>
           </tr>
 
@@ -157,7 +187,7 @@ export const sendInvoiceEmail = async (invoice, client, company) => {
           <tr>
             <td style="padding:0 32px 16px;">
               <p style="margin:0;color:#374151;">Dear ${escapeHtml(client?.name || "Client")},</p>
-              <p style="margin:8px 0 0;color:#374151;">Please find your invoice details below. Kindly settle the balance due by the due date above.</p>
+              <p style="margin:8px 0 0;color:#374151;">${pdf ? `Please find attached invoice <strong>${escapeHtml(invoice.invoiceNumber)}</strong>; a summary is below.` : "Please find your invoice details below."} Kindly settle the balance due by the due date above.</p>
             </td>
           </tr>
 
@@ -193,7 +223,7 @@ export const sendInvoiceEmail = async (invoice, client, company) => {
                   <td style="padding:4px 10px;color:#6b7280;">VAT (${vatRate}%)</td>
                   <td style="padding:4px 10px;text-align:right;">${formatCurrency(vatAmount, currency)}</td>
                 </tr>` : ""}
-                <tr style="border-top:2px solid #1e3a5f;">
+                <tr style="border-top:2px solid #0B3B2E;">
                   <td style="padding:8px 10px;font-weight:bold;">Total</td>
                   <td style="padding:8px 10px;text-align:right;font-weight:bold;font-size:16px;">${formatCurrency(total, currency)}</td>
                 </tr>
@@ -214,8 +244,20 @@ export const sendInvoiceEmail = async (invoice, client, company) => {
           ${invoice.notes ? `
           <tr>
             <td style="padding:0 32px 24px;">
-              <div style="background:#f9fafb;border-left:3px solid #1e3a5f;padding:10px 14px;color:#374151;font-size:13px;">
+              <div style="background:#f9fafb;border-left:3px solid #0B3B2E;padding:10px 14px;color:#374151;font-size:13px;">
                 <strong>Notes:</strong> ${escapeHtml(invoice.notes)}
+              </div>
+            </td>
+          </tr>` : ""}
+
+          ${paymentLines.length ? `
+          <!-- How to pay -->
+          <tr>
+            <td style="padding:0 32px 24px;">
+              <div style="border:1px solid #e5e7eb;border-left:3px solid #FF8C00;padding:10px 14px;font-size:13px;color:#374151;">
+                <div style="font-weight:bold;color:#0B3B2E;margin-bottom:4px;">How to pay</div>
+                ${paymentLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
+                <div style="color:#6b7280;margin-top:4px;">Please quote invoice ${escapeHtml(invoice.invoiceNumber)} with your payment.</div>
               </div>
             </td>
           </tr>` : ""}
@@ -250,9 +292,11 @@ export const sendInvoiceEmail = async (invoice, client, company) => {
     `Total:       ${formatCurrency(total, currency)}`,
     paidAmount > 0 ? `Amount Paid: ${formatCurrency(paidAmount, currency)}` : "",
     paidAmount > 0 ? `Balance Due: ${formatCurrency(balanceDue, currency)}` : "",
+    ...(paymentLines.length ? [``, `How to pay:`, ...paymentLines, `Please quote invoice ${invoice.invoiceNumber} with your payment.`] : []),
+    pdf ? `The invoice is attached as a PDF.` : "",
     ``,
     `Thank you for your business.`,
-    companyName,
+    company?.name || "",
   ]
     .filter((line) => line !== undefined)
     .join("\n");
@@ -261,14 +305,16 @@ export const sendInvoiceEmail = async (invoice, client, company) => {
     const transporter = buildCompanySmtpTransporter(profile);
     await transporter.sendMail({
       from: resolveCompanyMailSender(profile),
-      to: toEmail,
+      to: toList,
+      ...(cc.length ? { cc } : {}),
+      ...(internalCopy.bcc ? { bcc: internalCopy.bcc } : {}),
       subject: `Invoice ${invoice.invoiceNumber} from ${company?.name || ""}`,
       text,
       html,
       replyTo: profile?.replyTo || undefined,
-      ...buildCompanyInternalCopyRecipients(profile),
+      attachments: pdf ? [{ filename: `Invoice-${invoice.invoiceNumber}.pdf`, content: pdf, contentType: "application/pdf" }] : [],
     });
-    return { success: true };
+    return { success: true, to: toList, cc };
   } catch (err) {
     console.error("[clientEmailService] Failed to send invoice email:", err.message);
     return { success: false, reason: err.message };
@@ -292,8 +338,7 @@ export const sendRenewalNoticeEmail = async (contract, client, company, daysLeft
     return { success: false, reason: "smtp_not_configured" };
   }
 
-  const toEmail = String(client?.email || "").trim();
-  if (!toEmail) {
+  if (!invoiceEmailRecipients(client).to.length) {
     return { success: false, reason: "client_email_missing" };
   }
 
@@ -380,12 +425,11 @@ export const sendRenewalNoticeEmail = async (contract, client, company, daysLeft
     const transporter = buildCompanySmtpTransporter(profile);
     await transporter.sendMail({
       from: resolveCompanyMailSender(profile),
-      to: toEmail,
+      ...clientMailRecipients(client, profile),
       subject,
       text,
       html,
       replyTo: profile?.replyTo || undefined,
-      ...buildCompanyInternalCopyRecipients(profile),
     });
     return { success: true };
   } catch (err) {
@@ -402,8 +446,7 @@ export const sendReceiptEmail = async (invoice, client, company) => {
   const profile = resolveEmailProfile(company);
   if (!profile) return { success: false, reason: "smtp_not_configured" };
 
-  const toEmail = String(client?.email || "").trim();
-  if (!toEmail) return { success: false, reason: "client_email_missing" };
+  if (!invoiceEmailRecipients(client).to.length) return { success: false, reason: "client_email_missing" };
 
   const currency   = invoice.currency || "KES";
   const total      = Number(invoice.total || 0);
@@ -480,12 +523,11 @@ export const sendReceiptEmail = async (invoice, client, company) => {
     const transporter = buildCompanySmtpTransporter(profile);
     await transporter.sendMail({
       from: resolveCompanyMailSender(profile),
-      to:   toEmail,
+      ...clientMailRecipients(client, profile),
       subject,
       text,
       html,
       replyTo: profile?.replyTo || undefined,
-      ...buildCompanyInternalCopyRecipients(profile),
     });
     return { success: true };
   } catch (err) {
@@ -502,8 +544,7 @@ export const sendClientReceiptEmail = async (receipt, client, company) => {
   const profile = resolveEmailProfile(company);
   if (!profile) return { success: false, reason: "smtp_not_configured" };
 
-  const toEmail = String(client?.email || "").trim();
-  if (!toEmail) return { success: false, reason: "client_email_missing" };
+  if (!invoiceEmailRecipients(client).to.length) return { success: false, reason: "client_email_missing" };
 
   const currency = receipt.currency || "KES";
   const companyName = escapeHtml(company?.name || "");
@@ -569,12 +610,11 @@ export const sendClientReceiptEmail = async (receipt, client, company) => {
     const transporter = buildCompanySmtpTransporter(profile);
     await transporter.sendMail({
       from: resolveCompanyMailSender(profile),
-      to: toEmail,
+      ...clientMailRecipients(client, profile),
       subject,
       text,
       html,
       replyTo: profile?.replyTo || undefined,
-      ...buildCompanyInternalCopyRecipients(profile),
     });
     return { success: true };
   } catch (err) {

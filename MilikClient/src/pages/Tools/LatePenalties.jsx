@@ -313,11 +313,11 @@ const LatePenalties = () => {
 
   const togglePreviewRow = (rowId) => setSelectedRows((prev) => ({ ...prev, [rowId]: !prev[rowId] }));
 
-  const toggleProcessedPenaltyRow = (itemId) =>
+  const toggleProcessedPenaltyRow = useCallback((itemId) =>
     setSelectedBatchRows((prev) => ({
       ...prev,
       [itemId]: !prev[itemId],
-    }));
+    })), []);
 
   const toggleAllProcessedPenaltyRows = () => {
     if (!selectableProcessedRows.length) {
@@ -393,7 +393,7 @@ const LatePenalties = () => {
     }
   };
 
-  const handleDeleteBatch = async (batch) => {
+  const handleDeleteBatch = useCallback(async (batch) => {
     if (!batch?._id) return;
 
     if (!batch?.canDeleteBatch) {
@@ -419,7 +419,7 @@ const LatePenalties = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [confirm, businessId, loadBatches]);
 
   const runReverseForItems = async (itemIds) => {
     if (!itemIds.length) {
@@ -477,6 +477,105 @@ const LatePenalties = () => {
 
   const allPreviewRowsSelected =
     !!preview?.rows?.length && preview.rows.every((row) => row.skippedReason || selectedRows[row.sourceInvoiceId]);
+
+  const renderProcessedPenaltyRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setWorkspaceView("processed_batches"); setBatchSearch(row.batchName); }}
+          className="font-bold text-[#0B3B2E] hover:underline"
+        >
+          {row.batchName}
+        </button>
+        <span className="ml-2 text-[10px] text-slate-500">{row.ruleName}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <span className="font-semibold text-slate-900">{row.tenantName}</span>
+        <span className="ml-2 text-[10px] text-slate-500">{row.tenantCode || "-"}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
+        {row.propertyName}
+        <span className="ml-1.5 font-normal text-slate-500">· {row.unitNumber}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
+        {row.penaltyInvoiceNumber}
+        {row.sourceInvoiceNumber && <span className="ml-1.5 font-normal text-slate-500">from {row.sourceInvoiceNumber}</span>}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums text-slate-900">{formatCurrency(row.calculatedPenalty)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{fmtDate(row.batchRunDate)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center">
+        <StatusBadge status={row.displayStatus} map={PENALTY_STATUS_MAP} />
+      </td>
+      <td className="px-3 py-1.5 text-slate-600">{row.reason || "-"}</td>
+    </>
+  ), [setWorkspaceView, setBatchSearch]);
+
+  const renderProcessedBatchRow = useCallback((batch) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <p className="font-bold text-[#0B3B2E]">{batch.batchName}</p>
+        <p className="mt-0.5 text-[10px] text-slate-500">
+          {(Array.isArray(batch?.items) ? batch.items.length : 0).toLocaleString()} penalty rows
+        </p>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{batch.ruleName || batch.rule?.ruleName || "-"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{fmtDate(batch.runDate)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-800">{Number(batch.invoicesCreatedCount || 0)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900">{formatCurrency(batch.totalPenaltyAmount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center">
+        <StatusBadge status={batch.status || "processed"} map={PENALTY_STATUS_MAP} />
+      </td>
+      <td className="px-3 py-1.5 text-slate-600">
+        {batch?.canDeleteBatch ? (
+          <span className="font-medium text-emerald-700">Ready to delete</span>
+        ) : (
+          <span className="text-amber-700">{batchDeleteSummary(batch) || "Clear linked invoices first."}</span>
+        )}
+      </td>
+    </>
+  ), []);
+
+  const renderProcessedBatchActions = useCallback((batch) => (
+    <button
+      type="button"
+      onClick={() => handleDeleteBatch(batch)}
+      disabled={!batch?.canDeleteBatch}
+      className={`h-6 border px-2 text-[10px] font-bold ${
+        batch?.canDeleteBatch
+          ? "border-rose-300 bg-white text-rose-600 hover:bg-rose-50"
+          : "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+      }`}
+    >
+      <FaTrash className="inline" size={8} /> Delete
+    </button>
+  ), [handleDeleteBatch]);
+
+  const renderPreviewRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.sourceInvoiceNumber}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <span className="font-semibold text-slate-900">{row.tenantName}</span>
+        <span className="ml-2 text-[10px] text-slate-500">{row.tenantCode || "-"}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">{row.propertyName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{row.unitNumber}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{row.overdueDays}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900">{formatCurrency(row.outstandingBalance)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900">{formatCurrency(row.calculatedPenalty)}</td>
+      <td className="px-3 py-1.5">
+        {row.skippedReason ? (
+          <span className="inline-flex items-center gap-1.5 border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+            <FaExclamationTriangle size={8} /> {row.skippedReason}
+          </span>
+        ) : (
+          <span className="inline-flex border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+            Ready
+          </span>
+        )}
+      </td>
+    </>
+  ), []);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -655,38 +754,7 @@ const LatePenalties = () => {
                   isSelected={(row) => !!selectedBatchRows[String(row._id)]}
                   onCheckRow={(row) => String(row?.displayStatus || "").toLowerCase() === "processed" && toggleProcessedPenaltyRow(String(row._id))}
                   onRowClick={(row) => String(row?.displayStatus || "").toLowerCase() === "processed" && toggleProcessedPenaltyRow(String(row._id))}
-                  renderRow={(row) => (
-                    <>
-                      <td className="px-3 py-1.5 border-r border-gray-100">
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); setWorkspaceView("processed_batches"); setBatchSearch(row.batchName); }}
-                          className="font-bold text-[#0B3B2E] hover:underline"
-                        >
-                          {row.batchName}
-                        </button>
-                        <span className="ml-2 text-[10px] text-slate-500">{row.ruleName}</span>
-                      </td>
-                      <td className="px-3 py-1.5 border-r border-gray-100">
-                        <span className="font-semibold text-slate-900">{row.tenantName}</span>
-                        <span className="ml-2 text-[10px] text-slate-500">{row.tenantCode || "-"}</span>
-                      </td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
-                        {row.propertyName}
-                        <span className="ml-1.5 font-normal text-slate-500">· {row.unitNumber}</span>
-                      </td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
-                        {row.penaltyInvoiceNumber}
-                        {row.sourceInvoiceNumber && <span className="ml-1.5 font-normal text-slate-500">from {row.sourceInvoiceNumber}</span>}
-                      </td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums text-slate-900">{formatCurrency(row.calculatedPenalty)}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{fmtDate(row.batchRunDate)}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                        <StatusBadge status={row.displayStatus} map={PENALTY_STATUS_MAP} />
-                      </td>
-                      <td className="px-3 py-1.5 text-slate-600">{row.reason || "-"}</td>
-                    </>
-                  )}
+                  renderRow={renderProcessedPenaltyRow}
                 />
 
                 <PaginationBar
@@ -720,44 +788,8 @@ const LatePenalties = () => {
                   empty="No late penalty batches match the current filters."
                   onRowClick={(batch) => { setWorkspaceView("processed_penalties"); setPenaltySearch(batch.batchName || ""); }}
                   actionsWidth="90px"
-                  renderRow={(batch) => (
-                    <>
-                      <td className="px-3 py-1.5 border-r border-gray-100">
-                        <p className="font-bold text-[#0B3B2E]">{batch.batchName}</p>
-                        <p className="mt-0.5 text-[10px] text-slate-500">
-                          {(Array.isArray(batch?.items) ? batch.items.length : 0).toLocaleString()} penalty rows
-                        </p>
-                      </td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{batch.ruleName || batch.rule?.ruleName || "-"}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{fmtDate(batch.runDate)}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-800">{Number(batch.invoicesCreatedCount || 0)}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900">{formatCurrency(batch.totalPenaltyAmount)}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                        <StatusBadge status={batch.status || "processed"} map={PENALTY_STATUS_MAP} />
-                      </td>
-                      <td className="px-3 py-1.5 text-slate-600">
-                        {batch?.canDeleteBatch ? (
-                          <span className="font-medium text-emerald-700">Ready to delete</span>
-                        ) : (
-                          <span className="text-amber-700">{batchDeleteSummary(batch) || "Clear linked invoices first."}</span>
-                        )}
-                      </td>
-                    </>
-                  )}
-                  renderActions={(batch) => (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteBatch(batch)}
-                      disabled={!batch?.canDeleteBatch}
-                      className={`h-6 border px-2 text-[10px] font-bold ${
-                        batch?.canDeleteBatch
-                          ? "border-rose-300 bg-white text-rose-600 hover:bg-rose-50"
-                          : "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
-                      }`}
-                    >
-                      <FaTrash className="inline" size={8} /> Delete
-                    </button>
-                  )}
+                  renderRow={renderProcessedBatchRow}
+                  renderActions={renderProcessedBatchActions}
                 />
 
                 <PaginationBar
@@ -814,31 +846,7 @@ const LatePenalties = () => {
                 isSelected={(row) => !!selectedRows[row.sourceInvoiceId]}
                 onCheckRow={(row) => !row.skippedReason && togglePreviewRow(row.sourceInvoiceId)}
                 rowClassName={(row) => (row.skippedReason ? "opacity-60" : "")}
-                renderRow={(row) => (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.sourceInvoiceNumber}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100">
-                      <span className="font-semibold text-slate-900">{row.tenantName}</span>
-                      <span className="ml-2 text-[10px] text-slate-500">{row.tenantCode || "-"}</span>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">{row.propertyName}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{row.unitNumber}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-700">{row.overdueDays}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900">{formatCurrency(row.outstandingBalance)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900">{formatCurrency(row.calculatedPenalty)}</td>
-                    <td className="px-3 py-1.5">
-                      {row.skippedReason ? (
-                        <span className="inline-flex items-center gap-1.5 border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                          <FaExclamationTriangle size={8} /> {row.skippedReason}
-                        </span>
-                      ) : (
-                        <span className="inline-flex border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                          Ready
-                        </span>
-                      )}
-                    </td>
-                  </>
-                )}
+                renderRow={renderPreviewRow}
               />
             ) : null}
           </div>

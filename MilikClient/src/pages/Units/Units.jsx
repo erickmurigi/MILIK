@@ -803,6 +803,87 @@ const Units = () => {
     return Array.from(new Set([...apiTypes, ...existingTypes])).map((type) => ({ value: type, label: formatUnitTypeLabel(type) }));
   }, [configuredUnitTypes, currentCompany?.unitTypes, unitsData]);
 
+  const renderUnitRow = useCallback((u) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="font-semibold text-slate-900 truncate block">{toListingCaps(u.unitNo)}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-700 truncate block">{toListingCaps(u.unitCode)}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="text-slate-700 truncate block">{formatUnitTypeLabel(u.unitType) || '—'}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right whitespace-nowrap">
+        <span className="font-semibold text-slate-900 tabular-nums">{u.currentRent}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-center">
+        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+          u.status === 'occupied' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : u.status === 'owner_occupied' ? 'bg-slate-100 text-slate-700 border-slate-300'
+          : u.status === 'maintenance' ? 'bg-amber-50 text-amber-700 border-amber-200'
+          : 'bg-slate-100 text-slate-600 border-slate-300'
+        }`}>
+          {u.status === 'owner_occupied' ? 'Owner occupied' : u.status.charAt(0).toUpperCase() + u.status.slice(1)}
+        </span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        {u.status === 'owner_occupied' ? (
+          <span className="text-slate-600 text-[11px]">Owner occupied</span>
+        ) : u.status === 'occupied' && u.tenant !== '-' ? (
+          <span className="font-semibold text-slate-900 truncate block">{toListingCaps(u.tenant)}</span>
+        ) : u.status === 'vacant' ? (
+          <span className="text-slate-600 text-[11px] truncate block">Vacant since {u.vacantFrom}</span>
+        ) : u.status === 'maintenance' ? (
+          <span className="text-slate-600 text-[11px]">In maintenance</span>
+        ) : u.status === 'archived' ? (
+          <span className="text-slate-500 text-[11px]">Archived</span>
+        ) : (
+          <span className="text-slate-400">—</span>
+        )}
+      </td>
+    </>
+  ), []);
+
+  const renderUnitActions = useCallback((u) => (
+    <button
+      className="px-2 py-0.5 text-[10px] text-white rounded font-semibold bg-[#0B3B2E] hover:bg-[#0A3127] transition-colors"
+      onClick={() => navigate(`/units/${u.id}`)}
+    >
+      View
+    </button>
+  ), [navigate]);
+
+  const renderUnitExpanded = useCallback((u) => (
+    <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
+      <div className="space-y-3 border border-slate-200 bg-white p-3">
+        <h4 className="border-b border-slate-300 pb-2 text-sm font-bold text-gray-900">{termUnit} details</h4>
+        <div><span className="text-xs font-semibold text-gray-700">{termUnit} number</span><p className="mt-1 text-sm font-bold text-gray-900">{u.unitNo || 'N/A'}</p></div>
+        <div><span className="text-xs font-semibold text-gray-700">{termUnit} code</span><p className="mt-1 text-sm font-bold text-gray-900">{u.unitCode || 'N/A'}</p></div>
+        <div><span className="text-xs font-semibold text-gray-700">{termUnit} type</span><p className="mt-1 text-sm font-bold text-gray-900">{formatUnitTypeLabel(u.unitType) || 'N/A'}</p></div>
+        <div><span className="text-xs font-semibold text-gray-700">Status</span><p className="mt-1 text-sm font-bold text-gray-900">{u.status.charAt(0).toUpperCase() + u.status.slice(1)}</p></div>
+      </div>
+      <div className="space-y-3 border border-slate-200 bg-white p-3">
+        <h4 className="border-b border-slate-300 pb-2 text-sm font-bold text-gray-900">Financial details</h4>
+        <div><span className="text-xs font-semibold text-gray-700">Monthly {termRent}</span><p className="mt-1 text-sm font-bold text-gray-900">{u.currentRent || 'Ksh 0'}</p></div>
+        <div><span className="text-xs font-semibold text-gray-700">Market {termRent}</span><p className="mt-1 text-sm font-bold text-gray-900">{u.marketRent || 'N/A'}</p></div>
+        <div><span className="text-xs font-semibold text-gray-700">Billing frequency</span><p className="mt-1 text-sm font-bold text-gray-900">Monthly</p></div>
+      </div>
+      <div className="space-y-3 border border-slate-200 bg-white p-3">
+        <h4 className="border-b border-slate-300 pb-2 text-sm font-bold text-gray-900">Occupancy</h4>
+        <div><span className="text-xs font-semibold text-gray-700">Current {termTenant}</span><p className="mt-1 text-sm font-bold text-gray-900">{u.tenant || '-'}</p></div>
+        <div><span className="text-xs font-semibold text-gray-700">Vacant since</span><p className="mt-1 text-sm font-bold text-gray-900">{u.status === 'vacant' ? u.vacantFrom : '-'}</p></div>
+        <div><span className="text-xs font-semibold text-gray-700">{termProperty}</span><p className="mt-1 text-sm font-bold text-gray-900">{u.propertyName || 'Unknown'}</p></div>
+      </div>
+      <div className="space-y-3 border border-slate-200 bg-white p-3">
+        <h4 className="border-b border-slate-300 pb-2 text-sm font-bold text-gray-900">Actions</h4>
+        <button onClick={() => navigate(`/units/${u.id}`)} className={`w-full px-3 py-2 text-xs text-white flex items-center justify-center gap-2 transition-colors font-bold ${MILIK_GREEN} ${MILIK_GREEN_HOVER}`}>
+          <FaEdit /> View full details
+        </button>
+      </div>
+    </div>
+  ), [termUnit, termRent, termTenant, termProperty, navigate]);
+
   // ---------------------------
   // RENDER
   // ---------------------------
@@ -928,84 +1009,9 @@ const Units = () => {
               isSelected={(u) => selectedUnitsSet.has(u.id)}
               expandedKeys={expandedUnits}
               onExpandedKeysChange={setExpandedUnits}
-              renderRow={(u) => (
-                <>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="font-semibold text-slate-900 truncate block">{toListingCaps(u.unitNo)}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-700 truncate block">{toListingCaps(u.unitCode)}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="text-slate-700 truncate block">{formatUnitTypeLabel(u.unitType) || '—'}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-right whitespace-nowrap">
-                    <span className="font-semibold text-slate-900 tabular-nums">{u.currentRent}</span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-center">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                      u.status === 'occupied' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : u.status === 'owner_occupied' ? 'bg-slate-100 text-slate-700 border-slate-300'
-                      : u.status === 'maintenance' ? 'bg-amber-50 text-amber-700 border-amber-200'
-                      : 'bg-slate-100 text-slate-600 border-slate-300'
-                    }`}>
-                      {u.status === 'owner_occupied' ? 'Owner occupied' : u.status.charAt(0).toUpperCase() + u.status.slice(1)}
-                    </span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    {u.status === 'owner_occupied' ? (
-                      <span className="text-slate-600 text-[11px]">Owner occupied</span>
-                    ) : u.status === 'occupied' && u.tenant !== '-' ? (
-                      <span className="font-semibold text-slate-900 truncate block">{toListingCaps(u.tenant)}</span>
-                    ) : u.status === 'vacant' ? (
-                      <span className="text-slate-600 text-[11px] truncate block">Vacant since {u.vacantFrom}</span>
-                    ) : u.status === 'maintenance' ? (
-                      <span className="text-slate-600 text-[11px]">In maintenance</span>
-                    ) : u.status === 'archived' ? (
-                      <span className="text-slate-500 text-[11px]">Archived</span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </td>
-                </>
-              )}
-              renderActions={(u) => (
-                <button
-                  className="px-2 py-0.5 text-[10px] text-white rounded font-semibold bg-[#0B3B2E] hover:bg-[#0A3127] transition-colors"
-                  onClick={() => navigate(`/units/${u.id}`)}
-                >
-                  View
-                </button>
-              )}
-              renderExpanded={(u) => (
-                <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
-                  <div className="space-y-3 border border-slate-200 bg-white p-3">
-                    <h4 className="border-b border-slate-300 pb-2 text-sm font-bold text-gray-900">{termUnit} details</h4>
-                    <div><span className="text-xs font-semibold text-gray-700">{termUnit} number</span><p className="mt-1 text-sm font-bold text-gray-900">{u.unitNo || 'N/A'}</p></div>
-                    <div><span className="text-xs font-semibold text-gray-700">{termUnit} code</span><p className="mt-1 text-sm font-bold text-gray-900">{u.unitCode || 'N/A'}</p></div>
-                    <div><span className="text-xs font-semibold text-gray-700">{termUnit} type</span><p className="mt-1 text-sm font-bold text-gray-900">{formatUnitTypeLabel(u.unitType) || 'N/A'}</p></div>
-                    <div><span className="text-xs font-semibold text-gray-700">Status</span><p className="mt-1 text-sm font-bold text-gray-900">{u.status.charAt(0).toUpperCase() + u.status.slice(1)}</p></div>
-                  </div>
-                  <div className="space-y-3 border border-slate-200 bg-white p-3">
-                    <h4 className="border-b border-slate-300 pb-2 text-sm font-bold text-gray-900">Financial details</h4>
-                    <div><span className="text-xs font-semibold text-gray-700">Monthly {termRent}</span><p className="mt-1 text-sm font-bold text-gray-900">{u.currentRent || 'Ksh 0'}</p></div>
-                    <div><span className="text-xs font-semibold text-gray-700">Market {termRent}</span><p className="mt-1 text-sm font-bold text-gray-900">{u.marketRent || 'N/A'}</p></div>
-                    <div><span className="text-xs font-semibold text-gray-700">Billing frequency</span><p className="mt-1 text-sm font-bold text-gray-900">Monthly</p></div>
-                  </div>
-                  <div className="space-y-3 border border-slate-200 bg-white p-3">
-                    <h4 className="border-b border-slate-300 pb-2 text-sm font-bold text-gray-900">Occupancy</h4>
-                    <div><span className="text-xs font-semibold text-gray-700">Current {termTenant}</span><p className="mt-1 text-sm font-bold text-gray-900">{u.tenant || '-'}</p></div>
-                    <div><span className="text-xs font-semibold text-gray-700">Vacant since</span><p className="mt-1 text-sm font-bold text-gray-900">{u.status === 'vacant' ? u.vacantFrom : '-'}</p></div>
-                    <div><span className="text-xs font-semibold text-gray-700">{termProperty}</span><p className="mt-1 text-sm font-bold text-gray-900">{u.propertyName || 'Unknown'}</p></div>
-                  </div>
-                  <div className="space-y-3 border border-slate-200 bg-white p-3">
-                    <h4 className="border-b border-slate-300 pb-2 text-sm font-bold text-gray-900">Actions</h4>
-                    <button onClick={() => navigate(`/units/${u.id}`)} className={`w-full px-3 py-2 text-xs text-white flex items-center justify-center gap-2 transition-colors font-bold ${MILIK_GREEN} ${MILIK_GREEN_HOVER}`}>
-                      <FaEdit /> View full details
-                    </button>
-                  </div>
-                </div>
-              )}
+              renderRow={renderUnitRow}
+              renderActions={renderUnitActions}
+              renderExpanded={renderUnitExpanded}
             />
 
             <PaginationBar

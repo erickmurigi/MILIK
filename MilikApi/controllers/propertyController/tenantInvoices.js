@@ -51,6 +51,29 @@ const SINGLE_INVOICE_ACCOUNT_CACHE_TTL_MS = 30 * 1000;
 const singleInvoiceAccountCache = new Map();
 export const clearInvoiceAccountCache = () => singleInvoiceAccountCache.clear();
 
+// getReceiptPriorityRankMap is read on every snapshot recompute (every invoice create, every
+// receipt allocation) but CompanySettings.receiptAllocationPriority almost never changes —
+// same 30s TTL as the posting-account cache above.
+const RECEIPT_PRIORITY_RANK_CACHE_TTL_MS = 30 * 1000;
+const receiptPriorityRankCache = new Map();
+export const clearReceiptPriorityRankCache = () => receiptPriorityRankCache.clear();
+
+// billingPeriods is read on every single invoice creation to resolve the lease's period-key —
+// same 30s TTL, same reasoning as the two caches above.
+const BILLING_PERIODS_SETTINGS_CACHE_TTL_MS = 30 * 1000;
+const billingPeriodsSettingsCache = new Map();
+export const clearBillingPeriodsSettingsCache = () => billingPeriodsSettingsCache.clear();
+const getCachedBillingPeriodsSettings = async (businessId) => {
+  const cacheKey = String(businessId);
+  const cached = billingPeriodsSettingsCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < BILLING_PERIODS_SETTINGS_CACHE_TTL_MS) {
+    return cached.value;
+  }
+  const value = await CompanySettings.findOne({ company: businessId }).select("billingPeriods").lean();
+  billingPeriodsSettingsCache.set(cacheKey, { value, cachedAt: Date.now() });
+  return value;
+};
+
 // 10-second TTL cache for snapshot batch results — prevents duplicate DB trips
 // when the same (business, tenantIds, asOfDate) set is requested multiple times
 // during a single page load (e.g. dashboard + statement + report all in one session).
@@ -759,7 +782,7 @@ const mapInvoiceCategoryToLedgerCategory = (invoiceCategory) => {
   }
 };
 
-const resolveInvoiceIncomeAccount = async ({ businessId, category, chartAccountValue, billItemKey }) => {
+const resolveInvoiceIncomeAccount = async ({ businessId, category, chartAccountValue }) => {
   const normalizedCategory = String(category || "").toUpperCase();
 
   if (normalizedCategory === "DEPOSIT_CHARGE") {
@@ -800,40 +823,6 @@ const resolveInvoiceIncomeAccount = async ({ businessId, category, chartAccountV
     return ensurePostingChartAccount(account, {
       expectedTypes: ["income"],
       purpose: "late penalty posting",
-    });
-  }
-
-  if (normalizedCategory === "OTHER_CHARGE" && billItemKey === "other_deposit") {
-    if (!String(chartAccountValue || "").trim()) {
-      const configuredOtherDepositIncome = await resolveConfiguredAccountingDefaultAccount({
-        businessId,
-        field: "otherDepositIncomeAccount",
-      });
-      if (configuredOtherDepositIncome?._id) {
-        return ensurePostingChartAccount(configuredOtherDepositIncome, {
-          expectedTypes: ["income"],
-          purpose: "other deposit posting",
-        });
-      }
-    }
-
-    const account = await findAnyChartAccount(businessId, chartAccountValue, [
-      { nameRegex: "^other deposit income$", type: "income" },
-      { nameRegex: "other deposit", type: "income" },
-      { nameRegex: "^other property income$", type: "income" },
-      { nameRegex: "other property income", type: "income" },
-      { nameRegex: "other income", type: "income" },
-    ]);
-
-    if (!account?._id) {
-      throw new Error(
-        "Other Deposit Income account not found. Configure Other Deposit Income Account under Accounting Defaults or create a suitable income chart account before charging a non-refundable deposit."
-      );
-    }
-
-    return ensurePostingChartAccount(account, {
-      expectedTypes: ["income"],
-      purpose: "other deposit posting",
     });
   }
 
@@ -959,18 +948,6 @@ const buildDateRangeFilter = (field, fromDate, asOfDate) => {
 };
 
 const buildAsOfDateFilter = (field, asOfDate) => buildDateRangeFilter(field, null, asOfDate);
-
-const getActiveNotesForTenant = async ({ businessId, tenantId, asOfDate = null }) =>
-  TenantInvoiceNote.find({
-    business: businessId,
-    tenant: tenantId,
-    status: { $nin: ["cancelled", "reversed"] },
-    postingStatus: { $in: ["posted", "not_applicable", undefined, null] },
-    ...buildAsOfDateFilter("noteDate", asOfDate),
-  })
-    .select(TENANT_SNAPSHOT_NOTE_FIELDS)
-    .sort({ noteDate: 1, createdAt: 1, _id: 1 })
-    .lean();
 
 const attachNoteTotalsToInvoices = (invoices = [], notes = []) => {
   const totalsByInvoice = new Map();
@@ -1436,6 +1413,12 @@ const getPriorityRank = (priorityGroup = "", rankMap = DEFAULT_PRIORITY_RANK_MAP
 // back to DEFAULT_PRIORITY_ORDER whenever unset, or when the stored value doesn't contain all six
 // known categories exactly once (defensive — the controller validates this on write already).
 const getReceiptPriorityRankMap = async (businessId) => {
+  const cacheKey = String(businessId);
+  const cached = receiptPriorityRankCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < RECEIPT_PRIORITY_RANK_CACHE_TTL_MS) {
+    return cached.rankMap;
+  }
+
   const settings = await CompanySettings.findOne({ company: businessId })
     .select("receiptAllocationPriority")
     .lean();
@@ -1445,7 +1428,9 @@ const getReceiptPriorityRankMap = async (businessId) => {
     order.length === DEFAULT_PRIORITY_ORDER.length &&
     new Set(order).size === DEFAULT_PRIORITY_ORDER.length &&
     DEFAULT_PRIORITY_ORDER.every((group) => order.includes(group));
-  return buildPriorityRankMap(isValidOrder ? order : DEFAULT_PRIORITY_ORDER);
+  const rankMap = buildPriorityRankMap(isValidOrder ? order : DEFAULT_PRIORITY_ORDER);
+  receiptPriorityRankCache.set(cacheKey, { rankMap, cachedAt: Date.now() });
+  return rankMap;
 };
 
 const isInvoiceActiveForAllocation = (invoice = {}) =>
@@ -1662,32 +1647,6 @@ const TENANT_SNAPSHOT_NOTE_FIELDS = [
   "metadata",
 ].join(" ");
 
-const getActiveReceiptsForTenant = async ({ businessId, tenantId, asOfDate = null }) =>
-  RentPayment.find({
-    business: businessId,
-    tenant: tenantId,
-    ledgerType: "receipts",
-    isConfirmed: true,
-    isCancelled: { $ne: true },
-    isReversed: { $ne: true },
-    reversalOf: null,
-    ...buildAsOfDateFilter("paymentDate", asOfDate),
-  })
-    .select(TENANT_SNAPSHOT_RECEIPT_FIELDS)
-    .sort({ paymentDate: 1, createdAt: 1, _id: 1 })
-    .lean();
-
-const getActiveInvoicesForTenant = async ({ businessId, tenantId, asOfDate = null }) =>
-  TenantInvoice.find({
-    business: businessId,
-    tenant: tenantId,
-    status: { $in: ["pending", "paid", "partially_paid"] },
-    ...buildAsOfDateFilter("invoiceDate", asOfDate),
-  })
-    .select(TENANT_SNAPSHOT_INVOICE_FIELDS)
-    .sort({ dueDate: 1, invoiceDate: 1, createdAt: 1, _id: 1 })
-    .lean();
-
 const getActiveInvoicesForTenants = async ({ businessId, tenantIds = [], asOfDate = null, extraQuery = {} }) => {
   const normalizedTenantIds = [...new Set((Array.isArray(tenantIds) ? tenantIds : []).filter(Boolean).map(String))];
   if (normalizedTenantIds.length === 0) return [];
@@ -1877,13 +1836,20 @@ export const computeTenantInvoiceSnapshotsBatch = async ({ businessId, tenantIds
   return bundles;
 };
 
+// Deliberately NOT routed through computeTenantInvoiceSnapshotsBatch's 10s cache: this singular
+// function is the one recomputeInvoiceStatusesForTenant/recomputeTenantFinancialState call right
+// after mutating an invoice/receipt/note specifically to see that mutation's effect immediately —
+// a cached bundle from moments earlier would make the "recompute" a no-op on stale data (this was
+// tried and reverted after it broke reversal-status and receipt-allocation tests). Uses the same
+// batch-shaped query builders as computeTenantInvoiceSnapshotsBatch (identical filter for a single
+// tenantId) purely to avoid duplicating near-identical singular query functions, not for caching.
 const computeTenantInvoiceSnapshots = async ({ businessId, tenantId, asOfDate = null }) => {
   if (!businessId || !tenantId) return { invoiceSnapshots: [], receiptAllocations: [], notes: [] };
 
   const [invoices, receipts, notes, rankMap] = await Promise.all([
-    getActiveInvoicesForTenant({ businessId, tenantId, asOfDate }),
-    getActiveReceiptsForTenant({ businessId, tenantId, asOfDate }),
-    getActiveNotesForTenant({ businessId, tenantId, asOfDate }),
+    getActiveInvoicesForTenants({ businessId, tenantIds: [tenantId], asOfDate }),
+    getActiveReceiptsForTenants({ businessId, tenantIds: [tenantId], asOfDate }),
+    getActiveNotesForTenants({ businessId, tenantIds: [tenantId], asOfDate }),
     getReceiptPriorityRankMap(businessId),
   ]);
 
@@ -3876,7 +3842,7 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
 
     if (lease?.startDate) {
       normalizedMetadata.billingPeriodKey = canonicalizeBillingPeriodKey(lease.billingPeriodKey || "monthly");
-      const companySettings = await CompanySettings.findOne({ company: businessId }).select("billingPeriods").lean();
+      const companySettings = await getCachedBillingPeriodsSettings(businessId);
       const billingPeriodRecord = resolveBillingPeriodFromSettings(companySettings, normalizedMetadata.billingPeriodKey);
       const occurrenceStart = resolveOccurrencePeriodStart({
         leaseStartDate: lease.startDate,
@@ -3907,9 +3873,10 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
   // instead of creating a second invoice for the same tenant/unit/period.
   if (!normalizedIdempotencyKey && schedulePeriodKey && ["RENT_CHARGE", "UTILITY_CHARGE", "DEPOSIT_CHARGE"].includes(normalizedCategory)) {
     // Reuses the utilityType slot as a generic per-category sub-key: for DEPOSIT_CHARGE this is the
-    // deposit type (unset/"" for the plain rent deposit, so its key is unchanged), so a "Key Deposit"
-    // and the rent deposit for the same tenant/unit/period get distinct idempotency keys instead of
-    // the second one being silently treated as a duplicate of the first.
+    // invoice's own billItemKey (every deposit invoice already sets one — e.g. "deposit:security",
+    // "deposit:key" — see tenants.js's lease/deposit items and TenantDeposits.jsx's deposit module),
+    // so two different deposit types invoiced for the same tenant/unit/period get distinct idempotency
+    // keys instead of the second one being silently treated as a duplicate of the first and skipped.
     normalizedIdempotencyKey = buildRecurringChargeIdempotencyKey({
       tenantId: tenant,
       unitId: unit,
@@ -3918,7 +3885,7 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
         normalizedCategory === "UTILITY_CHARGE"
           ? normalizedMetadata?.utilityType
           : normalizedCategory === "DEPOSIT_CHARGE"
-          ? normalizedMetadata?.depositType
+          ? normalizedMetadata?.billItemKey
           : "",
       periodKey: schedulePeriodKey,
     });
@@ -3968,12 +3935,10 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
 
   let postingAccount;
   try {
-    const billItemKey = metadata?.billItemKey;
     const postingAccountCacheKey = [
       String(businessId),
       String(normalizedCategory),
       String(requestedChartAccountValue || "auto").trim().toLowerCase(),
-      String(billItemKey || ""),
     ].join(":");
 
     if (!batchContext && normalizedCategory !== "DEPOSIT_CHARGE") {
@@ -3986,7 +3951,6 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
           businessId,
           category: normalizedCategory,
           chartAccountValue: requestedChartAccountValue,
-          billItemKey,
         });
         singleInvoiceAccountCache.set(postingAccountCacheKey, { account: postingAccount, cachedAt: Date.now() });
       }
@@ -3999,7 +3963,6 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
             businessId: businessId,
             category: normalizedCategory,
             chartAccountValue: requestedChartAccountValue,
-            billItemKey,
           })
       );
     }
@@ -4850,7 +4813,7 @@ export const createTenantInvoicesBatch = async (req, res, next) => {
 // Full balance recompute after a batch invoice run (also used by the take-on bulk import, which
 // delegates to createTenantInvoicesBatch). Recomputes are derived from stored records, so a retry
 // simply recomputes again — safe with the default 3 attempts.
-const BATCH_INVOICE_RECOMPUTE_JOB = "tenantInvoices.batchRecompute";
+export const BATCH_INVOICE_RECOMPUTE_JOB = "tenantInvoices.batchRecompute";
 export const runBatchInvoiceRecompute = async ({ businessId, tenantIds = [], accountIds = [] }) => {
   const accountRecomputeIds = accountIds;
   const tenantRecomputeIds = tenantIds;

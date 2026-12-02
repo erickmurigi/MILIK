@@ -15,6 +15,7 @@ import { hasCompanyModule } from "../../utils/companyModules";
 // the company has them). Only tagged lines count, so a tag with nothing posted to it simply does not appear.
 const fmt = (v) => Number(v || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const net = (v) => (v < 0 ? "text-red-600" : "text-emerald-700");
 
 const ProfitByTagReport = () => {
   const company = useSelector(selectCurrentCompany);
@@ -55,8 +56,25 @@ const ProfitByTagReport = () => {
 
   const label = groupOptions.find((o) => o.value === by)?.label || "Tag";
   const rows = report?.rows || [];
-  const totals = report?.totals || { income: 0, expenses: 0, net: 0 };
-  const net = (v) => (v < 0 ? "text-red-600" : "text-emerald-700");
+  const totals = useMemo(() => report?.totals || { income: 0, expenses: 0, net: 0 }, [report?.totals]);
+
+  const renderTagRow = useCallback((r) => (
+    <>
+      <td className="px-3 py-1.5 font-semibold text-slate-800">{r.label}</td>
+      <td className="px-3 py-1.5 text-right tabular-nums">{fmt(r.income)}</td>
+      <td className="px-3 py-1.5 text-right tabular-nums">{fmt(r.expenses)}</td>
+      <td className={`px-3 py-1.5 text-right font-bold tabular-nums ${net(r.net)}`}>{fmt(r.net)}</td>
+    </>
+  ), []);
+
+  const renderTagFooter = useCallback(() => (
+    <>
+      <td className="px-3 py-2">Total</td>
+      <td className="px-3 py-2 text-right tabular-nums">{fmt(totals.income)}</td>
+      <td className="px-3 py-2 text-right tabular-nums">{fmt(totals.expenses)}</td>
+      <td className={`px-3 py-2 text-right tabular-nums ${net(totals.net)}`}>{fmt(totals.net)}</td>
+    </>
+  ), [totals]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -86,22 +104,8 @@ const ProfitByTagReport = () => {
               rowKey="key"
               loading={loading}
               empty={`Nothing is tagged with a ${label.toLowerCase()} in this period. Tag journal lines (the tag button on each line) to see income and costs per ${label.toLowerCase()} here.`}
-              renderRow={(r) => (
-                <>
-                  <td className="px-3 py-1.5 font-semibold text-slate-800">{r.label}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{fmt(r.income)}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{fmt(r.expenses)}</td>
-                  <td className={`px-3 py-1.5 text-right font-bold tabular-nums ${net(r.net)}`}>{fmt(r.net)}</td>
-                </>
-              )}
-              renderFooter={() => (
-                <>
-                  <td className="px-3 py-2">Total</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{fmt(totals.income)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{fmt(totals.expenses)}</td>
-                  <td className={`px-3 py-2 text-right tabular-nums ${net(totals.net)}`}>{fmt(totals.net)}</td>
-                </>
-              )}
+              renderRow={renderTagRow}
+              renderFooter={renderTagFooter}
             />
           </div>
           <p className="mt-2 flex-none text-[11px] text-slate-500">

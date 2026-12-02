@@ -1,5 +1,17 @@
 // System-wide duplicate-reference guard (paymentReferenceGuard.js), applied to ClientPayment.paymentReference.
 import { describe, it, expect } from "vitest";
+import { vi } from "vitest";
+// These tests use Send as the way to post an invoice; the email itself is covered by
+// invoicesController.send.test.js, so here it always "goes out".
+vi.mock("../services/clientEmailService.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  invoiceEmailBlocker: () => null,
+  sendInvoiceEmail: async () => ({ success: true, to: ["client@test.local"], cc: [] }),
+}));
+vi.mock("../services/clientInvoicePdfService.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  generateClientInvoicePdf: async () => Buffer.from("%PDF-1.4 test"),
+}));
 import { callController } from "../../../test/callController.js";
 import { createTestCompany, createTestChartOfAccounts, createTestUser } from "../../../test/factories.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";

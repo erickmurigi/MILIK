@@ -1,5 +1,5 @@
 ﻿// pages/Vacants/Vacants.jsx
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useDispatch, useSelector } from "react-redux";
 import { useEntityCache } from "../../hooks/useEntityCache";
@@ -762,6 +762,96 @@ const Vacants = () => {
     toast.success("Availability status exported successfully.");
   };
 
+  const renderVacantRow = useCallback((row) => (
+    <>
+      <td className="border-r border-gray-100 px-1.5 py-0.5 font-semibold text-slate-800">
+        <div className="truncate whitespace-nowrap" title={row.propertyName}>{row.propertyName}</div>
+      </td>
+      <td className="border-r border-gray-100 px-1.5 py-0.5 font-bold text-slate-900 whitespace-nowrap">{row.unitNo}</td>
+      <td className="border-r border-gray-100 px-1.5 py-0.5 font-medium text-slate-500 whitespace-nowrap">{row.unitCode}</td>
+      <td className="border-r border-gray-100 px-1.5 py-0.5">
+        <span className="inline-flex max-w-full truncate whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">{row.unitTypeLabel}</span>
+      </td>
+      <td className="border-r border-gray-100 px-1.5 py-0.5">
+        <span className={`inline-flex max-w-full truncate whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] ${getAvailabilityTone(row.status)}`}>{row.statusLabel}</span>
+      </td>
+      <td className="border-r border-gray-100 px-1.5 py-0.5 text-slate-600">
+        <div className="truncate whitespace-nowrap" title={row.tenantName}>{row.tenantName}</div>
+      </td>
+      <td className="border-r border-gray-100 px-1.5 py-0.5 text-slate-600 whitespace-nowrap">{row.availableFromLabel}</td>
+      <td className="border-r border-gray-100 px-1.5 py-0.5 text-right font-bold text-slate-700 whitespace-nowrap">{row.daysVacantLabel}</td>
+      <td className="px-1.5 py-0.5 text-right font-bold text-slate-900 whitespace-nowrap">{row.rentLabel}</td>
+    </>
+  ), []);
+
+  const renderVacantExpanded = useCallback((row) => (
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
+      <div className="space-y-3 rounded-lg border-2 border-[#0B3B2E]/20 bg-white p-4 shadow-md">
+        <h4 className="border-b-2 border-[#0B3B2E] pb-2 text-sm font-black text-gray-900">🏢 Inventory Snapshot</h4>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Property</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.propertyName}</p>
+        </div>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">{termUnit} / Space</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.unitNo}</p>
+        </div>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">{termUnit} Type</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.unitTypeLabel}</p>
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-lg border-2 border-orange-200 bg-white p-4 shadow-md">
+        <h4 className="border-b-2 border-[#FF8C00] pb-2 text-sm font-black text-gray-900">📍 Availability Details</h4>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Availability Status</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.statusLabel}</p>
+        </div>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Available From</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.availableFromLabel}</p>
+        </div>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Days Vacant</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.daysVacantLabel}</p>
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-lg border-2 border-blue-200 bg-white p-4 shadow-md">
+        <h4 className="border-b-2 border-blue-600 pb-2 text-sm font-black text-gray-900">👥 Occupancy Context</h4>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Current {termTenant}</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.tenantName}</p>
+        </div>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Move-out Date</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{fmtDate(row.moveOutDate)}</p>
+        </div>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Operational Notes</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.notes}</p>
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-lg border-2 border-green-200 bg-white p-4 shadow-md">
+        <h4 className="border-b-2 border-green-600 pb-2 text-sm font-black text-gray-900">💰 Letting Snapshot</h4>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Monthly Rent</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.rentLabel}</p>
+        </div>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">{termUnit} Code</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.unitCode}</p>
+        </div>
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Open Maintenance</span>
+          <p className="mt-2 text-sm font-black text-gray-900">{row.maintenanceCount}</p>
+        </div>
+      </div>
+    </div>
+  ), [termUnit, termTenant]);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gray-50 p-0">
@@ -853,94 +943,8 @@ const Vacants = () => {
               groupBy={(row) => row.propertyName}
               onRowClick={(row) => setSelectedRowId((prev) => (prev === row.id ? null : row.id))}
               isSelected={(row) => selectedRowId === row.id}
-              renderRow={(row) => (
-                <>
-                  <td className="border-r border-gray-100 px-1.5 py-0.5 font-semibold text-slate-800">
-                    <div className="truncate whitespace-nowrap" title={row.propertyName}>{row.propertyName}</div>
-                  </td>
-                  <td className="border-r border-gray-100 px-1.5 py-0.5 font-bold text-slate-900 whitespace-nowrap">{row.unitNo}</td>
-                  <td className="border-r border-gray-100 px-1.5 py-0.5 font-medium text-slate-500 whitespace-nowrap">{row.unitCode}</td>
-                  <td className="border-r border-gray-100 px-1.5 py-0.5">
-                    <span className="inline-flex max-w-full truncate whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">{row.unitTypeLabel}</span>
-                  </td>
-                  <td className="border-r border-gray-100 px-1.5 py-0.5">
-                    <span className={`inline-flex max-w-full truncate whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] ${getAvailabilityTone(row.status)}`}>{row.statusLabel}</span>
-                  </td>
-                  <td className="border-r border-gray-100 px-1.5 py-0.5 text-slate-600">
-                    <div className="truncate whitespace-nowrap" title={row.tenantName}>{row.tenantName}</div>
-                  </td>
-                  <td className="border-r border-gray-100 px-1.5 py-0.5 text-slate-600 whitespace-nowrap">{row.availableFromLabel}</td>
-                  <td className="border-r border-gray-100 px-1.5 py-0.5 text-right font-bold text-slate-700 whitespace-nowrap">{row.daysVacantLabel}</td>
-                  <td className="px-1.5 py-0.5 text-right font-bold text-slate-900 whitespace-nowrap">{row.rentLabel}</td>
-                </>
-              )}
-              renderExpanded={(row) => (
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
-                  <div className="space-y-3 rounded-lg border-2 border-[#0B3B2E]/20 bg-white p-4 shadow-md">
-                    <h4 className="border-b-2 border-[#0B3B2E] pb-2 text-sm font-black text-gray-900">🏢 Inventory Snapshot</h4>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Property</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.propertyName}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">{termUnit} / Space</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.unitNo}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">{termUnit} Type</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.unitTypeLabel}</p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 rounded-lg border-2 border-orange-200 bg-white p-4 shadow-md">
-                    <h4 className="border-b-2 border-[#FF8C00] pb-2 text-sm font-black text-gray-900">📍 Availability Details</h4>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Availability Status</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.statusLabel}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Available From</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.availableFromLabel}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Days Vacant</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.daysVacantLabel}</p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 rounded-lg border-2 border-blue-200 bg-white p-4 shadow-md">
-                    <h4 className="border-b-2 border-blue-600 pb-2 text-sm font-black text-gray-900">👥 Occupancy Context</h4>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Current {termTenant}</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.tenantName}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Move-out Date</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{fmtDate(row.moveOutDate)}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Operational Notes</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.notes}</p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 rounded-lg border-2 border-green-200 bg-white p-4 shadow-md">
-                    <h4 className="border-b-2 border-green-600 pb-2 text-sm font-black text-gray-900">💰 Letting Snapshot</h4>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Monthly Rent</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.rentLabel}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">{termUnit} Code</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.unitCode}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Open Maintenance</span>
-                      <p className="mt-2 text-sm font-black text-gray-900">{row.maintenanceCount}</p>
-                    </div>
-                  </div>
-                </div>
-              )}
+              renderRow={renderVacantRow}
+              renderExpanded={renderVacantExpanded}
             />
 
             <PaginationBar

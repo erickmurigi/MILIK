@@ -95,7 +95,7 @@ export default function CompanyUsers() {
   const locked   = users.filter((u) =>  u.locked).length;
   const inactive = users.filter((u) => !u.locked && u.isActive === false).length;
 
-  const handleToggleLock = async (user) => {
+  const handleToggleLock = useCallback(async (user) => {
     const action = user.locked ? "unlock" : "lock";
     setTogglingId(user._id);
     setActionMenuId(null);
@@ -106,9 +106,9 @@ export default function CompanyUsers() {
     } catch {
       toast.error(`Failed to ${action} user`);
     } finally { setTogglingId(null); }
-  };
+  }, [load]);
 
-  const handleToggleActive = async (user) => {
+  const handleToggleActive = useCallback(async (user) => {
     const activate = user.isActive === false;
     setTogglingId(user._id);
     setActionMenuId(null);
@@ -119,7 +119,122 @@ export default function CompanyUsers() {
     } catch {
       toast.error("Failed to update user status");
     } finally { setTogglingId(null); }
-  };
+  }, [load]);
+
+  const renderUserActions = useCallback((user) => {
+    const busy = togglingId === user._id;
+    const isMe = user._id === currentUser?._id;
+    return (
+      <div className="flex items-center justify-end gap-1">
+        <button
+          onClick={() => navigate(`/users/${user._id}/edit`, { state: { returnTo: "/users" } })}
+          title="Edit user"
+          className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+        >
+          <FaUserEdit size={11} />
+        </button>
+        <div className="relative" onClick={(e) => e.stopPropagation()}>
+          <button
+            onClick={() => setActionMenuId(actionMenuId === user._id ? null : user._id)}
+            title="More actions"
+            className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+          >
+            <FaEllipsisV size={11} />
+          </button>
+          {actionMenuId === user._id && (
+            <div className="absolute right-0 top-full z-50 mt-1 w-44 border border-slate-200 bg-white shadow-lg">
+              {canManageUsers && (
+                <button
+                  onClick={() => handleToggleLock(user)}
+                  disabled={busy}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {user.locked ? <FaUnlock className="text-amber-500" /> : <FaLock className="text-amber-500" />}
+                  {user.locked ? "Unlock user" : "Lock user"}
+                </button>
+              )}
+              {canManageUsers && !isMe && (
+                <button
+                  onClick={() => handleToggleActive(user)}
+                  disabled={busy}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {user.isActive === false
+                    ? <><FaCheckCircle className="text-emerald-500" /> Activate user</>
+                    : <><FaBan className="text-red-500" /> Deactivate user</>}
+                </button>
+              )}
+              <div className="mx-2 border-t border-gray-100" />
+              <button
+                onClick={() => { navigate(`/users/${user._id}/edit`, { state: { returnTo: "/users" } }); setActionMenuId(null); }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <FaShieldAlt className="text-[#0B3B2E]" /> Edit permissions
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }, [togglingId, currentUser, navigate, actionMenuId, canManageUsers, handleToggleLock, handleToggleActive]);
+
+  const renderUserRow = useCallback((user) => {
+    const status  = userStatusInfo(user);
+    const modules = moduleAccessSummary(user);
+    const fullName = `${user.surname || ""} ${user.otherNames || ""}`.trim();
+    const initials = `${(user.surname || "")[0] || ""}${(user.otherNames || "")[0] || ""}`.toUpperCase();
+    const isMe = user._id === currentUser?._id;
+
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <div className="flex items-center gap-2">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center bg-[#0B3B2E] text-[9px] font-black text-white">
+              {initials || "?"}
+            </span>
+            <div>
+              <div className="font-bold text-slate-900">
+                {fullName || "—"}
+                {isMe && <span className="ml-1.5 rounded-full bg-blue-100 px-1.5 py-0.5 text-[9px] font-extrabold text-blue-700">You</span>}
+              </div>
+              <div className="text-[10px] text-slate-400 sm:hidden">{user.email || "—"}</div>
+            </div>
+          </div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 hidden sm:table-cell text-slate-700">{user.email || "—"}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 hidden md:table-cell text-slate-700">{user.phoneNumber || "—"}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 hidden lg:table-cell">
+          <span className="inline-flex rounded-full border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+            {user.profile || "—"}
+          </span>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 hidden lg:table-cell">
+          <div className="flex flex-wrap gap-1">
+            {modules.length === 0 ? (
+              <span className="text-[10px] text-slate-400">None</span>
+            ) : (
+              modules.slice(0, 3).map((m) => (
+                <span key={m} className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                  {MODULE_SHORT[m] || m}
+                </span>
+              ))
+            )}
+            {modules.length > 3 && (
+              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">+{modules.length - 3}</span>
+            )}
+          </div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${status.cls}`}>
+            {status.label === "Active"   && <FaCheckCircle className="text-[9px]" />}
+            {status.label === "Locked"   && <FaLock className="text-[9px]" />}
+            {status.label === "Inactive" && <FaBan className="text-[9px]" />}
+            {status.label}
+          </span>
+        </td>
+      </>
+    );
+  }, [currentUser]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -170,119 +285,8 @@ export default function CompanyUsers() {
             loading={usersBlank}
             empty={search ? "No users match your search." : "No users found."}
             rowClassName={(user) => (togglingId === user._id ? "opacity-60" : "")}
-            renderActions={(user) => {
-              const busy = togglingId === user._id;
-              const isMe = user._id === currentUser?._id;
-              return (
-                <div className="flex items-center justify-end gap-1">
-                  <button
-                    onClick={() => navigate(`/users/${user._id}/edit`, { state: { returnTo: "/users" } })}
-                    title="Edit user"
-                    className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                  >
-                    <FaUserEdit size={11} />
-                  </button>
-                  <div className="relative" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      onClick={() => setActionMenuId(actionMenuId === user._id ? null : user._id)}
-                      title="More actions"
-                      className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                    >
-                      <FaEllipsisV size={11} />
-                    </button>
-                    {actionMenuId === user._id && (
-                      <div className="absolute right-0 top-full z-50 mt-1 w-44 border border-slate-200 bg-white shadow-lg">
-                        {canManageUsers && (
-                          <button
-                            onClick={() => handleToggleLock(user)}
-                            disabled={busy}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            {user.locked ? <FaUnlock className="text-amber-500" /> : <FaLock className="text-amber-500" />}
-                            {user.locked ? "Unlock user" : "Lock user"}
-                          </button>
-                        )}
-                        {canManageUsers && !isMe && (
-                          <button
-                            onClick={() => handleToggleActive(user)}
-                            disabled={busy}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            {user.isActive === false
-                              ? <><FaCheckCircle className="text-emerald-500" /> Activate user</>
-                              : <><FaBan className="text-red-500" /> Deactivate user</>}
-                          </button>
-                        )}
-                        <div className="mx-2 border-t border-gray-100" />
-                        <button
-                          onClick={() => { navigate(`/users/${user._id}/edit`, { state: { returnTo: "/users" } }); setActionMenuId(null); }}
-                          className="flex w-full items-center gap-2 px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                        >
-                          <FaShieldAlt className="text-[#0B3B2E]" /> Edit permissions
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            }}
-            renderRow={(user) => {
-              const status  = userStatusInfo(user);
-              const modules = moduleAccessSummary(user);
-              const fullName = `${user.surname || ""} ${user.otherNames || ""}`.trim();
-              const initials = `${(user.surname || "")[0] || ""}${(user.otherNames || "")[0] || ""}`.toUpperCase();
-              const isMe = user._id === currentUser?._id;
-
-              return (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center bg-[#0B3B2E] text-[9px] font-black text-white">
-                        {initials || "?"}
-                      </span>
-                      <div>
-                        <div className="font-bold text-slate-900">
-                          {fullName || "—"}
-                          {isMe && <span className="ml-1.5 rounded-full bg-blue-100 px-1.5 py-0.5 text-[9px] font-extrabold text-blue-700">You</span>}
-                        </div>
-                        <div className="text-[10px] text-slate-400 sm:hidden">{user.email || "—"}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 hidden sm:table-cell text-slate-700">{user.email || "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 hidden md:table-cell text-slate-700">{user.phoneNumber || "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 hidden lg:table-cell">
-                    <span className="inline-flex rounded-full border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                      {user.profile || "—"}
-                    </span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 hidden lg:table-cell">
-                    <div className="flex flex-wrap gap-1">
-                      {modules.length === 0 ? (
-                        <span className="text-[10px] text-slate-400">None</span>
-                      ) : (
-                        modules.slice(0, 3).map((m) => (
-                          <span key={m} className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
-                            {MODULE_SHORT[m] || m}
-                          </span>
-                        ))
-                      )}
-                      {modules.length > 3 && (
-                        <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">+{modules.length - 3}</span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-black ${status.cls}`}>
-                      {status.label === "Active"   && <FaCheckCircle className="text-[9px]" />}
-                      {status.label === "Locked"   && <FaLock className="text-[9px]" />}
-                      {status.label === "Inactive" && <FaBan className="text-[9px]" />}
-                      {status.label}
-                    </span>
-                  </td>
-                </>
-              );
-            }}
+            renderActions={renderUserActions}
+            renderRow={renderUserRow}
           />
           <PaginationBar
             page={page}

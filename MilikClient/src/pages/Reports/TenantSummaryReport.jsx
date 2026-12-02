@@ -170,6 +170,26 @@ const TenantSummaryReport = () => {
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   }, [canExportReports, currentCompany, filteredRows, totals, filters.propertyId, filters.status, propertyById, termTenant, termTenants, termUnit, termProperty, termProperties]);
 
+  const renderTenantSummaryRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">{row.tenantName}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{row.email}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{row.phone}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row.propertyName}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row.unitNumber}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-700">{formatMoney(row.totalInvoiced)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold text-[#0B3B2E]">{formatMoney(row.totalPaid)}</td>
+      <td className={`px-3 py-1 border-r border-gray-100 text-right font-bold ${row.balance > 0 ? "text-red-700" : row.balance < 0 ? "text-green-700" : "text-slate-500"}`}>
+        {formatMoney(row.balance)}
+      </td>
+      <td className="px-3 py-1">
+        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${row.status === "active" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-600"}`}>
+          {row.status}
+        </span>
+      </td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="print-only-wrapper">
@@ -307,25 +327,7 @@ const TenantSummaryReport = () => {
                 rowKey="tenantId"
                 loading={loading}
                 empty={`No ${termTenants.toLowerCase()} found for the current filter selection.`}
-                renderRow={(row) => (
-                  <>
-                    <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">{row.tenantName}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{row.email}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{row.phone}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row.propertyName}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{row.unitNumber}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right text-slate-700">{formatMoney(row.totalInvoiced)}</td>
-                    <td className="px-3 py-1 border-r border-gray-100 text-right font-semibold text-[#0B3B2E]">{formatMoney(row.totalPaid)}</td>
-                    <td className={`px-3 py-1 border-r border-gray-100 text-right font-bold ${row.balance > 0 ? "text-red-700" : row.balance < 0 ? "text-green-700" : "text-slate-500"}`}>
-                      {formatMoney(row.balance)}
-                    </td>
-                    <td className="px-3 py-1">
-                      <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${row.status === "active" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-600"}`}>
-                        {row.status}
-                      </span>
-                    </td>
-                  </>
-                )}
+                renderRow={renderTenantSummaryRow}
               />
             </div>
 

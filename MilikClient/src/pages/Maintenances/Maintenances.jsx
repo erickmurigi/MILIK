@@ -257,7 +257,7 @@ const Maintenances = () => {
     setIsModalOpen(true);
   };
 
-  const openEditModal = (item) => {
+  const openEditModal = useCallback((item) => {
     if (!canUpdate) { toast.warning("You do not have permission to edit maintenance requests."); return; }
     if (_mDraftKey) { try { window.sessionStorage.removeItem(_mDraftKey); } catch {} }
     setEditingRequest(item);
@@ -276,7 +276,7 @@ const Maintenances = () => {
       completedDate: toInputDate(item?.completedDate),
     });
     setIsModalOpen(true);
-  };
+  }, [canUpdate, _mDraftKey]);
 
   const closeModal = () => {
     if (submitting) return;
@@ -325,7 +325,7 @@ const Maintenances = () => {
     }
   };
 
-  const quickUpdateStatus = async (item, newStatus) => {
+  const quickUpdateStatus = useCallback(async (item, newStatus) => {
     if (!canUpdate) { toast.warning("You do not have permission to update maintenance requests."); return; }
     setUpdatingId(`${item._id}:${newStatus}`);
     try {
@@ -341,9 +341,9 @@ const Maintenances = () => {
     } finally {
       setUpdatingId("");
     }
-  };
+  }, [canUpdate, currentCompany?._id, loadRequests]);
 
-  const handleDelete = async (item) => {
+  const handleDelete = useCallback(async (item) => {
     if (!canDelete) { toast.warning("You do not have permission to delete maintenance requests."); return; }
     if (!await confirm({ title: "Delete Maintenance Request", message: `Delete "${item?.title || "this request"}"?`, confirmText: "Delete", isDangerous: true })) return;
     try {
@@ -353,7 +353,7 @@ const Maintenances = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete");
     }
-  };
+  }, [canDelete, confirm, loadRequests]);
 
   const exportCsv = () => {
     const rows = filteredRequests.map((item) => [
@@ -396,6 +396,92 @@ const Maintenances = () => {
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   };
 
+  const renderMaintenanceRow = useCallback((item) => {
+    const isEmergency = item?.priority === 'emergency';
+    return (
+      <>
+        <td className="px-3 py-1 border-r border-gray-100 max-w-[240px]">
+          <div className="flex items-start gap-2">
+            <div className={`mt-0.5 flex-shrink-0 p-2 text-xs ${isEmergency ? "bg-rose-100 text-rose-600" : "bg-slate-100 text-slate-500"}`}>
+              {isEmergency ? <FaExclamationTriangle /> : <FaTools />}
+            </div>
+            <div className="min-w-0">
+              <p className="font-black text-slate-900 truncate">{item?.title || "Untitled"}</p>
+              <p className="mt-0.5 text-[10px] leading-4 text-slate-500 line-clamp-2">{item?.description || "—"}</p>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${STATUS_BADGE[item?.status] || STATUS_BADGE.pending}`}>
+                  {String(item?.status || "pending").replace(/_/g, " ")}
+                </span>
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${PRIORITY_BADGE[item?.priority] || PRIORITY_BADGE.medium}`}>
+                  {item?.priority || "medium"}
+                </span>
+              </div>
+            </div>
+          </div>
+        </td>
+        <td className="px-3 py-1 border-r border-gray-100">
+          <p className="font-semibold text-slate-900">{getRequestPropertyName(item) || "—"}</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">Unit {item?.unit?.unitNumber || "—"}</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">{item?.tenant?.name || "No tenant"}</p>
+        </td>
+        <td className="px-3 py-1 border-r border-gray-100">
+          <p className="font-semibold text-slate-900">{item?.assignedTo || <span className="text-slate-400 italic">Unassigned</span>}</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">Created {fmtDate(item?.createdAt)}</p>
+        </td>
+        <td className="px-3 py-1 border-r border-gray-100">
+          <p className="font-semibold text-slate-900">Est {money(item?.estimatedCost)}</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">Actual {money(item?.actualCost)}</p>
+        </td>
+        <td className="px-3 py-1 border-r border-gray-100">
+          <p className="font-semibold text-slate-900">Sched. {fmtDate(item?.scheduledDate)}</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">Done {fmtDate(item?.completedDate)}</p>
+        </td>
+      </>
+    );
+  }, []);
+
+  const renderMaintenanceActions = useCallback((item) => {
+    const busy = updatingId.startsWith(item._id);
+    return (
+      <div className="inline-flex flex-wrap justify-end gap-1.5">
+        {canUpdate && item?.status === "pending" && (
+          <button
+            onClick={() => quickUpdateStatus(item, "in_progress")}
+            disabled={busy}
+            className="border border-blue-300 bg-blue-50 px-2 py-1 text-[10px] font-black text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+          >
+            Start
+          </button>
+        )}
+        {canUpdate && (item?.status === "pending" || item?.status === "in_progress") && (
+          <button
+            onClick={() => quickUpdateStatus(item, "completed")}
+            disabled={busy}
+            className="border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-black text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+          >
+            Complete
+          </button>
+        )}
+        {canUpdate && (
+          <button
+            onClick={() => openEditModal(item)}
+            className="border border-slate-300 bg-white px-2 py-1 text-[10px] font-black text-slate-700 hover:bg-slate-50"
+          >
+            <FaEdit />
+          </button>
+        )}
+        {canDelete && (
+          <button
+            onClick={() => handleDelete(item)}
+            className="border border-red-300 bg-white px-2 py-1 text-[10px] font-black text-red-600 hover:bg-red-50"
+          >
+            <FaTrash />
+          </button>
+        )}
+      </div>
+    );
+  }, [updatingId, canUpdate, canDelete, quickUpdateStatus, openEditModal, handleDelete]);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gradient-to-br from-slate-50 via-white to-slate-100 p-2">
@@ -433,90 +519,8 @@ const Maintenances = () => {
           empty="No maintenance requests found."
           minWidth="900px"
           rowClassName={(item) => `align-top${item?.priority === 'emergency' ? ' !bg-rose-50/60' : ''}`}
-          renderRow={(item) => {
-            const isEmergency = item?.priority === 'emergency';
-            return (
-              <>
-                <td className="px-3 py-1 border-r border-gray-100 max-w-[240px]">
-                  <div className="flex items-start gap-2">
-                    <div className={`mt-0.5 flex-shrink-0 p-2 text-xs ${isEmergency ? "bg-rose-100 text-rose-600" : "bg-slate-100 text-slate-500"}`}>
-                      {isEmergency ? <FaExclamationTriangle /> : <FaTools />}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-black text-slate-900 truncate">{item?.title || "Untitled"}</p>
-                      <p className="mt-0.5 text-[10px] leading-4 text-slate-500 line-clamp-2">{item?.description || "—"}</p>
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${STATUS_BADGE[item?.status] || STATUS_BADGE.pending}`}>
-                          {String(item?.status || "pending").replace(/_/g, " ")}
-                        </span>
-                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${PRIORITY_BADGE[item?.priority] || PRIORITY_BADGE.medium}`}>
-                          {item?.priority || "medium"}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100">
-                  <p className="font-semibold text-slate-900">{getRequestPropertyName(item) || "—"}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">Unit {item?.unit?.unitNumber || "—"}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">{item?.tenant?.name || "No tenant"}</p>
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100">
-                  <p className="font-semibold text-slate-900">{item?.assignedTo || <span className="text-slate-400 italic">Unassigned</span>}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">Created {fmtDate(item?.createdAt)}</p>
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100">
-                  <p className="font-semibold text-slate-900">Est {money(item?.estimatedCost)}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">Actual {money(item?.actualCost)}</p>
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100">
-                  <p className="font-semibold text-slate-900">Sched. {fmtDate(item?.scheduledDate)}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">Done {fmtDate(item?.completedDate)}</p>
-                </td>
-              </>
-            );
-          }}
-          renderActions={(item) => {
-            const busy = updatingId.startsWith(item._id);
-            return (
-              <div className="inline-flex flex-wrap justify-end gap-1.5">
-                {canUpdate && item?.status === "pending" && (
-                  <button
-                    onClick={() => quickUpdateStatus(item, "in_progress")}
-                    disabled={busy}
-                    className="border border-blue-300 bg-blue-50 px-2 py-1 text-[10px] font-black text-blue-700 hover:bg-blue-100 disabled:opacity-50"
-                  >
-                    Start
-                  </button>
-                )}
-                {canUpdate && (item?.status === "pending" || item?.status === "in_progress") && (
-                  <button
-                    onClick={() => quickUpdateStatus(item, "completed")}
-                    disabled={busy}
-                    className="border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-black text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
-                  >
-                    Complete
-                  </button>
-                )}
-                {canUpdate && (
-                  <button
-                    onClick={() => openEditModal(item)}
-                    className="border border-slate-300 bg-white px-2 py-1 text-[10px] font-black text-slate-700 hover:bg-slate-50"
-                  >
-                    <FaEdit />
-                  </button>
-                )}
-                {canDelete && (
-                  <button
-                    onClick={() => handleDelete(item)}
-                    className="border border-red-300 bg-white px-2 py-1 text-[10px] font-black text-red-600 hover:bg-red-50"
-                  >
-                    <FaTrash />
-                  </button>
-                )}
-              </div>
-            );
-          }}
+          renderRow={renderMaintenanceRow}
+          renderActions={renderMaintenanceActions}
         />
 
         <PaginationBar

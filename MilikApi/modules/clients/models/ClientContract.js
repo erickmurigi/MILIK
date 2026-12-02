@@ -79,6 +79,10 @@ const clientContractSchema = new mongoose.Schema(
     property:       { type: mongoose.Schema.Types.ObjectId, ref: "Property", default: null },
     startDate:      { type: Date, required: true },
     endDate:        { type: Date, default: null },
+    // Periods ending on or before this date were invoiced outside Milik (e.g. manual invoices from
+    // before the contract was set up here): they are marked skipped and never billed by a run.
+    billedOutsideUntil:     { type: Date, default: null },
+    billedOutsideReference: { type: String, trim: true, default: "" },
     openEnded:      { type: Boolean, default: false },
     minimumTermMonths: { type: Number, default: 0, min: 0 },
     noticePeriodDays: { type: Number, default: 30, min: 0 },

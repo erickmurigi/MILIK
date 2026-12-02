@@ -524,7 +524,11 @@ router.put('/:id', verifyUser, async (req, res) => {
       accessibleCompanies: body.accessibleCompanies,
       companyAssignments:  body.companyAssignments,
       moduleAccess:        body.moduleAccess,
-      permissions:         body.permissions,
+      // Sanitized the same way createUser and sanitizeAssignments's per-company permissions already
+      // are — writing this raw would let a sparse/dense-shape mismatch from the client silently
+      // reintroduce the "Full access ignores unticked permissions" bug for whichever company falls
+      // back to this top-level field (getScopedPermissions in permissionControl.js).
+      permissions:         body.permissions !== undefined ? sanitizePermissionMap(body.permissions) : undefined,
       rights:              body.rights,
     };
 

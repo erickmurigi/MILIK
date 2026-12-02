@@ -94,6 +94,7 @@ export const getCompanyDetails = (company = {}) => {
     ].filter(Boolean).join("  ·  "),
     ids: [
       company?.taxPIN ? `PIN: ${company.taxPIN}` : "",
+      company?.taxExemptCode ? `VAT Exempt Cert: ${company.taxExemptCode}` : "",
       company?.registrationNo ? `Reg. No: ${company.registrationNo}` : "",
     ].filter(Boolean).join("  ·  "),
     currency: company?.baseCurrency || "KES",

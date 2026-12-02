@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FaEdit, FaFileContract, FaIdCard, FaLock, FaRedoAlt, FaSyncAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { useTabState } from "../../hooks/useTabState";
@@ -387,6 +387,41 @@ export default function LicencesPanel() {
   const { pages, safePage, pageRows } = paginate(filtered, page, pageSize);
   useChangeEffect(() => { setPage(1); }, [search, statusFilter, pageSize]);
 
+  const renderLicenceRow = useCallback((r) => {
+    const lic = r.licence || {};
+    const status = lic.status || "unmanaged";
+    return (
+      <>
+        <td className={CELL}>
+          <div className="flex items-center gap-1 truncate">
+            {r.locked && <FaLock size={9} className="shrink-0 text-red-600" title={lic.lockedByLicence ? "Locked — licence suspended" : "Locked"} />}
+            <span className="truncate font-bold text-slate-900">{r.companyName}</span>
+            {r.companyCode && <span className="shrink-0 text-slate-500">· {r.companyCode}</span>}
+          </div>
+        </td>
+        <td className={`${CELL} truncate text-slate-700`}>
+          {r.client ? <>{r.client.name}<span className="ml-1 text-slate-500">· {r.client.clientCode}</span></> : "—"}
+        </td>
+        <td className={`${CELL} truncate text-slate-700`}>{PLAN_LABEL[lic.plan || "none"]}</td>
+        <td className={`${CELL} truncate tabular-nums text-slate-700`}>
+          {r.contract ? <>{money(r.contract.fee, r.contract.currency)}<span className="ml-1 text-slate-500">{FREQUENCY_LABEL[r.contract.billingFrequency] || ""}</span></> : "—"}
+        </td>
+        <td className={`${CELL} text-right tabular-nums`}>{r.usersCount}{lic.maxUsers ? ` / ${lic.maxUsers}` : ""}</td>
+        <td className={`${CELL} text-center`}><StatusBadge status={STATUS_LABEL[status] || status} map={STATUS_MAP} /></td>
+        <td className={`${LAST_CELL} truncate text-slate-600`} title={lic.statusReason || ""}>
+          {r.contract && <span className="mr-1.5 font-semibold text-slate-800">{r.contract.contractNumber}</span>}
+          {lic.statusReason || (status === "unmanaged" ? "Not billed through Milik" : "—")}
+        </td>
+      </>
+    );
+  }, []);
+
+  const renderLicenceActions = useCallback((r) => (
+    <div className="flex justify-end">
+      <button type="button" onClick={() => setEditing(r)} className={ICON_BTN} title="Edit licence"><FaEdit size={12} /></button>
+    </div>
+  ), []);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ListToolbar>
@@ -430,39 +465,8 @@ export default function LicencesPanel() {
         empty="No companies match these filters."
         tableFixed
         actionsWidth="50px"
-        renderRow={(r) => {
-          const lic = r.licence || {};
-          const status = lic.status || "unmanaged";
-          return (
-            <>
-              <td className={CELL}>
-                <div className="flex items-center gap-1 truncate">
-                  {r.locked && <FaLock size={9} className="shrink-0 text-red-600" title={lic.lockedByLicence ? "Locked — licence suspended" : "Locked"} />}
-                  <span className="truncate font-bold text-slate-900">{r.companyName}</span>
-                  {r.companyCode && <span className="shrink-0 text-slate-500">· {r.companyCode}</span>}
-                </div>
-              </td>
-              <td className={`${CELL} truncate text-slate-700`}>
-                {r.client ? <>{r.client.name}<span className="ml-1 text-slate-500">· {r.client.clientCode}</span></> : "—"}
-              </td>
-              <td className={`${CELL} truncate text-slate-700`}>{PLAN_LABEL[lic.plan || "none"]}</td>
-              <td className={`${CELL} truncate tabular-nums text-slate-700`}>
-                {r.contract ? <>{money(r.contract.fee, r.contract.currency)}<span className="ml-1 text-slate-500">{FREQUENCY_LABEL[r.contract.billingFrequency] || ""}</span></> : "—"}
-              </td>
-              <td className={`${CELL} text-right tabular-nums`}>{r.usersCount}{lic.maxUsers ? ` / ${lic.maxUsers}` : ""}</td>
-              <td className={`${CELL} text-center`}><StatusBadge status={STATUS_LABEL[status] || status} map={STATUS_MAP} /></td>
-              <td className={`${LAST_CELL} truncate text-slate-600`} title={lic.statusReason || ""}>
-                {r.contract && <span className="mr-1.5 font-semibold text-slate-800">{r.contract.contractNumber}</span>}
-                {lic.statusReason || (status === "unmanaged" ? "Not billed through Milik" : "—")}
-              </td>
-            </>
-          );
-        }}
-        renderActions={(r) => (
-          <div className="flex justify-end">
-            <button type="button" onClick={() => setEditing(r)} className={ICON_BTN} title="Edit licence"><FaEdit size={12} /></button>
-          </div>
-        )}
+        renderRow={renderLicenceRow}
+        renderActions={renderLicenceActions}
       />
 
       <PaginationBar page={safePage} pages={pages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="companies" />

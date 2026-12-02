@@ -39,6 +39,21 @@ const LandlordPaymentHistory = () => {
     });
   }, [payments, landlordId]);
 
+  const renderPaymentRow = useCallback((payment) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{fmtDate(payment.date || payment.paymentDate || payment.paidDate || payment.createdAt)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">{payment?.landlord?.landlordName || payment?.landlordName || "-"}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-slate-900">{money(payment.amount)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 uppercase text-slate-700">{payment.paymentMethod || "-"}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{payment.reference || payment.referenceNumber || "-"}</td>
+      <td className="px-3 py-1 text-center">
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold border ${payment.status === "reversed" ? "bg-red-50 text-red-700 border-red-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+          {payment.status === "reversed" ? "Reversed" : "Confirmed"}
+        </span>
+      </td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-50 p-2">
@@ -66,20 +81,7 @@ const LandlordPaymentHistory = () => {
             rowKey="_id"
             loading={loading}
             empty="No landlord payments found"
-            renderRow={(payment) => (
-              <>
-                <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{fmtDate(payment.date || payment.paymentDate || payment.paidDate || payment.createdAt)}</td>
-                <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">{payment?.landlord?.landlordName || payment?.landlordName || "-"}</td>
-                <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-slate-900">{money(payment.amount)}</td>
-                <td className="px-3 py-1 border-r border-gray-100 uppercase text-slate-700">{payment.paymentMethod || "-"}</td>
-                <td className="px-3 py-1 border-r border-gray-100 text-slate-700">{payment.reference || payment.referenceNumber || "-"}</td>
-                <td className="px-3 py-1 text-center">
-                  <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold border ${payment.status === "reversed" ? "bg-red-50 text-red-700 border-red-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
-                    {payment.status === "reversed" ? "Reversed" : "Confirmed"}
-                  </span>
-                </td>
-              </>
-            )}
+            renderRow={renderPaymentRow}
           />
         </div>
       </div>

@@ -54,6 +54,8 @@ export const contractsApi = {
   rejectVersion: (id, versionId, reason) => post(`/clients/contracts/${id}/versions/${versionId}/reject`, { reason }),
   schedule: (id, { refresh = false } = {}) => get(`/clients/contracts/${id}/schedule`, refresh ? { refresh: 'true' } : {}),
   scheduleAction: (id, rowId, action, reason = '') => post(`/clients/contracts/${id}/schedule/${rowId}/${action}`, { reason }),
+  // { until: 'YYYY-MM-DD' | null, reference, dryRun } — periods invoiced outside Milik
+  billedOutside: (id, data) => post(`/clients/contracts/${id}/billed-outside`, data),
   runEscalations: (data = {}) => post('/clients/contracts/escalations/run', data),
   pdf: (id, opts = {}) => pdf(`/clients/contracts/${id}/pdf`, { filename: `Contract-${opts.number || id}.pdf`, ...opts }),
   signedCopy: (id, data) => post(`/clients/contracts/${id}/signed-copy`, data),
@@ -90,6 +92,8 @@ export const billingApi = {
   run: (data) => post('/clients/billing/run', data),
   runs: (params) => get('/clients/billing/runs', params),
   getRun: (id) => get(`/clients/billing/runs/${id}`),
+  // one batch; the page calls again while `remaining` > 0 (see BillingRunHistory)
+  sendRun: (id, data = {}) => post(`/clients/billing/runs/${id}/send`, data),
   getSettings: () => get('/clients/billing/settings'),
   updateSettings: (data) => adminRequests.put('/clients/billing/settings', data),
 };

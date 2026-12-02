@@ -450,6 +450,28 @@ export const getRawKcbB2BConfigs = (paymentIntegration = {}) => {
   return explicitArray.map(decryptKcbConfigSecrets);
 };
 
+// Same chokepoint pattern for Co-op Bank's B2B connection password — checked byte-for-byte against
+// every inbound C2B/B2B call's Basic Auth header (coopB2BCollections.js), so a plaintext leak here
+// is directly forgeable, same risk class as KCB/Equity's OAuth secrets above (encrypted in
+// controllers/company.js's applyCoopB2BMutation).
+const COOP_SECRET_FIELDS = ['connectionPassword'];
+
+const decryptCoopConfigSecrets = (config) => {
+  const next = { ...config };
+  COOP_SECRET_FIELDS.forEach((field) => {
+    if (next[field]) next[field] = decryptStoredSecret(next[field]);
+  });
+  return next;
+};
+
+export const getRawCoopB2BConfigs = (paymentIntegration = {}) => {
+  const integration = toPlainObject(paymentIntegration);
+  const explicitArray = Array.isArray(integration?.coopB2BConfigs)
+    ? integration.coopB2BConfigs.map((item) => toPlainObject(item)).filter((item) => item && typeof item === 'object')
+    : [];
+  return explicitArray.map(decryptCoopConfigSecrets);
+};
+
 // Same chokepoint pattern again for Equity's Jenga API: apiKey/consumerSecret authenticate the
 // outbound create-payment-link call, privateKeyPem signs it, ipnPassword is checked against the
 // inbound IPN's Basic Auth header (encrypted in controllers/company.js's applyEquityB2BMutation).
@@ -1646,12 +1668,7 @@ export const sanitizePaymentIntegrationForClient = (paymentIntegration = {}) => 
 
   const primary = getPrimaryMpesaPaybillConfig(mpesaPaybills);
 
-  const rawCoopConfigs = Array.isArray(paymentIntegration?.coopB2BConfigs)
-    ? paymentIntegration.coopB2BConfigs
-    : [];
-
-  const coopB2BConfigs = rawCoopConfigs.map((raw, index) => {
-    const c = typeof raw?.toObject === 'function' ? raw.toObject() : (raw || {});
+  const coopB2BConfigs = getRawCoopB2BConfigs(paymentIntegration).map((c, index) => {
     const id = c._id ? String(c._id) : `coop-config-${index + 1}`;
     return {
       _id:                      id,

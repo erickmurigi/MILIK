@@ -202,12 +202,12 @@ const LandlordAdvancements = () => {
     navigate("/landlords/advancement/new");
   };
 
-  const openEdit = (row) => {
+  const openEdit = useCallback((row) => {
     if (!canWrite) { toast.warning("You don't have permission to edit landlord advancements"); return; }
     navigate(`/landlords/advancement/${row._id}/edit`);
-  };
+  }, [canWrite, navigate]);
 
-  const submitAction = async (fn) => {
+  const submitAction = useCallback(async (fn) => {
     setSaving(true);
     try {
       await fn();
@@ -215,9 +215,9 @@ const LandlordAdvancements = () => {
     } finally {
       setSaving(false);
     }
-  };
+  }, [loadRows]);
 
-  const handleStatus = async (row, status, successMessage = "") => {
+  const handleStatus = useCallback(async (row, status, successMessage = "") => {
     await submitAction(async () => {
       try {
         await updateLandlordAdvancementStatus(row._id, {
@@ -230,9 +230,9 @@ const LandlordAdvancements = () => {
         toast.error(error?.response?.data?.message || `Failed to ${statusLabel(status).toLowerCase()} landlord advance`);
       }
     });
-  };
+  }, [submitAction, currentCompany?._id]);
 
-  const handleDelete = async (row) => {
+  const handleDelete = useCallback(async (row) => {
     if (!canWrite) { toast.warning("You don't have permission to delete landlord advancements"); return; }
     if (!await confirm({ title: "Delete Advance", message: `Delete ${row.referenceNo || "this landlord advance"}?`, confirmText: "Delete", isDangerous: true })) return;
     await submitAction(async () => {
@@ -243,7 +243,7 @@ const LandlordAdvancements = () => {
         toast.error(error?.response?.data?.message || "Failed to delete landlord advance");
       }
     });
-  };
+  }, [canWrite, confirm, submitAction, currentCompany?._id]);
 
   // Default narration names the reference and the period being recovered (e.g. "Recovery
   // of landlord advance LADV0001 for Oct 2026") so the GL/statement trail reads cleanly
@@ -251,7 +251,7 @@ const LandlordAdvancements = () => {
   const buildRecoveryNarration = (row, period) =>
     period ? `Recovery of landlord advance ${row?.referenceNo || ""} for ${period.periodLabel}`.replace(/\s+/g, " ").trim() : "";
 
-  const openRecoveryModal = (row) => {
+  const openRecoveryModal = useCallback((row) => {
     const firstPeriod = row?.eligibleRecoveryPeriods?.[0] || null;
     setRecoveryModal({
       open: true,
@@ -260,7 +260,7 @@ const LandlordAdvancements = () => {
       amount: firstPeriod?.scheduledAmount ? String(firstPeriod.scheduledAmount) : "",
       note: buildRecoveryNarration(row, firstPeriod),
     });
-  };
+  }, []);
 
   const closeRecoveryModal = () => {
     setRecoveryModal({ open: false, row: null, periodKey: "", amount: "", note: "" });
@@ -290,7 +290,7 @@ const LandlordAdvancements = () => {
     });
   };
 
-  const handleCancelRecovery = async (row, recoveryId) => {
+  const handleCancelRecovery = useCallback(async (row, recoveryId) => {
     if (!await confirm({ title: "Cancel Recovery", message: "Cancel this processed recovery? This action cannot be undone.", confirmText: "Cancel Recovery", isDangerous: true })) return;
     await submitAction(async () => {
       try {
@@ -303,12 +303,12 @@ const LandlordAdvancements = () => {
         toast.error(error?.response?.data?.message || "Failed to cancel recovery");
       }
     });
-  };
+  }, [confirm, submitAction, currentCompany?._id]);
 
   const ACTION_BTN = "inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50";
   const ACTION_BTN_DANGER = "inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[11px] font-bold text-red-600 hover:bg-red-50";
 
-  const renderActions = (row) => {
+  const buildRowActions = useCallback((row) => {
     const actions = [];
 
     if (["draft", "rejected"].includes(row.status)) {
@@ -395,7 +395,124 @@ const LandlordAdvancements = () => {
     );
 
     return actions;
-  };
+  }, [canWrite, handleStatus, openRecoveryModal, handleDelete, openEdit]);
+
+  const renderAdvancementRow = useCallback((row) => {
+    const landlordLabel = row?.landlord?.landlordName || [row?.landlord?.firstName, row?.landlord?.lastName].filter(Boolean).join(" ") || row?.landlord?.email || "Landlord";
+    const propertyLabel = row?.property?.propertyName || row?.property?.name || row?.property?.propertyCode || "Property";
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100 font-black text-slate-900 whitespace-nowrap">{row.referenceNo}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="shrink-0 font-semibold text-slate-900 truncate max-w-[60%]">{landlordLabel}</span>
+            <span className="min-w-0 truncate text-[10px] text-slate-500">{propertyLabel}</span>
+          </div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden"><span className="truncate block">{TYPE_OPTIONS.find((item) => item.value === row.advanceType)?.label || statusLabel(row.advanceType)}</span></td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-black text-slate-900 whitespace-nowrap">{money(row.amount)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 whitespace-nowrap">{fmtDate(row.disbursementDate)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100"><span className={`inline-flex px-2 py-0.5 text-[10px] font-bold border ${STATUS_STYLES[row.status] || STATUS_STYLES.draft}`}>{statusLabel(row.status)}</span></td>
+      </>
+    );
+  }, []);
+
+  const renderAdvancementActions = useCallback((row) => (
+    <div className="inline-flex flex-wrap justify-end gap-1">{buildRowActions(row)}</div>
+  ), [buildRowActions]);
+
+  const renderAdvancementExpanded = useCallback((row) => {
+    if (row.advanceType !== "future_recoverable") {
+      return (
+        <div className="border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+            <p className="text-[11px] font-black uppercase tracking-wide text-slate-700">Early Payout Details</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 p-2.5 text-[11px] md:grid-cols-4">
+            <div><span className="font-bold text-slate-900">Cashbook:</span> <span className="text-slate-600">{row?.cashbook?.name || row?.cashbook?.accountName || "System default"}</span></div>
+            <div><span className="font-bold text-slate-900">Already paid:</span> <span className="text-slate-600">{money(row.alreadyPaidToLandlord)}</span></div>
+            <div><span className="font-bold text-slate-900">Narration:</span> <span className="text-slate-600">{row.narration || "—"}</span></div>
+            <div><span className="font-bold text-slate-900">Notes:</span> <span className="text-slate-600">{row.notes || "—"}</span></div>
+          </div>
+        </div>
+      );
+    }
+
+    const scheduleRows = row.amortizationSchedule || [];
+    return (
+      <div className="border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+          <p className="text-[11px] font-black uppercase tracking-wide text-slate-700">
+            {statusLabel(row.frequency)} Recovery Schedule · {fmtDate(row.computedRecoveryStartDate)} – {fmtDate(row.computedRecoveryEndDate)}
+          </p>
+        </div>
+        {scheduleRows.length === 0 ? (
+          <p className="px-3 py-2.5 text-xs text-slate-500">No scheduled periods.</p>
+        ) : (
+          <div className="max-h-80 overflow-y-auto">
+            <table className="w-full text-[11px]">
+              <thead className="sticky top-0">
+                <tr className="border-b border-slate-200 bg-slate-50">
+                  <th className="px-3 py-1 text-left font-bold uppercase tracking-wide text-slate-500">Period</th>
+                  <th className="px-3 py-1 text-left font-bold uppercase tracking-wide text-slate-500">Due</th>
+                  <th className="px-3 py-1 text-right font-bold uppercase tracking-wide text-slate-500">Amount</th>
+                  <th className="px-3 py-1 text-center font-bold uppercase tracking-wide text-slate-500">Status</th>
+                  <th className="px-3 py-1 text-right font-bold uppercase tracking-wide text-slate-500">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {scheduleRows.map((item) => {
+                  const statusTxt = item.processed ? "Recovered" : item.isEligible ? "Due" : "Upcoming";
+                  const statusCls = item.processed
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : item.isEligible
+                    ? "border-amber-200 bg-amber-50 text-amber-700"
+                    : "border-slate-200 bg-slate-50 text-slate-400";
+                  return (
+                    <tr key={item.periodKey} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                      <td className="px-3 py-1.5 font-semibold text-slate-900 border-r border-gray-100">{item.periodLabel}</td>
+                      <td className="px-3 py-1.5 text-slate-600 border-r border-gray-100">{fmtDate(item.dueDate)}</td>
+                      <td className="px-3 py-1.5 text-right font-bold tabular-nums border-r border-gray-100 text-slate-900">
+                        {money(item.processed ? item.processedAmount : item.scheduledAmount)}
+                      </td>
+                      <td className="px-3 py-1.5 text-center border-r border-gray-100">
+                        <span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${statusCls}`}>{statusTxt}</span>
+                      </td>
+                      <td className="px-3 py-1.5 text-right">
+                        {item.processed ? (
+                          <button
+                            onClick={() => handleCancelRecovery(row, item.recoveryId)}
+                            className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[11px] font-bold text-red-600 hover:bg-red-50"
+                          >
+                            <FaUndo size={9} /> Cancel
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() =>
+                              item.isEligible &&
+                              openRecoveryModal({
+                                ...row,
+                                eligibleRecoveryPeriods: [item, ...(row.eligibleRecoveryPeriods || []).filter((entry) => entry.periodKey !== item.periodKey)],
+                              })
+                            }
+                            disabled={!item.isEligible}
+                            title={!item.isEligible ? "Not yet due" : undefined}
+                            className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-300"
+                          >
+                            <FaClock size={9} /> Recover
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  }, [handleCancelRecovery, openRecoveryModal]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -450,120 +567,9 @@ const LandlordAdvancements = () => {
             rowKey="_id"
             loading={loading}
             empty="No landlord advances found."
-            renderExpanded={(row) => {
-              if (row.advanceType !== "future_recoverable") {
-                return (
-                  <div className="border border-slate-200 bg-white">
-                    <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
-                      <p className="text-[11px] font-black uppercase tracking-wide text-slate-700">Early Payout Details</p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 p-2.5 text-[11px] md:grid-cols-4">
-                      <div><span className="font-bold text-slate-900">Cashbook:</span> <span className="text-slate-600">{row?.cashbook?.name || row?.cashbook?.accountName || "System default"}</span></div>
-                      <div><span className="font-bold text-slate-900">Already paid:</span> <span className="text-slate-600">{money(row.alreadyPaidToLandlord)}</span></div>
-                      <div><span className="font-bold text-slate-900">Narration:</span> <span className="text-slate-600">{row.narration || "—"}</span></div>
-                      <div><span className="font-bold text-slate-900">Notes:</span> <span className="text-slate-600">{row.notes || "—"}</span></div>
-                    </div>
-                  </div>
-                );
-              }
-
-              const scheduleRows = row.amortizationSchedule || [];
-              return (
-                <div className="border border-slate-200 bg-white">
-                  <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
-                    <p className="text-[11px] font-black uppercase tracking-wide text-slate-700">
-                      {statusLabel(row.frequency)} Recovery Schedule · {fmtDate(row.computedRecoveryStartDate)} – {fmtDate(row.computedRecoveryEndDate)}
-                    </p>
-                  </div>
-                  {scheduleRows.length === 0 ? (
-                    <p className="px-3 py-2.5 text-xs text-slate-500">No scheduled periods.</p>
-                  ) : (
-                    <div className="max-h-80 overflow-y-auto">
-                      <table className="w-full text-[11px]">
-                        <thead className="sticky top-0">
-                          <tr className="border-b border-slate-200 bg-slate-50">
-                            <th className="px-3 py-1 text-left font-bold uppercase tracking-wide text-slate-500">Period</th>
-                            <th className="px-3 py-1 text-left font-bold uppercase tracking-wide text-slate-500">Due</th>
-                            <th className="px-3 py-1 text-right font-bold uppercase tracking-wide text-slate-500">Amount</th>
-                            <th className="px-3 py-1 text-center font-bold uppercase tracking-wide text-slate-500">Status</th>
-                            <th className="px-3 py-1 text-right font-bold uppercase tracking-wide text-slate-500">Action</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {scheduleRows.map((item) => {
-                            const statusTxt = item.processed ? "Recovered" : item.isEligible ? "Due" : "Upcoming";
-                            const statusCls = item.processed
-                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                              : item.isEligible
-                              ? "border-amber-200 bg-amber-50 text-amber-700"
-                              : "border-slate-200 bg-slate-50 text-slate-400";
-                            return (
-                              <tr key={item.periodKey} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
-                                <td className="px-3 py-1.5 font-semibold text-slate-900 border-r border-gray-100">{item.periodLabel}</td>
-                                <td className="px-3 py-1.5 text-slate-600 border-r border-gray-100">{fmtDate(item.dueDate)}</td>
-                                <td className="px-3 py-1.5 text-right font-bold tabular-nums border-r border-gray-100 text-slate-900">
-                                  {money(item.processed ? item.processedAmount : item.scheduledAmount)}
-                                </td>
-                                <td className="px-3 py-1.5 text-center border-r border-gray-100">
-                                  <span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${statusCls}`}>{statusTxt}</span>
-                                </td>
-                                <td className="px-3 py-1.5 text-right">
-                                  {item.processed ? (
-                                    <button
-                                      onClick={() => handleCancelRecovery(row, item.recoveryId)}
-                                      className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[11px] font-bold text-red-600 hover:bg-red-50"
-                                    >
-                                      <FaUndo size={9} /> Cancel
-                                    </button>
-                                  ) : (
-                                    <button
-                                      onClick={() =>
-                                        item.isEligible &&
-                                        openRecoveryModal({
-                                          ...row,
-                                          eligibleRecoveryPeriods: [item, ...(row.eligibleRecoveryPeriods || []).filter((entry) => entry.periodKey !== item.periodKey)],
-                                        })
-                                      }
-                                      disabled={!item.isEligible}
-                                      title={!item.isEligible ? "Not yet due" : undefined}
-                                      className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-300"
-                                    >
-                                      <FaClock size={9} /> Recover
-                                    </button>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              );
-            }}
-            renderRow={(row) => {
-              const landlordLabel = row?.landlord?.landlordName || [row?.landlord?.firstName, row?.landlord?.lastName].filter(Boolean).join(" ") || row?.landlord?.email || "Landlord";
-              const propertyLabel = row?.property?.propertyName || row?.property?.name || row?.property?.propertyCode || "Property";
-              return (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-black text-slate-900 whitespace-nowrap">{row.referenceNo}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 overflow-hidden">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="shrink-0 font-semibold text-slate-900 truncate max-w-[60%]">{landlordLabel}</span>
-                      <span className="min-w-0 truncate text-[10px] text-slate-500">{propertyLabel}</span>
-                    </div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 overflow-hidden"><span className="truncate block">{TYPE_OPTIONS.find((item) => item.value === row.advanceType)?.label || statusLabel(row.advanceType)}</span></td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-black text-slate-900 whitespace-nowrap">{money(row.amount)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 whitespace-nowrap">{fmtDate(row.disbursementDate)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100"><span className={`inline-flex px-2 py-0.5 text-[10px] font-bold border ${STATUS_STYLES[row.status] || STATUS_STYLES.draft}`}>{statusLabel(row.status)}</span></td>
-                </>
-              );
-            }}
-            renderActions={(row) => (
-              <div className="inline-flex flex-wrap justify-end gap-1">{renderActions(row)}</div>
-            )}
+            renderExpanded={renderAdvancementExpanded}
+            renderRow={renderAdvancementRow}
+            renderActions={renderAdvancementActions}
           />
           <PaginationBar
             page={safeCurrentPage}

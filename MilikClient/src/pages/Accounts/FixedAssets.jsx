@@ -118,7 +118,7 @@ const FixedAssets = () => {
   const openAdd = () => {
     setEditingAsset(null); setForm(emptyForm()); setFormError(""); setShowForm(true);
   };
-  const openEdit = (asset) => {
+  const openEdit = useCallback((asset) => {
     setEditingAsset(asset);
     setForm({
       name: asset.name || "", code: asset.code || "", category: asset.category || "",
@@ -134,7 +134,7 @@ const FixedAssets = () => {
       accumulatedDepreciationAccount: String(asset.accumulatedDepreciationAccount?._id || asset.accumulatedDepreciationAccount || ""),
     });
     setFormError(""); setShowForm(true);
-  };
+  }, []);
   const closeForm = () => { setShowForm(false); setEditingAsset(null); };
   const fc = (field, value) => setForm((p) => ({ ...p, [field]: value }));
 
@@ -183,10 +183,10 @@ const FixedAssets = () => {
   };
 
   // ── Disposal ────────────────────────────────────────────────────────────────
-  const openDispose = (asset) => {
+  const openDispose = useCallback((asset) => {
     setDisposeTarget(asset);
     setDisposeForm({ disposalDate: "", disposalProceeds: "", disposalNotes: "" });
-  };
+  }, []);
   const handleDispose = async () => {
     if (!disposeTarget) return;
     setDisposing(true);
@@ -231,6 +231,43 @@ const FixedAssets = () => {
     }
     return null;
   }, [form.purchaseCost, form.residualValue, form.depreciationMethod, form.usefulLifeYears, form.depreciationRate]);
+
+  const renderAssetActions = useCallback((asset) => (
+    <div className="flex items-center justify-end gap-2">
+      {asset.status !== "disposed" && (
+        <button onClick={() => openEdit(asset)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Edit">
+          <FaEdit size={12} />
+        </button>
+      )}
+      {asset.status === "active" && (
+        <button onClick={() => openDispose(asset)} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800" title="Dispose">
+          <FaTrash size={11} />
+        </button>
+      )}
+    </div>
+  ), [openEdit, openDispose]);
+
+  const renderAssetRow = useCallback((asset) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-bold text-[#0B3B2E]">{asset.code || "—"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">{asset.name}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{asset.category || "—"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">
+        {asset.purchaseDate
+          ? new Date(asset.purchaseDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })
+          : "—"}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono text-slate-700">{fmt(asset.purchaseCost)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono text-rose-500">{fmt(asset.accumulatedDepreciation)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold" style={{ color: GRN }}>{fmt(asset.bookValue)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center"><StatusBadge status={asset.status} map={ASSET_STATUS_MAP} /></td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-400">
+        {asset.lastDepreciationDate
+          ? new Date(asset.lastDepreciationDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })
+          : "—"}
+      </td>
+    </>
+  ), []);
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
@@ -326,41 +363,8 @@ const FixedAssets = () => {
                   <td colSpan={2} />
                 </>
               ) : undefined}
-              renderActions={(asset) => (
-                <div className="flex items-center justify-end gap-2">
-                  {asset.status !== "disposed" && (
-                    <button onClick={() => openEdit(asset)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Edit">
-                      <FaEdit size={12} />
-                    </button>
-                  )}
-                  {asset.status === "active" && (
-                    <button onClick={() => openDispose(asset)} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800" title="Dispose">
-                      <FaTrash size={11} />
-                    </button>
-                  )}
-                </div>
-              )}
-              renderRow={(asset) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-bold text-[#0B3B2E]">{asset.code || "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">{asset.name}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">{asset.category || "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500">
-                    {asset.purchaseDate
-                      ? new Date(asset.purchaseDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })
-                      : "—"}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono text-slate-700">{fmt(asset.purchaseCost)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono text-rose-500">{fmt(asset.accumulatedDepreciation)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-semibold" style={{ color: GRN }}>{fmt(asset.bookValue)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center"><StatusBadge status={asset.status} map={ASSET_STATUS_MAP} /></td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-400">
-                    {asset.lastDepreciationDate
-                      ? new Date(asset.lastDepreciationDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })
-                      : "—"}
-                  </td>
-                </>
-              )}
+              renderActions={renderAssetActions}
+              renderRow={renderAssetRow}
             />
           </div>
 

@@ -62,7 +62,7 @@ export default function Navbar({ onOpenDemo }) {
     <nav className="sticky top-0 z-50 border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
         <Link to="/" className="relative inline-flex items-center">
-          <img src="/milik-logo-trim.png" alt="Milik System — One Platform. Every Business." className="h-8 w-auto object-contain" style={{ maxWidth: "140px" }} />
+          <img src="/milik-logo-trim.png" alt="Milik System" className="h-8 w-auto object-contain" style={{ maxWidth: "140px" }} />
           <span className="milik-live-dot ml-2 h-2 w-2 rounded-full bg-[#18a06f]" title="System live" />
         </Link>
 

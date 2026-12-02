@@ -12,6 +12,8 @@ import { hasCompanyPermission } from '../../utils/permissions';
 import AppSelect from '../../components/common/AppSelect';
 import ListToolbar from '../../components/common/ListToolbar';
 import { useTerm } from '../../hooks/useTerm';
+import { useEntityCache } from '../../hooks/useEntityCache';
+import { fetchCompanySettings, selectCompanySettings } from '../../redux/companySettingsRedux';
 
 const CARD = 'border border-slate-200 bg-white';
 const INPUT = 'w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20';
@@ -98,50 +100,29 @@ const PropertyCommissionSettings = () => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [bulkRentTaxSaving, setBulkRentTaxSaving] = useState(false);
-  const [taxConfig, setTaxConfig] = useState({
-    taxSettings: { enabled: false, defaultVatRate: 16 },
-    taxCodes: [],
-    utilityTypes: [],
-  });
+  const { propertiesLoaded } = useEntityCache(businessId);
+  const storedSettings = useSelector(selectCompanySettings);
+  // Shares the same cached fetch every other PMS page already uses instead of this page's own
+  // duplicate GET /company-settings round trip.
+  const taxConfig = useMemo(() => ({
+    taxSettings: storedSettings?.taxSettings || { enabled: false, defaultVatRate: 16 },
+    taxCodes: Array.isArray(storedSettings?.taxCodes) ? storedSettings.taxCodes : [],
+    utilityTypes: Array.isArray(storedSettings?.utilityTypes) ? storedSettings.utilityTypes : [],
+  }), [storedSettings]);
 
   useEffect(() => {
     if (!businessId) return;
+    dispatch(fetchCompanySettings(businessId));
+  }, [businessId, dispatch]);
+
+  useEffect(() => {
+    if (!businessId || propertiesLoaded) return;
     setLoading(true);
     dispatch(getProperties({ business: businessId, limit: 500 }))
       .unwrap()
       .catch(() => toast.error('Failed to load properties'))
       .finally(() => setLoading(false));
-  }, [businessId, dispatch]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadTaxConfig = async () => {
-      if (!businessId) return;
-      try {
-        const response = await adminRequests.get(`/company-settings/${businessId}`);
-        if (cancelled) return;
-        setTaxConfig({
-          taxSettings: response?.data?.taxSettings || { enabled: false, defaultVatRate: 16 },
-          taxCodes: Array.isArray(response?.data?.taxCodes) ? response.data.taxCodes : [],
-          utilityTypes: Array.isArray(response?.data?.utilityTypes) ? response.data.utilityTypes : [],
-        });
-      } catch {
-        if (!cancelled) {
-          setTaxConfig({
-            taxSettings: { enabled: false, defaultVatRate: 16 },
-            taxCodes: [],
-            utilityTypes: [],
-          });
-        }
-      }
-    };
-
-    loadTaxConfig();
-    return () => {
-      cancelled = true;
-    };
-  }, [businessId]);
+  }, [businessId, dispatch, propertiesLoaded]);
 
   const selectedProperty = useMemo(
     () => properties.find((item) => String(item?._id) === String(selectedPropertyId)) || null,

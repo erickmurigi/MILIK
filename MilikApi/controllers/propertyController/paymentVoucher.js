@@ -1923,6 +1923,13 @@ const updatePaymentVoucherHandler = async (req, res, next) => {
 
     const effectiveLines = payload.lines ?? existing.lines ?? [];
     if (Object.prototype.hasOwnProperty.call(payload, "liabilityAccount")) {
+      // An explicit edit clearing the liability account is a mistake to flag, not a cue to silently
+      // substitute the company's default payable (that substitution is only meant for a brand-new
+      // voucher that never specified one) — unless the lines already carry their own payable accounts,
+      // in which case no header-level liability account is needed at all.
+      if (!payload.liabilityAccount && !linesHavePayableAccounts(effectiveLines)) {
+        return next(createError(400, "Liability account is required."));
+      }
       payload.liabilityAccount = await resolveHeaderPayable({
         businessId: business,
         requested: payload.liabilityAccount,

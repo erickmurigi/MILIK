@@ -126,7 +126,7 @@ export default function CostCentres() {
     return costCentres.filter((c) => c.name.toLowerCase().includes(q) || (c.code || "").toLowerCase().includes(q));
   }, [costCentres, search]);
 
-  const handleToggle = async (cc) => {
+  const handleToggle = useCallback(async (cc) => {
     try {
       await updateCostCentre(cc._id, { status: cc.status === "active" ? "inactive" : "active" });
       toast.success(`Cost centre ${cc.status === "active" ? "deactivated" : "activated"}`);
@@ -134,9 +134,9 @@ export default function CostCentres() {
     } catch {
       toast.error("Failed to update cost centre");
     }
-  };
+  }, [load]);
 
-  const handleDelete = async (cc) => {
+  const handleDelete = useCallback(async (cc) => {
     if (!await confirm({ message: `Delete cost centre "${cc.name}"? This cannot be undone.`, confirmText: "Delete", isDangerous: true })) return;
     setDeleting(cc._id);
     try {
@@ -148,7 +148,41 @@ export default function CostCentres() {
     } finally {
       setDeleting(null);
     }
-  };
+  }, [confirm, load]);
+
+  const renderCostCentreActions = useCallback((cc) => (
+    <div className="flex items-center justify-center gap-1">
+      <button onClick={() => setModalItem(cc)} title="Edit" className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 text-slate-500 hover:border-[#0B3B2E] hover:text-[#0B3B2E] transition-colors">
+        <FaEdit size={9} />
+      </button>
+      <button
+        onClick={() => handleToggle(cc)}
+        title={cc.status === "active" ? "Deactivate" : "Activate"}
+        className={`flex h-6 w-6 items-center justify-center rounded border transition-colors ${cc.status === "active" ? "border-amber-200 text-amber-500 hover:border-amber-500 hover:text-amber-700" : "border-emerald-200 text-emerald-500 hover:border-emerald-600 hover:text-emerald-700"}`}
+      >
+        {cc.status === "active" ? <FaToggleOff size={9} /> : <FaToggleOn size={9} />}
+      </button>
+      <button onClick={() => handleDelete(cc)} disabled={deleting === cc._id} title="Delete" className="flex h-6 w-6 items-center justify-center rounded border border-red-200 text-red-400 hover:border-red-500 hover:text-red-600 transition-colors disabled:opacity-40">
+        <FaTrash size={9} />
+      </button>
+    </div>
+  ), [handleToggle, handleDelete, deleting]);
+
+  const renderCostCentreRow = useCallback((cc, idx) => (
+    <>
+      <td className="px-3 py-1.5 text-center text-slate-400 font-mono border-r border-gray-100">{idx + 1}</td>
+      <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
+        <span className="font-semibold text-slate-900 truncate block">{cc.name}</span>
+        {cc.code && <span className="font-mono text-[10px] text-slate-400 tracking-wide">{cc.code}</span>}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{cc.notes || "—"}</td>
+      <td className="px-3 py-1.5 text-center border-r border-gray-100">
+        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${cc.status === "active" ? "bg-emerald-100 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-500 border-slate-200"}`}>
+          {cc.status === "active" ? "Active" : "Inactive"}
+        </span>
+      </td>
+    </>
+  ), []);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -181,38 +215,8 @@ export default function CostCentres() {
               loading={loading}
               empty={search ? "No cost centres match your search" : "No cost centres yet — add one so journal lines can be tagged with it"}
               actionsWidth="76px"
-              renderActions={(cc) => (
-                <div className="flex items-center justify-center gap-1">
-                  <button onClick={() => setModalItem(cc)} title="Edit" className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 text-slate-500 hover:border-[#0B3B2E] hover:text-[#0B3B2E] transition-colors">
-                    <FaEdit size={9} />
-                  </button>
-                  <button
-                    onClick={() => handleToggle(cc)}
-                    title={cc.status === "active" ? "Deactivate" : "Activate"}
-                    className={`flex h-6 w-6 items-center justify-center rounded border transition-colors ${cc.status === "active" ? "border-amber-200 text-amber-500 hover:border-amber-500 hover:text-amber-700" : "border-emerald-200 text-emerald-500 hover:border-emerald-600 hover:text-emerald-700"}`}
-                  >
-                    {cc.status === "active" ? <FaToggleOff size={9} /> : <FaToggleOn size={9} />}
-                  </button>
-                  <button onClick={() => handleDelete(cc)} disabled={deleting === cc._id} title="Delete" className="flex h-6 w-6 items-center justify-center rounded border border-red-200 text-red-400 hover:border-red-500 hover:text-red-600 transition-colors disabled:opacity-40">
-                    <FaTrash size={9} />
-                  </button>
-                </div>
-              )}
-              renderRow={(cc, idx) => (
-                <>
-                  <td className="px-3 py-1.5 text-center text-slate-400 font-mono border-r border-gray-100">{idx + 1}</td>
-                  <td className="px-3 py-1 border-r border-gray-100 overflow-hidden">
-                    <span className="font-semibold text-slate-900 truncate block">{cc.name}</span>
-                    {cc.code && <span className="font-mono text-[10px] text-slate-400 tracking-wide">{cc.code}</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{cc.notes || "—"}</td>
-                  <td className="px-3 py-1.5 text-center border-r border-gray-100">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${cc.status === "active" ? "bg-emerald-100 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-500 border-slate-200"}`}>
-                      {cc.status === "active" ? "Active" : "Inactive"}
-                    </span>
-                  </td>
-                </>
-              )}
+              renderActions={renderCostCentreActions}
+              renderRow={renderCostCentreRow}
             />
           </div>
         </div>

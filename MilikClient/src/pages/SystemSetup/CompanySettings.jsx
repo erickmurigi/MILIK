@@ -1603,6 +1603,12 @@ const CompanySettings = () => {
     try {
       const response = await adminRequests.get(`/company-settings/${currentCompany._id}`);
       setSettings(response.data);
+      // Keep the shared Redux companySettings cache (AddProperties.jsx, AddUnit.jsx,
+      // PropertyCommissionSettings.jsx, TakeOnBalances.jsx) in sync with this page's own copy —
+      // this page edits deposit types, utility types, billing periods etc. entirely through its
+      // own local `settings` state and never otherwise touches that cache, so without this an
+      // edit made here wouldn't show up on those pages until something else happened to refetch it.
+      dispatch(getSettingsSuccess(response.data));
       setTaxConfig(normalizeTaxConfiguration(response.data || {}));
       setAccountingDefaults(normalizeAccountingDefaults(response.data || {}));
       setHrAccountingDefaults(normalizeHrAccountingDefaults(response.data || {}));
@@ -1661,7 +1667,7 @@ const CompanySettings = () => {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [currentCompany?._id]);
+  }, [currentCompany?._id, dispatch]);
 
   const loadChartAccounts = useCallback(async () => {
     if (!currentCompany?._id) {

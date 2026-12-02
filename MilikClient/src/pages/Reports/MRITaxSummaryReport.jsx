@@ -192,6 +192,22 @@ const MRITaxSummaryReport = () => {
     if (!printed) toast.error('Pop-up blocked — allow pop-ups for this site to print');
   }, [canExportReports, currentCompany, report, isLandlordMode, mriRatePercent, filters.startDate, filters.endDate, termProperty]);
 
+  const renderPropertyRow = useCallback((row) => (
+    <>
+      <td className="px-2 py-1 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
+      <td className="px-2 py-1 border-r border-gray-100 font-semibold text-emerald-700">{formatMoney(row.grossRent)}</td>
+      <td className="px-2 py-1 font-semibold text-orange-700">{formatMoney(row.mriTax)}</td>
+    </>
+  ), []);
+
+  const renderMonthRow = useCallback((row) => (
+    <>
+      <td className="px-2 py-1 border-r border-gray-100 font-semibold text-slate-900">{MONTH_NAMES[(row.month || 1) - 1]} {row.year}</td>
+      <td className="px-2 py-1 border-r border-gray-100 font-semibold text-emerald-700">{formatMoney(row.grossRent)}</td>
+      <td className="px-2 py-1 font-semibold text-orange-700">{formatMoney(row.mriTax)}</td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="print-only-wrapper">
@@ -357,13 +373,7 @@ const MRITaxSummaryReport = () => {
                     rowKey={(row) => row.propertyId || row.propertyName}
                     loading={loading}
                     empty="No data for selected period."
-                    renderRow={(row) => (
-                      <>
-                        <td className="px-2 py-1 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
-                        <td className="px-2 py-1 border-r border-gray-100 font-semibold text-emerald-700">{formatMoney(row.grossRent)}</td>
-                        <td className="px-2 py-1 font-semibold text-orange-700">{formatMoney(row.mriTax)}</td>
-                      </>
-                    )}
+                    renderRow={renderPropertyRow}
                   />
                 </div>
 
@@ -387,13 +397,7 @@ const MRITaxSummaryReport = () => {
                         <td className="px-2 py-1.5 text-orange-700">{formatMoney(summary.mriTax)}</td>
                       </>
                     ) : undefined}
-                    renderRow={(row) => (
-                      <>
-                        <td className="px-2 py-1 border-r border-gray-100 font-semibold text-slate-900">{MONTH_NAMES[(row.month || 1) - 1]} {row.year}</td>
-                        <td className="px-2 py-1 border-r border-gray-100 font-semibold text-emerald-700">{formatMoney(row.grossRent)}</td>
-                        <td className="px-2 py-1 font-semibold text-orange-700">{formatMoney(row.mriTax)}</td>
-                      </>
-                    )}
+                    renderRow={renderMonthRow}
                   />
                 </div>
               </div>

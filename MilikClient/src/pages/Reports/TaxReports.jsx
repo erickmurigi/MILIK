@@ -277,6 +277,21 @@ const TaxReports = () => {
     if (!printed) toast.error('Pop-up blocked — allow pop-ups for this site to print');
   }, [canExportReports, currentCompany, rows, totals, filters.startDate, filters.endDate, termProperty]);
 
+  const renderTaxRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100">{new Date(row.date).toLocaleDateString()}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100">{row.source}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.reference}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100">{row.propertyName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100">{row.partyName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100">{row.taxCode}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right">{row.taxRate.toFixed(2)}%</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right">{formatMoney(row.netAmount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900">{formatMoney(row.taxAmount)}</td>
+      <td className="px-3 py-1.5 text-right font-bold text-slate-900">{formatMoney(row.grossAmount)}</td>
+    </>
+  ), []);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="print-only-wrapper">
@@ -401,20 +416,7 @@ const TaxReports = () => {
                 rowKey="id"
                 loading={loading}
                 empty="No tax rows found for the selected period."
-                renderRow={(row) => (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-gray-100">{new Date(row.date).toLocaleDateString()}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100">{row.source}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.reference}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100">{row.propertyName}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100">{row.partyName}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100">{row.taxCode}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right">{row.taxRate.toFixed(2)}%</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right">{formatMoney(row.netAmount)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900">{formatMoney(row.taxAmount)}</td>
-                    <td className="px-3 py-1.5 text-right font-bold text-slate-900">{formatMoney(row.grossAmount)}</td>
-                  </>
-                )}
+                renderRow={renderTaxRow}
               />
             </div>
             <PaginationBar

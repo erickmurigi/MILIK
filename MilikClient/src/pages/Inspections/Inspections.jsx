@@ -268,7 +268,7 @@ const Inspections = () => {
     setIsModalOpen(true);
   };
 
-  const openEditModal = (item) => {
+  const openEditModal = useCallback((item) => {
     if (!canUpdate) { toast.warning("You do not have permission to edit inspections."); return; }
     if (_iDraftKey) { try { window.sessionStorage.removeItem(_iDraftKey); } catch {} }
     setEditingInspection(item);
@@ -290,7 +290,7 @@ const Inspections = () => {
       notes: item?.notes || "",
     });
     setIsModalOpen(true);
-  };
+  }, [canUpdate, _iDraftKey]);
 
   const closeModal = () => {
     if (submitting) return;
@@ -343,7 +343,7 @@ const Inspections = () => {
     }
   };
 
-  const handleDelete = async (item) => {
+  const handleDelete = useCallback(async (item) => {
     if (!canDelete) { toast.warning("You do not have permission to delete inspections."); return; }
     if (!await confirm({ title: "Delete Inspection", message: `Delete inspection "${item?.inspectionNumber || "this inspection"}"?`, confirmText: "Delete", isDangerous: true })) return;
     try {
@@ -353,7 +353,7 @@ const Inspections = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete");
     }
-  };
+  }, [canDelete, confirm, loadInspections]);
 
   const exportCsv = () => {
     const rows = filteredInspections.map((item) => [
@@ -399,6 +399,78 @@ const Inspections = () => {
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   };
 
+  const renderInspectionRow = useCallback((item) => {
+    const scoreNum = Number.isFinite(Number(item?.score)) ? Number(item.score) : null;
+    return (
+      <>
+        <td className="px-3 py-1 border-r border-gray-100 max-w-[220px]">
+          <div className="flex items-start gap-2">
+            <div className={`mt-0.5 flex-shrink-0 p-2 text-xs ${item?.status === "completed" ? "bg-emerald-100 text-emerald-600" : "bg-slate-100 text-slate-500"}`}>
+              {item?.status === "completed" ? <FaCheckCircle /> : <FaClipboardCheck />}
+            </div>
+            <div className="min-w-0">
+              <p className="font-black text-slate-900 truncate">{item?.inspectionNumber || "—"}</p>
+              <p className="text-[10px] text-slate-500 mt-0.5 truncate">Inspector: {item?.inspectorName || "—"}</p>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${STATUS_BADGE[item?.status] || STATUS_BADGE.scheduled}`}>
+                  {String(item?.status || "scheduled").replace(/_/g, " ")}
+                </span>
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${TYPE_BADGE[item?.type] || TYPE_BADGE.routine}`}>
+                  {formatTypeLabel(item?.type)}
+                </span>
+              </div>
+            </div>
+          </div>
+        </td>
+        <td className="px-3 py-1 border-r border-gray-100">
+          <p className="font-semibold text-slate-900">{getInspectionPropertyName(item) || "—"}</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">Unit {item?.unit?.unitNumber || "Common / Property"}</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">{item?.tenant?.name || "No tenant"}</p>
+        </td>
+        <td className="px-3 py-1 border-r border-gray-100">
+          <p className="font-semibold text-slate-900">{fmtDate(item?.scheduledDate)}</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">Completed {fmtDate(item?.completedDate)}</p>
+        </td>
+        <td className="px-3 py-1 border-r border-gray-100">
+          <div className="flex items-center gap-2">
+            <span className={`rounded-full border px-2.5 py-1 text-[10px] font-black ${scoreColor(item?.score)}`}>
+              {scoreNum !== null ? `${scoreNum}/100` : "N/A"}
+            </span>
+          </div>
+          <p className="text-[10px] text-slate-500 mt-1.5">{Number(item?.issuesFound || 0)} issue(s) · {Number(item?.photosCount || 0)} photo(s)</p>
+          {item?.recommendations && (
+            <p className="text-[10px] text-slate-400 mt-1 line-clamp-2 leading-4">{item.recommendations}</p>
+          )}
+        </td>
+        <td className="px-3 py-1 border-r border-gray-100">
+          <p className="font-semibold text-slate-900">{fmtDate(item?.nextInspectionDate)}</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">Tenant present: {item?.tenantPresent ? "Yes" : "No"}</p>
+        </td>
+      </>
+    );
+  }, []);
+
+  const renderInspectionActions = useCallback((item) => (
+    <div className="inline-flex flex-wrap justify-end gap-1.5">
+      {canUpdate && (
+        <button
+          onClick={() => openEditModal(item)}
+          className="border border-slate-300 bg-white px-2 py-1 text-[10px] font-black text-slate-700 hover:bg-slate-50"
+        >
+          <FaEdit />
+        </button>
+      )}
+      {canDelete && (
+        <button
+          onClick={() => handleDelete(item)}
+          className="border border-red-300 bg-white px-2 py-1 text-[10px] font-black text-red-600 hover:bg-red-50"
+        >
+          <FaTrash />
+        </button>
+      )}
+    </div>
+  ), [canUpdate, canDelete, openEditModal, handleDelete]);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gradient-to-br from-slate-50 via-white to-slate-100 p-2">
@@ -436,76 +508,8 @@ const Inspections = () => {
           empty="No inspections found."
           minWidth="960px"
           rowClassName={(item) => `align-top${item?.type === 'emergency' ? ' !bg-rose-50/60' : ''}`}
-          renderRow={(item) => {
-            const scoreNum = Number.isFinite(Number(item?.score)) ? Number(item.score) : null;
-            return (
-              <>
-                <td className="px-3 py-1 border-r border-gray-100 max-w-[220px]">
-                  <div className="flex items-start gap-2">
-                    <div className={`mt-0.5 flex-shrink-0 p-2 text-xs ${item?.status === "completed" ? "bg-emerald-100 text-emerald-600" : "bg-slate-100 text-slate-500"}`}>
-                      {item?.status === "completed" ? <FaCheckCircle /> : <FaClipboardCheck />}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-black text-slate-900 truncate">{item?.inspectionNumber || "—"}</p>
-                      <p className="text-[10px] text-slate-500 mt-0.5 truncate">Inspector: {item?.inspectorName || "—"}</p>
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${STATUS_BADGE[item?.status] || STATUS_BADGE.scheduled}`}>
-                          {String(item?.status || "scheduled").replace(/_/g, " ")}
-                        </span>
-                        <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${TYPE_BADGE[item?.type] || TYPE_BADGE.routine}`}>
-                          {formatTypeLabel(item?.type)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100">
-                  <p className="font-semibold text-slate-900">{getInspectionPropertyName(item) || "—"}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">Unit {item?.unit?.unitNumber || "Common / Property"}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">{item?.tenant?.name || "No tenant"}</p>
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100">
-                  <p className="font-semibold text-slate-900">{fmtDate(item?.scheduledDate)}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">Completed {fmtDate(item?.completedDate)}</p>
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100">
-                  <div className="flex items-center gap-2">
-                    <span className={`rounded-full border px-2.5 py-1 text-[10px] font-black ${scoreColor(item?.score)}`}>
-                      {scoreNum !== null ? `${scoreNum}/100` : "N/A"}
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-slate-500 mt-1.5">{Number(item?.issuesFound || 0)} issue(s) · {Number(item?.photosCount || 0)} photo(s)</p>
-                  {item?.recommendations && (
-                    <p className="text-[10px] text-slate-400 mt-1 line-clamp-2 leading-4">{item.recommendations}</p>
-                  )}
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100">
-                  <p className="font-semibold text-slate-900">{fmtDate(item?.nextInspectionDate)}</p>
-                  <p className="text-[10px] text-slate-500 mt-0.5">Tenant present: {item?.tenantPresent ? "Yes" : "No"}</p>
-                </td>
-              </>
-            );
-          }}
-          renderActions={(item) => (
-            <div className="inline-flex flex-wrap justify-end gap-1.5">
-              {canUpdate && (
-                <button
-                  onClick={() => openEditModal(item)}
-                  className="border border-slate-300 bg-white px-2 py-1 text-[10px] font-black text-slate-700 hover:bg-slate-50"
-                >
-                  <FaEdit />
-                </button>
-              )}
-              {canDelete && (
-                <button
-                  onClick={() => handleDelete(item)}
-                  className="border border-red-300 bg-white px-2 py-1 text-[10px] font-black text-red-600 hover:bg-red-50"
-                >
-                  <FaTrash />
-                </button>
-              )}
-            </div>
-          )}
+          renderRow={renderInspectionRow}
+          renderActions={renderInspectionActions}
         />
 
         <PaginationBar

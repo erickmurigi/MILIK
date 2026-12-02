@@ -100,7 +100,7 @@ export const emailReceipt = async (req, res, next) => {
     const [receipt, company] = await Promise.all([
       ClientReceipt.findOne({ _id: req.params.id, business })
         .select("-ledgerEntries")
-        .populate("client", "name email")
+        .populate("client", "name email contactPersons")
         .populate("allocations.invoice", "invoiceNumber")
         .lean(),
       Company.findById(business).lean(),

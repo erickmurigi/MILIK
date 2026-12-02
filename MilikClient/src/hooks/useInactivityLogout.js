@@ -7,6 +7,8 @@ import {
   INACTIVITY_WARNING_MS,
   getEffectiveInactivityTimeoutMs,
   hasSessionTimedOut,
+  getLastActivityAt,
+  SIGNOUT_BROADCAST_KEY,
   markSessionActivity,
 } from '../utils/sessionTimeout';
 
@@ -83,8 +85,19 @@ const useInactivityLogout = () => {
     hideWarning();
     const minutes = getEffectiveInactivityTimeoutMs(pathnameRef.current) / 60_000;
     console.warn(`[Session] Inactive for ${minutes} minutes. Logging out.`);
+    const lastActivityAt = getLastActivityAt(); // read before the clear below
+    const notice = JSON.stringify({ minutes, at: Date.now(), lastActivityAt });
+    // Other open tabs are signed out by App.jsx's storage listener when the token disappears; this
+    // tells them why (sessionStorage is per-tab). Written before the clear so it is there first.
+    try { localStorage.setItem(SIGNOUT_BROADCAST_KEY, notice); } catch { /* ignore */ }
     notifyServerLogout();
     clearClientSessionStorage();
+    // tells the login page why the person is there (read once, then removed) — set after the clear above
+    try {
+      sessionStorage.setItem('milik_signout_notice', notice);
+    } catch {
+      // storage blocked: the login page simply shows no notice
+    }
     dispatch(clearAuth());
     // Hard redirect (not a router navigate) so the stale authenticated page is gone from history —
     // the back button must not be able to return to it, and any in-memory app/component state for
@@ -92,12 +105,18 @@ const useInactivityLogout = () => {
     window.location.replace('/login');
   };
 
+  // Timers count from the last activity in ANY tab (milik_last_activity_at is shared), and check it
+  // again when they fire: a background tab must not sign you out while you're working in another.
   const scheduleInactivityTimer = () => {
     clearAllTimers();
     const effectiveTimeoutMs = getEffectiveInactivityTimeoutMs(pathnameRef.current);
-    const warningDelayMs = Math.max(0, effectiveTimeoutMs - INACTIVITY_WARNING_MS);
+    const lastActivityAt = getLastActivityAt() || Date.now();
+    const remainingMs = Math.max(0, lastActivityAt + effectiveTimeoutMs - Date.now());
+    const warningDelayMs = Math.max(0, remainingMs - INACTIVITY_WARNING_MS);
+    const activeElsewhere = () => (getLastActivityAt() || 0) > lastActivityAt;
 
     warningTimerRef.current = setTimeout(() => {
+      if (activeElsewhere()) { scheduleInactivityTimer(); return; }
       setWarningVisibleBoth(true);
       setSecondsLeft(Math.round(INACTIVITY_WARNING_MS / 1000));
       countdownRef.current = setInterval(() => {
@@ -105,7 +124,10 @@ const useInactivityLogout = () => {
       }, 1000);
     }, warningDelayMs);
 
-    logoutTimerRef.current = setTimeout(forceLogout, effectiveTimeoutMs);
+    logoutTimerRef.current = setTimeout(() => {
+      if (activeElsewhere()) { hideWarning(); scheduleInactivityTimer(); return; }
+      forceLogout();
+    }, remainingMs);
   };
 
   const resetInactivityTimer = () => {

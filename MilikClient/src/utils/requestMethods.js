@@ -71,8 +71,8 @@ adminRequests.interceptors.request.use(
     }
 
     // Extend session on user-initiated requests. Skips GETs (background polls shouldn't
-    // keep an abandoned session alive).
-    if (token && String(config.method || '').toUpperCase() !== 'GET') {
+    // keep an abandoned session alive) and the silent token refresh (it fires on page load).
+    if (token && String(config.method || '').toUpperCase() !== 'GET' && !/(^|\/)auth\/refresh(?:\?|$)/.test(String(config.url || ''))) {
       markSessionActivity();
     }
 

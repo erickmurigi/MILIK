@@ -395,6 +395,41 @@ const UtilityBills = () => {
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   }, [filteredRows, totals, currentCompany, termTenant, termUnit, termProperty]);
 
+  // useCallback-stabilized so they don't defeat MilikTable's own React.memo.
+  const renderUtilityRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-blue-700">{row.id}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{row.tenantName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.unitName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <span className="text-[10px] font-semibold text-slate-700">{row.utilityTypeLabel}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-600">{row.invoiceDateLabel}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-600">{row.dueDateLabel}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900 tabular-nums">{fmtAmountKE(row.amount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums">
+        {row.appliedAmount > 0.005 ? <span className="text-emerald-700">{fmtAmountKE(row.appliedAmount)}</span> : <span className="text-slate-400">—</span>}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold tabular-nums">
+        {row.outstanding > 0.005 ? <span className="text-red-600">{fmtAmountKE(row.outstanding)}</span> : <span className="text-slate-400">—</span>}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center">
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${INV_STATUS_BADGE[row.status] || INV_STATUS_BADGE_DEFAULT}`}>{row.status}</span>
+      </td>
+    </>
+  ), []);
+
+  const renderUtilityActions = useCallback((row) => (
+    <>
+      <button onClick={() => navigate(`/tenant/${row.tenantId}/statement`)} className="rounded p-1 text-slate-500 hover:bg-slate-50 hover:text-slate-700" title="View Statement"><FaEye size={12} /></button>
+      {row.tenantId && (
+        <button onClick={() => navigate(`/receipts/new?tenantId=${row.tenantId}&invoiceId=${row.invoiceId}`)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Create Receipt"><FaMoneyBillWave size={12} /></button>
+      )}
+      <button onClick={() => navigate(`/tenant/${row.tenantId}/statement`)} className="rounded p-1 text-slate-400 hover:bg-slate-50" title="Open Statement"><FaArrowRight size={12} /></button>
+    </>
+  ), [navigate]);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="h-[calc(100dvh-152px)] max-h-[calc(100dvh-152px)] overflow-hidden bg-gradient-to-br from-slate-50 via-white to-slate-100 p-1 sm:p-2">
@@ -462,38 +497,8 @@ const UtilityBills = () => {
               onCheckRow={(row) => toggleRow(row.key)}
               onRowClick={(row) => toggleRow(row.key)}
               isSelected={(row) => selectedRowsSet.has(row.key)}
-              renderRow={(row) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-blue-700">{row.id}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{row.tenantName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.unitName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <span className="text-[10px] font-semibold text-slate-700">{row.utilityTypeLabel}</span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-600">{row.invoiceDateLabel}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center text-slate-600">{row.dueDateLabel}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-900 tabular-nums">{fmtAmountKE(row.amount)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums">
-                    {row.appliedAmount > 0.005 ? <span className="text-emerald-700">{fmtAmountKE(row.appliedAmount)}</span> : <span className="text-slate-400">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold tabular-nums">
-                    {row.outstanding > 0.005 ? <span className="text-red-600">{fmtAmountKE(row.outstanding)}</span> : <span className="text-slate-400">—</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${INV_STATUS_BADGE[row.status] || INV_STATUS_BADGE_DEFAULT}`}>{row.status}</span>
-                  </td>
-                </>
-              )}
-              renderActions={(row) => (
-                <>
-                  <button onClick={() => navigate(`/tenant/${row.tenantId}/statement`)} className="rounded p-1 text-slate-500 hover:bg-slate-50 hover:text-slate-700" title="View Statement"><FaEye size={12} /></button>
-                  {row.tenantId && (
-                    <button onClick={() => navigate(`/receipts/new?tenantId=${row.tenantId}&invoiceId=${row.invoiceId}`)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Create Receipt"><FaMoneyBillWave size={12} /></button>
-                  )}
-                  <button onClick={() => navigate(`/tenant/${row.tenantId}/statement`)} className="rounded p-1 text-slate-400 hover:bg-slate-50" title="Open Statement"><FaArrowRight size={12} /></button>
-                </>
-              )}
+              renderRow={renderUtilityRow}
+              renderActions={renderUtilityActions}
             />
 
             <PaginationBar

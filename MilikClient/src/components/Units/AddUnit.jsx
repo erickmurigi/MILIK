@@ -9,6 +9,7 @@ import { toast } from "react-toastify";
 import { createUnit, getUnits, updateUnit } from "../../redux/unitRedux";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import { getProperties } from "../../redux/propertyRedux";
+import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
 import { selectCurrentCompany, selectAllProperties, selectAllUnits, selectUnitIsFetching } from "../../redux/selectors";
 import { adminRequests } from "../../utils/requestMethods";
 import { normalizeUppercaseInput } from "../../utils/listingPageUtils";
@@ -119,11 +120,39 @@ const AddUnit = () => {
 
   const [fieldErrors, setFieldErrors] = useState({});
   const [generalError, setGeneralError] = useState("");
-  const [utilityOptions, setUtilityOptions] = useState([]);
-  const [depositTypeOptions, setDepositTypeOptions] = useState([]);
-  const [billingPeriodOptions, setBillingPeriodOptions] = useState([{ key: "monthly", name: "Monthly", durationInMonths: 1 }]);
-  const [configuredUnitTypes, setConfiguredUnitTypes] = useState([]);
-  const [taxConfig, setTaxConfig] = useState({ taxSettings: { enabled: false, defaultVatRate: 16 }, taxCodes: [] });
+  const storedCompanySettings = useSelector(selectCompanySettings);
+  const utilityOptions = useMemo(
+    () => Array.from(new Set((storedCompanySettings?.utilityTypes || [])
+      .filter((item) => item?.isActive !== false && item?.name)
+      .map((item) => String(item.name)))),
+    [storedCompanySettings]
+  );
+  const depositTypeOptions = useMemo(
+    () => Array.from(new Set((storedCompanySettings?.depositTypes || [])
+      .filter((item) => item?.isActive !== false && item?.name)
+      .map((item) => String(item.name)))),
+    [storedCompanySettings]
+  );
+  const billingPeriodOptions = useMemo(() => {
+    const periods = Array.isArray(storedCompanySettings?.billingPeriods)
+      ? storedCompanySettings.billingPeriods
+          .filter((item) => item?.isActive !== false)
+          .map((item) => ({
+            key: canonicalBillingPeriodKey(item?.key || item?.name || "monthly"),
+            name: String(item?.name || "Billing Period").trim() || "Billing Period",
+            durationInMonths: Math.max(1, Number(item?.durationInMonths || 1)),
+          }))
+      : [];
+    return periods.length > 0 ? periods : [{ key: "monthly", name: "Monthly", durationInMonths: 1 }];
+  }, [storedCompanySettings]);
+  const configuredUnitTypes = useMemo(
+    () => (Array.isArray(storedCompanySettings?.unitTypes) ? storedCompanySettings.unitTypes.filter((t) => t?.isActive !== false && t?.name) : []),
+    [storedCompanySettings]
+  );
+  const taxConfig = useMemo(() => ({
+    taxSettings: storedCompanySettings?.taxSettings || { enabled: false, defaultVatRate: 16 },
+    taxCodes: Array.isArray(storedCompanySettings?.taxCodes) ? storedCompanySettings.taxCodes : [],
+  }), [storedCompanySettings]);
   const rentTaxSettingsTouchedRef = useRef(false);
   const activeTaxCodes = useMemo(() => {
     const rows = Array.isArray(taxConfig.taxCodes) ? taxConfig.taxCodes.filter((item) => item?.isActive !== false) : [];
@@ -150,42 +179,7 @@ const AddUnit = () => {
         dispatch(getUnits({ business: currentCompany._id }));
       }
 
-      adminRequests
-        .get(`/company-settings/${currentCompany._id}`)
-        .then((res) => {
-          const names = Array.from(new Set((res?.data?.utilityTypes || [])
-            .filter((item) => item?.isActive !== false && item?.name)
-            .map((item) => String(item.name))));
-          const depositNames = Array.from(new Set((res?.data?.depositTypes || [])
-            .filter((item) => item?.isActive !== false && item?.name)
-            .map((item) => String(item.name))));
-          setDepositTypeOptions(depositNames);
-          const periods = Array.isArray(res?.data?.billingPeriods)
-            ? res.data.billingPeriods
-                .filter((item) => item?.isActive !== false)
-                .map((item) => ({
-                  key: canonicalBillingPeriodKey(item?.key || item?.name || "monthly"),
-                  name: String(item?.name || "Billing Period").trim() || "Billing Period",
-                  durationInMonths: Math.max(1, Number(item?.durationInMonths || 1)),
-                }))
-            : [];
-          setUtilityOptions(names);
-          setBillingPeriodOptions(periods.length > 0 ? periods : [{ key: "monthly", name: "Monthly", durationInMonths: 1 }]);
-          const activeUnitTypes = Array.isArray(res?.data?.unitTypes)
-            ? res.data.unitTypes.filter((t) => t?.isActive !== false && t?.name)
-            : [];
-          setConfiguredUnitTypes(activeUnitTypes);
-          setTaxConfig({
-            taxSettings: res?.data?.taxSettings || { enabled: false, defaultVatRate: 16 },
-            taxCodes: Array.isArray(res?.data?.taxCodes) ? res.data.taxCodes : [],
-          });
-        })
-        .catch(() => {
-          setUtilityOptions([]);
-          setDepositTypeOptions([]);
-          setBillingPeriodOptions([{ key: "monthly", name: "Monthly", durationInMonths: 1 }]);
-          setTaxConfig({ taxSettings: { enabled: false, defaultVatRate: 16 }, taxCodes: [] });
-        });
+      dispatch(fetchCompanySettings(currentCompany._id));
     }
   }, [dispatch, currentCompany?._id, isEditMode]);
 

@@ -88,7 +88,7 @@ const PettyCashAccounts = () => {
   }, [accounts, search, statusFilter]);
 
   const openCreate = () => { setEditingId(null); setForm(EMPTY_FORM); setShowForm(true); };
-  const openEdit = (account) => {
+  const openEdit = useCallback((account) => {
     setEditingId(account._id);
     setForm({
       name: account.name || "",
@@ -100,7 +100,7 @@ const PettyCashAccounts = () => {
       status: account.status || "active",
     });
     setShowForm(true);
-  };
+  }, []);
   const closeForm = () => { setShowForm(false); setEditingId(null); };
 
   const handleSubmit = async (e) => {
@@ -125,6 +125,35 @@ const PettyCashAccounts = () => {
       setSubmitting(false);
     }
   };
+
+  const renderPettyCashActions = useCallback((a) => (
+    <div className="flex items-center justify-center gap-1">
+      <button onClick={() => navigate(`/accounts/petty-cash?account=${a._id}`)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="View ledger">
+        <FaBook size={11} />
+      </button>
+      <button onClick={() => openEdit(a)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Edit account">
+        <FaEdit size={11} />
+      </button>
+    </div>
+  ), [navigate, openEdit]);
+
+  const renderPettyCashRow = useCallback((a) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-800">{a.name}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{a.custodianName || "—"}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-mono text-slate-700">{fmt(a.floatAmount)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-semibold text-slate-800">{fmt(a.currentBalance)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-500">
+        {a.glAccountId ? `${a.glAccountId.code ? a.glAccountId.code + " — " : ""}${a.glAccountId.name}` : <span className="text-red-500">Not set</span>}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 font-mono text-slate-500">{a.voucherPrefix}</td>
+      <td className="px-3 py-1 text-center">
+        <span className={`inline-flex border px-2 py-0.5 text-[10px] font-semibold ${a.status === "active" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
+          {a.status}
+        </span>
+      </td>
+    </>
+  ), []);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -178,33 +207,8 @@ const PettyCashAccounts = () => {
             rowKey="_id"
             loading={loading && accounts.length === 0}
             empty={accounts.length === 0 ? "No petty cash accounts yet. Click “New Account” to get started." : "No accounts match these filters."}
-            renderActions={(a) => (
-              <div className="flex items-center justify-center gap-1">
-                <button onClick={() => navigate(`/accounts/petty-cash?account=${a._id}`)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="View ledger">
-                  <FaBook size={11} />
-                </button>
-                <button onClick={() => openEdit(a)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Edit account">
-                  <FaEdit size={11} />
-                </button>
-              </div>
-            )}
-            renderRow={(a) => (
-              <>
-                <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-800">{a.name}</td>
-                <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{a.custodianName || "—"}</td>
-                <td className="px-3 py-1 border-r border-gray-100 text-right font-mono text-slate-700">{fmt(a.floatAmount)}</td>
-                <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-semibold text-slate-800">{fmt(a.currentBalance)}</td>
-                <td className="px-3 py-1 border-r border-gray-100 text-slate-500">
-                  {a.glAccountId ? `${a.glAccountId.code ? a.glAccountId.code + " — " : ""}${a.glAccountId.name}` : <span className="text-red-500">Not set</span>}
-                </td>
-                <td className="px-3 py-1 border-r border-gray-100 font-mono text-slate-500">{a.voucherPrefix}</td>
-                <td className="px-3 py-1 text-center">
-                  <span className={`inline-flex border px-2 py-0.5 text-[10px] font-semibold ${a.status === "active" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
-                    {a.status}
-                  </span>
-                </td>
-              </>
-            )}
+            renderActions={renderPettyCashActions}
+            renderRow={renderPettyCashRow}
           />
         </div>
       </div>

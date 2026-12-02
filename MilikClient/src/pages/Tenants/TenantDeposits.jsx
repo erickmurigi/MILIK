@@ -898,7 +898,7 @@ const TenantDeposits = () => {
     }
   };
 
-  const handleDeleteSingle = async (row) => {
+  const handleDeleteSingle = useCallback(async (row) => {
     if (!canDeleteInvoice || !row?.invoiceId) return;
     const isOnLedger = row.originalInvoice?.ledgerMode !== "off_ledger";
     const action = isOnLedger ? "Reverse" : "Delete";
@@ -924,7 +924,7 @@ const TenantDeposits = () => {
     } finally {
       setDeleting(false);
     }
-  };
+  }, [canDeleteInvoice, confirm, loadDepositInvoices]);
 
   const handlePrintList = () => {
     if (!canExportInvoice || filteredRows.length === 0) return;
@@ -954,6 +954,47 @@ const TenantDeposits = () => {
   };
 
   const totalFilteredCount = filteredRows.length;
+
+  // useCallback-stabilized so it doesn't defeat MilikTable's own React.memo — formatCurrency/
+  // getStatusBadgeClass are module-level pure functions, so this needs no dependencies.
+  const renderDepositRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-blue-700">{row.id}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{row.tenantName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.unitName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-orange-700">
+        <div>{row.depositTypeLabel}</div>
+        <div className="max-w-[220px] truncate text-[10px] font-normal text-slate-500">{row.description}</div>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{row.holder}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-700">{row.invoiceDateLabel}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-700">{row.dueDateLabel}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">{formatCurrency(row.amount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-700">{formatCurrency(row.appliedAmount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">{formatCurrency(row.outstandingAmount)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center">
+        <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${getStatusBadgeClass(row.status)}`}>{row.status}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-600">{row.createdDate}</td>
+    </>
+  ), []);
+
+  const renderDepositActions = useCallback((row) => {
+    const isOnLedger = row.originalInvoice?.ledgerMode !== "off_ledger";
+    const isPaid = ["paid", "partially_paid"].includes(row.rawStatus);
+    const disabledReason = !canDeleteInvoice ? "You do not have permission" : isPaid ? "Paid deposits must be reversed via receipts first" : null;
+    return (
+      <div className="flex justify-end gap-1">
+        <button onClick={() => navigate(`/tenant/${row.tenantId}/statement`)} className="rounded p-1 text-blue-600 hover:bg-blue-50 hover:text-blue-800" title="View tenant statement"><FaEye size={12} /></button>
+        <button onClick={() => navigate(`/receipts/new?tenant=${row.tenantId}`)} className="rounded p-1 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800" title="Create receipt"><FaReceipt size={12} /></button>
+        <button onClick={() => handleDeleteSingle(row)} disabled={!!disabledReason || deleting} className={`rounded p-1 disabled:cursor-not-allowed disabled:opacity-40 ${isOnLedger ? "text-amber-600 hover:bg-amber-50 hover:text-amber-800" : "text-red-600 hover:bg-red-50 hover:text-red-800"}`} title={disabledReason || (isOnLedger ? "Reverse deposit invoice (ledger will be reversed)" : "Delete deposit invoice")}>
+          {isOnLedger ? <FaUndo size={12} /> : <FaTrash size={12} />}
+        </button>
+        <button onClick={() => navigate(`/tenant/${row.tenantId}/statement`)} className="rounded p-1 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800" title="Open statement"><FaArrowRight size={12} /></button>
+      </div>
+    );
+  }, [canDeleteInvoice, deleting, navigate, handleDeleteSingle]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -1067,43 +1108,8 @@ const TenantDeposits = () => {
               onCheckRow={(row) => toggleRowSelection(row.key)}
               onRowClick={(row) => navigate(`/tenant/${row.tenantId}/statement`)}
               isSelected={(row) => selectedInvoicesSet.has(row.key)}
-              renderRow={(row) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-blue-700">{row.id}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{row.tenantName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.unitName}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-orange-700">
-                    <div>{row.depositTypeLabel}</div>
-                    <div className="max-w-[220px] truncate text-[10px] font-normal text-slate-500">{row.description}</div>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{row.holder}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-700">{row.invoiceDateLabel}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-700">{row.dueDateLabel}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">{formatCurrency(row.amount)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-700">{formatCurrency(row.appliedAmount)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">{formatCurrency(row.outstandingAmount)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                    <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${getStatusBadgeClass(row.status)}`}>{row.status}</span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center text-gray-600">{row.createdDate}</td>
-                </>
-              )}
-              renderActions={(row) => {
-                const isOnLedger = row.originalInvoice?.ledgerMode !== "off_ledger";
-                const isPaid = ["paid", "partially_paid"].includes(row.rawStatus);
-                const disabledReason = !canDeleteInvoice ? "You do not have permission" : isPaid ? "Paid deposits must be reversed via receipts first" : null;
-                return (
-                  <div className="flex justify-end gap-1">
-                    <button onClick={() => navigate(`/tenant/${row.tenantId}/statement`)} className="rounded p-1 text-blue-600 hover:bg-blue-50 hover:text-blue-800" title="View tenant statement"><FaEye size={12} /></button>
-                    <button onClick={() => navigate(`/receipts/new?tenant=${row.tenantId}`)} className="rounded p-1 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800" title="Create receipt"><FaReceipt size={12} /></button>
-                    <button onClick={() => handleDeleteSingle(row)} disabled={!!disabledReason || deleting} className={`rounded p-1 disabled:cursor-not-allowed disabled:opacity-40 ${isOnLedger ? "text-amber-600 hover:bg-amber-50 hover:text-amber-800" : "text-red-600 hover:bg-red-50 hover:text-red-800"}`} title={disabledReason || (isOnLedger ? "Reverse deposit invoice (ledger will be reversed)" : "Delete deposit invoice")}>
-                      {isOnLedger ? <FaUndo size={12} /> : <FaTrash size={12} />}
-                    </button>
-                    <button onClick={() => navigate(`/tenant/${row.tenantId}/statement`)} className="rounded p-1 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800" title="Open statement"><FaArrowRight size={12} /></button>
-                  </div>
-                );
-              }}
+              renderRow={renderDepositRow}
+              renderActions={renderDepositActions}
             />
 
             <PaginationBar

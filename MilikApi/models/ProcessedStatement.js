@@ -303,8 +303,12 @@ const ProcessedStatementSchema = new mongoose.Schema(
 ProcessedStatementSchema.index({ business: 1, landlord: 1, property: 1, periodStart: 1 });
 ProcessedStatementSchema.index({ business: 1, landlord: 1, property: 1, cutoffAt: -1 });
 ProcessedStatementSchema.index({ business: 1, landlord: 1, status: 1 });
-ProcessedStatementSchema.index({ business: 1, status: 1 });
 ProcessedStatementSchema.index({ business: 1, isNegativeStatement: 1, status: 1 });
+// Supersedes the old {business,status}-only index: the Statements page always filters by
+// business+status and sorts by closedAt (getStatementsByBusiness) — without closedAt in the
+// index, Mongo could use this to satisfy the filter or the sort but not both, forcing an
+// in-memory sort that gets slower as a business accumulates years of statements.
+ProcessedStatementSchema.index({ business: 1, status: 1, closedAt: -1 });
 ProcessedStatementSchema.index({ business: 1, closedAt: -1 });
 ProcessedStatementSchema.index({ business: 1, managementFeeInvoiceNumber: 1 }, { sparse: true });
 ProcessedStatementSchema.index(

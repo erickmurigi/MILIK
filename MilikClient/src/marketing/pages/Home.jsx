@@ -208,7 +208,7 @@ function Home() {
               <div className="relative mx-auto grid max-w-[90rem] gap-10 px-4 py-12 sm:px-6 lg:grid-cols-[1.5fr_0.85fr_0.55fr] lg:items-start lg:gap-8 lg:px-8 lg:py-16">
                 <div>
                   <div className="inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] text-[#FF8C00]">
-                    One Platform. Every Business.
+                    Own every part of your business.
                   </div>
                   <h1 className="mt-4 text-3xl font-extrabold leading-[1.1] tracking-tight text-white sm:text-4xl lg:text-[2.75rem]">
                     Run your whole business. One system, one set of accounting books.

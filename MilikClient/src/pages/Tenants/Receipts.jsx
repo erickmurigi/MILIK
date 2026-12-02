@@ -186,24 +186,25 @@ const buildAppliedAmountsByInvoice = (payments = [], tenantId = "") => {
   return appliedByInvoice;
 };
 
-const getTenantName = (payment, tenants) => {
+// tenantsById is a Map built once per `tenants` change (see tenantsById useMemo below) — these
+// run once per visible row on every render, so a .find() linear scan over the whole company's
+// tenant roster here was O(rows × tenants) recomputed from scratch each time.
+const getTenantName = (payment, tenantsById) => {
   const directName =
     payment?.tenant?.name ||
     payment?.tenant?.tenantName ||
     [payment?.tenant?.firstName, payment?.tenant?.lastName].filter(Boolean).join(" ");
   if (directName) return directName;
 
-  const tenantIdStr = safeId(payment?.tenant);
-  const found = tenants.find((tenant) => safeId(tenant) === tenantIdStr);
+  const found = tenantsById.get(safeId(payment?.tenant));
   return found?.name || "N/A";
 };
 
-const getUnitName = (payment, tenants) => {
+const getUnitName = (payment, tenantsById) => {
   const direct = payment?.unit?.unitNumber || payment?.unit?.name || payment?.unit?.unitName;
   if (direct) return direct;
 
-  const tenantIdStr = safeId(payment?.tenant);
-  const found = tenants.find((tenant) => safeId(tenant) === tenantIdStr);
+  const found = tenantsById.get(safeId(payment?.tenant));
   return found?.unit?.unitNumber || "N/A";
 };
 
@@ -219,12 +220,11 @@ const getActorDisplayName = (user, receipt) => {
   return fullName || email || "-";
 };
 
-const getPropertyName = (payment, tenants) => {
+const getPropertyName = (payment, tenantsById) => {
   const directProperty = payment?.unit?.property?.propertyName || payment?.unit?.propertyName;
   if (directProperty) return directProperty;
 
-  const tenantIdStr = safeId(payment?.tenant);
-  const found = tenants.find((tenant) => safeId(tenant) === tenantIdStr);
+  const found = tenantsById.get(safeId(payment?.tenant));
 
   return (
     found?.unit?.property?.propertyName ||
@@ -355,6 +355,9 @@ const Receipts = ({ viewMode = "tenant" }) => {
   const unitsFromStore = useSelector(selectAllUnits);
 
   const tenants = useMemo(() => ensureArray(rawTenants), [rawTenants]);
+  // O(1) lookups for getTenantName/getPropertyName/getUnitName instead of an O(n) .find() over
+  // the whole roster, run once per visible row on every render.
+  const tenantsById = useMemo(() => new Map(tenants.map((t) => [safeId(t), t])), [tenants]);
   const unitLookup = useMemo(
     () => new Map((unitsFromStore || []).map((u) => [String(u._id), u])),
     [unitsFromStore]
@@ -757,7 +760,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     navigate(`/receipts/new${query ? `?${query}` : ""}`);
   };
 
-  const openEditForm = (receipt) => {
+  const openEditForm = useCallback((receipt) => {
     const tenantRef = safeId(receipt?.tenant) || "";
     setActiveReceipt(receipt);
     setFormData({
@@ -779,7 +782,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       description: receipt.description || "",
     });
     setShowForm(true);
-  };
+  }, []);
 
   const handleSave = async () => {
     if (!(activeReceipt?._id ? canUpdateReceipt : canCreateReceipt)) {
@@ -865,7 +868,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     }
   };
 
-  const handleDeleteOne = async (receiptId, receipt = null) => {
+  const handleDeleteOne = useCallback(async (receiptId, receipt = null) => {
     if (!canDeleteReceipt) {
       toast.warning("You do not have permission to delete receipts");
       return;
@@ -888,7 +891,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete receipt");
     }
-  };
+  }, [canDeleteReceipt, confirm, dispatch, reloadReceipts]);
 
   const handleDeleteSelected = async () => {
     if (!canDeleteReceipt) {
@@ -911,7 +914,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     }
   };
 
-  const handleReverseOne = async (receipt) => {
+  const handleReverseOne = useCallback(async (receipt) => {
     if (!canReverseReceipt) {
       toast.warning("You do not have permission to reverse receipts");
       return;
@@ -927,9 +930,9 @@ const Receipts = ({ viewMode = "tenant" }) => {
     }
 
     setReversalModal({ open: true, isBatch: false, receipt, receipts: [], reason: "Customer correction", loading: false });
-  };
+  }, [canReverseReceipt]);
 
-  const handleCancelReversalOpen = (receipt) => {
+  const handleCancelReversalOpen = useCallback((receipt) => {
     if (!canReverseReceipt) {
       toast.warning("You do not have permission to cancel reversals");
       return;
@@ -939,7 +942,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       return;
     }
     setCancelReversalModal({ open: true, receipt, reason: "", loading: false });
-  };
+  }, [canReverseReceipt]);
 
   const handleCancelReversalConfirm = async () => {
     const { receipt, reason } = cancelReversalModal;
@@ -1046,7 +1049,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     setCurrentPage(1);
   };
 
-  const handleConfirmOne = async (receipt) => {
+  const handleConfirmOne = useCallback(async (receipt) => {
     if (!canProcessReceipt) {
       toast.warning("You do not have permission to confirm receipts");
       return;
@@ -1066,7 +1069,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to confirm receipt");
     }
-  };
+  }, [canProcessReceipt, dispatch, currentUser, reloadReceipts]);
 
   const handleConfirmSelected = async () => {
     if (selectedIds.length === 0) {
@@ -1127,18 +1130,18 @@ const Receipts = ({ viewMode = "tenant" }) => {
     }
   };
 
-  const openView = (receipt) => {
+  const openView = useCallback((receipt) => {
     setActiveReceipt(receipt);
     setShowView(true);
-  };
+  }, []);
 
   const openJournalDrawer = (receipt) => {
     const context = {
       transactionNumber: receipt?.receiptNumber || receipt?.referenceNumber || "-",
       date: fmtDate(receipt?.paymentDate),
-      tenant: getTenantName(receipt, tenants),
-      property: getPropertyName(receipt, tenants),
-      unit: getUnitName(receipt, tenants),
+      tenant: getTenantName(receipt, tenantsById),
+      property: getPropertyName(receipt, tenantsById),
+      unit: getUnitName(receipt, tenantsById),
       cashbook: receipt?.cashbook || "Main Cashbook",
     };
     setJournalContext(context);
@@ -1147,7 +1150,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
   };
 
 
-  const handlePrintReceipt = (receipt) => {
+  const handlePrintReceipt = useCallback((receipt) => {
     const amount = Math.abs(Number(receipt?.amount || 0));
     const allocationSummary = receipt?.allocationSummary || {};
     const summaryRows = [
@@ -1186,7 +1189,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
         ...(receipt.referenceNumber ? [["Reference", receipt.referenceNumber]] : []),
       ],
       parties: [
-        { heading: "Received from", name: getTenantName(receipt, tenants), lines: [`${termProperty}: ${getPropertyName(receipt, tenants)}`, `${termUnit}: ${getUnitName(receipt, tenants)}`] },
+        { heading: "Received from", name: getTenantName(receipt, tenantsById), lines: [`${termProperty}: ${getPropertyName(receipt, tenantsById)}`, `${termUnit}: ${getUnitName(receipt, tenantsById)}`] },
       ],
       details: { heading: "Payment", rows: [["Cashbook", getCashbookLabel(receipt)], ["Status", confirmed ? "Confirmed" : "Pending confirmation"]] },
       table: {
@@ -1209,7 +1212,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
       footerNote: "Thank you for your payment.",
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
-  };
+  }, [currentUser, currentCompany, tenantsById, termProperty, termUnit, termTenant]);
 
   const syncActiveReceipt = useCallback((updatedReceipt) => {
     if (!updatedReceipt?._id) return;
@@ -1510,8 +1513,19 @@ const Receipts = ({ viewMode = "tenant" }) => {
             return line;
           }
           const option = allocationOptionMap.get(String(value || ""));
+          // Fill no more than what is still unapplied on this receipt (e.g. a 2,000 invoice with 1,800 left
+          // fills 1,800), counting every other line — this one's old amount is freed by the switch.
+          const otherAllocated = prev.reduce((sum, l, i) => (
+            i !== index && String(l?.invoiceId || "") && Number(l?.appliedAmount || 0) > 0 ? sum + Number(l.appliedAmount) : sum
+          ), 0);
+          const otherAdded = isAppendOnlyAllocationMode ? Math.max(0, otherAllocated - allocationComputed.lockedBaseTotal) : otherAllocated;
+          const leftOnReceipt = Math.max(0, Math.round((allocationComputed.editableCap - otherAdded) * 100) / 100);
           const suggestedAmount = option
-            ? Math.min(Number(option.currentAllocation || 0) || Number(option.maxAllocatable || 0) || 0, Number(option.maxAllocatable || 0) || 0)
+            ? Math.min(
+                Number(option.currentAllocation || 0) || Number(option.maxAllocatable || 0) || 0,
+                Number(option.maxAllocatable || 0) || 0,
+                leftOnReceipt
+              )
             : 0;
           return {
             ...line,
@@ -1532,7 +1546,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
         };
       })
     );
-  }, [allocationOptionMap, isAppendOnlyAllocationMode]);
+  }, [allocationOptionMap, isAppendOnlyAllocationMode, allocationComputed.editableCap, allocationComputed.lockedBaseTotal]);
 
   // Shared guard for the two "wipe and replace" actions below — both silently discarded whatever
   // manual work was already in the lines table, with zero warning.
@@ -1699,7 +1713,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     }
   }, [allocationLines, allocationReason, allocationRules, allocationTarget, allocationComputed, prepaymentWorkspaceLines, closeAllocationDrawer, dispatch, reloadReceipts, syncActiveReceipt]);
 
-  const handleDownloadReceiptPdf = async (receipt) => {
+  const handleDownloadReceiptPdf = useCallback(async (receipt) => {
     if (!canExportReceipt) { toast.warning("You do not have permission to download receipts"); return; }
     if (!receipt?._id) return;
     try {
@@ -1710,7 +1724,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     } catch {
       toast.error("Failed to download receipt PDF.");
     }
-  };
+  }, [canExportReceipt]);
 
   const handlePrintList = () => {
     if (!canExportReceipt) {
@@ -1726,9 +1740,9 @@ const Receipts = ({ viewMode = "tenant" }) => {
         { label: "#", key: "_idx", value: (_, i) => i + 1 },
         { label: `${termReceipt} #`, key: "receiptNumber" },
         { label: "Date", key: "paymentDate", value: (r) => fmtDate(r.paymentDate) },
-        { label: termTenant, key: "_tenant", value: (r) => getTenantName(r, tenants) },
-        { label: termProperty, key: "_property", value: (r) => getPropertyName(r, tenants) },
-        { label: termUnit, key: "_unit", value: (r) => getUnitName(r, tenants) },
+        { label: termTenant, key: "_tenant", value: (r) => getTenantName(r, tenantsById) },
+        { label: termProperty, key: "_property", value: (r) => getPropertyName(r, tenantsById) },
+        { label: termUnit, key: "_unit", value: (r) => getUnitName(r, tenantsById) },
         { label: "Reference", key: "referenceNumber" },
         { label: "Method", key: "paymentMethod", value: (r) => String(r.paymentMethod || "-").replaceAll("_", " ") },
         { label: "Amount (KES)", key: "amount", align: "right", value: (r) => Math.abs(Number(r.amount || 0)).toLocaleString() },
@@ -1763,6 +1777,54 @@ const Receipts = ({ viewMode = "tenant" }) => {
     window.addEventListener("click", handleAllocationDropdownOutsideClick);
     return () => window.removeEventListener("click", handleAllocationDropdownOutsideClick);
   }, []);
+
+  const renderReceiptRow = useCallback((receipt) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <button type="button" className="font-bold text-blue-700 hover:text-blue-900 hover:underline focus:outline-none" onClick={(e) => { e.stopPropagation(); openView(receipt); }}>
+          {receipt.receiptNumber || "-"}
+        </button>
+        {receipt.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(receipt.lastSmsAt)}`}>SMS</span>}{receipt.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(receipt.lastEmailAt)}`}>EMAIL</span>}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{fmtDate(receipt.paymentDate)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{getTenantName(receipt, tenantsById)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
+        {getPropertyName(receipt, tenantsById)}
+        <span className="ml-1.5 font-normal text-slate-500">· {getUnitName(receipt, tenantsById)}</span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-semibold text-slate-900">{getCashbookLabel(receipt)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">
+        Ksh {Math.abs(Number(receipt.amount || 0)).toLocaleString()}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+          receipt.isReversed ? "bg-red-50 text-red-700 border-red-200" :
+          receipt.isConfirmed ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
+          "bg-amber-50 text-amber-700 border-amber-200"
+        }`}>
+          {receipt.isReversed ? "Reversed" : receipt.isConfirmed ? "Confirmed" : "Pending"}
+        </span>
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{receipt.referenceNumber || "-"}</td>
+      <td className="max-w-0 px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
+        <div className="truncate" title={getActorDisplayName(receipt.confirmedBy, receipt)}>{getActorDisplayName(receipt.confirmedBy, receipt)}</div>
+      </td>
+    </>
+  ), [tenantsById, openView]);
+
+  const renderReceiptActions = useCallback((receipt) => (
+    <div className="flex items-center justify-end gap-1">
+      <button onClick={() => openView(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="View"><FaEye size={11} /></button>
+      {!receipt.isReversed && <button onClick={() => openAllocationDrawer(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Allocate to Invoices"><FaListAlt size={11} /></button>}
+      {!receipt.isConfirmed && !receipt.isReversed && <button onClick={() => openEditForm(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Edit"><FaEdit size={11} /></button>}
+      {!receipt.isConfirmed && <button onClick={() => handleConfirmOne(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Confirm"><FaCheck size={11} /></button>}
+      {canExportReceipt && <button onClick={() => handlePrintReceipt(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Print Receipt"><FaPrint size={11} /></button>}
+      {canDeleteReceipt && !receipt.reversalOf && <button onClick={() => handleDeleteOne(receipt._id, receipt)} className="px-2 py-1 border border-red-300 bg-white text-red-600 hover:bg-red-50" title="Delete"><FaTrash size={11} /></button>}
+      {receipt.isConfirmed && !receipt.isReversed && <button onClick={() => handleReverseOne(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Reverse"><FaUndo size={11} /></button>}
+      {receipt.isReversed && canReverseReceipt && <button onClick={() => handleCancelReversalOpen(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-[10px] font-semibold leading-none" title="Cancel Reversal — restore this receipt">Undo Rev</button>}
+      {canExportReceipt && <button onClick={() => handleDownloadReceiptPdf(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Download PDF"><FaDownload size={11} /></button>}
+    </div>
+  ), [canExportReceipt, canDeleteReceipt, canReverseReceipt, openView, openAllocationDrawer, openEditForm, handleConfirmOne, handlePrintReceipt, handleDeleteOne, handleReverseOne, handleCancelReversalOpen, handleDownloadReceiptPdf]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -1914,52 +1976,8 @@ const Receipts = ({ viewMode = "tenant" }) => {
               onCheckRow={(receipt) => toggleSelection(receipt._id)}
               onRowClick={(receipt) => toggleSelection(receipt._id)}
               isSelected={(receipt) => selectedIdsSet.has(receipt._id)}
-              renderRow={(receipt) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <button type="button" className="font-bold text-blue-700 hover:text-blue-900 hover:underline focus:outline-none" onClick={(e) => { e.stopPropagation(); openView(receipt); }}>
-                      {receipt.receiptNumber || "-"}
-                    </button>
-                    {receipt.lastSmsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${fmtDate(receipt.lastSmsAt)}`}>SMS</span>}{receipt.lastEmailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${fmtDate(receipt.lastEmailAt)}`}>EMAIL</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{fmtDate(receipt.paymentDate)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{getTenantName(receipt, tenants)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
-                    {getPropertyName(receipt, tenants)}
-                    <span className="ml-1.5 font-normal text-slate-500">· {getUnitName(receipt, tenants)}</span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap font-semibold text-slate-900">{getCashbookLabel(receipt)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">
-                    Ksh {Math.abs(Number(receipt.amount || 0)).toLocaleString()}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                      receipt.isReversed ? "bg-red-50 text-red-700 border-red-200" :
-                      receipt.isConfirmed ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
-                      "bg-amber-50 text-amber-700 border-amber-200"
-                    }`}>
-                      {receipt.isReversed ? "Reversed" : receipt.isConfirmed ? "Confirmed" : "Pending"}
-                    </span>
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{receipt.referenceNumber || "-"}</td>
-                  <td className="max-w-0 px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
-                    <div className="truncate" title={getActorDisplayName(receipt.confirmedBy, receipt)}>{getActorDisplayName(receipt.confirmedBy, receipt)}</div>
-                  </td>
-                </>
-              )}
-              renderActions={(receipt) => (
-                <div className="flex items-center justify-end gap-1">
-                  <button onClick={() => openView(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="View"><FaEye size={11} /></button>
-                  {!receipt.isReversed && <button onClick={() => openAllocationDrawer(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Allocate to Invoices"><FaListAlt size={11} /></button>}
-                  {!receipt.isConfirmed && !receipt.isReversed && <button onClick={() => openEditForm(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Edit"><FaEdit size={11} /></button>}
-                  {!receipt.isConfirmed && <button onClick={() => handleConfirmOne(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Confirm"><FaCheck size={11} /></button>}
-                  {canExportReceipt && <button onClick={() => handlePrintReceipt(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Print Receipt"><FaPrint size={11} /></button>}
-                  {canDeleteReceipt && !receipt.reversalOf && <button onClick={() => handleDeleteOne(receipt._id, receipt)} className="px-2 py-1 border border-red-300 bg-white text-red-600 hover:bg-red-50" title="Delete"><FaTrash size={11} /></button>}
-                  {receipt.isConfirmed && !receipt.isReversed && <button onClick={() => handleReverseOne(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Reverse"><FaUndo size={11} /></button>}
-                  {receipt.isReversed && canReverseReceipt && <button onClick={() => handleCancelReversalOpen(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-[10px] font-semibold leading-none" title="Cancel Reversal — restore this receipt">Undo Rev</button>}
-                  {canExportReceipt && <button onClick={() => handleDownloadReceiptPdf(receipt)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Download PDF"><FaDownload size={11} /></button>}
-                </div>
-              )}
+              renderRow={renderReceiptRow}
+              renderActions={renderReceiptActions}
             />
             <PaginationBar
               onPrefetch={prefetchPage}
@@ -2408,11 +2426,11 @@ const Receipts = ({ viewMode = "tenant" }) => {
                   <div className="mt-4 grid grid-cols-3 divide-x divide-white/10 rounded border border-white/10 bg-white/5 text-[11px]">
                     <div className="px-3 py-2">
                       <p className="text-[9px] font-black uppercase tracking-widest text-emerald-300/60">{termTenant}</p>
-                      <p className="mt-0.5 truncate font-semibold text-white">{getTenantName(activeReceipt, tenants)}</p>
+                      <p className="mt-0.5 truncate font-semibold text-white">{getTenantName(activeReceipt, tenantsById)}</p>
                     </div>
                     <div className="px-3 py-2">
                       <p className="text-[9px] font-black uppercase tracking-widest text-emerald-300/60">{termUnit}</p>
-                      <p className="mt-0.5 truncate font-semibold text-white">{getPropertyName(activeReceipt, tenants)} · {getUnitName(activeReceipt, tenants)}</p>
+                      <p className="mt-0.5 truncate font-semibold text-white">{getPropertyName(activeReceipt, tenantsById)} · {getUnitName(activeReceipt, tenantsById)}</p>
                     </div>
                     <div className="px-3 py-2">
                       <p className="text-[9px] font-black uppercase tracking-widest text-emerald-300/60">Date</p>
@@ -2651,8 +2669,8 @@ const Receipts = ({ viewMode = "tenant" }) => {
             {/* meta strip — who/what this receipt is, not just its number */}
             {!allocationLoading && allocationTarget && (
               <div className="flex flex-shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-slate-200 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
-                <span><b className="text-slate-800">{getTenantName(allocationTarget, tenants)}</b></span>
-                <span>{getPropertyName(allocationTarget, tenants)} · {getUnitName(allocationTarget, tenants)}</span>
+                <span><b className="text-slate-800">{getTenantName(allocationTarget, tenantsById)}</b></span>
+                <span>{getPropertyName(allocationTarget, tenantsById)} · {getUnitName(allocationTarget, tenantsById)}</span>
                 <span>{fmtDate(allocationTarget.paymentDate)}</span>
                 <span className="capitalize">{String(allocationTarget.paymentMethod || "-").replaceAll("_", " ")}</span>
                 {allocationTarget.referenceNumber && <span className="font-mono">Ref {allocationTarget.referenceNumber}</span>}
@@ -2840,10 +2858,34 @@ const Receipts = ({ viewMode = "tenant" }) => {
                                         const inputValue = isDropdownOpen && searchValue !== undefined ? searchValue : resolvedSelectedLabel;
                                         const filteredOptions = getFilteredAllocationOptions(searchValue || "", lineInvoiceId);
 
+                                        // A chosen invoice shows its full description on one line — the column widens to fit it
+                                        // (an input clips its text, so the period at the end got cut). Clicking it opens search.
+                                        const showFullLabel = Boolean(resolvedSelectedLabel) && (isAnyLocked || !isDropdownOpen);
+                                        const canEditLine = !isAnyLocked && canReallocateReceipt;
                                         return (
                                           <>
+                                            {showFullLabel ? (
+                                              <div
+                                                role={canEditLine ? "button" : undefined}
+                                                tabIndex={canEditLine ? 0 : undefined}
+                                                title={canEditLine ? "Click to change the invoice" : undefined}
+                                                onClick={(event) => {
+                                                  event.stopPropagation();
+                                                  if (!canEditLine) return;
+                                                  const rect = event.currentTarget.getBoundingClientRect();
+                                                  setAllocationDropdownPos((prev) => ({ ...prev, [index]: { top: rect.bottom + 2, left: rect.left, width: rect.width } }));
+                                                  setAllocationSearchTerms((prev) => ({ ...prev, [index]: "" }));
+                                                  setAllocationDropdownOpen((prev) => ({ ...prev, [index]: true }));
+                                                }}
+                                                onKeyDown={(event) => { if (canEditLine && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); event.currentTarget.click(); } }}
+                                                className={`flex h-7 w-full items-center whitespace-nowrap border px-2 text-[11px] font-semibold ${canEditLine ? "cursor-text border-slate-300 bg-white text-slate-800 hover:border-slate-400" : "border-slate-300 bg-slate-50 text-slate-500"}`}
+                                              >
+                                                {resolvedSelectedLabel}
+                                              </div>
+                                            ) : (
                                             <input
                                               type="text"
+                                              autoFocus={isDropdownOpen && Boolean(resolvedSelectedLabel)}
                                               value={isAnyLocked ? resolvedSelectedLabel : inputValue}
                                               onFocus={(event) => {
                                                 event.stopPropagation();
@@ -2902,6 +2944,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
                                               placeholder="Search invoice, bill type, rent, deposit…"
                                               className="h-7 w-full border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-800 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0B3B2E] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
                                             />
+                                            )}
                                             {isOrphanLine && (
                                               <p className="mt-0.5 text-[9px] font-semibold text-red-500">
                                                 No longer available for this receipt — remove this line.
@@ -2910,8 +2953,8 @@ const Receipts = ({ viewMode = "tenant" }) => {
 
                                             {isDropdownOpen && !isAnyLocked && allocationDropdownPos[index] && (
                                               <div
-                                                style={{ position: "fixed", top: allocationDropdownPos[index].top, left: allocationDropdownPos[index].left, width: allocationDropdownPos[index].width }}
-                                                className="z-[99999] max-h-[340px] overflow-auto border border-slate-200 bg-white shadow-2xl ring-1 ring-black/5"
+                                                style={{ position: "fixed", top: allocationDropdownPos[index].top, left: allocationDropdownPos[index].left, minWidth: allocationDropdownPos[index].width }}
+                                                className="z-[99999] max-h-[340px] w-max max-w-[90vw] overflow-auto border border-slate-200 bg-white shadow-2xl ring-1 ring-black/5"
                                                 onMouseDown={(event) => event.preventDefault()}
                                                 onClick={(event) => event.stopPropagation()}
                                               >
@@ -2957,8 +3000,8 @@ const Receipts = ({ viewMode = "tenant" }) => {
                                                             }}
                                                             className="cursor-pointer border-b border-gray-100 last:border-0 hover:bg-[#0B3B2E]/[0.04]"
                                                           >
-                                                            <td className="max-w-0 truncate px-2 py-1.5 font-semibold text-slate-800">{oneLiner}</td>
-                                                            <td className="whitespace-nowrap px-2 py-1.5 text-right font-black tabular-nums text-[#0B3B2E]">{formatMoney(avail)}</td>
+                                                            <td className="whitespace-nowrap px-2 py-1.5 font-semibold text-slate-800">{oneLiner}</td>
+                                                            <td className="whitespace-nowrap px-2 py-1.5 text-right align-top font-black tabular-nums text-[#0B3B2E]">{formatMoney(avail)}</td>
                                                           </tr>
                                                         );
                                                       })}

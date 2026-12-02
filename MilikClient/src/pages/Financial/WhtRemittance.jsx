@@ -65,44 +65,50 @@ const Field = ({ label, required, children }) => (
   </div>
 );
 
-const RemittanceTable = ({ rows, showPeriod, voidingId, onVoid, canVoid, loading }) => (
-  <MilikTable
-    columns={[
-      ...(showPeriod ? [{ label: "Period" }] : []),
-      { label: "Payment Date" },
-      { label: "KRA Reference (PRN)" },
-      { label: "Amount", align: "right" },
-      { label: "Status" },
-    ]}
-    rows={rows}
-    rowKey="_id"
-    loading={loading && rows.length === 0}
-    empty="No WHT remittances recorded"
-    rowClassName={(r) => (r.status === "voided" ? "opacity-50" : "")}
-    renderActions={(r) => r.status !== "voided" && canVoid && (
-      <button type="button" onClick={() => onVoid(r)} disabled={voidingId === r._id}
-        className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide text-slate-400 hover:text-red-600 disabled:opacity-40">
-        <FaBan size={9} />{voidingId === r._id ? "Voiding…" : "Void"}
-      </button>
-    )}
-    renderRow={(r) => {
-      const isVoided = r.status === "voided";
-      return (
-        <>
-          {showPeriod && (
-            <td className="px-2 py-1.5 border-r border-gray-100 font-semibold text-slate-700">
-              {MONTHS[(r.periodMonth || 1) - 1]} {r.periodYear}
-            </td>
-          )}
-          <td className="px-2 py-1.5 border-r border-gray-100 text-slate-600">{fmtDate(r.paymentDate)}</td>
-          <td className="px-2 py-1.5 border-r border-gray-100 font-mono text-[10px] text-slate-500">{r.paymentReference || "—"}</td>
-          <td className="px-2 py-1.5 border-r border-gray-100 text-right font-extrabold text-slate-800">{fmtKES(r.amountRemitted)}</td>
-          <td className="px-2 py-1.5"><SharedStatusBadge status={isVoided ? "voided" : "remitted"} map={WHT_STATUS_MAP} /></td>
-        </>
-      );
-    }}
-  />
-);
+const RemittanceTable = React.memo(({ rows, showPeriod, voidingId, onVoid, canVoid, loading }) => {
+  const renderActions = useCallback((r) => r.status !== "voided" && canVoid && (
+    <button type="button" onClick={() => onVoid(r)} disabled={voidingId === r._id}
+      className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide text-slate-400 hover:text-red-600 disabled:opacity-40">
+      <FaBan size={9} />{voidingId === r._id ? "Voiding…" : "Void"}
+    </button>
+  ), [canVoid, onVoid, voidingId]);
+
+  const renderRow = useCallback((r) => {
+    const isVoided = r.status === "voided";
+    return (
+      <>
+        {showPeriod && (
+          <td className="px-2 py-1.5 border-r border-gray-100 font-semibold text-slate-700">
+            {MONTHS[(r.periodMonth || 1) - 1]} {r.periodYear}
+          </td>
+        )}
+        <td className="px-2 py-1.5 border-r border-gray-100 text-slate-600">{fmtDate(r.paymentDate)}</td>
+        <td className="px-2 py-1.5 border-r border-gray-100 font-mono text-[10px] text-slate-500">{r.paymentReference || "—"}</td>
+        <td className="px-2 py-1.5 border-r border-gray-100 text-right font-extrabold text-slate-800">{fmtKES(r.amountRemitted)}</td>
+        <td className="px-2 py-1.5"><SharedStatusBadge status={isVoided ? "voided" : "remitted"} map={WHT_STATUS_MAP} /></td>
+      </>
+    );
+  }, [showPeriod]);
+
+  return (
+    <MilikTable
+      columns={[
+        ...(showPeriod ? [{ label: "Period" }] : []),
+        { label: "Payment Date" },
+        { label: "KRA Reference (PRN)" },
+        { label: "Amount", align: "right" },
+        { label: "Status" },
+      ]}
+      rows={rows}
+      rowKey="_id"
+      loading={loading && rows.length === 0}
+      empty="No WHT remittances recorded"
+      rowClassName={(r) => (r.status === "voided" ? "opacity-50" : "")}
+      renderActions={renderActions}
+      renderRow={renderRow}
+    />
+  );
+});
 
 export default function WhtRemittance() {
   const company     = useSelector(selectCurrentCompany);
@@ -191,7 +197,7 @@ export default function WhtRemittance() {
     }
   };
 
-  const handleVoid = async (record) => {
+  const handleVoid = useCallback(async (record) => {
     const ok = await confirm({
       title:   "Void WHT Remittance",
       message: `This will reverse the GL entries for ${fmtKES(record.amountRemitted)} remitted on ${fmtDate(record.paymentDate)}. The WHT balance will be restored.`,
@@ -210,7 +216,7 @@ export default function WhtRemittance() {
     } finally {
       setVoidingId(null);
     }
-  };
+  }, [company?._id, confirm, load]);
 
   const bd          = summary?.balanceDue ?? 0;
   const periodLabel = `${MONTHS[month - 1]} ${year}`;
@@ -274,6 +280,38 @@ export default function WhtRemittance() {
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   }, [company, periodLabel, summary, bd, periodRemit, history]);
+
+  const renderBreakdownRow = useCallback((b) => (
+    <>
+      <td className="px-2 py-1.5 border-r border-gray-100 font-semibold text-slate-800">
+        <div className="flex items-center gap-1.5">
+          <FaBuilding className="shrink-0 text-slate-400" size={9} />
+          {b.providerName}
+          {b.providerCode && <span className="font-mono text-[10px] text-slate-400">({b.providerCode})</span>}
+        </div>
+      </td>
+      <td className="px-2 py-1.5 border-r border-gray-100 font-mono text-[10px] text-slate-500">{b.kraPin || "—"}</td>
+      <td className="px-2 py-1.5 border-r border-gray-100 text-right text-slate-600">{b.voucherCount}</td>
+      <td className="px-2 py-1.5 text-right font-extrabold text-amber-700">{fmtKES(b.whtTotal)}</td>
+    </>
+  ), []);
+
+  const renderBreakdownFooter = useCallback(() => (
+    <>
+      <td colSpan={3} className="px-2 py-1.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Total</td>
+      <td className="px-2 py-1.5 text-right font-extrabold text-amber-800">{fmtKES(summary?.totalCollected)}</td>
+    </>
+  ), [summary?.totalCollected]);
+
+  const renderVoucherRow = useCallback((v) => (
+    <>
+      <td className="px-2 py-1.5 border-r border-gray-100 font-mono text-[10px] font-bold text-slate-700">{v.voucherNo}</td>
+      <td className="px-2 py-1.5 border-r border-gray-100 text-slate-600">{v.providerName}</td>
+      <td className="px-2 py-1.5 border-r border-gray-100 text-slate-500">{fmtDate(v.paidDate)}</td>
+      <td className="px-2 py-1.5 border-r border-gray-100 text-right text-slate-700">{fmtKES(v.amount)}</td>
+      <td className="px-2 py-1.5 text-right font-extrabold text-amber-700">{fmtKES(v.whtAmount)}</td>
+    </>
+  ), []);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -346,26 +384,8 @@ export default function WhtRemittance() {
                 rows={summary.breakdown}
                 loading={loading}
                 rowKey="serviceProviderId"
-                renderFooter={() => (
-                  <>
-                    <td colSpan={3} className="px-2 py-1.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Total</td>
-                    <td className="px-2 py-1.5 text-right font-extrabold text-amber-800">{fmtKES(summary.totalCollected)}</td>
-                  </>
-                )}
-                renderRow={(b) => (
-                  <>
-                    <td className="px-2 py-1.5 border-r border-gray-100 font-semibold text-slate-800">
-                      <div className="flex items-center gap-1.5">
-                        <FaBuilding className="shrink-0 text-slate-400" size={9} />
-                        {b.providerName}
-                        {b.providerCode && <span className="font-mono text-[10px] text-slate-400">({b.providerCode})</span>}
-                      </div>
-                    </td>
-                    <td className="px-2 py-1.5 border-r border-gray-100 font-mono text-[10px] text-slate-500">{b.kraPin || "—"}</td>
-                    <td className="px-2 py-1.5 border-r border-gray-100 text-right text-slate-600">{b.voucherCount}</td>
-                    <td className="px-2 py-1.5 text-right font-extrabold text-amber-700">{fmtKES(b.whtTotal)}</td>
-                  </>
-                )}
+                renderFooter={renderBreakdownFooter}
+                renderRow={renderBreakdownRow}
               />
             </div>
           )}
@@ -385,15 +405,7 @@ export default function WhtRemittance() {
                 rows={summary.vouchers}
                 loading={loading}
                 rowKey="_id"
-                renderRow={(v) => (
-                  <>
-                    <td className="px-2 py-1.5 border-r border-gray-100 font-mono text-[10px] font-bold text-slate-700">{v.voucherNo}</td>
-                    <td className="px-2 py-1.5 border-r border-gray-100 text-slate-600">{v.providerName}</td>
-                    <td className="px-2 py-1.5 border-r border-gray-100 text-slate-500">{fmtDate(v.paidDate)}</td>
-                    <td className="px-2 py-1.5 border-r border-gray-100 text-right text-slate-700">{fmtKES(v.amount)}</td>
-                    <td className="px-2 py-1.5 text-right font-extrabold text-amber-700">{fmtKES(v.whtAmount)}</td>
-                  </>
-                )}
+                renderRow={renderVoucherRow}
               />
             </div>
           )}

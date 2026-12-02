@@ -22,6 +22,7 @@ import {
 } from "react-icons/fa";
 import { clearCurrentProperty, createProperty, getPropertyById, updateProperty } from "../../redux/propertyRedux";
 import { getLandlords, createLandlord } from "../../redux/apiCalls";
+import { fetchCompanySettings, selectCompanySettings, selectCompanySettingsLoading } from "../../redux/companySettingsRedux";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import BankDetailsFields from "../common/BankDetailsFields";
 import { INITIAL_LANDLORD_FORM, buildLandlordPayload, formatMobile, toKenyanMobile, validateLandlordForm } from "../../utils/landlordForm";
@@ -286,9 +287,16 @@ const AddProperty = () => {
   const [newLandlord, setNewLandlord] = useState(INITIAL_LANDLORD_FORM);
   const [newLandlordErrors, setNewLandlordErrors] = useState({});
   const [savingLandlord, setSavingLandlord] = useState(false);
-  const [utilityTypeOptions, setUtilityTypeOptions] = useState([]);
-  const [utilityTypeOptionsLoading, setUtilityTypeOptionsLoading] = useState(false);
-  const [depositTypeOptions, setDepositTypeOptions] = useState([]);
+  const storedCompanySettings = useSelector(selectCompanySettings);
+  const utilityTypeOptionsLoading = useSelector(selectCompanySettingsLoading) && !storedCompanySettings;
+  const utilityTypeOptions = useMemo(
+    () => (Array.isArray(storedCompanySettings?.utilityTypes) ? storedCompanySettings.utilityTypes.filter((u) => u?.isActive !== false) : []),
+    [storedCompanySettings]
+  );
+  const depositTypeOptions = useMemo(
+    () => (Array.isArray(storedCompanySettings?.depositTypes) ? storedCompanySettings.depositTypes.filter((d) => d?.isActive !== false) : []),
+    [storedCompanySettings]
+  );
 
   const clearDraftState = () => {
     if (!draftStorageKey || typeof window === "undefined" || !window.sessionStorage) return;
@@ -739,28 +747,8 @@ const AddProperty = () => {
 
   useEffect(() => {
     if (!currentCompany?._id) return;
-    let cancelled = false;
-    setUtilityTypeOptionsLoading(true);
-    adminRequests
-      .get(`/company-settings/${currentCompany._id}`)
-      .then((res) => {
-        if (!cancelled) {
-          setUtilityTypeOptions(
-            (Array.isArray(res?.data?.utilityTypes) ? res.data.utilityTypes : []).filter(
-              (u) => u?.isActive !== false
-            )
-          );
-          setDepositTypeOptions(
-            (Array.isArray(res?.data?.depositTypes) ? res.data.depositTypes : []).filter(
-              (d) => d?.isActive !== false
-            )
-          );
-        }
-      })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setUtilityTypeOptionsLoading(false); });
-    return () => { cancelled = true; };
-  }, [currentCompany?._id]);
+    dispatch(fetchCompanySettings(currentCompany._id));
+  }, [currentCompany?._id, dispatch]);
 
   // Names-only view of the same configured types, for dropdowns that don't need rate metadata
   const standingChargeOptions = useMemo(
@@ -1963,12 +1951,12 @@ const AddProperty = () => {
           <div className={`${sectionCard}`}>
             <form id="add-property-form" onSubmit={handleSubmit}>
               <div className="p-2.5">
-                <div className={activeTab === "general" ? "" : "hidden"}>{renderGeneralInfo()}</div>
-                <div className={activeTab === "space" ? "" : "hidden"}>{renderSpaceUnits()}</div>
-                <div className={activeTab === "accounting" ? "" : "hidden"}>{renderAccountingBilling()}</div>
-                <div className={activeTab === "utilityRates" ? "" : "hidden"}>{renderUtilityRates()}</div>
-                <div className={activeTab === "banking" ? "" : "hidden"}>{renderBanking()}</div>
-                <div className={activeTab === "notes" ? "" : "hidden"}>{renderNotes()}</div>
+                {activeTab === "general" && <div>{renderGeneralInfo()}</div>}
+                {activeTab === "space" && <div>{renderSpaceUnits()}</div>}
+                {activeTab === "accounting" && <div>{renderAccountingBilling()}</div>}
+                {activeTab === "utilityRates" && <div>{renderUtilityRates()}</div>}
+                {activeTab === "banking" && <div>{renderBanking()}</div>}
+                {activeTab === "notes" && <div>{renderNotes()}</div>}
               </div>
             </form>
           </div>

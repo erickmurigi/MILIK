@@ -303,8 +303,8 @@ export default function GLIntegrityReport() {
   const menuRef = useRef(null);
 
   const healthRunId = report?.healthRunId;
-  const start = (k) => setBusy((s) => new Set(s).add(k));
-  const end = (k) => setBusy((s) => { const n = new Set(s); n.delete(k); return n; });
+  const start = useCallback((k) => setBusy((s) => new Set(s).add(k)), []);
+  const end = useCallback((k) => setBusy((s) => { const n = new Set(s); n.delete(k); return n; }), []);
 
   const loadHistory = useCallback(async () => {
     if (!businessId) return;
@@ -342,7 +342,7 @@ export default function GLIntegrityReport() {
 
   const afterRepair = () => { setGroupModal(null); setAbnormalModal(null); runCheck().then(loadHistory); };
 
-  const runMaintenance = async (key) => {
+  const runMaintenance = useCallback(async (key) => {
     setMenuOpen(false);
     const isRecompute = key === "recompute";
     const ok = await confirm({
@@ -364,9 +364,9 @@ export default function GLIntegrityReport() {
     } finally {
       end(key);
     }
-  };
+  }, [confirm, healthRunId, start, end, runCheck, loadHistory]);
 
-  const undoCorrection = async (groupId, entryIds = []) => {
+  const undoCorrection = useCallback(async (groupId, entryIds = []) => {
     const ok = await confirm({
       title: "Undo GL correction",
       message: "Reverses the manual correcting entry so the ledger is back to how it was before it. Fix the original transaction afterwards.",
@@ -384,7 +384,7 @@ export default function GLIntegrityReport() {
     } finally {
       end(key);
     }
-  };
+  }, [confirm, healthRunId, start, end, runCheck, loadHistory]);
 
   // ── One row per check ──────────────────────────────────────────────────────
   const checks = useMemo(() => {
@@ -439,7 +439,7 @@ export default function GLIntegrityReport() {
   const counts = useMemo(() => checks.reduce((acc, c) => ({ ...acc, [c.status]: (acc[c.status] || 0) + 1 }), {}), [checks]);
   const runStatus = RUN_STATUS[report?.overallStatus];
 
-  const renderCheckDetail = (c) => {
+  const renderCheckDetail = useCallback((c) => {
     const d = report?.detail || {};
     switch (c.key) {
       case "groups":
@@ -595,7 +595,7 @@ export default function GLIntegrityReport() {
         }
         return null;
     }
-  };
+  }, [report, navigate, canRepair, busy, undoCorrection, setGroupModal, setAbnormalModal, runMaintenance, corrections]);
 
   const checkColumns = [
     { label: "Check", width: "30%" },
@@ -610,6 +610,60 @@ export default function GLIntegrityReport() {
     { label: "Repairs", width: "12%", align: "right" },
   ];
   const cell = "px-3 py-1.5 border-r border-gray-100 normal-case";
+
+  const renderCheckRow = useCallback((c) => {
+    const r = RESULT[c.status];
+    const Icon = r.icon;
+    return (
+      <>
+        <td className={`${cell} font-semibold text-slate-900`}>{c.label}</td>
+        <td className={`${cell} font-bold ${r.cls}`}><Icon size={10} className="mr-1 inline" />{r.label}<span className="ml-1.5 font-normal text-slate-600">{c.result}</span></td>
+        <td className="px-3 py-1.5 normal-case text-slate-600">{c.detail}</td>
+      </>
+    );
+  }, []);
+
+  const renderCheckExpanded = useCallback((c) => (c.expand ? renderCheckDetail(c) : <p className="text-[11px] normal-case text-slate-500">Nothing to show.</p>), [renderCheckDetail]);
+
+  const renderHistoryRunRow = useCallback((run) => {
+    const s = RUN_STATUS[run.overallStatus];
+    const ranBy = [run.ranBy?.surname, run.ranBy?.otherNames].filter(Boolean).join(" ") || run.ranByName || "—";
+    return (
+      <>
+        <td className={`${cell} text-slate-700`}>{fmtTs(run.runAt)}</td>
+        <td className={`${cell} text-slate-700`}>{ranBy}</td>
+        <td className={cell}>{s && <span className={`border px-1.5 py-0.5 text-[9px] font-bold ${s.cls}`}>{s.label}</span>}</td>
+        <td className={`${cell} text-right tabular-nums`}>{run.issueCount}</td>
+        <td className="px-3 py-1.5 text-right tabular-nums">{run.repairs?.length || 0}</td>
+      </>
+    );
+  }, []);
+
+  const renderHistoryRunExpanded = useCallback((run) => (
+    <div className="space-y-2 normal-case">
+      <div>
+        <div className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">Issues found</div>
+        {run.issues?.length ? run.issues.map((iss, i) => (
+          <p key={i} className="text-[11px] text-slate-700"><span className={`font-bold ${iss.severity === "critical" ? "text-red-700" : "text-amber-800"}`}>{iss.severity}</span> · {iss.issue}</p>
+        )) : <p className="text-[11px] text-slate-500">None</p>}
+      </div>
+      <div>
+        <div className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">Repairs applied</div>
+        {run.repairs?.length ? (
+          <SubTable head={[{ label: "When" }, { label: "Repair" }, { label: "Outcome" }, { label: "Records", right: true }]}>
+            {run.repairs.map((rep, i) => (
+              <tr key={i}>
+                <Td cls="whitespace-nowrap">{fmtTs(rep.appliedAt)}</Td>
+                <Td>{rep.description}{rep.errorMessage && <span className="block text-red-700">{rep.errorMessage.slice(0, 160)}</span>}</Td>
+                <Td cls={rep.outcome === "failed" ? "font-bold text-red-700" : "font-bold text-emerald-700"}>{rep.outcome}</Td>
+                <Td right>{rep.recordsAffected}</Td>
+              </tr>
+            ))}
+          </SubTable>
+        ) : <p className="text-[11px] text-slate-500">None</p>}
+      </div>
+    </div>
+  ), []);
 
   return (
     <DashboardLayout>
@@ -657,18 +711,8 @@ export default function GLIntegrityReport() {
               empty="Run Check to audit the general ledger: totals, every transaction, sub-ledgers, closed periods and more."
               expandedKeys={expanded}
               onExpandedKeysChange={setExpanded}
-              renderRow={(c) => {
-                const r = RESULT[c.status];
-                const Icon = r.icon;
-                return (
-                  <>
-                    <td className={`${cell} font-semibold text-slate-900`}>{c.label}</td>
-                    <td className={`${cell} font-bold ${r.cls}`}><Icon size={10} className="mr-1 inline" />{r.label}<span className="ml-1.5 font-normal text-slate-600">{c.result}</span></td>
-                    <td className="px-3 py-1.5 normal-case text-slate-600">{c.detail}</td>
-                  </>
-                );
-              }}
-              renderExpanded={(c) => (c.expand ? renderCheckDetail(c) : <p className="text-[11px] normal-case text-slate-500">Nothing to show.</p>)}
+              renderRow={renderCheckRow}
+              renderExpanded={renderCheckExpanded}
             />
           ) : (
             <MilikTable
@@ -678,44 +722,8 @@ export default function GLIntegrityReport() {
               tableFixed
               minWidth={700}
               empty="No checks run yet."
-              renderRow={(run) => {
-                const s = RUN_STATUS[run.overallStatus];
-                const ranBy = [run.ranBy?.surname, run.ranBy?.otherNames].filter(Boolean).join(" ") || run.ranByName || "—";
-                return (
-                  <>
-                    <td className={`${cell} text-slate-700`}>{fmtTs(run.runAt)}</td>
-                    <td className={`${cell} text-slate-700`}>{ranBy}</td>
-                    <td className={cell}>{s && <span className={`border px-1.5 py-0.5 text-[9px] font-bold ${s.cls}`}>{s.label}</span>}</td>
-                    <td className={`${cell} text-right tabular-nums`}>{run.issueCount}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">{run.repairs?.length || 0}</td>
-                  </>
-                );
-              }}
-              renderExpanded={(run) => (
-                <div className="space-y-2 normal-case">
-                  <div>
-                    <div className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">Issues found</div>
-                    {run.issues?.length ? run.issues.map((iss, i) => (
-                      <p key={i} className="text-[11px] text-slate-700"><span className={`font-bold ${iss.severity === "critical" ? "text-red-700" : "text-amber-800"}`}>{iss.severity}</span> · {iss.issue}</p>
-                    )) : <p className="text-[11px] text-slate-500">None</p>}
-                  </div>
-                  <div>
-                    <div className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">Repairs applied</div>
-                    {run.repairs?.length ? (
-                      <SubTable head={[{ label: "When" }, { label: "Repair" }, { label: "Outcome" }, { label: "Records", right: true }]}>
-                        {run.repairs.map((rep, i) => (
-                          <tr key={i}>
-                            <Td cls="whitespace-nowrap">{fmtTs(rep.appliedAt)}</Td>
-                            <Td>{rep.description}{rep.errorMessage && <span className="block text-red-700">{rep.errorMessage.slice(0, 160)}</span>}</Td>
-                            <Td cls={rep.outcome === "failed" ? "font-bold text-red-700" : "font-bold text-emerald-700"}>{rep.outcome}</Td>
-                            <Td right>{rep.recordsAffected}</Td>
-                          </tr>
-                        ))}
-                      </SubTable>
-                    ) : <p className="text-[11px] text-slate-500">None</p>}
-                  </div>
-                </div>
-              )}
+              renderRow={renderHistoryRunRow}
+              renderExpanded={renderHistoryRunExpanded}
             />
           )}
         </div>

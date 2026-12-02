@@ -169,6 +169,65 @@ const ManagementFeeInvoices = () => {
 
   const allSelected = rows.length > 0 && selectedIds.length === rows.length;
 
+  const renderFeeInvoiceRow = useCallback((row) => {
+    const commissionNet = Number(row.commissionAmount || 0);
+    const commissionTax = Number(row.commissionTaxAmount || 0);
+    const commissionGross = Number(row.commissionGrossAmount || commissionNet + commissionTax);
+    const landlordName =
+      String(row.landlord?.landlordName || "").trim() ||
+      `${row.landlord?.firstName || ""} ${row.landlord?.lastName || ""}`.trim() ||
+      "—";
+    const propertyName = row.property?.propertyName || row.property?.name || "—";
+    const invoiceNo = row.managementFeeInvoiceNumber || "—";
+    const stmtRef = row.sourceStatementNumber || "—";
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-bold text-slate-900 whitespace-nowrap">{invoiceNo}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600 whitespace-nowrap">{stmtRef}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{landlordName}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{propertyName}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600 whitespace-nowrap">
+          {fmtPeriod(row.periodStart, row.periodEnd)}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-800">
+          {fmtMoney(commissionNet)}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-600">
+          {commissionTax > 0 ? fmtMoney(commissionTax) : <span className="text-slate-300">—</span>}
+        </td>
+        <td className="px-3 py-1.5 text-right font-bold text-slate-900">
+          {fmtMoney(commissionGross)}
+        </td>
+      </>
+    );
+  }, []);
+
+  const renderFeeInvoiceActions = useCallback((row) => {
+    const id = String(row._id);
+    const invoiceNo = row.managementFeeInvoiceNumber || "—";
+    return (
+      <div className="inline-flex items-center justify-end gap-1.5">
+        <button
+          title="Print PDF"
+          disabled={printingId === id}
+          onClick={(e) => { e.stopPropagation(); handlePrintPdf(id, invoiceNo); }}
+          className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <FaPrint size={10} /> Print
+        </button>
+        {canEmail && (
+          <button
+            title="Send Email"
+            onClick={(e) => { e.stopPropagation(); setCommModal({ ids: [id] }); }}
+            className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+          >
+            <FaEnvelope size={10} /> Email
+          </button>
+        )}
+      </div>
+    );
+  }, [printingId, handlePrintPdf, canEmail]);
+
   return (
     <>
       <DashboardLayout lockContentScroll>
@@ -254,63 +313,8 @@ const ManagementFeeInvoices = () => {
                 isSelected={(row) => selectedIds.includes(String(row._id))}
                 onCheckRow={(row) => toggleSelect(String(row._id))}
                 onRowClick={(row) => toggleSelect(String(row._id))}
-                renderRow={(row) => {
-                  const commissionNet = Number(row.commissionAmount || 0);
-                  const commissionTax = Number(row.commissionTaxAmount || 0);
-                  const commissionGross = Number(row.commissionGrossAmount || commissionNet + commissionTax);
-                  const landlordName =
-                    String(row.landlord?.landlordName || "").trim() ||
-                    `${row.landlord?.firstName || ""} ${row.landlord?.lastName || ""}`.trim() ||
-                    "—";
-                  const propertyName = row.property?.propertyName || row.property?.name || "—";
-                  const invoiceNo = row.managementFeeInvoiceNumber || "—";
-                  const stmtRef = row.sourceStatementNumber || "—";
-                  return (
-                    <>
-                      <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-bold text-slate-900 whitespace-nowrap">{invoiceNo}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600 whitespace-nowrap">{stmtRef}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{landlordName}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{propertyName}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600 whitespace-nowrap">
-                        {fmtPeriod(row.periodStart, row.periodEnd)}
-                      </td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-slate-800">
-                        {fmtMoney(commissionNet)}
-                      </td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-600">
-                        {commissionTax > 0 ? fmtMoney(commissionTax) : <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="px-3 py-1.5 text-right font-bold text-slate-900">
-                        {fmtMoney(commissionGross)}
-                      </td>
-                    </>
-                  );
-                }}
-                renderActions={(row) => {
-                  const id = String(row._id);
-                  const invoiceNo = row.managementFeeInvoiceNumber || "—";
-                  return (
-                    <div className="inline-flex items-center justify-end gap-1.5">
-                      <button
-                        title="Print PDF"
-                        disabled={printingId === id}
-                        onClick={(e) => { e.stopPropagation(); handlePrintPdf(id, invoiceNo); }}
-                        className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <FaPrint size={10} /> Print
-                      </button>
-                      {canEmail && (
-                        <button
-                          title="Send Email"
-                          onClick={(e) => { e.stopPropagation(); setCommModal({ ids: [id] }); }}
-                          className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-                        >
-                          <FaEnvelope size={10} /> Email
-                        </button>
-                      )}
-                    </div>
-                  );
-                }}
+                renderRow={renderFeeInvoiceRow}
+                renderActions={renderFeeInvoiceActions}
               />
             </div>
 

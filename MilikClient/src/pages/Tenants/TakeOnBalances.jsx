@@ -574,14 +574,14 @@ const TakeOnBalances = () => {
     return map;
   }, [propertyOptions]);
 
-  const getRowPropertyId = (row) =>
-    normalizeId(getTenantPropertyId(row?.tenant) || row?.property?._id || row?.property || "");
+  const getRowPropertyId = useCallback((row) =>
+    normalizeId(getTenantPropertyId(row?.tenant) || row?.property?._id || row?.property || ""), []);
 
-  const getRowPropertyName = (row) => {
+  const getRowPropertyName = useCallback((row) => {
     const propertyId = getRowPropertyId(row);
     const propertyRecord = propertyLookup.get(propertyId);
     return getPropertyDisplay(propertyRecord || row?.property || getTenantPropertyRecord(row?.tenant));
-  };
+  }, [propertyLookup, getRowPropertyId]);
 
   useEffect(() => {
     if (!showModal || !currentCompany?._id || !form.propertyId) {
@@ -705,7 +705,7 @@ const TakeOnBalances = () => {
       }
       return true;
     });
-  }, [rows, appliedFilters]);
+  }, [rows, appliedFilters, getRowPropertyId]);
 
   const propertyFilterOptions = useMemo(
     () => propertyOptions.map((property) => ({ value: normalizeId(property._id || property.id), label: getPropertyDisplay(property) })),
@@ -760,7 +760,7 @@ const TakeOnBalances = () => {
     setShowModal(true);
   };
 
-  const openEditModal = (row) => {
+  const openEditModal = useCallback((row) => {
     if (Number(row.allocated || 0) > 0) {
       toast.error("This take-on balance has allocations and cannot be edited. Reverse it instead.");
       return;
@@ -784,7 +784,7 @@ const TakeOnBalances = () => {
       propertyId: normalizeId(row.property?._id || row.property || getTenantPropertyId(row.tenant) || ""),
     });
     setShowModal(true);
-  };
+  }, [setSelectedRow]);
 
   const buildPayloadFromForm = () => {
     const selectedTenant = modalTenants.find(
@@ -984,6 +984,53 @@ const TakeOnBalances = () => {
     }
   };
 
+  // useCallback-stabilized so they don't defeat MilikTable's own React.memo — every closed-over
+  // value here is itself module-level/stable or already a useCallback/useMemo above.
+  const renderTakeOnRow = useCallback((row) => {
+    const meta = getTakeOnStatusMeta(row);
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <div className="font-semibold text-slate-900">{getTenantDisplayName(row.tenant)}</div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{getRowPropertyName(row)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{getUnitDisplay(row.unit)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <div className="font-semibold text-slate-900">{row.billItemLabel}</div>
+          <div className="text-[10px] text-slate-500">{row.invoiceNumber || "No invoice number"}</div>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{getTakeOnTypeLabel(row)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right font-semibold text-slate-900">{formatTakeOnSigned(row, row.amount)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right text-slate-700">{formatCurrency(row.allocated)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right">
+          <div className="font-semibold text-slate-900">{formatTakeOnSigned(row, row.balance)}</div>
+          <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.classes}`}>{meta.label}</span>
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{fmtDate(row.effectiveDate)}</td>
+      </>
+    );
+  }, [getRowPropertyName]);
+
+  const renderTakeOnExpanded = useCallback((row) => {
+    const meta = getTakeOnStatusMeta(row);
+    return (
+      <div className="grid gap-2 text-[10px] md:grid-cols-4">
+        <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">{termTenant}</span><p className="font-semibold text-slate-900">{getTenantDisplayName(row.tenant)}</p></div>
+        <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">{termProperty} / {termUnit}</span><p className="font-semibold text-slate-900">{getRowPropertyName(row)} · {getUnitDisplay(row.unit)}</p></div>
+        <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Bill item</span><p className="font-semibold text-slate-900">{row.billItemLabel} · {getTakeOnTypeLabel(row)}</p></div>
+        <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Posting position</span><p className="font-semibold text-slate-900">{meta.label} · Balance {formatTakeOnSigned(row, row.balance)}</p></div>
+      </div>
+    );
+  }, [termTenant, termProperty, termUnit, getRowPropertyName]);
+
+  const renderTakeOnActions = useCallback((row) => (
+    <div className="inline-flex flex-wrap justify-end gap-1">
+      <button type="button" onClick={() => setSelectedRow(row)} className="h-6 border border-slate-300 bg-white px-1.5 text-slate-700 hover:bg-slate-50" title="View"><FaEye size={11} /></button>
+      <button type="button" onClick={() => openEditModal(row)} disabled={!row.canEdit} className="h-6 border border-slate-300 bg-white px-1.5 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40" title={row.canEdit ? "Edit" : "Allocated rows cannot be edited"}><FaEdit size={11} /></button>
+      <button type="button" onClick={() => setRowToDelete(row)} disabled={!row.canDelete} className="h-6 border border-slate-300 bg-white px-1.5 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40" title={row.canDelete ? "Delete" : "Allocated rows cannot be deleted"}><FaTrash size={11} /></button>
+    </div>
+  ), [openEditModal, setSelectedRow]);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gray-50">
@@ -1070,48 +1117,9 @@ const TakeOnBalances = () => {
               rowKey="_id"
               loading={loading && rows.length === 0}
               empty="No take-on balances found for the selected filters."
-              renderRow={(row) => {
-                const meta = getTakeOnStatusMeta(row);
-                return (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-gray-100">
-                      <div className="font-semibold text-slate-900">{getTenantDisplayName(row.tenant)}</div>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{getRowPropertyName(row)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{getUnitDisplay(row.unit)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100">
-                      <div className="font-semibold text-slate-900">{row.billItemLabel}</div>
-                      <div className="text-[10px] text-slate-500">{row.invoiceNumber || "No invoice number"}</div>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{getTakeOnTypeLabel(row)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right font-semibold text-slate-900">{formatTakeOnSigned(row, row.amount)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right text-slate-700">{formatCurrency(row.allocated)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right">
-                      <div className="font-semibold text-slate-900">{formatTakeOnSigned(row, row.balance)}</div>
-                      <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.classes}`}>{meta.label}</span>
-                    </td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{fmtDate(row.effectiveDate)}</td>
-                  </>
-                );
-              }}
-              renderExpanded={(row) => {
-                const meta = getTakeOnStatusMeta(row);
-                return (
-                  <div className="grid gap-2 text-[10px] md:grid-cols-4">
-                    <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">{termTenant}</span><p className="font-semibold text-slate-900">{getTenantDisplayName(row.tenant)}</p></div>
-                    <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">{termProperty} / {termUnit}</span><p className="font-semibold text-slate-900">{getRowPropertyName(row)} · {getUnitDisplay(row.unit)}</p></div>
-                    <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Bill item</span><p className="font-semibold text-slate-900">{row.billItemLabel} · {getTakeOnTypeLabel(row)}</p></div>
-                    <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Posting position</span><p className="font-semibold text-slate-900">{meta.label} · Balance {formatTakeOnSigned(row, row.balance)}</p></div>
-                  </div>
-                );
-              }}
-              renderActions={(row) => (
-                <div className="inline-flex flex-wrap justify-end gap-1">
-                  <button type="button" onClick={() => setSelectedRow(row)} className="h-6 border border-slate-300 bg-white px-1.5 text-slate-700 hover:bg-slate-50" title="View"><FaEye size={11} /></button>
-                  <button type="button" onClick={() => openEditModal(row)} disabled={!row.canEdit} className="h-6 border border-slate-300 bg-white px-1.5 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40" title={row.canEdit ? "Edit" : "Allocated rows cannot be edited"}><FaEdit size={11} /></button>
-                  <button type="button" onClick={() => setRowToDelete(row)} disabled={!row.canDelete} className="h-6 border border-slate-300 bg-white px-1.5 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40" title={row.canDelete ? "Delete" : "Allocated rows cannot be deleted"}><FaTrash size={11} /></button>
-                </div>
-              )}
+              renderRow={renderTakeOnRow}
+              renderExpanded={renderTakeOnExpanded}
+              renderActions={renderTakeOnActions}
             />
             <PaginationBar
               page={safeCurrentPage}

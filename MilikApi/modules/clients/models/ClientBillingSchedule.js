@@ -38,7 +38,8 @@ const clientBillingScheduleSchema = new mongoose.Schema(
     taxAmount: { type: Number, default: 0 },
     totalAmount: { type: Number, default: 0 },
     status: { type: String, enum: SCHEDULE_ROW_STATUSES, default: "scheduled" },
-    holdSource: { type: String, enum: ["manual", "suspension", null], default: null },
+    // billed_outside = skipped because the contract says it was invoiced outside Milik (ClientContract.billedOutsideUntil)
+    holdSource: { type: String, enum: ["manual", "suspension", "billed_outside", null], default: null },
     statusReason: { type: String, default: "" },
     statusChangedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     statusChangedAt: { type: Date, default: null },

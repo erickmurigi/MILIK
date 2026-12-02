@@ -333,7 +333,7 @@ const LandlordReceipts = () => {
     setShowFormModal(true);
   };
 
-  const openEditModal = (receipt) => {
+  const openEditModal = useCallback((receipt) => {
     if (!canCreate) { toast.warning("You don't have permission to edit landlord receipts"); return; }
     setEditingReceiptId(String(receipt?._id || ""));
     setFormData({
@@ -351,7 +351,7 @@ const LandlordReceipts = () => {
       linkedDocumentRef: String(receipt?.linkedDocumentRef || ""),
     });
     setShowFormModal(true);
-  };
+  }, [canCreate]);
 
   const handleSave = async () => {
     if (!currentCompany?._id) return;
@@ -401,7 +401,7 @@ const LandlordReceipts = () => {
     }
   };
 
-  const handlePost = async (receipt) => {
+  const handlePost = useCallback(async (receipt) => {
     if (!canCreate) { toast.warning("You don't have permission to post landlord receipts"); return; }
     if (!receipt?._id) return;
     try {
@@ -411,9 +411,9 @@ const LandlordReceipts = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || "Failed to post landlord receipt");
     }
-  };
+  }, [canCreate, currentCompany?._id, loadData]);
 
-  const handleReverse = async (receipt) => {
+  const handleReverse = useCallback(async (receipt) => {
     if (!canReverse) { toast.warning("You don't have permission to reverse landlord receipts"); return; }
     if (!receipt?._id) return;
     const reason = window.prompt("Enter reversal reason", "Landlord receipt reversed") || "Landlord receipt reversed";
@@ -424,9 +424,9 @@ const LandlordReceipts = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || "Failed to reverse landlord receipt");
     }
-  };
+  }, [canReverse, currentCompany?._id, loadData]);
 
-  const handleDelete = async (receipt) => {
+  const handleDelete = useCallback(async (receipt) => {
     if (!canCreate) { toast.warning("You don't have permission to delete landlord receipts"); return; }
     if (!receipt?._id) return;
     const ok = await confirm({ title: "Delete Receipt", message: `Delete draft receipt ${receipt.receiptNumber || ""}?`, confirmText: "Delete", isDangerous: true });
@@ -438,9 +438,9 @@ const LandlordReceipts = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || "Failed to delete landlord receipt");
     }
-  };
+  }, [canCreate, confirm, currentCompany?._id, loadData]);
 
-  const handlePrint = (receipt) => {
+  const handlePrint = useCallback((receipt) => {
     if (!receipt) return;
     const money = (v) => `KES ${formatPrintMoney(v)}`;
     const categoryLabel = CATEGORY_OPTIONS.find((item) => item.value === receipt?.category)?.label || receipt?.category || "-";
@@ -473,7 +473,43 @@ const LandlordReceipts = () => {
       preparedBy: preparedByName,
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
-  };
+  }, [currentCompany, currentUser]);
+
+  const renderReceiptRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-700 whitespace-nowrap">{fmtDate(row.receiptDate)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-blue-700 whitespace-nowrap">{row.receiptNumber || "-"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">
+        <span className="font-semibold text-slate-900">{row?.landlord?.landlordName || "-"}</span>
+        {row?.landlord?.landlordCode && <span className="ml-1.5 font-normal text-slate-500">· {row.landlord.landlordCode}</span>}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row?.property?.propertyName || "-"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{CATEGORY_OPTIONS.find((item) => item.value === row?.category)?.label || row?.category || "-"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums">{formatMoney(row?.amount || 0)}</td>
+      <td className="px-3 py-1.5">
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase border ${row?.status === "posted" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : row?.status === "reversed" ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-amber-50 text-amber-700 border-amber-200"}`}>
+          {row?.status || "draft"}
+        </span>
+      </td>
+    </>
+  ), []);
+
+  const renderReceiptActions = useCallback((row) => (
+    <div className="inline-flex flex-wrap justify-end gap-1">
+      <button type="button" onClick={() => { setActiveReceipt(row); setShowDetailModal(true); }} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="View"><FaEye size={11} /></button>
+      <button type="button" onClick={() => handlePrint(row)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Print"><FaPrint size={11} /></button>
+      {row?.status === "draft" && (
+        <>
+          {canCreate && <button type="button" onClick={() => openEditModal(row)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Edit"><FaEdit size={11} /></button>}
+          {canCreate && <button type="button" onClick={() => handlePost(row)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Post"><FaCheck size={11} /></button>}
+          {canCreate && <button type="button" onClick={() => handleDelete(row)} className="px-2 py-1 border border-red-300 bg-white text-red-600 hover:bg-red-50" title="Delete"><FaTrash size={11} /></button>}
+        </>
+      )}
+      {row?.status === "posted" && (
+        canReverse && <button type="button" onClick={() => handleReverse(row)} className="px-2 py-1 border border-red-300 bg-white text-red-600 hover:bg-red-50" title="Reverse"><FaUndo size={11} /></button>
+      )}
+    </div>
+  ), [canCreate, canReverse, handlePrint, openEditModal, handlePost, handleDelete, handleReverse]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -547,40 +583,8 @@ const LandlordReceipts = () => {
               loading={isLoading}
               empty="No landlord receipts found for the selected filters."
               minWidth="1180px"
-              renderRow={(row) => (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-700 whitespace-nowrap">{fmtDate(row.receiptDate)}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-blue-700 whitespace-nowrap">{row.receiptNumber || "-"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">
-                    <span className="font-semibold text-slate-900">{row?.landlord?.landlordName || "-"}</span>
-                    {row?.landlord?.landlordCode && <span className="ml-1.5 font-normal text-slate-500">· {row.landlord.landlordCode}</span>}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row?.property?.propertyName || "-"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{CATEGORY_OPTIONS.find((item) => item.value === row?.category)?.label || row?.category || "-"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums">{formatMoney(row?.amount || 0)}</td>
-                  <td className="px-3 py-1.5">
-                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase border ${row?.status === "posted" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : row?.status === "reversed" ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-amber-50 text-amber-700 border-amber-200"}`}>
-                      {row?.status || "draft"}
-                    </span>
-                  </td>
-                </>
-              )}
-              renderActions={(row) => (
-                <div className="inline-flex flex-wrap justify-end gap-1">
-                  <button type="button" onClick={() => { setActiveReceipt(row); setShowDetailModal(true); }} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="View"><FaEye size={11} /></button>
-                  <button type="button" onClick={() => handlePrint(row)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Print"><FaPrint size={11} /></button>
-                  {row?.status === "draft" && (
-                    <>
-                      {canCreate && <button type="button" onClick={() => openEditModal(row)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Edit"><FaEdit size={11} /></button>}
-                      {canCreate && <button type="button" onClick={() => handlePost(row)} className="px-2 py-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" title="Post"><FaCheck size={11} /></button>}
-                      {canCreate && <button type="button" onClick={() => handleDelete(row)} className="px-2 py-1 border border-red-300 bg-white text-red-600 hover:bg-red-50" title="Delete"><FaTrash size={11} /></button>}
-                    </>
-                  )}
-                  {row?.status === "posted" && (
-                    canReverse && <button type="button" onClick={() => handleReverse(row)} className="px-2 py-1 border border-red-300 bg-white text-red-600 hover:bg-red-50" title="Reverse"><FaUndo size={11} /></button>
-                  )}
-                </div>
-              )}
+              renderRow={renderReceiptRow}
+              renderActions={renderReceiptActions}
             />
 
             <PaginationBar

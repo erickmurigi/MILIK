@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo } from "react";
+﻿import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
@@ -221,12 +221,12 @@ const LandlordPayments = () => {
   }, [filteredLandlords]);
 
   // Handlers
-  const handleViewDetails = (landlord) => {
+  const handleViewDetails = useCallback((landlord) => {
     setActiveDetail(landlord);
     setShowDetailModal(true);
-  };
+  }, [setActiveDetail]);
 
-  const handlePrintLandlordStatement = (landlord) => {
+  const handlePrintLandlordStatement = useCallback((landlord) => {
     const currentDate = new Date();
     const periodStart = new Date(currentDate.getFullYear(), currentDate.getMonth() - 2, 1);
     const periodEnd = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0);
@@ -263,7 +263,7 @@ const LandlordPayments = () => {
       notes: [{ heading: "Account status", text: `This statement reflects all rent collected from properties managed on behalf of ${landlord.landlordName}.` }],
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
-  };
+  }, [currentCompany]);
 
   const toggleSelection = (id) => {
     setSelectedLandlords((prev) =>
@@ -278,6 +278,64 @@ const LandlordPayments = () => {
       setSelectedLandlords(currentPageData.map((ll) => ll._id));
     }
   };
+
+  const renderLandlordRow = useCallback((landlord) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 font-mono text-slate-700">
+        {landlord.landlordCode}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">
+        {landlord.landlordName}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-center text-slate-700">
+        {landlord.propertiesCount}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-center text-slate-700">
+        {landlord.tenantsCount}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-green-700">
+        Ksh {landlord.paymentsMade.toLocaleString()}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-bold">
+        <span className={landlord.balance > 0 ? "text-orange-700" : "text-green-700"}>
+          Ksh {landlord.balance.toLocaleString()}
+        </span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-center">
+        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold border ${landlord.status === "Active" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"}`}>
+          {landlord.status}
+        </span>
+      </td>
+    </>
+  ), []);
+
+  const renderLandlordActions = useCallback((landlord) => (
+    <div className="flex items-center justify-center gap-1">
+      <button
+        onClick={() => handleViewDetails(landlord)}
+        className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white"
+        title="View Details"
+      >
+        <FaEye size={11} />
+      </button>
+      <button
+        onClick={() => navigate(`/landlord-payment-history?landlordId=${landlord._id}`)}
+        className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-800 text-white"
+        title="View Payments"
+      >
+        <FaFileInvoiceDollar size={11} />
+      </button>
+      {canExportPayment && (
+      <button
+        onClick={() => handlePrintLandlordStatement(landlord)}
+        className="px-2 py-1 rounded bg-purple-600 hover:bg-purple-700 text-white"
+        title="Print Statement"
+      >
+        <FaPrint size={11} />
+      </button>
+      )}
+    </div>
+  ), [handleViewDetails, navigate, canExportPayment, handlePrintLandlordStatement]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -345,62 +403,8 @@ const LandlordPayments = () => {
               isChecked={(landlord) => selectedLandlords.includes(landlord._id)}
               isSelected={(landlord) => selectedLandlords.includes(landlord._id)}
               onCheckRow={(landlord) => toggleSelection(landlord._id)}
-              renderRow={(landlord) => (
-                <>
-                  <td className="px-3 py-1 border-r border-gray-100 font-mono text-slate-700">
-                    {landlord.landlordCode}
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 font-semibold text-slate-900">
-                    {landlord.landlordName}
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-center text-slate-700">
-                    {landlord.propertiesCount}
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-center text-slate-700">
-                    {landlord.tenantsCount}
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-green-700">
-                    Ksh {landlord.paymentsMade.toLocaleString()}
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-right font-bold">
-                    <span className={landlord.balance > 0 ? "text-orange-700" : "text-green-700"}>
-                      Ksh {landlord.balance.toLocaleString()}
-                    </span>
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 text-center">
-                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold border ${landlord.status === "Active" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-600 border-slate-200"}`}>
-                      {landlord.status}
-                    </span>
-                  </td>
-                </>
-              )}
-              renderActions={(landlord) => (
-                <div className="flex items-center justify-center gap-1">
-                  <button
-                    onClick={() => handleViewDetails(landlord)}
-                    className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white"
-                    title="View Details"
-                  >
-                    <FaEye size={11} />
-                  </button>
-                  <button
-                    onClick={() => navigate(`/landlord-payment-history?landlordId=${landlord._id}`)}
-                    className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-800 text-white"
-                    title="View Payments"
-                  >
-                    <FaFileInvoiceDollar size={11} />
-                  </button>
-                  {canExportPayment && (
-                  <button
-                    onClick={() => handlePrintLandlordStatement(landlord)}
-                    className="px-2 py-1 rounded bg-purple-600 hover:bg-purple-700 text-white"
-                    title="Print Statement"
-                  >
-                    <FaPrint size={11} />
-                  </button>
-                  )}
-                </div>
-              )}
+              renderRow={renderLandlordRow}
+              renderActions={renderLandlordActions}
             />
 
             <PaginationBar

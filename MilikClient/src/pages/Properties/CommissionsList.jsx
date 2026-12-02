@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
+﻿import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useTabState } from '../../hooks/useTabState';
 import { useEntityCache } from '../../hooks/useEntityCache';
 import { useSelector, useDispatch } from 'react-redux';
@@ -85,7 +85,7 @@ const CommissionsList = () => {
     setFilterMode('all');
   };
 
-  const handleEdit = (property) => {
+  const handleEdit = useCallback((property) => {
     setEditingId(property._id);
     setEditFormData({
       commissionPercentage: property.commissionPercentage || 0,
@@ -93,56 +93,203 @@ const CommissionsList = () => {
       tenantsPaysTo: property.tenantsPaysTo || 'propertyManager',
       depositHeldBy: property.depositHeldBy || 'propertyManager'
     });
-  };
+  }, []);
 
-  const handleEditChange = (field, value) => {
+  const handleEditChange = useCallback((field, value) => {
     setEditFormData(prev => ({
       ...prev,
       [field]: field === 'commissionPercentage' ? parseFloat(value) || 0 : value
     }));
-  };
+  }, []);
 
-  const handleSaveEdit = async (propertyId) => {
+  const handleSaveEdit = useCallback(async (propertyId) => {
     if (editFormData.commissionPercentage < 0 || editFormData.commissionPercentage > 100) {
       toast.error('Commission percentage must be between 0 and 100');
       return;
     }
 
     try {
-      await dispatch(updateProperty({ 
-        id: propertyId, 
-        propertyData: editFormData 
+      await dispatch(updateProperty({
+        id: propertyId,
+        propertyData: editFormData
       })).unwrap();
-      
+
       toast.success('Commission updated successfully');
       setEditingId(null);
       setEditFormData(null);
     } catch {
       toast.error('Failed to update commission');
     }
-  };
+  }, [editFormData, dispatch]);
 
-  const handleDelete = async (propertyId) => {
+  const handleDelete = useCallback(async (propertyId) => {
     if (!await confirm({ title: "Remove Commission Settings", message: "Remove commission settings for this property?", confirmText: "Remove", isDangerous: true })) return;
 
     try {
-      await dispatch(updateProperty({ 
-        id: propertyId, 
-        propertyData: { 
+      await dispatch(updateProperty({
+        id: propertyId,
+        propertyData: {
           commissionPercentage: 0,
           commissionRecognitionBasis: 'received',
           tenantsPaysTo: 'propertyManager',
           depositHeldBy: 'propertyManager'
         }
       })).unwrap();
-      
+
       toast.success('Commission removed');
     } catch {
       toast.error('Failed to remove commission');
     }
-  };
+  }, [confirm, dispatch]);
 
+  const renderCommissionRow = useCallback((property) => {
+    if (editingId === property._id) {
+      return (
+        <td colSpan={6} className="px-4 py-4">
+          <div className="border border-slate-200 bg-white px-2 py-1">
+            <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-[10px] font-black text-slate-900">
+                  {property.propertyCode || '—'} • {property.propertyName || property.name || 'Property'}
+                </p>
+                <p className="text-xs text-slate-500">Edit commission and collection settings for this property.</p>
+              </div>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-900">Commission %</label>
+                <input
+                  type="number"
+                  value={editFormData.commissionPercentage}
+                  onChange={(e) => handleEditChange('commissionPercentage', e.target.value)}
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  className="h-7 w-full border border-slate-300 px-2 text-sm focus:border-[#0B3B2E] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-900">Recognition Basis</label>
+                <AppSelect
+                  value={editFormData.commissionRecognitionBasis || null}
+                  onChange={(v) => handleEditChange('commissionRecognitionBasis', v ?? '')}
+                  options={[
+                    { value: 'received', label: 'Rent Collected (Cash)' },
+                    { value: 'invoiced', label: 'Rent Expected (Accrual)' },
+                  ]}
+                  size="sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-900">Tenants Pay To</label>
+                <AppSelect
+                  value={editFormData.tenantsPaysTo || null}
+                  onChange={(v) => handleEditChange('tenantsPaysTo', v ?? '')}
+                  options={[
+                    { value: 'propertyManager', label: 'Manager' },
+                    { value: 'landlord', label: 'Landlord' },
+                  ]}
+                  size="sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-900">Deposits Held By</label>
+                <AppSelect
+                  value={editFormData.depositHeldBy || null}
+                  onChange={(v) => handleEditChange('depositHeldBy', v ?? '')}
+                  options={[
+                    { value: 'propertyManager', label: 'Manager' },
+                    { value: 'landlord', label: 'Landlord' },
+                  ]}
+                  size="sm"
+                />
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                onClick={() => { setEditingId(null); setEditFormData(null); }}
+                className="inline-flex h-7 items-center gap-1 border border-slate-300 bg-white px-3 text-[11px] font-bold text-slate-700 transition hover:bg-slate-50"
+              >
+                <FaTimes /> Cancel
+              </button>
+              <button
+                onClick={() => handleSaveEdit(property._id)}
+                className={`inline-flex h-7 items-center gap-1 px-3 text-[11px] font-bold text-white transition ${MILIK_GREEN_BG} ${MILIK_GREEN_HOVER}`}
+              >
+                <FaCheck /> Save Changes
+              </button>
+            </div>
+          </div>
+        </td>
+      );
+    }
+    return (
+      <>
+        <td className="px-2 py-1 border-r border-gray-100 font-semibold text-slate-900">{property.propertyCode || '-'}</td>
+        <td className="px-2 py-1 border-r border-gray-100 text-slate-700">
+          <div className="font-semibold text-slate-900">{property.propertyName || property.name || '-'}</div>
+        </td>
+        <td className="px-2 py-1 border-r border-gray-100">
+          {Number(property.commissionPercentage) > 0 ? (
+            <span className="inline-flex items-center text-xs font-semibold text-slate-900">
+              {property.commissionPercentage}%
+            </span>
+          ) : (
+            <span className="text-slate-400">Not set</span>
+          )}
+        </td>
+        <td className="px-2 py-1 border-r border-gray-100 text-slate-700">
+          {property.commissionRecognitionBasis
+            ? property.commissionRecognitionBasis === 'received'
+              ? 'Rent Collected (Cash)'
+              : 'Rent Expected (Accrual)'
+            : '-'}
+        </td>
+        <td className="px-2 py-1 border-r border-gray-100 text-slate-700">
+          {property.tenantsPaysTo ? (property.tenantsPaysTo === 'propertyManager' ? 'Manager' : 'Landlord') : '-'}
+        </td>
+        <td className="px-2 py-1 border-r border-gray-100 text-slate-700">
+          {property.depositHeldBy ? (property.depositHeldBy === 'propertyManager' ? 'Manager' : 'Landlord') : '-'}
+        </td>
+      </>
+    );
+  }, [editingId, editFormData, handleEditChange, handleSaveEdit]);
 
+  const renderCommissionActions = useCallback((property) => {
+    if (editingId === property._id) return null;
+    return (
+      <div className="inline-flex flex-wrap justify-end gap-2">
+        {canWrite && (
+          <button
+            onClick={(event) => { event.stopPropagation(); handleEdit(property); }}
+            className="inline-flex items-center gap-1 border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800 transition hover:bg-slate-50"
+          >
+            <FaEdit /> Edit
+          </button>
+        )}
+        {canWrite && (
+          <button
+            onClick={(event) => { event.stopPropagation(); handleDelete(property._id); }}
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-red-700 transition hover:underline"
+          >
+            <FaTrash /> Remove
+          </button>
+        )}
+      </div>
+    );
+  }, [editingId, canWrite, handleEdit, handleDelete]);
+
+  const renderCommissionExpanded = useCallback((property) => {
+    if (editingId === property._id) return null;
+    return (
+      <div className="grid gap-2 text-[10px] md:grid-cols-4">
+        <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Property</span><p className="font-semibold text-slate-900">{property.propertyName || property.name || '-'}</p></div>
+        <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Commission</span><p className="font-semibold text-slate-900">{property.commissionPercentage ? `${property.commissionPercentage}%` : 'Not set'}</p></div>
+        <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Recognition</span><p className="font-semibold text-slate-900">{property.commissionRecognitionBasis === 'received' ? 'Rent Collected (Cash)' : property.commissionRecognitionBasis === 'invoiced' ? 'Rent Expected (Accrual)' : '-'}</p></div>
+        <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Collections / Deposits</span><p className="font-semibold text-slate-900">Tenants pay {property.tenantsPaysTo === 'landlord' ? 'Landlord' : 'Manager'} · Deposits held by {property.depositHeldBy === 'landlord' ? 'Landlord' : 'Manager'}</p></div>
+      </div>
+    );
+  }, [editingId]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -184,152 +331,9 @@ const CommissionsList = () => {
               loading={loading}
               empty="No commission rows matched the current filters."
               minWidth="980px"
-              renderRow={(property) => {
-                if (editingId === property._id) {
-                  return (
-                    <td colSpan={6} className="px-4 py-4">
-                      <div className="border border-slate-200 bg-white px-2 py-1">
-                        <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                          <div>
-                            <p className="text-[10px] font-black text-slate-900">
-                              {property.propertyCode || '—'} • {property.propertyName || property.name || 'Property'}
-                            </p>
-                            <p className="text-xs text-slate-500">Edit commission and collection settings for this property.</p>
-                          </div>
-                        </div>
-                        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                          <div>
-                            <label className="mb-1 block text-xs font-bold text-slate-900">Commission %</label>
-                            <input
-                              type="number"
-                              value={editFormData.commissionPercentage}
-                              onChange={(e) => handleEditChange('commissionPercentage', e.target.value)}
-                              min="0"
-                              max="100"
-                              step="0.01"
-                              className="h-7 w-full border border-slate-300 px-2 text-sm focus:border-[#0B3B2E] focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-xs font-bold text-slate-900">Recognition Basis</label>
-                            <AppSelect
-                              value={editFormData.commissionRecognitionBasis || null}
-                              onChange={(v) => handleEditChange('commissionRecognitionBasis', v ?? '')}
-                              options={[
-                                { value: 'received', label: 'Rent Collected (Cash)' },
-                                { value: 'invoiced', label: 'Rent Expected (Accrual)' },
-                              ]}
-                              size="sm"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-xs font-bold text-slate-900">Tenants Pay To</label>
-                            <AppSelect
-                              value={editFormData.tenantsPaysTo || null}
-                              onChange={(v) => handleEditChange('tenantsPaysTo', v ?? '')}
-                              options={[
-                                { value: 'propertyManager', label: 'Manager' },
-                                { value: 'landlord', label: 'Landlord' },
-                              ]}
-                              size="sm"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-xs font-bold text-slate-900">Deposits Held By</label>
-                            <AppSelect
-                              value={editFormData.depositHeldBy || null}
-                              onChange={(v) => handleEditChange('depositHeldBy', v ?? '')}
-                              options={[
-                                { value: 'propertyManager', label: 'Manager' },
-                                { value: 'landlord', label: 'Landlord' },
-                              ]}
-                              size="sm"
-                            />
-                          </div>
-                        </div>
-                        <div className="mt-4 flex flex-wrap justify-end gap-2">
-                          <button
-                            onClick={() => { setEditingId(null); setEditFormData(null); }}
-                            className="inline-flex h-7 items-center gap-1 border border-slate-300 bg-white px-3 text-[11px] font-bold text-slate-700 transition hover:bg-slate-50"
-                          >
-                            <FaTimes /> Cancel
-                          </button>
-                          <button
-                            onClick={() => handleSaveEdit(property._id)}
-                            className={`inline-flex h-7 items-center gap-1 px-3 text-[11px] font-bold text-white transition ${MILIK_GREEN_BG} ${MILIK_GREEN_HOVER}`}
-                          >
-                            <FaCheck /> Save Changes
-                          </button>
-                        </div>
-                      </div>
-                    </td>
-                  );
-                }
-                return (
-                  <>
-                    <td className="px-2 py-1 border-r border-gray-100 font-semibold text-slate-900">{property.propertyCode || '-'}</td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-slate-700">
-                      <div className="font-semibold text-slate-900">{property.propertyName || property.name || '-'}</div>
-                    </td>
-                    <td className="px-2 py-1 border-r border-gray-100">
-                      {Number(property.commissionPercentage) > 0 ? (
-                        <span className="inline-flex items-center text-xs font-semibold text-slate-900">
-                          {property.commissionPercentage}%
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Not set</span>
-                      )}
-                    </td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-slate-700">
-                      {property.commissionRecognitionBasis
-                        ? property.commissionRecognitionBasis === 'received'
-                          ? 'Rent Collected (Cash)'
-                          : 'Rent Expected (Accrual)'
-                        : '-'}
-                    </td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-slate-700">
-                      {property.tenantsPaysTo ? (property.tenantsPaysTo === 'propertyManager' ? 'Manager' : 'Landlord') : '-'}
-                    </td>
-                    <td className="px-2 py-1 border-r border-gray-100 text-slate-700">
-                      {property.depositHeldBy ? (property.depositHeldBy === 'propertyManager' ? 'Manager' : 'Landlord') : '-'}
-                    </td>
-                  </>
-                );
-              }}
-              renderActions={(property) => {
-                if (editingId === property._id) return null;
-                return (
-                  <div className="inline-flex flex-wrap justify-end gap-2">
-                    {canWrite && (
-                      <button
-                        onClick={(event) => { event.stopPropagation(); handleEdit(property); }}
-                        className="inline-flex items-center gap-1 border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-800 transition hover:bg-slate-50"
-                      >
-                        <FaEdit /> Edit
-                      </button>
-                    )}
-                    {canWrite && (
-                      <button
-                        onClick={(event) => { event.stopPropagation(); handleDelete(property._id); }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-red-700 transition hover:underline"
-                      >
-                        <FaTrash /> Remove
-                      </button>
-                    )}
-                  </div>
-                );
-              }}
-              renderExpanded={(property) => {
-                if (editingId === property._id) return null;
-                return (
-                  <div className="grid gap-2 text-[10px] md:grid-cols-4">
-                    <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Property</span><p className="font-semibold text-slate-900">{property.propertyName || property.name || '-'}</p></div>
-                    <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Commission</span><p className="font-semibold text-slate-900">{property.commissionPercentage ? `${property.commissionPercentage}%` : 'Not set'}</p></div>
-                    <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Recognition</span><p className="font-semibold text-slate-900">{property.commissionRecognitionBasis === 'received' ? 'Rent Collected (Cash)' : property.commissionRecognitionBasis === 'invoiced' ? 'Rent Expected (Accrual)' : '-'}</p></div>
-                    <div><span className="font-black uppercase tracking-[0.12em] text-slate-500">Collections / Deposits</span><p className="font-semibold text-slate-900">Tenants pay {property.tenantsPaysTo === 'landlord' ? 'Landlord' : 'Manager'} · Deposits held by {property.depositHeldBy === 'landlord' ? 'Landlord' : 'Manager'}</p></div>
-                  </div>
-                );
-              }}
+              renderRow={renderCommissionRow}
+              renderActions={renderCommissionActions}
+              renderExpanded={renderCommissionExpanded}
             />
             <PaginationBar
               page={safeCurrentPage}

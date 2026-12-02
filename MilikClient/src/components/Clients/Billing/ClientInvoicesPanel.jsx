@@ -152,6 +152,7 @@ const ClientInvoicesPanel = ({ clientId = '', contractId = '' }) => {
       refreshAll();
     } catch (err) {
       toast.error(apiError(err));
+      refreshAll(); // a failed email can still have posted a draft
     }
   };
   const printPdf = async (inv) => {

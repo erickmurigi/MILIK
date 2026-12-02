@@ -6,6 +6,7 @@ import Spinner from '../../components/common/Spinner';
 import { toast } from 'react-toastify';
 import { loginUser, completeLogin, saveTrustedDeviceToken } from '../../redux/apiCalls';
 import TwoFactorStep from './TwoFactorStep';
+import LoginClock from '../../components/common/LoginClock';
 import './login.css';
 
 const POST_LOGOUT_LANDING_KEY = 'milik_post_logout_landing';
@@ -79,6 +80,36 @@ function Login() {
   // Milik admins: { mode: 'setup' | 'verify', challengeToken } while the authenticator step is owed
   const [twoFactor, setTwoFactor] = useState(null);
   // why the last session was ended (company locked / licence suspended) — shown once
+  // set by the inactivity sign-out: why this person is looking at the login page
+  const [signoutNotice] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem('milik_signout_notice');
+      if (!raw) return '';
+      sessionStorage.removeItem('milik_signout_notice');
+      const { minutes, at, reason, lastActivityAt } = JSON.parse(raw);
+      // "today at 14:32", "yesterday at 18:42", or "Mon 30 Nov at 09:15"
+      const when = (ms) => {
+        const d = new Date(ms);
+        const time = d.toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' });
+        const dayStart = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+        const days = Math.round((dayStart(new Date()) - dayStart(d)) / 86400000);
+        if (days <= 0) return `today at ${time}`;
+        if (days === 1) return `yesterday at ${time}`;
+        return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} at ${time}`;
+      };
+      if (reason === 'expired') return 'Your session has expired. Please sign in again.';
+      if (reason === 'elsewhere') return 'You were signed out in another tab or window. Sign in to continue.';
+      if (reason === 'inactive') {
+        return lastActivityAt
+          ? `You were signed out after a period of inactivity. Your last activity was ${when(lastActivityAt)}. Sign in to continue where you left off.`
+          : 'You were signed out after a period of inactivity. Sign in to continue where you left off.';
+      }
+      // signed out by the inactivity timer (page open, or found idle when the page woke up)
+      return `You were signed out after ${minutes} minutes of inactivity. Your last activity was ${when(lastActivityAt || at)}. Sign in to continue where you left off.`;
+    } catch {
+      return '';
+    }
+  });
   const [serverError, setServerError] = useState(() => {
     try {
       const notice = sessionStorage.getItem('milik_login_notice') || '';
@@ -221,18 +252,38 @@ function Login() {
     <div className="min-h-screen bg-white lg:grid lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]">
 
       {/* ── Brand panel (large screens) ── */}
-      <aside className="relative hidden items-center justify-center overflow-hidden bg-gradient-to-br from-[#0B3B2E] via-[#0A3127] to-[#06231b] lg:flex">
-        {/* The two overlapping squares of the Milik mark, large and faint, centred behind the logo */}
-        <svg aria-hidden="true" viewBox="0 0 400 400" className="pointer-events-none absolute inset-0 m-auto aspect-square h-auto w-[78%] max-w-[460px] select-none" fill="none" strokeWidth="10">
-          <rect x="35" y="35" width="220" height="220" stroke="#FF8C00" strokeOpacity="0.24" />
-          <rect x="145" y="145" width="220" height="220" stroke="#ffffff" strokeOpacity="0.13" />
-        </svg>
-
-        <div className="relative rounded-2xl bg-white px-7 py-5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55)]">
-          <img src="/milik-logo-trim.png" alt="Milik System — One Platform. Every Business." className="h-11 w-auto xl:h-14" />
+      {/* Top cluster: logo, tagline right under it, then the greeting/time. The Milik mark sits on
+          its own in the bottom-right corner; the footer is just the copyright line. */}
+      <aside className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-[#0B3B2E] via-[#0A3127] to-[#06231b] p-8 lg:flex xl:p-10">
+        <div className="mt-6 xl:mt-10">
+          {/* Logo, like a letterhead; square corners (Milik standard) */}
+          <div className="w-fit bg-white px-4 py-2.5 shadow-[0_18px_44px_-14px_rgba(0,0,0,0.55)] xl:px-5 xl:py-3">
+            <img src="/milik-logo-trim.png" alt="Milik System" className="h-14 w-auto xl:h-20" />
+          </div>
+          <div className="mt-9">
+            <LoginClock align="left" />
+          </div>
         </div>
 
-        <p className="absolute bottom-6 left-0 right-0 text-center text-xs text-emerald-100/50">© {new Date().getFullYear()} Milik System</p>
+        {/* The two overlapping squares of the Milik mark, fading away into the bottom-right corner */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 400 400"
+          className="pointer-events-none absolute -bottom-10 -right-10 hidden aspect-square w-[34%] max-w-[220px] select-none xl:block"
+          style={{
+            maskImage: "linear-gradient(135deg, black 30%, transparent 80%)",
+            WebkitMaskImage: "linear-gradient(135deg, black 30%, transparent 80%)",
+          }}
+          fill="none"
+          strokeWidth="12"
+        >
+          <rect x="30" y="30" width="230" height="230" stroke="#FF8C00" strokeOpacity="0.55" />
+          <rect x="140" y="140" width="230" height="230" stroke="#ffffff" strokeOpacity="0.22" />
+        </svg>
+
+        <div className="text-sm font-semibold text-emerald-100/60">
+          <span>Own every part of your business.</span>
+        </div>
       </aside>
 
       {/* ── Sign-in ── */}
@@ -264,6 +315,12 @@ function Login() {
           <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Existing user sign in</p>
           <h2 className="mt-2 text-3xl font-extrabold text-[#0B3B2E]">Welcome back</h2>
           <p className="mt-1.5 text-sm font-medium text-slate-500">Sign in to continue to your workspace.</p>
+
+          {signoutNotice && !serverError && (
+            <div role="status" className="mt-6 border-l-4 border-amber-400 bg-amber-50 px-4 py-3">
+              <p className="text-sm font-semibold text-amber-800">{signoutNotice}</p>
+            </div>
+          )}
 
           {serverError && (
             <div role="alert" className="mt-6 flex items-start gap-2.5 border-l-4 border-red-500 bg-red-50 px-4 py-3">

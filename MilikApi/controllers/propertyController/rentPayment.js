@@ -2957,6 +2957,27 @@ export const batchCreatePayments = async (req, res, next) => {
     ).lean();
     const usedRefSet = new Set(existingRefs.map((p) => p.referenceNumber));
 
+    // Batch-prefetch tenant/unit (and, from the resolved units, their property) docs once instead
+    // of per-item Tenant.findOne + Unit.findOne + Property.findOne inside the loop below — for a
+    // 100-item batch that was up to 300 individual round trips.
+    const uniqueTenantIds = [...new Set(items.map((it) => String(it?.tenant || "")).filter((id) => isValidObjectId(id)))];
+    const uniqueUnitIds = [...new Set(items.map((it) => String(it?.unit || "")).filter((id) => isValidObjectId(id)))];
+    const [prefetchedTenants, prefetchedUnits] = await Promise.all([
+      uniqueTenantIds.length
+        ? Tenant.find({ _id: { $in: uniqueTenantIds }, business: businessId }).select("_id unit business depositHeldBy").lean()
+        : [],
+      uniqueUnitIds.length
+        ? Unit.find({ _id: { $in: uniqueUnitIds }, business: businessId }).select("_id property business").lean()
+        : [],
+    ]);
+    const tenantById = new Map(prefetchedTenants.map((t) => [String(t._id), t]));
+    const unitById = new Map(prefetchedUnits.map((u) => [String(u._id), u]));
+    const uniquePropertyIds = [...new Set(prefetchedUnits.map((u) => String(u.property || "")).filter(Boolean))];
+    const prefetchedProperties = uniquePropertyIds.length
+      ? await Property.find({ _id: { $in: uniquePropertyIds }, business: businessId }).select("_id depositHeldBy").lean()
+      : [];
+    const propertyById = new Map(prefetchedProperties.map((p) => [String(p._id), p]));
+
     // Atomically reserve N receipt numbers in one findOneAndUpdate
     const counter = await SequenceCounter.findOneAndUpdate(
       { business: String(businessId), key: "rent_receipt" },
@@ -3010,11 +3031,9 @@ export const batchCreatePayments = async (req, res, next) => {
           throw Object.assign(new Error(`Reference number "${refNumber}" already exists.`), { statusCode: 400 });
         }
 
-        // Tenant + unit lookup in parallel
-        const [tenant, unit] = await Promise.all([
-          Tenant.findOne({ _id: tenantId, business: businessId }).select("_id unit business depositHeldBy").lean(),
-          Unit.findOne({ _id: unitId, business: businessId }).select("_id property business").lean(),
-        ]);
+        // Tenant + unit — already batch-prefetched above
+        const tenant = tenantById.get(String(tenantId)) || null;
+        const unit = unitById.get(String(unitId)) || null;
 
         if (!tenant) throw Object.assign(new Error("Tenant not found."), { statusCode: 404 });
         if (!unit)   throw Object.assign(new Error("Unit not found."), { statusCode: 404 });
@@ -3022,20 +3041,15 @@ export const batchCreatePayments = async (req, res, next) => {
           throw Object.assign(new Error("Tenant does not belong to the selected unit."), { statusCode: 400 });
         }
 
-        // Allocation + property in parallel
+        const property = unit.property ? propertyById.get(String(unit.property)) || null : null;
         const baseMetadata = { allocationMode: "auto" };
-        const [allocationData, property] = await Promise.all([
-          buildReceiptAllocationData({
-            businessId,
-            tenantId,
-            amount: itemAmount,
-            metadata: baseMetadata,
-            prepaymentLines: [],
-          }),
-          unit.property
-            ? Property.findOne({ _id: unit.property, business: businessId }).select("_id depositHeldBy").lean()
-            : Promise.resolve(null),
-        ]);
+        const allocationData = await buildReceiptAllocationData({
+          businessId,
+          tenantId,
+          amount: itemAmount,
+          metadata: baseMetadata,
+          prepaymentLines: [],
+        });
 
         const depositContext = buildResolvedDepositMetadata({
           tenant,

@@ -410,6 +410,60 @@ const CompaniesPanel = ({ companies, companyReadiness, companyUserCounts, pendin
   const { pages, safePage, pageRows } = paginate(filtered, page, pageSize);
   useChangeEffect(() => { setPage(1); }, [search, statusFilter, modeFilter, pageSize]);
 
+  const renderCompanyRow = useCallback((company) => {
+    const companyId = normalizeId(company);
+    const readiness = companyReadiness.get(companyId) || evaluateCompanySetup(company, 0);
+    return (
+      <>
+        <td className={CELL}>
+          <div className="flex items-center gap-1 truncate">
+            {company?.locked && <FaLock size={9} className="shrink-0 text-red-600" title="Locked" />}
+            <span className="truncate font-bold text-slate-900">{company.companyName}</span>
+            {(company.companyCode || company.registrationNo) && (
+              <span className="ml-1 shrink-0 font-normal text-slate-500">· {company.companyCode || company.registrationNo}</span>
+            )}
+          </div>
+        </td>
+        <td className={`${CELL} truncate text-slate-700`}>{getCompanyOperatingModeLabel(company?.companyMode)}</td>
+        <td className={`${CELL} text-center`}><Status status={getCompanyStatusLabel(company)} /></td>
+        <td className={CELL}>
+          <div className="flex items-center gap-2 truncate">
+            <ReadinessBar score={readiness.score} />
+            {readiness.missing.length > 0 && (
+              <span className="truncate text-[10px] text-slate-500" title={`Missing: ${readiness.missing.join(", ")}`}>
+                {readiness.missing.slice(0, 2).join(", ")}{readiness.missing.length > 2 ? ` +${readiness.missing.length - 2}` : ""}
+              </span>
+            )}
+          </div>
+        </td>
+        <td className={`${CELL} text-right tabular-nums`}>{companyUserCounts.get(companyId) || 0}</td>
+        <td className={`${CELL} text-right tabular-nums`}>{readiness.enabledModules.length}</td>
+        <td className={`${CELL} truncate text-slate-700`}>
+          {company.email || "—"}
+          <span className="ml-1.5 text-slate-500">· {[company.town, company.country].filter(Boolean).join(", ") || "—"}</span>
+        </td>
+        <td className={`${LAST_CELL} text-center whitespace-nowrap text-slate-600`}>{fmtDate(company.updatedAt || company.createdAt)}</td>
+      </>
+    );
+  }, [companyReadiness, companyUserCounts]);
+
+  const renderCompanyActions = useCallback((company) => (pendingId === normalizeId(company) ? (
+    <div className="flex justify-end"><FaRedoAlt size={11} className="animate-spin text-slate-400" /></div>
+  ) : (
+    <div className="flex justify-end gap-1">
+      <button type="button" onClick={() => onOpenCompanySetup(company)} className={ICON_BTN} title="Company Setup"><FaCog size={12} /></button>
+      <button type="button" onClick={() => onOpenWorkspace(company)} className={ICON_BTN} title="Open workspace"><FaEye size={12} /></button>
+      <button type="button" onClick={() => onEditCompany(company)} className={ICON_BTN} title="Edit company"><FaEdit size={12} /></button>
+      <button type="button" onClick={() => onDeleteCompany(company)} className={DANGER_BTN} title="Delete company"><FaTrash size={12} /></button>
+      <RowMenu items={[
+        { label: "Operational Settings", icon: FaGlobeAfrica, onClick: () => onOpenOperationalSettings(company) },
+        { label: "Manage Users", icon: FaUsers, onClick: () => onManageUsers(company) },
+        { label: company?.locked ? "Unlock company" : "Lock company", icon: company?.locked ? FaLockOpen : FaLock, onClick: () => onToggleCompanyLock(company) },
+        { label: "Reset Data", icon: FaEraser, onClick: () => onResetCompanyData(company), danger: true },
+      ]} />
+    </div>
+  )), [pendingId, onOpenCompanySetup, onOpenWorkspace, onEditCompany, onDeleteCompany, onOpenOperationalSettings, onManageUsers, onToggleCompanyLock, onResetCompanyData]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ListToolbar>
@@ -466,58 +520,8 @@ const CompaniesPanel = ({ companies, companyReadiness, companyUserCounts, pendin
         tableFixed
         actionsWidth="120px"
         rowClassName={(company) => (pendingId === normalizeId(company) ? "opacity-60" : "")}
-        renderRow={(company) => {
-          const companyId = normalizeId(company);
-          const readiness = companyReadiness.get(companyId) || evaluateCompanySetup(company, 0);
-          return (
-            <>
-              <td className={CELL}>
-                <div className="flex items-center gap-1 truncate">
-                  {company?.locked && <FaLock size={9} className="shrink-0 text-red-600" title="Locked" />}
-                  <span className="truncate font-bold text-slate-900">{company.companyName}</span>
-                  {(company.companyCode || company.registrationNo) && (
-                    <span className="ml-1 shrink-0 font-normal text-slate-500">· {company.companyCode || company.registrationNo}</span>
-                  )}
-                </div>
-              </td>
-              <td className={`${CELL} truncate text-slate-700`}>{getCompanyOperatingModeLabel(company?.companyMode)}</td>
-              <td className={`${CELL} text-center`}><Status status={getCompanyStatusLabel(company)} /></td>
-              <td className={CELL}>
-                <div className="flex items-center gap-2 truncate">
-                  <ReadinessBar score={readiness.score} />
-                  {readiness.missing.length > 0 && (
-                    <span className="truncate text-[10px] text-slate-500" title={`Missing: ${readiness.missing.join(", ")}`}>
-                      {readiness.missing.slice(0, 2).join(", ")}{readiness.missing.length > 2 ? ` +${readiness.missing.length - 2}` : ""}
-                    </span>
-                  )}
-                </div>
-              </td>
-              <td className={`${CELL} text-right tabular-nums`}>{companyUserCounts.get(companyId) || 0}</td>
-              <td className={`${CELL} text-right tabular-nums`}>{readiness.enabledModules.length}</td>
-              <td className={`${CELL} truncate text-slate-700`}>
-                {company.email || "—"}
-                <span className="ml-1.5 text-slate-500">· {[company.town, company.country].filter(Boolean).join(", ") || "—"}</span>
-              </td>
-              <td className={`${LAST_CELL} text-center whitespace-nowrap text-slate-600`}>{fmtDate(company.updatedAt || company.createdAt)}</td>
-            </>
-          );
-        }}
-        renderActions={(company) => (pendingId === normalizeId(company) ? (
-          <div className="flex justify-end"><FaRedoAlt size={11} className="animate-spin text-slate-400" /></div>
-        ) : (
-          <div className="flex justify-end gap-1">
-            <button type="button" onClick={() => onOpenCompanySetup(company)} className={ICON_BTN} title="Company Setup"><FaCog size={12} /></button>
-            <button type="button" onClick={() => onOpenWorkspace(company)} className={ICON_BTN} title="Open workspace"><FaEye size={12} /></button>
-            <button type="button" onClick={() => onEditCompany(company)} className={ICON_BTN} title="Edit company"><FaEdit size={12} /></button>
-            <button type="button" onClick={() => onDeleteCompany(company)} className={DANGER_BTN} title="Delete company"><FaTrash size={12} /></button>
-            <RowMenu items={[
-              { label: "Operational Settings", icon: FaGlobeAfrica, onClick: () => onOpenOperationalSettings(company) },
-              { label: "Manage Users", icon: FaUsers, onClick: () => onManageUsers(company) },
-              { label: company?.locked ? "Unlock company" : "Lock company", icon: company?.locked ? FaLockOpen : FaLock, onClick: () => onToggleCompanyLock(company) },
-              { label: "Reset Data", icon: FaEraser, onClick: () => onResetCompanyData(company), danger: true },
-            ]} />
-          </div>
-        ))}
+        renderRow={renderCompanyRow}
+        renderActions={renderCompanyActions}
       />
 
       <PaginationBar page={safePage} pages={pages} total={filtered.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="companies" />
@@ -585,6 +589,35 @@ const UsersPanel = ({ companies, companyMap, selectedCompanyId, onSelectedCompan
     setRefreshKey((k) => k + 1);
   };
 
+  const renderUserRow = useCallback((user) => (
+    <>
+      <td className={`${CELL} truncate font-semibold text-slate-900`}>{userName(user)}</td>
+      <td className={`${CELL} truncate text-slate-700`}>
+        {user?.email || "—"}
+        {user?.phoneNumber && <span className="ml-1.5 text-slate-500">· {user.phoneNumber}</span>}
+      </td>
+      <td className={`${CELL} truncate text-slate-700`}>{getUserRoleLabel(user)}</td>
+      <td className={`${CELL} truncate text-slate-700`}>{getPrimaryCompanyName(user, companyMap)}</td>
+      <td className={`${CELL} text-right tabular-nums`}>{getUserAssignedCompanyIds(user).length}</td>
+      <td className={`${CELL} text-center`}><Status status={getUserStatusLabel(user)} /></td>
+      <td className={`${LAST_CELL} text-center whitespace-nowrap text-slate-600`}>{fmtDate(user?.createdAt)}</td>
+    </>
+  ), [companyMap]);
+
+  const renderUserActions = useCallback((user) => (
+    <div className="flex justify-end gap-1">
+      <button type="button" onClick={() => onEditUser(user)} className={ICON_BTN} title="Edit user & access"><FaEdit size={12} /></button>
+      <button type="button" onClick={() => onToggleUserLock(user)} className={ICON_BTN} title={user?.locked ? "Unlock user" : "Lock user"}>
+        {user?.locked ? <FaLockOpen size={12} /> : <FaLock size={12} />}
+      </button>
+      <button type="button" onClick={() => onResetPassword(user)} className={ICON_BTN} title="Reset password"><FaKey size={12} /></button>
+      {!user?.superAdminAccess && !user?.isSystemAdmin && (
+        <button type="button" onClick={() => onViewAs(user)} className={ICON_BTN} title="View as this user (read-only, 30 min)"><FaEye size={12} /></button>
+      )}
+      <button type="button" onClick={() => onDeleteUser(user)} className={DANGER_BTN} title="Delete user"><FaTrash size={12} /></button>
+    </div>
+  ), [onEditUser, onToggleUserLock, onResetPassword, onViewAs, onDeleteUser]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ListToolbar>
@@ -622,33 +655,8 @@ const UsersPanel = ({ companies, companyMap, selectedCompanyId, onSelectedCompan
         empty="No users match these filters."
         tableFixed
         actionsWidth="130px"
-        renderRow={(user) => (
-          <>
-            <td className={`${CELL} truncate font-semibold text-slate-900`}>{userName(user)}</td>
-            <td className={`${CELL} truncate text-slate-700`}>
-              {user?.email || "—"}
-              {user?.phoneNumber && <span className="ml-1.5 text-slate-500">· {user.phoneNumber}</span>}
-            </td>
-            <td className={`${CELL} truncate text-slate-700`}>{getUserRoleLabel(user)}</td>
-            <td className={`${CELL} truncate text-slate-700`}>{getPrimaryCompanyName(user, companyMap)}</td>
-            <td className={`${CELL} text-right tabular-nums`}>{getUserAssignedCompanyIds(user).length}</td>
-            <td className={`${CELL} text-center`}><Status status={getUserStatusLabel(user)} /></td>
-            <td className={`${LAST_CELL} text-center whitespace-nowrap text-slate-600`}>{fmtDate(user?.createdAt)}</td>
-          </>
-        )}
-        renderActions={(user) => (
-          <div className="flex justify-end gap-1">
-            <button type="button" onClick={() => onEditUser(user)} className={ICON_BTN} title="Edit user & access"><FaEdit size={12} /></button>
-            <button type="button" onClick={() => onToggleUserLock(user)} className={ICON_BTN} title={user?.locked ? "Unlock user" : "Lock user"}>
-              {user?.locked ? <FaLockOpen size={12} /> : <FaLock size={12} />}
-            </button>
-            <button type="button" onClick={() => onResetPassword(user)} className={ICON_BTN} title="Reset password"><FaKey size={12} /></button>
-            {!user?.superAdminAccess && !user?.isSystemAdmin && (
-              <button type="button" onClick={() => onViewAs(user)} className={ICON_BTN} title="View as this user (read-only, 30 min)"><FaEye size={12} /></button>
-            )}
-            <button type="button" onClick={() => onDeleteUser(user)} className={DANGER_BTN} title="Delete user"><FaTrash size={12} /></button>
-          </div>
-        )}
+        renderRow={renderUserRow}
+        renderActions={renderUserActions}
       />
 
       <PaginationBar page={page} pages={result.data.totalPages} total={result.data.total} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} loading={loading} label="users" />
@@ -670,6 +678,29 @@ const TrialsPanel = ({ companies, companyReadiness, companyUserCounts, isFetchin
   }, [companies, companyReadiness]);
 
   const { pages, safePage, pageRows } = paginate(rows, page, pageSize);
+
+  const renderTrialRow = useCallback((company) => {
+    const companyId = normalizeId(company);
+    const readiness = companyReadiness.get(companyId) || evaluateCompanySetup(company, 0);
+    return (
+      <>
+        <td className={`${CELL} truncate font-bold text-slate-900`}>{company.companyName}</td>
+        <td className={`${CELL} text-center`}><Status status={!isCompanyActive(company) ? "Inactive" : "Pending"} /></td>
+        <td className={`${CELL} truncate text-slate-700`}>{getCompanyOperatingModeLabel(company.companyMode)}</td>
+        <td className={CELL}><ReadinessBar score={readiness.score} /></td>
+        <td className={`${CELL} text-right tabular-nums`}>{companyUserCounts.get(companyId) || 0}</td>
+        <td className={`${CELL} truncate text-slate-700`} title={readiness.missing.join(", ")}>{readiness.missing.length ? readiness.missing.join(", ") : "—"}</td>
+        <td className={`${LAST_CELL} text-center whitespace-nowrap text-slate-600`}>{fmtDate(company.updatedAt || company.createdAt)}</td>
+      </>
+    );
+  }, [companyReadiness, companyUserCounts]);
+
+  const renderTrialActions = useCallback((company) => (
+    <div className="flex justify-end gap-1">
+      <button type="button" onClick={() => onOpenCompanySetup(company)} className={ICON_BTN} title="Company Setup"><FaCog size={12} /></button>
+      <button type="button" onClick={() => onOpenWorkspace(company)} className={ICON_BTN} title="Open workspace"><FaEye size={12} /></button>
+    </div>
+  ), [onOpenCompanySetup, onOpenWorkspace]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -695,27 +726,8 @@ const TrialsPanel = ({ companies, companyReadiness, companyUserCounts, isFetchin
         empty="Every company is active and fully set up."
         tableFixed
         actionsWidth="70px"
-        renderRow={(company) => {
-          const companyId = normalizeId(company);
-          const readiness = companyReadiness.get(companyId) || evaluateCompanySetup(company, 0);
-          return (
-            <>
-              <td className={`${CELL} truncate font-bold text-slate-900`}>{company.companyName}</td>
-              <td className={`${CELL} text-center`}><Status status={!isCompanyActive(company) ? "Inactive" : "Pending"} /></td>
-              <td className={`${CELL} truncate text-slate-700`}>{getCompanyOperatingModeLabel(company.companyMode)}</td>
-              <td className={CELL}><ReadinessBar score={readiness.score} /></td>
-              <td className={`${CELL} text-right tabular-nums`}>{companyUserCounts.get(companyId) || 0}</td>
-              <td className={`${CELL} truncate text-slate-700`} title={readiness.missing.join(", ")}>{readiness.missing.length ? readiness.missing.join(", ") : "—"}</td>
-              <td className={`${LAST_CELL} text-center whitespace-nowrap text-slate-600`}>{fmtDate(company.updatedAt || company.createdAt)}</td>
-            </>
-          );
-        }}
-        renderActions={(company) => (
-          <div className="flex justify-end gap-1">
-            <button type="button" onClick={() => onOpenCompanySetup(company)} className={ICON_BTN} title="Company Setup"><FaCog size={12} /></button>
-            <button type="button" onClick={() => onOpenWorkspace(company)} className={ICON_BTN} title="Open workspace"><FaEye size={12} /></button>
-          </div>
-        )}
+        renderRow={renderTrialRow}
+        renderActions={renderTrialActions}
       />
 
       <PaginationBar page={safePage} pages={pages} total={rows.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="companies" />
@@ -776,6 +788,22 @@ const AuditPanel = ({ companies, companyMap }) => {
   const { pages, safePage, pageRows } = paginate(logs, page, pageSize);
   const rows = useMemo(() => pageRows.map((log, i) => ({ ...log, _key: log._id || `${log.action}-${log.createdAt}-${i}` })), [pageRows]);
 
+  const renderAuditRow = useCallback((log) => (
+    <>
+      <td className={`${CELL} whitespace-nowrap text-slate-600 tabular-nums`}>{fmtDateTime(log.createdAt)}</td>
+      <td className={`${CELL} truncate text-slate-700`}>{companyMap.get(normalizeId(log.company))?.companyName || "—"}</td>
+      <td className={`${CELL} truncate`} title={log.actorEmail || ""}>
+        <span className="font-semibold text-slate-900">{log.actorName || "System"}</span>
+      </td>
+      <td className={`${CELL} truncate`} title={log.message}>
+        <span className="text-slate-900">{log.message}</span>
+        {log.targetName && <span className="ml-1.5 text-slate-500">· {log.targetName}</span>}
+      </td>
+      <td className={`${CELL} truncate text-slate-600`}>{log.category === "propertySale" ? "Property Sales" : log.category}</td>
+      <td className={`${LAST_CELL} text-center`}><Status status={log.severity === "critical" ? "Critical" : log.severity === "important" ? "Important" : "Info"} /></td>
+    </>
+  ), [companyMap]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ListToolbar>
@@ -804,21 +832,7 @@ const AuditPanel = ({ companies, companyMap }) => {
         loading={loading && logs.length === 0}
         empty="No recorded activity matches these filters."
         tableFixed
-        renderRow={(log) => (
-          <>
-            <td className={`${CELL} whitespace-nowrap text-slate-600 tabular-nums`}>{fmtDateTime(log.createdAt)}</td>
-            <td className={`${CELL} truncate text-slate-700`}>{companyMap.get(normalizeId(log.company))?.companyName || "—"}</td>
-            <td className={`${CELL} truncate`} title={log.actorEmail || ""}>
-              <span className="font-semibold text-slate-900">{log.actorName || "System"}</span>
-            </td>
-            <td className={`${CELL} truncate`} title={log.message}>
-              <span className="text-slate-900">{log.message}</span>
-              {log.targetName && <span className="ml-1.5 text-slate-500">· {log.targetName}</span>}
-            </td>
-            <td className={`${CELL} truncate text-slate-600`}>{log.category === "propertySale" ? "Property Sales" : log.category}</td>
-            <td className={`${LAST_CELL} text-center`}><Status status={log.severity === "critical" ? "Critical" : log.severity === "important" ? "Important" : "Info"} /></td>
-          </>
-        )}
+        renderRow={renderAuditRow}
       />
 
       <PaginationBar page={safePage} pages={pages} total={logs.length} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} label="events" />

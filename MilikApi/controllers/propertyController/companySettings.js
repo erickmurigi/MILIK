@@ -26,6 +26,11 @@ import {
   ensureSettingsBillingPeriods,
 } from "../../services/billingPeriodService.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
+import {
+  clearReceiptPriorityRankCache,
+  clearBillingPeriodsSettingsCache,
+} from "./tenantInvoices.js";
+import { clearInvoiceDueDateSettingsCache } from "../../services/invoiceDueDateSettingsService.js";
 
 // In-memory settings cache — avoids a DB round-trip on every page load.
 // Invalidated via invalidateSettingsCache() from the routes layer on any mutation.
@@ -236,7 +241,6 @@ const ACCOUNTING_DEFAULT_FIELDS = [
   "depositLiabilityAccount",
   "managementCommissionIncomeAccount",
   "leaseAgreementFeeIncomeAccount",
-  "otherDepositIncomeAccount",
   "accountsPayableAccount",
 ];
 
@@ -325,6 +329,7 @@ const archiveEmbeddedSetting = async ({ req, res, next, businessId, itemId, coll
 
   item.isActive = false;
   await settings.save();
+  if (collectionKey === "billingPeriods") clearBillingPeriodsSettingsCache();
 
   return res.status(200).json({
     mode: "archived",
@@ -735,6 +740,7 @@ export const addBillingPeriod = async (req, res, next) => {
 
     settings.billingPeriods.push(newPeriod);
     await settings.save();
+    clearBillingPeriodsSettingsCache();
 
     res.status(201).json({ period: newPeriod, settings, message: "Billing period added successfully" });
   } catch (err) {
@@ -803,6 +809,7 @@ export const updateBillingPeriod = async (req, res, next) => {
     }
 
     await settings.save();
+    clearBillingPeriodsSettingsCache();
     res.status(200).json({ period, settings, message: "Billing period updated successfully" });
   } catch (err) {
     next(err);
@@ -1528,6 +1535,7 @@ export const updateInvoiceDueDateSettings = async (req, res, next) => {
     settings.markModified("invoiceDueDateSettings");
     await settings.save();
     invalidateSettingsCache(String(businessId));
+    clearInvoiceDueDateSettingsCache();
 
     await logAuditEvent({
       req,
@@ -1580,6 +1588,7 @@ export const updateReceiptAllocationPriority = async (req, res, next) => {
     settings.markModified("receiptAllocationPriority");
     await settings.save();
     invalidateSettingsCache(String(businessId));
+    clearReceiptPriorityRankCache();
 
     await logAuditEvent({
       req,

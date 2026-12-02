@@ -132,7 +132,7 @@ const PropertyIncomeSummaryReport = () => {
     loadReport({ startDate, endDate });
   };
 
-  const summary = report.summary || {};
+  const summary = useMemo(() => report.summary || {}, [report.summary]);
   const propertyNameMap = useMemo(() => new Map(properties.map((p) => [String(p?._id), p?.propertyName || p?.name || 'Unnamed Property'])), [properties]);
   const landlordNameMap = useMemo(() => new Map(landlords.map((l) => [String(l?._id), l?.landlordName || l?.name || 'Unnamed Landlord'])), [landlords]);
 
@@ -254,6 +254,40 @@ const PropertyIncomeSummaryReport = () => {
     });
     if (!printed) toast.error('Pop-up blocked — allow pop-ups for this site to print');
   }, [canExportReports, currentCompany, report, filters.startDate, filters.endDate, termProperty, termProperties]);
+
+  const renderPropertyIncomeFooter = useCallback(() => (
+    <>
+      <td className="px-3 py-1.5 border-r border-slate-200 font-black text-slate-700">Totals</td>
+      <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-slate-700">{formatMoney((report.byProperty || []).reduce((s, r) => s + Number(r.rentInvoiced || 0), 0))}</td>
+      <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-slate-700">{formatMoney((report.byProperty || []).reduce((s, r) => s + Number(r.utilitiesInvoiced || 0), 0))}</td>
+      <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-slate-700">{formatMoney(summary.totalInvoiced)}</td>
+      <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-emerald-700">{formatMoney(summary.totalCollected)}</td>
+      <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-red-600">{formatMoney(summary.totalExpenses)}</td>
+      <td className={`px-3 py-1.5 border-r border-slate-200 text-right font-black ${Number(summary.netIncome || 0) >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{formatMoney(summary.netIncome)}</td>
+      <td className="px-3 py-1.5 text-right font-black text-slate-700">{formatPercent(summary.collectionRate)}</td>
+    </>
+  ), [report.byProperty, summary]);
+
+  const renderPropertyIncomeRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-700 tabular-nums">{formatMoney(row.rentInvoiced)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-700 tabular-nums">{formatMoney(row.utilitiesInvoiced)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-700 tabular-nums">{formatMoney(row.totalInvoiced)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-emerald-700 tabular-nums">{formatMoney(row.totalCollected)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right text-red-600 tabular-nums">{formatMoney(row.totalExpenses)}</td>
+      <td className={`px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums ${Number(row.netIncome || 0) >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{formatMoney(row.netIncome)}</td>
+      <td className="px-3 py-1.5 text-right text-slate-700 tabular-nums">{formatPercent(row.collectionRate)}</td>
+    </>
+  ), []);
+
+  const renderExpenseCategoryRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 capitalize font-semibold text-slate-900">{formatCategory(row.category)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right text-red-600 tabular-nums">{formatMoney(row.total)}</td>
+      <td className="px-3 py-1.5 text-right text-slate-700 tabular-nums">{row.count}</td>
+    </>
+  ), []);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -431,30 +465,8 @@ const PropertyIncomeSummaryReport = () => {
                 rowKey={(row) => row.propertyId || row.propertyName}
                 loading={loading}
                 empty="No data found for the selected filters."
-                renderFooter={() => (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-slate-200 font-black text-slate-700">Totals</td>
-                    <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-slate-700">{formatMoney((report.byProperty || []).reduce((s, r) => s + Number(r.rentInvoiced || 0), 0))}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-slate-700">{formatMoney((report.byProperty || []).reduce((s, r) => s + Number(r.utilitiesInvoiced || 0), 0))}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-slate-700">{formatMoney(summary.totalInvoiced)}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-emerald-700">{formatMoney(summary.totalCollected)}</td>
-                    <td className="px-3 py-1.5 border-r border-slate-200 text-right font-black text-red-600">{formatMoney(summary.totalExpenses)}</td>
-                    <td className={`px-3 py-1.5 border-r border-slate-200 text-right font-black ${Number(summary.netIncome || 0) >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{formatMoney(summary.netIncome)}</td>
-                    <td className="px-3 py-1.5 text-right font-black text-slate-700">{formatPercent(summary.collectionRate)}</td>
-                  </>
-                )}
-                renderRow={(row) => (
-                  <>
-                    <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row.propertyName}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-700 tabular-nums">{formatMoney(row.rentInvoiced)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-700 tabular-nums">{formatMoney(row.utilitiesInvoiced)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-700 tabular-nums">{formatMoney(row.totalInvoiced)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-semibold text-emerald-700 tabular-nums">{formatMoney(row.totalCollected)}</td>
-                    <td className="px-3 py-1.5 border-r border-gray-100 text-right text-red-600 tabular-nums">{formatMoney(row.totalExpenses)}</td>
-                    <td className={`px-3 py-1.5 border-r border-gray-100 text-right font-semibold tabular-nums ${Number(row.netIncome || 0) >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{formatMoney(row.netIncome)}</td>
-                    <td className="px-3 py-1.5 text-right text-slate-700 tabular-nums">{formatPercent(row.collectionRate)}</td>
-                  </>
-                )}
+                renderFooter={renderPropertyIncomeFooter}
+                renderRow={renderPropertyIncomeRow}
               />
             </div>
 
@@ -471,13 +483,7 @@ const PropertyIncomeSummaryReport = () => {
                   loading={loading}
                   rowKey="category"
                   empty="No expenses in the selected period."
-                  renderRow={(row) => (
-                    <>
-                      <td className="px-3 py-1.5 border-r border-gray-100 capitalize font-semibold text-slate-900">{formatCategory(row.category)}</td>
-                      <td className="px-3 py-1.5 border-r border-gray-100 text-right text-red-600 tabular-nums">{formatMoney(row.total)}</td>
-                      <td className="px-3 py-1.5 text-right text-slate-700 tabular-nums">{row.count}</td>
-                    </>
-                  )}
+                  renderRow={renderExpenseCategoryRow}
                 />
               </div>
             )}

@@ -271,7 +271,7 @@ const ExpenseRequisition = () => {
     setShowModal(true);
   };
 
-  const openEdit = (row) => {
+  const openEdit = useCallback((row) => {
     if (!canUpdate) { toast.warning("You don't have permission to edit expense requisitions"); return; }
     setEditingId(row._id);
     setForm({
@@ -292,9 +292,9 @@ const ExpenseRequisition = () => {
     // already references — pin it so the picker still shows its name instead of going blank.
     setPinnedProvider(row.serviceProvider && typeof row.serviceProvider === "object" ? row.serviceProvider : null);
     setShowModal(true);
-  };
+  }, [canUpdate]);
 
-  const buildVoucherPrefill = (row) => ({
+  const buildVoucherPrefill = useCallback((row) => ({
     category: ["maintenance", "repair"].includes(String(row?.category || "").toLowerCase())
       ? "landlord_maintenance"
       : "landlord_other",
@@ -306,7 +306,7 @@ const ExpenseRequisition = () => {
     status: "draft",
     sourceRequisitionId: row?._id || "",
     sourceRequisitionNo: row?.requisitionNo || row?.referenceNo || "",
-  });
+  }), []);
 
   const handleSave = async (targetStatus = "draft") => {
     if (!form.title.trim()) {
@@ -359,7 +359,7 @@ const ExpenseRequisition = () => {
     }
   };
 
-  const handleDelete = async (row) => {
+  const handleDelete = useCallback(async (row) => {
     if (!canDelete) { toast.warning("You don't have permission to delete expense requisitions"); return; }
     if (!await confirm({ title: "Delete Requisition", message: `Delete requisition ${row.requisitionNo}?`, confirmText: "Delete", isDangerous: true })) return;
     try {
@@ -374,9 +374,9 @@ const ExpenseRequisition = () => {
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete expense requisition");
     }
-  };
+  }, [canDelete, confirm, currentCompany?._id]);
 
-  const handleStatus = (row, status) => {
+  const handleStatus = useCallback((row, status) => {
     if (status === "draft") {
       updateExpenseRequisitionStatus(row._id, { status, business: currentCompany?._id, company: currentCompany?._id })
         .then((saved) => {
@@ -389,7 +389,7 @@ const ExpenseRequisition = () => {
     const defaultReason = status === "approved" ? (row?.approvalNote || "") : status === "rejected" ? (row?.rejectionReason || "") : (row?.cancellationReason || "Cancelled");
     const knownOverBudget = status === "approved" && row?.budgetCheck?.overBudget ? row.budgetCheck : null;
     setStatusModal({ open: true, row, status, reason: defaultReason, loading: false, overrideNote: row?.approvalOverrideNote || "", budgetCheck: knownOverBudget });
-  };
+  }, [currentCompany?._id]);
 
   const handleStatusConfirm = async () => {
     const { row, status, reason, overrideNote, budgetCheck } = statusModal;
@@ -458,24 +458,24 @@ const ExpenseRequisition = () => {
     }
   };
 
-  const handleCreateVoucher = (row) => {
+  const handleCreateVoucher = useCallback((row) => {
     navigate(paymentVouchersPath, {
       state: {
         openCreate: true,
         prefill: buildVoucherPrefill(row),
       },
     });
-  };
+  }, [navigate, paymentVouchersPath, buildVoucherPrefill]);
 
-  const openLinkedVoucher = (row) => {
+  const openLinkedVoucher = useCallback((row) => {
     navigate(paymentVouchersPath, {
       state: {
         search: row?.linkedVoucher?.voucherNo || row?.requisitionNo || "",
       },
     });
-  };
+  }, [navigate, paymentVouchersPath]);
 
-  const renderActions = (row) => {
+  const renderActions = useCallback((row) => {
     const rowStatus = String(row?.status || "draft");
     return (
       <div className="flex items-center justify-end gap-1">
@@ -511,7 +511,28 @@ const ExpenseRequisition = () => {
         )}
       </div>
     );
-  };
+  }, [openEdit, handleStatus, handleDelete, canApprove, canUpdate, handleCreateVoucher, openLinkedVoucher]);
+
+  const renderRequisitionRow = useCallback((row) => (
+    <>
+      <td className="px-3 py-1 border-r border-gray-100 font-bold text-slate-900 whitespace-nowrap">
+        {row.requisitionNo}
+        {row.linkedVoucher?.voucherNo && <span className="ml-1.5 font-normal text-slate-500">· {row.linkedVoucher.voucherNo}</span>}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 max-w-[220px] truncate text-slate-700" title={row.title}>
+        {row.isTakeOnBalance && <span className="mr-1.5 border border-sky-200 bg-sky-50 px-1 py-0 text-[9px] font-black text-sky-700 align-middle">OPENING BAL</span>}
+        {row.title}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 max-w-[160px] truncate text-slate-700">{row.property?.propertyName || row.property?.name || "—"}</td>
+      <td className="px-3 py-1 border-r border-gray-100 max-w-[150px] truncate text-slate-700">{row.serviceProvider?.name || row.vendorName || "—"}</td>
+      <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap text-slate-700">{row.neededBy ? new Date(row.neededBy).toLocaleDateString() : "—"}</td>
+      <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap text-right font-mono font-bold text-slate-900">
+        KES {fmt(row.amount)}
+        {row.budgetCheck?.overBudget && <span className="ml-1.5 border border-amber-200 bg-amber-50 px-1 py-0.5 text-[9px] font-black text-amber-700">OVER</span>}
+      </td>
+      <td className="px-3 py-1 text-center"><span className={`inline-flex border px-2 py-0.5 text-[10px] font-black ${statusPill[row.status] || statusPill.draft}`}>{row.status}</span></td>
+    </>
+  ), []);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -595,26 +616,7 @@ const ExpenseRequisition = () => {
               isChecked={(row) => selectedIds.includes(row._id)}
               isSelected={(row) => selectedIds.includes(row._id)}
               onCheckRow={(row) => toggleSelect(row._id)}
-              renderRow={(row) => (
-                <>
-                  <td className="px-3 py-1 border-r border-gray-100 font-bold text-slate-900 whitespace-nowrap">
-                    {row.requisitionNo}
-                    {row.linkedVoucher?.voucherNo && <span className="ml-1.5 font-normal text-slate-500">· {row.linkedVoucher.voucherNo}</span>}
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 max-w-[220px] truncate text-slate-700" title={row.title}>
-                    {row.isTakeOnBalance && <span className="mr-1.5 border border-sky-200 bg-sky-50 px-1 py-0 text-[9px] font-black text-sky-700 align-middle">OPENING BAL</span>}
-                    {row.title}
-                  </td>
-                  <td className="px-3 py-1 border-r border-gray-100 max-w-[160px] truncate text-slate-700">{row.property?.propertyName || row.property?.name || "—"}</td>
-                  <td className="px-3 py-1 border-r border-gray-100 max-w-[150px] truncate text-slate-700">{row.serviceProvider?.name || row.vendorName || "—"}</td>
-                  <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap text-slate-700">{row.neededBy ? new Date(row.neededBy).toLocaleDateString() : "—"}</td>
-                  <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap text-right font-mono font-bold text-slate-900">
-                    KES {fmt(row.amount)}
-                    {row.budgetCheck?.overBudget && <span className="ml-1.5 border border-amber-200 bg-amber-50 px-1 py-0.5 text-[9px] font-black text-amber-700">OVER</span>}
-                  </td>
-                  <td className="px-3 py-1 text-center"><span className={`inline-flex border px-2 py-0.5 text-[10px] font-black ${statusPill[row.status] || statusPill.draft}`}>{row.status}</span></td>
-                </>
-              )}
+              renderRow={renderRequisitionRow}
               renderActions={renderActions}
             />
             <PaginationBar

@@ -16,14 +16,16 @@ import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
 import { resolveActiveBusinessId, currentUserId, escapeRegex } from "../services/businessScope.js";
 import { nextInvoiceNumberForSeries } from "../services/clientSequenceService.js";
-import { sendInvoiceEmail, sendReceiptEmail } from "../services/clientEmailService.js";
+import { sendInvoiceEmail, sendReceiptEmail, invoiceEmailBlocker, companyEmailBlocker } from "../services/clientEmailService.js";
+import { generateClientInvoicePdf } from "../services/clientInvoicePdfService.js";
+import ClientBillingRun from "../models/ClientBillingRun.js";
 import { postClientPaymentLedger, reverseClientLedgerEntries } from "../services/clientAccountingService.js";
 import { postReversal } from "../../../services/ledgerPostingService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { getClientTaxContext } from "../services/clientTaxService.js";
 import { buildInvoiceLines, postClientInvoice } from "../services/clientInvoicePostingService.js";
 import { getClientBillingSettings } from "../services/clientContractService.js";
-import { computeClientInvoiceOutstanding } from "../services/clientInvoiceBalanceService.js";
+import { computeClientInvoiceOutstanding, deriveClientInvoiceStatus } from "../services/clientInvoiceBalanceService.js";
 import { releaseScheduleRowsForInvoice } from "../services/clientScheduleService.js";
 import { cancelRevenueSchedulesForInvoice } from "../services/clientRevenueService.js";
 import { TAX_MODES } from "../services/clientLineMath.js";
@@ -340,7 +342,7 @@ export const recordPayment = async (req, res, next) => {
     // Fire-and-forget receipt email — don't block the response
     Client.findOne({ _id: invoice.client, business }).lean()
       .then(async (cl) => {
-        if (!cl?.email) return;
+        if (!cl?.email && !(cl?.contactPersons || []).some((c) => c.email && c.receivesInvoices === "to")) return;
         const company = await Company.findById(business).lean();
         await sendReceiptEmail(invoice.toObject(), cl, company);
       })
@@ -418,7 +420,8 @@ export const reversePayment = async (req, res, next) => {
 
     const newPaidAmount = Math.max(0, round2((invoice.paidAmount || 0) - payment.amount));
     invoice.paidAmount = newPaidAmount;
-    invoice.status = newPaidAmount <= 0 ? "sent" : "partial";
+    // Same rules as everywhere else: back to sent/posted (by whether it was emailed), overdue, or partial.
+    invoice.status = deriveClientInvoiceStatus(invoice);
     await invoice.save();
     await releasePaymentReference({ business, reference: payment.paymentReference, sourceModel: "ClientPayment", sourceId: payment._id }).catch(() => {});
 
@@ -428,66 +431,127 @@ export const reversePayment = async (req, res, next) => {
   }
 };
 
-export const sendInvoice = async (req, res, next) => {
+// Posts (when still a draft) and emails one invoice with its PDF attached and payment details in
+// the body. It is marked "sent" only when the email actually went out:
+//  - can't be emailed at all (no SMTP account, no client email) → 400 before anything changes,
+//    so a draft stays a draft;
+//  - the mail server refuses → the invoice stays posted (not sent), the failure is logged on the
+//    client, and a 502 says so — send again once fixed.
+const deliverInvoice = async ({ req, business, userId, invoice, company, billing }) => {
+  const client = await Client.findOne({ _id: invoice.client, business }).lean();
+  if (!client) throw createError(404, "Client not found");
+  const blocker = invoiceEmailBlocker(client, company);
+  if (blocker) throw createError(400, blocker);
+
+  // GL posting happens on the draft → posted transition; postClientInvoice commits the journal and
+  // the status change in one transaction, and an already-posted invoice never posts again.
+  const wasDraft = invoice.status === "draft";
+  if (wasDraft) await postClientInvoice({ invoice, userId, targetStatus: "posted" });
+
+  // The PDF is attached when it renders; a render failure still sends the summary email.
+  let pdf = null;
   try {
-    const business = resolveActiveBusinessId(req);
-    const userId   = currentUserId(req);
+    pdf = await generateClientInvoicePdf(invoice._id, business);
+  } catch (err) {
+    console.error(`[sendInvoice] PDF for ${invoice.invoiceNumber} failed:`, err?.message || err);
+  }
+  const emailResult = await sendInvoiceEmail(invoice.toObject(), client, company, { pdf, billing });
+  const recipients = emailResult.success ? [...emailResult.to, ...emailResult.cc].join(", ") : "";
 
-    const invoice = await ClientInvoice.findOne({
-      _id: req.params.id,
-      business,
-      status: { $nin: ["cancelled"] },
-    });
-    if (!invoice) return next(createError(404, "Invoice not found or is cancelled"));
-
-    const [client, company] = await Promise.all([
-      Client.findOne({ _id: invoice.client, business }).lean(),
-      Company.findById(business).lean(),
-    ]);
-
-    if (!client) return next(createError(404, "Client not found"));
-
-    // GL posting happens here, on the draft → sent transition — this is the
-    // moment the invoice becomes a real, binding claim against the client.
-    // Required to succeed: unlike the email below (best-effort, logged either
-    // way), a send that didn't reach the ledger must not be recorded as sent —
-    // it stays in "draft" so it can be retried. postClientInvoice commits the
-    // journal and the status change in one transaction, and a resend of an
-    // already-posted invoice never posts again.
-    const wasDraft = invoice.status === "draft";
-    if (wasDraft) {
-      await postClientInvoice({ invoice, userId, targetStatus: "sent" });
-    }
-
-    const emailResult = await sendInvoiceEmail(invoice.toObject(), client, company);
-
+  if (emailResult.success) {
     invoice.sentAt = new Date();
     if (invoice.status === "posted") invoice.status = "sent";
     await invoice.save();
+  }
 
-    // Log the interaction
-    await ClientInteraction.create({
-      business,
-      client:         invoice.client,
-      type:           "email",
-      subject:        `Invoice ${invoice.invoiceNumber} sent`,
-      body:           emailResult.success
-        ? `Invoice ${invoice.invoiceNumber} emailed to ${client.email}.`
-        : `Invoice ${invoice.invoiceNumber} send attempted — ${emailResult.reason || "unknown error"}.`,
-      relatedInvoice: invoice._id,
-      emailStatus:    emailResult.success ? "sent" : "failed",
-      createdBy:      userId,
-    });
+  await ClientInteraction.create({
+    business,
+    client: invoice.client,
+    type: "email",
+    subject: `Invoice ${invoice.invoiceNumber} ${emailResult.success ? "sent" : "email failed"}`,
+    body: emailResult.success
+      ? `Invoice ${invoice.invoiceNumber} emailed to ${recipients}${pdf ? " with the PDF attached" : " (PDF could not be attached)"}.`
+      : `Invoice ${invoice.invoiceNumber} could not be emailed — ${emailResult.reason || "unknown error"}.`,
+    relatedInvoice: invoice._id,
+    emailStatus: emailResult.success ? "sent" : "failed",
+    createdBy: userId,
+  });
+  await auditInvoice(
+    req, invoice,
+    emailResult.success ? (wasDraft ? "posted_and_sent" : "sent") : "email_failed",
+    emailResult.success
+      ? `Invoice ${invoice.invoiceNumber} ${wasDraft ? "posted and " : ""}emailed to ${recipients}`
+      : `Invoice ${invoice.invoiceNumber} email failed: ${emailResult.reason}`,
+    { emailDelivered: emailResult.success, pdfAttached: Boolean(pdf), recipients: emailResult.success ? emailResult.to.concat(emailResult.cc) : [] }
+  );
+  emitToCompany(String(business), "clients:invoice:updated", { invoiceId: String(invoice._id), status: invoice.status });
 
-    await auditInvoice(req, invoice, wasDraft ? "posted_and_sent" : "sent", `Invoice ${invoice.invoiceNumber} ${wasDraft ? "posted and " : ""}sent`, { emailDelivered: Boolean(emailResult.success) });
-    emitToCompany(String(business), "clients:invoice:updated", { invoiceId: String(invoice._id), status: invoice.status });
+  if (!emailResult.success) {
+    throw createError(502, `Invoice ${invoice.invoiceNumber} ${wasDraft ? "was posted but " : ""}could not be emailed: ${emailResult.reason}. It is not marked as sent — fix this and send again.`);
+  }
+  return { invoice, emailResult, recipients, pdfAttached: Boolean(pdf) };
+};
+
+const loadSendContext = async (business) => {
+  const [company, billing] = await Promise.all([Company.findById(business).lean(), getClientBillingSettings(business)]);
+  return { company, billing };
+};
+
+export const sendInvoice = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const invoice = await ClientInvoice.findOne({ _id: req.params.id, business, status: { $nin: ["cancelled"] } });
+    if (!invoice) return next(createError(404, "Invoice not found or is cancelled"));
+    const { company, billing } = await loadSendContext(business);
+    const result = await deliverInvoice({ req, business, userId: currentUserId(req), invoice, company, billing });
     res.status(200).json({
-      success:     true,
-      data:        invoice,
-      invoice,
-      emailResult,
-      message:     emailResult.success ? "Invoice sent" : "Invoice marked as sent (email delivery issue noted)",
+      success: true,
+      data: result.invoice,
+      invoice: result.invoice,
+      emailResult: result.emailResult,
+      message: `Invoice ${invoice.invoiceNumber} emailed to ${result.recipients}${result.pdfAttached ? "" : " (without the PDF — it could not be generated)"}`,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// POST /api/clients/billing/runs/:id/send — emails the billing run's invoices that haven't been
+// sent yet (drafts are posted first), one at a time so a mail-server limit hits one invoice, not all.
+// Works in batches ({ limit, exclude }) so no request runs long: the page calls again while
+// `remaining` > 0, passing the ids that already failed in `exclude` so they aren't retried in a loop.
+export const sendBillingRunInvoices = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const run = await ClientBillingRun.findOne({ _id: req.params.id, business }).select("invoices period").lean();
+    if (!run) return next(createError(404, "Billing run not found"));
+    const limit = Math.min(Math.max(Number(req.body?.limit) || 5, 1), 20);
+    const exclude = (Array.isArray(req.body?.exclude) ? req.body.exclude : []).filter((v) => mongoose.Types.ObjectId.isValid(String(v)));
+    const unsentFilter = (skip) => ({ _id: { $in: run.invoices || [], $nin: skip }, business, status: { $nin: ["cancelled"] }, sentAt: null });
+    const invoices = await ClientInvoice.find(unsentFilter(exclude)).sort({ invoiceNumber: 1 }).limit(limit);
+    if (!invoices.length) {
+      return res.status(200).json({ success: true, data: { sent: [], failed: [], remaining: 0 }, sent: [], failed: [], remaining: 0, message: "Every invoice in this run has already been emailed" });
+    }
+    const { company, billing } = await loadSendContext(business);
+    const blocker = companyEmailBlocker(company);
+    if (blocker) return next(createError(400, blocker));
+
+    const userId = currentUserId(req);
+    const sent = [];
+    const failed = [];
+    for (const invoice of invoices) {
+      try {
+        const result = await deliverInvoice({ req, business, userId, invoice, company, billing });
+        sent.push({ invoiceId: invoice._id, invoiceNumber: invoice.invoiceNumber, recipients: result.recipients });
+      } catch (err) {
+        failed.push({ invoiceId: invoice._id, invoiceNumber: invoice.invoiceNumber, reason: err.message });
+      }
+    }
+    const remaining = await ClientInvoice.countDocuments(unsentFilter([...exclude, ...failed.map((f) => f.invoiceId)]));
+    const message = failed.length
+      ? `${sent.length} of ${invoices.length} invoice(s) emailed; ${failed.length} failed`
+      : `${sent.length} invoice(s) emailed`;
+    res.status(200).json({ success: true, data: { sent, failed, remaining }, sent, failed, remaining, message });
   } catch (error) {
     next(error);
   }

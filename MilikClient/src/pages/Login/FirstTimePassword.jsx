@@ -134,7 +134,7 @@ function FirstTimePassword() {
         </svg>
 
         <div className="relative rounded-2xl bg-white px-7 py-5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55)]">
-          <img src="/milik-logo-trim.png" alt="Milik System — One Platform. Every Business." className="h-11 w-auto xl:h-14" />
+          <img src="/milik-logo-trim.png" alt="Milik System" className="h-11 w-auto xl:h-14" />
         </div>
 
         <p className="absolute bottom-6 left-0 right-0 text-center text-xs text-emerald-100/50">© {new Date().getFullYear()} Milik System</p>

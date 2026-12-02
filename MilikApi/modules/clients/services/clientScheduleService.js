@@ -130,7 +130,39 @@ export const syncContractSchedule = async ({ contract, asOf = new Date(), taxCtx
       if (!(err?.code === 11000 || onlyDuplicates)) throw err;
     }
   }
+  // New periods, and periods freed again by a cancelled invoice, inside the "billed outside" date.
+  // Only when the field was loaded — a contract read without it must not release marked periods.
+  if (contract.billedOutsideUntil !== undefined) await applyBilledOutside({ contract });
   return { created, updated, cancelled };
+};
+
+// ─── Billed outside Milik ─────────────────────────────────────────────────────
+// Periods ending on or before contract.billedOutsideUntil are marked skipped (holdSource
+// "billed_outside"); moving the date earlier or clearing it makes those it no longer covers billable
+// again. Invoiced periods are never touched. dryRun returns what would change without writing.
+const billedOutsideReason = (contract) =>
+  `Billed outside Milik${contract.billedOutsideReference ? ` (${contract.billedOutsideReference})` : ""}`;
+
+export const applyBilledOutside = async ({ contract, userId = null, dryRun = false }) => {
+  const until = contract.billedOutsideUntil ? toUTCDate(contract.billedOutsideUntil) : null;
+  const base = { business: contract.business, contract: contract._id };
+  const toSkipFilter = until ? { ...base, status: { $in: ["scheduled", "held"] }, to: { $lte: until } } : null;
+  const toReleaseFilter = { ...base, status: "skipped", holdSource: "billed_outside", ...(until ? { to: { $gt: until } } : {}) };
+  if (dryRun) {
+    const [skip, release] = await Promise.all([
+      toSkipFilter ? ClientBillingSchedule.find(toSkipFilter).select("periodKey itemName from to billingDate totalAmount").sort({ from: 1, lineKey: 1 }).lean() : [],
+      ClientBillingSchedule.find(toReleaseFilter).select("periodKey itemName from to billingDate totalAmount").sort({ from: 1, lineKey: 1 }).lean(),
+    ]);
+    return { skip, release };
+  }
+  const now = new Date();
+  const [skipped, released] = await Promise.all([
+    toSkipFilter
+      ? ClientBillingSchedule.updateMany(toSkipFilter, { $set: { status: "skipped", holdSource: "billed_outside", statusReason: billedOutsideReason(contract), statusChangedBy: userId, statusChangedAt: now } })
+      : { modifiedCount: 0 },
+    ClientBillingSchedule.updateMany(toReleaseFilter, { $set: { status: "scheduled", holdSource: null, statusReason: "", statusChangedBy: userId, statusChangedAt: now } }),
+  ]);
+  return { skipped: skipped.modifiedCount, released: released.modifiedCount };
 };
 
 // ─── Suspension ───────────────────────────────────────────────────────────────
@@ -170,6 +202,9 @@ export const changeScheduleRowStatus = async ({ business, contractId, rowId, act
   const transition = ROW_TRANSITIONS[action];
   if (!transition) throw createError(400, `Unknown schedule action '${action}'`);
   if (action !== "release" && !String(reason || "").trim()) throw createError(400, "A reason is required");
+  if (action === "release" && await ClientBillingSchedule.exists({ _id: rowId, business, contract: contractId, holdSource: "billed_outside" })) {
+    throw createError(400, "This period is covered by the contract's \"Billed outside Milik\" date — move that date earlier to make it billable again");
+  }
 
   const row = await ClientBillingSchedule.findOneAndUpdate(
     { _id: rowId, business, contract: contractId, status: { $in: transition.from } },

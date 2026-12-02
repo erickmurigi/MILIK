@@ -9,6 +9,7 @@ import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
+import { decryptStoredSecret } from "../../utils/smtpMailer.js";
 
 const isValidObjectId = (v)  => mongoose.Types.ObjectId.isValid(String(v || ""));
 const normalizeText  = (v)   => String(v  || "").trim();
@@ -28,7 +29,7 @@ const authenticateRequest = (header = {}, config = {}) => {
   const pw  = normalizeText(header.connectionPassword);
   return (
     id  === normalizeText(config.connectionID) &&
-    pw  === normalizeText(config.connectionPassword) &&
+    pw  === decryptStoredSecret(normalizeText(config.connectionPassword)) &&
     Boolean(id) && Boolean(pw)
   );
 };

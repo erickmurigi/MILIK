@@ -382,7 +382,7 @@ const PettyCash = () => {
   };
 
   // ─── Approve replenishment
-  const handleApproveReplenishment = async (repId) => {
+  const handleApproveReplenishment = useCallback(async (repId) => {
     setSubmitting(true);
     try {
       await approvePettyCashReplenishment(repId, { business: businessId });
@@ -390,10 +390,10 @@ const PettyCash = () => {
       await loadLedger();
     } catch (err) { toast.error(err.message); }
     finally { setSubmitting(false); }
-  };
+  }, [businessId, loadLedger]);
 
   // ─── Post replenishment
-  const handlePostReplenishment = async (repId) => {
+  const handlePostReplenishment = useCallback(async (repId) => {
     setSubmitting(true);
     try {
       await postPettyCashReplenishment(repId, { business: businessId });
@@ -401,7 +401,7 @@ const PettyCash = () => {
       await Promise.all([loadLedger(), loadAccounts()]);
     } catch (err) { toast.error(err.message); }
     finally { setSubmitting(false); }
-  };
+  }, [businessId, loadLedger, loadAccounts]);
 
   // ─── Reject replenishment
   const [rejectReason, setRejectReason] = useState("");
@@ -427,6 +427,96 @@ const PettyCash = () => {
   };
 
   // ─────────────────────────────────────────────────────────────────────────────
+  const renderLedgerRow = useCallback((row) => (
+    <>
+      <td className="px-2 py-1 border-r border-gray-100 text-center">
+        {row.kind === "disbursement"
+          ? <FaArrowDown className="mx-auto text-red-500" size={10} title="Expense" />
+          : <FaArrowUp className="mx-auto text-emerald-600" size={10} title="Top-up" />}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{fmtDate(row.date)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 font-mono font-semibold text-slate-700">{row.ref}</td>
+      <td className="max-w-[260px] px-3 py-1 border-r border-gray-100 text-slate-700">
+        <span className="line-clamp-1">{row.description}</span>
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100">
+        {row.kind === "disbursement" && row.category ? (
+          <span className={`inline-flex rounded-full border px-1.5 py-0 text-[9px] font-semibold ${CATEGORY_COLORS[row.category] || "bg-gray-100 text-gray-700 border-gray-200"}`}>
+            {CATEGORY_LABELS[row.category] || row.category}
+          </span>
+        ) : "—"}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-semibold text-red-600">
+        {row.amountOut > 0 ? fmt(row.amountOut) : "—"}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-semibold text-emerald-600">
+        {row.amountIn > 0 ? fmt(row.amountIn) : "—"}
+      </td>
+      <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-bold text-slate-800">{fmt(row.balanceAfter)}</td>
+      <td className="px-3 py-1 border-r border-gray-100 text-center">
+        <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_COLORS[row.status] || "bg-gray-100 text-gray-600 border-gray-200"}`}>
+          {row.status}
+        </span>
+      </td>
+    </>
+  ), []);
+
+  const renderLedgerActions = useCallback((row) => (
+    <div className="flex items-center justify-center gap-2">
+      <button
+        onClick={() => row.kind === "disbursement"
+          ? printPettyCashVoucher({ disbursement: { ...row, voucherNumber: row.ref, amount: row.amountOut }, account: selectedAccount, company: currentCompany, user: currentUser })
+          : printReplenishmentSummary({ replenishment: { ...row, replenishmentNumber: row.ref, requestDate: row.date, amount: row.amountIn }, account: selectedAccount, company: currentCompany, user: currentUser })}
+        className="rounded px-2 py-0.5 text-[10px] font-semibold text-slate-500 hover:bg-slate-100"
+        title="Print"
+      >
+        <FaPrint size={9} />
+      </button>
+      <button
+        onClick={() => setGlEntry({ data: row, sourceType: row.kind === "disbursement" ? "petty_cash_disbursement" : "petty_cash_replenishment" })}
+        className="rounded p-1 text-teal-600 hover:bg-teal-50 hover:text-teal-800"
+        title="View GL Entries"
+      >
+        <FaBook size={10} />
+      </button>
+      {row.kind === "disbursement" && row.status === "active" && canApprove && (
+        <button
+          onClick={() => setShowVoidModal({ ...row, voucherNumber: row.ref, amount: row.amountOut })}
+          className="rounded px-2 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-50"
+        >
+          Void
+        </button>
+      )}
+      {row.kind === "replenishment" && row.status === "pending" && canApprove && (
+        <>
+          <button
+            disabled={submitting}
+            onClick={() => handleApproveReplenishment(row._id)}
+            className="rounded px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+          >
+            Approve
+          </button>
+          <button
+            disabled={submitting}
+            onClick={() => setShowRejectModal({ ...row, replenishmentNumber: row.ref, amount: row.amountIn })}
+            className="rounded px-2 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+          >
+            Reject
+          </button>
+        </>
+      )}
+      {row.kind === "replenishment" && row.status === "approved" && canApprove && (
+        <button
+          disabled={submitting}
+          onClick={() => handlePostReplenishment(row._id)}
+          className="rounded px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+        >
+          Post
+        </button>
+      )}
+    </div>
+  ), [selectedAccount, currentCompany, currentUser, canApprove, submitting, handleApproveReplenishment, handlePostReplenishment]);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gradient-to-br from-slate-50 via-white to-slate-100 p-1 sm:p-2">
@@ -565,94 +655,8 @@ const PettyCash = () => {
                   loading={loading}
                   empty="No transactions found"
                   rowClassName={(row) => (row.status === "void" || row.status === "rejected") ? "opacity-40" : ""}
-                  renderRow={(row) => (
-                    <>
-                      <td className="px-2 py-1 border-r border-gray-100 text-center">
-                        {row.kind === "disbursement"
-                          ? <FaArrowDown className="mx-auto text-red-500" size={10} title="Expense" />
-                          : <FaArrowUp className="mx-auto text-emerald-600" size={10} title="Top-up" />}
-                      </td>
-                      <td className="px-3 py-1 border-r border-gray-100 text-slate-600">{fmtDate(row.date)}</td>
-                      <td className="px-3 py-1 border-r border-gray-100 font-mono font-semibold text-slate-700">{row.ref}</td>
-                      <td className="max-w-[260px] px-3 py-1 border-r border-gray-100 text-slate-700">
-                        <span className="line-clamp-1">{row.description}</span>
-                      </td>
-                      <td className="px-3 py-1 border-r border-gray-100">
-                        {row.kind === "disbursement" && row.category ? (
-                          <span className={`inline-flex rounded-full border px-1.5 py-0 text-[9px] font-semibold ${CATEGORY_COLORS[row.category] || "bg-gray-100 text-gray-700 border-gray-200"}`}>
-                            {CATEGORY_LABELS[row.category] || row.category}
-                          </span>
-                        ) : "—"}
-                      </td>
-                      <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-semibold text-red-600">
-                        {row.amountOut > 0 ? fmt(row.amountOut) : "—"}
-                      </td>
-                      <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-semibold text-emerald-600">
-                        {row.amountIn > 0 ? fmt(row.amountIn) : "—"}
-                      </td>
-                      <td className="px-3 py-1 border-r border-gray-100 text-right font-mono font-bold text-slate-800">{fmt(row.balanceAfter)}</td>
-                      <td className="px-3 py-1 border-r border-gray-100 text-center">
-                        <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_COLORS[row.status] || "bg-gray-100 text-gray-600 border-gray-200"}`}>
-                          {row.status}
-                        </span>
-                      </td>
-                    </>
-                  )}
-                  renderActions={(row) => (
-                    <div className="flex items-center justify-center gap-2">
-                      <button
-                        onClick={() => row.kind === "disbursement"
-                          ? printPettyCashVoucher({ disbursement: { ...row, voucherNumber: row.ref, amount: row.amountOut }, account: selectedAccount, company: currentCompany, user: currentUser })
-                          : printReplenishmentSummary({ replenishment: { ...row, replenishmentNumber: row.ref, requestDate: row.date, amount: row.amountIn }, account: selectedAccount, company: currentCompany, user: currentUser })}
-                        className="rounded px-2 py-0.5 text-[10px] font-semibold text-slate-500 hover:bg-slate-100"
-                        title="Print"
-                      >
-                        <FaPrint size={9} />
-                      </button>
-                      <button
-                        onClick={() => setGlEntry({ data: row, sourceType: row.kind === "disbursement" ? "petty_cash_disbursement" : "petty_cash_replenishment" })}
-                        className="rounded p-1 text-teal-600 hover:bg-teal-50 hover:text-teal-800"
-                        title="View GL Entries"
-                      >
-                        <FaBook size={10} />
-                      </button>
-                      {row.kind === "disbursement" && row.status === "active" && canApprove && (
-                        <button
-                          onClick={() => setShowVoidModal({ ...row, voucherNumber: row.ref, amount: row.amountOut })}
-                          className="rounded px-2 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-50"
-                        >
-                          Void
-                        </button>
-                      )}
-                      {row.kind === "replenishment" && row.status === "pending" && canApprove && (
-                        <>
-                          <button
-                            disabled={submitting}
-                            onClick={() => handleApproveReplenishment(row._id)}
-                            className="rounded px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
-                          >
-                            Approve
-                          </button>
-                          <button
-                            disabled={submitting}
-                            onClick={() => setShowRejectModal({ ...row, replenishmentNumber: row.ref, amount: row.amountIn })}
-                            className="rounded px-2 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
-                          >
-                            Reject
-                          </button>
-                        </>
-                      )}
-                      {row.kind === "replenishment" && row.status === "approved" && canApprove && (
-                        <button
-                          disabled={submitting}
-                          onClick={() => handlePostReplenishment(row._id)}
-                          className="rounded px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
-                        >
-                          Post
-                        </button>
-                      )}
-                    </div>
-                  )}
+                  renderRow={renderLedgerRow}
+                  renderActions={renderLedgerActions}
                 />
               )}
             </div>

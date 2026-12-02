@@ -372,7 +372,7 @@ const JournalEntries = () => {
   };
 
   const journalBase = location.pathname.startsWith("/financial/") ? "/financial/journals" : "/accounts/journals";
-  const openJournalPage = (journal) => navigate(`${journalBase}/${journal?._id || "new"}`);
+  const openJournalPage = useCallback((journal) => navigate(`${journalBase}/${journal?._id || "new"}`), [navigate, journalBase]);
   const hasOwnerJournals = hasCompanyModule(currentCompany, "propertyManagement");
 
   // Owner / property journals (two lines, landlord statement rules) keep the small form
@@ -386,7 +386,7 @@ const JournalEntries = () => {
     setShowCreateModal(true);
   };
 
-  const openEditModal = (journal) => {
+  const openEditModal = useCallback((journal) => {
     if (!canUpdateJournal) {
       toast.warning("You do not have permission to edit journals");
       return;
@@ -408,7 +408,7 @@ const JournalEntries = () => {
       includeInLandlordStatement: Boolean(journal?.includeInLandlordStatement),
     });
     setShowCreateModal(true);
-  };
+  }, [canUpdateJournal]);
 
   const closeCreateModal = () => {
     setShowCreateModal(false);
@@ -519,7 +519,7 @@ const JournalEntries = () => {
     }
   };
 
-  const handlePostJournal = async (journal) => {
+  const handlePostJournal = useCallback(async (journal) => {
     if (!canPostJournal) {
       toast.warning("You do not have permission to post journals");
       return;
@@ -537,9 +537,9 @@ const JournalEntries = () => {
     } finally {
       setRowActionKey("");
     }
-  };
+  }, [canPostJournal, currentCompany?._id]);
 
-  const handleReverseJournal = async (journal) => {
+  const handleReverseJournal = useCallback(async (journal) => {
     if (!canReverseJournal) {
       toast.warning("You do not have permission to reverse journals");
       return;
@@ -561,9 +561,9 @@ const JournalEntries = () => {
     } finally {
       setRowActionKey("");
     }
-  };
+  }, [canReverseJournal, confirm, currentCompany?._id]);
 
-  const handleDeleteJournal = async (journal) => {
+  const handleDeleteJournal = useCallback(async (journal) => {
     if (!canDeleteJournal) {
       toast.warning("You do not have permission to delete journals");
       return;
@@ -584,7 +584,84 @@ const JournalEntries = () => {
     } finally {
       setRowActionKey("");
     }
-  };
+  }, [canDeleteJournal, confirm, currentCompany?._id]);
+
+  const renderJournalRow = useCallback((journal) => {
+    const postedInfo = fmtPersonDate(journal.postedBy, journal.postedAt);
+    const createdInfo = fmtPersonDate(journal.createdBy, journal.createdAt);
+    const personInfo = journal.status === "draft" ? createdInfo : postedInfo;
+    return (
+    <>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-bold text-[#0B3B2E] whitespace-nowrap" title={buildJournalTitle(journal)}>{journal.journalNo}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 whitespace-nowrap">{journal.date ? new Date(journal.date).toLocaleDateString("en-GB") : "—"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 truncate">{getJournalTypePresentation(journal.journalType)?.label || journal.journalType}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 truncate">{SOURCE_MODULE_LABELS[journal.sourceModule] || journal.sourceModule || "—"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        {journal.lines?.length ? (
+          <span className="font-semibold text-slate-600">{journal.lines.length} lines</span>
+        ) : (
+          <div className="space-y-0.5 leading-tight">
+            <div className="truncate" title={journal.debitAccount?.name}>
+              <span className="mr-1 text-[9px] font-black text-blue-600">DR</span>
+              <span className="mr-1 font-mono font-bold text-slate-400">{journal.debitAccount?.code}</span>
+              <span className="text-slate-700">{journal.debitAccount?.name || "—"}</span>
+            </div>
+            <div className="truncate" title={journal.creditAccount?.name}>
+              <span className="mr-1 text-[9px] font-black text-emerald-600">CR</span>
+              <span className="mr-1 font-mono font-bold text-slate-400">{journal.creditAccount?.code}</span>
+              <span className="text-slate-700">{journal.creditAccount?.name || "—"}</span>
+            </div>
+          </div>
+        )}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 max-w-[220px] truncate" title={[journal.narration, journal.reference].filter(Boolean).join(" · ")}>
+        {journal.narration || journal.reference || "—"}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">{Number(journal.amount || 0).toLocaleString()}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-center">
+        <StatusBadge status={journal.status} map={STATUS_STYLES} />
+        {journal.approvalStatus && journal.approvalStatus !== "not_required" && (
+          <div className="mt-0.5">
+            <StatusBadge status={journal.approvalStatus} map={APPROVAL_STYLES} />
+          </div>
+        )}
+      </td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 max-w-[130px] truncate">
+        {personInfo ? (
+          <>
+            {personInfo.name}
+            {personInfo.date && <span className="ml-1 text-[10px] text-slate-400">{personInfo.date}</span>}
+          </>
+        ) : "—"}
+      </td>
+    </>
+    );
+  }, []);
+
+  const renderJournalActions = useCallback((journal) => {
+    const busyPost = rowActionKey === `${journal._id}:post`;
+    const busyReverse = rowActionKey === `${journal._id}:reverse`;
+    const busyDelete = rowActionKey === `${journal._id}:delete`;
+    return (
+      <div className="flex justify-end gap-1">
+        {journal.status === "posted" && (
+          <button onClick={() => setGlJournal(journal)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="View GL Entries"><FaBook size={12} /></button>
+        )}
+        {journal.status === "draft" && canUpdateJournal && (
+          <button onClick={() => (journal.lines?.length ? openJournalPage(journal) : openEditModal(journal))} disabled={!canUpdateJournal || !!rowActionKey} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40" title="Edit"><FaEdit size={12} /></button>
+        )}
+        {journal.status === "draft" && canPostJournal && (
+          <button onClick={() => handlePostJournal(journal)} disabled={!canPostJournal || !!rowActionKey} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40" title={busyPost ? "Posting…" : "Post Journal"}><FaCheck size={12} /></button>
+        )}
+        {journal.status === "posted" && canReverseJournal && (
+          <button onClick={() => handleReverseJournal(journal)} disabled={!canReverseJournal || !!rowActionKey} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40" title={busyReverse ? "Reversing…" : "Reverse"}><FaUndo size={12} /></button>
+        )}
+        {journal.status === "draft" && canDeleteJournal && (
+          <button onClick={() => handleDeleteJournal(journal)} disabled={!canDeleteJournal || !!rowActionKey} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800 disabled:opacity-40" title={busyDelete ? "Deleting…" : "Delete"}><FaTrash size={12} /></button>
+        )}
+      </div>
+    );
+  }, [rowActionKey, canUpdateJournal, openJournalPage, openEditModal, canPostJournal, handlePostJournal, canReverseJournal, handleReverseJournal, canDeleteJournal, handleDeleteJournal]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -677,81 +754,8 @@ const JournalEntries = () => {
               empty="No journals found."
               minWidth="1300px"
               onRowClick={(journal) => openJournalPage(journal)}
-              renderRow={(journal) => {
-                const postedInfo = fmtPersonDate(journal.postedBy, journal.postedAt);
-                const createdInfo = fmtPersonDate(journal.createdBy, journal.createdAt);
-                const personInfo = journal.status === "draft" ? createdInfo : postedInfo;
-                return (
-                <>
-                  <td className="px-3 py-1.5 border-r border-gray-100 font-mono font-bold text-[#0B3B2E] whitespace-nowrap" title={buildJournalTitle(journal)}>{journal.journalNo}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 whitespace-nowrap">{journal.date ? new Date(journal.date).toLocaleDateString("en-GB") : "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700 truncate">{getJournalTypePresentation(journal.journalType)?.label || journal.journalType}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 truncate">{SOURCE_MODULE_LABELS[journal.sourceModule] || journal.sourceModule || "—"}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100">
-                    {journal.lines?.length ? (
-                      <span className="font-semibold text-slate-600">{journal.lines.length} lines</span>
-                    ) : (
-                      <div className="space-y-0.5 leading-tight">
-                        <div className="truncate" title={journal.debitAccount?.name}>
-                          <span className="mr-1 text-[9px] font-black text-blue-600">DR</span>
-                          <span className="mr-1 font-mono font-bold text-slate-400">{journal.debitAccount?.code}</span>
-                          <span className="text-slate-700">{journal.debitAccount?.name || "—"}</span>
-                        </div>
-                        <div className="truncate" title={journal.creditAccount?.name}>
-                          <span className="mr-1 text-[9px] font-black text-emerald-600">CR</span>
-                          <span className="mr-1 font-mono font-bold text-slate-400">{journal.creditAccount?.code}</span>
-                          <span className="text-slate-700">{journal.creditAccount?.name || "—"}</span>
-                        </div>
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 max-w-[220px] truncate" title={[journal.narration, journal.reference].filter(Boolean).join(" · ")}>
-                    {journal.narration || journal.reference || "—"}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900">{Number(journal.amount || 0).toLocaleString()}</td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-center">
-                    <StatusBadge status={journal.status} map={STATUS_STYLES} />
-                    {journal.approvalStatus && journal.approvalStatus !== "not_required" && (
-                      <div className="mt-0.5">
-                        <StatusBadge status={journal.approvalStatus} map={APPROVAL_STYLES} />
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-500 max-w-[130px] truncate">
-                    {personInfo ? (
-                      <>
-                        {personInfo.name}
-                        {personInfo.date && <span className="ml-1 text-[10px] text-slate-400">{personInfo.date}</span>}
-                      </>
-                    ) : "—"}
-                  </td>
-                </>
-                );
-              }}
-              renderActions={(journal) => {
-                const busyPost = rowActionKey === `${journal._id}:post`;
-                const busyReverse = rowActionKey === `${journal._id}:reverse`;
-                const busyDelete = rowActionKey === `${journal._id}:delete`;
-                return (
-                  <div className="flex justify-end gap-1">
-                    {journal.status === "posted" && (
-                      <button onClick={() => setGlJournal(journal)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="View GL Entries"><FaBook size={12} /></button>
-                    )}
-                    {journal.status === "draft" && canUpdateJournal && (
-                      <button onClick={() => (journal.lines?.length ? openJournalPage(journal) : openEditModal(journal))} disabled={!canUpdateJournal || !!rowActionKey} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40" title="Edit"><FaEdit size={12} /></button>
-                    )}
-                    {journal.status === "draft" && canPostJournal && (
-                      <button onClick={() => handlePostJournal(journal)} disabled={!canPostJournal || !!rowActionKey} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40" title={busyPost ? "Posting…" : "Post Journal"}><FaCheck size={12} /></button>
-                    )}
-                    {journal.status === "posted" && canReverseJournal && (
-                      <button onClick={() => handleReverseJournal(journal)} disabled={!canReverseJournal || !!rowActionKey} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40" title={busyReverse ? "Reversing…" : "Reverse"}><FaUndo size={12} /></button>
-                    )}
-                    {journal.status === "draft" && canDeleteJournal && (
-                      <button onClick={() => handleDeleteJournal(journal)} disabled={!canDeleteJournal || !!rowActionKey} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800 disabled:opacity-40" title={busyDelete ? "Deleting…" : "Delete"}><FaTrash size={12} /></button>
-                    )}
-                  </div>
-                );
-              }}
+              renderRow={renderJournalRow}
+              renderActions={renderJournalActions}
             />
             <PaginationBar
               page={currentPage}

@@ -458,7 +458,7 @@ const EmailManager = () => {
 
   useEffect(() => { fetchLogs(); }, [fetchLogs]);
 
-  const handleDeleteLog = async (logId) => {
+  const handleDeleteLog = useCallback(async (logId) => {
     if (!(await confirm({ title: 'Delete Log Entry', message: 'Delete this log entry? This cannot be undone.', confirmText: 'Delete', isDangerous: true }))) return;
     setDeletingId(logId);
     try {
@@ -471,10 +471,81 @@ const EmailManager = () => {
     } finally {
       setDeletingId(null);
     }
-  };
+  }, [confirm, fetchLogs]);
 
   const { logs, pagination, counts } = data;
   const { page: currentPage, total, pages } = pagination;
+
+  const renderEmailLogRow = useCallback((log) => (
+    <>
+      <td className="px-3 py-2">
+        <span className="font-bold text-slate-900">{log.recipientName || "—"}</span>
+      </td>
+      <td className="px-3 py-2 text-slate-500 font-mono text-[11px]">
+        {log.to || log.recipient || "—"}
+      </td>
+      <td className="px-3 py-2 max-w-[220px]">
+        <p className="truncate text-slate-700 font-semibold">{log.subject || "—"}</p>
+      </td>
+      <td className="px-3 py-2">
+        <span className="border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+          {(log.templateKey || log.templateName || log.type || "email").replace(/_/g, " ")}
+        </span>
+      </td>
+      <td className="px-3 py-2 text-center">
+        <StatusBadge status={log.status} map={STATUS_MAP} />
+      </td>
+      <td className="px-3 py-2 text-right">
+        <p className="font-semibold text-slate-700">{fmtRel(log.sentAt || log.createdAt)}</p>
+        <p className="text-[10px] text-slate-400">{fmtDateTime(log.sentAt || log.createdAt)}</p>
+      </td>
+    </>
+  ), []);
+
+  const renderEmailLogExpanded = useCallback((log) => (
+    <div className="border border-[#B7C9C0] bg-white p-4 shadow-sm">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4 mb-4">
+        {[
+          { label: "Recipient",  value: log.recipientName || "—" },
+          { label: "Email",      value: log.to || log.recipient || "—" },
+          { label: "Provider",   value: log.provider || log.profileName || "—" },
+          { label: "Subject",    value: log.subject || "—" },
+        ].map(({ label, value }) => (
+          <div key={label}>
+            <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
+            <p className="mt-0.5 text-[11px] font-semibold text-slate-800 truncate">{value}</p>
+          </div>
+        ))}
+      </div>
+      {log.body && (
+        <div className="mb-3">
+          <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400 mb-1">Message Body</p>
+          <p className="text-[11px] text-slate-700 leading-relaxed whitespace-pre-wrap">{log.body}</p>
+        </div>
+      )}
+      {log.error && (
+        <div className="flex items-start gap-2 border border-rose-200 bg-rose-50 px-3 py-2.5">
+          <FaExclamationTriangle size={11} className="mt-0.5 shrink-0 text-rose-500" />
+          <div>
+            <p className="text-[9px] font-bold uppercase tracking-wide text-rose-500">Error</p>
+            <p className="mt-0.5 text-[11px] text-rose-700">{log.error}</p>
+          </div>
+        </div>
+      )}
+      {(log.status !== "sent" || log.isTest) && (
+        <div className="mt-3 flex justify-end">
+          <button
+            onClick={e => { e.stopPropagation(); handleDeleteLog(log._id); }}
+            disabled={deletingId === log._id}
+            className="inline-flex items-center gap-1.5 border border-rose-300 bg-rose-50 px-3 py-1.5 text-[10px] font-bold text-rose-600 transition hover:bg-rose-100 disabled:opacity-50"
+          >
+            {deletingId === log._id ? <Spinner size="sm" /> : <FaTrash size={9} />}
+            {deletingId === log._id ? "Deleting…" : "Delete Entry"}
+          </button>
+        </div>
+      )}
+    </div>
+  ), [deletingId, handleDeleteLog]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -558,75 +629,8 @@ const EmailManager = () => {
           loading={loading}
           empty={debouncedSearch ? `No emails match "${debouncedSearch}"` : "No email messages yet."}
           minWidth="700px"
-          renderRow={(log) => (
-            <>
-              <td className="px-3 py-2">
-                <span className="font-bold text-slate-900">{log.recipientName || "—"}</span>
-              </td>
-              <td className="px-3 py-2 text-slate-500 font-mono text-[11px]">
-                {log.to || log.recipient || "—"}
-              </td>
-              <td className="px-3 py-2 max-w-[220px]">
-                <p className="truncate text-slate-700 font-semibold">{log.subject || "—"}</p>
-              </td>
-              <td className="px-3 py-2">
-                <span className="border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                  {(log.templateKey || log.templateName || log.type || "email").replace(/_/g, " ")}
-                </span>
-              </td>
-              <td className="px-3 py-2 text-center">
-                <StatusBadge status={log.status} map={STATUS_MAP} />
-              </td>
-              <td className="px-3 py-2 text-right">
-                <p className="font-semibold text-slate-700">{fmtRel(log.sentAt || log.createdAt)}</p>
-                <p className="text-[10px] text-slate-400">{fmtDateTime(log.sentAt || log.createdAt)}</p>
-              </td>
-            </>
-          )}
-          renderExpanded={(log) => (
-            <div className="border border-[#B7C9C0] bg-white p-4 shadow-sm">
-              <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4 mb-4">
-                {[
-                  { label: "Recipient",  value: log.recipientName || "—" },
-                  { label: "Email",      value: log.to || log.recipient || "—" },
-                  { label: "Provider",   value: log.provider || log.profileName || "—" },
-                  { label: "Subject",    value: log.subject || "—" },
-                ].map(({ label, value }) => (
-                  <div key={label}>
-                    <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
-                    <p className="mt-0.5 text-[11px] font-semibold text-slate-800 truncate">{value}</p>
-                  </div>
-                ))}
-              </div>
-              {log.body && (
-                <div className="mb-3">
-                  <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400 mb-1">Message Body</p>
-                  <p className="text-[11px] text-slate-700 leading-relaxed whitespace-pre-wrap">{log.body}</p>
-                </div>
-              )}
-              {log.error && (
-                <div className="flex items-start gap-2 border border-rose-200 bg-rose-50 px-3 py-2.5">
-                  <FaExclamationTriangle size={11} className="mt-0.5 shrink-0 text-rose-500" />
-                  <div>
-                    <p className="text-[9px] font-bold uppercase tracking-wide text-rose-500">Error</p>
-                    <p className="mt-0.5 text-[11px] text-rose-700">{log.error}</p>
-                  </div>
-                </div>
-              )}
-              {(log.status !== "sent" || log.isTest) && (
-                <div className="mt-3 flex justify-end">
-                  <button
-                    onClick={e => { e.stopPropagation(); handleDeleteLog(log._id); }}
-                    disabled={deletingId === log._id}
-                    className="inline-flex items-center gap-1.5 border border-rose-300 bg-rose-50 px-3 py-1.5 text-[10px] font-bold text-rose-600 transition hover:bg-rose-100 disabled:opacity-50"
-                  >
-                    {deletingId === log._id ? <Spinner size="sm" /> : <FaTrash size={9} />}
-                    {deletingId === log._id ? "Deleting…" : "Delete Entry"}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+          renderRow={renderEmailLogRow}
+          renderExpanded={renderEmailLogExpanded}
         />
 
         {/* ── Pagination footer ─────────────────────────────────────────────── */}
