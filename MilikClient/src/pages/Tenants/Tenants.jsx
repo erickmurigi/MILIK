@@ -53,7 +53,7 @@ import { createTenantInvoice, getLeases } from "../../redux/apiCalls";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { normalizeUppercaseInput, toListingCaps } from "../../utils/listingPageUtils";
 import { fmtDate } from "../../utils/dates";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
 import Spinner from "../../components/common/Spinner";
 import MilikTable from "../../components/common/MilikTable";
@@ -683,6 +683,9 @@ const Tenants = ({ listingMode = "active" }) => {
   const tabRoute = isTerminatedView ? "/tenants/terminated" : "/tenants";
 
   // ===== UI STATE =====
+  useArrivalFilters(tabRoute, location.state?.listFilters, (f) => ({
+    appliedFilters: { property: "any", status: defaultStatusFilter, balanceScope: "any", search: "", tenantName: "", tenantCode: "", ...f },
+  }));
   const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
   const [selectedTenants, setSelectedTenants] = useState([]);
@@ -748,15 +751,6 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
     if (!isFetchingTenants) setResolvedFilterSig(filterSignature);
   }, [isFetchingTenants, filterSignature]);
 
-
-  // Pre-select property filter when navigated from Portfolio Pulse (or similar)
-  useEffect(() => {
-    const pf = location.state?.propertyFilter;
-    if (pf) {
-      setDraftFilters((f) => ({ ...f, property: pf }));
-      setAppliedFilters((f) => ({ ...f, property: pf }));
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ===== EFFECTS =====
   const propertyIdByName = useMemo(() => {

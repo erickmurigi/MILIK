@@ -11,6 +11,7 @@ import {
 import { callController } from "../../test/callController.js";
 import TenantInvoice from "../../models/TenantInvoice.js";
 import TenantInvoiceNote from "../../models/TenantInvoiceNote.js";
+import Company from "../../models/Company.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import Unit from "../../models/Unit.js";
@@ -543,6 +544,7 @@ describe("createTenantInvoiceRecord — output VAT posting atomicity", () => {
   it("posts receivable, income, and output VAT legs for a taxable invoice", async () => {
     const { tenant, unit, property, company, landlord } = await createTestLease({ rentAmount: 10000 });
     await createTestChartOfAccounts(company._id);
+    await Company.updateOne({ _id: company._id }, { companyMode: "self_managing_landlord" }); // rent VAT is its own
     await enableTaxOnRent(company);
     const user = await createTestUser({ company });
 
@@ -578,6 +580,7 @@ describe("createTenantInvoiceRecord — output VAT posting atomicity", () => {
   it("rolls back the receivable and income legs, leaving no orphaned entry, if the output VAT leg fails mid-post", async () => {
     const { tenant, unit, property, company, landlord } = await createTestLease({ rentAmount: 10000 });
     await createTestChartOfAccounts(company._id);
+    await Company.updateOne({ _id: company._id }, { companyMode: "self_managing_landlord" }); // rent VAT is its own
     await enableTaxOnRent(company);
     const user = await createTestUser({ company });
 

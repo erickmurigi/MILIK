@@ -313,7 +313,7 @@ export const useClientContracts = (clientId, { liveOnly = false } = {}) => {
   return useMemo(() => rows
     .filter((c) => !liveOnly || ['active', 'pending_renewal', 'suspended'].includes(c.status))
     .filter((c) => !['cancelled'].includes(c.status))
-    .map((c) => ({ value: c._id, label: `${c.contractNumber}${c.client?.name && !clientId ? ` · ${c.client.name}` : ''}`, description: c.description || c.status })), [rows, clientId, liveOnly]);
+    .map((c) => ({ value: c._id, label: `${c.contractNumber}${c.client?.name && !clientId ? ` · ${c.client.name}` : ''}`, description: c.description || c.status, paymentTermsDays: c.paymentTermsDays, paymentTermsType: c.paymentTermsType })), [rows, clientId, liveOnly]);
 };
 
 // ─── Server-paginated list with a module-level cache ─────────────────────────

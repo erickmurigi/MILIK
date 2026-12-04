@@ -243,9 +243,12 @@ const RentPaymentSchema = new mongoose.Schema(
         ref: "FinancialLedgerEntry",
       },
     ],
+    // The landlord statement this money was passed on with, and the one that took it back if the payment bounced
+    landlordStatement: { type: mongoose.Schema.Types.ObjectId, ref: "ProcessedStatement", default: null },
+    landlordStatementReturned: { type: mongoose.Schema.Types.ObjectId, ref: "ProcessedStatement", default: null },
     postingStatus: {
       type: String,
-      enum: ["unposted", "posted", "failed", "reversed"],
+      enum: ["unposted", "posted", "failed", "reversed", "not_applicable"], // not_applicable: property kept off the books
       default: "unposted",
       index: true,
     },

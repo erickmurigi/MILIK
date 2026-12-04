@@ -17,6 +17,7 @@ import { formatMoney } from '../../utils/money';
 import PaginationBar from '../../components/PaginationBar';
 import { useTerms } from '../../hooks/useTerm';
 import printTabularList from '../../utils/printList';
+import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const DEFAULT_RATE = 16;
@@ -144,6 +145,8 @@ const TaxReports = () => {
       })
       .map((invoice) => ({
         id: `invoice-${invoice._id}`,
+        // VAT on rent and utilities is the landlord's to pay, unless the company owns the property itself
+        isLandlordVat: !isSelfManagingLandlordCompany(currentCompany) && ['RENT_CHARGE', 'UTILITY_CHARGE'].includes(invoice?.category),
         source: 'Tenant Invoice',
         date: invoice?.invoiceDate || invoice?.createdAt,
         reference: invoice?.invoiceNumber || invoice?._id,
@@ -184,8 +187,8 @@ const TaxReports = () => {
         grossAmount: Number(statement?.commissionGrossAmount || (Number(statement?.commissionAmount || 0) + Number(statement?.commissionTaxAmount || 0))),
       }));
 
-    return [...invoiceRows, ...statementRows].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [filters.endDate, filters.propertyId, filters.startDate, invoices, processedStatements]);
+    return [...invoiceRows.map((r) => (r.isLandlordVat ? { ...r, source: "Tenant Invoice (landlord's VAT)" } : r)), ...statementRows].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  }, [filters.endDate, filters.propertyId, filters.startDate, invoices, processedStatements, currentCompany]);
 
   const totals = useMemo(
     () =>
@@ -193,9 +196,10 @@ const TaxReports = () => {
         (acc, row) => ({
           netAmount: acc.netAmount + Number(row.netAmount || 0),
           taxAmount: acc.taxAmount + Number(row.taxAmount || 0),
+          landlordTax: acc.landlordTax + (row.isLandlordVat ? Number(row.taxAmount || 0) : 0),
           grossAmount: acc.grossAmount + Number(row.grossAmount || 0),
         }),
-        { netAmount: 0, taxAmount: 0, grossAmount: 0 }
+        { netAmount: 0, taxAmount: 0, landlordTax: 0, grossAmount: 0 }
       ),
     [rows]
   );
@@ -268,7 +272,8 @@ const TaxReports = () => {
       rows,
       summaryItems: [
         ['Taxable Net Amount', formatMoney(totals.netAmount)],
-        ['Output VAT / Tax', formatMoney(totals.taxAmount)],
+        ["Company's VAT", formatMoney(totals.taxAmount - totals.landlordTax)],
+        ["Landlords' VAT", formatMoney(totals.landlordTax)],
         ['Gross Value', formatMoney(totals.grossAmount)],
         ['Total Records', String(rows.length)],
       ],
@@ -302,7 +307,7 @@ const TaxReports = () => {
           .tax-print-brand { color: #0B3B2E; font-size: 9px; text-transform: uppercase; letter-spacing: 0.14em; font-weight: 900; }
           .tax-print-title { margin: 2px 0 4px; font-size: 18px; font-weight: 900; color: #0f172a; }
           .tax-print-meta { text-align: right; font-size: 9px; color: #475569; line-height: 1.6; }
-          .tax-print-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+          .tax-print-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
           .tax-print-metric { border: 1px solid #dbe2ea; border-radius: 6px; background: #f8fafc; padding: 6px 8px; }
           .tax-print-label { font-size: 8px; text-transform: uppercase; letter-spacing: 0.12em; color: #64748b; font-weight: 800; }
           .tax-print-value { margin-top: 3px; font-size: 13px; font-weight: 900; color: #0f172a; }
@@ -328,7 +333,8 @@ const TaxReports = () => {
           <div className="tax-print-grid">
             {[
               { label: "Net Amount", value: formatMoney(totals.netAmount) },
-              { label: "Tax Amount", value: formatMoney(totals.taxAmount) },
+              { label: "Company's VAT", value: formatMoney(totals.taxAmount - totals.landlordTax) },
+              { label: "Landlords' VAT", value: formatMoney(totals.landlordTax) },
               { label: "Gross Amount", value: formatMoney(totals.grossAmount) },
             ].map((c) => (
               <div key={c.label} className="tax-print-metric">
@@ -369,7 +375,10 @@ const TaxReports = () => {
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">
             <ListToolbar>
               <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Net: {formatMoney(totals.netAmount)}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Tax: {formatMoney(totals.taxAmount)}</span>
+              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Company's VAT: {formatMoney(totals.taxAmount - totals.landlordTax)}</span>
+              {totals.landlordTax > 0 && (
+                <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Landlords' VAT: {formatMoney(totals.landlordTax)}</span>
+              )}
               <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Gross: {formatMoney(totals.grossAmount)}</span>
               <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Default VAT Rate: {Number(companyTaxConfig?.taxSettings?.defaultVatRate || DEFAULT_RATE)}%</span>
 

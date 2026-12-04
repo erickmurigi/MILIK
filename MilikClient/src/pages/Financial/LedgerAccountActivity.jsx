@@ -67,8 +67,6 @@ const auditBadge = (entry) => {
   return { label: st.charAt(0).toUpperCase() + st.slice(1), cls: "border-emerald-200 bg-emerald-50 text-emerald-700" };
 };
 
-const shortRef = (id) => (id ? String(id).slice(-8).toUpperCase() : "—");
-
 // Where each kind of source document lives: [route, button label]. A function route opens the record itself.
 const SOURCE_PAGES = {
   invoice: [(id) => `/invoices/rental/${id}`, "Open"],
@@ -331,7 +329,7 @@ const LedgerAccountActivity = () => {
         ].filter(Boolean).join("   ·   "),
         columns: [
           { label: "Date", value: (e) => fmtDate(e.transactionDate) },
-          { label: "Ref", value: (e) => shortRef(e.sourceTransactionId || e._id) },
+          { label: "Ref", value: (e) => e.documentNumber || "—" },
           { label: "Transaction", value: (e) => sourceLabel(e) },
           { label: "Narration", value: (e) => e.displayNarration || e.notes || e.category || "—" },
           { label: "Debit", value: (e) => (e.debit ? formatMoney(e.debit) : "—"), align: "right" },
@@ -359,14 +357,15 @@ const LedgerAccountActivity = () => {
       <>
         <td className="whitespace-nowrap border-r border-gray-100 px-3 py-1 font-medium text-slate-700">{fmtDate(entry.transactionDate)}</td>
         <td className="border-r border-gray-100 px-3 py-1">
-          <span className="bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">{shortRef(entry.sourceTransactionId || entry._id)}</span>
+          <span className="whitespace-nowrap font-bold text-slate-900">{entry.documentNumber || "—"}</span>
         </td>
         <td className="whitespace-nowrap border-r border-gray-100 px-3 py-1 text-slate-700">{sourceLabel(entry)}</td>
         <td className="max-w-xs border-r border-gray-100 px-3 py-1 text-slate-600">
           <p className="truncate" title={entry.displayNarration || ""}>{entry.displayNarration || entry.notes || entry.category || "—"}</p>
+          {entry.isLandlordMoney && <span className="text-[10px] font-bold text-[#C8511A]">{type === "income" ? "Landlord's income" : "Landlord's cost"}: not on the Income Statement</span>}
           {(entry?.reversalOf || entry?.reversedByEntry) && (
             <p className="truncate font-mono text-[10px] text-slate-400">
-              {entry?.reversalOf ? `↩ reversal of ${shortRef(entry.reversalOf)}` : `↩ reversed by ${entry?.reversedByUserName || shortRef(entry.reversedByEntry)}`}
+              {entry?.reversalOf ? "↩ reversal" : `↩ reversed${entry?.reversedByUserName ? ` by ${entry.reversedByUserName}` : ""}`}
             </p>
           )}
         </td>
@@ -459,6 +458,7 @@ const LedgerAccountActivity = () => {
                 <Stat label={filters.startDate ? `Opening ${fmtDate(filters.startDate)}` : "Opening"} value={sided(type, data.openingBalance)} />
                 <Stat label="Debits" value={formatMoney(data.totals?.debit)} />
                 <Stat label="Credits" value={formatMoney(data.totals?.credit)} />
+                {data.companyTotal != null && <Stat label="On Income Statement" value={formatMoney(data.companyTotal)} tone="text-[#C8511A]" />}
                 <Stat label={filters.endDate ? `Closing ${fmtDate(filters.endDate)}` : "Closing"} value={sided(type, closing)} tone={closing < -0.005 ? "text-rose-700" : "text-[#0B3B2E]"} />
               </>
             )}

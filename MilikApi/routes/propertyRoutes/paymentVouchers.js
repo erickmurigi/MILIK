@@ -6,6 +6,7 @@ import {
   updatePaymentVoucher,
   updatePaymentVoucherStatus,
   deletePaymentVoucher,
+  chargeVoucherToLandlord,
   getPayeeBankPreview,
 } from "../../controllers/propertyController/paymentVoucher.js";
 import { downloadPaymentVoucherPdf } from "../../controllers/propertyController/paymentVoucherPdf.js";
@@ -40,6 +41,7 @@ router.get("/:id/pdf", verifyUser, canView, downloadPaymentVoucherPdf);
 router.get("/:id", verifyUser, canView, getPaymentVoucher);
 router.put("/:id", verifyUser, canManage, updatePaymentVoucher);
 router.put("/:id/status", verifyUser, canChangeStatus, updatePaymentVoucherStatus);
+router.post("/:id/charge-landlord", verifyUser, canApprove, chargeVoucherToLandlord);
 router.delete("/:id", verifyUser, canManage, deletePaymentVoucher);
 
 export default router;

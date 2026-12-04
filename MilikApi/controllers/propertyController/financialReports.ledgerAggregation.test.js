@@ -24,8 +24,8 @@ const seed = async () => {
   const company = await createTestCompany({ fiscalStartMonth: "July" });
   await createTestChartOfAccounts(company._id);
   const cash = await getAccountByCode(company._id, "1100");
-  const rent = await getAccountByCode(company._id, "4100");
-  const expense = (await ChartOfAccount.findOne({ business: company._id, type: "expense", isPosting: true }).lean());
+  const rent = await getAccountByCode(company._id, "4200"); // fee income: rent is the landlord's
+  const expense = await getAccountByCode(company._id, "5200");
   const liability = await getAccountByCode(company._id, "2110");
   const equity = await getAccountByCode(company._id, "3100");
 

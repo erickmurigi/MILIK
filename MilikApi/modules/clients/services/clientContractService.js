@@ -14,6 +14,7 @@ import { nextContractNumber } from "./clientSequenceService.js";
 import { validateIncomeAccount } from "./clientAccountingService.js";
 import { getClientTaxContext, resolveClientLineTax } from "./clientTaxService.js";
 import { syncContractSchedule } from "./clientScheduleService.js";
+import { normalizePaymentTerms } from "./clientPaymentTerms.js";
 import {
   BILLING_TIMINGS,
   REVENUE_RECOGNITION_METHODS,
@@ -32,7 +33,9 @@ export const CLIENT_BILLING_DEFAULTS = Object.freeze({
   maxDiscountWithoutApproval: null,
   escalationRequiresApproval: false,
   billingRunPostsAsDraft: false,
+  emailScheduledInvoices: false,
   defaultPaymentTermsDays: 30,
+  defaultPaymentTermsType: "net",
   invoicePrefix: "CINV",
   creditNotePrefix: "CN",
   debitNotePrefix: "DN",
@@ -119,7 +122,7 @@ export const evaluateApprovalReasons = (contractLike, billingSettings) => {
 
 // ─── Snapshots & diffs ───────────────────────────────────────────────────────
 export const SNAPSHOT_FIELDS = [
-  "startDate", "endDate", "openEnded", "billingDay", "prorationRule", "taxMode", "paymentTermsDays",
+  "startDate", "endDate", "openEnded", "billingDay", "prorationRule", "taxMode", "paymentTermsDays", "paymentTermsType",
   "escalationPercent", "escalationPeriodYears", "currency", "poNumber", "minimumTermMonths", "autoRenew",
   "renewalTermMonths", "latePaymentInterestPercent", "latePaymentInterestBasis", "latePaymentGraceDays",
   "depositAmount", "terms", "slaText", "noticePeriodDays",
@@ -267,6 +270,11 @@ export const amendContract = async ({ contract, input = {}, userId, req = null, 
   }
   for (const field of AMENDABLE_FIELDS) {
     if (Object.prototype.hasOwnProperty.call(input, field)) next[field] = input[field];
+  }
+  if (Object.prototype.hasOwnProperty.call(input, "paymentTermsDays") || Object.prototype.hasOwnProperty.call(input, "paymentTermsType")) {
+    const t = normalizePaymentTerms(next.paymentTermsDays, next.paymentTermsType);
+    next.paymentTermsDays = t ? t.days : null;
+    next.paymentTermsType = t ? t.type : "net";
   }
   for (const f of ["endDate"]) if (next[f]) next[f] = new Date(next[f]);
   if (next.openEnded) next.endDate = null;
@@ -423,6 +431,7 @@ export const renewContractRecord = async ({ oldContract, startDate, endDate, not
     escalationPercent: copy.escalationPercent,
     escalationPeriodYears: copy.escalationPeriodYears,
     paymentTermsDays: copy.paymentTermsDays,
+    paymentTermsType: copy.paymentTermsType,
     latePaymentInterestPercent: copy.latePaymentInterestPercent,
     latePaymentInterestBasis: copy.latePaymentInterestBasis,
     latePaymentGraceDays: copy.latePaymentGraceDays,

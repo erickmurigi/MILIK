@@ -12,6 +12,9 @@ import { parsePagination } from "../../utils/pagination.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { round2 } from "../../utils/math.js";
 import { assertPeriodOpen } from "../../services/ledgerPostingService.js";
+import { cancelLandlordCharges, chargeLandlords } from "../../services/landlordChargeService.js";
+
+const LANDLORD_EXPENSE_CATEGORY = { maintenance: "maintenance", utilities: "utility" };
 
 const numberOrZero = (v) => {
   const n = Number(v);
@@ -67,6 +70,7 @@ async function postDisbursementLedger({ disbursement, account, userId }) {
     statementPeriodStart: txDate,
     statementPeriodEnd: txDate,
     category: "PETTY_CASH_EXPENSE",
+    metadata: { chargedToLandlord: Boolean(disbursement.property) },
     amount,
     status: "approved",
     createdBy: userId,
@@ -115,7 +119,7 @@ async function reverseDisbursementLedger({ disbursement, userId, voidReason }) {
 
   if (existing.length === 0) return;
   await assertPeriodOpen(disbursement.business, new Date());
-  const journalGroupId = new mongoose.Types.ObjectId();
+  const newGroupId = new mongoose.Types.ObjectId();
 
   const reversals = existing.map(
     (e) =>
@@ -126,11 +130,13 @@ async function reverseDisbursementLedger({ disbursement, userId, voidReason }) {
         accountId: e.accountId,
         sourceTransactionType: "petty_cash_disbursement",
         sourceTransactionId: String(disbursement._id),
-        journalGroupId,
+        journalGroupId: e.journalGroupId || newGroupId, // with what it reverses, so reports net the two
+        reversalOf: e._id,
         transactionDate: new Date(),
         statementPeriodStart: e.statementPeriodStart,
         statementPeriodEnd: e.statementPeriodEnd,
         category: "REVERSAL",
+        metadata: { originalMetadata: e.metadata || {} },
         amount: e.amount,
         direction: e.direction === "debit" ? "credit" : "debit",
         debit: e.credit,
@@ -376,7 +382,19 @@ export const createDisbursement = async (req, res, next) => {
       disbursement.postedToLedger = ledgerIds.length > 0;
       disbursement.ledgerEntries = ledgerIds;
       await disbursement.save();
+      // Spent on a managed property: deducted on the landlord's statement, like a payment voucher
+      if (disbursement.property) {
+        await chargeLandlords({
+          business: disbursement.business,
+          sourceId: disbursement._id,
+          items: [{ property: disbursement.property, unit: disbursement.unit || undefined, amount: disbursement.amount }],
+          category: LANDLORD_EXPENSE_CATEGORY[disbursement.category] || "other",
+          description: `${disbursement.description} (${voucherNumber})`,
+          date: disbursement.date,
+        });
+      }
     } catch (ledgerErr) {
+      await reverseDisbursementLedger({ disbursement, userId, voidReason: "Could not be saved" }).catch(() => null);
       await PettyCashDisbursement.deleteOne({ _id: disbursement._id });
       return next(ledgerErr);
     }
@@ -390,6 +408,8 @@ export const createDisbursement = async (req, res, next) => {
 
     if (!updatedAccount) {
       // Concurrent disbursement depleted the balance between our check and this write
+      await reverseDisbursementLedger({ disbursement, userId, voidReason: "Not enough petty cash" });
+      await cancelLandlordCharges({ business: disbursement.business, sourceId: disbursement._id });
       await PettyCashDisbursement.deleteOne({ _id: disbursement._id });
       return next(createError(409, "Insufficient petty cash balance — another disbursement was processed concurrently. Please retry."));
     }
@@ -474,6 +494,7 @@ export const voidDisbursement = async (req, res, next) => {
       return next(ledgerErr);
     }
 
+    if (disbursement.property) await cancelLandlordCharges({ business: disbursement.business, sourceId: disbursement._id });
     disbursement.status = "void";
     disbursement.voidedBy = userId;
     disbursement.voidedAt = new Date();

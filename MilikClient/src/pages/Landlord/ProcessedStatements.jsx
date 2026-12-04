@@ -1,9 +1,10 @@
 ﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { useDispatch, useSelector } from "react-redux";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   FaArrowLeft,
+  FaArrowRight,
   FaBook,
   FaCheckCircle,
   FaDownload,
@@ -19,10 +20,7 @@ import { toast } from "react-toastify";
 import { hasCompanyPermission } from "../../utils/permissions";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import JournalEntriesDrawer from "../../components/Accounting/JournalEntriesDrawer";
-import {
-  reverseStatement,
-  updateStatement,
-} from "../../redux/processedStatementsRedux";
+import { reverseStatement } from "../../redux/processedStatementsRedux";
 import PayLandlordModal from "../../components/Modals/PayLandlordModal";
 import { fmtDate } from "../../utils/dates";
 import { printDocument, printPdfBlob } from "../../utils/printKit";
@@ -55,8 +53,8 @@ const isNegativeProcessedStatement = (statement) =>
   Boolean(statement?.isNegativeStatement) || Number(statement?.amountPayableByLandlordToManager || 0) > 0;
 const getOutstandingRecoveryBalance = (statement) => {
   const total = Number(statement?.amountPayableByLandlordToManager || 0);
-  const recovered = Number(statement?.amountRecovered || 0);
-  return Math.max(total - recovered, 0);
+  const settled = Number(statement?.amountRecovered || 0) + Number(statement?.carriedForward || 0);
+  return Math.max(total - settled, 0);
 };
 const getStatementDisplayAmount = (statement) =>
   isNegativeProcessedStatement(statement)
@@ -96,6 +94,7 @@ const ProcessedStatements = () => {
     canExportProcessedStatement: hasCompanyPermission(currentUser || {}, currentCompany, "processedStatements", "export", "accounts"),
     canSendCommunications: hasCompanyPermission(currentUser || {}, currentCompany, "processedStatements", "send", "accounts"),
   }), [currentUser, currentCompany]);
+  useArrivalFilters("/landlord/processed-statements", location.state?.listFilters, (f) => ({ activeTab: f.tab, searchText: "", periodMonth: "" }));
   const [pageSize, setPageSize] = useTabState("/landlord/processed-statements:pageSize", 50);
   const pageSizeRef = useRef(pageSize);
   const [statements, setStatements] = useState([]);
@@ -276,48 +275,6 @@ const ProcessedStatements = () => {
 
   const reloadStatements = useCallback(() => loadStatements(safeCurrentPage), [loadStatements, safeCurrentPage]);
 
-  const handleMarkAsPaid = useCallback(async (statementId) => {
-    if (!canProcessLandlordPayments) {
-      toast.warning("You do not have permission to process landlord payments");
-      return;
-    }
-    try {
-      await dispatch(
-        updateStatement({
-          statementId,
-          updates: {
-            status: "paid",
-            paidDate: new Date().toISOString(),
-          },
-        })
-      ).unwrap();
-      toast.success("Statement marked as paid");
-    } catch (error) {
-      toast.error(error || "Failed to update statement");
-    }
-  }, [canProcessLandlordPayments, dispatch]);
-
-  const handleMarkAsUnpaid = useCallback(async (statementId) => {
-    if (!canProcessLandlordPayments) {
-      toast.warning("You do not have permission to update landlord payment status");
-      return;
-    }
-    try {
-      await dispatch(
-        updateStatement({
-          statementId,
-          updates: {
-            status: "unpaid",
-            paidDate: null,
-          },
-        })
-      ).unwrap();
-      toast.success("Statement marked as unpaid");
-    } catch (error) {
-      toast.error(error || "Failed to update statement");
-    }
-  }, [canProcessLandlordPayments, dispatch]);
-
   const handlePayLandlord = async (statementId, paymentData) => {
     try {
       const response = await adminRequests.post(`/landlord-payments/pay`, {
@@ -445,28 +402,6 @@ const ProcessedStatements = () => {
   const [previewStatement, setPreviewStatement] = useState(null);
   const closePreview = useCallback(() => setPreviewStatement(null), []);
 
-  const handlePrintStatement = useCallback((statement) => {
-    if (!canExportProcessedStatement) {
-      toast.warning("You do not have permission to print processed statements");
-      return;
-    }
-    const sourceStatementId =
-      statement?.sourceStatement?._id || (typeof statement?.sourceStatement === "string" ? statement.sourceStatement : "") || "";
-
-    if (sourceStatementId) {
-      const code = statement.property?.propertyCode;
-      const name = statement.property?.propertyName || statement.property?.name || "";
-      setPreviewStatement({
-        statementId: sourceStatementId,
-        propertyLabel: code ? `[${code}] ${name}` : name,
-        periodStart: statement.periodStart || statement.sourceStatement?.periodStart || "",
-        periodEnd: statement.periodEnd || statement.sourceStatement?.periodEnd || "",
-      });
-      return;
-    }
-    printLegacyStatement(statement);
-  }, [canExportProcessedStatement, printLegacyStatement]);
-
   // statements processed before statement documents existed have no source statement: summary print
   const printLegacyStatement = useCallback((statement) => {
 
@@ -514,11 +449,42 @@ const ProcessedStatements = () => {
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   }, [currentCompany]);
 
+  const handlePrintStatement = useCallback((statement) => {
+    if (!canExportProcessedStatement) {
+      toast.warning("You do not have permission to print processed statements");
+      return;
+    }
+    const sourceStatementId =
+      statement?.sourceStatement?._id || (typeof statement?.sourceStatement === "string" ? statement.sourceStatement : "") || "";
+
+    if (sourceStatementId) {
+      const code = statement.property?.propertyCode;
+      const name = statement.property?.propertyName || statement.property?.name || "";
+      setPreviewStatement({
+        statementId: sourceStatementId,
+        propertyLabel: code ? `[${code}] ${name}` : name,
+        periodStart: statement.periodStart || statement.sourceStatement?.periodStart || "",
+        periodEnd: statement.periodEnd || statement.sourceStatement?.periodEnd || "",
+      });
+      return;
+    }
+    printLegacyStatement(statement);
+  }, [canExportProcessedStatement, printLegacyStatement]);
+
+
   const getStatusBadge = useCallback((statement) => {
     if (statement?.status === "reversed") {
       return (
         <span className="inline-flex items-center gap-1 border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700">
           <FaUndo size={9} /> Reversed
+        </span>
+      );
+    }
+
+    if (Number(statement?.carriedForward || 0) > 0 && getStatementDisplayAmount(statement) <= 0) {
+      return (
+        <span title="Its balance is part of the next statement" className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-600">
+          <FaArrowRight size={9} /> Moved to next
         </span>
       );
     }
@@ -783,24 +749,6 @@ const ProcessedStatements = () => {
                           </button>
                         )}
 
-                        {!isNegative && statement.status !== "reversed" && ["unpaid", "part_paid"].includes(statement.status) && canProcessLandlordPayments && (
-                          <button
-                            onClick={() => handleMarkAsPaid(statement._id)}
-                            className="inline-flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                          >
-                            <FaCheckCircle size={11} /> Mark as Paid
-                          </button>
-                        )}
-
-                        {!isNegative && statement.status === "paid" && canProcessLandlordPayments && (
-                          <button
-                            onClick={() => handleMarkAsUnpaid(statement._id)}
-                            className="inline-flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                          >
-                            <FaHourglass size={11} /> Mark as Unpaid
-                          </button>
-                        )}
-
                         {statement.status !== "reversed" && canReverseProcessedStatement && (
                           <button
                             onClick={() => handleReverseStatement(statement)}
@@ -813,7 +761,7 @@ const ProcessedStatements = () => {
                       </div>
                     </div>
     );
-  }, [canExportProcessedStatement, canSendCommunications, canProcessLandlordPayments, canReverseProcessedStatement, docBusy, handlePrintStatement, handleExcelStatement, handlePrintFeeInvoice, handleMarkAsPaid, handleMarkAsUnpaid, handleReverseStatement]);
+  }, [canExportProcessedStatement, canSendCommunications, canProcessLandlordPayments, canReverseProcessedStatement, docBusy, handlePrintStatement, handleExcelStatement, handlePrintFeeInvoice, handleReverseStatement]);
 
   return (
     <>

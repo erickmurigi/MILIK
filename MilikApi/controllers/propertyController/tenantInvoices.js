@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { cleanPrefix } from "../../utils/sequenceService.js";
 import { getInvoiceDueDateSettings } from "../../services/invoiceDueDateSettingsService.js";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
+import { getOverdueInvoiceMatch } from "../../services/pmsDashboardService.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { canAccessCompanyId, normalizeCompanyId } from "../verifyToken.js";
@@ -17,6 +18,7 @@ import {
   resolveBillingPeriodFromSettings,
 } from "../../services/billingPeriodService.js";
 import CompanySettings from "../../models/CompanySettings.js";
+import { isLandlordVat } from "../../services/landlordVatService.js";
 import Property from "../../models/Property.js";
 import { matchTenantIds, matchUnitIds } from "../../utils/listSearch.js";
 import Company from "../../models/Company.js";
@@ -2066,11 +2068,14 @@ const postInvoiceJournal = async ({ invoice, createdBy, incomeAccount, receivabl
 
     let taxLeg;
     if (outputTaxAmount > 0 && invoice.category !== "DEPOSIT_CHARGE") {
-      const companyTaxConfig = await getCompanyTaxConfiguration(invoice.business);
-      const outputVatAccount = await resolveOutputVatAccount({
-        businessId: invoice.business,
-        companyTaxConfig,
-      });
+      // VAT on a landlord's rent is the landlord's to pay: it is passed on with the rent, never owed by the company
+      const landlordVat = await isLandlordVat(invoice);
+      const outputVatAccount = landlordVat
+        ? creditAccount
+        : await resolveOutputVatAccount({
+            businessId: invoice.business,
+            companyTaxConfig: await getCompanyTaxConfiguration(invoice.business),
+          });
 
       taxLeg = await postEntry({
         business: invoice.business,
@@ -2092,10 +2097,10 @@ const postInvoiceJournal = async ({ invoice, createdBy, incomeAccount, receivabl
         journalGroupId,
         payer: "tenant",
         receiver: "system",
-        notes: `Output VAT — ${invoiceNarration}`,
+        notes: `${landlordVat ? "Landlord's VAT" : "Output VAT"} — ${invoiceNarration}`,
         metadata: {
           ...commonMetadata,
-          postingRole: "output_vat_payable",
+          postingRole: landlordVat ? "landlord_vat" : "output_vat_payable",
           offsetOfEntryId: String(receivableLeg._id),
         },
         createdBy,
@@ -2570,6 +2575,8 @@ const buildTenantInvoiceListQuery = async ({ businessId, requestQuery = {} }) =>
       query.status = { $nin: ["cancelled", "reversed"] };
     } else if (normalizedStatus === "Issued") {
       query.status = { $in: ["pending", "partially_paid"] };
+    } else if (normalizedStatus === "Overdue") {
+      Object.assign(query, await getOverdueInvoiceMatch(businessId));
     } else {
       query.status = safeLower(normalizedStatus);
     }

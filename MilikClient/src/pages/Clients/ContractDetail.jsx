@@ -30,6 +30,7 @@ import { contractsApi, apiError } from '../../services/clientsBillingApi';
 import { fmtDate } from '../../utils/dates';
 import { hasCompanyPermission } from '../../utils/permissions';
 import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
+import { describePaymentTerms } from '../../utils/paymentTerms';
 
 const TABS = [
   { key: 'overview', label: 'Overview' },
@@ -128,7 +129,7 @@ const OverviewTab = ({ contract }) => {
           <KV label="Billing day">{contract.billingDay || 'Start-date anniversary'}</KV>
           <KV label="Proration">{contract.prorationRule === 'daily' ? 'Daily' : 'None'}</KV>
           <KV label="Tax mode">{contract.taxMode === 'inclusive' ? 'Prices include tax' : 'Prices exclude tax'}</KV>
-          <KV label="Payment terms">{contract.paymentTermsDays ?? 30} days</KV>
+          <KV label="Payment terms">{contract.paymentTermsDays != null ? describePaymentTerms({ days: contract.paymentTermsDays, type: contract.paymentTermsType }) : "Client's terms / company default"}</KV>
           <KV label="PO number">{contract.poNumber || '—'}</KV>
         </Section>
         <Section title="Escalation & interest">
@@ -304,9 +305,9 @@ const ContractDetail = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit');
-  const canApprove = hasCompanyPermission(user, company, 'clients', 'approve');
-  const canDelete = hasCompanyPermission(user, company, 'clients', 'delete');
+  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit', 'clients');
+  const canApprove = hasCompanyPermission(user, company, 'clients', 'approve', 'clients');
+  const canDelete = hasCompanyPermission(user, company, 'clients', 'delete', 'clients');
 
   const [tab, setTab] = useTabState(`${location.pathname}:tab`, location.state?.tab || 'overview');
   const [contract, setContract] = useState(null);

@@ -1,9 +1,9 @@
 ﻿// pages/Vacants/Vacants.jsx
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { useDispatch, useSelector } from "react-redux";
 import { useEntityCache } from "../../hooks/useEntityCache";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { fmtDate } from "../../utils/dates";
 import {
@@ -198,6 +198,7 @@ const buildCsv = (rows, { termProperty = "Property", termUnit = "Unit", termTena
 const Vacants = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
   const termUnits = useTerm("units");
   const termUnit = useTerm("unit");
   const termTenant = useTerm("tenant");
@@ -216,6 +217,15 @@ const Vacants = () => {
   const tenants = useSelector(selectAllTenants);
   const maintenances = useSelector(selectAllMaintenances);
 
+  const emptyFilters = {
+    property: "any",
+    status: "any",
+    unitType: "any",
+    window: "all",
+    search: "",
+    tenant: "",
+  };
+  useArrivalFilters("/vacants", location.state?.listFilters, (f) => ({ appliedFilters: { ...emptyFilters, ...f } }));
   const [currentPage, setCurrentPage] = useTabState("/vacants:currentPage", 1);
   const [pageSize, setPageSize] = useTabState("/vacants:pageSize", 50);
   const [expandedRows, setExpandedRows] = useState([]);
@@ -228,15 +238,6 @@ const Vacants = () => {
     isDangerous: false,
     onConfirm: null,
   });
-
-  const emptyFilters = {
-    property: "any",
-    status: "any",
-    unitType: "any",
-    window: "all",
-    search: "",
-    tenant: "",
-  };
 
   const [appliedFilters, setAppliedFilters] = useTabState("/vacants:appliedFilters", emptyFilters);
   const [draftFilters, setDraftFilters] = useState(appliedFilters);
@@ -322,12 +323,14 @@ const Vacants = () => {
       const maintenanceItems = maintenanceAssignments.get(unitId) || [];
       const rawStatus = normalizeText(unit?.status || "");
       const isReserved = rawStatus === "reserved";
-      const isMaintenance = rawStatus === "maintenance" || maintenanceItems.length > 0;
       const isOffMarket = isOffMarketStatus(rawStatus);
       const hasFutureMoveOut = Boolean(currentTenant?.moveOutDate && isFutureDate(currentTenant.moveOutDate));
       const hasActiveOccupant = Boolean(
         currentTenant || rawStatus === "occupied" || unit?.isVacant === false || normalizeText(unit?.tenantName) !== ""
       );
+
+      // A repair request only takes an empty unit off the market; a tenant's home stays occupied
+      const isMaintenance = rawStatus === "maintenance" || (maintenanceItems.length > 0 && !hasActiveOccupant);
 
       let availabilityStatus = "vacant";
       if (isOffMarket) {
@@ -435,7 +438,7 @@ const Vacants = () => {
 
     return {
       ...totals,
-      occupancyRate: totals.rentable > 0 ? ((totals.occupied / totals.rentable) * 100).toFixed(1) : "0.0",
+      occupancyRate: totals.rentable > 0 ? (((totals.occupied + totals.notice) / totals.rentable) * 100).toFixed(1) : "0.0",
     };
   }, [availabilityRows]);
 

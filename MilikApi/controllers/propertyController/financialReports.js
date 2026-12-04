@@ -19,17 +19,15 @@ import { round2 } from "../../utils/math.js";
 import { ensureSystemChartOfAccounts, findSystemAccountByCode } from "../../services/chartOfAccountsService.js";
 import { computeAccountBalance, getNormalBalanceSide } from "../../services/accountingClassificationService.js";
 import { escapeRegex } from "../../utils/escapeRegex.js";
-import {
-  isOperatingIncomeAccount,
-  isOperatingExpenseAccount,
-  isSelfManagingLandlordIncomeAccount,
-  isSelfManagingLandlordExpenseAccount,
-} from "../../utils/accountClassifiers.js";
-import { isSelfManagingLandlordCompany } from "../../utils/companyModules.js";
+import { getProfitRules, isPassThroughAccount } from "../../services/moneyOwnership.js";
+import { creditExpr, debitExpr, REPORT_LEDGER_STATUSES } from "../../services/ledgerExpressions.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { fiscalStartMonthIndex, fiscalYearFromStart, fiscalYearOf } from "../../utils/fiscalPeriods.js";
 import { closeFiscalYear } from "../../services/accountingPeriodService.js";
 import { buildAccountsDashboard, findCashAccounts } from "../../services/accountsDashboardService.js";
+import { attachResolvedCompany } from "../verifyToken.js";
+import { hasCompanyActionPermission } from "../../utils/permissionControl.js";
+import { createSharedResultCache } from "../../utils/sharedResultCache.js";
 import { createError } from "../../utils/error.js";
 
 const toObjectId = (value) => {
@@ -58,8 +56,6 @@ const normalizeDate = (value, fallbackToEnd = false) => {
 };
 
 
-const REPORT_LEDGER_STATUSES = ["approved", "reversed"];
-
 const resolveInvoiceDueDateForReports = (invoice = {}) => {
   const dueDate = invoice?.dueDate ? normalizeDate(invoice.dueDate, true) : null;
   if (dueDate) return dueDate;
@@ -69,11 +65,10 @@ const resolveInvoiceDueDateForReports = (invoice = {}) => {
   return fallback ? normalizeDate(fallback, true) : null;
 };
 
-// isOperatingIncomeAccount / isOperatingExpenseAccount imported from accountClassifiers.js
-
 // splitAt: also sum, in the same pass, the part before that date (`prior`) and from it on (`year`), so the
 // Trial Balance and Balance Sheet read the ledger once instead of once per range.
-const buildLedgerMap = async ({ businessId, asOfDate = null, startDate = null, endDate = null, propertyId = null, dimensions = null, splitAt = null }) => {
+// rules + accounts: also sum each account's company part (`own`), leaving out landlords' money.
+const buildLedgerMap = async ({ businessId, asOfDate = null, startDate = null, endDate = null, propertyId = null, dimensions = null, splitAt = null, rules = null, accounts = [] }) => {
   // aggregate() does not auto-cast strings → ObjectId the way find() does.
   const businessOid = new mongoose.Types.ObjectId(String(businessId));
   const match = {
@@ -96,37 +91,7 @@ const buildLedgerMap = async ({ businessId, asOfDate = null, startDate = null, e
     if (asOfDate) match.transactionDate.$lte = asOfDate;
   }
 
-  // Aggregate in MongoDB — avoids transferring every entry document to Node.js.
-  // Mirrors the getEntryAmount + debit/credit fallback logic for legacy entries
-  // that stored amount+direction instead of explicit debit/credit fields.
-  const debitExpr = {
-    $cond: [
-      { $gt: ["$debit", 0] },
-      "$debit",
-      {
-        $cond: [
-          { $eq: [{ $toLower: { $ifNull: ["$direction", ""] } }, "debit"] },
-          { $ifNull: ["$amount", 0] },
-          0,
-        ],
-      },
-    ],
-  };
-  const creditExpr = {
-    $cond: [
-      { $gt: ["$credit", 0] },
-      "$credit",
-      {
-        $cond: [
-          { $eq: [{ $toLower: { $ifNull: ["$direction", ""] } }, "credit"] },
-          { $ifNull: ["$amount", 0] },
-          0,
-        ],
-      },
-    ],
-  };
-
-  const group = { _id: "$accountId", debit: { $sum: debitExpr }, credit: { $sum: creditExpr } };
+  const group = { _id: { account: "$accountId", owner: rules ? rules.owner : { $literal: null } }, debit: { $sum: debitExpr }, credit: { $sum: creditExpr } };
   if (splitAt) {
     const before = { $lt: ["$transactionDate", splitAt] };
     group.priorDebit = { $sum: { $cond: [before, debitExpr, 0] } };
@@ -137,16 +102,25 @@ const buildLedgerMap = async ({ businessId, asOfDate = null, startDate = null, e
 
   const results = await FinancialLedgerEntry.aggregate([{ $match: match }, { $group: group }]).allowDiskUse(true);
 
+  const zero = () => ({ debit: 0, credit: 0, prior: { debit: 0, credit: 0 }, year: { debit: 0, credit: 0 } });
+  const addRow = (total, row) => {
+    total.debit += row.debit || 0;
+    total.credit += row.credit || 0;
+    total.prior.debit += row.priorDebit || 0;
+    total.prior.credit += row.priorCredit || 0;
+    total.year.debit += row.yearDebit || 0;
+    total.year.credit += row.yearCredit || 0;
+  };
+  const accountById = new Map(accounts.map((a) => [String(a._id), a]));
   const map = new Map();
   for (const row of results) {
-    if (row._id != null) {
-      const value = { debit: row.debit || 0, credit: row.credit || 0 };
-      if (splitAt) {
-        value.prior = { debit: row.priorDebit || 0, credit: row.priorCredit || 0 };
-        value.year = { debit: row.yearDebit || 0, credit: row.yearCredit || 0 };
-      }
-      map.set(String(row._id), value);
-    }
+    if (row._id.account == null) continue;
+    const id = String(row._id.account);
+    if (!map.has(id)) map.set(id, { ...zero(), own: zero() });
+    const value = map.get(id);
+    addRow(value, row);
+    const account = accountById.get(id);
+    if (rules && account && rules.isOwn(account, row._id.owner)) addRow(value.own, row);
   }
   return map;
 };
@@ -263,23 +237,27 @@ export const getTrialBalanceReport = async (req, res, next) => {
     // they earned in earlier years is one Retained Earnings line. Same split as the Balance Sheet, and
     // still balances, since the two parts add up to the all-time figures.
     const [company, accounts] = await Promise.all([
-      Company.findById(businessId).select("fiscalStartMonth").lean(),
+      Company.findById(businessId).select("fiscalStartMonth companyMode").lean(),
       ChartOfAccount.find({ business: businessId, isPosting: { $ne: false }, isHeader: { $ne: true } })
         .sort({ code: 1 })
         .lean(),
     ]);
     const fiscalYear = fiscalYearOf(asOfDate, fiscalStartMonthIndex(company));
-    const ledgerMap = await buildLedgerMap({ businessId, asOfDate, splitAt: fiscalYear.startDate });
+    const rules = await getProfitRules(businessId, company);
+    const ledgerMap = await buildLedgerMap({ businessId, asOfDate, splitAt: fiscalYear.startDate, rules, accounts });
     const ZERO = { debit: 0, credit: 0 };
 
     let priorEarnings = 0;
+    let priorLandlords = 0; // earlier years' rent less costs: landlords' money, so not the company's earnings
     const rows = accounts
       .map((account) => {
         const isPnl = account.type === "income" || account.type === "expense";
         const totals = ledgerMap.get(String(account._id));
         if (isPnl) {
-          const prior = deriveRowBalance(account, totals?.prior || ZERO, { useStoredBalanceFallback: false });
-          priorEarnings += (account.type === "income" ? 1 : -1) * Number(prior.netBalance || 0);
+          const all = Number(totals?.prior.credit || 0) - Number(totals?.prior.debit || 0);
+          const own = rules.selfManaging ? all : Number(totals?.own.prior.credit || 0) - Number(totals?.own.prior.debit || 0);
+          priorEarnings += own;
+          priorLandlords += all - own;
         }
         const ledger = (isPnl ? totals?.year : totals) || ZERO;
         const derived = deriveRowBalance(account, ledger, { useStoredBalanceFallback: false });
@@ -315,6 +293,26 @@ export const getTrialBalanceReport = async (req, res, next) => {
         netBalance: priorEarnings,
         debitBalance: priorEarnings < 0 ? -priorEarnings : 0,
         creditBalance: priorEarnings > 0 ? priorEarnings : 0,
+        balanceSource: "computed-prior-years",
+        isComputed: true,
+      });
+    }
+
+    priorLandlords = round2(priorLandlords);
+    if (priorLandlords) {
+      const [debit, credit] = priorLandlords < 0 ? [-priorLandlords, 0] : [0, priorLandlords];
+      rows.push({
+        _id: "landlord-money",
+        code: "LL",
+        name: `Landlords' rent less costs (before ${fiscalYear.label})`,
+        type: "liability",
+        group: "liabilities",
+        subGroup: "Current Liabilities",
+        debit,
+        credit,
+        netBalance: priorLandlords,
+        debitBalance: debit,
+        creditBalance: credit,
         balanceSource: "computed-prior-years",
         isComputed: true,
       });
@@ -385,21 +383,19 @@ export const getIncomeStatementReport = async (req, res, next) => {
       type: { $in: ["income", "expense"] },
     };
 
-    const [accounts, ledgerMap, company] = await Promise.all([
+    const [accounts, company] = await Promise.all([
       ChartOfAccount.find(accountQuery).sort({ code: 1 }).lean(),
-      buildLedgerMap({ businessId, startDate, endDate, propertyId: scopePropertyId, dimensions: Object.keys(tagScope).length ? tagScope : null }),
       Company.findById(businessId, { modules: 1, companyMode: 1 }).lean(),
     ]);
-
-    const selfManaging = isSelfManagingLandlordCompany(company);
-    const incomeClassifier = selfManaging ? isSelfManagingLandlordIncomeAccount : isOperatingIncomeAccount;
-    const expenseClassifier = selfManaging ? isSelfManagingLandlordExpenseAccount : isOperatingExpenseAccount;
+    const rules = await getProfitRules(businessId, company);
+    const { selfManaging } = rules;
+    const ledgerMap = await buildLedgerMap({ businessId, startDate, endDate, propertyId: scopePropertyId, dimensions: Object.keys(tagScope).length ? tagScope : null, rules, accounts });
 
     const incomeRows = [];
     const expenseRows = [];
 
     for (const account of accounts) {
-      const ledger = ledgerMap.get(String(account._id)) || { debit: 0, credit: 0 };
+      const ledger = ledgerMap.get(String(account._id))?.own || { debit: 0, credit: 0 };
       const derived = deriveRowBalance(account, ledger, { useStoredBalanceFallback: false });
       const amount = round2(Number(derived.netBalance || 0));
       if (Math.abs(amount) < 0.00001) continue;
@@ -415,8 +411,7 @@ export const getIncomeStatementReport = async (req, res, next) => {
         balanceSource: derived.source,
       };
 
-      if (account.type === "income" && incomeClassifier(account)) incomeRows.push(row);
-      if (account.type === "expense" && expenseClassifier(account)) expenseRows.push(row);
+      (account.type === "income" ? incomeRows : expenseRows).push(row);
     }
 
     const incomeSections = buildSectionBuckets(incomeRows);
@@ -490,35 +485,41 @@ export const getBalanceSheetReport = async (req, res, next) => {
     // Earnings, from it is Current Year Earnings. Both are worked out here, not posted (as Xero and
     // QuickBooks do), so closing a year never needs a closing journal.
     const [company, accounts] = await Promise.all([
-      Company.findById(businessId).select("fiscalStartMonth").lean(),
+      Company.findById(businessId).select("fiscalStartMonth companyMode").lean(),
       ChartOfAccount.find({
         business: businessId,
         isPosting: { $ne: false },
         isHeader: { $ne: true },
         type: { $in: ["asset", "liability", "equity", "income", "expense"] },
-        // Memo-only accounts (e.g. 2199 — see confirmNonCashDirectToLandlordReceipt) exist purely
-        // to keep a journal group's own debit=credit balance intact; they carry no real economic
-        // position of the company's own and never belong on its Balance Sheet.
-        subGroup: { $ne: "Memo Accounts" },
       })
         .sort({ code: 1 })
         .lean(),
     ]);
     const fiscalYear = fiscalYearOf(asOfDate, fiscalStartMonthIndex(company));
-    const ledgerMap = await buildLedgerMap({ businessId, asOfDate, splitAt: fiscalYear.startDate });
+    const rules = await getProfitRules(businessId, company);
+    const ledgerMap = await buildLedgerMap({ businessId, asOfDate, splitAt: fiscalYear.startDate, rules, accounts });
 
     const assetRows = [];
     const liabilityRows = [];
     const equityRows = [];
     let currentEarnings = 0;
     let priorEarnings = 0;
+    // Landlords' rent less their costs and what their statements have already taken. It is owed to them, so it
+    // is one liability here instead of profit, with the accounts that only track it folded in.
+    let dueToLandlords = 0;
 
     for (const account of accounts) {
-      const ledger = ledgerMap.get(String(account._id)) || { debit: 0, credit: 0 };
+      const totals = ledgerMap.get(String(account._id));
+      const isPnl = account.type === "income" || account.type === "expense";
+      if (!rules.selfManaging && totals && (isPnl || isPassThroughAccount(account))) {
+        dueToLandlords += totals.credit - totals.debit - (isPnl ? totals.own.credit - totals.own.debit : 0);
+        if (!isPnl) continue;
+      } else if (account.subGroup === "Memo Accounts") continue;
+      const ledger = (isPnl && !rules.selfManaging ? totals?.own : totals) || { debit: 0, credit: 0 };
       const derived = deriveRowBalance(account, ledger, { useStoredBalanceFallback: false });
       const signedAmount = round2(derived.netBalance);
 
-      if (account.type === "income" || account.type === "expense") {
+      if (isPnl) {
         const prior = round2(deriveRowBalance(account, ledger.prior || { debit: 0, credit: 0 }, { useStoredBalanceFallback: false }).netBalance);
         const sign = account.type === "income" ? 1 : -1;
         currentEarnings += sign * signedAmount;
@@ -544,6 +545,23 @@ export const getBalanceSheetReport = async (req, res, next) => {
       if (account.type === "asset") assetRows.push(row);
       if (account.type === "liability") liabilityRows.push(row);
       if (account.type === "equity") equityRows.push(row);
+    }
+
+    dueToLandlords = round2(dueToLandlords);
+    if (dueToLandlords) {
+      liabilityRows.push({
+        _id: "landlord-money",
+        code: "LL",
+        name: "Due to landlords, not yet on a statement",
+        type: "liability",
+        group: "liabilities",
+        subGroup: "Current Liabilities",
+        amount: dueToLandlords,
+        netBalance: dueToLandlords,
+        isAbnormalBalance: false,
+        balanceSource: "computed",
+        isComputed: true,
+      });
     }
 
     // currentEarnings ran to the as-of date across all years; take the prior years out of it
@@ -1320,6 +1338,13 @@ export const getTenantPaidBalanceReport = async (req, res, next) => {
   }
 };
 
+// One receipt often covers rent, a deposit and fees together: only the rent, utilities and rent paid ahead count.
+const rentReceivedExpr = {
+  $subtract: ["$amount", {
+    $add: ["deposit", "latePenalty", "other"].map((key) => ({ $ifNull: [`$allocationSummary.${key}`, 0] })),
+  }],
+};
+
 export const getPropertyIncomeSummaryReport = async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
@@ -1415,7 +1440,7 @@ export const getPropertyIncomeSummaryReport = async (req, res, next) => {
         {
           $group: {
             _id: "$_propertyId",
-            totalCollected: { $sum: "$amount" },
+            totalCollected: { $sum: rentReceivedExpr },
             paymentCount: { $sum: 1 },
           },
         },
@@ -1656,18 +1681,8 @@ export const getCashFlowReport = async (req, res, next) => {
     openingEndDate.setDate(openingEndDate.getDate() - 1);
     openingEndDate.setHours(23, 59, 59, 999);
 
-    const debitExpr = {
-      $cond: [{ $gt: ["$debit", 0] }, "$debit", {
-        $cond: [{ $eq: [{ $toLower: { $ifNull: ["$direction", ""] } }, "debit"] }, { $ifNull: ["$amount", 0] }, 0],
-      }],
-    };
-    const creditExpr = {
-      $cond: [{ $gt: ["$credit", 0] }, "$credit", {
-        $cond: [{ $eq: [{ $toLower: { $ifNull: ["$direction", ""] } }, "credit"] }, { $ifNull: ["$amount", 0] }, 0],
-      }],
-    };
-
-    const cashOnlyMatch = { status: "approved", category: { $ne: "REVERSAL" } };
+    // A reversal counts on the day it is made, so a past month always matches its Balance Sheet
+    const cashOnlyMatch = { status: { $in: REPORT_LEDGER_STATUSES } };
     const [openingAgg, cashByGroup] = await Promise.all([
       FinancialLedgerEntry.aggregate([
         { $match: { business: businessOid, accountId: { $in: cashAccountIds }, ...cashOnlyMatch, transactionDate: { $lte: openingEndDate } } },
@@ -1867,7 +1882,7 @@ export const getMRITaxSummaryReport = async (req, res, next) => {
             year: { $year: "$paymentDate" },
             month: { $month: "$paymentDate" },
           },
-          grossRent: { $sum: "$amount" },
+          grossRent: { $sum: rentReceivedExpr },
           receiptCount: { $sum: 1 },
         },
       },
@@ -2000,7 +2015,7 @@ export const getARAgingReport = async (req, res, next) => {
       TenantInvoice.find({
         business: businessId,
         status: { $in: ["pending", "partially_paid"] },
-        dueDate: { $lte: asOf },
+        invoiceDate: { $lte: asOf }, // bills not due yet belong under Current
         ...(propertyFilterIds ? { property: { $in: propertyFilterIds } } : {}),
       })
         .populate("tenant", "tenantName name email phone")
@@ -2203,13 +2218,27 @@ export const getAPAgingReport = async (req, res, next) => {
 
 // ─── Accounts dashboard ──────────────────────────────────────────────────────
 // Every figure on the Financial Accounts dashboard in one call, counted the same way as the reports
-// it links to (see services/accountsDashboardService.js).
+// it links to (see services/accountsDashboardService.js). Figures need access to financial reports; each
+// to-do item needs access to the page it opens.
+const sharedAccountsDashboard = createSharedResultCache();
+
 export const getAccountsDashboard = async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
     if (!businessId) return next(createError(400, "Missing business"));
-    const data = await buildAccountsDashboard(businessId, { months: req.query.months });
-    return res.status(200).json({ success: true, ...data });
+    const company = await attachResolvedCompany(req);
+    const { todo, ...figures } = await sharedAccountsDashboard(
+      String(businessId),
+      () => buildAccountsDashboard(businessId),
+      { refresh: req.query.refresh === "1" },
+    );
+    const can = (resource) =>
+      hasCompanyActionPermission({ user: req.user, company, moduleKey: resource === "receipts" ? "propertyManagement" : "accounts", resource, action: "view" });
+    return res.status(200).json({
+      success: true,
+      ...(can("financialReports") ? figures : { restricted: true }),
+      todo: todo.filter((item) => can(item.resource)),
+    });
   } catch (error) {
     next(error);
   }
@@ -2272,7 +2301,7 @@ export const getTrialBalanceExceptions = async (req, res, next) => {
           lastEntry: row.lastEntry,
         });
       }
-      if (!isDebitNormal && netBal > 1) {
+      if (!isDebitNormal && acc.type !== "equity" && netBal > 1) {
         exceptions.push({
           severity: "warning",
           flag: "abnormal_debit_balance",
@@ -2332,32 +2361,18 @@ export const getFinancialRatios = async (req, res, next) => {
     const businessId = resolveBusinessId(req);
     if (!businessId) return next(createError(400, "Business required"));
 
-    const bizId = new mongoose.Types.ObjectId(String(businessId));
     // Defaults to today, end of day — same default the Balance Sheet's own asOfDate uses. Without
     // this, a future-dated posting (an accrual, a scheduled journal) would count here but not on the
     // Balance Sheet, so Total Equity/Assets/Liabilities computed on this page could silently drift
     // out of reconciliation with the authoritative statement for the exact same company.
     const asOfDate = normalizeDate(req.query.asOfDate, true);
 
-    // Get per-account net balances — use REPORT_LEDGER_STATUSES so reversed
-    // originals and their corrections net to zero before ratio calculation.
-    const [rows, accounts] = await Promise.all([
-      FinancialLedgerEntry.aggregate([
-        { $match: { business: bizId, status: { $in: REPORT_LEDGER_STATUSES }, transactionDate: { $lte: asOfDate } } },
-        {
-          $group: {
-            _id: "$accountId",
-            totalDebit: { $sum: "$debit" },
-            totalCredit: { $sum: "$credit" },
-          },
-        },
-        { $addFields: { netBalance: { $subtract: ["$totalDebit", "$totalCredit"] } } },
-      ]).allowDiskUse(true),
-      ChartOfAccount.find({ business: bizId }, {
-        _id: 1, type: 1, group: 1, subGroup: 1,
-      }).lean(),
+    const [company, accounts] = await Promise.all([
+      Company.findById(businessId).select("companyMode").lean(),
+      ChartOfAccount.find({ business: businessId }).select("code name type subGroup").lean(),
     ]);
-    const accMap = new Map(accounts.map((a) => [String(a._id), a]));
+    const rules = await getProfitRules(businessId, company);
+    const ledgerMap = await buildLedgerMap({ businessId, asOfDate, rules, accounts });
 
     // Matched by exact sub-group name (see accountingClassificationService.js's SUBGROUP_OPTIONS_BY_TYPE
     // for the canonical list) — not a loose "contains the word current" substring check, which silently
@@ -2369,35 +2384,42 @@ export const getFinancialRatios = async (req, res, next) => {
     let currentAssets = 0, nonCurrentAssets = 0;
     let currentLiabilities = 0, nonCurrentLiabilities = 0;
     let totalEquity = 0, totalIncome = 0, totalExpenses = 0;
-    let totalRevenue = 0, costOfRevenue = 0;
+    let totalRevenue = 0, costOfRevenue = 0, dueToLandlords = 0;
 
-    for (const row of rows) {
-      const acc = accMap.get(String(row._id));
-      if (!acc) continue;
-      const net = row.netBalance;
+    for (const acc of accounts) {
+      const totals = ledgerMap.get(String(acc._id));
+      if (!totals) continue;
+      const isPnl = acc.type === "income" || acc.type === "expense";
+      const own = isPnl && !rules.selfManaging ? totals.own : totals;
+      const net = own.debit - own.credit;
+      // Landlords' money is a debt, as on the Balance Sheet
+      if (!rules.selfManaging && isPassThroughAccount(acc)) { dueToLandlords -= net; continue; }
+      if (isPnl) dueToLandlords += (totals.credit - totals.debit) + net;
       const sg = String(acc.subGroup || "").toLowerCase();
 
       if (acc.type === "asset") {
         if (CURRENT_ASSET_SUBGROUPS.has(sg)) currentAssets += net;
         else nonCurrentAssets += net;
       } else if (acc.type === "liability") {
-        if (CURRENT_LIABILITY_SUBGROUPS.has(sg)) currentLiabilities += Math.abs(net);
-        else nonCurrentLiabilities += Math.abs(net);
+        if (CURRENT_LIABILITY_SUBGROUPS.has(sg)) currentLiabilities -= net;
+        else nonCurrentLiabilities -= net;
       } else if (acc.type === "equity") {
-        totalEquity += Math.abs(net);
+        totalEquity -= net;
       } else if (acc.type === "income") {
         // Every income subgroup in this system's chart taxonomy ("Rental Income", "Commission
         // Income", "Car Wash Income", "Operating Income", "Other Income") is operating revenue —
         // none of them are literally named "Revenue" or "Sales", so a substring check against those
         // words matched nothing and left totalRevenue at 0 for every real company, which made Gross
         // Margin and Net Margin show "N/A" even when the company clearly had income.
-        totalIncome += Math.abs(net);
-        totalRevenue += Math.abs(net);
+        totalIncome -= net;
+        totalRevenue -= net;
       } else if (acc.type === "expense") {
-        totalExpenses += Math.abs(net);
-        if (sg.includes("cost") || sg.includes("cogs")) costOfRevenue += Math.abs(net);
+        totalExpenses += net;
+        if (sg.includes("cost") || sg.includes("cogs")) costOfRevenue += net;
       }
     }
+
+    currentLiabilities += dueToLandlords;
 
     const totalAssets = currentAssets + nonCurrentAssets;
     const netIncome = totalIncome - totalExpenses;
@@ -2526,7 +2548,7 @@ export const getLiabilitySubledger = async (req, res, next) => {
 
       const rows = agg
         .map((r) => ({ propertyId: r._id, balance: round2(r.credit - r.debit) }))
-        .filter((r) => r.balance > 0.005 && r.propertyId);
+        .filter((r) => Math.abs(r.balance) > 0.005);
 
       const total = round2(rows.reduce((s, r) => s + r.balance, 0));
       if (!rows.length) return res.json({ success: true, tab, accountCode, accountName: account.name, total: 0, groups: [] });
@@ -2559,8 +2581,8 @@ export const getLiabilitySubledger = async (req, res, next) => {
           const refs  = Array.isArray(prop?.landlords) ? prop.landlords : [];
           const primary = refs.find((l) => l.isPrimary && l.landlordId) || refs.find((l) => l.landlordId);
           return {
-            propertyId:   String(r.propertyId),
-            propertyName: prop?.propertyName || "Unknown Property",
+            propertyId:   String(r.propertyId || "none"),
+            propertyName: prop?.propertyName || "Not linked to a property",
             propertyCode: prop?.propertyCode || "",
             landlordName: primary?.landlordId ? (landlordMap.get(String(primary.landlordId)) || "") : "",
             balance:      r.balance,
@@ -2596,7 +2618,7 @@ export const getLiabilitySubledger = async (req, res, next) => {
           sourceType: r.sourceTransactionType || "",
           propertyId: r.property,
         }))
-        .filter((r) => r.balance > 0.005);
+        .filter((r) => Math.abs(r.balance) > 0.005);
 
       const total = round2(rows.reduce((s, r) => s + r.balance, 0));
       if (!rows.length) return res.json({ success: true, tab, accountCode, accountName: account.name, total: 0, groups: [] });
@@ -2680,7 +2702,7 @@ export const getLiabilitySubledger = async (req, res, next) => {
 
       const rows = agg
         .map((r) => ({ sourceId: r._id, balance: round2(r.credit - r.debit), date: r.transactionDate, sourceType: r.sourceTransactionType || "" }))
-        .filter((r) => r.balance > 0.005);
+        .filter((r) => Math.abs(r.balance) > 0.005);
 
       const total = round2(rows.reduce((s, r) => s + r.balance, 0));
       if (!rows.length) return res.json({ success: true, tab, accountCode, accountName: account.name, total: 0, groups: [] });
@@ -2723,7 +2745,7 @@ export const getLiabilitySubledger = async (req, res, next) => {
         g.rows.push({
           sourceId:    String(r.sourceId),
           voucherNo:   v?.voucherNo   || "—",
-          narration:   v?.narration   || "",
+          narration:   v?.narration   || (r.sourceType === "tax_remittance" ? "Paid to KRA" : ""),
           vendor:      v?.serviceProvider?.name || "",
           property:    v?.property?.propertyName || "",
           grossAmount: round2(Math.abs(Number(v?.amount    || 0))),
@@ -2776,7 +2798,7 @@ export const getLiabilitySubledger = async (req, res, next) => {
 
       const rows = agg
         .map((r) => ({ tenantId: r._id, balance: round2(r.credit - r.debit), propertyId: r.property }))
-        .filter((r) => r.balance > 0.005 && r.tenantId);
+        .filter((r) => Math.abs(r.balance) > 0.005);
 
       const total = round2(rows.reduce((s, r) => s + r.balance, 0));
       if (!rows.length) return res.json({ success: true, tab, accountCode, accountName: account.name, total: 0, groups: [] });
@@ -2827,7 +2849,7 @@ export const getLiabilitySubledger = async (req, res, next) => {
 
         const row = {
           tenantId:   String(r.tenantId),
-          tenantName: tenant?.name || "Unknown Tenant",
+          tenantName: tenant?.name || "Not linked to a tenant",
           unitNumber: tenant?.unit?.unitNumber || "",
           balance:    r.balance,
         };
@@ -2870,7 +2892,7 @@ export const getLiabilitySubledger = async (req, res, next) => {
           sourceId: r._id, balance: round2(r.credit - r.debit), date: r.transactionDate,
           notes: r.notes || "", sourceType: r.sourceTransactionType || "", propertyId: r.property,
         }))
-        .filter((r) => r.balance > 0.005);
+        .filter((r) => Math.abs(r.balance) > 0.005);
 
       const total = round2(rows.reduce((s, r) => s + r.balance, 0));
       if (!rows.length) return res.json({ success: true, tab, accountCode, accountName: account.name, total: 0, groups: [] });

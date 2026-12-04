@@ -980,7 +980,12 @@ async function startServer() {
 
     // Cron jobs must only run on one worker. PM2 sets NODE_APP_INSTANCE per worker (0, 1, 2…).
     // Without this guard all workers fire simultaneously → duplicate invoices/emails.
-    const isPrimaryWorker = !process.env.NODE_APP_INSTANCE || process.env.NODE_APP_INSTANCE === "0";
+    // Without PM2 they run only in production: a developer's own server usually points at the live
+    // database, and would run the same billing, emails and SMS a second time. RUN_CRONS=true forces them on.
+    const isPrimaryWorker = process.env.NODE_APP_INSTANCE
+      ? process.env.NODE_APP_INSTANCE === "0"
+      : isProduction || process.env.RUN_CRONS === "true";
+    if (!isPrimaryWorker && !process.env.NODE_APP_INSTANCE) console.log("[Cron] Scheduled jobs are off on this machine (set RUN_CRONS=true to run them)");
 
     if (isPrimaryWorker) {
     // ── Monthly billing cron ────────────────────────────────────────────────

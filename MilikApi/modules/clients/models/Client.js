@@ -57,7 +57,9 @@ const taxBehaviourSchema = new mongoose.Schema(
 const termsSchema = new mongoose.Schema(
   {
     currency:               { type: String, trim: true, uppercase: true, default: "KES" },
-    paymentTermsDays:       { type: Number, default: 30, min: 0 },
+    // null = use the company default (Billing Settings). Type: see services/clientPaymentTerms.js
+    paymentTermsDays:       { type: Number, default: null, min: 0 },
+    paymentTermsType:       { type: String, enum: ["net", "eom", "day_next_month", "day_this_month"], default: "net" },
     creditLimit:            { type: Number, default: 0, min: 0 }, // 0 = no limit
     preferredPaymentMethod: { type: String, trim: true, default: "" },
   },

@@ -2,7 +2,7 @@ import AuditLog from "../models/AuditLog.js";
 
 const toId = (value) => (value?._id || value ? String(value?._id || value) : "");
 
-const getActorName = (user = {}) =>
+export const getActorName = (user = {}) =>
   [user?.surname, user?.otherNames].filter(Boolean).join(" ").trim() ||
   user?.name ||
   user?.email ||

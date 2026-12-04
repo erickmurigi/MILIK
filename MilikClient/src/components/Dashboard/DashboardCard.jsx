@@ -45,20 +45,6 @@ export const DashboardLinkButton = ({ onClick, children = "View All →" }) => (
   </button>
 );
 
-/** A grid of icon + label shortcuts. links: [{ label, to, Icon }] */
-export const DashboardQuickAccess = ({ links, onNavigate }) => (
-  <div className="grid grid-cols-2 gap-px bg-slate-100">
-    {links.map(({ label, to, Icon }) => (
-      <button key={to} type="button" onClick={() => onNavigate(to)} className="flex items-center gap-1.5 bg-white px-2 py-1.5 text-left hover:bg-[#F1F6F3]">
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center bg-[#0B3B2E]/10 text-[10px] text-[#0B3B2E]">
-          <Icon />
-        </span>
-        <span className="truncate text-[11px] font-bold text-slate-800" title={label}>{label}</span>
-      </button>
-    ))}
-  </div>
-);
-
 /** Label (+ optional inline note) on the left, one line, a figure on the right. rows: [{ label, note, value, tone }] with tone "good" | "warn" | undefined */
 export const DashboardSummaryRows = ({ rows, loading }) => (
   <div className="divide-y divide-slate-100">

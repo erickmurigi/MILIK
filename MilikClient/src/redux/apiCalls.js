@@ -34,7 +34,6 @@ export * from "./apiCalls/costCentres";
 export * from "./apiCalls/landlordStandingOrders";
 export * from "./apiCalls/landlordAdvancements";
 export * from "./apiCalls/statements";
-export * from "./apiCalls/dashboard";
 export * from "./apiCalls/journalEntries";
 export * from "./apiCalls/financialReports";
 export * from "./apiCalls/propertyLedger";

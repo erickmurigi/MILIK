@@ -737,7 +737,6 @@ const Statements = () => {
         signal: controller.signal,
         params: {
           property: selectedPropertyId,
-          ...(landlordId ? { landlord: landlordId } : {}),
           limit: 3,
         },
       })

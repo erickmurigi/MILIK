@@ -22,6 +22,7 @@ import { DisputesPanel, PromisesPanel, DunningLogPanel, LateInterestPanel } from
 import ClientTimelineTab, { SendSmsModal } from '../../components/Clients/ClientTimelineTab';
 import ClientContractsPanel from '../../components/Clients/Billing/ClientContractsPanel';
 import ClientInvoicesPanel from '../../components/Clients/Billing/ClientInvoicesPanel';
+import { describePaymentTerms } from '../../utils/paymentTerms';
 
 const detailCache = createListCache(); // clientId -> { client, summary }
 
@@ -190,7 +191,7 @@ const OverviewTab = ({ client, summary }) => {
         </Section>
         <Section title="Commercial terms">
           <KV label="Currency">{terms.currency}</KV>
-          <KV label="Payment terms">{terms.paymentTermsDays != null ? `${terms.paymentTermsDays} days` : ''}</KV>
+          <KV label="Payment terms">{terms.paymentTermsDays != null ? describePaymentTerms({ days: terms.paymentTermsDays, type: terms.paymentTermsType }) : 'Company default'}</KV>
           <KV label="Credit limit">{terms.creditLimit ? `KES ${money(terms.creditLimit)}` : 'No limit'}</KV>
           <KV label="Preferred method">{terms.preferredPaymentMethod ? methodLabel(terms.preferredPaymentMethod) : ''}</KV>
           <KV label="Account manager">{userName(client.accountManager)}</KV>

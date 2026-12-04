@@ -8,7 +8,10 @@ import ClientsShell from './ClientsShell';
 import CurrencyInput from '../../components/common/CurrencyInput';
 import Spinner from '../../components/common/Spinner';
 import { Section, labelClass, inputClass, textareaClass, footerBtn, footerPrimary, barBtn } from '../../components/Clients/Billing/BillingUi';
-import { invalidateBillingSettings } from '../../components/Clients/Billing/billingShared';
+import { invalidateBillingSettings, todayIso } from '../../components/Clients/Billing/billingShared';
+import { fmtDate } from '../../utils/dates';
+import PaymentTermsField from '../../components/Clients/Billing/PaymentTermsField';
+import { computeDueDateIso } from '../../utils/paymentTerms';
 import { billingApi, contractsApi, apiError } from '../../services/clientsBillingApi';
 
 const FORM_ID = 'client-billing-settings';
@@ -31,7 +34,9 @@ const toForm = (s = {}) => ({
   maxDiscountWithoutApproval: s.maxDiscountWithoutApproval ?? '',
   escalationRequiresApproval: Boolean(s.escalationRequiresApproval),
   billingRunPostsAsDraft: Boolean(s.billingRunPostsAsDraft),
+  emailScheduledInvoices: Boolean(s.emailScheduledInvoices),
   defaultPaymentTermsDays: String(s.defaultPaymentTermsDays ?? 30),
+  defaultPaymentTermsType: s.defaultPaymentTermsType || 'net',
   invoicePrefix: s.invoicePrefix || 'CINV',
   creditNotePrefix: s.creditNotePrefix || 'CN',
   debitNotePrefix: s.debitNotePrefix || 'DN',
@@ -80,6 +85,7 @@ const BillingSettings = () => {
         approvalThreshold: form.approvalThreshold === '' ? null : Number(form.approvalThreshold),
         maxDiscountWithoutApproval: form.maxDiscountWithoutApproval === '' ? null : Number(form.maxDiscountWithoutApproval),
         defaultPaymentTermsDays: Number(form.defaultPaymentTermsDays || 0),
+        defaultPaymentTermsType: form.defaultPaymentTermsType || 'net',
       };
       const res = await billingApi.updateSettings(payload);
       invalidateBillingSettings();
@@ -136,16 +142,22 @@ const BillingSettings = () => {
 
             <Section title="Billing">
               <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-                <div>
-                  <label className={labelClass}>Default payment terms (days)</label>
-                  <input className={inputClass} inputMode="numeric" value={form.defaultPaymentTermsDays} onChange={(e) => setForm((f) => ({ ...f, defaultPaymentTermsDays: e.target.value.replace(/[^0-9]/g, '') }))} />
-                </div>
+                <PaymentTermsField
+                  label="Default invoice due date"
+                  value={{ days: form.defaultPaymentTermsDays, type: form.defaultPaymentTermsType }}
+                  onChange={(t) => setForm((f) => ({ ...f, defaultPaymentTermsDays: t.days, defaultPaymentTermsType: t.type }))}
+                />
                 <div className="flex items-end">
                   <label className="inline-flex h-7 items-center gap-1.5 text-xs font-bold text-slate-900">
                     <input type="checkbox" className="accent-[#0B3B2E]" checked={form.billingRunPostsAsDraft} onChange={set('billingRunPostsAsDraft')} />
                     Billing runs create drafts
                   </label>
                 </div>
+                <p className="col-span-2 text-[11px] text-slate-500">Used for every client invoice unless the client or contract has its own payment terms. Today's invoice would be due {fmtDate(computeDueDateIso(todayIso(), { days: Number(form.defaultPaymentTermsDays || 0), type: form.defaultPaymentTermsType }))}.</p>
+                <label className="col-span-2 inline-flex h-7 items-center gap-1.5 text-xs font-bold text-slate-900" title="Invoices from scheduled (auto-bill) contracts are emailed to the client as soon as they are raised. Off: you review them, then press Email invoices on the run.">
+                  <input type="checkbox" className="accent-[#0B3B2E]" checked={form.emailScheduledInvoices && !form.billingRunPostsAsDraft} disabled={form.billingRunPostsAsDraft} onChange={set('emailScheduledInvoices')} />
+                  Email scheduled invoices to clients automatically
+                </label>
                 <div className="col-span-2 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
                   <button type="button" className={barBtn} onClick={runEscalations} disabled={escalating}><FaSyncAlt size={10} /> {escalating ? 'Running…' : 'Run due escalations now'}</button>
                   <span className="text-[11px] text-slate-500">Escalations also run automatically every day.</span>

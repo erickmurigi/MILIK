@@ -72,7 +72,7 @@ import { hasCompanyPermission } from "../../utils/permissions";
 import { printTabularList } from "../../utils/printList";
 import { printDocument, formatMoney as formatPrintMoney } from "../../utils/printKit";
 import { isCashbookAccount } from "../../utils/cashbookUtils";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
 import { useTerm } from "../../hooks/useTerm";
 import AppSelect from "../../components/common/AppSelect";
@@ -379,6 +379,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
     to: "",
   };
 
+  useArrivalFilters(tabRoute, location.state?.listFilters, (f) => ({ appliedFilters: { ...initialFilters, ...f } }));
   const [appliedFilters, setAppliedFilters] = useTabState(`${tabRoute}:appliedFilters`, initialFilters);
   const [draftFilters, setDraftFilters] = useState(appliedFilters);
   const setFilter = (key) => (e) => setDraftFilters((prev) => ({ ...prev, [key]: e.target.value }));
@@ -1879,6 +1880,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
                   { value: "active", label: "Active" },
                   { value: "confirmed", label: "Confirmed" },
                   { value: "pending", label: "Pending" },
+                  { value: "unposted", label: "Unposted" },
                   { value: "reversed", label: "Reversed" },
                   { value: "all", label: "All" },
                 ]}

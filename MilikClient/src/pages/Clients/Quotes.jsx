@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
 import {
-  FaCheck, FaEdit, FaEye, FaFileContract, FaFileInvoice, FaPaperPlane, FaPlus, FaPrint, FaSearch, FaTimes, FaTimesCircle,
+  FaCheck, FaCheckDouble, FaEdit, FaEnvelope, FaEye, FaFileContract, FaFileInvoice, FaPlus, FaPrint, FaSearch, FaTimes, FaTimesCircle,
 } from 'react-icons/fa';
 import ClientsShell from './ClientsShell';
 import ListToolbar from '../../components/common/ListToolbar';
@@ -15,7 +15,7 @@ import PaginationBar from '../../components/PaginationBar';
 import useDebounce from '../../hooks/useDebounce';
 import { ConvertToContractModal, ConvertToInvoiceModal } from '../../components/Clients/Billing/QuoteModals';
 import { Chip, ReasonModal, SentTags, StatusPill, cell, cellLast, numCell, iconBtn, iconBtnDanger } from '../../components/Clients/Billing/BillingUi';
-import { PAGE_SIZES, QUOTE_STATUS_OPTIONS, daysUntil, invalidateList, money, useBillingClients, useBillingSettings, useServerList } from '../../components/Clients/Billing/billingShared';
+import { PAGE_SIZES, QUOTE_STATUS_OPTIONS, daysUntil, invalidateList, money, useBillingClients, useServerList } from '../../components/Clients/Billing/billingShared';
 import { quotesApi, apiError } from '../../services/clientsBillingApi';
 import { fmtDate } from '../../utils/dates';
 import { hasCompanyPermission } from '../../utils/permissions';
@@ -26,10 +26,9 @@ const Quotes = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canCreate = hasCompanyPermission(user, company, 'clients', 'create');
-  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit');
+  const canCreate = hasCompanyPermission(user, company, 'clients', 'create', 'clients');
+  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit', 'clients');
   const { options: clientOptions } = useBillingClients(businessId);
-  const { settings } = useBillingSettings();
 
   const [searchInput, setSearchInput] = useTabState('/clients/quotes:searchInput', '');
   const search = useDebounce(searchInput.trim(), 400);
@@ -69,7 +68,6 @@ const Quotes = () => {
     try { await quotesApi.pdf(q._id, { preview: true, number: q.quoteNumber }); } catch (err) { toast.error(apiError(err, 'Could not open the quote')); }
   };
   const openValue = useMemo(() => rows.filter((q) => ['draft', 'sent'].includes(q.status)).reduce((s, q) => s + Number(q.total || 0), 0), [rows]);
-  const terms = Number(settings?.defaultPaymentTermsDays ?? 30);
 
   return (
     <ClientsShell>
@@ -110,14 +108,14 @@ const Quotes = () => {
           tableFixed
           minWidth={980}
           onRowClick={openQuote}
-          actionsWidth="170px"
+          actionsWidth="195px"
           renderRow={(q) => {
             const left = daysUntil(q.validUntil);
             const open = ['draft', 'sent'].includes(q.status);
             return (
               <>
                 <td className={cell}>
-                  <span className="font-bold text-[#0B3B2E]">{q.quoteNumber}</span><SentTags emailAt={q.sentAt} />
+                  <span className="font-bold text-[#0B3B2E]">{q.quoteNumber}</span><SentTags emailAt={q.emailedAt} />
                   <span className="block text-[10px] font-semibold uppercase text-slate-500">{q.kind === 'proforma' ? 'Proforma' : 'Quote'}</span>
                 </td>
                 <td className={cell}><span className="block truncate font-semibold text-slate-900">{q.client?.name || '—'}</span></td>
@@ -144,7 +142,8 @@ const Quotes = () => {
               <div className="flex justify-end gap-0.5">
                 <button type="button" className={iconBtn} title={open && canEdit ? 'Edit' : 'View'} onClick={() => openQuote(q)}>{open && canEdit ? <FaEdit size={12} /> : <FaEye size={12} />}</button>
                 <button type="button" className={iconBtn} title="Print / PDF" onClick={() => print(q)}><FaPrint size={12} /></button>
-                {open && canEdit && <button type="button" className={iconBtn} title="Mark sent" onClick={() => act(() => quotesApi.send(q._id), `${q.quoteNumber} marked sent`)}><FaPaperPlane size={12} /></button>}
+                {open && canEdit && <button type="button" className={iconBtn} title="Email to client" onClick={() => setModal({ kind: 'email', quote: q })}><FaEnvelope size={12} /></button>}
+                {q.status === 'draft' && canEdit && <button type="button" className={iconBtn} title="Mark as sent without emailing" onClick={() => act(() => quotesApi.markSent(q._id), `${q.quoteNumber} marked sent`)}><FaCheckDouble size={12} /></button>}
                 {open && canEdit && <button type="button" className={iconBtn} title="Accept" onClick={() => act(() => quotesApi.accept(q._id), `${q.quoteNumber} accepted`)}><FaCheck size={12} /></button>}
                 {convertible && canCreate && !q.convertedContract && <button type="button" className={iconBtn} title="Convert to contract" onClick={() => setModal({ kind: 'contract', quote: q })}><FaFileContract size={12} /></button>}
                 {convertible && canCreate && !q.convertedInvoice && <button type="button" className={iconBtn} title="Convert to invoice" onClick={() => setModal({ kind: 'invoice', quote: q })}><FaFileInvoice size={12} /></button>}
@@ -166,12 +165,17 @@ const Quotes = () => {
         />
       </div>
 
+      {modal?.kind === 'email' && (
+        <ReasonModal title={`Email ${modal.quote.quoteNumber}`} message={`Email this ${modal.quote.kind === 'proforma' ? 'proforma' : 'quote'} with its PDF to ${modal.quote.client?.name || 'the client'}'s invoice contacts?`}
+          withReason={false} danger={false} confirmLabel="Send email"
+          onClose={() => setModal(null)} onConfirm={async () => { await act(() => quotesApi.send(modal.quote._id), `${modal.quote.quoteNumber} emailed`); setModal(null); }} />
+      )}
       {modal?.kind === 'decline' && (
         <ReasonModal title={`Decline ${modal.quote.quoteNumber}`} message="Record why the client declined." confirmLabel="Mark declined"
           onClose={() => setModal(null)} onConfirm={async (reason) => { await act(() => quotesApi.decline(modal.quote._id, reason), 'Quote declined'); setModal(null); }} />
       )}
-      {modal?.kind === 'contract' && <ConvertToContractModal quote={modal.quote} defaultTermsDays={terms} onClose={() => setModal(null)} onDone={refresh} />}
-      {modal?.kind === 'invoice' && <ConvertToInvoiceModal quote={modal.quote} defaultTermsDays={terms} onClose={() => setModal(null)} onDone={refresh} />}
+      {modal?.kind === 'contract' && <ConvertToContractModal quote={modal.quote} onClose={() => setModal(null)} onDone={refresh} />}
+      {modal?.kind === 'invoice' && <ConvertToInvoiceModal quote={modal.quote} onClose={() => setModal(null)} onDone={refresh} />}
     </ClientsShell>
   );
 };

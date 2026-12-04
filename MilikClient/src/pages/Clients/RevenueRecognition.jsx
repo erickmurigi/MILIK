@@ -310,7 +310,7 @@ const BilledTab = () => {
 const RevenueRecognition = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
-  const canRun = hasCompanyPermission(user, company, 'clients', 'process');
+  const canRun = hasCompanyPermission(user, company, 'clients', 'process', 'clients');
   const [tab, setTab] = useTabState('/clients/revenue:tab', 'run');
   return (
     <ClientsShell>

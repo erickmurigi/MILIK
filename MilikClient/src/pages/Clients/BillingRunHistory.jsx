@@ -82,7 +82,7 @@ const RunDetail = ({ id }) => {
       <ListToolbar>
         <ListToolbar.Button variant="outline" icon={FaArrowLeft} onClick={() => navigate('/clients/billing/runs')}>Run history</ListToolbar.Button>
         <ListToolbar.Divider />
-        <Chip>{run.triggeredBy === 'cron' ? 'Scheduled run' : `Run by ${userName(run.runBy) || 'user'}`}</Chip>
+        <Chip>{run.triggeredBy === 'cron' ? 'Scheduled run' : `Run by ${userName(run.runBy) || run.runByName || 'user'}`}</Chip>
         <Chip>{fmtDateTime(run.createdAt)}</Chip>
         {canSend && unsent.length > 0 && (
           <>
@@ -121,6 +121,7 @@ const RunDetail = ({ id }) => {
             </table>
           </Section>
         )}
+        {run.emailNote && <p className="border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700">{run.emailNote}</p>}
         {(run.failures || []).length > 0 && (
           <Section title={`Not invoiced (${run.failures.length})`} bodyClass="p-0">
             <table className="w-full text-[11px]">
@@ -216,7 +217,7 @@ const RunList = () => {
             <td className={`${cell} whitespace-nowrap font-semibold text-slate-900`}>{fmtDateTime(r.createdAt)}</td>
             <td className={`${cell} text-slate-700`}>{fmtMonth(r.period)}</td>
             <td className={`${cell} text-slate-700`}>{scopeLabel(r)}<span className="block text-[10px] text-slate-500">per {r.groupBy}{r.postAsDraft ? ' · drafts' : ''}</span></td>
-            <td className={`${cell} text-slate-700`}>{r.triggeredBy === 'cron' ? 'Scheduled' : userName(r.runBy) || '—'}</td>
+            <td className={`${cell} text-slate-700`}>{r.triggeredBy === 'cron' ? 'Scheduled' : userName(r.runBy) || r.runByName || '—'}</td>
             <td className={numCell}>{r.invoiceCount}</td>
             <td className={`${numCell} font-bold text-slate-900`}>{money(r.total)}</td>
             <td className={`${numCell} ${(r.failures || []).length ? 'font-bold text-red-600' : 'text-slate-400'}`}>{(r.failures || []).length}</td>

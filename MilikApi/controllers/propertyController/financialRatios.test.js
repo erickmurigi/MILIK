@@ -4,7 +4,6 @@
 import { describe, it, expect } from "vitest";
 import { createJournalEntry, postJournalEntry } from "./journalEntries.js";
 import { getFinancialRatios } from "./financialReports.js";
-import ChartOfAccount from "../../models/ChartOfAccount.js";
 import { callController } from "../../test/callController.js";
 import { createTestCompany, createTestChartOfAccounts, createTestUser } from "../../test/factories.js";
 import { getAccountByCode } from "../../test/factories.financial.js";
@@ -16,7 +15,7 @@ describe("getFinancialRatios", () => {
     const user = await createTestUser({ company });
     const call = (fn, opts = {}) => callController(fn, { user, ...opts });
     const cash = String((await getAccountByCode(company._id, "1100"))._id);
-    const income = String((await ChartOfAccount.find({ business: company._id, type: "income", isPosting: true }).limit(1).lean())[0]._id);
+    const income = String((await getAccountByCode(company._id, "4200"))._id);
 
     const j = (await call(createJournalEntry, { body: { date: new Date(), lines: [{ account: cash, debit: 1000 }, { account: income, credit: 1000 }] } })).payload;
     await call(postJournalEntry, { params: { id: j._id } });

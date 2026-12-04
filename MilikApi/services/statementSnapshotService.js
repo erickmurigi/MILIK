@@ -602,11 +602,10 @@ export const getStatementById = async (statementId, options = {}) => {
  * @param {string} originalStatementId - ID of statement to revise
  * @param {string} userId - User creating the revision
  * @param {string} revisionReason - Reason for revision
- * @param {Object} overrides - Optional field overrides for the new statement
  *
  * @returns {Promise<Object>} New statement version with lines
  */
-export const createRevision = async (originalStatementId, userId, revisionReason, overrides = {}) => {
+export const createRevision = async (originalStatementId, userId, revisionReason) => {
   if (!originalStatementId || !userId || !revisionReason) {
     throw new Error("createRevision requires originalStatementId, userId, and revisionReason");
   }
@@ -663,9 +662,8 @@ export const createRevision = async (originalStatementId, userId, revisionReason
       entryCount: statementData.entries.length,
       originalStatementId: String(originalStatement._id),
       originalVersion: originalStatement.version,
-      ...overrides.metadata,
+      workspace: statementData.metadata || {}, // the statement's totals: processing reads the amount payable from here
     },
-    ...overrides,
   });
 
   // Create new lines
@@ -681,7 +679,11 @@ export const createRevision = async (originalStatementId, userId, revisionReason
 
   await Promise.all([
     lines.length > 0 ? LandlordStatementLine.insertMany(lines) : Promise.resolve(),
-    originalStatement.save(),
+    // Straight to the collection: the model refuses any save of an approved statement, this one included
+    LandlordStatement.collection.updateOne(
+      { _id: originalStatement._id },
+      { $set: { status: "revised", supersededByStatementId: revisedStatement._id, updatedAt: new Date() } },
+    ),
   ]);
 
   return {

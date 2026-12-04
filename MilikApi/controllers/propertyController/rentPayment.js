@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { cleanPrefix } from "../../utils/sequenceService.js";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
+import { UNPOSTED_RECEIPT_MATCH } from "../../services/pmsDashboardService.js";
 import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
 import RentPayment from "../../models/RentPayment.js";
 import User from "../../models/User.js";
@@ -3393,6 +3394,10 @@ export const getPayments = async (req, res, next) => {
       filter.postingStatus = { $ne: "failed" };
     } else if (normalizedStatus === "failed") {
       filter.postingStatus = "failed";
+    } else if (normalizedStatus === "unposted") {
+      const { $and, ...match } = UNPOSTED_RECEIPT_MATCH;
+      Object.assign(filter, match);
+      filter.$and = [...(filter.$and || []), ...$and];
     } else if (normalizedStatus === "reversed") {
       filter.isCancelled = { $ne: true };
       filter.isReversed = true;
@@ -4302,6 +4307,9 @@ export const deletePayment = async (req, res, next) => {
     if (payment.isCancelled || payment.reversalOf) {
       return next(createError(400, "Cancelled or reversal-entry receipts cannot be deleted."));
     }
+    if (payment.landlordStatement) {
+      return next(createError(400, "This payment is on a landlord statement. Reverse it instead, so the landlord's next statement is corrected."));
+    }
 
     // Special path: delete a reversed receipt by purging its entire GL chain
     if (payment.isReversed && payment.reversalEntry) {
@@ -4661,6 +4669,9 @@ export const cancelReversal = async (req, res, next) => {
 
     if (!payment.isReversed || !payment.reversalEntry) {
       return next(createError(400, "Receipt does not have an active reversal."));
+    }
+    if (payment.landlordStatementReturned) {
+      return next(createError(400, "The landlord has already given this money back on a statement. Record a new receipt instead."));
     }
 
     const reversalDoc = await RentPayment.findById(payment.reversalEntry);

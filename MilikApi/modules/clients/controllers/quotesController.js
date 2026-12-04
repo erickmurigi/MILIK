@@ -6,11 +6,15 @@ import ClientQuote, { QUOTE_STATUSES } from "../models/ClientQuote.js";
 import ClientContract from "../models/ClientContract.js";
 import ClientInvoice from "../models/ClientInvoice.js";
 import Client from "../models/Client.js";
+import ClientInteraction from "../models/ClientInteraction.js";
+import { loadSendContext } from "../services/clientInvoiceDeliveryService.js";
+import { invoiceEmailBlocker, sendQuoteEmail } from "../services/clientEmailService.js";
 import { resolveActiveBusinessId, currentUserId, escapeRegex } from "../services/businessScope.js";
 import { nextContractNumber, nextInvoiceNumberForSeries, nextQuoteNumber } from "../services/clientSequenceService.js";
 import { getClientBillingSettings, sanitizeContractLines } from "../services/clientContractService.js";
 import { calculateLineAmounts, computeContractMetrics, summarizeLines, toUTCDate, addDaysUTC } from "../services/clientLineMath.js";
 import { generateQuotePdf, sendPdf } from "../services/clientDocumentPdfService.js";
+import { normalizePaymentTerms, resolvePaymentTerms, computeDueDate } from "../services/clientPaymentTerms.js";
 
 const EDITABLE = ["draft", "sent"];
 const CONVERTIBLE = ["draft", "sent", "accepted"];
@@ -160,9 +164,46 @@ const transition = ({ from, to, action, needsReason = false }) => async (req, re
     next(error);
   }
 };
-export const sendQuote = transition({ from: ["draft", "sent"], to: "sent", action: "sent" });
+// For a quote handed over some other way (WhatsApp, in person): records it as sent without emailing.
+export const markQuoteSent = transition({ from: ["draft", "sent"], to: "sent", action: "marked sent" });
 export const acceptQuote = transition({ from: ["draft", "sent"], to: "accepted", action: "accepted" });
 export const declineQuote = transition({ from: ["draft", "sent"], to: "declined", action: "declined", needsReason: true });
+
+// POST /:id/send — emails the quote with its PDF to the client's invoice contacts. It becomes "sent"
+// only when the email actually went out.
+export const sendQuote = async (req, res, next) => {
+  try {
+    const { business, quote } = await loadQuote(req);
+    if (!EDITABLE.includes(quote.status)) return next(createError(400, `A ${quote.status} quote cannot be sent`));
+    if (toUTCDate(quote.validUntil) < toUTCDate(new Date())) return next(createError(400, "This quote has expired — update its validity date first"));
+    const [client, { company, billing }] = await Promise.all([Client.findOne({ _id: quote.client, business }).lean(), loadSendContext(business)]);
+    const blocker = client ? invoiceEmailBlocker(client, company) : "Client not found";
+    if (blocker) return next(createError(400, blocker));
+
+    const pdf = await generateQuotePdf(quote._id, business);
+    const result = await sendQuoteEmail(quote.toObject(), client, company, { pdf, billing });
+    const userId = currentUserId(req);
+    const recipients = result.success ? [...result.to, ...result.cc].join(", ") : "";
+    if (result.success) {
+      quote.status = "sent";
+      quote.sentAt = new Date();
+      quote.emailedAt = quote.sentAt;
+      quote.updatedBy = userId;
+      await quote.save();
+    }
+    await ClientInteraction.create({
+      business, client: quote.client, type: "email", createdBy: userId,
+      subject: `${quote.kind === "proforma" ? "Proforma" : "Quote"} ${quote.quoteNumber} ${result.success ? "sent" : "email failed"}`,
+      body: result.success ? `${quote.quoteNumber} emailed to ${recipients} with the PDF attached.` : `${quote.quoteNumber} could not be emailed — ${result.reason}.`,
+      emailStatus: result.success ? "sent" : "failed",
+    });
+    await auditQuote(req, quote, result.success ? "sent" : "email_failed", result.success ? `Quote ${quote.quoteNumber} emailed to ${recipients}` : `Quote ${quote.quoteNumber} email failed: ${result.reason}`);
+    if (!result.success) return next(createError(502, `${quote.quoteNumber} could not be emailed: ${result.reason}. It is not marked as sent.`));
+    res.status(200).json({ success: true, data: quote, quote, message: `${quote.quoteNumber} emailed to ${recipients}` });
+  } catch (error) {
+    next(error);
+  }
+};
 
 // Accepted (or still open) quote -> draft contract with the same lines. The contract still goes
 // through submit/approval like any other.
@@ -193,7 +234,7 @@ export const convertQuoteToContract = async (req, res, next) => {
       taxMode: quote.taxMode,
       lines: quote.lines.map((l) => (l.toObject ? l.toObject() : l)),
       terms: quote.terms,
-      paymentTermsDays: Number.isFinite(Number(body.paymentTermsDays)) ? Number(body.paymentTermsDays) : 30,
+      ...(() => { const t = normalizePaymentTerms(body.paymentTermsDays, body.paymentTermsType); return { paymentTermsDays: t ? t.days : null, paymentTermsType: t ? t.type : "net" }; })(),
       sourceQuote: quote._id,
       owner: userId,
       status: "draft",
@@ -220,9 +261,14 @@ export const convertQuoteToInvoice = async (req, res, next) => {
     if (!CONVERTIBLE.includes(quote.status)) return next(createError(400, `A ${quote.status} quote cannot be converted`));
     if (quote.convertedInvoice) return next(createError(409, "This quote was already converted to an invoice"));
 
-    const settings = await getClientBillingSettings(business);
+    const [settings, termsClient] = await Promise.all([
+      getClientBillingSettings(business),
+      Client.findOne({ _id: quote.client, business }).select("terms").lean(),
+    ]);
     const issueDate = toUTCDate(req.body?.issueDate || new Date());
-    const terms = Number.isFinite(Number(req.body?.paymentTermsDays)) ? Number(req.body.paymentTermsDays) : Number(settings.defaultPaymentTermsDays ?? 30);
+    // Explicit terms from the convert dialog win; otherwise the client's, then the company default.
+    const given = normalizePaymentTerms(req.body?.paymentTermsDays, req.body?.paymentTermsType);
+    const terms = given || resolvePaymentTerms({ client: termsClient, settings });
     const invoice = await ClientInvoice.create({
       business,
       client: quote.client,
@@ -232,7 +278,7 @@ export const convertQuoteToInvoice = async (req, res, next) => {
       taxCalculation: "line",
       taxMode: quote.taxMode,
       issueDate,
-      dueDate: addDaysUTC(issueDate, terms),
+      dueDate: computeDueDate(issueDate, terms),
       lineItems: quote.lines.map((l) => ({
         itemName: l.itemName,
         description: l.description ? `${l.itemName} — ${l.description}` : l.itemName,

@@ -421,7 +421,10 @@ const CompanySettingsSchema = new mongoose.Schema(
         maxDiscountWithoutApproval:   { type: Number, default: null, min: 0, max: 100 }, // line discount % above this needs approval
         escalationRequiresApproval:   { type: Boolean, default: false },
         billingRunPostsAsDraft:       { type: Boolean, default: false },
+        emailScheduledInvoices:       { type: Boolean, default: false }, // email invoices right after scheduled (auto-bill) runs
         defaultPaymentTermsDays:      { type: Number, default: 30, min: 0 },
+        // net = N days after invoice date · eom = N days after month end · day_next_month / day_this_month = day N
+        defaultPaymentTermsType:      { type: String, enum: ["net", "eom", "day_next_month", "day_this_month"], default: "net" },
         invoicePrefix:                { type: String, default: "CINV", trim: true },
         creditNotePrefix:             { type: String, default: "CN", trim: true },
         debitNotePrefix:              { type: String, default: "DN", trim: true },

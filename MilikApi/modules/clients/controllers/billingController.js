@@ -7,6 +7,7 @@ import { resolveActiveBusinessId, currentUserId } from "../services/businessScop
 import { buildBillingProposal, runBilling } from "../services/clientBillingService.js";
 import { CLIENT_BILLING_DEFAULTS, getClientBillingSettings } from "../services/clientContractService.js";
 import { listClientTaxCodes, getClientTaxContext } from "../services/clientTaxService.js";
+import { normalizePaymentTerms } from "../services/clientPaymentTerms.js";
 
 const SCOPES = ["all", "client", "contract"];
 
@@ -105,8 +106,16 @@ export const updateBillingSettings = async (req, res, next) => {
 
     if (has("approvalThreshold")) put("approvalThreshold", nullableNumber(body.approvalThreshold));
     if (has("maxDiscountWithoutApproval")) put("maxDiscountWithoutApproval", nullableNumber(body.maxDiscountWithoutApproval, { max: 100 }));
-    for (const flag of ["escalationRequiresApproval", "billingRunPostsAsDraft"]) if (has(flag)) put(flag, body[flag] === true || body[flag] === "true");
-    if (has("defaultPaymentTermsDays")) put("defaultPaymentTermsDays", nullableNumber(body.defaultPaymentTermsDays) ?? 30);
+    for (const flag of ["escalationRequiresApproval", "billingRunPostsAsDraft", "emailScheduledInvoices"]) if (has(flag)) put(flag, body[flag] === true || body[flag] === "true");
+    if (has("defaultPaymentTermsDays") || has("defaultPaymentTermsType")) {
+      const current = await getClientBillingSettings(business);
+      const t = normalizePaymentTerms(
+        has("defaultPaymentTermsDays") ? body.defaultPaymentTermsDays : current.defaultPaymentTermsDays,
+        has("defaultPaymentTermsType") ? body.defaultPaymentTermsType : current.defaultPaymentTermsType,
+      ) || { days: 30, type: "net" };
+      put("defaultPaymentTermsDays", t.days);
+      put("defaultPaymentTermsType", t.type);
+    }
     for (const prefix of ["invoicePrefix", "creditNotePrefix", "debitNotePrefix", "quotePrefix"]) {
       if (has(prefix)) {
         const value = String(body[prefix] || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");

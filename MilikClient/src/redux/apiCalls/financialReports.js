@@ -59,8 +59,8 @@ export const getCashFlowReport = async (params = {}) => {
 };
 
 // Every figure on the Financial Accounts dashboard, counted the same way as the reports it links to.
-export const getAccountsDashboard = async () => {
-  const res = await adminRequests.get("/financial-reports/accounts-dashboard", { timeout: 60_000 });
+export const getAccountsDashboard = async ({ refresh = false } = {}) => {
+  const res = await adminRequests.get("/financial-reports/accounts-dashboard", { timeout: 60_000, params: refresh ? { refresh: 1 } : {} });
   return res.data;
 };
 

@@ -7,21 +7,24 @@ import AppSelect from '../../common/AppSelect';
 import { quotesApi, apiError } from '../../../services/clientsBillingApi';
 import { Required, labelClass, inputClass, footerBtn, footerPrimary } from './BillingUi';
 import { CONTRACT_TYPE_OPTIONS, addDaysIso, addMonthsIso, money, todayIso } from './billingShared';
+import PaymentTermsField from './PaymentTermsField';
 
-export const ConvertToContractModal = ({ quote, defaultTermsDays = 30, onClose, onDone }) => {
+const termsPayload = (t) => (t.days === '' ? {} : { paymentTermsDays: Number(t.days), paymentTermsType: t.type });
+
+export const ConvertToContractModal = ({ quote, onClose, onDone }) => {
   const navigate = useNavigate();
   const [startDate, setStartDate] = useState(todayIso());
   const [endDate, setEndDate] = useState(addDaysIso(addMonthsIso(todayIso(), 12), -1));
   const [openEnded, setOpenEnded] = useState(false);
   const [contractType, setContractType] = useState('retainer');
-  const [paymentTermsDays, setPaymentTermsDays] = useState(String(defaultTermsDays));
+  const [paymentTerms, setPaymentTerms] = useState({ days: '', type: 'net' });
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     if (!startDate) { toast.error('Start date is required'); return; }
     if (!openEnded && (!endDate || endDate <= startDate)) { toast.error('End date must be after the start date (or tick open-ended)'); return; }
     setBusy(true);
     try {
-      const res = await quotesApi.toContract(quote._id, { startDate, endDate: openEnded ? null : endDate, openEnded, contractType, paymentTermsDays: Number(paymentTermsDays || 0) });
+      const res = await quotesApi.toContract(quote._id, { startDate, endDate: openEnded ? null : endDate, openEnded, contractType, ...termsPayload(paymentTerms) });
       const contract = res.data?.contract;
       toast.success(`Draft contract ${contract?.contractNumber || ''} created — review and submit it`);
       onDone?.();
@@ -48,10 +51,7 @@ export const ConvertToContractModal = ({ quote, defaultTermsDays = 30, onClose, 
           <label className={labelClass}>Contract type</label>
           <AppSelect size="sm" value={contractType} onChange={(v) => setContractType(v || 'retainer')} options={CONTRACT_TYPE_OPTIONS} />
         </div>
-        <div>
-          <label className={labelClass}>Payment terms (days)</label>
-          <input className={inputClass} inputMode="numeric" value={paymentTermsDays} onChange={(e) => setPaymentTermsDays(e.target.value.replace(/[^0-9]/g, ''))} />
-        </div>
+        <PaymentTermsField label="Invoice due date" inheritLabel="Client's terms / company default" value={paymentTerms} onChange={setPaymentTerms} />
         <div>
           <label className={labelClass}>Start<Required /></label>
           <input type="date" className={inputClass} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
@@ -68,15 +68,15 @@ export const ConvertToContractModal = ({ quote, defaultTermsDays = 30, onClose, 
   );
 };
 
-export const ConvertToInvoiceModal = ({ quote, defaultTermsDays = 30, onClose, onDone }) => {
+export const ConvertToInvoiceModal = ({ quote, onClose, onDone }) => {
   const navigate = useNavigate();
   const [issueDate, setIssueDate] = useState(todayIso());
-  const [paymentTermsDays, setPaymentTermsDays] = useState(String(defaultTermsDays));
+  const [paymentTerms, setPaymentTerms] = useState({ days: '', type: 'net' });
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     setBusy(true);
     try {
-      const res = await quotesApi.toInvoice(quote._id, { issueDate, paymentTermsDays: Number(paymentTermsDays || 0) });
+      const res = await quotesApi.toInvoice(quote._id, { issueDate, ...termsPayload(paymentTerms) });
       const invoice = res.data?.invoice;
       toast.success(`Draft invoice ${invoice?.invoiceNumber || ''} created`);
       onDone?.();
@@ -101,10 +101,7 @@ export const ConvertToInvoiceModal = ({ quote, defaultTermsDays = 30, onClose, o
           <label className={labelClass}>Issue date</label>
           <input type="date" className={inputClass} value={issueDate} onChange={(e) => setIssueDate(e.target.value)} />
         </div>
-        <div>
-          <label className={labelClass}>Payment terms (days)</label>
-          <input className={inputClass} inputMode="numeric" value={paymentTermsDays} onChange={(e) => setPaymentTermsDays(e.target.value.replace(/[^0-9]/g, ''))} />
-        </div>
+        <PaymentTermsField label="Due date" inheritLabel="Client's terms / company default" value={paymentTerms} onChange={setPaymentTerms} />
       </div>
     </Modal>
   );

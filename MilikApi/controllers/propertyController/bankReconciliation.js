@@ -82,7 +82,7 @@ export const getReconciliationEntries = async (req, res, next) => {
     let baseFilter = {
       business:  businessId,
       accountId,
-      status:    { $in: ["approved", "draft"] },
+      status:    { $in: ["approved", "reversed"] }, // a reversal and what it reverses, as in the account balance
     };
     if (from || to) {
       baseFilter.transactionDate = {};
@@ -152,7 +152,7 @@ export const getReconciliation = async (req, res, next) => {
       business:        recon.business,
       accountId:       recon.account._id,
       transactionDate: { $gte: recon.periodStart, $lte: periodEnd },
-      status:          { $in: ["approved", "draft"] },
+      status:          { $in: ["approved", "reversed"] },
     };
     const entryFilter = applyEntryCursor(baseEntryFilter, req.query.after || null);
 
@@ -269,7 +269,7 @@ export const finalizeReconciliation = async (req, res, next) => {
           _id:       { $in: clearedIds },
           business:  businessId,
           accountId: recon.account,
-          status:    { $in: ["approved", "draft"] },
+          status:    { $in: ["approved", "reversed"] },
         }).select("amount direction").lean()
       : [];
 
@@ -359,7 +359,7 @@ const getCandidateEntries = async (businessId, recon) => {
     FinancialLedgerEntry.find({
       business:  businessId,
       accountId: recon.account,
-      status:    { $in: ["approved", "draft"] },
+      status:    { $in: ["approved", "reversed"] },
       transactionDate: { $gte: windowStart, $lte: windowEnd },
     }).select("_id amount direction transactionDate notes").lean(),
     BankStatementLine.find({

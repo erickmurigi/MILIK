@@ -26,9 +26,10 @@ const historiesDiffer = (currentRows = [], nextRows = []) =>
 
 const buildPositiveStatementStatus = ({ statement, amountPaid }) => {
   const netAmountDue = round2(statement?.netAmountDue || 0);
-  const balanceDue = Math.max(round2(netAmountDue - amountPaid), 0);
+  const carried = Math.max(Number(statement?.carriedForward || 0), 0);
+  const balanceDue = Math.max(round2(netAmountDue - amountPaid - carried), 0);
 
-  if (netAmountDue <= 0) {
+  if (netAmountDue <= 0 || (carried > 0 && balanceDue <= 0 && amountPaid < netAmountDue)) {
     return { status: "processed", balanceDue };
   }
 
@@ -118,7 +119,7 @@ export const computeProcessedStatementSettlementState = async ({ statementId, bu
   const amountRecovered = round2(recoveryHistory.reduce((sum, row) => sum + round2(row.amount), 0));
   const latestRecovery = recoveryHistory[recoveryHistory.length - 1] || null;
   const recoveryBalance = Math.max(
-    round2(Number(statement.amountPayableByLandlordToManager || 0) - amountRecovered),
+    round2(Number(statement.amountPayableByLandlordToManager || 0) - amountRecovered - Number(statement.carriedForward || 0)),
     0
   );
 

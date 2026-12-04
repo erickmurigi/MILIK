@@ -1,3 +1,4 @@
+import { OUTSTANDING_STATEMENT_MATCH } from "../../services/pmsDashboardService.js";
 import mongoose from "mongoose";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import ProcessedStatement from "../../models/ProcessedStatement.js";
@@ -9,7 +10,8 @@ import SequenceCounter from "../../models/SequenceCounter.js";
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import PaymentVoucher from "../../models/PaymentVoucher.js";
-import { ensurePropertyControlAccount, resolveLandlordRemittancePayableAccount } from "../../services/propertyAccountingService.js";
+import { ensurePropertyControlAccount } from "../../services/propertyAccountingService.js";
+import { carryBalanceForward, markReceiptsSettled, postLandlordPayable, releaseCarriedBalance } from "../../services/landlordPayableService.js";
 import { ensureSystemChartOfAccounts, findSystemAccountByCode } from "../../services/chartOfAccountsService.js";
 import { resolveConfiguredAccountingDefaultAccount } from "../../services/companyAccountingDefaultsService.js";
 import { getCompanyTaxConfiguration, resolveOutputVatAccount } from "../../services/taxCalculationService.js";
@@ -286,10 +288,8 @@ export const postCommissionAccrualForProcessedStatement = async ({ processedStat
   const commissionAmount = numberOrZero(processedStatement?.commissionAmount);
   const commissionTaxAmount = numberOrZero(processedStatement?.commissionTaxAmount);
   const commissionGrossAmount = numberOrZero(processedStatement?.commissionGrossAmount || commissionAmount + commissionTaxAmount);
-  const netAmountDue = numberOrZero(processedStatement?.netAmountDue);
-  if (!processedStatement?._id || !approvedStatement?._id || !userId || (commissionGrossAmount <= 0 && netAmountDue <= 0)) {
-    return;
-  }
+  const refund = commissionGrossAmount < 0; // the fee is given back when reversed payments outweigh new ones
+  if (!processedStatement?._id || !approvedStatement?._id || !userId) return;
 
   const existingCommission = await FinancialLedgerEntry.findOne({
     business: processedStatement.business,
@@ -298,17 +298,18 @@ export const postCommissionAccrualForProcessedStatement = async ({ processedStat
     category: "COMMISSION_CHARGE",
     status: { $ne: "reversed" },
   }).select("_id").lean();
-  if (existingCommission && netAmountDue <= 0) return;
-  const skipCommission = !!existingCommission || commissionGrossAmount <= 0;
+  const skipCommission = !!existingCommission || !commissionGrossAmount;
 
-  const { postEntry } = await import("../../services/ledgerPostingService.js");
+  const { postEntry: post } = await import("../../services/ledgerPostingService.js");
+  const postEntry = (entry) =>
+    post(refund ? { ...entry, amount: Math.abs(entry.amount), debit: Math.abs(entry.credit), credit: Math.abs(entry.debit), direction: entry.direction === "debit" ? "credit" : "debit" } : entry);
   const transactionDate = processedStatement.cutoffAt || processedStatement.closedAt || new Date();
   const [propertyControlAccount, commissionIncomeAccount, companyTaxConfig] = await Promise.all([
     ensurePropertyControlAccount({ businessId: processedStatement.business, propertyId: processedStatement.property }),
     resolveCommissionIncomeAccount(processedStatement.business),
     getCompanyTaxConfiguration(processedStatement.business),
   ]);
-  const outputVatAccount = !skipCommission && commissionTaxAmount > 0
+  const outputVatAccount = !skipCommission && commissionTaxAmount
     ? await resolveOutputVatAccount({ businessId: processedStatement.business, companyTaxConfig })
     : null;
   const journalGroupId = new mongoose.Types.ObjectId();
@@ -396,7 +397,7 @@ export const postCommissionAccrualForProcessedStatement = async ({ processedStat
     touchedAccounts.push(String(commissionIncomeAccount._id));
   }
 
-  if (!skipCommission && commissionTaxAmount > 0 && outputVatAccount?._id) {
+  if (!skipCommission && commissionTaxAmount && outputVatAccount?._id) {
     const taxLeg = await postEntry({
       business: processedStatement.business,
       property: processedStatement.property,
@@ -430,117 +431,7 @@ export const postCommissionAccrualForProcessedStatement = async ({ processedStat
     touchedAccounts.push(String(outputVatAccount._id));
   }
 
-  // Post landlord remittance payable (CR 2110 / DR PCTRL) for the net amount due.
-  // This creates the GL liability entry that matches what ProcessedStatement.balanceDue tracks.
-  if (netAmountDue > 0) {
-    const alreadyHasPayable = await FinancialLedgerEntry.findOne({
-      business: processedStatement.business,
-      sourceTransactionType: "processed_statement",
-      sourceTransactionId: String(processedStatement._id),
-      "metadata.postingKind": "landlord_payable_creation",
-      status: { $ne: "reversed" },
-    }).select("_id").lean();
-
-    if (!alreadyHasPayable) {
-      const landlordPayableAccount = await resolveLandlordRemittancePayableAccount(processedStatement.business);
-
-      // netAmountDue is ALREADY net of (a) any future-recoverable advance recovered for this exact
-      // period, and (b) any against-payable advance disbursed in this period — see
-      // landlordStatementService.js's netRemittance formula (advanceRecoveriesTotal /
-      // earlyPayoutsTotal), which subtracts both so the figure stays correct for its OTHER job:
-      // capping how much payLandlord lets the company actually pay out. But BOTH kinds of advance
-      // ALSO post their own real, immediate, fully balanced debit to 2110 the moment they're
-      // processed (processLandlordAdvancementRecovery for future-recoverable — must run before this
-      // period's statement can even be closed, see isPeriodClosedByProcessedStatement — and
-      // postDisbursementIfMissing's against_payable branch for against-payable, immediately on
-      // disbursement). Crediting 2110 for the already-net figure here would subtract the same
-      // amount a second time, permanently understating the liability. The GL posting below is
-      // grossed back up by whatever was already directly debited for this exact
-      // property/landlord/period so the ledger ends up at the true remaining balance —
-      // netAmountDue itself (and the payment cap it drives) is left untouched.
-      const alreadyRecoveredAgg = await FinancialLedgerEntry.aggregate([
-        {
-          $match: {
-            business: processedStatement.business,
-            property: processedStatement.property,
-            landlord: processedStatement.landlord,
-            accountId: landlordPayableAccount._id,
-            direction: "debit",
-            status: "approved",
-            "metadata.postingKind": { $in: ["landlord_advancement_recovery", "landlord_advance_against_payable"] },
-            statementPeriodStart: { $gte: processedStatement.periodStart },
-            statementPeriodEnd: { $lte: processedStatement.periodEnd },
-          },
-        },
-        { $group: { _id: null, total: { $sum: "$debit" } } },
-      ]);
-      const alreadyRecoveredForPeriod = round2(alreadyRecoveredAgg[0]?.total || 0);
-      const glAmountDue = round2(netAmountDue + alreadyRecoveredForPeriod);
-
-      const payableJournalGroupId = new mongoose.Types.ObjectId();
-      const payableMeta = {
-        processedStatementId: String(processedStatement._id),
-        postingKind: "landlord_payable_creation",
-        autoPostedOnProcessing: true,
-        ...(alreadyRecoveredForPeriod > 0 ? { grossedUpForAdvances: alreadyRecoveredForPeriod } : {}),
-      };
-
-      const payableDebit = await postEntry({
-        business: processedStatement.business,
-        property: processedStatement.property,
-        landlord: processedStatement.landlord,
-        sourceTransactionType: "processed_statement",
-        sourceTransactionId: processedStatement._id,
-        transactionDate,
-        statementPeriodStart: processedStatement.periodStart,
-        statementPeriodEnd: processedStatement.periodEnd,
-        category: "LANDLORD_PAYABLE",
-        amount: glAmountDue,
-        debit: glAmountDue,
-        credit: 0,
-        direction: "debit",
-        accountId: propertyControlAccount._id,
-        journalGroupId: payableJournalGroupId,
-        payer: "manager",
-        receiver: "landlord",
-        notes: `Landlord payable created for processed statement ${processedStatement._id}`,
-        metadata: { ...payableMeta, postingRole: "property_control_payable_transfer" },
-        createdBy: userId,
-        approvedBy: userId,
-        approvedAt: transactionDate,
-        status: "approved",
-      });
-
-      const payableCredit = await postEntry({
-        business: processedStatement.business,
-        property: processedStatement.property,
-        landlord: processedStatement.landlord,
-        sourceTransactionType: "processed_statement",
-        sourceTransactionId: processedStatement._id,
-        transactionDate,
-        statementPeriodStart: processedStatement.periodStart,
-        statementPeriodEnd: processedStatement.periodEnd,
-        category: "LANDLORD_PAYABLE",
-        amount: glAmountDue,
-        debit: 0,
-        credit: glAmountDue,
-        direction: "credit",
-        accountId: landlordPayableAccount._id,
-        journalGroupId: payableJournalGroupId,
-        payer: "manager",
-        receiver: "system",
-        notes: `Landlord payable created for processed statement ${processedStatement._id}`,
-        metadata: { ...payableMeta, postingRole: "landlord_remittance_payable", offsetOfEntryId: String(payableDebit._id) },
-        createdBy: userId,
-        approvedBy: userId,
-        approvedAt: transactionDate,
-        status: "approved",
-      });
-
-      entries.push(payableDebit, payableCredit);
-      touchedAccounts.push(String(landlordPayableAccount._id));
-    }
-  }
+  entries.push(...(await postLandlordPayable({ statement: processedStatement, userId, transactionDate })));
 
   // Also refresh the PCTRL control account for this property so the CoA view
   // reflects the updated landlord payable balance.
@@ -1013,8 +904,7 @@ export const closeStatement = async (req, res, next) => {
 
     const candidateStatements = await ProcessedStatement.find({
       business,
-      landlord,
-      property,
+      property, // any landlord: the same rent is never paid out twice
       status: { $ne: "reversed" },
       $or: [
         { cutoffAt: { $gte: startOfDay(actualPeriodStart) || actualPeriodStart } },
@@ -1094,6 +984,7 @@ export const closeStatement = async (req, res, next) => {
       business,
       landlord,
       property,
+      openingBalance: round2(generatedStatementData?.metadata?.summary?.openingSettlementBalance || 0),
       sourceStatement: approvedStatement?._id || null,
       sourceStatementNumber: approvedStatement?.statementNumber || null,
       periodStart: actualPeriodStart,
@@ -1160,7 +1051,7 @@ export const closeStatement = async (req, res, next) => {
       throw error;
     }
 
-    if (approvedStatement?._id && (numberOrZero(snapshotData.commissionAmount) > 0 || numberOrZero(snapshotData.netAmountDue) > 0)) {
+    if (approvedStatement?._id) {
       try {
         await postCommissionAccrualForProcessedStatement({
           processedStatement: savedStatement,
@@ -1192,6 +1083,23 @@ export const closeStatement = async (req, res, next) => {
         await writeStatementTenantBalanceSnapshots(approvedStatement, {
           periodEndOverride: actualPeriodEnd,
           workspaceOverride: generatedStatementData?.metadata || approvedStatement?.metadata?.workspace || null,
+        });
+        // Processing uses the figures as they stand now, so the statement the landlord is given must show the same ones
+        if (generatedStatementData) {
+          await LandlordStatement.collection.updateOne({ _id: approvedStatement._id }, {
+            $set: {
+              "metadata.workspace": { ...(approvedStatement.metadata?.workspace || {}), ...generatedStatementData.metadata },
+              openingBalance: generatedStatementData.openingBalance,
+              periodNet: generatedStatementData.periodNet,
+              closingBalance: generatedStatementData.closingBalance,
+              updatedAt: new Date(),
+            },
+          });
+        }
+        await markReceiptsSettled({ statement: savedStatement, settled: generatedStatementData?.settledReceiptIds, returned: generatedStatementData?.returnedReceiptIds });
+        await carryBalanceForward({
+          fromStatementId: generatedStatementData?.metadata?.summary?.latestProcessedStatementId,
+          toStatement: savedStatement,
         });
       } catch (snapshotError) {
         await Promise.all([
@@ -1261,8 +1169,7 @@ export const getStatementsByBusiness = async (req, res, next) => {
 
     // Tab-based filtering pushed to DB (overrides any status param)
     if (tab === "outstanding") {
-      query.status = { $in: ["unpaid", "part_paid"] };
-      query.isNegativeStatement = { $ne: true };
+      Object.assign(query, OUTSTANDING_STATEMENT_MATCH);
     } else if (tab === "recoveries") {
       query.isNegativeStatement = true;
       query.status = { $ne: "reversed" };
@@ -1405,7 +1312,7 @@ export const getStatementById = async (req, res, next) => {
 export const updateStatement = async (req, res, next) => {
   try {
     const { statementId } = req.params;
-    const { status, amountPaid, paidDate, paymentMethod, paymentReference, notes } = req.body;
+    const { notes } = req.body; // payments are recorded through Pay Landlord, which also posts them to the books
     const statement = await findScopedProcessedStatementById(req, statementId);
     if (!statement) return next(createError(404, "Statement not found"));
 
@@ -1413,53 +1320,6 @@ export const updateStatement = async (req, res, next) => {
       return next(createError(400, "Reversed statements cannot be edited"));
     }
 
-    const nextAmountPaid = amountPaid !== undefined ? numberOrZero(amountPaid) : numberOrZero(statement.amountPaid);
-    const due = numberOrZero(statement.netAmountDue);
-    const actorUserId = await resolveActorUserId(req, String(statement.business || ""));
-    const isNegativeStatement =
-      Boolean(statement.isNegativeStatement) || numberOrZero(statement.amountPayableByLandlordToManager) > 0;
-
-    if (isNegativeStatement && (amountPaid !== undefined || ["paid", "unpaid", "part_paid"].includes(status))) {
-      return next(createError(400, "This processed statement is negative. The landlord owes the manager, so landlord payment status updates are not allowed here."));
-    }
-
-    if (status && ["paid", "unpaid", "processed", "part_paid"].includes(status)) {
-      statement.status = isNegativeStatement ? "processed" : status;
-    }
-
-    if (amountPaid !== undefined) {
-      statement.amountPaid = nextAmountPaid;
-
-      if (nextAmountPaid > 0) {
-        statement.paymentHistory = [
-          ...(Array.isArray(statement.paymentHistory) ? statement.paymentHistory : []),
-          {
-            amount: nextAmountPaid,
-            paymentDate: paidDate ? new Date(paidDate) : new Date(),
-            paymentMethod: paymentMethod || statement.paymentMethod || null,
-            paymentReference: paymentReference || null,
-            notes: notes || null,
-            createdBy: actorUserId || null,
-          },
-        ];
-      }
-
-      statement.balanceDue = Math.max(0, due - nextAmountPaid);
-
-      if (due <= 0) {
-        statement.status = "processed";
-      } else if (nextAmountPaid <= 0) {
-        statement.status = "unpaid";
-      } else if (nextAmountPaid < due) {
-        statement.status = "part_paid";
-      } else {
-        statement.status = "paid";
-      }
-    }
-
-    if (paidDate) statement.paidDate = new Date(paidDate);
-    if (paymentMethod) statement.paymentMethod = paymentMethod;
-    if (paymentReference) statement.paymentReference = paymentReference;
     if (notes !== undefined) statement.notes = notes;
 
     const updatedStatement = await statement.save();
@@ -1524,6 +1384,7 @@ export const reverseStatement = async (req, res, next) => {
     }
     statement.sourceStatement = null;
     await statement.save();
+    await releaseCarriedBalance(statement);
 
     await statement.populate([
       { path: "landlord", select: "landlordName firstName lastName" },
@@ -1573,6 +1434,10 @@ export const adminForceReverseStatement = async (req, res, next) => {
       return next(createError(400, "Statement is already reversed"));
     }
 
+    if (Number(statement.carriedForward || 0) > 0) {
+      return next(createError(400, "Its unpaid balance is part of a later statement. Reverse the later statement first."));
+    }
+
     const { blocked, hasRecoveryActivity } = await hasActiveDownstreamPayments(statement);
     if (blocked) {
       return next(createError(400, hasRecoveryActivity
@@ -1601,6 +1466,7 @@ export const adminForceReverseStatement = async (req, res, next) => {
     }
     statement.sourceStatement = null;
     await statement.save();
+    await releaseCarriedBalance(statement);
 
     await statement.populate([
       { path: "landlord", select: "landlordName firstName lastName" },

@@ -35,9 +35,9 @@ const InvoiceDetail = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit');
-  const canDelete = hasCompanyPermission(user, company, 'clients', 'delete');
-  const canReverse = hasCompanyPermission(user, company, 'clients', 'reverse');
+  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit', 'clients');
+  const canDelete = hasCompanyPermission(user, company, 'clients', 'delete', 'clients');
+  const canReverse = hasCompanyPermission(user, company, 'clients', 'reverse', 'clients');
   const { settings } = useBillingSettings();
 
   const [invoice, setInvoice] = useState(null);

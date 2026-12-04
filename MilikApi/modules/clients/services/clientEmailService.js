@@ -6,8 +6,12 @@ import {
 } from "../../../utils/smtpMailer.js";
 import { getPrimaryEmailProfile, getRawEmailProfiles } from "../../../utils/companyModules.js";
 import { buildPaymentInstructions } from "./clientInvoicePdfService.js";
+import { getCompanyDetails } from "../../../utils/printKitCore.js";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
+
+// Company records keep their name in companyName
+const companyNameOf = (company) => company?.companyName || company?.name || "";
 
 const escapeHtml = (value = "") =>
   String(value || "")
@@ -107,11 +111,9 @@ export const sendInvoiceEmail = async (invoice, client, company, { pdf = null, b
   const paidAmount = Number(invoice.paidAmount || 0);
   const balanceDue = Math.max(0, total - paidAmount);
 
-  const companyName = escapeHtml(company?.name || "");
+  const companyName = escapeHtml(companyNameOf(company));
   const companyAddress = escapeHtml(
-    [company?.address?.line1, company?.address?.city, company?.address?.country]
-      .filter(Boolean)
-      .join(", ")
+    getCompanyDetails(company).address
   );
 
   // Line items table rows
@@ -148,7 +150,7 @@ export const sendInvoiceEmail = async (invoice, client, company, { pdf = null, b
           <!-- Header -->
           <tr>
             <td style="background:#0B3B2E;padding:24px 32px;">
-              ${company?.logoUrl ? `<img src="${escapeHtml(company.logoUrl)}" alt="${companyName}" style="max-height:48px;margin-bottom:8px;display:block;" />` : ""}
+              ${/^https?:/i.test(company?.logo || "") ? `<img src="${escapeHtml(company.logo)}" alt="${companyName}" style="max-height:48px;margin-bottom:8px;display:block;" />` : ""}
               <div style="color:#ffffff;font-size:20px;font-weight:bold;">${companyName}</div>
               ${companyAddress ? `<div style="color:#d1fae5;font-size:12px;margin-top:4px;">${companyAddress}</div>` : ""}
             </td>
@@ -296,7 +298,7 @@ export const sendInvoiceEmail = async (invoice, client, company, { pdf = null, b
     pdf ? `The invoice is attached as a PDF.` : "",
     ``,
     `Thank you for your business.`,
-    company?.name || "",
+    companyNameOf(company),
   ]
     .filter((line) => line !== undefined)
     .join("\n");
@@ -308,7 +310,7 @@ export const sendInvoiceEmail = async (invoice, client, company, { pdf = null, b
       to: toList,
       ...(cc.length ? { cc } : {}),
       ...(internalCopy.bcc ? { bcc: internalCopy.bcc } : {}),
-      subject: `Invoice ${invoice.invoiceNumber} from ${company?.name || ""}`,
+      subject: `Invoice ${invoice.invoiceNumber} from ${companyNameOf(company)}`,
       text,
       html,
       replyTo: profile?.replyTo || undefined,
@@ -317,6 +319,48 @@ export const sendInvoiceEmail = async (invoice, client, company, { pdf = null, b
     return { success: true, to: toList, cc };
   } catch (err) {
     console.error("[clientEmailService] Failed to send invoice email:", err.message);
+    return { success: false, reason: err.message };
+  }
+};
+
+// ─── Quote / proforma email ──────────────────────────────────────────────────
+
+/** Emails a quote or proforma with its PDF to the client's invoice contacts. Never throws. */
+export const sendQuoteEmail = async (quote, client, company, { pdf, billing = {} } = {}) => {
+  const blocker = invoiceEmailBlocker(client, company);
+  if (blocker) return { success: false, reason: blocker };
+  const profile = resolveEmailProfile(company);
+  const recipients = clientMailRecipients(client, profile);
+  const isProforma = quote.kind === "proforma";
+  const label = isProforma ? "Proforma invoice" : "Quotation";
+  const companyName = companyNameOf(company);
+  const total = formatCurrency(quote.total, quote.currency || "KES");
+  const payment = isProforma ? buildPaymentInstructions({ company, billing, client }) : [];
+  const lines = [
+    `Dear ${client?.name || "Client"},`,
+    `Please find attached our ${label.toLowerCase()} ${quote.quoteNumber}${quote.title ? ` for ${quote.title}` : ""}.`,
+    `Total: ${total}. ${isProforma ? "Payable by" : "Valid until"} ${formatDate(quote.validUntil)}.`,
+    ...(payment.length ? ["How to pay:", ...payment] : []),
+    isProforma ? "This is not a tax invoice." : "Reply to this email to accept it or to ask any question.",
+  ];
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111827;max-width:620px;border:1px solid #e5e7eb;">
+  <div style="background:#0B3B2E;color:#ffffff;padding:18px 24px;font-size:18px;font-weight:bold;">${escapeHtml(companyName)}</div>
+  <div style="padding:20px 24px;">${lines.map((line) => `<p style="margin:0 0 10px;">${escapeHtml(line)}</p>`).join("")}</div>
+</div>`;
+
+  try {
+    await buildCompanySmtpTransporter(profile).sendMail({
+      from: resolveCompanyMailSender(profile),
+      ...recipients,
+      subject: `${label} ${quote.quoteNumber} from ${companyName}`,
+      text: [...lines, "", companyName].join("\n"),
+      html,
+      replyTo: profile?.replyTo || undefined,
+      attachments: [{ filename: `${isProforma ? "Proforma" : "Quote"}-${quote.quoteNumber}.pdf`, content: pdf, contentType: "application/pdf" }],
+    });
+    return { success: true, to: [].concat(recipients.to), cc: [].concat(recipients.cc || []) };
+  } catch (err) {
+    console.error("[clientEmailService] Failed to send quote email:", err.message);
     return { success: false, reason: err.message };
   }
 };
@@ -342,7 +386,7 @@ export const sendRenewalNoticeEmail = async (contract, client, company, daysLeft
     return { success: false, reason: "client_email_missing" };
   }
 
-  const companyName = company?.name || "";
+  const companyName = companyNameOf(company);
   const currency = contract.currency || "KES";
   const proposedValue = Math.round(
     Number(contract.currentValue || 0) * (1 + Number(contract.escalationPercent || 0) / 100) * 100
@@ -452,7 +496,7 @@ export const sendReceiptEmail = async (invoice, client, company) => {
   const total      = Number(invoice.total || 0);
   const paidAmount = Number(invoice.paidAmount || 0);
   const balance    = Math.max(0, total - paidAmount);
-  const companyName = escapeHtml(company?.name || "");
+  const companyName = escapeHtml(companyNameOf(company));
 
   const subject = `Payment Receipt – ${invoice.invoiceNumber}`;
 
@@ -547,7 +591,7 @@ export const sendClientReceiptEmail = async (receipt, client, company) => {
   if (!invoiceEmailRecipients(client).to.length) return { success: false, reason: "client_email_missing" };
 
   const currency = receipt.currency || "KES";
-  const companyName = escapeHtml(company?.name || "");
+  const companyName = escapeHtml(companyNameOf(company));
   const allocations = (receipt.allocations || []).filter((row) => row.status !== "reversed" && Number(row.amount) > 0);
   const whtIncome = Number(receipt.whtIncomeTax?.amount || 0);
   const whtVat = Number(receipt.whtVat?.amount || 0);

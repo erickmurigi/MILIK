@@ -205,7 +205,7 @@ const resolveOpeningLandlordSettlementBalance = (statement = null) => {
 
   const positiveOutstanding = round2(Math.max(Number(statement?.balanceDue || 0), 0));
   const inferredRecoveryOutstanding = Math.max(
-    Number(statement?.amountPayableByLandlordToManager || 0) - Number(statement?.amountRecovered || 0),
+    Number(statement?.amountPayableByLandlordToManager || 0) - Number(statement?.amountRecovered || 0) - Number(statement?.carriedForward || 0),
     0
   );
   const negativeOutstanding = round2(
@@ -243,8 +243,7 @@ const resolveEffectiveStatementWindow = async ({
 
   const priorProcessedStatements = await ProcessedStatement.find({
     business: oid(businessId),
-    property: oid(propertyId),
-    landlord: oid(landlordId),
+    property: oid(propertyId), // whichever landlord it was for: the same rent is never paid out twice
     status: { $ne: "reversed" },
     $or: [
       { cutoffAt: { $lt: effectiveEndAt } },
@@ -252,7 +251,7 @@ const resolveEffectiveStatementWindow = async ({
     ],
   })
     .select(
-      "_id cutoffAt closedAt periodStart periodEnd balanceDue isNegativeStatement amountPayableByLandlordToManager amountRecovered recoveryBalance status sourceStatement"
+      "_id cutoffAt closedAt periodStart periodEnd balanceDue isNegativeStatement amountPayableByLandlordToManager amountRecovered recoveryBalance carriedForward status sourceStatement landlord"
     )
     // Populated in the SAME round-trip: the per-tenant balance snapshot (Bal B/F carry-
     // forward) must be sourced from the exact statement this processed cut-off closed —
@@ -300,7 +299,8 @@ const resolveEffectiveStatementWindow = async ({
     effectiveEndAt,
     previousCutoffAt,
     latestProcessedStatement,
-    openingLandlordSettlementBalance: resolveOpeningLandlordSettlementBalance(latestProcessedStatement),
+    openingLandlordSettlementBalance:
+      String(latestProcessedStatement?.landlord || "") === String(landlordId) ? resolveOpeningLandlordSettlementBalance(latestProcessedStatement) : 0,
   };
 };
 
@@ -1770,6 +1770,8 @@ const createStatementAccumulator = ({
     if (directPaidByInvoiceId.has(String(invoice?._id || ""))) return true;
 
     const metadata = invoice?.metadata || {};
+    // Penalties follow the company's own rule on who keeps them
+    if (String(invoice?.category || "").toUpperCase() === "LATE_PENALTY_CHARGE") return latePenaltyToLandlord;
     if (typeof metadata.includeInLandlordStatement === "boolean") {
       return metadata.includeInLandlordStatement;
     }
@@ -1778,7 +1780,6 @@ const createStatementAccumulator = ({
     if (billItemKey === "service_charge") return true;
     if (billItemKey === "lease_fee" || billItemKey === "other_charge") return false;
     const cat = String(invoice?.category || "").toUpperCase();
-    if (cat === "LATE_PENALTY_CHARGE") return latePenaltyToLandlord;
     if (cat === "OTHER_CHARGE") return false;
     return true;
   };
@@ -2711,6 +2712,7 @@ const resolveStatementContext = async ({
     periodEndTime,
     prepaymentRecognition,
     latePenaltyToLandlord,
+    incomeRules,
     selfManaged,
     previousCutoffAt,
     latestProcessedStatement,
@@ -2733,6 +2735,7 @@ const gatherStatementSourceData = async ({
   periodEnd,
   snapshotDate,
   lastApproved,
+  lastClosedAt,
 }) => {
   // Phase 1: all property-scoped queries in parallel — includes tenant balance snapshots
   // and gap take-on invoices that were previously sequential round-trips.
@@ -2912,7 +2915,9 @@ const gatherStatementSourceData = async ({
         { createdAt:   { $lte: periodEnd } },
       ];
 
-  const [tenants, allPaymentsForStatementWindow] = await Promise.all([
+  const receiptFields =
+    "_id tenant unit amount paymentType paymentDate bookingDate paidDirectToLandlord description referenceNumber receiptNumber breakdown utilities allocations allocationSummary metadata depositHeldBy ledgerMode confirmedAt recordDate createdAt landlordStatement";
+  const [tenants, allPaymentsForStatementWindow, reversedReceipts] = await Promise.all([
     Tenant.find({
       unit: { $in: unitIds },
       business: businessObjectId,
@@ -2931,18 +2936,56 @@ const gatherStatementSourceData = async ({
       isReversed: { $ne: true },
       reversalOf: null,
       isCancellationEntry: { $ne: true },
-      paymentType: { $in: ["rent", "utility", "deposit"] },
       $or: dateOrFilter,
     })
-      .select(
-        "_id tenant unit amount paymentType paymentDate bookingDate paidDirectToLandlord description referenceNumber receiptNumber breakdown utilities allocations allocationSummary metadata depositHeldBy ledgerMode confirmedAt recordDate createdAt"
-      )
+      .select(receiptFields)
       .lean(),
+
+    // Payments passed on to the landlord on an earlier statement that have since bounced or been reversed
+    lastClosedAt
+      ? RentPayment.find({
+          business: businessObjectId,
+          unit: { $in: unitIds },
+          isReversed: true,
+          reversalOf: null,
+          landlordStatementReturned: null,
+          $or: [
+            { landlordStatement: { $ne: null } },
+            { confirmedAt: { $lte: lastClosedAt }, reversedAt: { $gt: lastClosedAt } }, // settled before receipts remembered it
+          ],
+        }).select(receiptFields).lean()
+      : [],
   ]);
+
+  const receiptTime = (receipt) => new Date(getReceiptStatementDate(receipt) || NaN).getTime();
+  // Recorded after the statement for its month was processed, so no landlord has been paid it yet
+  const isLate = (receipt) =>
+    Boolean(lastClosedAt) && !receipt.landlordStatement && !receipt.metadata?.isTakeOnBalance &&
+    receiptTime(receipt) < periodStart.getTime() && new Date(receipt.confirmedAt || 0) > new Date(lastClosedAt);
+  const returnedReceipts = reversedReceipts.filter((receipt) => receiptTime(receipt) < periodStart.getTime());
+  // Taken back as a negative receipt; a deposit in it is handled on its own
+  const returnedRent = returnedReceipts
+    .map((receipt) => {
+      const deposit = Number(receipt.allocationSummary?.deposit || 0);
+      return {
+        ...receipt,
+        amount: -round2(Number(receipt.amount || 0) - deposit),
+        paymentType: receipt.paymentType === "deposit" ? "rent" : receipt.paymentType,
+        allocations: (receipt.allocations || []).filter((row) => row.priorityGroup !== "deposit"),
+        allocationSummary: { ...receipt.allocationSummary, deposit: 0 },
+        description: `Reversed: ${receipt.description || receipt.receiptNumber || "payment"}`,
+      };
+    })
+    .filter((receipt) => receipt.amount < 0);
 
   const standardReceiptsForStatementWindow = allPaymentsForStatementWindow.filter(
     (p) => p.paymentType === "rent" || p.paymentType === "utility"
   );
+  // Penalties and other charges: not rent, but a landlord may own the charge they pay
+  const otherReceiptsInPeriod = allPaymentsForStatementWindow.filter((p) => {
+    const time = receiptTime(p);
+    return !["rent", "utility", "deposit"].includes(p.paymentType) && time <= periodEnd.getTime() && (time >= periodStart.getTime() || isLate(p));
+  });
   const depositReceiptsForStatementWindow = allPaymentsForStatementWindow.filter(
     (p) => p.paymentType === "deposit"
   );
@@ -2965,7 +3008,7 @@ const gatherStatementSourceData = async ({
   // and correctly zero out anything targeting a voided charge instead of guessing.
   const missingInvoiceIds = new Set();
   const debitNoteIds = new Set();
-  for (const receipt of standardReceiptsForStatementWindow) {
+  for (const receipt of [...standardReceiptsForStatementWindow, ...otherReceiptsInPeriod, ...returnedRent]) {
     for (const alloc of Array.isArray(receipt.allocations) ? receipt.allocations : []) {
       const invoiceId = String(alloc?.invoice || alloc?.invoiceId || "");
       if (!invoiceId) continue;
@@ -2990,13 +3033,15 @@ const gatherStatementSourceData = async ({
   // allocation against a reversed debit note can be recognised as void rather than trusted.
   const noteStatementMap = new Map();
   if (debitNoteIds.size > 0) {
-    const referencedNotes = await TenantInvoiceNote.find({
-      _id: { $in: Array.from(debitNoteIds).map((id) => oid(id)) },
-      business: businessObjectId,
-    })
-      .select("_id tenant unit category amount status postingStatus noteDate noteNumber")
+    const ids = Array.from(debitNoteIds).map((id) => oid(id));
+    const referencedNotes = await TenantInvoiceNote.find({ business: businessObjectId, $or: [{ _id: { $in: ids } }, { "lines._id": { $in: ids } }] })
+      .select("_id tenant unit category amount status postingStatus noteType noteDate noteNumber description metadata lines")
       .lean();
-    referencedNotes.forEach((note) => noteStatementMap.set(String(note._id), note));
+    referencedNotes.forEach((note) => {
+      noteStatementMap.set(String(note._id), note);
+      // a note with several lines is paid line by line
+      (note.lines || []).forEach((line) => noteStatementMap.set(String(line._id), { ...note, ...line, description: line.description || note.description }));
+    });
   }
 
   // Hydrate note.sourceInvoice in-memory from already-fetched invoices (avoids extra DB round-trip)
@@ -3046,7 +3091,9 @@ const gatherStatementSourceData = async ({
     if (!recognitionDate || Number.isNaN(new Date(recognitionDate).getTime())) return;
 
     const recognitionTime = new Date(recognitionDate).getTime();
-    if (recognitionTime < periodStart.getTime()) {
+    if (isLate(receipt)) {
+      receiptsInPeriod.push(receipt);
+    } else if (recognitionTime < periodStart.getTime()) {
       receiptsBefore.push(receipt);
     } else if (recognitionTime <= periodEnd.getTime()) {
       receiptsInPeriod.push(receipt);
@@ -3060,14 +3107,20 @@ const gatherStatementSourceData = async ({
     if (!recognitionDate || Number.isNaN(new Date(recognitionDate).getTime())) return;
 
     const recognitionTime = new Date(recognitionDate).getTime();
-    if (recognitionTime < periodStart.getTime()) {
+    if (isLate(receipt)) {
+      depositReceiptsInPeriod.push(receipt);
+    } else if (recognitionTime < periodStart.getTime()) {
       depositReceiptsBefore.push(receipt);
     } else if (recognitionTime <= periodEnd.getTime()) {
       depositReceiptsInPeriod.push(receipt);
     }
   });
 
+  receiptsInPeriod.push(...returnedRent);
+
   return {
+    otherReceiptsInPeriod,
+    returnedReceipts,
     units,
     invoicesBefore,
     invoicesInPeriod,
@@ -3126,6 +3179,8 @@ export const generateLandlordStatement = async ({
   });
 
   const {
+    otherReceiptsInPeriod,
+    returnedReceipts,
     units,
     invoicesBefore,
     invoicesInPeriod,
@@ -3154,6 +3209,7 @@ export const generateLandlordStatement = async ({
     periodEnd,
     snapshotDate,
     lastApproved,
+    lastClosedAt: latestProcessedStatement?.closedAt || null,
   });
 
   const accumulator = createStatementAccumulator({
@@ -3194,7 +3250,7 @@ export const generateLandlordStatement = async ({
   );
   const allDepositReceiptsInPeriod = mergeUniqueReceiptsById(
     depositReceiptsInPeriod,
-    receiptsInPeriod.filter((receipt) => hasAnyDepositReceiptAllocation(receipt, accumulator.resolveDepositHolderForRecord))
+    receiptsInPeriod.filter((receipt) => receipt.amount > 0 && hasAnyDepositReceiptAllocation(receipt, accumulator.resolveDepositHolderForRecord))
   );
 
   for (const invoice of invoicesBefore) {
@@ -3216,6 +3272,8 @@ export const generateLandlordStatement = async ({
   }
 
   for (const receipt of allDepositReceiptsBefore) {
+    // Already inside the balance carried from the last statement
+    if (snapshotDate && new Date(getReceiptStatementDate(receipt) || 0) <= snapshotDate) continue;
     const depositBreakdown = getReceiptDepositAllocationBreakdown(receipt, accumulator.resolveDepositHolderForRecord);
     if (depositBreakdown.manager > 0) {
       accumulator.applyDepositReceiptToMemo({ ...receipt, depositHeldBy: "manager" }, depositBreakdown.manager, "opening");
@@ -3242,6 +3300,16 @@ export const generateLandlordStatement = async ({
     }
   }
 
+  const paidOnCharge = async (invoice) => {
+    if (!invoice?._id) return 0;
+    const [paid] = await RentPayment.aggregate([
+      { $match: { business: businessObjectId, tenant: invoice.tenant, isConfirmed: true, isReversed: { $ne: true }, reversalOf: null, "allocations.invoice": invoice._id } },
+      { $unwind: "$allocations" },
+      { $match: { "allocations.invoice": invoice._id } },
+      { $group: { _id: null, total: { $sum: "$allocations.appliedAmount" } } },
+    ]);
+    return round2(paid?.total || 0);
+  };
   const additionRows = [];
   const extraDeductionRows = [];
   const advanceRecoveryRows = [];
@@ -3260,7 +3328,7 @@ export const generateLandlordStatement = async ({
   // much via a normal one) BEFORE the invoices loop below runs — populates
   // directPaidByInvoiceId/normalPaidByInvoiceId only, no other side effects. The full
   // receipt-processing pass (applyReceiptInPeriodToBalance) still runs later, unchanged.
-  for (const receipt of receiptsInPeriod) {
+  for (const receipt of [...receiptsInPeriod, ...otherReceiptsInPeriod, ...depositReceiptsInPeriod]) {
     getReceiptAllocationRows(receipt).forEach((allocationRow) => {
       if (!allocationRow?.invoice) return;
       accumulator.recordInvoicePayment(allocationRow.invoice, allocationRow?.appliedAmount, receipt.paidDirectToLandlord);
@@ -3327,51 +3395,6 @@ export const generateLandlordStatement = async ({
         invoice.description || invoice.invoiceNumber || "",
         invoice.metadata || {}
       );
-    } else {
-      // OTHER_CHARGE / LATE_PENALTY_CHARGE — the only categories that reach here (RENT_CHARGE/
-      // UTILITY_CHARGE handled above, DEPOSIT_CHARGE already `continue`d earlier). Neither
-      // ever touched row.invoicedRent/invoicedUtility (correct — they're not rent or utility),
-      // but until now neither ever reached additionRows/extraDeductionRows either, silently
-      // understating "Total income this period" by exactly this amount. See
-      // incomeOwnershipService.js for the owner/exit-charge rules.
-      const invoiceId = String(invoice._id || "");
-      const directPaid = Number(accumulator.directPaidByInvoiceId.get(invoiceId) || 0);
-      const normalPaid = Number(accumulator.normalPaidByInvoiceId.get(invoiceId) || 0);
-      const owner = resolveChargeOwner({ invoice, incomeRules: accumulator.incomeRules });
-      const exitCharge = isExitCharge(invoice);
-      const description = invoice.description || invoice.invoiceNumber || "Tenant charge";
-
-      // Collected normally (manager's own cashbook) but the money is the landlord's —
-      // the manager is holding cash that needs forwarding. Mirrors notesInPeriod's identical
-      // OTHER_CHARGE/LATE_PENALTY_CHARGE handling below for debit notes.
-      if (normalPaid > 0 && owner === "landlord") {
-        totalAdditions = round2(totalAdditions + normalPaid);
-        additionRows.push({
-          date: getInvoiceStatementDate(invoice),
-          description,
-          amount: normalPaid,
-          category: String(invoice.category || "").toLowerCase(),
-          sourceId: String(invoice._id),
-        });
-      }
-
-      // Settled through funds the landlord already holds (a landlord-held deposit applied
-      // at move-out) — the landlord has this money, but it was never the landlord's to keep:
-      // it's either the manager's own income (owner === "manager") or it funds work the
-      // manager still has to go do on the landlord's behalf (an exit charge, always). Either
-      // way, recover it from this period's remittance.
-      if (directPaid > 0 && (owner === "manager" || exitCharge)) {
-        totalExtraDeductions = round2(totalExtraDeductions + directPaid);
-        extraDeductionRows.push({
-          date: getInvoiceStatementDate(invoice),
-          description: exitCharge
-            ? `Withheld for move-out charge — ${description}`
-            : `Recovered manager income — ${description}`,
-          amount: directPaid,
-          category: String(invoice.category || "").toLowerCase(),
-          sourceId: String(invoice._id),
-        });
-      }
     }
 
     if (invoice.invoiceNumber) row.referenceNumbers.push(invoice.invoiceNumber);
@@ -3417,6 +3440,44 @@ export const generateLandlordStatement = async ({
     });
   }
 
+  // Charges other than rent and utilities (penalties, damages, fees) settle with the landlord when they are PAID,
+  // whichever month they were billed in. See incomeOwnershipService.js for who owns what.
+  for (const chargeId of new Set([...accumulator.normalPaidByInvoiceId.keys(), ...accumulator.directPaidByInvoiceId.keys()])) {
+    const invoice = invoiceStatementMap.get(chargeId);
+    const note = invoice ? null : noteStatementMap.get(chargeId);
+    const charge = invoice || note;
+    const category = String(charge?.category || "").toUpperCase();
+    if (!["OTHER_CHARGE", "LATE_PENALTY_CHARGE"].includes(category) || isVoidTargetDoc(charge)) continue;
+    const included = invoice ? accumulator.shouldIncludeInvoiceInLandlordStatement(invoice) : accumulator.shouldIncludeNoteInLandlordStatement(note);
+    if (!included) continue;
+
+    const directPaid = Number(accumulator.directPaidByInvoiceId.get(chargeId) || 0);
+    const normalPaid = Number(accumulator.normalPaidByInvoiceId.get(chargeId) || 0);
+    const owner = invoice ? resolveChargeOwner({ invoice, incomeRules: accumulator.incomeRules }) : "landlord";
+    const exitCharge = invoice ? isExitCharge(invoice) : false;
+    const description = charge.description || charge.invoiceNumber || charge.noteNumber || "Tenant charge";
+    const row = { date: periodEnd, category: category.toLowerCase(), sourceId: chargeId };
+
+    // The company collected it and it is the landlord's: pass it on (or take it back if the payment bounced)
+    if (normalPaid > 0 && owner === "landlord") {
+      totalAdditions = round2(totalAdditions + normalPaid);
+      additionRows.push({ ...row, description, amount: normalPaid });
+    } else if (normalPaid < 0 && owner === "landlord") {
+      totalExtraDeductions = round2(totalExtraDeductions - normalPaid);
+      extraDeductionRows.push({ ...row, description: `Payment reversed — ${description}`, amount: -normalPaid });
+    }
+    // Paid from money the landlord already holds (a deposit applied at move-out), but it is the company's income or
+    // funds work the company still has to do: recover it from this remittance.
+    if (directPaid > 0 && (owner === "manager" || exitCharge)) {
+      totalExtraDeductions = round2(totalExtraDeductions + directPaid);
+      extraDeductionRows.push({
+        ...row,
+        description: exitCharge ? `Withheld for move-out charge — ${description}` : `Recovered manager income — ${description}`,
+        amount: directPaid,
+      });
+    }
+  }
+
   for (const note of notesInPeriod) {
     // Same reasoning as the invoicesInPeriod loop above: deposit debit/credit notes must
     // still populate the Deposit memo column even though they carry
@@ -3446,17 +3507,9 @@ export const generateLandlordStatement = async ({
         noteMetadata
       );
     } else if (["OTHER_CHARGE", "LATE_PENALTY_CHARGE"].includes(String(note.category || "").toUpperCase())) {
-      if (amount > 0) {
-        totalAdditions = round2(totalAdditions + amount);
-        additionRows.push({
-          date: getNoteStatementDate(note) || note.noteDate,
-          description: note.description || noteMetadata?.billItemLabel || note.noteNumber || "Tenant debit note",
-          amount,
-          category: String(note.category || "").toLowerCase(),
-          sourceId: String(note._id),
-        });
-      } else if (amount < 0) {
-        const reductionAmount = round2(Math.abs(amount));
+      // A debit note is passed on when it is paid (above). A credit note takes back only what was already passed on.
+      const reductionAmount = amount < 0 ? Math.min(round2(-amount), await paidOnCharge(note.sourceInvoice)) : 0;
+      if (reductionAmount > 0) {
         totalExtraDeductions = round2(totalExtraDeductions + reductionAmount);
         extraDeductionRows.push({
           date: getNoteStatementDate(note) || note.noteDate,
@@ -3614,74 +3667,19 @@ export const generateLandlordStatement = async ({
     }
   }
 
+  for (const receipt of returnedReceipts) {
+    const amount = receipt.paidDirectToLandlord ? 0 : getReceiptDepositAllocationBreakdown(receipt, accumulator.resolveDepositHolderForRecord).landlord;
+    if (amount <= 0) continue;
+    totalExtraDeductions = round2(totalExtraDeductions + amount);
+    extraDeductionRows.push({ date: periodEnd, description: "Deposit payment reversed", amount, category: "deposit_reversed", sourceId: String(receipt._id) });
+  }
+
   // For deposit-type receipts that also cover non-deposit charges (e.g., a debit note
   // paid on the same receipt as a security deposit), the deposit loop above only processes
   // the deposit allocations. Process the remaining allocations here so they count toward
   // paidRent / paidUtility on the statement.
   for (const receipt of allDepositReceiptsInPeriod) {
     accumulator.applyMixedDepositReceiptToBalance(receipt);
-  }
-
-  // Opening deposit balances that have never been settled in a prior statement.
-  //
-  // For the FIRST statement (!snapshotDate): pre-period deposit receipts appear as
-  // "opening" in the memo because they predate the period start, but they have never
-  // flowed through any approved statement's additionRows. Include them in this period's
-  // remittance so the landlord is paid for ALL deposits they hold.
-  //
-  // For SUBSEQUENT statements: the opening balance came from a prior statement's snapshot
-  // and was already settled in that period — do NOT include again (double-count).
-  const isFirstStatement = !snapshotDate;
-
-  const managerDepositOpening = round2(accumulator.depositMemoBuckets.manager.openingBalance || 0);
-  if (managerDepositOpening > 0) {
-    const carryDesc = "Manager-held deposit carry-forward remittance";
-    totalAdditions = round2(totalAdditions + managerDepositOpening);
-    additionRows.push({
-      date: periodStart,
-      description: carryDesc,
-      amount: managerDepositOpening,
-      category: "deposit_carryforward",
-      sourceId: `deposit-cf-mgr-${String(propertyObjectId)}`,
-    });
-    accumulator.pushDepositSettlementRow({
-      date: periodStart,
-      description: carryDesc,
-      amount: managerDepositOpening,
-      effect: "addition",
-      holder: "manager",
-      paidDirectToLandlord: false,
-      sourceId: `deposit-cf-mgr-${String(propertyObjectId)}`,
-    });
-    accumulator.depositMemoBuckets.manager.closingBalance = round2(
-      accumulator.depositMemoBuckets.manager.closingBalance - managerDepositOpening
-    );
-  }
-
-  // Landlord-held opening balance on the first statement: deposits collected directly by
-  // the landlord before this statement period — never settled via any statement yet.
-  const landlordDepositOpening = isFirstStatement
-    ? round2(accumulator.depositMemoBuckets.landlord.openingBalance || 0)
-    : 0;
-  if (landlordDepositOpening > 0) {
-    const carryDesc = "Landlord-held deposit carry-forward (pre-period)";
-    totalAdditions = round2(totalAdditions + landlordDepositOpening);
-    additionRows.push({
-      date: periodStart,
-      description: carryDesc,
-      amount: landlordDepositOpening,
-      category: "deposit_carryforward",
-      sourceId: `deposit-cf-lld-${String(propertyObjectId)}`,
-    });
-    accumulator.pushDepositSettlementRow({
-      date: periodStart,
-      description: carryDesc,
-      amount: landlordDepositOpening,
-      effect: "addition",
-      holder: "landlord",
-      paidDirectToLandlord: false,
-      sourceId: `deposit-cf-lld-${String(propertyObjectId)}`,
-    });
   }
 
   for (const adjustment of statementAdjustments) {
@@ -3826,10 +3824,6 @@ export const generateLandlordStatement = async ({
     }
   }
 
-  const expenseRecordIdsInPeriod = new Set(
-    expensesInPeriod.map((expense) => String(expense?._id || "")).filter(Boolean)
-  );
-
   const voucherExpenseRows = vouchersInPeriod
     .map((voucher) => {
       const voucherCategory = getVoucherExpenseCategory(voucher?.category);
@@ -3842,9 +3836,7 @@ export const generateLandlordStatement = async ({
       }
 
       const expenseRecordId = String(voucher?.expenseRecord || "");
-      if (expenseRecordId && expenseRecordIdsInPeriod.has(expenseRecordId)) {
-        return null;
-      }
+      if (expenseRecordId) return null; // deducted through its expense record
 
       // Linked to the move-out charge it's actually paying for — that charge already had its
       // cost recovered from the landlord's remittance when the deposit was settled (see
@@ -3897,8 +3889,8 @@ export const generateLandlordStatement = async ({
   let totalExpenses = 0;
 
   for (const expense of cleanedPropertyExpenseRows) {
-    const amount = Number(expense.amount || 0);
-    if (amount <= 0) continue;
+    const amount = Number(expense.amount || 0); // negative: refund of a cost cancelled after it was charged
+    if (!amount) continue;
 
     totalExpenses += amount;
 
@@ -3908,7 +3900,7 @@ export const generateLandlordStatement = async ({
       transactionDate: expense.date,
       category: "EXPENSE_DEDUCTION",
       amount,
-      direction: "debit",
+      direction: amount > 0 ? "debit" : "credit",
       description: expense.description || `Property expense - ${expense.category}`,
       sourceTransactionType: expense.sourceTransactionType || "expense",
       sourceTransactionId: String(expense.sourceId || ""),
@@ -4149,15 +4141,16 @@ export const generateLandlordStatement = async ({
     }, 0)
   );
 
-  const commissionAmount =
-    round2(commissionBase) > 0
-      ? calculateCommissionAmount({
-          paymentMode: commissionPaymentMode,
-          percentage: commissionPct,
-          fixedAmount: commissionFixedAmount,
-          commissionBase,
-        })
-      : 0;
+  // Reversed payments can outweigh new ones: the fee charged on them is then given back
+  const commissionAmount = round2(commissionBase)
+    ? calculateCommissionAmount({
+        paymentMode: commissionBase < 0 && commissionPaymentMode === "fixed" ? "percentage" : commissionPaymentMode,
+        percentage: commissionBase < 0 && commissionPaymentMode === "fixed" ? 0 : commissionPct,
+        fixedAmount: commissionBase < 0 ? 0 : commissionFixedAmount,
+        commissionBase,
+      })
+    : 0;
+  const commissionSign = Math.sign(commissionAmount);
 
   const commissionDescription = buildCommissionDescription({
     paymentMode: commissionPaymentMode,
@@ -4166,11 +4159,11 @@ export const generateLandlordStatement = async ({
   });
 
   const companyTaxConfig =
-    commissionAmount > 0 ? await getCompanyTaxConfiguration(businessId) : null;
+    commissionAmount ? await getCompanyTaxConfiguration(businessId) : null;
   const commissionTaxSnapshot =
-    commissionAmount > 0
+    commissionAmount
       ? buildCommissionTaxSnapshot({
-          commissionAmount,
+          commissionAmount: Math.abs(commissionAmount),
           propertyTaxSettings: property.commissionTaxSettings || {},
           companyTaxConfig,
         })
@@ -4178,17 +4171,16 @@ export const generateLandlordStatement = async ({
           taxAmount: 0,
           grossAmount: commissionAmount,
         };
-  const commissionTaxAmount = round2(commissionTaxSnapshot.taxAmount || 0);
-  const commissionGrossAmount = round2(
-    commissionTaxSnapshot.grossAmount || commissionAmount
-  );
+  const commissionTaxAmount = round2(commissionSign * (commissionTaxSnapshot.taxAmount || 0)) || 0;
+  const commissionGrossAmount = round2(commissionSign * Math.abs(commissionTaxSnapshot.grossAmount || commissionAmount)) || 0;
+  const commissionDirection = commissionSign < 0 ? "credit" : "debit";
 
-  if (commissionAmount > 0) {
+  if (commissionAmount) {
     accumulator.pushEntry({
       transactionDate: periodEnd,
       category: "COMMISSION_CHARGE",
       amount: commissionAmount,
-      direction: "debit",
+      direction: commissionDirection,
       description: commissionDescription,
       sourceTransactionType: "statement_commission",
       sourceTransactionId: `${propertyObjectId}-${periodStart.toISOString()}`,
@@ -4201,12 +4193,12 @@ export const generateLandlordStatement = async ({
       },
     });
 
-    if (commissionTaxAmount > 0) {
+    if (commissionTaxAmount) {
       accumulator.pushEntry({
         transactionDate: periodEnd,
         category: "COMMISSION_CHARGE",
         amount: commissionTaxAmount,
-        direction: "debit",
+        direction: commissionDirection,
         description: `VAT on management commission (${commissionTaxSnapshot.taxRate}%)`,
         sourceTransactionType: "statement_commission_tax",
         sourceTransactionId: `${propertyObjectId}-${periodStart.toISOString()}-tax`,
@@ -4345,7 +4337,7 @@ export const generateLandlordStatement = async ({
   const expenseRows = [
     ...cleanedPropertyExpenseRows,
     ...extraDeductionRows,
-    ...(commissionAmount > 0
+    ...(commissionAmount
       ? [
           {
             date: periodEnd,
@@ -4354,7 +4346,7 @@ export const generateLandlordStatement = async ({
             category: "commission",
             sourceId: `commission-${propertyObjectId}-${periodStart.toISOString()}`,
           },
-          ...(commissionTaxAmount > 0
+          ...(commissionTaxAmount
             ? [{
                 date: periodEnd,
                 description: `VAT on management commission (${commissionTaxSnapshot.taxRate}%)`,
@@ -4700,6 +4692,8 @@ export const generateLandlordStatement = async ({
     closingBalance: totalBalanceCF,
     currency: "KES",
     generatedAt: new Date(),
+    settledReceiptIds: [...receiptsInPeriod.filter((r) => r.amount > 0), ...otherReceiptsInPeriod, ...depositReceiptsInPeriod].map((r) => r._id),
+    returnedReceiptIds: returnedReceipts.map((r) => r._id),
     source: "operational_statement",
     metadata: workspace,
   };

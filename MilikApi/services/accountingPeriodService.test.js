@@ -116,7 +116,7 @@ describe("accounting periods", { timeout: 120000 }, () => {
     const { company, businessId } = await setup();
     await createTestChartOfAccounts(businessId);
     const cash = await getAccountByCode(businessId, "1100");
-    const income = await getAccountByCode(businessId, "4100");
+    const income = await getAccountByCode(businessId, "4200");
     const post = (date, amount, id) => Promise.all([
       postEntry({ business: businessId, allowUnscoped: true, accountId: cash._id, direction: "debit", amount, sourceTransactionType: "rent_payment", sourceTransactionId: id, transactionDate: date, statementPeriodStart: date, statementPeriodEnd: date, category: "RENT_RECEIPT_MANAGER" }),
       postEntry({ business: businessId, allowUnscoped: true, accountId: income._id, direction: "credit", amount, sourceTransactionType: "rent_payment", sourceTransactionId: id, transactionDate: date, statementPeriodStart: date, statementPeriodEnd: date, category: "RENT_RECEIPT_MANAGER" }),
@@ -163,7 +163,7 @@ describe("accounting periods", { timeout: 120000 }, () => {
     const { company, businessId } = await setup();
     await createTestChartOfAccounts(businessId);
     const cash = await getAccountByCode(businessId, "1100");
-    const income = await getAccountByCode(businessId, "4100");
+    const income = await getAccountByCode(businessId, "4200");
     const post = (date, amount, id) => Promise.all([
       postEntry({ business: businessId, allowUnscoped: true, accountId: cash._id, direction: "debit", amount, sourceTransactionType: "rent_payment", sourceTransactionId: id, transactionDate: date, statementPeriodStart: date, statementPeriodEnd: date, category: "RENT_RECEIPT_MANAGER" }),
       postEntry({ business: businessId, allowUnscoped: true, accountId: income._id, direction: "credit", amount, sourceTransactionType: "rent_payment", sourceTransactionId: id, transactionDate: date, statementPeriodStart: date, statementPeriodEnd: date, category: "RENT_RECEIPT_MANAGER" }),
@@ -176,7 +176,7 @@ describe("accounting periods", { timeout: 120000 }, () => {
       user: { company: company._id },
     });
     expect(result.statusCode).toBe(200);
-    expect(result.payload.rows.find((r) => r.code === "4100").netBalance).toBe(5000);
+    expect(result.payload.rows.find((r) => r.code === "4200").netBalance).toBe(5000);
     expect(result.payload.rows.find((r) => r.code === "RE")).toMatchObject({ creditBalance: 8000, isComputed: true });
     expect(result.payload.rows.find((r) => r.code === "1100").netBalance).toBe(13000);
     expect(result.payload.totals.balanced).toBe(true);

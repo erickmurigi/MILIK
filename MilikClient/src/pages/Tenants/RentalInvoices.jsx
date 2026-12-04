@@ -57,7 +57,7 @@ import {
 } from "./invoiceTaxUtils";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { INV_STATUS_BADGE, INV_STATUS_BADGE_DEFAULT, fmtAmountKE } from "../../utils/invoiceStatus";
-import { useTabState, getTabCache, setTabCache } from "../../hooks/useTabState";
+import { useTabState, getTabCache, setTabCache, useArrivalFilters } from "../../hooks/useTabState";
 import { getDataVersion } from "../../utils/dataVersion";
 import { useTerm } from "../../hooks/useTerm";
 import AppSelect from "../../components/common/AppSelect";
@@ -682,6 +682,7 @@ const RentalInvoices = ({ initialOpenSingleBooking = false }) => {
   // Rendered under /invoices/rental, /invoices/new and per-tenant /invoices/rental/:id — each tab
   // keeps its own filters/page.
   const tabRoute = location.pathname;
+  useArrivalFilters(tabRoute, location.state?.listFilters, (f) => ({ appliedFilters: { ...emptyFilters, ...f } }));
   const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, 50);
 
   const fromLedger     = location.state?.fromPropertyLedger;
@@ -2351,7 +2352,7 @@ const createInvoiceForTenant = async (
               <AppSelect
                 value={draftFilters.status}
                 onChange={(v) => setDraftFilters((prev) => ({ ...prev, status: v ?? "ACTIVE" }))}
-                options={[{ value: "ACTIVE", label: "All" }, { value: "Issued", label: "Unpaid" }, { value: "Paid", label: "Paid" }]}
+                options={[{ value: "ACTIVE", label: "All" }, { value: "Issued", label: "Unpaid" }, { value: "Overdue", label: "Overdue" }, { value: "Paid", label: "Paid" }]}
                 compact
               />
               <ListToolbar.Divider />

@@ -19,7 +19,8 @@ import { computeClientInvoiceOutstanding } from "./clientInvoiceBalanceService.j
 
 export const formatDate = (value) => (value ? new Date(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "");
 
-const STATUS_LABEL = { draft: "Draft", posted: "Posted", sent: "Sent", partial: "Partially paid", partially_paid: "Partially paid", paid: "Paid", overdue: "Overdue", cancelled: "Cancelled", credited: "Credited" };
+// What the client reads, so "posted" / "sent" (our own workflow) are both simply "Issued"
+const STATUS_LABEL = { draft: "Draft", posted: "Issued", sent: "Issued", partial: "Partially paid", partially_paid: "Partially paid", paid: "Paid", overdue: "Overdue", cancelled: "Cancelled", credited: "Credited" };
 const STATUS_TONE = { draft: "neutral", posted: "info", sent: "info", partial: "warning", partially_paid: "warning", paid: "success", overdue: "danger", cancelled: "neutral", credited: "neutral" };
 
 // Bank + M-Pesa instructions shared by invoices, quotes and notes. The client code is the paybill
@@ -94,7 +95,7 @@ export const generateClientInvoicePdf = async (invoiceId, businessId) => {
   const paymentLines = buildPaymentInstructions({ company, billing, client });
   const etimsLines = invoice.etimsCuInvoiceNumber
     ? [`CU invoice no: ${invoice.etimsCuInvoiceNumber}`, invoice.etimsQrUrl ? `Verify: ${invoice.etimsQrUrl}` : ""]
-    : invoice.status !== "draft" ? [`eTIMS status: ${String(invoice.etimsStatus || "not_submitted").replace(/_/g, " ")}`] : [];
+    : [];
 
   const html = documentPageHtml({
     company,

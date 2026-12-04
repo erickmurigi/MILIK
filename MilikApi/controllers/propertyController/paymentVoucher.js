@@ -4,7 +4,7 @@ import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import PaymentVoucher from "../../models/PaymentVoucher.js";
 import Company from "../../models/Company.js";
 import ExpenseRequisition from "../../models/ExpenseRequisition.js";
-import ExpenseProperty from "../../models/ExpenseProperty.js";
+import { cancelLandlordCharges, chargeLandlords } from "../../services/landlordChargeService.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import Property from "../../models/Property.js";
 import Landlord from "../../models/Landlord.js";
@@ -45,6 +45,7 @@ import { cleanVoucherReference, voucherReferenceKey } from "../../utils/voucherR
 import { parsePagination } from "../../utils/pagination.js";
 import { resolveBusinessId as resolveActiveBusinessId } from "../../utils/requestContext.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
+import { isSelfManagingLandlordCompany } from "../../utils/companyModules.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -756,7 +757,6 @@ const resolveVoucherDebitAccount = async ({ voucher, businessId, accountingConte
 // Deliberately NOT landlord_remittance — those vouchers settle a prior statement's already-computed
 // remittance and must never be pulled back in as a NEW statement deduction (see the matching
 // sourceProcessedStatement: null exclusion in landlordStatementService.js's own voucher query).
-const LANDLORD_STATEMENT_CATEGORIES = new Set(["landlord_maintenance", "landlord_other"]);
 const PROPERTY_REQUIRED_CATEGORIES = new Set([
   "landlord_maintenance",
   "deposit_refund",
@@ -773,7 +773,7 @@ const EXPLICIT_DEBIT_ACCOUNT_CATEGORIES = new Set([
 
 const getExpenseCategory = (voucherCategory) => {
   if (voucherCategory === "landlord_maintenance") return "maintenance";
-  if (voucherCategory === "landlord_other") return "other";
+  if (["landlord_other", "manager_property"].includes(voucherCategory)) return "other";
   return null;
 };
 
@@ -892,55 +892,23 @@ const populateVoucherQuery = (query) =>
 const createExpenseRecordForVoucher = async (voucher, { statementDate = null } = {}) => {
   // the expense record is what puts a deduction on the landlord statement
   const expenseCategory = isLandlordHeldDepositRefund(voucher) ? "other" : getExpenseCategory(voucher.category);
-  if (!expenseCategory || !(LANDLORD_STATEMENT_CATEGORIES.has(String(voucher.category || "")) || isLandlordHeldDepositRefund(voucher))) return null;
+  // A charge paid from the tenant's deposit was already recovered when the deposit was settled
+  if (!expenseCategory || voucher.sourceInvoice) return null;
+  if (voucher.expenseRecord) return { _id: voucher.expenseRecord };
 
-  const effectiveDate = normalizeDate(resolveVoucherPostingDate({ voucher, statementDate }));
-  const description = String(voucher.narration || voucher.reference || `Payment voucher ${voucher.voucherNo}`).trim();
-
-  if (voucher.expenseRecord) {
-    const existingExpense = await ExpenseProperty.findById(voucher.expenseRecord);
-    if (!existingExpense) return null;
-
-    let dirty = false;
-    if (String(existingExpense.property || "") !== String(voucher.property || "")) {
-      existingExpense.property = voucher.property;
-      dirty = true;
-    }
-    if (String(existingExpense.business || "") !== String(voucher.business || "")) {
-      existingExpense.business = voucher.business;
-      dirty = true;
-    }
-    if (existingExpense.category !== expenseCategory) {
-      existingExpense.category = expenseCategory;
-      dirty = true;
-    }
-    if (Number(existingExpense.amount || 0) !== Number(voucher.amount || 0)) {
-      existingExpense.amount = Number(voucher.amount || 0);
-      dirty = true;
-    }
-    if (String(existingExpense.description || "").trim() !== description) {
-      existingExpense.description = description;
-      dirty = true;
-    }
-    if (normalizeDate(existingExpense.date).getTime() !== effectiveDate.getTime()) {
-      existingExpense.date = effectiveDate;
-      dirty = true;
-    }
-
-    if (dirty) await existingExpense.save();
-    return existingExpense.toObject();
+  const amounts = new Map(); // each property's own landlord pays its share
+  for (const row of voucher.lines?.length ? voucher.lines : [voucher]) {
+    const property = String(row.property || voucher.property);
+    amounts.set(property, roundMoney((amounts.get(property) || 0) + Number(row.amount || 0)));
   }
-
-  const expense = await ExpenseProperty.create({
-    property: voucher.property,
-    category: expenseCategory,
-    amount: Number(voucher.amount || 0),
-    description,
-    date: effectiveDate,
+  return chargeLandlords({
     business: voucher.business,
+    sourceId: voucher._id,
+    items: [...amounts].map(([property, amount]) => ({ property, amount })),
+    category: expenseCategory,
+    description: String(voucher.narration || voucher.reference || `Payment voucher ${voucher.voucherNo}`).trim(),
+    date: normalizeDate(resolveVoucherPostingDate({ voucher, statementDate })),
   });
-
-  return expense;
 };
 
 const resolveVoucherSourceRequisition = async ({
@@ -1047,23 +1015,8 @@ const releaseSourceRequisitionFromVoucher = async ({ voucher, businessId }) => {
   await requisition.save();
 };
 
-const deleteExpenseRecordForVoucher = async (voucher) => {
-  if (voucher?.expenseRecord && isValidObjectId(voucher.expenseRecord)) {
-    await ExpenseProperty.findByIdAndDelete(voucher.expenseRecord);
-    return;
-  }
-
-  const expenseCategory = getExpenseCategory(voucher?.category);
-  if (!expenseCategory) return;
-
-  await ExpenseProperty.findOneAndDelete({
-    property: voucher.property,
-    business: voucher.business,
-    category: expenseCategory,
-    amount: Number(voucher.amount || 0),
-    description: String(voucher.narration || voucher.reference || `Payment voucher ${voucher.voucherNo}`).trim(),
-  });
-};
+const deleteExpenseRecordForVoucher = (voucher) =>
+  cancelLandlordCharges({ business: voucher.business, sourceId: voucher._id, recordId: voucher.expenseRecord });
 
 const reverseVoucherLedgerEntries = async ({ voucher, userId, reason }) => {
   const originalEntries = await FinancialLedgerEntry.find({
@@ -1162,14 +1115,22 @@ const ensureVoucherAccrualPosting = async ({ voucher, actorUserId, statementDate
   // If the voucher was created from a requisition that already generated GL entries,
   // skip the accrual step — expense + AP liability were already posted at requisition approval.
   if (voucher.sourceRequisition) {
-    const reqGlCount = await FinancialLedgerEntry.countDocuments({
+    const owed = await FinancialLedgerEntry.findOne({
       business: voucher.business,
       sourceTransactionType: "expense_requisition",
       sourceTransactionId: String(voucher.sourceRequisition),
       status: "approved",
-    });
-    if (reqGlCount > 0) {
-      return { voucher, entries: [], expenseRecord: voucher.expenseRecord || null, journalGroupId: voucher.journalGroupId || null, reused: false, skippedForRequisition: true };
+      "metadata.postingRole": "ap_invoice_liability",
+    }).select("accountId credit").lean();
+    if (owed) {
+      // The payment must clear exactly what the requisition recorded as owed, on the same account
+      if (roundMoney(owed.credit) !== roundMoney(voucher.amount)) {
+        throw createError(400, `This voucher must match its approved requisition (${roundMoney(owed.credit).toLocaleString()}).`);
+      }
+      voucher.liabilityAccount = owed.accountId;
+      voucher.lines.forEach((line) => { line.payableAccount = null; });
+      voucher.expenseRecord = (await createExpenseRecordForVoucher(voucher, { statementDate }))?._id || null;
+      return { voucher, entries: [], expenseRecord: voucher.expenseRecord, journalGroupId: voucher.journalGroupId || null, reused: false, skippedForRequisition: true };
     }
   }
 
@@ -1342,7 +1303,7 @@ const ensureVoucherAccrualPosting = async ({ voucher, actorUserId, statementDate
       await postReversal({ entryId: leg._id, reason: `Auto-reversal: GL balance protection for voucher accrual ${voucher.voucherNo}`, userId: actorUserId }).catch(() => null);
     }
     if (expenseRecord?._id) {
-      await ExpenseProperty.findByIdAndDelete(expenseRecord._id).catch(() => null);
+      await deleteExpenseRecordForVoucher(voucher).catch(() => null);
     }
     throw error;
   }
@@ -1531,6 +1492,9 @@ export const createPaymentVoucher = async (req, res, next) => {
     const voucherCategory = String(input.category || "").trim();
     if (!voucherCategory) {
       return next(createError(400, "Voucher category is required"));
+    }
+    if (voucherCategory.startsWith("petty_cash_")) {
+      return next(createError(400, "Record this in Petty Cash Management, so the petty cash balance stays right."));
     }
 
     const depositRefund = voucherCategory === "deposit_refund"
@@ -1734,9 +1698,9 @@ export const createPaymentVoucher = async (req, res, next) => {
             if (voucher.status === "paid") {
               await ensureSettlementAccount({ businessId, settlementAccountId: voucher.settlementAccount });
             }
-            await ensureVoucherAccrualPosting({ voucher, actorUserId, statementDate: postingDate, direct: directPayment });
+            const accrual = await ensureVoucherAccrualPosting({ voucher, actorUserId, statementDate: postingDate, direct: directPayment });
             if (voucher.status === "paid") {
-              await ensureVoucherSettlementPosting({ voucher, actorUserId, paidDate: postingDate, direct: directPayment });
+              await ensureVoucherSettlementPosting({ voucher, actorUserId, paidDate: postingDate, direct: directPayment && !accrual.skippedForRequisition });
             }
             await voucher.save();
           },
@@ -2270,6 +2234,57 @@ const deletePaymentVoucherHandler = async (req, res, next) => {
     next(err);
   }
 };
+
+/**
+ * Corrects a property cost that was saved as the company's own: it becomes a property expense, leaves the company's
+ * profit for the month it was in, and is deducted on the landlord's next statement. Amounts and accounts don't change.
+ */
+const chargeVoucherToLandlordHandler = async (req, res, next) => {
+  try {
+    const business = await resolveBusinessId(req);
+    const voucher = await PaymentVoucher.findOne({ _id: req.params.id, business });
+    if (!voucher) return next(createError(404, "Payment voucher not found"));
+    if (voucher.category !== "company_operational") return next(createError(400, "Only company expenses can be moved to a landlord."));
+    if (voucher.status === "reversed") return next(createError(400, "This voucher was reversed."));
+
+    const property = req.body?.property || voucher.property;
+    if (!property || !isValidObjectId(property)) return next(createError(400, "Choose the property this was spent on."));
+    const company = await Company.findById(business).select("companyMode").lean();
+    if (isSelfManagingLandlordCompany(company)) return next(createError(400, "This company owns its properties, so there is no landlord to charge."));
+    const { landlordId } = await resolveVoucherLandlordContext({ propertyId: property, businessId: business, voucherCategory: "manager_property" });
+
+    voucher.category = "manager_property";
+    voucher.property = property;
+    voucher.landlord = landlordId;
+    const moved = Boolean(req.body?.property); // otherwise the voucher's own properties are kept
+    if (moved) voucher.lines.forEach((line) => { line.property = null; });
+    if (voucher.status !== "draft") {
+      // Reports read who bears a cost from this label; the posting itself stays exactly as it was
+      const entries = { business: voucher.business, sourceTransactionType: "payment_voucher", sourceTransactionId: String(voucher._id) };
+      const label = { ...(moved ? { property: voucher.property, landlord: voucher.landlord } : {}), "metadata.voucherCategory": "manager_property" };
+      if (voucher.sourceRequisition) {
+        await FinancialLedgerEntry.collection.updateMany(
+          { business: voucher.business, sourceTransactionType: "expense_requisition", sourceTransactionId: String(voucher.sourceRequisition) },
+          { $set: { property: voucher.property, landlord: voucher.landlord } },
+        );
+      }
+      await FinancialLedgerEntry.collection.updateMany(entries, { $set: label });
+      voucher.expenseRecord = (await createExpenseRecordForVoucher(voucher, { statementDate: voucher.paidDate || voucher.approvedAt }))?._id || null;
+    }
+    await voucher.save();
+
+    logAuditEvent({
+      req, company: business, actor: { id: await resolveActorUserId(req, business) },
+      action: "finance.payment_voucher.charge_landlord", category: "finance", severity: "warning",
+      targetType: "PaymentVoucher", targetId: voucher._id, targetName: voucher.voucherNo,
+      message: `Moved voucher ${voucher.voucherNo} from company expense to the landlord's account`, metadata: { amount: voucher.amount, property: String(property) },
+    });
+    return res.status(200).json(await populateVoucherQuery(PaymentVoucher.findById(voucher._id)).lean());
+  } catch (err) {
+    return next(err);
+  }
+};
+export const chargeVoucherToLandlord = withVoucherLock(chargeVoucherToLandlordHandler);
 
 export const updatePaymentVoucher = withVoucherLock(updatePaymentVoucherHandler);
 export const updatePaymentVoucherStatus = withVoucherLock(updatePaymentVoucherStatusHandler);

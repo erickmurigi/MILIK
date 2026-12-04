@@ -31,6 +31,7 @@ import {
 import { getClientTaxContext, resolveClientLineTax } from "../services/clientTaxService.js";
 import { addDaysUTC, monthsBetweenInclusive, toUTCDate } from "../services/clientLineMath.js";
 import { round2 } from "../../../utils/math.js";
+import { normalizePaymentTerms, resolvePaymentTerms, computeDueDate } from "../services/clientPaymentTerms.js";
 
 // ─── Sanitizers ──────────────────────────────────────────────────────────────
 
@@ -72,7 +73,8 @@ const sanitizeContractPayload = (body = {}, defaultBillingCycle = "monthly") => 
     currency:             String(body.currency || "KES").trim().toUpperCase() || "KES",
     escalationPercent:    Math.min(100, Math.max(0, Number(body.escalationPercent ?? 10))),
     escalationPeriodYears: Math.max(1, Number(body.escalationPeriodYears ?? 2)),
-    paymentTermsDays:     Math.max(0, Number(body.paymentTermsDays ?? 30)),
+    // blank = use the client's terms / company default
+    ...(() => { const t = normalizePaymentTerms(body.paymentTermsDays, body.paymentTermsType); return { paymentTermsDays: t ? t.days : null, paymentTermsType: t ? t.type : "net" }; })(),
     latePaymentInterestPercent: Math.min(100, Math.max(0, Number(body.latePaymentInterestPercent || 0))),
     latePaymentInterestBasis: body.latePaymentInterestBasis === "annual" ? "annual" : "monthly",
     latePaymentGraceDays: Math.max(0, Math.trunc(Number(body.latePaymentGraceDays || 0))),
@@ -88,10 +90,11 @@ const sanitizeContractPayload = (body = {}, defaultBillingCycle = "monthly") => 
 const NON_COMMERCIAL_FIELDS = [
   "description", "notes", "owner", "property", "contractType", "noticePeriodDays", "autoRenew",
   "renewalTermMonths", "autoBill", "documentUrl", "terms", "slaText", "poNumber",
+  "paymentTermsDays", "paymentTermsType", // only move due dates of future invoices
 ];
 const COMMERCIAL_FIELDS = [
   "startDate", "endDate", "openEnded", "baseValue", "currentValue", "billingCycle", "taxMode", "billingDay",
-  "prorationRule", "currency", "escalationPercent", "escalationPeriodYears", "paymentTermsDays",
+  "prorationRule", "currency", "escalationPercent", "escalationPeriodYears",
   "minimumTermMonths", "latePaymentInterestPercent", "latePaymentInterestBasis", "latePaymentGraceDays", "depositAmount",
 ];
 
@@ -545,7 +548,10 @@ export const terminateContract = async (req, res, next) => {
 
     let terminationInvoice = null;
     if (fee > 0) {
-      const [settings, taxCtx] = await Promise.all([getClientBillingSettings(business), getClientTaxContext(business)]);
+      const [settings, taxCtx, termsClient] = await Promise.all([
+        getClientBillingSettings(business), getClientTaxContext(business),
+        Client.findOne({ _id: contract.client, business }).select("terms").lean(),
+      ]);
       const tax = resolveClientLineTax(taxCtx, req.body?.feeTaxCodeKey || taxCtx.defaultCodeKey);
       terminationInvoice = await ClientInvoice.create({
         business,
@@ -559,7 +565,7 @@ export const terminateContract = async (req, res, next) => {
         taxCalculation: "line",
         taxMode: contract.taxMode,
         issueDate: new Date(),
-        dueDate: addDaysUTC(toUTCDate(new Date()), Number(contract.paymentTermsDays ?? 30)),
+        dueDate: computeDueDate(new Date(), resolvePaymentTerms({ contract, client: termsClient, settings })),
         lineItems: [{ itemName: "Early termination fee", description: `Early termination fee — contract ${contract.contractNumber}`, quantity: 1, unitPrice: fee, ...tax }],
         notes: reason ? `Termination: ${reason}` : "",
         terms: settings.invoiceTerms || "",

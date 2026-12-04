@@ -8,6 +8,9 @@ import CurrencyInput from '../../components/common/CurrencyInput';
 import { clientsApi } from '../../services/clientsApi';
 import { clientsCollectionsApi, unwrap, apiError } from '../../services/clientsCollectionsApi';
 import { Section, Required, UploadButton } from '../../components/Clients/clientUi';
+import PaymentTermsField from '../../components/Clients/Billing/PaymentTermsField';
+import { useBillingSettings } from '../../components/Clients/Billing/billingShared';
+import { describePaymentTerms, resolvePaymentTerms } from '../../utils/paymentTerms';
 import {
   CLIENT_STATUS_OPTIONS, CLIENT_TYPE_OPTIONS, CURRENCY_OPTIONS, RECEIPT_METHOD_OPTIONS,
   inputClass, labelClass, tableInputClass, textareaClass, footerBtn, footerPrimary, iconBtnDanger,
@@ -26,7 +29,7 @@ const EMPTY = {
   status: 'active', accountManager: '', tags: '', email: '', phone: '',
   vatRegistered: false,
   taxBehaviour: { vatWithholdingAgent: false, incomeTaxWhtAgent: false, incomeTaxWhtRate: 5, taxExempt: false, exemptionCertificateNo: '', exemptionExpiry: '' },
-  terms: { currency: 'KES', paymentTermsDays: 30, creditLimit: '', preferredPaymentMethod: '' },
+  terms: { currency: 'KES', paymentTermsDays: '', paymentTermsType: 'net', creditLimit: '', preferredPaymentMethod: '' },
   address: { line1: '', city: '', country: 'Kenya' },
   billingSame: true,
   billingAddress: { line1: '', city: '', country: '' },
@@ -57,7 +60,13 @@ const fromClient = (c) => ({
     ...(c.taxBehaviour || {}),
     exemptionExpiry: isoDate(c.taxBehaviour?.exemptionExpiry),
   },
-  terms: { ...EMPTY.terms, ...(c.terms || {}), creditLimit: c.terms?.creditLimit ? String(c.terms.creditLimit) : '' },
+  terms: {
+    ...EMPTY.terms,
+    ...(c.terms || {}),
+    paymentTermsDays: c.terms?.paymentTermsDays == null ? '' : String(c.terms.paymentTermsDays),
+    paymentTermsType: c.terms?.paymentTermsType || 'net',
+    creditLimit: c.terms?.creditLimit ? String(c.terms.creditLimit) : '',
+  },
   address: { ...EMPTY.address, ...(c.address || {}) },
   billingSame: !c.billingAddress,
   billingAddress: { ...EMPTY.billingAddress, ...(c.billingAddress || {}) },
@@ -83,6 +92,7 @@ const ClientForm = () => {
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const { businessId } = useClientsAccess();
+  const { settings: billingSettings } = useBillingSettings();
   const { options: managerOptions } = useCompanyUsers(businessId);
 
   const [form, setForm] = useState(EMPTY);
@@ -154,7 +164,8 @@ const ClientForm = () => {
       },
       terms: {
         currency: form.terms.currency || 'KES',
-        paymentTermsDays: Number(form.terms.paymentTermsDays || 0),
+        paymentTermsDays: form.terms.paymentTermsDays === '' ? null : Number(form.terms.paymentTermsDays),
+        paymentTermsType: form.terms.paymentTermsType || 'net',
         creditLimit: Number(form.terms.creditLimit || 0),
         preferredPaymentMethod: form.terms.preferredPaymentMethod || '',
       },
@@ -301,10 +312,12 @@ const ClientForm = () => {
               <Section title="Commercial terms">
                 <div className="grid grid-cols-2 gap-x-3 gap-y-2">
                   <AppSelect size="sm" label="Currency" value={form.terms.currency} onChange={(v) => setIn('terms', 'currency', v || 'KES')} options={CURRENCY_OPTIONS} />
-                  <div>
-                    <label className={labelClass}>Payment terms (days)</label>
-                    <input type="number" min="0" className={inputClass} value={form.terms.paymentTermsDays} onChange={(e) => setIn('terms', 'paymentTermsDays', e.target.value)} />
-                  </div>
+                  <PaymentTermsField
+                    label="Invoice due date"
+                    inheritLabel={`Company default (${describePaymentTerms(resolvePaymentTerms({ settings: billingSettings }))})`}
+                    value={{ days: form.terms.paymentTermsDays, type: form.terms.paymentTermsType }}
+                    onChange={(t) => setForm((f) => ({ ...f, terms: { ...f.terms, paymentTermsDays: t.days, paymentTermsType: t.type } }))}
+                  />
                   <div>
                     <label className={labelClass}>Credit limit <span className="font-normal text-slate-500">(0 = none)</span></label>
                     <CurrencyInput prefix={form.terms.currency || 'KES'} value={form.terms.creditLimit} onChange={(e) => setIn('terms', 'creditLimit', e.target.value)} />

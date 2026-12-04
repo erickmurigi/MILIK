@@ -19,8 +19,10 @@ import {
 import { invoicesApi, apiError } from '../../services/clientsBillingApi';
 import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
 import { hasCompanyPermission } from '../../utils/permissions';
+import { computeDueDateIso, describePaymentTerms, resolvePaymentTerms } from '../../utils/paymentTerms';
 
 const FORM_ID = 'client-invoice-form';
+const TERMS_SOURCE = { contract: 'contract terms', client: 'client terms', company: 'company default', fallback: 'company default' };
 
 const emptyForm = (clientId = '', contractId = '', terms = 30, series = 'CINV', invoiceTerms = '') => ({
   client: clientId,
@@ -44,9 +46,9 @@ const InvoiceForm = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canSave = hasCompanyPermission(user, company, 'clients', id ? 'edit' : 'create');
+  const canSave = hasCompanyPermission(user, company, 'clients', id ? 'edit' : 'create', 'clients');
 
-  const { options: clientOptions } = useBillingClients(businessId);
+  const { clients, options: clientOptions } = useBillingClients(businessId);
   const incomeOptions = useIncomeAccounts(businessId);
   const { settings, taxCodes, taxOptions, defaultTaxCodeKey, loaded: settingsLoaded } = useBillingSettings();
 
@@ -62,10 +64,8 @@ const InvoiceForm = () => {
   const [defaultsApplied, setDefaultsApplied] = useState(false);
   if (!id && settingsLoaded && !defaultsApplied) {
     setDefaultsApplied(true);
-    const days = Number(settings?.defaultPaymentTermsDays ?? 30);
     setForm((f) => ({
       ...f,
-      dueDate: addDaysIso(f.issueDate, days),
       series: settings?.invoicePrefix || f.series,
       terms: f.terms || settings?.invoiceTerms || '',
     }));
@@ -102,6 +102,17 @@ const InvoiceForm = () => {
   }, [id]);
 
   const set = useCallback((field) => (e) => setForm((f) => ({ ...f, [field]: e?.target ? e.target.value : e })), []);
+
+  // Due date follows the payment terms (contract -> client -> company default) until the user
+  // changes it by hand. Kept in step during render, like the settings defaults above.
+  const [dueAuto, setDueAuto] = useState(!id);
+  const dueTerms = resolvePaymentTerms({
+    contract: contractOptions.find((o) => o.value === form.contract) || null,
+    client: clients.find((c) => c._id === form.client) || null,
+    settings: settingsLoaded ? settings : null,
+  });
+  const autoDue = computeDueDateIso(form.issueDate, dueTerms);
+  if (dueAuto && !loading && autoDue && form.dueDate !== autoDue) setForm((f) => ({ ...f, dueDate: autoDue }));
   const setVal = (field, value) => setForm((f) => ({ ...f, [field]: value }));
   const totals = useMemo(() => summarizeLines(lines, taxCodes, form.taxMode), [lines, taxCodes, form.taxMode]);
   const locked = Boolean(original && original.status !== 'draft');
@@ -159,6 +170,7 @@ const InvoiceForm = () => {
   const handleReset = () => {
     setForm(emptyForm(params.get('clientId') || '', params.get('contractId') || '', Number(settings?.defaultPaymentTermsDays ?? 30), settings?.invoicePrefix || 'CINV', settings?.invoiceTerms || ''));
     setLines([blankLine(defaultTaxCodeKey, 'invoice')]);
+    setDueAuto(true);
   };
 
   if (loading) {
@@ -195,7 +207,10 @@ const InvoiceForm = () => {
               </div>
               <div>
                 <label className={labelClass}>Due date<Required /></label>
-                <input type="date" className={inputClass} value={form.dueDate} onChange={set('dueDate')} disabled={locked} />
+                <input type="date" className={inputClass} value={form.dueDate} onChange={(e) => { setDueAuto(false); setVal('dueDate', e.target.value); }} disabled={locked} />
+                {!locked && (dueAuto
+                  ? <span className="mt-0.5 block text-[10px] text-slate-500" title="Change the due date to override it">{describePaymentTerms(dueTerms)} · {TERMS_SOURCE[dueTerms.source]}</span>
+                  : <button type="button" className="mt-0.5 block text-[10px] font-semibold text-[#0B3B2E] hover:underline" onClick={() => setDueAuto(true)}>Use payment terms ({describePaymentTerms(dueTerms)})</button>)}
               </div>
               <div>
                 <label className={labelClass}>PO no.</label>

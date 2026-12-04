@@ -23,6 +23,7 @@ import JournalEntriesDrawer from "../../components/Accounting/JournalEntriesDraw
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
 import { getProperties } from "../../redux/propertyRedux";
 import { hasCompanyPermission } from "../../utils/permissions";
+import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from '../../components/PaginationBar';
@@ -154,6 +155,7 @@ const PettyCash = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
+  const ownsProperties = isSelfManagingLandlordCompany(currentCompany);
   const currentUser = useSelector((s) => s.auth?.currentUser);
   const properties = useSelector(selectAllProperties);
   const { propertiesLoaded } = useEntityCache(currentCompany?._id);
@@ -728,6 +730,7 @@ const PettyCash = () => {
                     size="sm"
                     className="w-full"
                   />
+                  {disbForm.propertyId && !ownsProperties && <p className="mt-0.5 text-[10px] text-slate-500">Deducted on the landlord's next statement</p>}
                 </div>
               </div>
               <div>

@@ -551,7 +551,7 @@ export default function GLIntegrityReport() {
           <SubTable head={[{ label: "Source" }, { label: "Date" }, { label: "Debit", right: true }, { label: "Credit", right: true }]}>
             {(d.ungroupedEntries || []).map((e) => (
               <tr key={e.id}>
-                <Td>{e.sourceType} <span className="text-slate-500">…{String(e.sourceId || "").slice(-8)}</span></Td>
+                <Td>{e.sourceType} <span className="text-slate-500">{e.documentNumber}</span></Td>
                 <Td>{fmtDate(e.date)}</Td>
                 <Td right>{e.debit ? fmtNum(e.debit) : ""}</Td>
                 <Td right>{e.credit ? fmtNum(e.credit) : ""}</Td>

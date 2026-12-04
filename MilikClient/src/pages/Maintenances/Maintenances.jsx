@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useDebounce from "../../hooks/useDebounce";
-import { useTabState } from "../../hooks/useTabState";
+import { useLocation } from "react-router-dom";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
 import { useDispatch, useSelector } from "react-redux";
 import {
@@ -133,6 +134,7 @@ const Maintenances = () => {
   const { propertiesLoaded, unitsLoaded, tenantsLoaded } = useEntityCache(currentCompany?._id);
 
   const [submitting, setSubmitting] = useState(false);
+  useArrivalFilters("/maintenances", useLocation().state?.listFilters, (f) => ({ searchTerm: "", priorityFilter: "", statusFilter: f.status || "" }));
   const [searchTerm, setSearchTerm] = useTabState("/maintenances:searchTerm", "");
   const [statusFilter, setStatusFilter] = useTabState("/maintenances:statusFilter", "");
   const [priorityFilter, setPriorityFilter] = useTabState("/maintenances:priorityFilter", "");

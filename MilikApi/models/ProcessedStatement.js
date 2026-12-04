@@ -231,6 +231,12 @@ const ProcessedStatementSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    processingAt: { type: Date, default: null }, // a payment is being recorded right now
+    // Unpaid balance of the previous statement included in this one (negative = the landlord owed it)
+    openingBalance: { type: Number, default: 0 },
+    // How much of this statement's own balance was moved to a later statement, and which one
+    carriedForward: { type: Number, default: 0 },
+    carriedTo: { type: mongoose.Schema.Types.ObjectId, ref: "ProcessedStatement", default: null },
     paymentHistory: {
       type: [statementTransactionHistorySchema],
       default: [],
@@ -341,6 +347,7 @@ ProcessedStatementSchema.pre("save", function (next) {
       ? Number(this.netAfterExpenses || 0)
       : rawNetAmountDue;
   const explicitRecovery = Math.max(Number(this.amountPayableByLandlordToManager || 0), 0);
+  const carried = Math.max(Number(this.carriedForward || 0), 0);
   const isNegativeStatement =
     Boolean(this.isNegativeStatement) || explicitRecovery > 0 || rawNetAmountDue < 0 || rawNetAfterExpenses < 0;
 
@@ -351,7 +358,7 @@ ProcessedStatementSchema.pre("save", function (next) {
     this.isNegativeStatement = true;
     this.amountPayableByLandlordToManager = totalRecovery;
     this.amountRecovered = recovered;
-    this.recoveryBalance = Math.max(totalRecovery - recovered, 0);
+    this.recoveryBalance = Math.max(totalRecovery - recovered - carried, 0);
     this.netAmountDue = 0;
     this.balanceDue = 0;
     this.amountPaid = 0;
@@ -369,7 +376,10 @@ ProcessedStatementSchema.pre("save", function (next) {
   this.netAmountDue = due;
   this.amountPaid = paid;
 
-  if (paid <= 0) {
+  if (paid < due && carried > 0) {
+    this.balanceDue = Math.max(Math.round((due - paid - carried) * 100) / 100, 0);
+    this.status = this.balanceDue <= 0 ? "processed" : paid > 0 ? "part_paid" : "unpaid";
+  } else if (paid <= 0) {
     this.balanceDue = due;
     this.status = this.status === "processed" ? "processed" : due > 0 ? "unpaid" : "processed";
   } else if (paid >= due && due > 0) {

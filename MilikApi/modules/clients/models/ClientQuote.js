@@ -28,6 +28,7 @@ const clientQuoteSchema = new mongoose.Schema(
     terms:    { type: String, default: "" },
     status:   { type: String, enum: QUOTE_STATUSES, default: "draft" },
     sentAt:   { type: Date, default: null },
+    emailedAt: { type: Date, default: null }, // set only when the email really went out
     acceptedAt: { type: Date, default: null },
     declinedAt: { type: Date, default: null },
     declineReason: { type: String, default: "" },

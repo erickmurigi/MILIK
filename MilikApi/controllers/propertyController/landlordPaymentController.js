@@ -4,6 +4,7 @@ import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import { createError } from "../../utils/error.js";
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
+import { postLandlordPayable } from "../../services/landlordPayableService.js";
 import { syncProcessedStatementSettlementState } from "../../services/processedStatementSettlementService.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { ensureSystemChartOfAccounts, findSystemAccountByCode } from "../../services/chartOfAccountsService.js";
@@ -11,6 +12,7 @@ import { resolveConfiguredAccountingDefaultAccount } from "../../services/compan
 import { getCompanyTaxConfiguration, resolveOutputVatAccount } from "../../services/taxCalculationService.js";
 import { ensurePropertyControlAccount, resolveLandlordRemittancePayableAccount } from "../../services/propertyAccountingService.js";
 import { parsePagination } from "../../utils/pagination.js";
+import { round2 } from "../../utils/math.js";
 import { assertVoucherReferenceUnused } from "../../services/voucherReference.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
@@ -181,104 +183,6 @@ const resolveCommissionIncomeAccount = async (businessId) => {
   return fallback;
 };
 
-
-const postPayableCreationIfMissing = async ({ statement, actorUserId, transactionDate }) => {
-  const netAmountDue = Number(statement?.netAmountDue || 0);
-  if (!statement?._id || !actorUserId || netAmountDue <= 0) return;
-
-  const stmtRef = statement.sourceStatementNumber
-    || (statement.periodStart
-        ? new Date(statement.periodStart).toLocaleDateString("en-GB", { month: "short", year: "numeric" })
-        : null)
-    || `Statement ${String(statement._id).slice(-6)}`;
-
-  const existing = await FinancialLedgerEntry.findOne({
-    business: statement.business,
-    sourceTransactionType: "processed_statement",
-    sourceTransactionId: String(statement._id),
-    "metadata.postingKind": "landlord_payable_creation",
-    status: { $ne: "reversed" },
-  }).select("_id").lean();
-
-  if (existing) return;
-
-  const { postEntry, postReversal } = await import("../../services/ledgerPostingService.js");
-  const [propertyControlAccount, landlordPayableAccount] = await Promise.all([
-    ensurePropertyControlAccount({ businessId: statement.business, propertyId: statement.property }),
-    resolveLandlordRemittancePayableAccount(statement.business),
-  ]);
-  const journalGroupId = new mongoose.Types.ObjectId();
-  const meta = {
-    processedStatementId: String(statement._id),
-    postingKind: "landlord_payable_creation",
-    autoPostedOnProcessing: false,
-  };
-
-  let debitLeg;
-  try {
-    debitLeg = await postEntry({
-      business: statement.business,
-      property: statement.property,
-      landlord: statement.landlord,
-      sourceTransactionType: "processed_statement",
-      sourceTransactionId: String(statement._id),
-      transactionDate,
-      statementPeriodStart: statement.periodStart,
-      statementPeriodEnd: statement.periodEnd,
-      category: "LANDLORD_PAYABLE",
-      amount: netAmountDue,
-      debit: netAmountDue,
-      credit: 0,
-      direction: "debit",
-      accountId: propertyControlAccount._id,
-      journalGroupId,
-      payer: "manager",
-      receiver: "landlord",
-      notes: `Landlord Payable — ${stmtRef} (retroactive)`,
-      metadata: { ...meta, postingRole: "property_control_payable_transfer" },
-      createdBy: actorUserId,
-      approvedBy: actorUserId,
-      approvedAt: transactionDate,
-      status: "approved",
-    });
-
-    await postEntry({
-      business: statement.business,
-      property: statement.property,
-      landlord: statement.landlord,
-      sourceTransactionType: "processed_statement",
-      sourceTransactionId: String(statement._id),
-      transactionDate,
-      statementPeriodStart: statement.periodStart,
-      statementPeriodEnd: statement.periodEnd,
-      category: "LANDLORD_PAYABLE",
-      amount: netAmountDue,
-      debit: 0,
-      credit: netAmountDue,
-      direction: "credit",
-      accountId: landlordPayableAccount._id,
-      journalGroupId,
-      payer: "manager",
-      receiver: "system",
-      notes: `Landlord Payable — ${stmtRef} (retroactive)`,
-      metadata: { ...meta, postingRole: "landlord_remittance_payable", offsetOfEntryId: String(debitLeg._id) },
-      createdBy: actorUserId,
-      approvedBy: actorUserId,
-      approvedAt: transactionDate,
-      status: "approved",
-    });
-  } catch (error) {
-    if (debitLeg?._id) {
-      await postReversal({ entryId: debitLeg._id, reason: `Auto-reversal: GL balance protection for landlord payable creation — ${stmtRef}`, userId: actorUserId }).catch(() => null);
-    }
-    throw error;
-  }
-
-  await aggregateChartOfAccountBalances(statement.business, [
-    String(propertyControlAccount._id),
-    String(landlordPayableAccount._id),
-  ]);
-};
 
 export const listLandlordPayments = async (req, res, next) => {
   try {
@@ -497,17 +401,41 @@ const buildStatementLookup = (statementId, businessId) => {
   return query;
 };
 
+// One payment at a time per statement, so a double click can't pay a landlord twice
+const withStatementLock = (handler) => async (req, res, next) => {
+  const id = req.body?.statementId;
+  if (!isValidObjectId(id)) return handler(req, res, next);
+  const claim = () => ProcessedStatement.updateOne(
+    { _id: id, $or: [{ processingAt: null }, { processingAt: { $lt: new Date(Date.now() - 60 * 1000) } }] },
+    { $set: { processingAt: new Date() } },
+  );
+  // A second click waits for the first to finish, then finds nothing left to pay
+  let claimed = await claim();
+  for (let tries = 0; !claimed.modifiedCount && tries < 40 && (await ProcessedStatement.exists({ _id: id })); tries += 1) {
+    await new Promise((resolve) => { setTimeout(resolve, 250); });
+    claimed = await claim();
+  }
+  if (!claimed.modifiedCount && (await ProcessedStatement.exists({ _id: id }))) {
+    return next(createError(409, "A payment for this statement is already being recorded. Wait a moment, then refresh."));
+  }
+  try {
+    return await handler(req, res, next);
+  } finally {
+    await ProcessedStatement.updateOne({ _id: id }, { $set: { processingAt: null } });
+  }
+};
+
 const getOutstandingRecoveryBalance = (statement) => {
   const totalRecovery = Math.max(Number(statement?.amountPayableByLandlordToManager || 0), 0);
   const recovered = Math.max(Number(statement?.amountRecovered || 0), 0);
-  return Math.max(totalRecovery - recovered, 0);
+  return Math.max(round2(totalRecovery - recovered - Number(statement?.carriedForward || 0)), 0);
 };
 
 /**
  * Record payment to landlord for a processed statement
  * POST /api/landlord-payments/pay
  */
-export const payLandlord = async (req, res, next) => {
+export const payLandlord = withStatementLock(async (req, res, next) => {
   try {
     const {
       statementId,
@@ -562,6 +490,16 @@ export const payLandlord = async (req, res, next) => {
       );
     }
 
+    const outstandingBalance = round2(statement.balanceDue || 0);
+    if (round2(paymentAmount) > outstandingBalance) {
+      const why = outstandingBalance > 0
+        ? `Payment amount (${paymentAmount}) cannot exceed outstanding balance (${outstandingBalance})`
+        : Number(statement.carriedForward || 0) > 0
+          ? "The balance of this statement was moved to the next one. Pay the next statement instead."
+          : "Nothing is left to pay on this statement.";
+      return next(createError(400, why));
+    }
+
     // checked before anything is posted: a payment voucher's reference can only be used once
     await assertVoucherReferenceUnused({ business: statement.business, reference: referenceNumber });
 
@@ -574,23 +512,8 @@ export const payLandlord = async (req, res, next) => {
       notes: `Management Commission — ${stmtRef}`,
     });
 
-    await postPayableCreationIfMissing({ statement, actorUserId, transactionDate: postingDate });
+    await postLandlordPayable({ statement, userId: actorUserId, transactionDate: postingDate });
 
-    const netAmountDue = Number(statement.netAmountDue || 0);
-    const alreadyPaid = Number(statement.amountPaid || 0);
-    const outstandingBalance = Math.max(
-      Number(statement.balanceDue ?? netAmountDue - alreadyPaid),
-      0
-    );
-
-    if (paymentAmount > outstandingBalance && outstandingBalance > 0) {
-      return next(
-        createError(
-          400,
-          `Payment amount (${paymentAmount}) cannot exceed outstanding balance (${outstandingBalance})`
-        )
-      );
-    }
 
     // amountPaid/balanceDue/status are deliberately NOT written here — see the sync call near the
     // end of this function, after the voucher + GL posting have actually succeeded. Setting them
@@ -776,14 +699,14 @@ export const payLandlord = async (req, res, next) => {
   } catch (err) {
     next(err);
   }
-};
+});
 
 
 /**
  * Record recovery from landlord for a negative processed statement
  * POST /api/landlord-payments/record-recovery
  */
-export const recordRecoveryFromLandlord = async (req, res, next) => {
+export const recordRecoveryFromLandlord = withStatementLock(async (req, res, next) => {
   try {
     const {
       statementId,
@@ -950,10 +873,7 @@ export const recordRecoveryFromLandlord = async (req, res, next) => {
     }
 
     statement.amountRecovered = Number(statement.amountRecovered || 0) + recoveryAmount;
-    statement.recoveryBalance = Math.max(
-      Number(statement.amountPayableByLandlordToManager || 0) - Number(statement.amountRecovered || 0),
-      0
-    );
+    statement.recoveryBalance = getOutstandingRecoveryBalance(statement);
     statement.recoveryDate = postingDate;
     statement.paymentMethod = normalizedPaymentMethod || statement.paymentMethod || null;
     statement.paymentReference = referenceNumber || statement.paymentReference || null;
@@ -1002,7 +922,7 @@ export const recordRecoveryFromLandlord = async (req, res, next) => {
   } catch (err) {
     next(err);
   }
-};
+});
 
 /**
  * Post commission income for a processed statement

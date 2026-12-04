@@ -95,9 +95,9 @@ export const useClientsAccess = () => {
   return useMemo(() => ({
     company,
     businessId: company?._id || '',
-    canCreate: hasCompanyPermission(user, company, 'clients', 'create'),
-    canEdit: hasCompanyPermission(user, company, 'clients', 'edit'),
-    canDelete: hasCompanyPermission(user, company, 'clients', 'delete'),
+    canCreate: hasCompanyPermission(user, company, 'clients', 'create', 'clients'),
+    canEdit: hasCompanyPermission(user, company, 'clients', 'edit', 'clients'),
+    canDelete: hasCompanyPermission(user, company, 'clients', 'delete', 'clients'),
   }), [user, company]);
 };
 

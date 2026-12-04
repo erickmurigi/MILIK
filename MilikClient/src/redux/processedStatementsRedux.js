@@ -50,18 +50,6 @@ export const closeStatement = createAsyncThunk(
   }
 );
 
-export const updateStatement = createAsyncThunk(
-  "processedStatements/update",
-  async ({ statementId, updates }, { rejectWithValue }) => {
-    try {
-      const response = await adminRequests.put(`/processed-statements/${statementId}`, updates);
-      return response.data.statement;
-    } catch (error) {
-      return rejectWithValue(error.response?.data?.message || "Failed to update statement");
-    }
-  }
-);
-
 export const deleteStatement = createAsyncThunk(
   "processedStatements/delete",
   async (statementId, { rejectWithValue }) => {
@@ -162,28 +150,6 @@ const processedStatementsSlice = createSlice({
         state.loading = false;
         state.error = action.payload;
       });
-
-    // Update statement
-    builder
-      .addCase(updateStatement.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-      })
-      .addCase(updateStatement.fulfilled, (state, action) => {
-        state.loading = false;
-        const index = state.statements.findIndex((s) => s._id === action.payload._id);
-        if (index !== -1) {
-          state.statements[index] = action.payload;
-        }
-        if (state.currentStatement?._id === action.payload._id) {
-          state.currentStatement = action.payload;
-        }
-      })
-      .addCase(updateStatement.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload;
-      });
-
 
     // Reverse statement
     builder

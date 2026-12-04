@@ -17,6 +17,7 @@ import { validateKraPin, normalizeClientPhone, isPlaceholder, findDuplicateClien
 import { buildClientStatement, contractMrr } from "../services/clientReportsService.js";
 import { getOpenBalancesByClient, assertClientCreditOk } from "../services/clientCreditControlService.js";
 import { getClientUnappliedCredit } from "../services/clientReceiptService.js";
+import { normalizePaymentTerms } from "../services/clientPaymentTerms.js";
 
 // ─── Sanitizers ──────────────────────────────────────────────────────────────
 
@@ -103,13 +104,14 @@ const sanitizeTaxBehaviour = (raw = {}) => {
 };
 
 const sanitizeTerms = (raw = {}) => {
-  const days = Number(raw?.paymentTermsDays ?? 30);
+  // Blank/null payment terms = use the company default from Billing Settings.
+  const payment = normalizePaymentTerms(raw?.paymentTermsDays, raw?.paymentTermsType);
   const limit = Number(raw?.creditLimit ?? 0);
-  if (!Number.isFinite(days) || days < 0) throw badRequest("Payment terms must be zero or more days");
   if (!Number.isFinite(limit) || limit < 0) throw badRequest("Credit limit cannot be negative");
   return {
     currency:               String(raw?.currency || "KES").trim().toUpperCase() || "KES",
-    paymentTermsDays:       Math.round(days),
+    paymentTermsDays:       payment ? payment.days : null,
+    paymentTermsType:       payment ? payment.type : "net",
     creditLimit:            round2(limit),
     preferredPaymentMethod: String(raw?.preferredPaymentMethod || "").trim(),
   };

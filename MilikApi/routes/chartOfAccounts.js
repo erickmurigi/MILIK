@@ -22,6 +22,9 @@ import { clearInvoiceAccountCache } from "../controllers/propertyController/tena
 import { postCorrection } from "../services/ledgerPostingService.js";
 import { resolveAuditActorUserId } from "../utils/systemActor.js";
 import { findContraAccountIds } from "../services/glHealthChecks.js";
+import { addDocumentNumbers } from "../services/ledgerReferences.js";
+import { getProfitRules } from "../services/moneyOwnership.js";
+import Company from "../models/Company.js";
 import {
   computeAccountBalance,
   normalizeAccountGroup,
@@ -295,6 +298,23 @@ router.get("/:id/activity", verifyUser, requireCompanyModule(GL_ACCESS_MODULES),
       return res.status(404).json({ success: false, status: 404, message: "Chart account not found", error: "Chart account not found" });
     }
 
+    // An income or expense account can also hold landlords' money, which the Income Statement leaves out
+    const landlordEntries = new Set();
+    let companyTotal = null;
+    if (["income", "expense"].includes(account.type)) {
+      const rules = await getProfitRules(business, await Company.findById(business).select("companyMode").lean());
+      const [owners, totals] = rules.selfManaging ? [[], []] : await Promise.all([
+        FinancialLedgerEntry.aggregate([{ $match: { _id: { $in: entries.map((e) => e._id) } } }, { $project: { owner: rules.owner } }]),
+        FinancialLedgerEntry.aggregate([{ $match: periodMatch }, { $group: { _id: rules.owner, debit: { $sum: debitExpr }, credit: { $sum: creditExpr } } }]),
+      ]);
+      owners.filter((e) => !rules.isOwn(account, e.owner)).forEach((e) => landlordEntries.add(String(e._id)));
+      if (totals.some((t) => !rules.isOwn(account, t._id))) {
+        const net = totals.filter((t) => rules.isOwn(account, t._id)).reduce((sum, t) => sum + t.debit - t.credit, 0);
+        companyTotal = round2(account.type === "expense" ? net : -net);
+      }
+    }
+    const numbered = await addDocumentNumbers(entries);
+
     const debitNormal = getNormalBalanceSide(account.type) === "debit";
     const signed = (debit = 0, credit = 0) => (debitNormal ? debit - credit : credit - debit);
     const total = sums.shown || 0;
@@ -303,7 +323,7 @@ router.get("/:id/activity", verifyUser, requireCompanyModule(GL_ACCESS_MODULES),
     const closingBalance = round2(openingBalance + signed(sums.periodDebit, sums.periodCredit));
 
     let balance = closingBalance - signed(newer.debit, newer.credit);
-    const rows = entries.map((entry) => {
+    const rows = numbered.map((entry) => {
       const debit = entryDebit(entry);
       const credit = entryCredit(entry);
       const runningBalance = directionFilter ? null : round2(balance);
@@ -327,6 +347,7 @@ router.get("/:id/activity", verifyUser, requireCompanyModule(GL_ACCESS_MODULES),
         debit: round2(debit),
         credit: round2(credit),
         runningBalance,
+        isLandlordMoney: landlordEntries.has(String(entry._id)),
         createdByName: entry.createdByName || null,
         reversedByUserName: entry.reversedByUserName || null,
         displayNarration,
@@ -340,6 +361,7 @@ router.get("/:id/activity", verifyUser, requireCompanyModule(GL_ACCESS_MODULES),
         includeReversed: shouldIncludeReversed,
         openingBalance,
         closingBalance,
+        companyTotal,
         totals: { debit: round2(sums.periodDebit), credit: round2(sums.periodCredit) },
         count: total,
         page,

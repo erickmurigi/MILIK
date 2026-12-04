@@ -41,7 +41,7 @@ import { adminRequests } from "../../utils/requestMethods";
 import { getTenants } from "../../redux/tenantsRedux";
 import { getProperties } from "../../redux/propertyRedux";
 import { getUnits } from "../../redux/unitRedux";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { useTerms } from '../../hooks/useTerm';
 import {
   createLease,
@@ -183,6 +183,7 @@ const TenantAgreements = () => {
   const isFetchingLeases = useSelector((state) => state.lease?.isFetching || false);
   const { tenant: termTenant, tenants: termTenants, unit: termUnit, property: termProperty, landlord: termLandlord, rent: termRent, lease: termLease } = useTerms("tenant", "tenants", "unit", "property", "landlord", "rent", "lease");
 
+  useArrivalFilters("/agreements", location.state?.listFilters, (f) => ({ filters: { status: "any", property: "any", search: "", expiringOnly: false, ...f } }));
   const [filters, setFilters] = useTabState("/agreements:filters", {
     status: "any",
     property: "any",

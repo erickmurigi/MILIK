@@ -41,8 +41,8 @@ const QuoteForm = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canSave = hasCompanyPermission(user, company, 'clients', id ? 'edit' : 'create');
-  const canCreate = hasCompanyPermission(user, company, 'clients', 'create');
+  const canSave = hasCompanyPermission(user, company, 'clients', id ? 'edit' : 'create', 'clients');
+  const canCreate = hasCompanyPermission(user, company, 'clients', 'create', 'clients');
 
   const { options: clientOptions } = useBillingClients(businessId);
   const incomeOptions = useIncomeAccounts(businessId);
@@ -95,19 +95,29 @@ const QuoteForm = () => {
   const locked = Boolean(original && !['draft', 'sent'].includes(original.status));
   const convertible = Boolean(original && ['draft', 'sent', 'accepted'].includes(original.status));
 
-  const save = async (markSent = false) => {
+  const save = async (email = false) => {
     if (!form.client) { toast.error('Select the client'); return; }
     if (!form.issueDate || !form.validUntil) { toast.error('Quote date and validity are required'); return; }
     if (form.validUntil < form.issueDate) { toast.error('Valid-until cannot be before the quote date'); return; }
     const err = validateLines(lines, 'quote');
     if (err) { toast.error(err); return; }
-    setSaving(markSent ? 'send' : 'save');
+    setSaving(email ? 'send' : 'save');
     try {
       const payload = { ...form, title: form.title.trim(), notes: form.notes.trim(), terms: form.terms.trim(), lines: lines.map(toContractLine) };
       const res = id ? await quotesApi.update(id, payload) : await quotesApi.create(payload);
       const q = res.data?.quote || res.data?.data;
-      if (markSent) await quotesApi.send(q._id);
-      toast.success(`${form.kind === 'proforma' ? 'Proforma' : 'Quote'} ${q.quoteNumber} ${markSent ? 'saved and marked sent' : 'saved'}`);
+      if (email) {
+        try {
+          await quotesApi.send(q._id);
+        } catch (e) {
+          // The quote itself is saved: open it, so pressing save again can't create a second one
+          toast.error(apiError(e, 'The quote was saved but could not be emailed'));
+          invalidateList(`client-quotes:${businessId}`);
+          if (!id) navigate(`/clients/quotes/${q._id}/edit`, { replace: true, state: { tabTitle: q.quoteNumber } });
+          return;
+        }
+      }
+      toast.success(`${form.kind === 'proforma' ? 'Proforma' : 'Quote'} ${q.quoteNumber} ${email ? 'saved and emailed' : 'saved'}`);
       invalidateList(`client-quotes:${businessId}`);
       navigate('/clients/quotes', { state: { tabTitle: 'Quotes' } });
     } catch (e) {
@@ -207,14 +217,14 @@ const QuoteForm = () => {
             {!locked && (
               <>
                 <button type="submit" form={FORM_ID} className={footerDark} disabled={!canSave || busy}>{saving === 'save' ? 'Saving…' : 'Save'}</button>
-                <button type="button" onClick={() => save(true)} className={footerPrimary} disabled={!canSave || busy}>{saving === 'send' ? 'Saving…' : 'Save & mark sent'}</button>
+                <button type="button" onClick={() => save(true)} className={footerPrimary} disabled={!canSave || busy}>{saving === 'send' ? 'Sending…' : 'Save & email'}</button>
               </>
             )}
           </div>
         </div>
       </div>
-      {modal === 'contract' && original && <ConvertToContractModal quote={original} defaultTermsDays={Number(settings?.defaultPaymentTermsDays ?? 30)} onClose={() => setModal('')} onDone={() => invalidateList(`client-quotes:${businessId}`)} />}
-      {modal === 'invoice' && original && <ConvertToInvoiceModal quote={original} defaultTermsDays={Number(settings?.defaultPaymentTermsDays ?? 30)} onClose={() => setModal('')} onDone={() => invalidateList(`client-quotes:${businessId}`)} />}
+      {modal === 'contract' && original && <ConvertToContractModal quote={original} onClose={() => setModal('')} onDone={() => invalidateList(`client-quotes:${businessId}`)} />}
+      {modal === 'invoice' && original && <ConvertToInvoiceModal quote={original} onClose={() => setModal('')} onDone={() => invalidateList(`client-quotes:${businessId}`)} />}
     </ClientsShell>
   );
 };

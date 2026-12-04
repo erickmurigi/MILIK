@@ -106,7 +106,7 @@ const resolveCategoryAccount = async (businessId, category) => {
   if (["owner_float", "utility_funding", "deposit_funding"].includes(normalized)) {
     return findSystemAccountByCode(businessId, "2150");
   }
-  if (["expense_reimbursement", "advance_settlement"].includes(normalized)) {
+  if (normalized === "advance_settlement") {
     return findSystemAccountByCode(businessId, "1210");
   }
   return findSystemAccountByCode(businessId, "2110");
@@ -115,17 +115,17 @@ const resolveCategoryAccount = async (businessId, category) => {
 const buildPostingRole = (category) => {
   const normalized = String(category || "").trim().toLowerCase();
   if (["owner_float", "utility_funding", "deposit_funding"].includes(normalized)) return "landlord_funds_held";
-  if (["expense_reimbursement", "advance_settlement"].includes(normalized)) return "landlord_recovery_clearance";
+  if (normalized === "advance_settlement") return "landlord_recovery_clearance";
   return "landlord_current_account_credit";
 };
 
 const statementInclusionForCategory = (category) => {
   const normalized = String(category || "").trim().toLowerCase();
-  // Funds-held categories are neutral cash management — not part of P&L settlement
-  if (["owner_float", "utility_funding", "deposit_funding"].includes(normalized)) {
+  // Money held for the landlord, or repaying an advance: neither is owed back to the landlord on a statement
+  if (["owner_float", "utility_funding", "deposit_funding", "advance_settlement"].includes(normalized)) {
     return { includeInLandlordStatement: false, statementBucket: null };
   }
-  // Expense reimbursement and advance settlement appear on the statement as additions
+  // The landlord paid in advance something the statement also deducts, so it is added back there
   return { includeInLandlordStatement: true, statementBucket: "landlord_receipt_addition" };
 };
 

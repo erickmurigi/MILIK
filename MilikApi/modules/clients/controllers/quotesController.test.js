@@ -9,7 +9,7 @@ import ClientInvoice from "../models/ClientInvoice.js";
 import {
   createQuote,
   updateQuote,
-  sendQuote,
+  markQuoteSent,
   declineQuote,
   acceptQuote,
   convertQuoteToContract,
@@ -41,7 +41,7 @@ describe("Client quotes", () => {
     expect(updated.payload.quote.total).toBe(23200);
     await callController(updateQuote, { user, params: { id: quote._id }, body: { lines } });
 
-    await callController(sendQuote, { user, params: { id: quote._id } });
+    await callController(markQuoteSent, { user, params: { id: quote._id } });
     await callController(acceptQuote, { user, params: { id: quote._id } });
     await expect(callController(updateQuote, { user, params: { id: quote._id }, body: { title: "late edit" } })).rejects.toMatchObject({ status: 400 });
 

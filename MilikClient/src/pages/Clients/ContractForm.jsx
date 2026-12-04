@@ -21,6 +21,8 @@ import {
   useBillingClients, useBillingSettings, useBillingUsers, useIncomeAccounts, invalidateList,
 } from '../../components/Clients/Billing/billingShared';
 import { contractsApi, apiError } from '../../services/clientsBillingApi';
+import PaymentTermsField from '../../components/Clients/Billing/PaymentTermsField';
+import { describePaymentTerms, resolvePaymentTerms } from '../../utils/paymentTerms';
 import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
 import { hasCompanyPermission } from '../../utils/permissions';
 import { useEntityCache } from '../../hooks/useEntityCache';
@@ -30,14 +32,15 @@ const FORM_ID = 'contract-form';
 const LIVE = ['active', 'suspended', 'pending_renewal'];
 // Fields an amendment can change (server AMENDABLE_FIELDS) vs. fields a live contract edits directly.
 const AMENDABLE = [
-  'endDate', 'openEnded', 'billingDay', 'prorationRule', 'taxMode', 'paymentTermsDays', 'escalationPercent',
+  'endDate', 'openEnded', 'billingDay', 'prorationRule', 'taxMode', 'escalationPercent',
   'escalationPeriodYears', 'currency', 'poNumber', 'minimumTermMonths', 'autoRenew', 'renewalTermMonths',
   'latePaymentInterestPercent', 'latePaymentInterestBasis', 'latePaymentGraceDays', 'depositAmount', 'terms',
   'slaText', 'noticePeriodDays',
 ];
-const DIRECT = ['description', 'owner', 'property', 'contractType', 'autoBill'];
+// payment terms only move future due dates, so a live contract changes them directly
+const DIRECT = ['description', 'owner', 'property', 'contractType', 'autoBill', 'paymentTermsDays', 'paymentTermsType'];
 
-const emptyForm = (clientId = '', termsDays = 30) => {
+const emptyForm = (clientId = '') => {
   const start = todayIso();
   return {
     client: clientId,
@@ -58,7 +61,8 @@ const emptyForm = (clientId = '', termsDays = 30) => {
     prorationRule: 'none',
     autoBill: true,
     taxMode: 'exclusive',
-    paymentTermsDays: String(termsDays),
+    paymentTermsDays: '',
+    paymentTermsType: 'net',
     escalationPercent: '0',
     escalationPeriodYears: '1',
     latePaymentInterestPercent: '0',
@@ -92,7 +96,8 @@ const fromContract = (c) => ({
   prorationRule: c.prorationRule || 'none',
   autoBill: Boolean(c.autoBill),
   taxMode: c.taxMode || 'exclusive',
-  paymentTermsDays: String(c.paymentTermsDays ?? 30),
+  paymentTermsDays: c.paymentTermsDays == null ? '' : String(c.paymentTermsDays),
+  paymentTermsType: c.paymentTermsType || 'net',
   escalationPercent: String(c.escalationPercent ?? 0),
   escalationPeriodYears: String(c.escalationPeriodYears ?? 1),
   latePaymentInterestPercent: String(c.latePaymentInterestPercent ?? 0),
@@ -125,7 +130,8 @@ const toPayload = (f) => ({
   prorationRule: f.prorationRule,
   autoBill: f.autoBill,
   taxMode: f.taxMode,
-  paymentTermsDays: Number(f.paymentTermsDays || 0),
+  paymentTermsDays: f.paymentTermsDays === '' ? null : Number(f.paymentTermsDays),
+  paymentTermsType: f.paymentTermsType || 'net',
   escalationPercent: Number(f.escalationPercent || 0),
   escalationPeriodYears: Number(f.escalationPeriodYears || 1),
   latePaymentInterestPercent: Number(f.latePaymentInterestPercent || 0),
@@ -147,9 +153,9 @@ const ContractForm = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canSave = hasCompanyPermission(user, company, 'clients', id ? 'edit' : 'create');
+  const canSave = hasCompanyPermission(user, company, 'clients', id ? 'edit' : 'create', 'clients');
 
-  const { options: clientOptions, refresh: refreshClients } = useBillingClients(businessId);
+  const { clients, options: clientOptions, refresh: refreshClients } = useBillingClients(businessId);
   const ownerOptions = useBillingUsers(businessId);
   const incomeOptions = useIncomeAccounts(businessId);
   const { settings, taxCodes, taxOptions, defaultTaxCodeKey, loaded: settingsLoaded } = useBillingSettings();
@@ -164,6 +170,8 @@ const ContractForm = () => {
   );
 
   const [form, setForm] = useState(() => emptyForm(params.get('clientId') || ''));
+  const inheritTerms = resolvePaymentTerms({ client: clients.find((c) => c._id === form.client) || null, settings });
+  const inheritTermsLabel = `${inheritTerms.source === 'client' ? "Client's terms" : 'Company default'} (${describePaymentTerms(inheritTerms)})`;
   const [lines, setLines] = useState(() => [blankLine('', 'contract')]);
   const [original, setOriginal] = useState(null); // loaded contract (edit/amend)
   const [loadedId, setLoadedId] = useState(null);
@@ -179,7 +187,6 @@ const ContractForm = () => {
   const [defaultsApplied, setDefaultsApplied] = useState(false);
   if (!id && settingsLoaded && !defaultsApplied) {
     setDefaultsApplied(true);
-    setForm((f) => ({ ...f, paymentTermsDays: String(settings?.defaultPaymentTermsDays ?? f.paymentTermsDays) }));
     setLines((ls) => ls.map((l) => (l.taxCodeKey ? l : { ...l, taxCodeKey: defaultTaxCodeKey })));
   }
 
@@ -306,7 +313,7 @@ const ContractForm = () => {
   };
   const handleCancel = () => (id ? navigate(`/clients/contracts/${id}`, { state: { tabTitle: original?.contractNumber } }) : navigate('/clients/contracts'));
   const handleReset = () => {
-    setForm(emptyForm(params.get('clientId') || '', settings?.defaultPaymentTermsDays ?? 30));
+    setForm(emptyForm(params.get('clientId') || ''));
     setLines([blankLine(defaultTaxCodeKey, 'contract')]);
   };
 
@@ -452,10 +459,14 @@ const ContractForm = () => {
                   <label className={labelClass}>Tax mode</label>
                   <AppSelect size="sm" value={form.taxMode} onChange={(v) => setVal('taxMode', v || 'exclusive')} options={TAX_MODE_OPTIONS} disabled={isLocked} />
                 </div>
-                <div>
-                  <label className={labelClass}>Payment terms (days)</label>
-                  <input className={inputClass} inputMode="numeric" value={form.paymentTermsDays} onChange={(e) => setVal('paymentTermsDays', digits(e.target.value))} disabled={isLocked} />
-                </div>
+                <PaymentTermsField
+                  className="col-span-2"
+                  label="Invoice due date"
+                  inheritLabel={inheritTermsLabel}
+                  value={{ days: form.paymentTermsDays, type: form.paymentTermsType }}
+                  onChange={(t) => setForm((f) => ({ ...f, paymentTermsDays: t.days, paymentTermsType: t.type }))}
+                  disabled={isLocked}
+                />
                 <div className="col-span-2 md:col-span-4">
                   <label className="inline-flex h-7 items-center gap-1.5 text-xs font-bold text-slate-900">
                     <input type="checkbox" className="accent-[#0B3B2E]" checked={form.autoBill} onChange={set('autoBill')} disabled={isLocked} />

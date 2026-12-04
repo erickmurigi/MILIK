@@ -31,7 +31,7 @@ import { getProperties } from "../../redux/propertyRedux";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import { getCachedActiveServiceProviders } from "../../utils/serviceProvidersCache";
 import { hasCompanyPermission } from "../../utils/permissions";
-import { useTabState } from "../../hooks/useTabState";
+import { useArrivalFilters, useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import PaginationBar from '../../components/PaginationBar';
@@ -143,6 +143,7 @@ const ExpenseRequisition = () => {
   // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
   // and lets closing a tab clear its own state.
   const tabRoute = location.pathname;
+  useArrivalFilters(tabRoute, location.state?.listFilters, (f) => ({ filters: { search: "", status: "all", propertyId: "all", ...f } }));
   const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
   const [filters, setFilters] = useTabState(`${tabRoute}:filters`, { search: "", status: "all", propertyId: "all" });

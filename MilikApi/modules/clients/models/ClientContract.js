@@ -115,7 +115,9 @@ const clientContractSchema = new mongoose.Schema(
     escalationPeriodYears: { type: Number, default: 2, min: 1 },
     nextEscalationDate:  { type: Date },
     lastEscalatedAt:     { type: Date, default: null },
-    paymentTermsDays:    { type: Number, default: 30, min: 0 },
+    // null = use the client's terms, then the company default. Type: see services/clientPaymentTerms.js
+    paymentTermsDays:    { type: Number, default: null, min: 0 },
+    paymentTermsType:    { type: String, enum: ["net", "eom", "day_next_month", "day_this_month"], default: "net" },
     latePaymentInterestPercent: { type: Number, default: 0, min: 0, max: 100 },
     // Read by services/lateInterestService.js: rate is per month unless "annual"; interest starts
     // accruing this many days after the due date.

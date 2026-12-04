@@ -981,37 +981,37 @@ function App() {
             <Route path="/sale/chart-of-accounts/:accountId/activity" element={<Guard moduleKey="propertySale" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />
 
             {/* ── Client Management module ──────────────────────────────── */}
-            <Route path="/clients/dashboard"          element={<Guard resource="clients"><ClientsDashboard /></Guard>} />
-            <Route path="/clients/contracts"         element={<Guard resource="clients"><ClientsContracts /></Guard>} />
-            <Route path="/clients/contracts/new"     element={<Guard resource="clients" action="create"><ContractForm /></Guard>} />
-            <Route path="/clients/contracts/:id/edit" element={<Guard resource="clients" action="edit"><ContractForm /></Guard>} />
-            <Route path="/clients/contracts/:id"     element={<Guard resource="clients"><ContractDetail /></Guard>} />
-            <Route path="/clients/billing/run"       element={<Guard resource="clients"><BillingRun /></Guard>} />
-            <Route path="/clients/billing/runs"      element={<Guard resource="clients"><BillingRunHistory /></Guard>} />
-            <Route path="/clients/billing/runs/:id"  element={<Guard resource="clients"><BillingRunHistory /></Guard>} />
-            <Route path="/clients/billing/settings"  element={<Guard resource="clients"><BillingSettings /></Guard>} />
-            <Route path="/clients/invoices"          element={<Guard resource="clients"><ClientsInvoices /></Guard>} />
-            <Route path="/clients/invoices/new"      element={<Guard resource="clients" action="create"><InvoiceForm /></Guard>} />
-            <Route path="/clients/invoices/:id/edit" element={<Guard resource="clients" action="edit"><InvoiceForm /></Guard>} />
-            <Route path="/clients/invoices/:id"      element={<Guard resource="clients"><InvoiceDetail /></Guard>} />
-            <Route path="/clients/notes"             element={<Guard resource="clients"><CreditNotes /></Guard>} />
-            <Route path="/clients/quotes"            element={<Guard resource="clients"><Quotes /></Guard>} />
-            <Route path="/clients/quotes/new"        element={<Guard resource="clients" action="create"><QuoteForm /></Guard>} />
-            <Route path="/clients/quotes/:id/edit"   element={<Guard resource="clients" action="edit"><QuoteForm /></Guard>} />
-            <Route path="/clients/revenue"           element={<Guard resource="clients"><RevenueRecognition /></Guard>} />
-            <Route path="/clients"                   element={<Guard resource="clients"><ClientsList /></Guard>} />
-            <Route path="/clients/new"               element={<Guard resource="clients" action="create"><ClientForm /></Guard>} />
-            <Route path="/clients/receipts"          element={<Guard resource="clients"><ClientReceipts /></Guard>} />
-            <Route path="/clients/receipts/new"      element={<Guard resource="clients" action="create"><AddClientReceipt /></Guard>} />
-            <Route path="/clients/mpesa-unmatched"   element={<Guard resource="clients"><ClientMpesaUnmatched /></Guard>} />
-            <Route path="/clients/wht-certificates"  element={<Guard resource="clients"><ClientWhtCertificates /></Guard>} />
-            <Route path="/clients/collections"       element={<Guard resource="clients"><ClientCollections /></Guard>} />
-            <Route path="/clients/collections/settings" element={<Guard resource="clients"><ClientDunningSettings /></Guard>} />
-            <Route path="/clients/reports/:report"   element={<Guard resource="clients"><ClientReports /></Guard>} />
-            <Route path="/clients/etims"             element={<Guard resource="clients"><ClientEtimsSettings /></Guard>} />
-            <Route path="/clients/:id/edit"          element={<Guard resource="clients" action="edit"><ClientForm /></Guard>} />
+            <Route path="/clients/dashboard"          element={<Guard resource="clients" moduleKey="clients"><ClientsDashboard /></Guard>} />
+            <Route path="/clients/contracts"         element={<Guard resource="clients" moduleKey="clients"><ClientsContracts /></Guard>} />
+            <Route path="/clients/contracts/new"     element={<Guard resource="clients" moduleKey="clients" action="create"><ContractForm /></Guard>} />
+            <Route path="/clients/contracts/:id/edit" element={<Guard resource="clients" moduleKey="clients" action="edit"><ContractForm /></Guard>} />
+            <Route path="/clients/contracts/:id"     element={<Guard resource="clients" moduleKey="clients"><ContractDetail /></Guard>} />
+            <Route path="/clients/billing/run"       element={<Guard resource="clients" moduleKey="clients"><BillingRun /></Guard>} />
+            <Route path="/clients/billing/runs"      element={<Guard resource="clients" moduleKey="clients"><BillingRunHistory /></Guard>} />
+            <Route path="/clients/billing/runs/:id"  element={<Guard resource="clients" moduleKey="clients"><BillingRunHistory /></Guard>} />
+            <Route path="/clients/billing/settings"  element={<Guard resource="clients" moduleKey="clients"><BillingSettings /></Guard>} />
+            <Route path="/clients/invoices"          element={<Guard resource="clients" moduleKey="clients"><ClientsInvoices /></Guard>} />
+            <Route path="/clients/invoices/new"      element={<Guard resource="clients" moduleKey="clients" action="create"><InvoiceForm /></Guard>} />
+            <Route path="/clients/invoices/:id/edit" element={<Guard resource="clients" moduleKey="clients" action="edit"><InvoiceForm /></Guard>} />
+            <Route path="/clients/invoices/:id"      element={<Guard resource="clients" moduleKey="clients"><InvoiceDetail /></Guard>} />
+            <Route path="/clients/notes"             element={<Guard resource="clients" moduleKey="clients"><CreditNotes /></Guard>} />
+            <Route path="/clients/quotes"            element={<Guard resource="clients" moduleKey="clients"><Quotes /></Guard>} />
+            <Route path="/clients/quotes/new"        element={<Guard resource="clients" moduleKey="clients" action="create"><QuoteForm /></Guard>} />
+            <Route path="/clients/quotes/:id/edit"   element={<Guard resource="clients" moduleKey="clients" action="edit"><QuoteForm /></Guard>} />
+            <Route path="/clients/revenue"           element={<Guard resource="clients" moduleKey="clients"><RevenueRecognition /></Guard>} />
+            <Route path="/clients"                   element={<Guard resource="clients" moduleKey="clients"><ClientsList /></Guard>} />
+            <Route path="/clients/new"               element={<Guard resource="clients" moduleKey="clients" action="create"><ClientForm /></Guard>} />
+            <Route path="/clients/receipts"          element={<Guard resource="clients" moduleKey="clients"><ClientReceipts /></Guard>} />
+            <Route path="/clients/receipts/new"      element={<Guard resource="clients" moduleKey="clients" action="create"><AddClientReceipt /></Guard>} />
+            <Route path="/clients/mpesa-unmatched"   element={<Guard resource="clients" moduleKey="clients"><ClientMpesaUnmatched /></Guard>} />
+            <Route path="/clients/wht-certificates"  element={<Guard resource="clients" moduleKey="clients"><ClientWhtCertificates /></Guard>} />
+            <Route path="/clients/collections"       element={<Guard resource="clients" moduleKey="clients"><ClientCollections /></Guard>} />
+            <Route path="/clients/collections/settings" element={<Guard resource="clients" moduleKey="clients"><ClientDunningSettings /></Guard>} />
+            <Route path="/clients/reports/:report"   element={<Guard resource="clients" moduleKey="clients"><ClientReports /></Guard>} />
+            <Route path="/clients/etims"             element={<Guard resource="clients" moduleKey="clients"><ClientEtimsSettings /></Guard>} />
+            <Route path="/clients/:id/edit"          element={<Guard resource="clients" moduleKey="clients" action="edit"><ClientForm /></Guard>} />
             {/* Keep last: /clients/:id would otherwise swallow the static paths above. */}
-            <Route path="/clients/:id"               element={<Guard resource="clients"><ClientDetail /></Guard>} />
+            <Route path="/clients/:id"               element={<Guard resource="clients" moduleKey="clients"><ClientDetail /></Guard>} />
 
             {/* ── System setup ──────────────────────────────────────────── */}
             <Route path="/system-setup"          element={<SuperAdminRoute><Navigate to="/system-setup/overview" replace /></SuperAdminRoute>} />

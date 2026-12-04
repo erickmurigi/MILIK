@@ -18,8 +18,10 @@ const ExpensePropertySchema = new mongoose.Schema(
     amount: {
       type: Number,
       required: true,
-      min: 0,
+      // only a refund of something already charged to a landlord is negative
+      validate: { validator(value) { return value >= 0 || Boolean(this.sourceId); }, message: "Amount cannot be negative." },
     },
+    sourceId: { type: String, default: undefined }, // the voucher or petty cash payment it came from
     description: {
       type: String,
       required: true,
@@ -63,6 +65,7 @@ const ExpensePropertySchema = new mongoose.Schema(
 );
 
 ExpensePropertySchema.index({ business: 1, date: -1 });
+ExpensePropertySchema.index({ business: 1, sourceId: 1 }, { sparse: true });
 ExpensePropertySchema.index({ business: 1, property: 1, date: -1 });
 ExpensePropertySchema.index({ business: 1, unit: 1, date: -1 });
 ExpensePropertySchema.index({ business: 1, category: 1, date: -1 });

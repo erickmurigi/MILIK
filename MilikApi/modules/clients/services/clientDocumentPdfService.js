@@ -10,9 +10,10 @@ import { COMPANY_PRINT_FIELDS } from "../../../utils/printCompanyFields.js";
 import { renderHtmlToPdf } from "../../../utils/pdfRender.js";
 import { buildPaymentInstructions, formatDate } from "./clientInvoicePdfService.js";
 import { calculateLineAmounts, effectiveContractLines, summarizeLines } from "./clientLineMath.js";
+import { resolvePaymentTerms, describePaymentTerms } from "./clientPaymentTerms.js";
 
 const COMPANY_FIELDS = `${COMPANY_PRINT_FIELDS} slogan paymentIntegration.mpesaPaybills.shortCode paymentIntegration.mpesaPaybills.enabled paymentIntegration.mpesaPaybill.shortCode`;
-const CLIENT_FIELDS = "name clientCode email phone address billingAddress taxPin";
+const CLIENT_FIELDS = "name clientCode email phone address billingAddress taxPin terms";
 const FREQ_LABEL = { one_off: "One-off", monthly: "Monthly", quarterly: "Quarterly", semi_annual: "Semi-annual", annual: "Annual" };
 
 const notFound = (label) => { const e = new Error(`${label} not found or access denied`); e.status = 404; return e; };
@@ -84,7 +85,7 @@ export const generateContractPdf = async (contractId, businessId) => {
         ["Monthly recurring value", money(contract.mrr)],
         ["Annual contract value", money(contract.acv)],
         ["Total contract value", money(contract.tcv)],
-        ["Payment terms", `${contract.paymentTermsDays ?? 30} days`],
+        ["Payment terms", describePaymentTerms(resolvePaymentTerms({ contract, client: contract.client, settings: settings?.clientBilling }))],
         ["Billing day", contract.billingDay ? `Day ${contract.billingDay}` : "Contract anniversary"],
         ["Price escalation", contract.escalationPercent ? `${contract.escalationPercent}% every ${contract.escalationPeriodYears} year(s)` : "None"],
         ["Notice period", `${contract.noticePeriodDays ?? 30} days`],
@@ -132,7 +133,8 @@ export const generateQuotePdf = async (quoteId, businessId) => {
     company,
     docType: isProforma ? "Proforma Invoice" : "Quotation",
     docNumber: quote.quoteNumber || "",
-    status: { label: quote.status, tone: quote.status === "accepted" ? "success" : quote.status === "declined" || quote.status === "expired" ? "danger" : "info" },
+    // draft / sent are our own workflow: the client only sees an outcome
+    status: ["draft", "sent"].includes(quote.status) ? null : { label: quote.status, tone: quote.status === "accepted" ? "success" : "danger" },
     watermark: quote.status === "expired" ? "EXPIRED" : quote.status === "declined" ? "DECLINED" : "",
     meta: [["Date", formatDate(quote.issueDate)], ["Valid until", formatDate(quote.validUntil)]],
     parties: [clientParty(quote.client, "Prepared for")],
@@ -173,7 +175,7 @@ export const generateClientNotePdf = async (noteId, businessId) => {
     company,
     docType: isCredit ? "Credit Note" : "Debit Note",
     docNumber: note.noteNumber,
-    status: { label: note.status, tone: note.status === "reversed" ? "danger" : "success" },
+    status: { label: note.status === "posted" ? "Issued" : note.status, tone: note.status === "reversed" ? "danger" : "success" },
     watermark: note.status === "reversed" ? "VOID" : "",
     meta: [["Date", formatDate(note.noteDate)], ["Against invoice", note.invoiceNumber || "—"]],
     parties: [clientParty(note.client, isCredit ? "Credited to" : "Billed to")],

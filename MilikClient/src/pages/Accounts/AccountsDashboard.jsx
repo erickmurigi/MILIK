@@ -1,369 +1,331 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
-import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell, ReferenceLine,
-} from "recharts";
-import {
-  FaArrowDown, FaArrowUp, FaBalanceScale, FaBook, FaCalendarAlt, FaChartLine, FaChartPie, FaCheckCircle,
-  FaCoins, FaCreditCard, FaFileInvoice, FaFileInvoiceDollar, FaLayerGroup, FaReceipt, FaShieldAlt,
-  FaSyncAlt, FaTruck, FaUniversity, FaUsers, FaWallet,
-} from "react-icons/fa";
-import { selectCurrentCompany } from "../../redux/selectors";
-import ModuleShell from "../../components/Layout/ModuleShell";
-import DashboardCard, { DashboardStatCard, DashboardLinkButton, DashboardQuickAccess } from "../../components/Dashboard/DashboardCard";
-import { formatMoney } from "../../utils/money";
+import { Bar, BarChart, CartesianGrid, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { FaArrowDown, FaArrowUp, FaChartLine, FaCheckCircle, FaRedoAlt, FaUniversity } from "react-icons/fa";
+import DashboardLayout from "../../components/Layout/DashboardLayout";
+import DashboardCard, { DashboardLinkButton, DashboardStatCard } from "../../components/Dashboard/DashboardCard";
+import { shortKES } from "../../components/Dashboard/dashboardUtils";
+import { setTabCache, useTabState } from "../../hooks/useTabState";
 import { getAccountsDashboard } from "../../redux/apiCalls";
+import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
+import { getDataVersion } from "../../utils/dataVersion";
+import { formatMoney } from "../../utils/money";
 
-const GRN = "#0B3B2E";
-const ORG = "#FF8C00";
-const ROSE = "#E11D48";
-
-const QUICK_GROUPS = [
+const PERIODS = [
+  { key: "year", label: "This year" },
+  { key: "month", label: "This month" },
+  { key: "lastMonth", label: "Last month" },
+];
+const CHARTS = [
   {
-    title: "General Ledger",
-    links: [
-      { label: "Chart of Accounts", to: "/accounts/chart-of-accounts", Icon: FaLayerGroup },
-      { label: "Journal Entries", to: "/accounts/journals", Icon: FaBook },
-      { label: "Bank Reconciliation", to: "/accounts/bank-reconciliation", Icon: FaUniversity },
-      { label: "GL Integrity", to: "/accounts/gl-integrity", Icon: FaShieldAlt },
-    ],
+    key: "profit", label: "Profit", net: "Profit", report: "/accounts/income-statement",
+    series: [{ key: "income", name: "Income", color: "#0B3B2E" }, { key: "expenses", name: "Expenses", color: "#C8511A" }],
   },
   {
-    title: "Payables & Expenses",
-    links: [
-      { label: "Payment Vouchers", to: "/accounts/payment-vouchers", Icon: FaCreditCard },
-      { label: "Petty Cash Ledger", to: "/accounts/petty-cash", Icon: FaCoins },
-      { label: "Petty Cash Accounts", to: "/accounts/petty-cash/accounts", Icon: FaWallet },
-      { label: "Expense Requisitions", to: "/accounts/expenses", Icon: FaFileInvoice },
-      { label: "Service Providers", to: "/accounts/service-providers", Icon: FaUsers },
-      { label: "Accounting Periods", to: "/accounts/accounting-periods", Icon: FaCalendarAlt },
-    ],
-  },
-  {
-    title: "Reports & Assets",
-    links: [
-      { label: "Trial Balance", to: "/accounts/trial-balance", Icon: FaBalanceScale },
-      { label: "Income Statement", to: "/accounts/income-statement", Icon: FaChartLine },
-      { label: "Balance Sheet", to: "/accounts/balance-sheet", Icon: FaFileInvoiceDollar },
-      { label: "Cash Flow", to: "/accounts/cash-flow", Icon: FaReceipt },
-      { label: "Tax Reports", to: "/accounts/tax-reports", Icon: FaFileInvoice },
-      { label: "Financial Ratios", to: "/accounts/financial-ratios", Icon: FaChartPie },
-      { label: "Budget Plans", to: "/accounts/budget", Icon: FaChartPie },
-      { label: "Budget vs Actual", to: "/accounts/budget/analysis", Icon: FaChartLine },
-      { label: "Fixed Assets", to: "/accounts/fixed-assets", Icon: FaTruck },
-      { label: "Depreciation", to: "/accounts/fixed-assets/depreciation", Icon: FaArrowDown },
-    ],
+    key: "cash", label: "Cash", net: "Net change", report: "/accounts/cash-flow",
+    series: [{ key: "cashIn", name: "Cash in", color: "#0B3B2E" }, { key: "cashOut", name: "Cash out", color: "#C8511A" }],
   },
 ];
+const OWN_COLOR = "#12805C";
+const HELD_COLORS = { landlords: "#C8511A", deposits: "#2563A8", sales: "#D29A0B", customers: "#8B5CC7", taxes: "#C2407A" };
+const TODO_DOT = { bad: "bg-rose-600", warn: "bg-amber-500", info: "bg-slate-400" };
+const TODO_TEXT = { bad: "text-rose-800", warn: "text-amber-800", info: "text-slate-800" };
 
-const shortKES = (v) => {
-  const n = Math.abs(Number(v || 0));
-  const sign = Number(v) < 0 ? "-" : "";
-  if (n >= 1_000_000) return `${sign}${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${sign}${(n / 1_000).toFixed(0)}K`;
-  return `${sign}${n.toFixed(0)}`;
-};
-const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—");
-const money = (v) => formatMoney(v, 0);
-const signedMoney = (v) => (Number(v) < 0 ? `-${money(Math.abs(v))}` : money(v));
-const activityUrl = (accountId) => `/accounts/chart-of-accounts/${accountId}/activity`;
+const amount = (v) => `${v < 0 ? "-" : ""}${formatMoney(Math.abs(v || 0), 0)}`;
+const plain = (v) => Math.round(v || 0).toLocaleString("en-KE");
+const shortDate = (d) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
-const STATUS_BADGE = {
-  draft: "border-slate-200 bg-slate-50 text-slate-600",
-  approved: "border-blue-200 bg-blue-50 text-blue-700",
-  paid: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  posted: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  reversed: "border-amber-200 bg-amber-50 text-amber-700",
-};
-const Badge = ({ status }) => (
-  <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${STATUS_BADGE[status] || "border-slate-200 bg-slate-50 text-slate-500"}`}>{status}</span>
-);
+const PANEL = "flex min-h-0 min-w-0 flex-col";
+const SCROLL = "max-h-72 min-h-0 divide-y divide-slate-100 overflow-y-auto xl:max-h-none xl:flex-1";
+const Note = ({ children }) => <p className="px-3 py-6 text-center text-xs font-semibold text-slate-400">{children}</p>;
 
-const TooltipBox = ({ label, rows }) => (
-  <div className="border border-slate-200 bg-white px-3 py-2 shadow-lg">
-    <div className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-700">{label}</div>
-    {rows.map(({ name, value, color }) => (
-      <div key={name} className="flex items-center gap-2 text-[10px]">
-        <div className="h-2 w-2 shrink-0" style={{ backgroundColor: color }} />
-        <span className="text-slate-500">{name}:</span>
-        <span className="font-bold text-slate-900">{signedMoney(value)}</span>
-      </div>
+const Switch = ({ options, value, onChange, label }) => (
+  <div role="group" aria-label={label} className="flex border border-[#0B3B2E]/30">
+    {options.map((o) => (
+      <button
+        key={o.key}
+        type="button"
+        aria-pressed={o.key === value}
+        onClick={() => onChange(o.key)}
+        className={`px-2 py-0.5 text-[10px] font-bold ${o.key === value ? "bg-[#0B3B2E] text-white" : "bg-white text-[#0B3B2E] hover:bg-[#F1F6F3]"}`}
+      >
+        {o.label}
+      </button>
     ))}
   </div>
 );
 
-const CashTooltip = ({ active, payload, label }) => {
+/** One line of a list: a label on the left, a figure on the right. `share` (0-1) draws a faint bar behind it. */
+const Line = ({ label, note, noteClass = "text-slate-500", value, valueClass = "text-slate-900", color, share, hint, onClick }) => {
+  const Tag = onClick ? "button" : "div";
+  return (
+    <Tag type={onClick ? "button" : undefined} onClick={onClick} title={hint} className={`relative flex w-full items-center gap-2 px-3 py-1 text-left text-[11px] 2xl:py-1.5 2xl:text-xs ${onClick ? "hover:bg-[#F1F6F3]" : ""}`}>
+      {share > 0 && <span className="absolute inset-y-0.5 left-0 bg-[#12805C]/10" style={{ width: `${Math.min(100, share * 100)}%` }} />}
+      {color && <span className="relative h-2.5 w-2.5 shrink-0" style={{ backgroundColor: color }} />}
+      <span className="relative min-w-0 flex-1">
+        <span className="block truncate font-bold text-slate-800" title={label}>{label}</span>
+        {note && <span className={`block truncate text-[10px] ${noteClass}`}>{note}</span>}
+      </span>
+      <span className={`relative shrink-0 font-extrabold tabular-nums ${value < 0 ? "text-rose-700" : valueClass}`}>{plain(value)}</span>
+    </Tag>
+  );
+};
+
+const ChartTooltip = ({ active, payload, chart }) => {
   if (!active || !payload?.length) return null;
   const m = payload[0].payload;
-  return <TooltipBox label={label} rows={[
-    { name: "Cash in", value: m.cashIn, color: GRN },
-    { name: "Cash out", value: m.cashOut, color: ORG },
-    { name: "Net movement", value: m.cashIn - m.cashOut, color: "#94a3b8" },
-  ]} />;
+  const [plus, minus] = chart.series;
+  return (
+    <div className="border border-slate-200 bg-white px-3 py-2 text-[10px] shadow-lg">
+      <p className="mb-1 font-extrabold uppercase tracking-wide text-slate-700">{m.month} {m.key.slice(0, 4)}</p>
+      {chart.series.map((s) => (
+        <p key={s.key} className="flex items-center gap-2">
+          <span className="h-2 w-2 shrink-0" style={{ backgroundColor: s.color }} />
+          <span className="text-slate-500">{s.name}</span>
+          <span className="ml-auto pl-3 font-bold text-slate-900">{amount(m[s.key])}</span>
+        </p>
+      ))}
+      <p className="mt-1 flex border-t border-slate-100 pt-1">
+        <span className="text-slate-500">{chart.net}</span>
+        <span className="ml-auto pl-3 font-bold text-slate-900">{amount(m[plus.key] - m[minus.key])}</span>
+      </p>
+    </div>
+  );
 };
-
-const ProfitTooltip = ({ active, payload, label }) => {
-  if (!active || !payload?.length) return null;
-  const m = payload[0].payload;
-  return <TooltipBox label={label} rows={[
-    { name: "Income", value: m.income, color: GRN },
-    { name: "Expenses", value: m.expenses, color: ORG },
-    { name: m.net >= 0 ? "Net profit" : "Net loss", value: m.net, color: m.net >= 0 ? GRN : ROSE },
-  ]} />;
-};
-
-// What needs doing, worst first. Every item says exactly what is wrong and opens the page that fixes it.
-const buildAttention = (d) => {
-  const items = [];
-  for (const a of d.cash?.overdrawn || []) {
-    const acc = d.cash.accounts.find((x) => x.code === a.code);
-    items.push({ tone: "bad", text: `${a.name} (${a.code}) is overdrawn: ${signedMoney(a.balance)}`, hint: "A cash account can't hold less than nothing. Check its ledger for a payment posted to the wrong account.", to: acc ? activityUrl(acc._id) : "/accounts/chart-of-accounts" });
-  }
-  const health = d.glHealth;
-  if (!health) items.push({ tone: "warn", text: "The GL health check has never been run", to: "/accounts/gl-integrity" });
-  else if (health.overallStatus !== "clean") {
-    items.push({ tone: health.overallStatus === "critical" ? "bad" : "warn", text: `GL health check found ${health.issueCount} issue${health.issueCount === 1 ? "" : "s"} (${fmtDate(health.runAt)})`, to: "/accounts/gl-integrity" });
-  }
-  if (!d.period) items.push({ tone: "warn", text: "No accounting period covers today", hint: "Postings dated today aren't checked against a period.", to: "/accounts/accounting-periods" });
-  else if (d.period.status !== "open") items.push({ tone: "warn", text: `Today's period (${d.period.name}) is ${d.period.status}`, hint: "Postings dated today will be refused.", to: "/accounts/accounting-periods" });
-  if (d.vouchers?.overdue?.count) items.push({ tone: "bad", text: `${d.vouchers.overdue.count} approved voucher${d.vouchers.overdue.count === 1 ? "" : "s"} past due: ${money(d.vouchers.overdue.amount)}`, to: "/accounts/payment-vouchers" });
-  if (d.vouchers?.approved?.count) items.push({ tone: "info", text: `${d.vouchers.approved.count} approved voucher${d.vouchers.approved.count === 1 ? "" : "s"} waiting to be paid: ${money(d.vouchers.approved.amount)}`, to: "/accounts/payment-vouchers" });
-  if (d.vouchers?.draft?.count) items.push({ tone: "info", text: `${d.vouchers.draft.count} draft voucher${d.vouchers.draft.count === 1 ? "" : "s"} waiting for approval: ${money(d.vouchers.draft.amount)}`, to: "/accounts/payment-vouchers" });
-  if (d.journals?.draft) {
-    const pending = d.journals.pendingApproval ? `, ${d.journals.pendingApproval} awaiting approval` : "";
-    items.push({ tone: "info", text: `${d.journals.draft} draft journal${d.journals.draft === 1 ? "" : "s"} not posted${pending}`, to: "/accounts/journals" });
-  }
-  return items;
-};
-
-const TONE = {
-  bad: { dot: "bg-rose-600", text: "text-rose-800", bg: "hover:bg-rose-50" },
-  warn: { dot: "bg-amber-500", text: "text-amber-800", bg: "hover:bg-amber-50" },
-  info: { dot: "bg-slate-400", text: "text-slate-700", bg: "hover:bg-slate-50" },
-};
-
-const TH = "px-3 py-2 text-[10px] font-black uppercase tracking-widest text-white";
-const Empty = ({ loading, children }) => (
-  <tr><td colSpan={5} className="px-3 py-8 text-center text-xs font-semibold text-slate-400">{loading ? "Loading…" : children}</td></tr>
-);
 
 const AccountsDashboard = () => {
   const navigate = useNavigate();
-  const biz = useSelector(selectCurrentCompany)?._id || "";
+  const businessId = useSelector(selectCurrentCompany)?._id || "";
+  const userId = useSelector(selectCurrentUser)?._id || "";
+  const [periodKey, setPeriod] = useTabState("/accounts/dashboard:period", "year");
+  const [chartKey, setChart] = useTabState("/accounts/dashboard:chart", "profit");
 
+  // After this user saves something, ask for fresh figures instead of the server's short-lived copy
+  const version = getDataVersion();
+  const forceRef = useRef(false);
   const { data, isFetching, isError, refetch } = useQuery({
-    queryKey: ["acc-dashboard", biz],
-    enabled: Boolean(biz),
+    queryKey: ["acc-dashboard", businessId, userId, version],
+    enabled: Boolean(businessId),
     staleTime: 60_000,
-    placeholderData: (prev) => prev,
-    queryFn: getAccountsDashboard,
+    placeholderData: (previous, query) => (query?.queryKey[1] === businessId && query?.queryKey[2] === userId ? previous : undefined),
+    queryFn: () => {
+      const refresh = forceRef.current || version > 0;
+      forceRef.current = false;
+      return getAccountsDashboard({ refresh });
+    },
   });
+  const refresh = () => { forceRef.current = true; refetch(); };
 
-  const d = data || {};
-  const loading = !data;
-  const months = d.months || [];
-  const tm = d.thisMonth || {};
-  const monthName = tm.startDate ? new Date(tm.startDate).toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : "this month";
-  const cash = d.cash || { accounts: [], total: 0, overdrawn: [] };
-  const unpaid = d.vouchers?.unpaid || { count: 0, amount: 0 };
-  const overdue = d.vouchers?.overdue || { count: 0, amount: 0 };
-  const attention = useMemo(() => (data ? buildAttention(data) : []), [data]);
-  const show = (v) => (loading ? "…" : v);
+  const chart = CHARTS.find((c) => c.key === chartKey) || CHARTS[0];
+  const period = data?.periods?.[periodKey];
+  const periodLabel = PERIODS.find((p) => p.key === periodKey)?.label.toLowerCase();
+  const cash = data?.cash;
+  const cashParts = useMemo(
+    () => (cash ? [{ key: "own", label: "The company's own", amount: cash.own, color: OWN_COLOR }, ...cash.held.map((h) => ({ ...h, color: HELD_COLORS[h.key] }))] : []),
+    [cash],
+  );
+  const shaded = useMemo(
+    () => (period ? data.months.filter((m) => m.endDate >= period.startDate && m.startDate <= period.endDate) : []),
+    [data, period],
+  );
+
+  const go = (row) => row.to && (() => navigate(row.to, { state: { listFilters: row.listFilters } }));
+  const openReport = (route, { startDate, endDate }) => {
+    setTabCache(`${route}:filters`, { startDate, endDate, propertyId: "" });
+    navigate(route);
+  };
+  const openAccount = (id, drill) => navigate(`/accounts/chart-of-accounts/${id}/activity`, { state: drill });
+  const today = () => ({ trialBalanceDrillDown: { endDate: data.months.at(-1).endDate } });
+
+  const todo = (
+    <DashboardCard
+      title="To do"
+      className={PANEL}
+      right={
+        <button type="button" onClick={refresh} disabled={isFetching} title="Refresh figures" aria-label="Refresh figures" className="text-[11px] text-[#0B3B2E] hover:text-[#C8511A] disabled:opacity-40">
+          <FaRedoAlt className={isFetching ? "animate-spin" : ""} />
+        </button>
+      }
+    >
+      <div className={SCROLL}>
+        {!data && <Note>Loading…</Note>}
+        {data?.todo.length === 0 && (
+          <p className="flex items-center gap-2 px-3 py-3 text-[11px] font-bold text-emerald-700"><FaCheckCircle className="shrink-0" /> All clear. Nothing is waiting.</p>
+        )}
+        {data?.todo.map((item) => (
+          <button key={item.text} type="button" onClick={go(item)} className="flex w-full items-start gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[#F1F6F3] 2xl:py-2 2xl:text-xs">
+            <span className={`mt-1 h-2 w-2 shrink-0 ${TODO_DOT[item.tone]}`} />
+            <span className="min-w-0">
+              <span className={`block font-bold leading-tight ${TODO_TEXT[item.tone]}`}>{item.text}</span>
+              {item.hint && <span className="block text-[10px] text-slate-500">{item.hint}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+    </DashboardCard>
+  );
+
+  const largest = (title, rows, total) => (
+    <DashboardCard title={`${title} · ${periodLabel}`} className={PANEL} right={<span className="text-[11px] font-extrabold tabular-nums text-[#0B3B2E]">{period ? plain(total) : ""}</span>}>
+      <div className={SCROLL}>
+        {!period && <Note>Loading…</Note>}
+        {period && rows.length === 0 && <Note>Nothing recorded {periodLabel}.</Note>}
+        {period && rows.map((row) => (
+          <Line
+            key={row._id || "rest"}
+            label={row.name}
+            value={row.amount}
+            share={rows[0].amount > 0 ? row.amount / rows[0].amount : 0}
+            onClick={row._id ? () => openAccount(row._id, { incomeStatementDrillDown: { startDate: period.startDate, endDate: period.endDate } }) : () => openReport("/accounts/income-statement", period)}
+          />
+        ))}
+      </div>
+    </DashboardCard>
+  );
+
+  const owed = (title, group, field) => (
+    <>
+      <p className="flex justify-between bg-slate-50 px-3 py-1 text-[10px] font-black uppercase tracking-wide text-slate-600">
+        <span>{title}</span><span className="tabular-nums">{plain(group.total)}</span>
+      </p>
+      {group.rows.length === 0 && <p className="px-3 py-1.5 text-[11px] text-slate-500">Nothing outstanding</p>}
+      {group.rows.map((row) => (
+        <Line
+          key={row.label}
+          label={row.label}
+          value={row[field]}
+          hint={row.hint}
+          note={row.overdue > 0 ? `${plain(row.overdue)} overdue` : row.dueDate ? `Due ${shortDate(row.dueDate)}` : ""}
+          noteClass={row.overdue > 0 ? "font-semibold text-rose-700" : undefined}
+          onClick={go(row)}
+        />
+      ))}
+    </>
+  );
+
+  const change = period && period.previousNet !== null ? period.net - period.previousNet : null;
+  const overdueNote = (group) => (!group ? "" : group.overdue > 0 ? `${amount(group.overdue)} overdue` : "Nothing overdue");
 
   return (
-    <ModuleShell>
-      <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5">
-
+    <DashboardLayout lockContentScroll>
+      {/* Fits one screen on desktop: long lists scroll inside their own panel. Smaller screens scroll the page. */}
+      <div className="flex h-full flex-col gap-1.5 overflow-y-auto overflow-x-hidden bg-[#EEF3F0] p-2 xl:overflow-hidden">
         {isError && (
-          <div className="flex items-center justify-between gap-3 border border-rose-200 bg-rose-50 px-4 py-2 text-[11px] font-bold text-rose-800">
-            Couldn't load the dashboard figures{data ? "; showing the last figures loaded" : ""}.
-            <button type="button" onClick={() => refetch()} className="border border-rose-300 bg-white px-3 py-1 text-[11px] font-bold hover:bg-rose-50">Retry</button>
+          <div role="alert" className="flex shrink-0 items-center justify-between border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
+            Couldn't load the dashboard{data ? ". Showing the last figures loaded." : "."}
+            <button type="button" onClick={refresh} className="underline">Try again</button>
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-5">
-          <DashboardStatCard compact label="Cash & Bank · now" value={show(signedMoney(cash.total))} icon={FaUniversity}
-            tone={cash.overdrawn.length ? "red" : "green"}
-            sub={loading ? "" : cash.overdrawn.length ? `${cash.overdrawn.length} account${cash.overdrawn.length === 1 ? "" : "s"} overdrawn` : `${cash.accounts.length} cash & bank accounts`}
-            onClick={() => navigate("/accounts/cash-flow")} />
-          <DashboardStatCard compact label={`Cash In · ${monthName}`} value={show(money(tm.cashIn))} icon={FaArrowDown} tone="green"
-            sub="Received into cash & bank" onClick={() => navigate("/accounts/cash-flow")} />
-          <DashboardStatCard compact label={`Cash Out · ${monthName}`} value={show(money(tm.cashOut))} icon={FaArrowUp} tone="orange"
-            sub="Paid out of cash & bank" onClick={() => navigate("/accounts/cash-flow")} />
-          <DashboardStatCard compact label={`${Number(tm.net) < 0 ? "Net Loss" : "Net Profit"} · ${monthName}`} value={show(money(Math.abs(tm.net || 0)))} icon={FaChartLine}
-            tone={Number(tm.net) < 0 ? "red" : "green"}
-            sub={loading ? "" : `Income ${money(tm.income)} · Expenses ${money(tm.expenses)}`}
-            onClick={() => navigate("/accounts/income-statement")} />
-          <DashboardStatCard compact label="Unpaid Vouchers" value={show(money(unpaid.amount))} icon={FaCreditCard}
-            tone={overdue.count ? "red" : unpaid.count ? "orange" : "slate"}
-            sub={loading ? "" : unpaid.count ? `${unpaid.count} voucher${unpaid.count === 1 ? "" : "s"}${overdue.count ? ` · ${overdue.count} past due` : ""}` : "Nothing waiting to be paid"}
-            onClick={() => navigate("/accounts/payment-vouchers")} />
-        </div>
+        {data?.restricted ? (
+          <>
+            <p className="shrink-0 border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">Figures are shown to people with access to financial reports.</p>
+            {todo}
+          </>
+        ) : (
+          <>
+            <div className="grid shrink-0 grid-cols-2 gap-1.5 lg:grid-cols-4">
+              <DashboardStatCard
+                compact label="Cash & bank" icon={FaUniversity} value={cash ? amount(cash.total) : "…"} tone={cash?.own < 0 ? "red" : "green"}
+                sub={cash && (cash.own < 0 ? `${amount(-cash.own)} short of what you hold for others` : cash.heldTotal ? `${amount(cash.own)} is the company's own` : "All of it is the company's own")}
+                onClick={() => navigate("/accounts/cash-flow")}
+              />
+              <DashboardStatCard
+                compact label={`${period?.net < 0 ? "Loss" : "Profit"} · ${periodLabel}`} icon={FaChartLine} value={period ? amount(Math.abs(period.net)) : "…"} tone={period?.net < 0 ? "red" : "green"}
+                sub={period && (change === null ? "No earlier figures to compare" : change === 0 ? `Same as ${period.versus}` : `${amount(Math.abs(change))} ${change > 0 ? "more" : "less"} than ${period.versus}`)}
+                onClick={period && (() => openReport("/accounts/income-statement", period))}
+              />
+              <DashboardStatCard compact label="To collect" icon={FaArrowDown} value={data ? amount(data.toCollect.total) : "…"} tone="orange" sub={overdueNote(data?.toCollect)} />
+              <DashboardStatCard compact label="To pay" icon={FaArrowUp} value={data ? amount(data.toPay.total) : "…"} tone="slate" sub={overdueNote(data?.toPay)} />
+            </div>
 
-        <div className="grid grid-cols-1 items-start gap-1.5 xl:grid-cols-[1fr_300px]">
-          <div className="flex flex-col gap-1.5">
-            <div className="grid grid-cols-1 gap-1.5 lg:grid-cols-2">
-              <DashboardCard title="Cash In / Cash Out" right={<span className="text-[10px] font-bold text-slate-400">last 6 months · as Cash Flow report</span>}>
-                <div className="px-2 py-3">
-                  <ResponsiveContainer width="100%" height={210}>
-                    <BarChart data={months} barCategoryGap="30%" barGap={3}>
-                      <CartesianGrid strokeDasharray="2 2" stroke="#f1f5f9" vertical={false} />
-                      <XAxis dataKey="month" tick={{ fontSize: 9, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-                      <YAxis tickFormatter={shortKES} tick={{ fontSize: 9, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={38} />
-                      <Tooltip content={<CashTooltip />} cursor={{ fill: "#f8fafc" }} />
-                      <Legend iconType="square" iconSize={8} wrapperStyle={{ fontSize: "9px", paddingTop: "8px" }} />
-                      <Bar dataKey="cashIn" name="Cash In" fill={GRN} radius={0} isAnimationActive={false} />
-                      <Bar dataKey="cashOut" name="Cash Out" fill={ORG} radius={0} isAnimationActive={false} />
+            <div className="grid gap-1.5 xl:min-h-0 xl:flex-[11] xl:grid-cols-4">
+              <DashboardCard
+                title="Last 12 months"
+                className={`${PANEL} xl:col-span-2`}
+                right={
+                  <>
+                    {chart.series.map((s) => (
+                      <span key={s.key} className="hidden items-center gap-1 text-[10px] font-bold text-slate-600 sm:flex">
+                        <span className="h-2 w-2" style={{ backgroundColor: s.color }} />{s.name}
+                      </span>
+                    ))}
+                    <Switch label="Graph" options={CHARTS} value={chart.key} onChange={setChart} />
+                    <Switch label="Period" options={PERIODS} value={periodKey} onChange={setPeriod} />
+                  </>
+                }
+              >
+                <div className="h-48 min-h-[96px] px-2 pt-2 xl:h-auto xl:flex-1">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={data?.months || []}
+                      barCategoryGap="30%"
+                      barGap={2}
+                      className="cursor-pointer [&_g]:outline-none"
+                      onClick={(state) => {
+                        const month = data?.months[Number(state?.activeTooltipIndex ?? NaN)];
+                        if (month) openReport(chart.report, month);
+                      }}
+                    >
+                      <CartesianGrid stroke="#f1f5f9" vertical={false} />
+                      {/* the months counted in the figures above and below */}
+                      {shaded.length > 0 && shaded.length < data.months.length && <ReferenceArea x1={shaded[0].key} x2={shaded.at(-1).key} fill="#0B3B2E" fillOpacity={0.05} />}
+                      <XAxis dataKey="key" tickFormatter={(key) => data?.months.find((m) => m.key === key)?.month || ""} tick={{ fontSize: 10, fill: "#64748b" }} axisLine={{ stroke: "#cbd5e1" }} tickLine={false} height={20} interval={0} />
+                      <YAxis tickFormatter={shortKES} tick={{ fontSize: 10, fill: "#64748b" }} axisLine={false} tickLine={false} width={40} />
+                      <Tooltip content={<ChartTooltip chart={chart} />} cursor={{ fill: "#0B3B2E", fillOpacity: 0.025 }} />
+                      {chart.series.map((s) => <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.color} maxBarSize={24} isAnimationActive={false} />)}
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
               </DashboardCard>
 
-              <DashboardCard title="Net Profit / Loss" right={<span className="text-[10px] font-bold text-slate-400">last 6 months · as Income Statement</span>}>
-                <div className="px-2 py-3">
-                  <ResponsiveContainer width="100%" height={210}>
-                    <BarChart data={months} barCategoryGap="40%">
-                      <CartesianGrid strokeDasharray="2 2" stroke="#f1f5f9" vertical={false} />
-                      <XAxis dataKey="month" tick={{ fontSize: 9, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
-                      <YAxis tickFormatter={shortKES} tick={{ fontSize: 9, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={38} />
-                      <ReferenceLine y={0} stroke="#cbd5e1" />
-                      <Tooltip content={<ProfitTooltip />} cursor={{ fill: "#f8fafc" }} />
-                      <Bar dataKey="net" name="Net" radius={0} isAnimationActive={false}>
-                        {months.map((m) => <Cell key={m.key} fill={m.net >= 0 ? GRN : ROSE} />)}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
+              <DashboardCard title="Whose cash is it?" className={PANEL}>
+                {cash && cash.total > 0 && (
+                  <div className="flex h-5 shrink-0 gap-0.5 px-3 pt-2" aria-hidden="true">
+                    {cashParts.filter((p) => p.amount > 0).map((p) => <span key={p.key} className="min-w-[3px]" style={{ flex: p.amount, backgroundColor: p.color }} />)}
+                  </div>
+                )}
+                <div className={`${SCROLL} pt-1`}>
+                  {!cash && <Note>Loading…</Note>}
+                  {cashParts.map((p) => <Line key={p.key} label={p.label} value={p.amount} color={p.color} hint={p.hint} />)}
+                </div>
+              </DashboardCard>
+
+              {todo}
+            </div>
+
+            <div className="grid gap-1.5 sm:grid-cols-2 xl:min-h-0 xl:flex-[10] xl:grid-cols-4">
+              {largest("Top income", period?.topIncome, period?.income)}
+              {largest("Top expenses", period?.topExpenses, period?.expenses)}
+              <DashboardCard title="To collect & to pay" className={PANEL}>
+                <div className={SCROLL}>
+                  {!data && <Note>Loading…</Note>}
+                  {data && owed("To collect", data.toCollect, "total")}
+                  {data && owed("To pay", data.toPay, "amount")}
+                </div>
+              </DashboardCard>
+              <DashboardCard title="Cash & bank accounts" className={PANEL} right={<DashboardLinkButton onClick={() => navigate("/accounts/bank-reconciliation")}>Reconcile →</DashboardLinkButton>}>
+                <div className={SCROLL}>
+                  {!cash && <Note>Loading…</Note>}
+                  {cash?.accounts.length === 0 && <Note>No cash or bank accounts yet.</Note>}
+                  {cash?.accounts.map((a) => (
+                    <Line
+                      key={a._id}
+                      label={a.name}
+                      note={a.reconciledTo ? `Reconciled to ${shortDate(a.reconciledTo)}` : "Never reconciled"}
+                      value={a.balance}
+                      onClick={() => openAccount(a._id, today())}
+                    />
+                  ))}
                 </div>
               </DashboardCard>
             </div>
-
-            <DashboardCard title="Recent Payment Vouchers" right={<DashboardLinkButton onClick={() => navigate("/accounts/payment-vouchers")} />}>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] text-xs">
-                  <thead>
-                    <tr className="bg-[#0B3B2E]">
-                      <th className={`${TH} text-left`}>Voucher No.</th>
-                      <th className={`${TH} text-left`}>Payee</th>
-                      <th className={`${TH} text-left`}>Due / Paid</th>
-                      <th className={`${TH} text-left`}>Status</th>
-                      <th className={`${TH} text-right`}>Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(d.recent?.vouchers || []).length ? d.recent.vouchers.map((v) => {
-                      const late = v.status === "approved" && v.dueDate && new Date(v.dueDate) < new Date(new Date().toDateString());
-                      return (
-                        <tr key={v._id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50" onClick={() => navigate("/accounts/payment-vouchers")}>
-                          <td className="px-3 py-2 font-mono font-bold text-[#0B3B2E]">{v.voucherNo}</td>
-                          <td className="max-w-[220px] truncate px-3 py-2 font-semibold text-slate-800" title={v.payee}>{v.payee || "—"}</td>
-                          <td className={`px-3 py-2 ${late ? "font-bold text-rose-700" : "text-slate-500"}`}>
-                            {v.status === "paid" ? `Paid ${fmtDate(v.paidDate)}` : `Due ${fmtDate(v.dueDate)}${late ? " · past due" : ""}`}
-                          </td>
-                          <td className="px-3 py-2"><Badge status={v.status} /></td>
-                          <td className="px-3 py-2 text-right font-bold tabular-nums text-slate-900">{money(v.amount)}</td>
-                        </tr>
-                      );
-                    }) : <Empty loading={loading}>No payment vouchers yet.</Empty>}
-                  </tbody>
-                </table>
-              </div>
-            </DashboardCard>
-
-            <DashboardCard title="Recent Journal Entries" right={<DashboardLinkButton onClick={() => navigate("/accounts/journals")} />}>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] text-xs">
-                  <thead>
-                    <tr className="bg-[#0B3B2E]">
-                      <th className={`${TH} text-left`}>Journal No.</th>
-                      <th className={`${TH} text-left`}>Date</th>
-                      <th className={`${TH} text-left`}>Narration</th>
-                      <th className={`${TH} text-left`}>Status</th>
-                      <th className={`${TH} text-right`}>Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(d.recent?.journals || []).length ? d.recent.journals.map((j) => (
-                      <tr key={j._id} className="cursor-pointer border-b border-slate-100 hover:bg-slate-50" onClick={() => navigate("/accounts/journals")}>
-                        <td className="px-3 py-2 font-mono font-bold text-[#0B3B2E]">{j.journalNo}</td>
-                        <td className="px-3 py-2 text-slate-500">{fmtDate(j.date)}</td>
-                        <td className="max-w-[260px] truncate px-3 py-2 font-semibold text-slate-800" title={j.narration}>{j.narration || "—"}</td>
-                        <td className="px-3 py-2"><Badge status={j.status} /></td>
-                        <td className="px-3 py-2 text-right font-bold tabular-nums text-slate-900">{money(j.amount)}</td>
-                      </tr>
-                    )) : <Empty loading={loading}>No journal entries yet.</Empty>}
-                  </tbody>
-                </table>
-              </div>
-            </DashboardCard>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <DashboardCard
-              title="Needs Attention"
-              right={
-                <button type="button" onClick={() => refetch()} disabled={isFetching} title="Refresh figures" className="text-[#0B3B2E] hover:text-[#FF8C00] disabled:opacity-40">
-                  <FaSyncAlt size={10} className={isFetching ? "animate-spin" : ""} />
-                </button>
-              }
-            >
-              {loading ? (
-                <div className="px-3 py-6 text-center text-xs font-semibold text-slate-400">Loading…</div>
-              ) : attention.length ? (
-                <div className="divide-y divide-slate-100">
-                  {attention.map((a) => (
-                    <button key={a.text} type="button" onClick={() => navigate(a.to)} className={`flex w-full items-start gap-2 px-3 py-1.5 text-left ${TONE[a.tone].bg}`} title={a.hint || ""}>
-                      <span className={`mt-1 h-2 w-2 shrink-0 ${TONE[a.tone].dot}`} />
-                      <span className="min-w-0">
-                        <span className={`block text-[11px] font-bold ${TONE[a.tone].text}`}>{a.text}</span>
-                        {a.hint && <span className="block text-[10px] text-slate-500">{a.hint}</span>}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 px-3 py-3 text-[11px] font-bold text-emerald-700">
-                  <FaCheckCircle className="shrink-0" /> All clear: nothing waiting, GL check clean.
-                </div>
-              )}
-              {!loading && d.glHealth?.overallStatus === "clean" && attention.length > 0 && (
-                <div className="border-t border-slate-100 px-3 py-1.5 text-[10px] text-slate-500">GL health check clean · {fmtDate(d.glHealth.runAt)}</div>
-              )}
-            </DashboardCard>
-
-            <DashboardCard title="Cash & Bank Balances" right={<DashboardLinkButton onClick={() => navigate("/accounts/cash-flow")}>Cash Flow →</DashboardLinkButton>}>
-              {loading ? (
-                <div className="px-3 py-6 text-center text-xs font-semibold text-slate-400">Loading…</div>
-              ) : cash.accounts.length ? (
-                <div className="divide-y divide-slate-100">
-                  {cash.accounts.map((a) => (
-                    <button key={a._id} type="button" onClick={() => navigate(activityUrl(a._id))} className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-[#F1F6F3]">
-                      <span className="min-w-0 truncate text-xs font-bold text-slate-700" title={`${a.code} ${a.name}`}>
-                        <span className="mr-1 font-mono text-[10px] font-normal text-slate-400">{a.code}</span>{a.name}
-                      </span>
-                      <span className={`shrink-0 text-xs font-extrabold tabular-nums ${a.balance < 0 ? "text-rose-700" : "text-slate-900"}`}>{signedMoney(a.balance)}</span>
-                    </button>
-                  ))}
-                  <div className="flex items-center justify-between bg-slate-50 px-3 py-1.5">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-600">Total</span>
-                    <span className={`text-xs font-black tabular-nums ${cash.total < 0 ? "text-rose-700" : "text-[#0B3B2E]"}`}>{signedMoney(cash.total)}</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="px-3 py-4 text-[11px] text-slate-500">No cash or bank accounts in the chart of accounts yet.</div>
-              )}
-            </DashboardCard>
-
-            {QUICK_GROUPS.map(({ title, links }) => (
-              <DashboardCard key={title} title={title}>
-                <DashboardQuickAccess links={links} onNavigate={navigate} />
-              </DashboardCard>
-            ))}
-          </div>
-        </div>
+          </>
+        )}
       </div>
-    </ModuleShell>
+    </DashboardLayout>
   );
 };
 

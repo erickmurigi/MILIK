@@ -8,12 +8,6 @@
 import { hasCompanyModule, hasAnyCompanyModule, GL_ACCESS_MODULES } from "./companyModules";
 import { checkUserModuleAccess } from "./permissions";
 
-// Modules whose real route is gated by a resource permission, not a moduleAccess level
-// (e.g. /clients/dashboard uses <Guard resource="clients"> with no moduleKey at all) —
-// there's no equivalent per-user moduleAccess check to apply for these here, so company
-// -level enablement is treated as sufficient, same as the route itself.
-const RESOURCE_GATED_MODULE_KEYS = new Set(["clients"]);
-
 export const isModuleVisibleToUser = (user, company, moduleKey) => {
   if (!company || !moduleKey) return false;
   // Accounts is reachable company-wide whenever any GL-producing module is enabled, not
@@ -23,6 +17,5 @@ export const isModuleVisibleToUser = (user, company, moduleKey) => {
     ? hasAnyCompanyModule(company, GL_ACCESS_MODULES)
     : hasCompanyModule(company, moduleKey);
   if (!companyEnabled) return false;
-  if (RESOURCE_GATED_MODULE_KEYS.has(moduleKey)) return true;
   return checkUserModuleAccess(user, company, moduleKey);
 };

@@ -9,6 +9,7 @@ import Company from "../../models/Company.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { postEntry, postReversal } from "../../services/ledgerPostingService.js";
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
+import { findSystemAccountByCode } from "../../services/chartOfAccountsService.js";
 import { resolveConfiguredAccountingDefaultAccount } from "../../services/companyAccountingDefaultsService.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { parsePagination } from "../../utils/pagination.js";
@@ -295,7 +296,10 @@ const postRequisitionAccrualGL = async ({ requisition, actorUserId }) => {
   }
 
   const [expenseAccount, apAccount] = await Promise.all([
-    requisition.expenseAccount
+    // What a vendor was owed before joining Milik was spent in the past: it is not a cost of this year
+    requisition.isTakeOnBalance
+      ? findSystemAccountByCode(requisition.business, "3200")
+      : requisition.expenseAccount
       ? ChartOfAccount.findOne({
           _id: requisition.expenseAccount,
           business: requisition.business,

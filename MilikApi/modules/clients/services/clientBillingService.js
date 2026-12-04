@@ -9,9 +9,10 @@ import ClientBillingSchedule from "../models/ClientBillingSchedule.js";
 import ClientBillingRun from "../models/ClientBillingRun.js";
 import ClientContract from "../models/ClientContract.js";
 import ClientInvoice from "../models/ClientInvoice.js";
+import Client from "../models/Client.js";
 import { round2 } from "../../../utils/math.js";
 import { createError } from "../../../utils/error.js";
-import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { getActorName, logAuditEvent } from "../../../utils/auditLogger.js";
 import { emitToCompany } from "../../../utils/socketManager.js";
 import { calculateLineAmounts, isoDay, toUTCDate } from "./clientLineMath.js";
 import { getClientTaxContext, resolveClientLineTax } from "./clientTaxService.js";
@@ -20,11 +21,13 @@ import { getClientBillingSettings } from "./clientContractService.js";
 import { nextInvoiceNumberForSeries } from "./clientSequenceService.js";
 import { postClientInvoice } from "./clientInvoicePostingService.js";
 import { assertClientCreditOk } from "./clientCreditControlService.js";
+import { resolvePaymentTerms, computeDueDate } from "./clientPaymentTerms.js";
+import { deliverInvoice, loadSendContext } from "./clientInvoiceDeliveryService.js";
+import { companyEmailBlocker } from "./clientEmailService.js";
 
 const BILLABLE_CONTRACT_STATUSES = ["active", "pending_renewal", "terminated", "expired", "renewed"];
 const SCHEDULE_SYNC_STATUSES = ["active", "pending_renewal", "suspended"];
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // period "YYYY-MM" bills everything due up to that month's end; asOf bills up to a specific day.
 // `from` is the first day of that month: rows due before it are catch-up (earlier months).
@@ -102,7 +105,7 @@ export const buildBillingProposal = async ({ business, period = "", asOf = null,
   }
 
   const contracts = await ClientContract.find({ ...contractFilter, status: { $in: BILLABLE_CONTRACT_STATUSES } })
-    .select("_id client contractNumber currency taxMode paymentTermsDays poNumber version terms status billedOutsideUntil")
+    .select("_id client contractNumber currency taxMode paymentTermsDays paymentTermsType poNumber version terms status billedOutsideUntil")
     .lean();
   const contractById = new Map(contracts.map((c) => [String(c._id), c]));
 
@@ -135,10 +138,20 @@ export const buildBillingProposal = async ({ business, period = "", asOf = null,
   }
 
   const issue = toUTCDate(issueDate || new Date());
+  const groupClientIds = [...new Set([...groups.values()].map((g) => String(g.client)))];
+  const [termsSettings, termsClients] = groupClientIds.length
+    ? await Promise.all([
+        getClientBillingSettings(business),
+        Client.find({ _id: { $in: groupClientIds }, business }).select("terms.paymentTermsDays terms.paymentTermsType").lean(),
+      ])
+    : [null, []];
+  const termsClientById = new Map(termsClients.map((c) => [String(c._id), c]));
   const invoices = [...groups.values()].map((g) => {
     const contractsInGroup = [...g.contracts.values()];
     const single = contractsInGroup.length === 1 ? contractsInGroup[0] : null;
-    const terms = Math.min(...contractsInGroup.map((c) => Number(c.paymentTermsDays ?? 30)));
+    // Several contracts on one invoice: the earliest resulting due date wins.
+    const dueDate = new Date(Math.min(...contractsInGroup.map((c) =>
+      computeDueDate(issue, resolvePaymentTerms({ contract: c, client: termsClientById.get(String(g.client)), settings: termsSettings })).getTime())));
     const lines = g.rows.map((row) => rowToInvoiceLine(row, taxCtx, g.taxMode));
     const subtotal = round2(lines.reduce((s, l) => s + l.amount, 0));
     const taxAmount = round2(lines.reduce((s, l) => s + l.taxAmount, 0));
@@ -152,7 +165,7 @@ export const buildBillingProposal = async ({ business, period = "", asOf = null,
       currency: g.currency,
       taxMode: g.taxMode,
       issueDate: issue,
-      dueDate: new Date(issue.getTime() + terms * DAY_MS),
+      dueDate,
       periodStart: new Date(Math.min(...g.rows.map((r) => new Date(r.from).getTime()))),
       periodEnd: new Date(Math.max(...g.rows.map((r) => new Date(r.to).getTime()))),
       rowIds: g.rows.map((r) => r._id),
@@ -205,6 +218,7 @@ export const runBilling = async ({ business, period = "", asOf = null, scope = "
     business,
     triggeredBy,
     runBy: userId,
+    runByName: req ? getActorName(req.user) : "",
     asOfDate: proposal.cutoff,
     issueDate: toUTCDate(issueDate || new Date()),
     period: proposal.period,
@@ -296,6 +310,32 @@ export const runBilling = async ({ business, period = "", asOf = null, scope = "
   return run;
 };
 
+// Emails a scheduled run's invoices when the company has switched that on. Runs that create drafts are
+// left alone: a draft is there to be reviewed first. One failure never stops the rest, and whatever
+// wasn't emailed stays available under the run's "Email invoices" button.
+const emailScheduledRun = async (run) => {
+  if (!run.invoiceCount || run.postAsDraft) return;
+  const { company, billing } = await loadSendContext(run.business);
+  if (!billing.emailScheduledInvoices) return;
+  const problems = [];
+  let sent = 0;
+  const blocker = companyEmailBlocker(company);
+  if (blocker) problems.push(blocker);
+  else {
+    const invoices = await ClientInvoice.find({ _id: { $in: run.invoices }, business: run.business, sentAt: null, status: { $ne: "cancelled" } }).sort({ invoiceNumber: 1 });
+    for (const invoice of invoices) {
+      try {
+        await deliverInvoice({ req: null, business: run.business, userId: null, invoice, company, billing });
+        sent += 1;
+      } catch (error) {
+        problems.push(`${invoice.invoiceNumber}: ${error.message}`);
+      }
+    }
+  }
+  run.emailNote = [`${sent} of ${run.invoiceCount} invoice(s) emailed automatically.`, ...problems].join(" ");
+  await run.save();
+};
+
 // Cron entry point: auto-bill contracts for every company, as of today.
 export const runAutoBillingForAllCompanies = async ({ asOf = new Date() } = {}) => {
   const businesses = await ClientContract.distinct("business", { autoBill: true, status: { $in: BILLABLE_CONTRACT_STATUSES } });
@@ -303,6 +343,7 @@ export const runAutoBillingForAllCompanies = async ({ asOf = new Date() } = {}) 
   for (const business of businesses) {
     try {
       const run = await runBilling({ business, asOf, scope: "auto_bill", triggeredBy: "cron" });
+      await emailScheduledRun(run).catch((error) => console.error("[ClientAutoBilling] Emailing invoices failed:", error?.message || error));
       if (run.invoiceCount || run.failures.length) results.push({ business, invoices: run.invoiceCount, failures: run.failures.length });
     } catch (error) {
       results.push({ business, error: error.message });

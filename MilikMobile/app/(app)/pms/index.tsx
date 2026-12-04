@@ -92,8 +92,8 @@ export default function PMSDashboard() {
       const d = summaryRes.value.data;
       setKpi({
         occupancy: `${Math.min(100, Math.round(d.occupancyRate ?? 0))}%`,
-        collected: fmtK(Number(d.collectedThisMonth ?? 0)),
-        arrears:   fmtK(Number(d.outstandingArrears ?? 0)),
+        collected: d.collectedThisMonth == null ? '—' : fmtK(Number(d.collectedThisMonth)),
+        arrears:   d.outstandingArrears == null ? '—' : fmtK(Number(d.outstandingArrears)),
       });
       setOverdueCount(Number(d.overdueInvoiceCount ?? 0));
     }

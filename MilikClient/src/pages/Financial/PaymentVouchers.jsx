@@ -4,6 +4,7 @@ import { printDocument, printTabularList } from "../../utils/printKit";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
+import Modal from "../../components/common/Modal";
 import { adminRequests } from "../../utils/requestMethods";
 import useDebounce from "../../hooks/useDebounce";
 import {
@@ -110,8 +111,9 @@ const PMS_CATEGORIES = [
 const BASE_CATEGORIES = [
   ...PMS_CATEGORIES,
   { value: "company_operational", label: "Operating Expense (Company)", landlordLabel: "Operating Expense (Company)", propertyRequired: false, explicitDebitAccount: true },
-  { value: "petty_cash_float",    label: "Petty Cash Float Top-up",    landlordLabel: "Petty Cash Float Top-up",    propertyRequired: false, explicitDebitAccount: true },
-  { value: "petty_cash_expense",  label: "Petty Cash Expense",         landlordLabel: "Petty Cash Expense",         propertyRequired: false, explicitDebitAccount: true },
+  // Recorded in Petty Cash Management, which also updates the petty cash box — kept here for older vouchers
+  { value: "petty_cash_float",    label: "Petty Cash Float Top-up",    landlordLabel: "Petty Cash Float Top-up",    propertyRequired: false, explicitDebitAccount: true, systemOnly: true },
+  { value: "petty_cash_expense",  label: "Petty Cash Expense",         landlordLabel: "Petty Cash Expense",         propertyRequired: false, explicitDebitAccount: true, systemOnly: true },
   // Owner Expense Recoverable (1313): costs the company pays on a property-sale owner's behalf — same
   // "control account" shape as the landlord categories above, but billed to a SaleOwner, not a Property.
   { value: "sale_owner_expense",  label: "Owner Expense Recoverable",  landlordLabel: "Owner Expense Recoverable",  propertyRequired: false, explicitDebitAccount: false, saleOwnerRequired: true, propertySaleOnly: true },
@@ -218,6 +220,8 @@ const PaymentVouchers = () => {
   const [saleOwnersList, setSaleOwnersList] = useState([]);
   const [saleProjectsList, setSaleProjectsList] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [chargeProperty, setChargeProperty] = useState(null); // null = closed, "" = keep each voucher's own property
+  const [charging, setCharging] = useState(false);
   // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
   // and lets closing a tab clear its own state.
   const tabRoute = location.pathname;
@@ -463,7 +467,13 @@ const PaymentVouchers = () => {
   useEffect(() => {
     if (!location.state) return;
 
-    const { openCreate, prefill, search } = location.state || {};
+    const { openCreate, prefill, search, listFilters } = location.state || {};
+
+    // Reached from a dashboard count: show exactly those vouchers
+    if (listFilters) {
+      setFilters({ search: "", category: "all", status: "all", propertyId: "all", startDate: "", endDate: "", ...listFilters });
+      setCurrentPage(1);
+    }
 
     if (search) {
       setFilters((prev) => ({ ...prev, search: String(search || "") }));
@@ -539,8 +549,8 @@ const PaymentVouchers = () => {
     () => categories.map((c) => ({ value: c.value, label: c.label })),
     [categories]
   );
-  // The New Voucher form's own category picker — excludes systemOnly categories (currently just
-  // landlord_remittance), which only "Pay Landlord" on a processed statement ever creates. Editing
+  // The New Voucher form's own category picker — excludes systemOnly categories, which are made elsewhere
+  // (Pay Landlord, Settle Deposit, Petty Cash Management). Editing
   // an existing voucher that already carries one of those categories still needs to show it
   // correctly (as a non-reselectable, display-only entry) rather than render blank.
   const creatableCategoryOptions = useMemo(() => {
@@ -935,6 +945,26 @@ const PaymentVouchers = () => {
     setSelectedIds([]);
     if (failed.length) toast.error(`${selectedRows.length - failed.length} removed, ${failed.length} failed — ${failed[0]}`);
     else toast.success("Selected vouchers removed");
+  };
+
+  const canChargeLandlord = selectedRows.length > 0 && selectedRows.every((v) => v.category === "company_operational" && v.status !== "reversed");
+  const needsProperty = selectedRows.some((v) => !(v.property?._id || v.property));
+  const chargeLandlord = async () => {
+    setCharging(true);
+    const failed = [];
+    for (const voucher of selectedRows) {
+      try {
+        await adminRequests.post(`/payment-vouchers/${voucher._id}/charge-landlord`, { property: chargeProperty || undefined, business: currentCompany?._id });
+      } catch (error) {
+        failed.push(`${voucher.voucherNo || "voucher"}: ${error?.response?.data?.message || "failed"}`);
+      }
+    }
+    await loadVouchers();
+    setCharging(false);
+    setChargeProperty(null);
+    setSelectedIds([]);
+    if (failed.length) toast.error(`${selectedRows.length - failed.length} moved, ${failed.length} failed — ${failed[0]}`);
+    else toast.success("Moved to the landlord. Deducted on their next statement.");
   };
 
   const renderVoucherRow = useCallback((voucher) => {
@@ -1548,6 +1578,9 @@ const PaymentVouchers = () => {
               <ListToolbar.Divider />
               <ListToolbar.Button icon={FaPrint} variant="outline" onClick={handlePrintList}>Print</ListToolbar.Button>
               <ListToolbar.Button icon={FaDownload} variant="outline" onClick={handleExportCsv}>Export</ListToolbar.Button>
+              {hasPMS && !isLandlordWorkspace && canApproveVoucher && (
+                <ListToolbar.Button variant="outline" disabled={!canChargeLandlord} onClick={() => setChargeProperty("")} title="Select company expenses that were really for a landlord's property">Charge to Landlord</ListToolbar.Button>
+              )}
               <ListToolbar.Button variant="danger" disabled={selectedIds.length === 0} onClick={bulkDeleteSelected}>Delete Selected</ListToolbar.Button>
               <ListToolbar.Divider />
               <ListToolbar.Button icon={FaPlus} disabled={!canCreateVoucher} onClick={openCreate}>New Voucher</ListToolbar.Button>
@@ -1652,6 +1685,37 @@ const PaymentVouchers = () => {
         sourceId={glVoucher?._id}
       />
 
+      {chargeProperty !== null && (
+        <Modal
+          title="Charge to Landlord"
+          onClose={() => setChargeProperty(null)}
+          size="md"
+          footer={
+            <>
+              <button type="button" onClick={() => setChargeProperty(null)} className="h-7 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700">Cancel</button>
+              <button type="button" onClick={chargeLandlord} disabled={charging || (needsProperty && !chargeProperty)} className="h-7 bg-[#0B3B2E] px-3 text-xs font-bold text-white disabled:opacity-40">
+                {charging ? "Moving…" : `Charge Ksh ${selectedRows.reduce((sum, v) => sum + Number(v.amount || 0), 0).toLocaleString()}`}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <p className="text-xs text-slate-700">
+              {selectedRows.length === 1 ? "This voucher" : `These ${selectedRows.length} vouchers`} will stop counting as the company's expense and will be deducted on the landlord's next statement.
+            </p>
+            <AppSelect
+              label={needsProperty ? "Property it was spent on *" : "Property it was spent on"}
+              value={chargeProperty}
+              onChange={(val) => setChargeProperty(val ?? "")}
+              options={propertyOptions}
+              placeholder={needsProperty ? "Choose a property" : "Keep the property on each voucher"}
+              size="sm"
+              searchable
+              clearable
+            />
+          </div>
+        </Modal>
+      )}
     </DashboardLayout>
   );
 };

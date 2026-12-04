@@ -7,6 +7,7 @@ import {
   createQuote,
   updateQuote,
   sendQuote,
+  markQuoteSent,
   acceptQuote,
   declineQuote,
   convertQuoteToContract,
@@ -25,6 +26,7 @@ router.get("/:id",              validateParamId(), can("view"), getQuote);
 router.put("/:id",              validateParamId(), can("update"), updateQuote);
 router.get("/:id/pdf",          validateParamId(), can("view"), getQuotePdf);
 router.post("/:id/send",        validateParamId(), can("update"), sendQuote);
+router.post("/:id/mark-sent",        validateParamId(), can("update"), markQuoteSent);
 router.post("/:id/accept",      validateParamId(), can("update"), acceptQuote);
 router.post("/:id/decline",     validateParamId(), can("update"), declineQuote);
 router.post("/:id/convert-to-contract", validateParamId(), can("create"), convertQuoteToContract);

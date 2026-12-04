@@ -63,9 +63,9 @@ const ClientInvoicesPanel = ({ clientId = '', contractId = '' }) => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canCreate = hasCompanyPermission(user, company, 'clients', 'create');
-  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit');
-  const canDelete = hasCompanyPermission(user, company, 'clients', 'delete');
+  const canCreate = hasCompanyPermission(user, company, 'clients', 'create', 'clients');
+  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit', 'clients');
+  const canDelete = hasCompanyPermission(user, company, 'clients', 'delete', 'clients');
   const scoped = Boolean(clientId || contractId);
   const { options: clientOptions } = useBillingClients(clientId ? '' : businessId);
 

@@ -17,6 +17,7 @@ const clientBillingRunSchema = new mongoose.Schema(
     business: { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
     triggeredBy: { type: String, enum: ["manual", "cron"], default: "manual" },
     runBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    runByName: { type: String, default: "" }, // kept because the built-in Milik admin has no User record
     asOfDate: { type: Date, required: true },
     issueDate: { type: Date, required: true },
     period: { type: String, default: "" },
@@ -32,6 +33,7 @@ const clientBillingRunSchema = new mongoose.Schema(
     total: { type: Number, default: 0 },
     invoices: [{ type: mongoose.Schema.Types.ObjectId, ref: "ClientInvoice" }],
     failures: { type: [runFailureSchema], default: [] },
+    emailNote: { type: String, default: "" }, // what happened when a scheduled run emailed its invoices
     completedAt: { type: Date, default: null },
   },
   { timestamps: true }

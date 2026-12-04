@@ -10,6 +10,7 @@ import Unit from "../../models/Unit.js";
 import Property from "../../models/Property.js";
 import GLHealthRun from "../../models/GLHealthRun.js";
 import { postEntry } from "../../services/ledgerPostingService.js";
+import { addDocumentNumbers } from "../../services/ledgerReferences.js";
 import { postInvoiceJournal } from "./tenantInvoices.js";
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
 import { ensureSystemChartOfAccounts, findSystemAccountByCode } from "../../services/chartOfAccountsService.js";
@@ -588,7 +589,8 @@ export const runIntegrityReport = async (req, res, next) => {
     const abnormalBalances = accountBalances
       .filter((row) => {
         const acc = typeIndex.get(String(row._id));
-        if (!acc || extended.contraIds.has(String(row._id))) return false;
+        // Equity can sit on either side: losses and owner drawings are debits
+        if (!acc || acc.type === "equity" || extended.contraIds.has(String(row._id))) return false;
         const isDebitNormal = ["asset", "expense"].includes(acc.type);
         return isDebitNormal ? row.netBalance < -1 : row.netBalance > 1;
       })
@@ -683,8 +685,9 @@ export const runIntegrityReport = async (req, res, next) => {
         inactiveAccountEntries,
         abnormalBalances,
         journalsWithNoLedger: journalsWithNoLedger.map((j) => ({ id: j._id, journalNo: j.journalNo, date: j.date })),
-        ungroupedEntries: ungroupedEntries.map((e) => ({
+        ungroupedEntries: (await addDocumentNumbers(ungroupedEntries)).map((e) => ({
           id: e._id,
+          documentNumber: e.documentNumber,
           sourceType: e.sourceTransactionType,
           sourceId: e.sourceTransactionId,
           debit: e.debit,

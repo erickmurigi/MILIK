@@ -93,13 +93,13 @@ describe("financialReports controller", () => {
     await createTestChartOfAccounts(company._id);
 
     const cash = await getAccountByCode(company._id, "1100"); // Cash on Hand (asset)
-    const rentIncome = await getAccountByCode(company._id, "4100"); // Rent Income (income)
-    const maintenanceExpense = await getAccountByCode(company._id, "5100"); // Maintenance Expense
+    const rentIncome = await getAccountByCode(company._id, "4200"); // Management Fee Income
+    const maintenanceExpense = await getAccountByCode(company._id, "5200"); // Management Expense
 
     const now = new Date();
     const { start, end } = buildStatementPeriod(now);
 
-    // Cash rent collected directly (Dr Cash / Cr Rent Income) — 20,000
+    // Fee collected (Dr Cash / Cr Fee Income) — 20,000
     await postEntry({
       business: company._id, allowUnscoped: true,
       accountId: cash._id, direction: "debit", amount: 20000,
@@ -115,7 +115,7 @@ describe("financialReports controller", () => {
       category: "RENT_RECEIPT_MANAGER",
     });
 
-    // Paid maintenance expense directly from cash (Dr Expense / Cr Cash) — 7,000
+    // Paid office expense directly from cash (Dr Expense / Cr Cash) — 7,000
     await postEntry({
       business: company._id, allowUnscoped: true,
       accountId: maintenanceExpense._id, direction: "debit", amount: 7000,
