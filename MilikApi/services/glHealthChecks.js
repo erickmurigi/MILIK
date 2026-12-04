@@ -9,6 +9,7 @@ import FinancialLedgerEntry from "../models/FinancialLedgerEntry.js";
 import ChartOfAccount from "../models/ChartOfAccount.js";
 import AccountingPeriod from "../models/AccountingPeriod.js";
 import PettyCashAccount from "../models/PettyCashAccount.js";
+import { getPettyCashBalances } from "./pettyCashBalanceService.js";
 import FixedAsset from "../models/FixedAsset.js";
 import ClientInvoice from "../modules/clients/models/ClientInvoice.js";
 import ClientRevenueSchedule from "../modules/clients/models/ClientRevenueSchedule.js";
@@ -96,8 +97,8 @@ const glBalanceOf = async (bizId, accountIds) => {
 // Sub-ledger totals against the GL control account they feed. Only reported where the company uses
 // that sub-ledger. GL figures are debit minus credit, so a liability's balance is negated.
 const reconciliations = async (bizId) => {
-  const [pettyAccounts, controlAccounts, clientAr, deferred] = await Promise.all([
-    PettyCashAccount.find({ business: bizId, glAccountId: { $ne: null } }).select("name glAccountId currentBalance").lean(),
+  const [pettyAccounts, controlAccounts, clientAr, deferred, pettyBalances] = await Promise.all([
+    PettyCashAccount.find({ business: bizId, glAccountId: { $ne: null } }).select("name glAccountId").lean(),
     ChartOfAccount.find({ business: bizId, code: { $in: ["1260", "2165"] } }).select("_id code name").lean(),
     ClientInvoice.aggregate([
       { $match: { business: bizId, status: { $nin: ["draft", "cancelled"] } } },
@@ -120,6 +121,7 @@ const reconciliations = async (bizId) => {
       { $match: { business: bizId, status: { $ne: "cancelled" } } },
       { $group: { _id: null, count: { $sum: 1 }, deferred: { $sum: { $subtract: ["$totalAmount", { $add: [{ $ifNull: ["$creditedAmount", 0] }, { $ifNull: ["$recognizedAmount", 0] }] }] } } } },
     ]),
+    getPettyCashBalances(bizId),
   ]);
 
   const pettyGlIds = [...new Set(pettyAccounts.map((a) => String(a.glAccountId)))].map((id) => new mongoose.Types.ObjectId(id));
@@ -133,7 +135,7 @@ const reconciliations = async (bizId) => {
 
   for (const glId of pettyGlIds.map(String)) {
     const boxes = pettyAccounts.filter((a) => String(a.glAccountId) === glId);
-    const subledger = round2(boxes.reduce((s, a) => s + Number(a.currentBalance || 0), 0));
+    const subledger = round2(boxes.reduce((s, a) => s + pettyBalances.get(String(a._id)).balance, 0));
     const glBalance = gl.get(glId) || 0;
     const account = accountById.get(glId);
     out.push({

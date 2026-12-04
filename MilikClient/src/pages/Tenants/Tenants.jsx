@@ -49,12 +49,13 @@ import {
 } from "../../utils/excelTemplates";
 import { adminRequests } from "../../utils/requestMethods";
 import { printTabularList } from "../../utils/printList";
-import { createTenantInvoice, getLeases } from "../../redux/apiCalls";
+import { createTenantInvoice, getLeases, chargeTenantUtilitiesNow } from "../../redux/apiCalls";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { normalizeUppercaseInput, toListingCaps } from "../../utils/listingPageUtils";
 import { fmtDate } from "../../utils/dates";
 import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
+import CurrencyInput from "../../components/common/CurrencyInput";
 import Spinner from "../../components/common/Spinner";
 import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
@@ -272,13 +273,15 @@ function AddUtilityModal({ tenants, allUnits, company, dispatch, onClose, onSave
     singleTenant ? getTenantUnitUtils(singleTenant, allUnits) : [],
   [singleTenant, allUnits]);
 
-  // Single-tenant: start with their existing additional rows + one empty; multi: just one empty
+  // Single-tenant: start with their existing additional rows + one empty; multi: just one empty.
+  // Existing (already-saved) rows are always "recurring" — a one-time charge is never persisted,
+  // so nothing pre-filled here could ever legitimately be anything else.
   const [rows, setRows] = useState(() => {
     if (!isMulti && singleTenant) {
-      const existing = deriveAdditionalUtilities(singleTenant, singleUnitUtils);
-      return [...existing, { utility: "", utilityLabel: "", unitCharge: "", isIncluded: false }];
+      const existing = deriveAdditionalUtilities(singleTenant, singleUnitUtils).map((r) => ({ ...r, chargeMode: "recurring" }));
+      return [...existing, { utility: "", utilityLabel: "", unitCharge: "", isIncluded: false, chargeMode: "recurring" }];
     }
-    return [{ utility: "", utilityLabel: "", unitCharge: "", isIncluded: false }];
+    return [{ utility: "", utilityLabel: "", unitCharge: "", isIncluded: false, chargeMode: "recurring" }];
   });
 
   useEffect(() => {
@@ -296,7 +299,7 @@ function AddUtilityModal({ tenants, allUnits, company, dispatch, onClose, onSave
   // standard list only when the company has no configured utility types at all
   const allOptions = useMemo(() => (utilityOptions.length ? utilityOptions : STANDARD_UTILITY_OPTIONS).map((opt) => ({ value: opt, label: opt })), [utilityOptions]);
 
-  const addRow = () => setRows((prev) => [...prev, { utility: "", utilityLabel: "", unitCharge: "", isIncluded: false }]);
+  const addRow = () => setRows((prev) => [...prev, { utility: "", utilityLabel: "", unitCharge: "", isIncluded: false, chargeMode: "recurring" }]);
   const removeRow = (i) => setRows((prev) => prev.filter((_, idx) => idx !== i));
   const updateRow = (i, field, value) => setRows((prev) => {
     const next = [...prev];
@@ -312,25 +315,65 @@ function AddUtilityModal({ tenants, allUnits, company, dispatch, onClose, onSave
     const validRows = rows.filter((r) => String(r.utility || "").trim());
     if (validRows.length === 0) { setError("Add at least one utility before saving."); return; }
 
+    // Recurring rows are saved into tenant.utilities as before (picked up every billing cycle
+    // by autoRentInvoicingService.js, same cadence as rent). One-time rows are NEVER saved there
+    // — each one fires an immediate real invoice via chargeTenantUtilitiesNow instead, once per
+    // row, covering every selected tenant in that one call.
+    const recurringRows = validRows.filter((r) => r.chargeMode !== "one_time");
+    const oneTimeRows = validRows.filter((r) => r.chargeMode === "one_time" && !r.isIncluded);
+
     setSaving(true);
     try {
-      const results = await Promise.allSettled(
-        tenants.map((tenant) => {
-          const unitUtils = getTenantUnitUtils(tenant, allUnits);
-          const existingAdditional = deriveAdditionalUtilities(tenant, unitUtils);
-          const merged = buildUtilitiesPayload({ inheritedUtilities: unitUtils, customUtilities: [...existingAdditional, ...validRows] });
-          return dispatch(updateTenant({ id: String(tenant._id), tenantData: { utilities: merged } })).unwrap();
-        })
-      );
-      const savedCount = results.filter((r) => r.status === "fulfilled").length;
-      const failed = results.filter((r) => r.status === "rejected").length;
-      if (failed === 0) {
-        toast.success(tenants.length === 1 ? "Utilities updated successfully" : `Utilities updated for ${savedCount} tenant${savedCount !== 1 ? "s" : ""}`);
+      let savedCount = 0;
+      let failed = 0;
+
+      if (recurringRows.length) {
+        const results = await Promise.allSettled(
+          tenants.map((tenant) => {
+            const unitUtils = getTenantUnitUtils(tenant, allUnits);
+            const existingAdditional = deriveAdditionalUtilities(tenant, unitUtils);
+            const merged = buildUtilitiesPayload({ inheritedUtilities: unitUtils, customUtilities: [...existingAdditional, ...recurringRows] });
+            return dispatch(updateTenant({ id: String(tenant._id), tenantData: { utilities: merged } })).unwrap();
+          })
+        );
+        savedCount += results.filter((r) => r.status === "fulfilled").length;
+        failed += results.filter((r) => r.status === "rejected").length;
+      }
+
+      let charged = 0;
+      const chargeFailures = [];
+      if (oneTimeRows.length) {
+        const chargeResults = await Promise.allSettled(
+          oneTimeRows.map((row) =>
+            chargeTenantUtilitiesNow({
+              tenantIds: tenants.map((t) => String(t._id)),
+              utility: row.utility,
+              utilityLabel: row.utilityLabel || row.utility,
+              unitCharge: Number(row.unitCharge || 0),
+            })
+          )
+        );
+        chargeResults.forEach((r) => {
+          if (r.status === "fulfilled") {
+            charged += r.value?.charged || 0;
+            chargeFailures.push(...(r.value?.failed || []));
+          } else {
+            chargeFailures.push({ message: r.reason?.response?.data?.message || r.reason?.message || "Charge failed" });
+          }
+        });
+      }
+
+      const anyFailure = failed > 0 || chargeFailures.length > 0;
+      if (!anyFailure) {
+        const parts = [];
+        if (recurringRows.length) parts.push(tenants.length === 1 ? "recurring utilities saved" : `recurring utilities saved for ${savedCount} tenant${savedCount !== 1 ? "s" : ""}`);
+        if (charged) parts.push(`${charged} one-time invoice${charged !== 1 ? "s" : ""} created`);
+        toast.success(parts.join(" · ") || "Saved");
         onSaved();
         onClose();
       } else {
-        toast.warning(`Updated ${savedCount} tenant${savedCount !== 1 ? "s" : ""}, ${failed} failed`);
-        if (savedCount > 0) { onSaved(); onClose(); }
+        toast.warning(`${savedCount} tenant update(s) and ${charged} charge(s) succeeded, ${failed + chargeFailures.length} failed`);
+        if (savedCount > 0 || charged > 0) { onSaved(); onClose(); }
       }
     } finally {
       setSaving(false);
@@ -372,7 +415,7 @@ function AddUtilityModal({ tenants, allUnits, company, dispatch, onClose, onSave
               <p className="mb-2 text-[10px] font-black uppercase tracking-widest text-slate-400">Unit Utilities (Inherited)</p>
               <div className="flex flex-wrap gap-1.5">
                 {singleUnitUtils.map((u, i) => (
-                  <span key={u.utility || u.utilityLabel || i} className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                  <span key={u.utility || u.utilityLabel || i} className="inline-flex items-center gap-1 border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600">
                     {u.utilityLabel || u.utility}
                     {u.isIncluded
                       ? <span className="ml-1 text-emerald-600">incl.</span>
@@ -391,7 +434,7 @@ function AddUtilityModal({ tenants, allUnits, company, dispatch, onClose, onSave
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {tenants.map((t) => (
-                  <span key={String(t._id)} className="inline-flex items-center rounded border border-amber-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                  <span key={String(t._id)} className="inline-flex items-center border border-amber-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                     {t.name || t.tenantCode}
                     {t.tenantCode && t.name ? <span className="ml-1 text-slate-400">({t.tenantCode})</span> : null}
                   </span>
@@ -401,67 +444,88 @@ function AddUtilityModal({ tenants, allUnits, company, dispatch, onClose, onSave
           )}
 
           {/* Utility rows */}
-          <div className="space-y-3 px-5 py-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-black uppercase tracking-wide text-slate-700">
-                  {isMulti ? "Utilities to Add" : "Additional Utilities"}
-                </p>
-                <p className="text-[10px] text-slate-400">
-                  {isMulti ? "Will be merged into each tenant's existing utilities" : "Utilities beyond the unit's defaults"}
-                </p>
-              </div>
-              <button type="button" onClick={addRow}
-                className="flex h-7 items-center gap-1.5 rounded bg-indigo-600 px-3 text-xs font-bold text-white hover:bg-indigo-700">
-                <FaPlus size={9} /> Add Utility
-              </button>
+          <div className="space-y-2.5 px-5 py-4">
+            <div>
+              <p className="text-[11px] font-black uppercase tracking-wide text-slate-700">
+                {isMulti ? "Utilities to Add" : "Additional Utilities"}
+              </p>
+              <p className="text-[10px] text-slate-500">
+                {isMulti ? "Recurring rows are saved to each tenant's billing schedule · One-time rows are charged immediately" : "Utilities beyond the unit's defaults"}
+              </p>
             </div>
 
             {rows.length === 0 ? (
-              <p className="py-8 text-center text-sm font-medium text-indigo-400">No utilities added yet</p>
+              <p className="py-8 text-center text-sm font-medium text-slate-400">No utilities added yet</p>
             ) : (
               <div className="space-y-2">
                 {rows.map((row, idx) => (
-                  <div key={row.utility || row.type || row.utilityLabel || idx} className="grid grid-cols-[1fr_120px_auto_auto] items-end gap-2 border border-indigo-100 bg-indigo-50/40 p-3">
-                    <div>
-                      <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Utility Type</label>
-                      <AppSelect
-                        value={row.utility}
-                        onChange={(v) => updateRow(idx, "utility", v ?? "")}
-                        options={allOptions}
-                        placeholder="Select type…"
-                        searchable
-                        clearable
-                        size="md"
-                        className="w-full"
-                      />
+                  <div key={row.utility || row.type || row.utilityLabel || idx} className="border border-slate-200 bg-white p-2.5">
+                    <div className="grid grid-cols-[1fr_110px_auto_auto] items-end gap-2">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-500">Utility Type</label>
+                        <AppSelect
+                          value={row.utility}
+                          onChange={(v) => updateRow(idx, "utility", v ?? "")}
+                          options={allOptions}
+                          placeholder="Select type…"
+                          searchable
+                          clearable
+                          size="sm"
+                          className="w-full"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-500">Charge (Ksh)</label>
+                        <CurrencyInput
+                          value={row.unitCharge}
+                          onChange={(e) => updateRow(idx, "unitCharge", e.target.value)}
+                          prefix={null}
+                          inputClassName="h-7 w-full border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex h-7 items-center gap-1.5">
+                        <input
+                          type="checkbox" id={`util-incl-${idx}`}
+                          checked={!!row.isIncluded}
+                          onChange={(e) => updateRow(idx, "isIncluded", e.target.checked)}
+                          className="border-slate-300 text-[#0B3B2E]"
+                        />
+                        <label htmlFor={`util-incl-${idx}`} className="whitespace-nowrap text-[10px] font-semibold text-slate-600">Incl. in rent</label>
+                      </div>
+                      <button type="button" onClick={() => removeRow(idx)}
+                        className="flex h-7 w-7 items-center justify-center border border-slate-200 bg-white text-red-600 hover:bg-red-50">
+                        <FaTrash size={10} />
+                      </button>
                     </div>
-                    <div>
-                      <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Charge (Ksh)</label>
-                      <input
-                        type="number" min="0" step="0.01" placeholder="0.00"
-                        value={row.unitCharge}
-                        onChange={(e) => updateRow(idx, "unitCharge", e.target.value)}
-                        className="h-8 w-full border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
-                      />
-                    </div>
-                    <div className="flex h-8 items-center gap-1.5 pb-0.5">
-                      <input
-                        type="checkbox" id={`util-incl-${idx}`}
-                        checked={!!row.isIncluded}
-                        onChange={(e) => updateRow(idx, "isIncluded", e.target.checked)}
-                        className="rounded border-slate-300 text-[#0B3B2E]"
-                      />
-                      <label htmlFor={`util-incl-${idx}`} className="whitespace-nowrap text-[10px] font-semibold text-slate-600">Incl. in rent</label>
-                    </div>
-                    <button type="button" onClick={() => removeRow(idx)}
-                      className="flex h-8 w-8 items-center justify-center rounded border border-red-200 bg-red-50 text-red-600 hover:bg-red-100">
-                      <FaTrash size={10} />
-                    </button>
+
+                    {/* Recurring vs one-time — irrelevant (and hidden) for an "Incl. in rent" row, since that's never billed separately either way */}
+                    {!row.isIncluded && (
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Billing:</span>
+                        <div className="flex h-6 overflow-hidden border border-slate-300">
+                          <button type="button" onClick={() => updateRow(idx, "chargeMode", "recurring")}
+                            className={`px-2 text-[10px] font-black transition-colors ${row.chargeMode !== "one_time" ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
+                            Recurring
+                          </button>
+                          <button type="button" onClick={() => updateRow(idx, "chargeMode", "one_time")}
+                            className={`border-l border-slate-300 px-2 text-[10px] font-black transition-colors ${row.chargeMode === "one_time" ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
+                            One-Time
+                          </button>
+                        </div>
+                        <span className="text-[10px] text-slate-400">
+                          {row.chargeMode === "one_time" ? "Charged once, immediately on save" : `Billed every ${isMulti ? "tenant's" : "the"} billing cycle alongside rent`}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
             )}
+
+            <button type="button" onClick={addRow}
+              className="inline-flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50">
+              <FaPlus size={9} /> Add Utility
+            </button>
 
             {error && <p className="text-xs font-medium text-red-600">{error}</p>}
           </div>

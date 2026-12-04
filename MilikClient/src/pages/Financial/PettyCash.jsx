@@ -432,7 +432,7 @@ const PettyCash = () => {
   const renderLedgerRow = useCallback((row) => (
     <>
       <td className="px-2 py-1 border-r border-gray-100 text-center">
-        {row.kind === "disbursement"
+        {row.amountOut > 0
           ? <FaArrowDown className="mx-auto text-red-500" size={10} title="Expense" />
           : <FaArrowUp className="mx-auto text-emerald-600" size={10} title="Top-up" />}
       </td>
@@ -465,7 +465,7 @@ const PettyCash = () => {
 
   const renderLedgerActions = useCallback((row) => (
     <div className="flex items-center justify-center gap-2">
-      <button
+      {row.kind !== "other" && <button
         onClick={() => row.kind === "disbursement"
           ? printPettyCashVoucher({ disbursement: { ...row, voucherNumber: row.ref, amount: row.amountOut }, account: selectedAccount, company: currentCompany, user: currentUser })
           : printReplenishmentSummary({ replenishment: { ...row, replenishmentNumber: row.ref, requestDate: row.date, amount: row.amountIn }, account: selectedAccount, company: currentCompany, user: currentUser })}
@@ -473,9 +473,9 @@ const PettyCash = () => {
         title="Print"
       >
         <FaPrint size={9} />
-      </button>
+      </button>}
       <button
-        onClick={() => setGlEntry({ data: row, sourceType: row.kind === "disbursement" ? "petty_cash_disbursement" : "petty_cash_replenishment" })}
+        onClick={() => setGlEntry({ data: row, sourceType: row.sourceType || `petty_cash_${row.kind}` })}
         className="rounded p-1 text-teal-600 hover:bg-teal-50 hover:text-teal-800"
         title="View GL Entries"
       >
@@ -572,7 +572,7 @@ const PettyCash = () => {
               <AppSelect
                 value={draftType !== "any" ? draftType : ""}
                 onChange={(v) => setDraftType(v ?? "any")}
-                options={[{ value: "disbursement", label: "Expenses" }, { value: "replenishment", label: "Top-ups" }]}
+                options={[{ value: "disbursement", label: "Expenses" }, { value: "replenishment", label: "Top-ups" }, { value: "other", label: "Other" }]}
                 placeholder="All Types"
                 clearable
                 compact
@@ -853,7 +853,7 @@ const PettyCash = () => {
       <JournalEntriesDrawer
         open={!!glEntry}
         onClose={() => setGlEntry(null)}
-        title={glEntry?.sourceType === "petty_cash_replenishment" ? "Petty Cash Replenishment" : "Petty Cash Disbursement"}
+        title={{ disbursement: "Petty Cash Disbursement", replenishment: "Petty Cash Replenishment" }[glEntry?.data?.kind] || "Other Petty Cash Movement"}
         transactionRef={glEntry?.data?.ref}
         date={glEntry ? fmtDate(glEntry.data.date) : ""}
         amount={glEntry?.data?.amountOut || glEntry?.data?.amountIn}
@@ -866,7 +866,7 @@ const PettyCash = () => {
         ].filter((f) => f.value) : []}
         businessId={currentCompany?._id}
         sourceType={glEntry?.sourceType}
-        sourceId={glEntry?.data?._id}
+        sourceId={glEntry?.data?.sourceId || glEntry?.data?._id}
       />
 
     </DashboardLayout>

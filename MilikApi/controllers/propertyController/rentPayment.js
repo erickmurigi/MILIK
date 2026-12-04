@@ -17,6 +17,7 @@ import MpesaCollection from "../../models/MpesaCollection.js";
 import CoopCollection from "../../models/CoopCollection.js";
 import { emitToCompany } from "../../utils/socketManager.js";
 import { postEntry, postReversal } from "../../services/ledgerPostingService.js";
+import { rememberPassedOnMoney } from "../../services/landlordPayableService.js";
 import {
   applyIncrementalBalanceDelta,
   computeTenantInvoiceSnapshots,
@@ -2232,6 +2233,7 @@ export const autoApplyPrepayments = async ({ businessId, tenantId, invoice, acto
     // receipt never actually released, even though the receipt itself was left unsaved.
     const remainingBeforeReceipt = remaining;
 
+    const previous = receipt.toObject();
     const matchingLines = receipt.allocations.filter(
       (a) => !a.invoice && a.isPrepayment && a.billItemKey === billItemKey && Number(a.appliedAmount || 0) > 0.005
     );
@@ -2333,6 +2335,7 @@ export const autoApplyPrepayments = async ({ businessId, tenantId, invoice, acto
     receipt.allocationSummary = summary;
     receipt.markModified("allocations");
     receipt.markModified("allocationSummary");
+    await rememberPassedOnMoney({ payment: receipt, previous });
     await receipt.save();
 
     // Audit trail: the held prepayment's own allocation row was just spliced out and
@@ -2383,6 +2386,56 @@ export const autoApplyPrepayments = async ({ businessId, tenantId, invoice, acto
       { $set: { outstanding: remaining, status: nextStatus } }
     );
   }
+};
+
+/**
+ * After a receipt moves between bills, deposits and advance: shifts its ledger credits to match its new allocations.
+ * Works from what the ledger really holds for the receipt, so a stored figure that drifted can't distort an account.
+ */
+export const postReceiptAllocationMove = async ({ payment, actorId, reason = "", session = null }) => {
+  const nothing = { journalGroupId: null, entries: [], touchedAccountIds: [] };
+  if (!payment.journalGroupId) return nothing;
+  const wanted = new Map();
+  for (const row of payment.allocations) {
+    const bucket = row.invoice ? getReceiptPostingBucketFromAllocationRow(row) : "unapplied";
+    wanted.set(bucket, round2((wanted.get(bucket) || 0) + Number(row.appliedAmount || 0)));
+  }
+  const change = new Map();
+  for (const [bucket, amount] of wanted) {
+    const id = String((await resolveCreditAccountForAllocationGroup(payment.business, bucket))._id);
+    change.set(id, round2((change.get(id) || 0) + amount));
+  }
+  const posted = await FinancialLedgerEntry.find({
+    business: payment.business, sourceTransactionType: "rent_payment", sourceTransactionId: String(payment._id),
+    status: { $in: ["approved", "reversed"] }, "metadata.postingRole": { $regex: "^(tenant_|landlord_deposit)" },
+  }).select("accountId debit credit").session(session).lean();
+  for (const entry of posted) {
+    const id = String(entry.accountId);
+    change.set(id, round2((change.get(id) || 0) - Number(entry.credit || 0) + Number(entry.debit || 0)));
+  }
+  const lines = [...change].filter(([, amount]) => Math.abs(amount) > 0.009);
+  // Kept off the books or only partly posted: there is nothing complete to move
+  if (!lines.length || Math.abs(lines.reduce((sum, [, amount]) => sum + amount, 0)) > 0.01) return nothing;
+  if (!actorId) throw new Error("A valid user is required to move a posted receipt.");
+
+  const { propertyId, landlordId } = await resolvePropertyAndLandlord(payment);
+  const transactionDate = new Date();
+  const { start, end } = getStatementPeriodFromPayment({ ...payment.toObject(), paymentDate: transactionDate });
+  const journalGroupId = new mongoose.Types.ObjectId();
+  const entries = [];
+  for (const [accountId, amount] of lines) {
+    entries.push(await postEntry({
+      session, business: payment.business, property: propertyId, landlord: landlordId, tenant: payment.tenant, unit: payment.unit,
+      sourceTransactionType: "rent_payment", sourceTransactionId: String(payment._id),
+      transactionDate, statementPeriodStart: start, statementPeriodEnd: end,
+      category: "ADJUSTMENT", amount: Math.abs(amount), direction: amount > 0 ? "credit" : "debit", accountId, journalGroupId,
+      payer: "tenant", receiver: payment.paidDirectToLandlord ? "landlord" : "manager",
+      notes: `Receipt ${payment.receiptNumber || payment.referenceNumber || ""} moved to other charges${reason ? `: ${reason}` : ""}`,
+      metadata: { includeInLandlordStatement: false, includeInCategoryTotals: false, postingRole: "tenant_allocation_move", receiptNumber: payment.receiptNumber || null },
+      createdBy: actorId, approvedBy: actorId, approvedAt: transactionDate, status: "approved",
+    }));
+  }
+  return { journalGroupId, entries, touchedAccountIds: lines.map(([id]) => id) };
 };
 
 export const postReceiptUnappliedAllocationReleaseJournal = async ({
@@ -3775,19 +3828,17 @@ export const updatePaymentAllocations = async (req, res, next) => {
 
     let releasePosting = { journalGroupId: null, entries: [], touchedAccountIds: [] };
 
+    const previous = payment.toObject();
     const persistChanges = async (session = null) => {
       applyNextState();
+      await rememberPassedOnMoney({ payment, previous, session });
 
-      if (isPostedConfirmed && releaseTotal > 0) {
-        releasePosting = await postReceiptUnappliedAllocationReleaseJournal({
-          payment,
-          releaseRows,
-          actorId: actorUserId,
-          reason:
-            String(req.body?.reason || "").trim() ||
-            "Apply confirmed receipt unapplied balance to open tenant charges",
-          session,
-        });
+      if (isPostedConfirmed && (adminOverride || releaseTotal > 0)) {
+        const reason = String(req.body?.reason || "").trim() || "Apply confirmed receipt unapplied balance to open tenant charges";
+        // An admin can also take money off a bill, which isn't an advance being used
+        releasePosting = adminOverride
+          ? await postReceiptAllocationMove({ payment, actorId: actorUserId, reason, session })
+          : await postReceiptUnappliedAllocationReleaseJournal({ payment, releaseRows, actorId: actorUserId, reason, session });
 
         const priorLedgerEntryIds = previousLedgerEntries.map((entry) => String(entry?._id || entry));
         const nextLedgerEntries = [

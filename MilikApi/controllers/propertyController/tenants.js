@@ -72,6 +72,81 @@ const buildLeaseAgreementFeeIdempotencyKey = ({ businessId, tenantId, unitId, pr
   return keyParts.join(":");
 };
 
+// Charges one or more tenants a utility ONCE, right now — the counterpart to a "recurring"
+// utility row (which is just saved into tenant.utilities and picked up every cycle by
+// autoRentInvoicingService.js alongside rent). A one-time charge is deliberately NOT persisted
+// into tenant.utilities at all: that array is the recurring catalog shown back to the user next
+// time they open the Add Utility modal, and a one-off charge sitting in that list forever would
+// look like (and risk becoming) a recurring one.
+export const chargeTenantUtilitiesNow = async (req, res, next) => {
+  try {
+    const businessId = resolveBusinessId(req);
+    const tenantIds = Array.isArray(req.body?.tenantIds) ? req.body.tenantIds.filter(isValidObjectIdString) : [];
+    const utility = String(req.body?.utility || "").trim();
+    const utilityLabel = String(req.body?.utilityLabel || utility || "").trim();
+    const unitCharge = Number(req.body?.unitCharge || 0);
+    const note = String(req.body?.note || "").trim();
+
+    if (!tenantIds.length) return next(createError(400, "At least one tenant is required."));
+    if (!utility) return next(createError(400, "A utility type is required."));
+    if (!(unitCharge > 0)) return next(createError(400, "Charge must be greater than zero."));
+
+    const tenantFilter = { _id: { $in: tenantIds } };
+    if (businessId) tenantFilter.business = businessId;
+    const tenantDocs = await Tenant.find(tenantFilter)
+      .populate({ path: "unit", select: "property unitNumber unitName name", populate: { path: "property", select: "landlords" } })
+      .select("name tenantCode unit business");
+
+    const invoiceDate = new Date();
+    const results = await Promise.allSettled(
+      tenantDocs.map(async (tenantDoc) => {
+        const unitDoc = tenantDoc.unit;
+        const propertyDoc = unitDoc?.property;
+        if (!unitDoc || !propertyDoc) {
+          throw new Error(`${tenantLabel(tenantDoc)} has no property/unit on record.`);
+        }
+        const unitLabel = unitDoc.unitNumber || unitDoc.unitName || unitDoc.name || "";
+        const idempotencyKey = [
+          "one_time_utility",
+          String(tenantDoc.business),
+          String(tenantDoc._id),
+          String(unitDoc._id),
+          utility.toLowerCase(),
+          invoiceDate.toISOString().slice(0, 10),
+          unitCharge.toFixed(2),
+        ].join(":");
+
+        return createTenantInvoiceRecord({
+          req,
+          payload: {
+            business: String(tenantDoc.business),
+            property: String(propertyDoc._id),
+            landlord: getPrimaryLandlordIdFromProperty(propertyDoc),
+            tenant: String(tenantDoc._id),
+            unit: String(unitDoc._id),
+            category: "UTILITY_CHARGE",
+            amount: unitCharge,
+            description: note || (unitLabel ? `${utilityLabel} — Unit ${unitLabel}` : utilityLabel),
+            invoiceDate,
+            dueDate: invoiceDate,
+            idempotencyKey,
+            metadata: { utilityType: utility, sourceTransactionType: "manual_one_time_utility" },
+          },
+        });
+      })
+    );
+
+    const succeeded = results.filter((r) => r.status === "fulfilled").length;
+    const failed = results
+      .map((r, i) => (r.status === "rejected" ? { tenant: tenantLabel(tenantDocs[i]), message: r.reason?.message || String(r.reason) } : null))
+      .filter(Boolean);
+
+    return res.status(200).json({ charged: succeeded, failed });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const isValidObjectIdString = (value) =>
   typeof value === "string" && mongoose.Types.ObjectId.isValid(value);
 

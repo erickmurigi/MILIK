@@ -28,10 +28,6 @@ const PettyCashAccountSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
-    currentBalance: {
-      type: Number,
-      default: 0,
-    },
     glAccountId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "ChartOfAccount",

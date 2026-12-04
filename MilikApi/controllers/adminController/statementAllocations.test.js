@@ -1,10 +1,14 @@
 // Integration tests for the admin statement-allocation correction toolkit.
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
+import mongoose from "mongoose";
 import { callController } from "../../test/callController.js";
 import { createTestLease, createTestUser } from "../../test/factories.js";
 import { createTestInvoice, createTestReceipt } from "../../test/factories.landlord.js";
 import { reallocatePayment } from "./statementAllocations.js";
 import TenantInvoice from "../../models/TenantInvoice.js";
+
+// A transaction fails while indexes are still being built
+beforeAll(() => Promise.allSettled(Object.values(mongoose.models).map((model) => model.init())), 60000);
 
 describe("reallocatePayment", () => {
   it("reverses the old allocation and applies the new one, updating outstanding on both invoices", async () => {

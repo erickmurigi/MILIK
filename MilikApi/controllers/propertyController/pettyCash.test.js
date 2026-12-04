@@ -46,12 +46,14 @@ const createAccount = (ctx, overrides = {}) => callController(createPettyCashAcc
   },
 });
 
-// A new account always starts at currentBalance 0 (the float is a target, not an automatic
-// opening balance — funding is its own GL transaction via a replenishment). Tests that need a
-// funded account to disburse against set the balance directly rather than running the full
-// request+approve+post replenishment flow each time; the replenishment tests below exercise
-// that real flow on its own.
-const fundAccount = (accountId, amount) => PettyCashAccount.updateOne({ _id: accountId }, { $set: { currentBalance: amount } });
+// A new box is empty (the float is a target): its balance is whatever its ledger account holds, so tests put money there.
+const fundAccount = async (accountId, amount) => {
+  const box = await PettyCashAccount.findById(accountId).lean();
+  await FinancialLedgerEntry.collection.insertOne({
+    business: box.business, accountId: box.glAccountId, debit: amount, credit: 0, amount, direction: "debit", status: "approved", reversalOf: null,
+    transactionDate: new Date("2026-01-01T09:00:00Z"), createdAt: new Date(), sourceTransactionType: "journal_entry", sourceTransactionId: "opening", notes: "Opening balance",
+  });
+};
 
 describe("pettyCash — account creation requires a GL account", () => {
   it("rejects an account with no glAccountId (regression for silent zero-leg GL posting)", async () => {
@@ -177,7 +179,7 @@ describe("pettyCash — replenishments require a funding bank account and post b
     })).rejects.toThrow(/funding bank account is required/i);
   });
 
-  it("posts a debit (petty cash asset) and credit (bank) leg and restores the balance, capped at the float", async () => {
+  it("posts a debit (petty cash asset) and credit (bank) leg and adds the whole amount to the balance", async () => {
     const ctx = await setup();
     const acct = await createAccount(ctx, { floatAmount: 10000 });
     await fundAccount(acct.payload.data._id, 10000);
@@ -199,7 +201,7 @@ describe("pettyCash — replenishments require a funding bank account and post b
     });
 
     const posted = await callController(postReplenishment, { user: ctx.user, params: { id: requested.payload.data._id } });
-    expect(posted.payload.account.currentBalance).toBe(10000); // capped at float, not 12000
+    expect(posted.payload.account.currentBalance).toBe(12000); // all of the money that went in, even above the float
 
     const entries = await FinancialLedgerEntry.find({ sourceTransactionType: "petty_cash_replenishment", sourceTransactionId: String(requested.payload.data._id) }).lean();
     expect(entries).toHaveLength(2);
@@ -240,21 +242,19 @@ describe("pettyCash — unified ledger merges disbursements and replenishments w
     });
 
     const res = await callController(getPettyCashLedger, { user: ctx.user, params: { id: acct.payload.data._id } });
-    expect(res.payload.total).toBe(4);
-    // newest-first: pending rep (Jan 20) -> posted rep (Jan 15) -> voided disb (Jan 10) -> active disb (Jan 5)
+    expect(res.payload.total).toBe(5);
+    // newest-first: pending rep (Jan 20) -> posted rep (Jan 15) -> voided disb (Jan 10) -> active disb (Jan 5) -> money put in by journal (Jan 1)
     const kinds = res.payload.data.map((r) => `${r.kind}:${r.status}`);
-    expect(kinds).toEqual(["replenishment:pending", "replenishment:posted", "disbursement:void", "disbursement:active"]);
+    expect(kinds).toEqual(["replenishment:pending", "replenishment:posted", "disbursement:void", "disbursement:active", "other:posted"]);
 
-    // The ledger replays only the rows it can see (the running balance starts at 0, not at the
-    // account's real currentBalance, which fundAccount() set directly outside any real
-    // transaction) — so expected values here are relative to that replay, not to 10000.
     const byRef = Object.fromEntries(res.payload.data.map((r) => [r.ref, r]));
-    expect(byRef[active.payload.data.voucherNumber].balanceAfter).toBe(-500);
-    expect(byRef[voided.payload.data.voucherNumber].balanceAfter).toBe(-500); // void: unchanged from prior
-    expect(byRef[repRequested.payload.data.replenishmentNumber].balanceAfter).toBe(500); // -500 + 1000
+    expect(byRef[active.payload.data.voucherNumber].balanceAfter).toBe(9500);
+    expect(byRef[voided.payload.data.voucherNumber].balanceAfter).toBe(9500); // void: unchanged from prior
+    expect(byRef[repRequested.payload.data.replenishmentNumber].balanceAfter).toBe(10500);
     // pending replenishment leaves the running balance exactly where the posted one left it
     const pendingRow = res.payload.data.find((r) => r.status === "pending");
-    expect(pendingRow.balanceAfter).toBe(500);
+    expect(pendingRow.balanceAfter).toBe(10500);
+    expect(res.payload.account.currentBalance).toBe(10500);
   });
 
   it("filters by type and status, and still reflects a rejected replenishment without moving the balance", async () => {
@@ -273,7 +273,7 @@ describe("pettyCash — unified ledger merges disbursements and replenishments w
 
     const rejectedOnly = await callController(getPettyCashLedger, { user: ctx.user, params: { id: acct.payload.data._id }, query: { status: "rejected" } });
     expect(rejectedOnly.payload.total).toBe(1);
-    expect(rejectedOnly.payload.data[0].balanceAfter).toBe(0); // never affected the balance
+    expect(rejectedOnly.payload.data[0].balanceAfter).toBe(5000); // never affected the balance
     expect(rejectedOnly.payload.account.currentBalance).toBe(5000); // real account balance untouched
   });
 

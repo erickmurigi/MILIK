@@ -18,6 +18,7 @@ import {
   transferTenantUnit,
   rollbackTenantTransfer,
   backfillMissingLeases,
+  chargeTenantUtilitiesNow,
 } from "../../controllers/propertyController/tenants.js"
 import {
   getDepositSettlement,
@@ -44,6 +45,10 @@ router.post("/", verifyUser, can("create"), createTenant)
 
 // Bulk import tenants from Excel
 router.post("/bulk-import", verifyUser, can("create"), bulkImportTenants)
+
+// Charge one or more tenants a utility ONCE, right now (the "one-time" counterpart to a
+// recurring utility row saved via PUT /:id)
+router.post("/utilities/charge-now", verifyUser, can("update"), chargeTenantUtilitiesNow)
 
 // Batch delete tenants
 router.post("/batch-delete", verifyUser, can("delete"), batchDeleteTenants)

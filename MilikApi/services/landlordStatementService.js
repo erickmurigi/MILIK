@@ -1888,7 +1888,7 @@ const createStatementAccumulator = ({
   }
 
   const applyDepositReceiptToMemo = (record = {}, amount = 0, phase = "current") => {
-    const value = round2(Math.abs(amount));
+    const value = round2(Math.abs(amount) * (phase === "returned" ? -1 : 1));
     if (value === 0) return;
     const bucket = depositMemoBuckets[resolveDepositHolderForRecord(record)] || depositMemoBuckets.manager;
     if (phase === "opening") bucket.openingBalance = round2(bucket.openingBalance - value);
@@ -2916,7 +2916,7 @@ const gatherStatementSourceData = async ({
       ];
 
   const receiptFields =
-    "_id tenant unit amount paymentType paymentDate bookingDate paidDirectToLandlord description referenceNumber receiptNumber breakdown utilities allocations allocationSummary metadata depositHeldBy ledgerMode confirmedAt recordDate createdAt landlordStatement";
+    "_id tenant unit amount paymentType paymentDate bookingDate paidDirectToLandlord description referenceNumber receiptNumber breakdown utilities allocations allocationSummary metadata depositHeldBy ledgerMode confirmedAt recordDate createdAt landlordStatement landlordMoves";
   const [tenants, allPaymentsForStatementWindow, reversedReceipts] = await Promise.all([
     Tenant.find({
       unit: { $in: unitIds },
@@ -2958,11 +2958,19 @@ const gatherStatementSourceData = async ({
   ]);
 
   const receiptTime = (receipt) => new Date(getReceiptStatementDate(receipt) || NaN).getTime();
+  // Moved to other bills after the landlord was paid: the old use is taken back and the new one passed on
+  const pendingMove = (receipt) =>
+    receipt.landlordStatement && receiptTime(receipt) < periodStart.getTime() && receipt.landlordMoves?.find((move) => !move.settledBy);
+  const asPassedOn = (receipt) => {
+    const { allocations, allocationSummary, paymentType, unit } = pendingMove(receipt) || receipt;
+    return { ...receipt, allocations, allocationSummary, paymentType, unit };
+  };
+  const movedReceipts = allPaymentsForStatementWindow.filter(pendingMove).map((receipt) => ({ ...asPassedOn(receipt), moved: true }));
   // Recorded after the statement for its month was processed, so no landlord has been paid it yet
-  const isLate = (receipt) =>
+  const isLate = (receipt) => Boolean(pendingMove(receipt)) ||
     Boolean(lastClosedAt) && !receipt.landlordStatement && !receipt.metadata?.isTakeOnBalance &&
     receiptTime(receipt) < periodStart.getTime() && new Date(receipt.confirmedAt || 0) > new Date(lastClosedAt);
-  const returnedReceipts = reversedReceipts.filter((receipt) => receiptTime(receipt) < periodStart.getTime());
+  const returnedReceipts = [...reversedReceipts.filter((receipt) => receiptTime(receipt) < periodStart.getTime()).map(asPassedOn), ...movedReceipts];
   // Taken back as a negative receipt; a deposit in it is handled on its own
   const returnedRent = returnedReceipts
     .map((receipt) => {
@@ -2973,7 +2981,7 @@ const gatherStatementSourceData = async ({
         paymentType: receipt.paymentType === "deposit" ? "rent" : receipt.paymentType,
         allocations: (receipt.allocations || []).filter((row) => row.priorityGroup !== "deposit"),
         allocationSummary: { ...receipt.allocationSummary, deposit: 0 },
-        description: `Reversed: ${receipt.description || receipt.receiptNumber || "payment"}`,
+        description: `${receipt.moved ? "Moved to another bill" : "Reversed"}: ${receipt.description || receipt.receiptNumber || "payment"}`,
       };
     })
     .filter((receipt) => receipt.amount < 0);
@@ -3117,6 +3125,8 @@ const gatherStatementSourceData = async ({
   });
 
   receiptsInPeriod.push(...returnedRent);
+  // Part of the old use may only fall due this month: counted here first, so taking it back cancels out
+  receiptsBefore.push(...movedReceipts.filter((receipt) => ["rent", "utility"].includes(receipt.paymentType)));
 
   return {
     otherReceiptsInPeriod,
@@ -3668,10 +3678,13 @@ export const generateLandlordStatement = async ({
   }
 
   for (const receipt of returnedReceipts) {
-    const amount = receipt.paidDirectToLandlord ? 0 : getReceiptDepositAllocationBreakdown(receipt, accumulator.resolveDepositHolderForRecord).landlord;
+    const deposits = getReceiptDepositAllocationBreakdown(receipt, accumulator.resolveDepositHolderForRecord);
+    ["manager", "landlord"].forEach((holder) => accumulator.applyDepositReceiptToMemo({ ...receipt, depositHeldBy: holder }, deposits[holder], "returned"));
+    if (deposits.total > 0) registerDepositAmount(accumulator.ensureRow(receipt.tenant, receipt.unit), "receipt", -deposits.total);
+    const amount = receipt.paidDirectToLandlord ? 0 : deposits.landlord;
     if (amount <= 0) continue;
     totalExtraDeductions = round2(totalExtraDeductions + amount);
-    extraDeductionRows.push({ date: periodEnd, description: "Deposit payment reversed", amount, category: "deposit_reversed", sourceId: String(receipt._id) });
+    extraDeductionRows.push({ date: periodEnd, description: receipt.moved ? "Deposit payment moved to another bill" : "Deposit payment reversed", amount, category: "deposit_reversed", sourceId: String(receipt._id) });
   }
 
   // For deposit-type receipts that also cover non-deposit charges (e.g., a debit note
@@ -4693,7 +4706,7 @@ export const generateLandlordStatement = async ({
     currency: "KES",
     generatedAt: new Date(),
     settledReceiptIds: [...receiptsInPeriod.filter((r) => r.amount > 0), ...otherReceiptsInPeriod, ...depositReceiptsInPeriod].map((r) => r._id),
-    returnedReceiptIds: returnedReceipts.map((r) => r._id),
+    returnedReceiptIds: returnedReceipts.filter((r) => !r.moved).map((r) => r._id),
     source: "operational_statement",
     metadata: workspace,
   };

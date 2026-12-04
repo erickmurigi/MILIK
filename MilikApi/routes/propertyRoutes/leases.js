@@ -6,6 +6,7 @@ import {
   getLeases,
   updateLease,
   updateLeaseReviews,
+  applyLeaseReviewNow,
   deleteLease,
   signLease,
   getExpiringLeases,
@@ -40,6 +41,9 @@ router.put("/renew/:id", verifyUser, can("update"), renewLease)
 
 // Update rent reviews / escalations only (lightweight — no full lease validation)
 router.patch("/:id/reviews", verifyUser, can("update"), updateLeaseReviews)
+
+// Apply one due scheduled review/escalation right now instead of waiting for the nightly cron
+router.patch("/:id/reviews/:reviewId/apply", verifyUser, can("update"), applyLeaseReviewNow)
 
 // Update lease
 router.put("/:id", verifyUser, can(leaseUpdateAction), updateLease)

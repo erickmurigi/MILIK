@@ -5,11 +5,12 @@ import TenantInvoiceNote from "../../models/TenantInvoiceNote.js";
 import MeterReading from "../../models/MeterReading.js";
 import AuditLog from "../../models/AuditLog.js";
 import Tenant from "../../models/Tenant.js";
-import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import { recomputeTenantFinancialState, computeTenantInvoiceSnapshots } from "../propertyController/tenantInvoices.js";
-import { postReceiptUnappliedAllocationReleaseJournal, resolveUnallocatedReceiptsLiabilityAccount } from "../propertyController/rentPayment.js";
+import { postReceiptAllocationMove } from "../propertyController/rentPayment.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { round2 } from "../../utils/math.js";
+import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
+import { rememberPassedOnMoney } from "../../services/landlordPayableService.js";
 
 const isAdmin = (u) => Boolean(u?.isSystemAdmin || u?.superAdminAccess);
 const isOid = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -22,6 +23,8 @@ const CATEGORY_TO_SUMMARY_KEY = {
   OTHER_CHARGE: "other",
   DEBIT_NOTE: "debitNote",
 };
+
+const PRIORITY_GROUPS = { RENT_CHARGE: "rent", DEPOSIT_CHARGE: "deposit", UTILITY_CHARGE: "utility", LATE_PENALTY_CHARGE: "late_penalty" };
 
 function rebuildAllocationSummary(allocations = []) {
   const s = { rent: 0, deposit: 0, utility: 0, latePenalty: 0, debitNote: 0, other: 0, unapplied: 0 };
@@ -487,7 +490,7 @@ export const reallocatePayment = async (req, res, next) => {
     const allIds = [...new Set([...oldIds, ...newIds])];
 
     const invoiceLeanList = await TenantInvoice.find({ _id: { $in: allIds }, business: businessId })
-      .select("_id amount outstanding status invoiceNumber category invoiceDate dueDate description metadata tenant unit")
+      .select("_id amount outstanding status invoiceNumber category invoiceDate dueDate description metadata tenant unit depositHeldBy")
       .session(session).lean();
 
     // Debit note IDs live in TenantInvoiceNote, not TenantInvoice — fetch them separately
@@ -520,6 +523,7 @@ export const reallocatePayment = async (req, res, next) => {
         metadata: i.metadata || {},
         tenant: i.tenant,
         unit: i.unit,
+        depositHeldBy: i.depositHeldBy || i.metadata?.depositHeldBy,
         isDebitNote: false,
       }]),
       ...debitNoteLeanList.map((n) => [String(n._id), {
@@ -559,8 +563,7 @@ export const reallocatePayment = async (req, res, next) => {
       }
     }
 
-    // Capture unapplied amount before any mutation — used for GL release below
-    const prevUnapplied = round2(Number(payment.allocationSummary?.unapplied || 0));
+    const previous = payment.toObject();
 
     // Snapshot old allocations for audit trail
     const oldAllocsSnapshot = (payment.allocations || []).map((a) => ({
@@ -627,7 +630,8 @@ export const reallocatePayment = async (req, res, next) => {
         invoice: inv._id,
         invoiceNumber: inv.invoiceNumber,
         category: inv.category,
-        priorityGroup: alloc.priorityGroup || "",
+        priorityGroup: alloc.priorityGroup || (inv.isDebitNote ? "debit_note" : PRIORITY_GROUPS[inv.category] || "other"),
+        depositHeldBy: inv.depositHeldBy || "",
         appliedAmount,
         beforeOutstanding,
         afterOutstanding: inv.outstanding,
@@ -680,6 +684,8 @@ export const reallocatePayment = async (req, res, next) => {
     // Step 4 — Rebuild payment allocations + summary
     payment.allocations = builtAllocations;
     payment.allocationSummary = rebuildAllocationSummary(builtAllocations);
+    const used = payment.allocationSummary;
+    payment.paymentType = used.rent || used.unapplied || used.debitNote ? "rent" : used.deposit ? "deposit" : used.utility ? "utility" : used.latePenalty ? "late_fee" : "other";
 
     // Keep the payment's own unit in sync with where its money now actually sits. The
     // landlord statement engine credits a receipt to whichever unit is stored on the
@@ -704,62 +710,16 @@ export const reallocatePayment = async (req, res, next) => {
       }
     }
 
+    await rememberPassedOnMoney({ payment, previous, session });
     await payment.save({ session });
 
-    // Step 4b — Release unapplied balance from GL account 2130 (Unallocated Receipts)
-    // Only fires when the payment was previously posted to the GL with an unapplied balance.
-    // Atomic with the PMS update: if account 2130 is not configured the whole transaction
-    // rolls back and the admin is prompted to set up their chart of accounts first.
-    //
-    // `prevUnapplied` (the stored allocationSummary.unapplied field) can drift out of sync with
-    // the real ledger — e.g. a payment whose original allocation target invoice was later edited
-    // or removed by a separate process that recalculated allocationSummary without reversing or
-    // re-tagging the original GL posting. Releasing against that stored field blindly debited
-    // 2130 for money that was never actually credited there, permanently distorting the account
-    // (confirmed via a real production ledger trace: a receipt originally posted straight to
-    // Tenant Receivables, with zero prior 2130 activity, still triggered a full-amount 2130 debit
-    // here on reallocation). Cap the release at what the ledger itself shows is still outstanding
-    // on 2130 for this exact payment, never the stored field alone.
-    let glVerifiedUnapplied = 0;
-    if (prevUnapplied > 0 && payment.journalGroupId) {
-      const unallocatedAccount = await resolveUnallocatedReceiptsLiabilityAccount(businessId).catch(() => null);
-      if (unallocatedAccount?._id) {
-        const glRows = await FinancialLedgerEntry.find({
-          business: businessId,
-          accountId: unallocatedAccount._id,
-          sourceTransactionId: String(payment._id),
-          status: { $in: ["approved", "reversed"] },
-        }).select("debit credit").session(session).lean();
-        const glNet = round2(glRows.reduce((sum, r) => sum + Number(r.credit || 0) - Number(r.debit || 0), 0));
-        glVerifiedUnapplied = Math.max(0, glNet);
-      }
-    }
-    const releasableUnapplied = round2(Math.min(prevUnapplied, glVerifiedUnapplied));
-
-    if (releasableUnapplied > 0 && payment.journalGroupId) {
-      let releaseRemaining = releasableUnapplied;
-      const releaseRows = [];
-      for (const a of builtAllocations.filter((x) => x.invoice)) {
-        if (releaseRemaining <= 0) break;
-        const take = round2(Math.min(a.appliedAmount, releaseRemaining));
-        releaseRows.push({ ...a, appliedAmount: take });
-        releaseRemaining = round2(releaseRemaining - take);
-      }
-      if (releaseRows.length > 0) {
-        const glActorId = await resolveAuditActorUserId({
-          req,
-          businessId,
-          candidateUserIds: [],
-        });
-        await postReceiptUnappliedAllocationReleaseJournal({
-          payment,
-          releaseRows,
-          actorId: glActorId,
-          reason: reason.trim(),
-          session,
-        });
-      }
-    }
+    // Step 4b — Move the receipt's ledger credits with it (bills, deposits and money held in advance)
+    const moved = await postReceiptAllocationMove({
+      payment,
+      actorId: await resolveAuditActorUserId({ req, businessId, candidateUserIds: [] }),
+      reason: reason.trim(),
+      session,
+    });
 
     // Step 5 — Audit log
     await AuditLog.create(
@@ -790,6 +750,7 @@ export const reallocatePayment = async (req, res, next) => {
     );
 
     await session.commitTransaction();
+    if (moved.touchedAccountIds.length) await aggregateChartOfAccountBalances(businessId, moved.touchedAccountIds);
 
     // Full snapshot recompute after commit. The in-memory Step 1/2 outstanding
     // calculation starts from the DB value, which already embeds other receipts
@@ -803,7 +764,9 @@ export const reallocatePayment = async (req, res, next) => {
       success: true,
       allocationSummary: payment.allocationSummary,
       allocations: payment.allocations,
-      statementWarning: "Payment allocation changed. Regenerate the landlord statement for the affected period to reflect updated figures.",
+      statementWarning: payment.landlordMoves?.some((move) => !move.settledBy)
+        ? "The landlord was already paid for this money. Their next statement puts it right."
+        : "Payment allocation changed. Regenerate the landlord statement for the affected period to reflect updated figures.",
     });
   } catch (err) {
     await session.abortTransaction();

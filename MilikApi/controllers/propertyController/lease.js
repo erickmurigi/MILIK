@@ -90,9 +90,15 @@ const sanitizeRentReviewRecords = (rows = []) => {
       reviewType: ["review", "escalation"].includes(String(row.reviewType || "").trim().toLowerCase())
         ? String(row.reviewType || "").trim().toLowerCase()
         : "review",
-      type: ["percentage", "amount"].includes(String(row.type || "").trim().toLowerCase())
+      type: ["percentage", "amount", "fixed_rent"].includes(String(row.type || "").trim().toLowerCase())
         ? String(row.type || "").trim().toLowerCase()
         : "percentage",
+      // Was dropped entirely before this fix — the frontend form tracks increase/decrease but
+      // this whitelist-mapper never carried it through, so a saved "decrease" review silently
+      // reverted to "increase" the moment anything re-read/recomputed the record server-side.
+      direction: ["increase", "decrease"].includes(String(row.direction || "").trim().toLowerCase())
+        ? String(row.direction || "").trim().toLowerCase()
+        : "increase",
       value: Number(row.value || 0),
       frequency: String(row.frequency || "yearly").trim().toLowerCase() || "yearly",
       effectiveDate: new Date(row.effectiveDate),
@@ -445,6 +451,44 @@ export const updateLeaseReviews = async (req, res, next) => {
     const updated = await populateLeaseQuery(
       Lease.findByIdAndUpdate(lease._id, { $set: updates }, { new: true, runValidators: true })
     ).lean();
+    emitToCompany(updated.business, "lease:updated", updated);
+    return res.status(200).json(updated);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Manually apply ONE scheduled rent review/escalation right now instead of waiting for
+// tonight's cron (services/rentEscalationService.js). Deliberately NOT an early-apply: still
+// only valid once the record's own effectiveDate has arrived — this is a "don't make me wait
+// for the cron" action, not a way to jump a scheduled rent change ahead of its stated date.
+export const applyLeaseReviewNow = async (req, res, next) => {
+  try {
+    const business = resolveBusinessId(req);
+    const lease = await Lease.findOne(business ? { _id: req.params.id, business } : { _id: req.params.id });
+    if (!lease) return next(createError(404, "Lease not found"));
+
+    const record = (lease.rentReviewRecords || []).find((r) => r.id === req.params.reviewId);
+    if (!record) return next(createError(404, "Rent review record not found"));
+    if (record.status !== "Scheduled") {
+      return next(createError(400, `This review is ${record.status.toLowerCase()} and cannot be applied again.`));
+    }
+    const today = new Date();
+    if (new Date(record.effectiveDate) > today) {
+      return next(createError(400, `This review is not yet due — effective ${new Date(record.effectiveDate).toLocaleDateString("en-GB")}.`));
+    }
+
+    const { applyOneReviewRecord } = await import("../../services/rentEscalationService.js");
+    const { applied, resultingRent, nextRecord } = applyOneReviewRecord(record.toObject(), lease.rentAmount, today);
+
+    lease.rentReviewRecords = [
+      ...lease.rentReviewRecords.map((r) => (r.id === record.id ? applied : r)),
+      ...(nextRecord ? [nextRecord] : []),
+    ];
+    lease.rentAmount = resultingRent;
+    await lease.save();
+
+    const updated = await populateLeaseQuery(Lease.findById(lease._id)).lean();
     emitToCompany(updated.business, "lease:updated", updated);
     return res.status(200).json(updated);
   } catch (err) {

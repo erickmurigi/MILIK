@@ -12,6 +12,8 @@ import { parsePagination } from "../../utils/pagination.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { round2 } from "../../utils/math.js";
 import { assertPeriodOpen } from "../../services/ledgerPostingService.js";
+import { getPettyCashBalance, getPettyCashBalances } from "../../services/pettyCashBalanceService.js";
+import { addDocumentNumbers } from "../../services/ledgerReferences.js";
 import { cancelLandlordCharges, chargeLandlords } from "../../services/landlordChargeService.js";
 
 const LANDLORD_EXPENSE_CATEGORY = { maintenance: "maintenance", utilities: "utility" };
@@ -32,6 +34,8 @@ const toId = (v) => {
 // (it sends x-active-company-id/x-company-id) — dead code that silently fell through to
 // req.user.company every time.
 const getBusinessId = (req) => toId(resolveBusinessId(req));
+
+const withBalance = async (account) => ({ ...account, currentBalance: await getPettyCashBalance(account) });
 
 async function nextSequence(business, key) {
   const counter = await SequenceCounter.findOneAndUpdate(
@@ -245,7 +249,6 @@ export const createPettyCashAccount = async (req, res, next) => {
       custodianName: custodianName?.trim() || "",
       custodianUserId: toId(custodianUserId) || null,
       floatAmount: numberOrZero(floatAmount),
-      currentBalance: 0,
       glAccountId: toId(glAccountId) || null,
       voucherPrefix: voucherPrefix?.trim() || "PCV",
       notes: notes?.trim() || "",
@@ -253,7 +256,7 @@ export const createPettyCashAccount = async (req, res, next) => {
     });
 
     await account.save();
-    return res.status(201).json({ success: true, data: account });
+    return res.status(201).json({ success: true, data: await withBalance(account.toObject()) });
   } catch (err) {
     next(err);
   }
@@ -273,7 +276,8 @@ export const getPettyCashAccounts = async (req, res, next) => {
       .sort({ createdAt: -1 })
       .lean();
 
-    return res.status(200).json({ success: true, data: accounts });
+    const balances = await getPettyCashBalances(businessId);
+    return res.status(200).json({ success: true, data: accounts.map((a) => ({ ...a, currentBalance: balances.get(String(a._id)).balance })) });
   } catch (err) {
     next(err);
   }
@@ -292,7 +296,7 @@ export const getPettyCashAccount = async (req, res, next) => {
 
     if (!account) return next(createError(404, "Petty cash account not found"));
 
-    return res.status(200).json({ success: true, data: account });
+    return res.status(200).json({ success: true, data: await withBalance(account) });
   } catch (err) {
     next(err);
   }
@@ -318,7 +322,7 @@ export const updatePettyCashAccount = async (req, res, next) => {
     });
 
     await account.save();
-    return res.status(200).json({ success: true, data: account });
+    return res.status(200).json({ success: true, data: await withBalance(account.toObject()) });
   } catch (err) {
     next(err);
   }
@@ -347,8 +351,9 @@ export const createDisbursement = async (req, res, next) => {
     if (!toId(account.glAccountId)) return next(createError(400, "This petty cash account has no GL asset account configured. Set one before recording transactions."));
 
     const disbursementAmount = numberOrZero(amount);
-    if (disbursementAmount > account.currentBalance) {
-      return next(createError(400, `Insufficient petty cash balance. Available: ${account.currentBalance.toFixed(2)}`));
+    const available = await getPettyCashBalance(account);
+    if (disbursementAmount > available) {
+      return next(createError(400, `Insufficient petty cash balance. Available: ${available.toFixed(2)}`));
     }
 
     const userId = await resolveAuditActorUserId({ req, businessId });
@@ -399,22 +404,16 @@ export const createDisbursement = async (req, res, next) => {
       return next(ledgerErr);
     }
 
-    // Atomically deduct balance — conditional update prevents race conditions and negative balances
-    const updatedAccount = await PettyCashAccount.findOneAndUpdate(
-      { _id: account._id, currentBalance: { $gte: disbursementAmount } },
-      { $inc: { currentBalance: -disbursementAmount } },
-      { new: true }
-    ).lean();
-
-    if (!updatedAccount) {
-      // Concurrent disbursement depleted the balance between our check and this write
+    const currentBalance = await getPettyCashBalance(account);
+    if (currentBalance < 0) {
+      // Another disbursement emptied the box between the check above and this one
       await reverseDisbursementLedger({ disbursement, userId, voidReason: "Not enough petty cash" });
       await cancelLandlordCharges({ business: disbursement.business, sourceId: disbursement._id });
       await PettyCashDisbursement.deleteOne({ _id: disbursement._id });
       return next(createError(409, "Insufficient petty cash balance — another disbursement was processed concurrently. Please retry."));
     }
 
-    return res.status(201).json({ success: true, data: disbursement, account: { currentBalance: updatedAccount.currentBalance } });
+    return res.status(201).json({ success: true, data: disbursement, account: { currentBalance } });
   } catch (err) {
     next(err);
   }
@@ -501,12 +500,6 @@ export const voidDisbursement = async (req, res, next) => {
     disbursement.voidReason = voidReason?.trim() || "";
     await disbursement.save();
 
-    // Atomically restore balance
-    await PettyCashAccount.findByIdAndUpdate(
-      disbursement.pettyCashAccount,
-      { $inc: { currentBalance: numberOrZero(disbursement.amount) } }
-    );
-
     return res.status(200).json({ success: true, data: disbursement });
   } catch (err) {
     next(err);
@@ -541,7 +534,7 @@ export const requestReplenishment = async (req, res, next) => {
       replenishmentNumber,
       requestDate: requestDate ? new Date(requestDate) : new Date(),
       amount: numberOrZero(amount),
-      balanceBeforeReplenishment: account.currentBalance,
+      balanceBeforeReplenishment: await getPettyCashBalance(account),
       targetFloat: account.floatAmount,
       bankAccountId: toId(bankAccountId) || null,
       notes: notes?.trim() || "",
@@ -595,12 +588,17 @@ export const postReplenishment = async (req, res, next) => {
 
     const userId = await resolveAuditActorUserId({ req, businessId });
 
+    // Claimed first, so a double click can't move the money twice
+    const claimed = await PettyCashReplenishment.updateOne({ _id: replenishment._id, status: replenishment.status }, { $set: { status: "posted" } });
+    if (!claimed.modifiedCount) return next(createError(409, "This top-up has already been posted."));
+
     // Post to ledger — fatal on failure: posting "posted" and restoring the balance without a
     // successful GL entry would move real money in the subledger with no GL effect behind it.
     let ledgerIds;
     try {
       ledgerIds = await postReplenishmentLedger({ replenishment, account, userId });
     } catch (ledgerErr) {
+      await PettyCashReplenishment.updateOne({ _id: replenishment._id }, { $set: { status: replenishment.status } });
       return next(ledgerErr);
     }
 
@@ -614,15 +612,7 @@ export const postReplenishment = async (req, res, next) => {
     }
     await replenishment.save();
 
-    // Restore balance
-    const replenishmentAmount = numberOrZero(replenishment.amount);
-    account.currentBalance = Math.min(
-      account.floatAmount,
-      account.currentBalance + replenishmentAmount
-    );
-    await account.save();
-
-    return res.status(200).json({ success: true, data: replenishment, account: { currentBalance: account.currentBalance } });
+    return res.status(200).json({ success: true, data: replenishment, account: { currentBalance: await getPettyCashBalance(account) } });
   } catch (err) {
     next(err);
   }
@@ -689,14 +679,10 @@ export const getReplenishments = async (req, res, next) => {
   }
 };
 
-// ─── Unified ledger (disbursements + replenishments, one chronological register) ──────────────
-// A real cash register shows money out and money in together with a running balance — splitting
-// them into two separate lists (the old UI) makes it hard to answer "does this box's balance
-// match what I expect right now." This merges both collections for one account, sorted
-// chronologically, and walks forward to compute the balance after each row — only a disbursement
-// with status "active" or a replenishment with status "posted" actually moved money, so a voided
-// disbursement or a pending/rejected replenishment still shows up (for the audit trail) but
-// leaves the running balance untouched at that point.
+// ─── Register ────────────────────────────────────────────────────────────────
+// Everything that moved the box's money, in date order with the balance after each: petty cash vouchers, top-ups, and
+// anything else paid from its ledger account (payment vouchers, journals). Void, pending and rejected rows are shown but
+// move nothing. The balance always runs over the whole history; filters only choose which rows are shown.
 export const getPettyCashLedger = async (req, res, next) => {
   try {
     const businessId = getBusinessId(req);
@@ -707,36 +693,20 @@ export const getPettyCashLedger = async (req, res, next) => {
     if (!account) return next(createError(404, "Petty cash account not found"));
 
     const { search, category, status, type, startDate, endDate } = req.query;
-    const term = typeof search === "string" ? search.trim() : "";
+    const term = typeof search === "string" ? search.trim().toLowerCase() : "";
 
-    const disbFilter = { business: businessId, pettyCashAccount: id };
-    if (category) disbFilter.category = category;
-    if (startDate || endDate) {
-      disbFilter.date = {};
-      if (startDate) disbFilter.date.$gte = new Date(startDate);
-      if (endDate) disbFilter.date.$lte = new Date(endDate);
-    }
-    if (term) disbFilter.$or = [{ voucherNumber: { $regex: term, $options: "i" } }, { description: { $regex: term, $options: "i" } }];
-
-    const repFilter = { business: businessId, pettyCashAccount: id };
-    if (startDate || endDate) {
-      repFilter.requestDate = {};
-      if (startDate) repFilter.requestDate.$gte = new Date(startDate);
-      if (endDate) repFilter.requestDate.$lte = new Date(endDate);
-    }
-    if (term) repFilter.$or = [{ replenishmentNumber: { $regex: term, $options: "i" } }, { notes: { $regex: term, $options: "i" } }];
-
-    const wantDisbursements = !type || type === "all" || type === "disbursement";
-    const wantReplenishments = !type || type === "all" || type === "replenishment";
-
-    const [disbursements, replenishments] = await Promise.all([
-      wantDisbursements
-        ? PettyCashDisbursement.find(disbFilter).lean()
-        : [],
-      wantReplenishments
-        ? PettyCashReplenishment.find(repFilter).lean()
-        : [],
+    const [disbursements, replenishments, balances] = await Promise.all([
+      PettyCashDisbursement.find({ business: businessId, pettyCashAccount: id }).lean(),
+      PettyCashReplenishment.find({ business: businessId, pettyCashAccount: id }).lean(),
+      getPettyCashBalances(businessId),
     ]);
+    const box = balances.get(String(id));
+    const others = box.ownsLedger
+      ? await addDocumentNumbers(await FinancialLedgerEntry.find({
+          business: businessId, accountId: account.glAccountId, status: "approved", reversalOf: null,
+          sourceTransactionType: { $nin: ["petty_cash_disbursement", "petty_cash_replenishment"] },
+        }).select("transactionDate createdAt notes amount direction debit credit sourceTransactionType sourceTransactionId metadata").lean())
+      : [];
 
     let rows = [
       ...disbursements.map((d) => ({
@@ -756,7 +726,6 @@ export const getPettyCashLedger = async (req, res, next) => {
         amountIn: 0,
         status: d.status,
         createdBy: d.createdBy,
-        affectsBalance: d.status === "active",
         balanceDelta: d.status === "active" ? -numberOrZero(d.amount) : 0,
       })),
       ...replenishments.map((r) => ({
@@ -774,12 +743,27 @@ export const getPettyCashLedger = async (req, res, next) => {
         status: r.status,
         requestedBy: r.requestedBy,
         approvedBy: r.approvedBy,
-        affectsBalance: r.status === "posted",
         balanceDelta: r.status === "posted" ? numberOrZero(r.amount) : 0,
       })),
+      ...others.map((e) => {
+        const amount = numberOrZero(e.debit || e.credit || e.amount);
+        const isIn = e.direction === "debit";
+        return {
+          _id: e._id,
+          kind: "other",
+          sourceType: e.sourceTransactionType,
+          sourceId: e.sourceTransactionId,
+          date: e.transactionDate,
+          createdAt: e.createdAt,
+          ref: e.documentNumber || "—",
+          description: e.notes || "Paid from this box's ledger account",
+          amountOut: isIn ? 0 : amount,
+          amountIn: isIn ? amount : 0,
+          status: "posted",
+          balanceDelta: isIn ? amount : -amount,
+        };
+      }),
     ];
-
-    if (status) rows = rows.filter((r) => r.status === status);
 
     // Oldest-first to walk the running balance forward, then reversed for the usual newest-first
     // display. Compared by calendar date only (not the raw timestamp) before falling back to
@@ -791,9 +775,17 @@ export const getPettyCashLedger = async (req, res, next) => {
     rows.sort((a, b) => dayOnly(a.date) - dayOnly(b.date) || new Date(a.createdAt) - new Date(b.createdAt));
     let running = 0;
     for (const row of rows) {
-      if (row.affectsBalance) running = round2(running + row.balanceDelta);
+      running = round2(running + row.balanceDelta);
       row.balanceAfter = running;
     }
+    const matches = (row) =>
+      (!type || type === "all" || row.kind === type) &&
+      (!category || row.category === category) &&
+      (!status || row.status === status) &&
+      (!startDate || new Date(row.date) >= new Date(startDate)) &&
+      (!endDate || dayOnly(row.date) <= dayOnly(endDate)) &&
+      (!term || `${row.ref} ${row.description}`.toLowerCase().includes(term));
+    rows = rows.filter(matches);
     rows.reverse();
 
     const { page: pageNum, limit: limitNum, skip } = parsePagination(req, { defaultLimit: 50, maxLimit: 200 });
@@ -819,7 +811,7 @@ export const getPettyCashLedger = async (req, res, next) => {
       total,
       page: pageNum,
       pages: Math.max(1, Math.ceil(total / limitNum)),
-      account: { _id: account._id, name: account.name, currentBalance: account.currentBalance, floatAmount: account.floatAmount },
+      account: { _id: account._id, name: account.name, currentBalance: box.balance, floatAmount: account.floatAmount },
     });
   } catch (err) {
     next(err);

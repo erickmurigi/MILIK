@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createTenant, getTenant, getTenants, updateTenant, updateTenantStatus, transferTenantUnit } from "./tenants.js";
+import { createTenant, getTenant, getTenants, updateTenant, updateTenantStatus, transferTenantUnit, chargeTenantUtilitiesNow } from "./tenants.js";
 import { callController } from "../../test/callController.js";
 import Unit from "../../models/Unit.js";
 import Tenant from "../../models/Tenant.js";
@@ -348,5 +348,58 @@ describe("updateTenant — terminated tenant", () => {
     expect(statusCode).toBe(200);
     expect(payload.success).toBe(true);
     expect(payload.data.phone).toContain("722123456");
+  });
+});
+
+describe("chargeTenantUtilitiesNow", () => {
+  it("creates one UTILITY_CHARGE invoice per tenant and never touches tenant.utilities", async () => {
+    const { tenant, company } = await createTestLease({ rentAmount: 15000 });
+    await createTestChartOfAccounts(company._id);
+    const user = await createTestUser({ company });
+
+    const { statusCode, payload } = await callController(chargeTenantUtilitiesNow, {
+      body: { tenantIds: [String(tenant._id)], utility: "Garbage", unitCharge: 750, note: "One-off garbage collection fee" },
+      user,
+    });
+
+    expect(statusCode).toBe(200);
+    expect(payload.charged).toBe(1);
+    expect(payload.failed).toHaveLength(0);
+
+    const invoices = await (await import("../../models/TenantInvoice.js")).default
+      .find({ tenant: tenant._id, business: company._id, category: "UTILITY_CHARGE" }).lean();
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0].amount).toBe(750);
+    expect(invoices[0].description).toBe("One-off garbage collection fee");
+
+    // Must NOT be saved into the tenant's recurring utilities catalog
+    const reloaded = await Tenant.findById(tenant._id).lean();
+    expect(reloaded.utilities || []).toHaveLength(0);
+  });
+
+  it("charges multiple tenants in one call and reports per-tenant failures without aborting the others", async () => {
+    const { tenant: tenantA, company } = await createTestLease({ rentAmount: 12000 });
+    const { tenant: tenantBBase, unit: unitB } = await createTestTenant({ company, tenantCode: `TC-${Date.now()}` });
+    const { tenant: tenantB } = await createTestLease({ tenant: tenantBBase, unit: unitB, company, rentAmount: 18000 });
+    await createTestChartOfAccounts(company._id);
+    const user = await createTestUser({ company });
+
+    const { statusCode, payload } = await callController(chargeTenantUtilitiesNow, {
+      body: { tenantIds: [String(tenantA._id), String(tenantB._id)], utility: "Water", unitCharge: 300 },
+      user,
+    });
+
+    expect(statusCode).toBe(200);
+    expect(payload.charged).toBe(2);
+    expect(payload.failed).toHaveLength(0);
+  });
+
+  it("rejects a zero/negative charge", async () => {
+    const { tenant, company } = await createTestLease({ rentAmount: 15000 });
+    const user = await createTestUser({ company });
+
+    await expect(
+      callController(chargeTenantUtilitiesNow, { body: { tenantIds: [String(tenant._id)], utility: "Garbage", unitCharge: 0 }, user })
+    ).rejects.toThrow(/greater than zero/i);
   });
 });

@@ -102,6 +102,15 @@ export const updateLeaseReviews = async (id, payload) => {
   return res.data;
 };
 
+// Apply one due scheduled rent review/escalation now — recomputes it server-side off the
+// lease's actual current rentAmount and updates rentAmount itself (what auto-invoicing and the
+// billing schedule both read), rather than the old client-side flow which only flipped the
+// record's own status locally and never touched rentAmount at all.
+export const applyLeaseReviewNow = async (id, reviewId) => {
+  const res = await adminRequests.patch(`/leases/${id}/reviews/${reviewId}/apply`, {});
+  return res.data;
+};
+
 // Update lease
 export const updateLease = async (dispatch, id, leaseData) => {
   dispatch(updateLeaseStart());

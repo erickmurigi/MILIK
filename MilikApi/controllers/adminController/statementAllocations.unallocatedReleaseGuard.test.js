@@ -7,7 +7,8 @@
 // credited there, permanently distorting the account balance. The fix caps the release at what the
 // ledger itself shows is actually outstanding on 2130 for this payment. See
 // statementAllocations.js's "Step 4b" for the fix and full reasoning.
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
+import mongoose from "mongoose";
 import { callController } from "../../test/callController.js";
 import { createTestLease, createTestUser, createTestChartOfAccounts } from "../../test/factories.js";
 import { createTestTenantInvoice } from "../../test/factories.payments.js";
@@ -17,6 +18,9 @@ import RentPayment from "../../models/RentPayment.js";
 import TenantInvoice from "../../models/TenantInvoice.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
+
+// A transaction fails while indexes are still being built
+beforeAll(() => Promise.allSettled(Object.values(mongoose.models).map((model) => model.init())), 60000);
 
 describe("reallocatePayment — Unallocated Receipts (2130) release guard", () => {
   it("does not debit 2130 when the stored unapplied field is stale and nothing was ever credited there", async () => {

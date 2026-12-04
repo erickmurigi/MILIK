@@ -32,7 +32,7 @@ import { toast } from "react-toastify";
 import { getProperties } from "../../redux/propertyRedux";
 import { getUnits } from "../../redux/unitRedux";
 import { createTenant, getTenants, updateTenant } from "../../redux/tenantsRedux";
-import { createTenantInvoicesBatch } from "../../redux/apiCalls";
+import { createTenantInvoicesBatch, chargeTenantUtilitiesNow } from "../../redux/apiCalls";
 import { adminRequests } from "../../utils/requestMethods";
 import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
@@ -658,9 +658,21 @@ useEffect(() => {
     [formData.utilities]
   );
 
+  // One-time rows are never part of the recurring catalog — they're charged immediately
+  // instead (right after save, both create and edit mode — see handleSubmit), so they must
+  // never show up here, in the saved utilities payload, or in the opening-invoice checklist.
+  const recurringAdditionalUtilities = useMemo(
+    () => additionalUtilities.filter((u) => u.chargeMode !== "one_time"),
+    [additionalUtilities]
+  );
+  const oneTimeAdditionalUtilities = useMemo(
+    () => additionalUtilities.filter((u) => u.chargeMode === "one_time" && !u.isIncluded && Number(u.unitCharge || 0) > 0 && String(u.utility || "").trim()),
+    [additionalUtilities]
+  );
+
   const combinedUtilitiesPreview = useMemo(
-    () => buildUtilitiesPayload({ inheritedUtilities: inheritedUnitUtilities, customUtilities: additionalUtilities }),
-    [additionalUtilities, inheritedUnitUtilities]
+    () => buildUtilitiesPayload({ inheritedUtilities: inheritedUnitUtilities, customUtilities: recurringAdditionalUtilities }),
+    [recurringAdditionalUtilities, inheritedUnitUtilities]
   );
 
 
@@ -1143,7 +1155,7 @@ useEffect(() => {
   const addAdditionalUtility = () => {
     setAdditionalUtilities((prev) => [
       ...prev,
-      { utility: "", unitCharge: "", isIncluded: false },
+      { utility: "", unitCharge: "", isIncluded: false, chargeMode: "recurring" },
     ]);
   };
 
@@ -1272,7 +1284,7 @@ useEffect(() => {
         business: currentCompany?._id,
         utilities: buildUtilitiesPayload({
           inheritedUtilities: inheritedUnitUtilities,
-          customUtilities: additionalUtilities,
+          customUtilities: recurringAdditionalUtilities,
         }),
         emergencyContact: {
           name: formData.emergencyContactName || "",
@@ -1290,6 +1302,34 @@ useEffect(() => {
       submittingRef.current = true;
       clearDraftState();
       toast.success(result?.message || `${termTenant} ${isEditMode ? "updated" : "created"} successfully!`);
+
+      // One-time utility rows are charged immediately here, unconditionally — not folded into
+      // the (optional, declinable) opening-invoice checklist below, so a one-time charge the
+      // admin added is never silently skipped just because they close that dialog without
+      // posting it.
+      if (oneTimeAdditionalUtilities.length) {
+        const savedTenantForCharge = result?.data && typeof result.data === "object" ? result.data : result;
+        const tenantIdForCharge = savedTenantForCharge?._id || routeTenantId;
+        if (tenantIdForCharge) {
+          const chargeResults = await Promise.allSettled(
+            oneTimeAdditionalUtilities.map((row) =>
+              chargeTenantUtilitiesNow({
+                tenantIds: [String(tenantIdForCharge)],
+                utility: row.utility,
+                utilityLabel: row.utilityLabel || row.utility,
+                unitCharge: Number(row.unitCharge || 0),
+              })
+            )
+          );
+          const chargedCount = chargeResults.filter((r) => r.status === "fulfilled").length;
+          const failedCount = chargeResults.length - chargedCount;
+          if (failedCount > 0) {
+            toast.warning(`${chargedCount} one-time utility charge(s) posted, ${failedCount} failed — add the failed one(s) again from the ${termTenant} page.`);
+          } else if (chargedCount > 0) {
+            toast.success(`${chargedCount} one-time utility charge${chargedCount !== 1 ? "s" : ""} posted`);
+          }
+        }
+      }
 
       setAdditionalUtilities([]);
       dispatch(getTenants({ business: currentCompany?._id }));
@@ -2163,58 +2203,82 @@ useEffect(() => {
                       {additionalUtilities.map((util, idx) => (
                         <div
                           key={util.utility || idx}
-                          className="grid grid-cols-1 md:grid-cols-5 gap-x-3 gap-y-2 items-end p-2.5 bg-white border border-slate-200"
+                          className="p-2.5 bg-white border border-slate-200"
                         >
-                          <div>
-                            <MilikSelect
-                              label="Utility Type"
-                              placeholder="Select"
-                              items={fullUtilityOptions}
-                              value={util.utility}
-                              onChange={(val) => updateAdditionalUtility(idx, "utility", val)}
-                              getLabel={(x) => x}
-                              getValue={(x) => x}
-                              disabled={!canSaveTenant || loading || tenantLoading}
-                            />
-                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-5 gap-x-3 gap-y-2 items-end">
+                            <div>
+                              <MilikSelect
+                                label="Utility Type"
+                                placeholder="Select"
+                                items={fullUtilityOptions}
+                                value={util.utility}
+                                onChange={(val) => updateAdditionalUtility(idx, "utility", val)}
+                                getLabel={(x) => x}
+                                getValue={(x) => x}
+                                disabled={!canSaveTenant || loading || tenantLoading}
+                              />
+                            </div>
 
-                          <div>
-                            <label className={labelClass}>Charge (Ksh)</label>
-                            <CurrencyInput
-                              value={util.unitCharge}
-                              onChange={(e) =>
-                                updateAdditionalUtility(idx, "unitCharge", e.target.value)
-                              }
-                              inputClassName={inputClass().replace("px-2.5", "pl-10 pr-2.5")}
-                            />
-                          </div>
+                            <div>
+                              <label className={labelClass}>Charge (Ksh)</label>
+                              <CurrencyInput
+                                value={util.unitCharge}
+                                onChange={(e) =>
+                                  updateAdditionalUtility(idx, "unitCharge", e.target.value)
+                                }
+                                inputClassName={inputClass().replace("px-2.5", "pl-10 pr-2.5")}
+                              />
+                            </div>
 
-                          <div className="md:col-span-2">
-                            <label className={labelClass}>Included?</label>
-                            <div className="h-10 flex items-center">
-                              <label className="inline-flex items-center gap-2 text-sm text-slate-700 font-medium">
-                                <input
-                                  type="checkbox"
-                                  checked={!!util.isIncluded}
-                                  onChange={(e) =>
-                                    updateAdditionalUtility(idx, "isIncluded", e.target.checked)
-                                  }
-                                  className="rounded border-slate-300 text-[#0B3B2E] focus:ring-[#0B3B2E]/30"
-                                />
-                                Included in rent
-                              </label>
+                            <div className="md:col-span-2">
+                              <label className={labelClass}>Included?</label>
+                              <div className="h-7 flex items-center">
+                                <label className="inline-flex items-center gap-2 text-sm text-slate-700 font-medium">
+                                  <input
+                                    type="checkbox"
+                                    checked={!!util.isIncluded}
+                                    onChange={(e) =>
+                                      updateAdditionalUtility(idx, "isIncluded", e.target.checked)
+                                    }
+                                    className="border-slate-300 text-[#0B3B2E] focus:ring-[#0B3B2E]/30"
+                                  />
+                                  Included in rent
+                                </label>
+                              </div>
+                            </div>
+
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => removeAdditionalUtility(idx)}
+                                className="h-7 px-2 text-xs font-bold text-red-600 hover:underline flex items-center justify-center gap-1"
+                              >
+                                <FaTrash /> Remove
+                              </button>
                             </div>
                           </div>
 
-                          <div>
-                            <button
-                              type="button"
-                              onClick={() => removeAdditionalUtility(idx)}
-                              className="h-7 px-2 text-xs font-bold text-red-600 hover:underline flex items-center justify-center gap-1"
-                            >
-                              <FaTrash /> Remove
-                            </button>
-                          </div>
+                          {/* Recurring vs one-time — irrelevant for an "Incl. in rent" row, since that's never billed separately either way */}
+                          {!util.isIncluded && (
+                            <div className="mt-2 flex items-center gap-1.5">
+                              <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Billing:</span>
+                              <div className="flex h-6 overflow-hidden border border-slate-300">
+                                <button type="button" onClick={() => updateAdditionalUtility(idx, "chargeMode", "recurring")}
+                                  className={`px-2 text-[10px] font-black transition-colors ${util.chargeMode !== "one_time" ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
+                                  Recurring
+                                </button>
+                                <button type="button" onClick={() => updateAdditionalUtility(idx, "chargeMode", "one_time")}
+                                  className={`border-l border-slate-300 px-2 text-[10px] font-black transition-colors ${util.chargeMode === "one_time" ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
+                                  One-Time
+                                </button>
+                              </div>
+                              <span className="text-[10px] text-slate-400">
+                                {util.chargeMode === "one_time"
+                                  ? `Charged once, immediately on ${isEditMode ? "save" : `${termTenant.toLowerCase()} creation`}`
+                                  : "Billed every billing cycle alongside rent"}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>

@@ -10,6 +10,7 @@ import {
   createTestCompany,
   createTestChartOfAccounts,
   createTestCompanySettings,
+  createTestTenant,
   createTestLease,
   createTestUser,
 } from "../test/factories.js";
@@ -110,4 +111,62 @@ describe("processAutoRentInvoices", () => {
     const afterManualBooking = await TenantInvoice.find({ tenant: tenant._id, business: company._id }).lean();
     expect(afterManualBooking).toHaveLength(1);
   }, 30000);
+
+  it("also bills each tenant's recurring utilities, on the same cadence as rent, skipping isIncluded/zero rows", async () => {
+    const company = await createTestCompany();
+    await createTestChartOfAccounts(company._id);
+    await createTestCompanySettings({ company, autoInvoicing: { enabled: true, billingDay: 1 } });
+
+    const { tenant, unit } = await createTestTenant({
+      company,
+      utilities: [
+        { utility: "Garbage", utilityLabel: "Garbage", unitCharge: 500, isIncluded: false },
+        { utility: "Security", utilityLabel: "Security (incl. in rent)", unitCharge: 300, isIncluded: true }, // bundled — must NOT be billed
+        { utility: "Parking", utilityLabel: "Parking", unitCharge: 0, isIncluded: false }, // zero charge — must NOT be billed
+      ],
+    });
+    await createTestLease({ tenant, unit, company, rentAmount: 20000, autoInvoice: true, status: "active" });
+
+    const result = await processAutoRentInvoices(company._id, new Date(), { forceRun: true });
+    expect(result[0].created).toBe(2); // 1 rent + 1 utility (Garbage only)
+
+    const invoices = await TenantInvoice.find({ tenant: tenant._id, business: company._id }).lean();
+    expect(invoices).toHaveLength(2);
+    const utilityInvoice = invoices.find((inv) => inv.category === "UTILITY_CHARGE");
+    expect(utilityInvoice).toBeTruthy();
+    expect(utilityInvoice.amount).toBe(500);
+    expect(utilityInvoice.metadata?.utilityType).toBe("Garbage");
+  });
+
+  // Regression test: a tenant pre-registered for a future move-in (AddTenant.jsx's move-in
+  // date picker allows a future date, and the lease it creates is "active" immediately —
+  // models/Lease.js:103) must not be charged rent for a calendar month before their tenancy
+  // actually starts. isBillingMonth() used to short-circuit "true" for every monthly lease
+  // with no check against the lease's own startDate at all.
+  it("does not invoice a monthly lease for a month before its own startDate", async () => {
+    const company = await createTestCompany();
+    await createTestChartOfAccounts(company._id);
+    await createTestCompanySettings({ company, autoInvoicing: { enabled: true, billingDay: 1 } });
+
+    const now = new Date();
+    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 12, 0, 0));
+    // Lease starts NEXT month — tenant signed up in advance for a future move-in.
+    const futureStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1));
+    const { tenant } = await createTestLease({
+      company,
+      startDate: futureStart,
+      rentAmount: 25000,
+      autoInvoice: true,
+      status: "active",
+    });
+
+    const result = await processAutoRentInvoices(company._id, today, { forceRun: true });
+
+    expect(result[0].created).toBe(0);
+    expect(result[0].skipped).toBe(1);
+    expect(result[0].skipReasons.notBillingMonth).toBe(1);
+
+    const invoices = await TenantInvoice.find({ tenant: tenant._id, business: company._id }).lean();
+    expect(invoices).toHaveLength(0);
+  });
 });

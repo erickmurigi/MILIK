@@ -246,6 +246,19 @@ const RentPaymentSchema = new mongoose.Schema(
     // The landlord statement this money was passed on with, and the one that took it back if the payment bounced
     landlordStatement: { type: mongoose.Schema.Types.ObjectId, ref: "ProcessedStatement", default: null },
     landlordStatementReturned: { type: mongoose.Schema.Types.ObjectId, ref: "ProcessedStatement", default: null },
+    // Moved to other bills after that: what the landlord was paid for, until a statement (settledBy) puts it right
+    landlordMoves: {
+      type: [{
+        _id: false,
+        allocations: [mongoose.Schema.Types.Mixed],
+        allocationSummary: mongoose.Schema.Types.Mixed,
+        paymentType: String,
+        unit: mongoose.Schema.Types.ObjectId,
+        from: mongoose.Schema.Types.ObjectId,
+        settledBy: { type: mongoose.Schema.Types.ObjectId, default: null },
+      }],
+      default: undefined,
+    },
     postingStatus: {
       type: String,
       enum: ["unposted", "posted", "failed", "reversed", "not_applicable"], // not_applicable: property kept off the books

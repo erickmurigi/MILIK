@@ -7,7 +7,11 @@ const RentReviewRecordSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, trim: true },
     reviewType: { type: String, enum: ["review", "escalation"], default: "review" },
-    type: { type: String, enum: ["percentage", "amount"], default: "percentage" },
+    type: { type: String, enum: ["percentage", "amount", "fixed_rent"], default: "percentage" },
+    // "decrease" only has meaning for percentage/amount — fixed_rent sets an absolute
+    // value and ignores this, same as computeNewRent (client) / applyOneReviewRecord
+    // (server, services/rentEscalationService.js) both already do.
+    direction: { type: String, enum: ["increase", "decrease"], default: "increase" },
     value: { type: Number, default: 0, min: 0 },
     frequency: { type: String, trim: true, default: "yearly" },
     effectiveDate: { type: Date, required: true },
@@ -194,9 +198,12 @@ LeaseSchema.pre("validate", function normalizeLease(next) {
           reviewType: ["review", "escalation"].includes(String(item.reviewType || "").trim().toLowerCase())
             ? String(item.reviewType || "").trim().toLowerCase()
             : "review",
-          type: ["percentage", "amount"].includes(String(item.type || "").trim().toLowerCase())
+          type: ["percentage", "amount", "fixed_rent"].includes(String(item.type || "").trim().toLowerCase())
             ? String(item.type || "").trim().toLowerCase()
             : "percentage",
+          direction: ["increase", "decrease"].includes(String(item.direction || "").trim().toLowerCase())
+            ? String(item.direction || "").trim().toLowerCase()
+            : "increase",
           value: Number(item.value || 0),
           frequency: String(item.frequency || "yearly").trim().toLowerCase() || "yearly",
           effectiveDate: new Date(item.effectiveDate),

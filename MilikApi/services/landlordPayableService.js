@@ -1,10 +1,12 @@
 // What the company owes a landlord, kept the same in the books (2110) and on the processed statements.
 import mongoose from "mongoose";
+import AuditLog from "../models/AuditLog.js";
 import FinancialLedgerEntry from "../models/FinancialLedgerEntry.js";
 import ProcessedStatement from "../models/ProcessedStatement.js";
 import Property from "../models/Property.js";
 import RentPayment from "../models/RentPayment.js";
 import Unit from "../models/Unit.js";
+import { createError } from "../utils/error.js";
 import { round2 } from "../utils/math.js";
 import { aggregateChartOfAccountBalances } from "./chartAccountAggregationService.js";
 import { creditExpr, debitExpr } from "./ledgerExpressions.js";
@@ -99,15 +101,77 @@ export const carryBalanceForward = async ({ fromStatementId, toStatement }) => {
   await previous.save();
 };
 
+const billedOn = (row) => new Date(row.invoiceDate || 0);
+const byBill = (rows) => {
+  const totals = new Map();
+  rows.filter((row) => row.invoice).forEach((row) => totals.set(String(row.invoice), round2((totals.get(String(row.invoice)) || 0) + Number(row.appliedAmount || 0))));
+  return totals;
+};
+
+/**
+ * Call before saving new allocations on a receipt. When the landlord was already paid on the old ones, keeps them so the
+ * next statement takes that money back and passes on the new use. `previous` is the receipt as it was (toObject()).
+ */
+export const rememberPassedOnMoney = async ({ payment, previous, session = null }) => {
+  if (!payment.isConfirmed || payment.reversalOf) return;
+  const unit = await Unit.findById(previous.unit).select("property").session(session).lean();
+  const statements = unit?.property
+    ? await ProcessedStatement.find({ business: payment.business, property: unit.property, status: { $ne: "reversed" } })
+        .select("cutoffAt periodEnd closedAt").sort({ cutoffAt: 1 }).session(session).lean()
+    : [];
+  if (!statements.length) return;
+  const cutoff = (statement) => new Date(statement.cutoffAt || statement.periodEnd);
+  const receivedOn = new Date(previous.bookingDate || previous.paymentDate);
+  // Older receipts don't name their statement
+  const settledBy = payment.landlordStatement ||
+    statements.find((s) => receivedOn <= cutoff(s) && new Date(payment.confirmedAt || 0) <= new Date(s.closedAt))?._id;
+  if (!settledBy) return;
+
+  if (String(payment.unit) !== String(previous.unit)) {
+    const target = await Unit.findById(payment.unit).select("property").session(session).lean();
+    if (String(target?.property) !== String(unit.property)) {
+      throw createError(400, "This payment was already passed on to the landlord of another property. Reverse the receipt and record it again instead.");
+    }
+  }
+
+  // Money held in advance and now used on a new month's bill is passed on with that month anyway
+  const before = byBill(previous.allocations || []);
+  const after = byBill(payment.allocations);
+  const lastCutoff = cutoff(statements[statements.length - 1]);
+  const takenAway = [...before].some(([bill, amount]) => (after.get(bill) || 0) < amount);
+  const usedOnSettledMonth = payment.allocations.some((row) =>
+    row.invoice && after.get(String(row.invoice)) > (before.get(String(row.invoice)) || 0) && billedOn(row) <= lastCutoff);
+  if (!takenAway && !usedOnSettledMonth) return;
+
+  payment.landlordStatement = settledBy;
+  if (payment.landlordMoves?.some((move) => !move.settledBy)) return; // moved again before the next statement
+  const { allocations = [], allocationSummary, paymentType } = previous;
+  payment.landlordMoves = [...(payment.landlordMoves || []), { allocations, allocationSummary, paymentType, unit: previous.unit, from: settledBy }];
+};
+
 /** Remembers which payments this statement passed on to the landlord, and which bounced ones it took back. */
 export const markReceiptsSettled = ({ statement, settled = [], returned = [] }) =>
   Promise.all([
     RentPayment.updateMany({ _id: { $in: settled } }, { $set: { landlordStatement: statement._id } }),
+    RentPayment.updateMany(
+      { _id: { $in: settled }, "landlordMoves.settledBy": null, "landlordMoves.0": { $exists: true } },
+      { $set: { "landlordMoves.$[move].settledBy": statement._id } },
+      { arrayFilters: [{ "move.settledBy": null }] },
+    ),
     RentPayment.updateMany({ _id: { $in: returned } }, { $set: { landlordStatementReturned: statement._id } }),
   ]);
 
 /** Undoes both when the statement is reversed. */
 export const releaseCarriedBalance = async (statement) => {
+  // Moved payments go back to the statement that first passed them on
+  const moved = await RentPayment.find({ business: statement.business, landlordStatement: statement._id, "landlordMoves.0": { $exists: true } });
+  for (const receipt of moved) {
+    const settled = receipt.landlordMoves.find((move) => String(move.settledBy) === String(statement._id));
+    receipt.landlordStatement = settled?.from || null;
+    if (settled) settled.settledBy = null;
+    else receipt.landlordMoves = receipt.landlordMoves.filter((move) => move.settledBy);
+    await receipt.save();
+  }
   await Promise.all(["landlordStatement", "landlordStatementReturned"].map((field) =>
     RentPayment.updateMany({ business: statement.business, [field]: statement._id }, { $set: { [field]: null } })));
   const previous = await ProcessedStatement.find({ business: statement.business, carriedTo: statement._id });
@@ -151,8 +215,8 @@ export const closeDoubleCountedBalances = async ({ business, apply = false }) =>
 };
 
 /**
- * Rent that older statements got wrong: recorded after its month was processed (never passed on), or reversed after the
- * landlord was paid (never taken back). Reads only. Amounts are the landlord's share, positive when they are owed.
+ * Rent that older statements got wrong: recorded after its month was processed, or paid in advance and billed after it (never
+ * passed on), or reversed after the landlord was paid (never taken back). Reads only. Amounts are the landlord's share, positive when they are owed.
  * `automatic` is put right by the property's next statement; `older` needs a person to settle.
  */
 export const findMissedLandlordMoney = async (business) => {
@@ -160,9 +224,10 @@ export const findMissedLandlordMoney = async (business) => {
     .select("property periodStart periodEnd cutoffAt closedAt").sort({ cutoffAt: 1 }).lean();
   const byProperty = new Map();
   statements.forEach((s) => byProperty.set(String(s.property), [...(byProperty.get(String(s.property)) || []), s]));
-  const [properties, units] = await Promise.all([
+  const [properties, units, advancesUsed] = await Promise.all([
     Property.find({ _id: { $in: [...byProperty.keys()] } }).select("propertyName commissionPercentage commissionPaymentMode commissionRecognitionBasis").lean(),
     Unit.find({ property: { $in: [...byProperty.keys()] } }).select("property").lean(),
+    AuditLog.find({ company: business, action: "prepayment_recognized", "metadata.billItemKey": { $ne: "deposit" } }).select("metadata createdAt").lean(),
   ]);
   const results = [];
   for (const property of properties) {
@@ -173,7 +238,7 @@ export const findMissedLandlordMoney = async (business) => {
     const receipts = await RentPayment.find({
       business, unit: { $in: units.filter((u) => String(u.property) === String(property._id)).map((u) => u._id) },
       ledgerType: "receipts", isConfirmed: true, isCancelled: { $ne: true }, reversalOf: null, paidDirectToLandlord: { $ne: true }, "metadata.isTakeOnBalance": { $ne: true },
-    }).select("paymentDate bookingDate confirmedAt isReversed reversedAt landlordStatement landlordStatementReturned allocations").lean();
+    }).select("paymentDate bookingDate confirmedAt isReversed reversedAt landlordStatement landlordStatementReturned landlordMoves allocations").lean();
 
     const row = { property: property.propertyName, automatic: 0, older: 0 };
     for (const receipt of receipts) {
@@ -181,6 +246,11 @@ export const findMissedLandlordMoney = async (business) => {
       const statement = closed.find((s) => date >= s.periodStart && date <= new Date(s.cutoffAt || s.periodEnd));
       if (!statement) continue;
       const counted = Boolean(receipt.landlordStatement) || new Date(receipt.confirmedAt || 0) <= new Date(statement.closedAt);
+      if (counted && !receipt.isReversed && !receipt.landlordMoves?.length) {
+        const billedLate = advancesUsed.filter(({ metadata, createdAt }) => metadata.receiptId === String(receipt._id) && createdAt > statement.closedAt &&
+          closed.some((s) => new Date(metadata.invoiceDate) <= new Date(s.cutoffAt || s.periodEnd) && createdAt > s.closedAt));
+        row.older += billedLate.reduce((sum, { metadata }) => sum + Number(metadata.amount || 0), 0) * share;
+      }
       const missed = !receipt.isReversed && !counted;
       const notTakenBack = receipt.isReversed && counted && !receipt.landlordStatementReturned && new Date(receipt.reversedAt) > new Date(statement.closedAt);
       if (!missed && !notTakenBack) continue;

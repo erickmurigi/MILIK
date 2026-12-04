@@ -32,6 +32,7 @@ import {
   getTenantStatementBundle,
   updateLease,
   updateLeaseReviews,
+  applyLeaseReviewNow,
   sendCommunicationMessage,
 } from "../../redux/apiCalls";
 import { deleteTenantInvoicesBatch } from "../../redux/invoiceApi";
@@ -80,14 +81,6 @@ const computeNewRent = (current, type, value, direction = "increase") => {
   const sign = direction === "decrease" ? -1 : 1;
   if (type === "percentage") return Math.max(0, Math.round(current * (1 + sign * v / 100)));
   return Math.max(0, Math.round(current + sign * v));
-};
-
-const computeNextDate = (dateStr, frequency) => {
-  const d = new Date(dateStr);
-  if (frequency === "quarterly") d.setMonth(d.getMonth() + 3);
-  else if (frequency === "biannual") d.setMonth(d.getMonth() + 6);
-  else d.setFullYear(d.getFullYear() + 1);
-  return d.toISOString().slice(0, 10);
 };
 
 const formatFrequency = (frequency) => {
@@ -2653,6 +2646,12 @@ const TenantStatement = () => {
       if (saved && editingReviewId === reviewId) resetReviewForm();
     };
 
+    // Calls the real backend endpoint (services/rentEscalationService.js), which recomputes the
+    // adjustment off the lease's actual CURRENT rentAmount and updates rentAmount itself — the
+    // field auto-invoicing and the billing schedule both read. The previous version of this
+    // function only flipped the record's own status to "Applied" locally and wrote a per-period
+    // override into billingScheduleAdjustments, a field nothing in the invoicing engine ever
+    // reads back — it looked like it worked but never actually changed what a tenant got billed.
     const handleApplyReview = async (reviewId) => {
       const target = computedRows.find((record) => record.id === reviewId);
       if (!target) {
@@ -2663,97 +2662,27 @@ const TenantStatement = () => {
         toast.info("This review has already been applied.");
         return;
       }
-
-      const effectiveDate = new Date(target.effectiveDate);
-      if (Number.isNaN(effectiveDate.getTime())) {
-        toast.error("Review effective date is invalid.");
+      const targetLeaseId = safeId(tenantLease?._id);
+      if (!targetLeaseId) {
+        toast.error("No lease record found for this tenant.");
         return;
       }
 
-      const nextRecords = reviewRecords.map((record) =>
-        record.id === reviewId
-          ? {
-              ...record,
-              status: "Applied",
-              appliedAt: new Date().toISOString(),
-              previousRent: Number(target.previousRent || baseRent),
-              resultingRent: Number(target.resultingRent || baseRent),
-              updatedAt: new Date().toISOString(),
-            }
-          : record
-      );
-
-      const nextAdjustments = [...(Array.isArray(localBillingScheduleAdjustments) ? localBillingScheduleAdjustments : [])];
-      const adjustmentIndexByKey = new Map(nextAdjustments.map((item, index) => [String(item?.periodKey || ""), index]));
-
-      (billingScheduleData || []).forEach((row) => {
-        const rowPeriodStart = row?.fromRaw ? new Date(row.fromRaw) : null;
-        if (!row?.periodKey || !rowPeriodStart || Number.isNaN(rowPeriodStart.getTime())) return;
-        if (rowPeriodStart < effectiveDate) return;
-        if (String(row?.booked || "").toLowerCase() === "yes") return;
-        if (String(row?.frozen || "").toLowerCase() === "yes") return;
-
-        const existingIndex = adjustmentIndexByKey.get(String(row.periodKey));
-        const existing = existingIndex >= 0 ? nextAdjustments[existingIndex] : { periodKey: row.periodKey };
-        const nextRow = {
-          ...existing,
-          periodKey: row.periodKey,
-          fromDate: row.fromRaw,
-          toDate: row.toRaw,
-          rentAmount: Number(target.resultingRent || row.rent || 0),
-          utilityAmount: Number(existing?.utilityAmount ?? row.utility ?? 0),
-          utilityNames: Array.isArray(existing?.utilityNames) && existing.utilityNames.length > 0
-            ? existing.utilityNames
-            : Array.isArray(row?.utilityNames)
-            ? row.utilityNames
-            : [],
-          status: String(existing?.status || "active") === "deleted" ? "active" : String(existing?.status || "active"),
-          note: existing?.note || `Rent review applied effective ${row.from}`,
-          updatedAt: new Date().toISOString(),
-        };
-
-        if (existingIndex >= 0) {
-          nextAdjustments[existingIndex] = nextRow;
-        } else {
-          nextAdjustments.push(nextRow);
-          adjustmentIndexByKey.set(String(row.periodKey), nextAdjustments.length - 1);
-        }
-      });
-
-      // Auto-schedule next recurrence for recurring reviews
-      let finalRecords = nextRecords;
-      if (target.frequency && target.frequency !== "once") {
-        const nextDate = computeNextDate(target.effectiveDate, target.frequency);
-        const nextResultingRent = computeNewRent(target.resultingRent, target.type, target.value, target.direction || "increase");
-        const alreadyExists = nextRecords.some((r) => r.effectiveDate === nextDate && r.type === target.type && r.value === target.value);
-        if (!alreadyExists) {
-          const ts = new Date().toISOString();
-          finalRecords = [
-            ...nextRecords,
-            {
-              id: `REV-${Date.now()}`,
-              reviewType: target.reviewType || "escalation",
-              type: target.type,
-              direction: target.direction || "increase",
-              value: target.value,
-              frequency: target.frequency,
-              effectiveDate: nextDate,
-              note: `Auto-scheduled (${target.frequency}) from ${fmtDate(target.effectiveDate)}`,
-              status: "Scheduled",
-              previousRent: target.resultingRent,
-              resultingRent: nextResultingRent,
-              createdAt: ts,
-              updatedAt: ts,
-            },
-          ];
-        }
+      setReviewSaving(true);
+      try {
+        await applyLeaseReviewNow(targetLeaseId, reviewId);
+        if (currentCompany?._id) await getLeases(dispatch, currentCompany._id, null, tenantId);
+        toast.success(
+          target.frequency && target.frequency !== "once"
+            ? "Review applied — next recurrence scheduled"
+            : "Review applied — rent updated"
+        );
+        setPendingNoticeReview({ ...target, status: "Applied" });
+      } catch (error) {
+        toast.error(error?.response?.data?.message || error?.message || "Failed to apply review");
+      } finally {
+        setReviewSaving(false);
       }
-
-      await persistRentReviewRecords(finalRecords, nextAdjustments,
-        target.frequency && target.frequency !== "once"
-          ? "Review applied — next recurrence scheduled"
-          : "Review applied and future billing periods updated"
-      );
     };
 
     const handleSendNotice = async (review) => {
@@ -2801,23 +2730,21 @@ const TenantStatement = () => {
         {(() => {
           const overdueCount = pendingRecords.filter((r) => new Date(r.effectiveDate) < today).length;
           const kpis = [
-            { label: "Base Rent",             value: fmtMoney(baseRent),            border: "border-slate-200",  bg: "bg-white",         text: "text-slate-900"  },
-            { label: "Current Effective Rent", value: fmtMoney(currentEffectiveRent),border: "border-[#0B3B2E]", bg: "bg-[#EDF5F1]",     text: "text-[#0B3B2E]" },
+            { label: "Base Rent",             value: fmtMoney(baseRent) },
+            { label: "Current Effective Rent", value: fmtMoney(currentEffectiveRent) },
             {
               label: overdueCount > 0 ? `Pending (${overdueCount} Overdue)` : "Pending Reviews",
               value: pendingRecords.length,
-              border: overdueCount > 0 ? "border-red-300" : "border-blue-200",
-              bg: overdueCount > 0 ? "bg-red-50" : "bg-blue-50",
-              text: overdueCount > 0 ? "text-red-700" : "text-blue-800",
+              text: overdueCount > 0 ? "text-red-700" : "text-slate-900", // overdue is a real status, not decoration
             },
-            { label: "Projected Next Rent", value: fmtMoney(projectedRent), border: "border-orange-200", bg: "bg-orange-50", text: "text-orange-800" },
+            { label: "Projected Next Rent", value: fmtMoney(projectedRent) },
           ];
           return (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {kpis.map(({ label, value, border, bg, text }) => (
-                <div key={label} className={`border px-4 py-3 shadow-sm ${border} ${bg}`}>
-                  <div className={`text-[10px] font-black uppercase tracking-widest opacity-70 ${text}`}>{label}</div>
-                  <div className={`mt-0.5 text-sm font-extrabold ${text}`}>{value}</div>
+              {kpis.map(({ label, value, text }) => (
+                <div key={label} className="border border-slate-200 bg-white px-4 py-3">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">{label}</div>
+                  <div className={`mt-0.5 text-sm font-extrabold ${text || "text-slate-900"}`}>{value}</div>
                 </div>
               ))}
             </div>
@@ -2893,18 +2820,18 @@ const TenantStatement = () => {
                   <div className="flex overflow-hidden border border-slate-200">
                     <button type="button"
                       onClick={() => setReviewForm((p) => ({ ...p, reviewType: "escalation", direction: "increase", type: p.type === "fixed_rent" ? "percentage" : p.type, frequency: p.frequency === "once" ? "yearly" : p.frequency }))}
-                      className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-black transition-colors ${isEscalation ? "bg-blue-600 text-white" : "bg-white text-slate-500 hover:bg-blue-50"}`}>
+                      className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-black transition-colors ${isEscalation ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
                       <div className="flex items-center gap-1"><FaChartLine size={9} /> Escalation</div>
-                      <span className={`font-normal ${isEscalation ? "text-blue-200" : "text-slate-400"}`}>Predetermined — lease clause</span>
+                      <span className={`font-normal ${isEscalation ? "text-white/70" : "text-slate-400"}`}>Predetermined — lease clause</span>
                     </button>
                     <button type="button"
                       onClick={() => setReviewForm((p) => ({ ...p, reviewType: "review", frequency: "once" }))}
-                      className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-black transition-colors border-l border-slate-200 ${!isEscalation ? "bg-amber-500 text-white" : "bg-white text-slate-500 hover:bg-amber-50"}`}>
+                      className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-black transition-colors border-l border-slate-200 ${!isEscalation ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
                       <div className="flex items-center gap-1"><FaSearch size={9} /> Review</div>
-                      <span className={`font-normal ${!isEscalation ? "text-amber-100" : "text-slate-400"}`}>Discretionary — market assessed</span>
+                      <span className={`font-normal ${!isEscalation ? "text-white/70" : "text-slate-400"}`}>Discretionary — market assessed</span>
                     </button>
                   </div>
-                  <p className={`mt-1 text-[10px] ${isEscalation ? "text-blue-600" : "text-amber-600"}`}>
+                  <p className="mt-1 text-[10px] text-slate-500">
                     {isEscalation
                       ? "Automatic increase on a fixed schedule. Recurs automatically when applied."
                       : "Negotiated adjustment — can increase, decrease, or set a new fixed rent."}
@@ -2924,7 +2851,7 @@ const TenantStatement = () => {
                         { value: "amount", label: "By Amount (KES)" },
                         ...(!isEscalation ? [{ value: "fixed_rent", label: "Set Fixed Rent" }] : []),
                       ]}
-                      size="md"
+                      size="sm"
                     />
                   </div>
 
@@ -2935,12 +2862,12 @@ const TenantStatement = () => {
                       <div className="flex h-7 overflow-hidden border border-slate-300">
                         <button type="button"
                           onClick={() => setReviewForm((p) => ({ ...p, direction: "increase" }))}
-                          className={`flex flex-1 items-center justify-center gap-1 text-[10px] font-black transition-colors ${!isFormDecrease ? "bg-emerald-600 text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
+                          className={`flex flex-1 items-center justify-center gap-1 text-[10px] font-black transition-colors ${!isFormDecrease ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
                           <FaArrowUp size={8} /> Increase
                         </button>
                         <button type="button"
                           onClick={() => setReviewForm((p) => ({ ...p, direction: "decrease" }))}
-                          className={`flex flex-1 items-center justify-center gap-1 text-[10px] font-black transition-colors border-l border-slate-300 ${isFormDecrease ? "bg-red-500 text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
+                          className={`flex flex-1 items-center justify-center gap-1 text-[10px] font-black transition-colors border-l border-slate-300 ${isFormDecrease ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
                           <FaArrowDown size={8} /> Decrease
                         </button>
                       </div>
@@ -2948,7 +2875,7 @@ const TenantStatement = () => {
                   ) : isEscalation ? (
                     <div>
                       <label className={reviewLabelCls}>Direction</label>
-                      <div className="flex h-7 items-center gap-1.5 border border-blue-200 bg-blue-50 px-2 text-[10px] font-black text-blue-700">
+                      <div className="flex h-7 items-center gap-1.5 border border-slate-200 bg-slate-50 px-2 text-[10px] font-black text-slate-600">
                         <FaArrowUp size={8} /> Always Increase
                       </div>
                     </div>
@@ -2976,7 +2903,7 @@ const TenantStatement = () => {
                         ? [{ value: "yearly", label: "Yearly" }, { value: "biannual", label: "Bi-Annual" }, { value: "quarterly", label: "Quarterly" }]
                         : [{ value: "once", label: "One-Off" }, { value: "yearly", label: "Yearly" }, { value: "biannual", label: "Bi-Annual" }, { value: "quarterly", label: "Quarterly" }]
                       }
-                      size="md"
+                      size="sm"
                     />
                   </div>
 
@@ -2988,10 +2915,10 @@ const TenantStatement = () => {
                       className={reviewInputCls} />
                   </div>
 
-                  {/* Preview */}
+                  {/* Preview — plain, not a colored box: a computed value, not a blocking warning */}
                   <div>
                     <label className={reviewLabelCls}>New Rent</label>
-                    <div className={`flex h-7 items-center border px-2 text-xs font-black ${isFormDecrease && !isFormFixed ? "border-red-300 bg-red-50 text-red-700" : "border-[#0B3B2E] bg-[#EDF5F1] text-[#0B3B2E]"}`}>
+                    <div className={`flex h-7 items-center border border-slate-300 bg-white px-2 text-xs font-black ${isFormDecrease && !isFormFixed ? "text-red-700" : "text-slate-900"}`}>
                       {fmtMoney(previewRent)}
                     </div>
                   </div>
@@ -2999,7 +2926,7 @@ const TenantStatement = () => {
                   {/* Change */}
                   <div>
                     <label className={reviewLabelCls}>Change</label>
-                    <div className={`flex h-7 items-center gap-1 border px-2 text-xs font-black ${isFormDecrease && !isFormFixed ? "border-red-200 bg-red-50 text-red-600" : "border-orange-200 bg-orange-50 text-orange-700"}`}>
+                    <div className={`flex h-7 items-center gap-1 border border-slate-300 bg-white px-2 text-xs font-black ${isFormDecrease && !isFormFixed ? "text-red-600" : "text-slate-700"}`}>
                       {isFormFixed
                         ? <><FaLock size={8} /> Fixed</>
                         : isFormDecrease

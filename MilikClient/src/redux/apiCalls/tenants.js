@@ -70,6 +70,14 @@ export const updateTenant = async (dispatch, id, tenantData) => {
   }
 };
 
+// Charge one or more tenants a utility ONCE, right now — creates a real UTILITY_CHARGE invoice
+// immediately for each tenant. The "recurring" counterpart is just a plain updateTenant(utilities)
+// call (unchanged) — tenant.utilities is read every billing cycle by autoRentInvoicingService.js.
+export const chargeTenantUtilitiesNow = async ({ tenantIds, utility, utilityLabel, unitCharge, note }) => {
+  const res = await adminRequests.post(`/tenants/utilities/charge-now`, { tenantIds, utility, utilityLabel, unitCharge, note });
+  return res.data;
+};
+
 // Delete tenant
 export const deleteTenant = async (dispatch, id) => {
   dispatch(deleteTenantStart());

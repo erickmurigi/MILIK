@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { createLease, renewLease, updateLease } from "./lease.js";
+import { createLease, renewLease, updateLease, applyLeaseReviewNow } from "./lease.js";
 import { callController } from "../../test/callController.js";
 import Lease from "../../models/Lease.js";
 import {
   createTestTenant,
   createTestUser,
+  createTestLease,
 } from "../../test/factories.js";
 
 describe("createLease", () => {
@@ -105,5 +106,65 @@ describe("updateLease termination", () => {
     expect(payload.status).toBe("terminated");
     expect(payload.terminationReason).toBe("Tenant moved out");
     expect(payload.terminatedAt).toBeTruthy();
+  });
+});
+
+describe("applyLeaseReviewNow", () => {
+  it("applies a due review on demand instead of waiting for the nightly cron", async () => {
+    const today = new Date();
+    const dueDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const { lease, company } = await createTestLease({
+      rentAmount: 12000,
+      rentReviewRecords: [{
+        id: "REV-NOW", reviewType: "review", type: "amount", direction: "increase",
+        value: 500, frequency: "once", effectiveDate: dueDate, status: "Scheduled",
+      }],
+    });
+    const user = await createTestUser({ company });
+
+    const { statusCode, payload } = await callController(applyLeaseReviewNow, {
+      params: { id: String(lease._id), reviewId: "REV-NOW" },
+      user,
+    });
+
+    expect(statusCode).toBe(200);
+    expect(payload.rentAmount).toBe(12500);
+    expect(payload.rentReviewRecords.find((r) => r.id === "REV-NOW").status).toBe("Applied");
+  });
+
+  it("rejects applying a review before its own effective date", async () => {
+    const today = new Date();
+    const futureDate = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    const { lease, company } = await createTestLease({
+      rentAmount: 12000,
+      rentReviewRecords: [{
+        id: "REV-FUTURE", reviewType: "review", type: "amount", direction: "increase",
+        value: 500, frequency: "once", effectiveDate: futureDate, status: "Scheduled",
+      }],
+    });
+    const user = await createTestUser({ company });
+
+    await expect(
+      callController(applyLeaseReviewNow, { params: { id: String(lease._id), reviewId: "REV-FUTURE" }, user })
+    ).rejects.toThrow(/not yet due/i);
+
+    const unchanged = await Lease.findById(lease._id).lean();
+    expect(unchanged.rentAmount).toBe(12000);
+  });
+
+  it("rejects re-applying an already-applied review", async () => {
+    const { lease, company } = await createTestLease({
+      rentAmount: 12000,
+      rentReviewRecords: [{
+        id: "REV-DONE", reviewType: "review", type: "amount", direction: "increase",
+        value: 500, frequency: "once", effectiveDate: new Date(), status: "Applied",
+        previousRent: 11500, resultingRent: 12000, appliedAt: new Date(),
+      }],
+    });
+    const user = await createTestUser({ company });
+
+    await expect(
+      callController(applyLeaseReviewNow, { params: { id: String(lease._id), reviewId: "REV-DONE" }, user })
+    ).rejects.toThrow(/applied/i);
   });
 });

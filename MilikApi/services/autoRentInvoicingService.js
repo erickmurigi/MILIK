@@ -47,16 +47,21 @@ const resolveTargetMonth = (daysInAdvance, today = new Date()) => {
 };
 
 // Returns true when (targetYear, targetMonth) is a billing month for this lease.
-// Monthly leases always return true.
+// Monthly leases bill every month FROM the lease's start month onward.
 // Non-monthly leases (quarterly = 3 months, semi-annual = 6, annual = 12) only bill
 // in months that are a multiple of durationInMonths away from the lease start month.
+// A target month before the lease's own start month is never a billing month for
+// either case — a lease pre-registered for a future move-in (startDate in the future,
+// but status already "active", which AddTenant.jsx's move-in date picker allows) must
+// not be charged rent for a month before its tenancy actually begins.
 const isBillingMonth = (leaseStartDate, durationInMonths, targetYear, targetMonth) => {
-  if (!durationInMonths || durationInMonths <= 1) return true; // monthly
   const start = new Date(leaseStartDate);
-  if (isNaN(start.getTime())) return true; // no start date — default to always bill
+  if (isNaN(start.getTime())) return true; // no usable start date — default to always bill
   const monthsElapsed =
     (targetYear - start.getFullYear()) * 12 + (targetMonth - start.getMonth());
-  return monthsElapsed >= 0 && monthsElapsed % durationInMonths === 0;
+  if (monthsElapsed < 0) return false; // lease hasn't started yet as of the target billing month
+  if (!durationInMonths || durationInMonths <= 1) return true; // monthly
+  return monthsElapsed % durationInMonths === 0;
 };
 
 // Build a human-readable period label based on target month and duration.
@@ -130,13 +135,16 @@ const processCompany = async (businessId, settings, billingPeriods, today, force
     ]));
   }
 
-  // Batch-load tenant contact info when notifications are enabled
+  // Batch-load tenant contact info + each tenant's recurring utility rows (the latter unconditionally
+  // — utilities piggyback on the same billing-day run rent does, whether or not notifications
+  // are on). One-time utility charges are a separate, immediate action (chargeTenantUtilitiesNow
+  // in controllers/propertyController/tenants.js) and never land here at all.
   let tenantMap = new Map();
-  if (notifyTenants && notifyChannel && notifyChannel !== "none") {
+  {
     const tenantIds = activeLeases.filter((l) => l.tenant).map((l) => String(l.tenant));
     if (tenantIds.length) {
       const tenants = await Tenant.find({ _id: { $in: tenantIds }, business: toObjectId(String(businessId)) })
-        .select("name phone email")
+        .select("name phone email utilities")
         .lean();
       tenantMap = new Map(tenants.map((t) => [String(t._id), t]));
     }
@@ -144,6 +152,11 @@ const processCompany = async (businessId, settings, billingPeriods, today, force
 
   let created = 0;
   let skipped = 0;
+  // Breaks the one generic "skipped" counter down by cause, so a persistent data problem
+  // (e.g. a unit with no property reference) is visible in the run summary instead of being
+  // indistinguishable from the normal, expected "not this lease's billing month" skip every
+  // other lease produces most months.
+  const skipReasons = { missingData: 0, missingProperty: 0, notBillingMonth: 0, duplicate: 0 };
   const errors = [];
   const notificationQueue = [];
   const touchedTenantIds = new Set();
@@ -183,11 +196,14 @@ const processCompany = async (businessId, settings, billingPeriods, today, force
     await Promise.all(activeLeases.slice(i, i + CHUNK_SIZE).map(async (lease) => {
       if (!lease.tenant || !lease.unit || Number(lease.rentAmount || 0) <= 0) {
         skipped++;
+        skipReasons.missingData++;
         return;
       }
       const unitInfo = unitMap.get(String(lease.unit));
       if (!unitInfo?.property) {
         skipped++;
+        skipReasons.missingProperty++;
+        console.error(`[AutoInvoicing] lease ${lease._id} skipped: unit ${lease.unit} has no linked property`);
         return;
       }
 
@@ -195,9 +211,11 @@ const processCompany = async (businessId, settings, billingPeriods, today, force
       const periodRecord = resolveBillingPeriodFromSettings(billingPeriods, lease.billingPeriodKey || "monthly");
       const durationInMonths = Math.max(1, Number(periodRecord?.durationInMonths || 1));
 
-      // Skip if this month is not a billing month for this lease's cycle
+      // Skip if this month is not a billing month for this lease's cycle (includes a lease
+      // pre-registered for a future move-in whose start month hasn't arrived yet).
       if (!isBillingMonth(lease.startDate, durationInMonths, targetYear, targetMonth)) {
         skipped++;
+        skipReasons.notBillingMonth++;
         return;
       }
 
@@ -228,6 +246,12 @@ const processCompany = async (businessId, settings, billingPeriods, today, force
       const periodKey = occurrenceStart
         ? buildSchedulePeriodKey({ startDate: occurrenceStart, billingPeriodKey: periodRecord?.key || "monthly" })
         : "";
+      if (!periodKey) {
+        // Falls back to the older, looser key format below — this is the exact key mismatch
+        // that caused the GLR double-booking incident, so it should never be silent when it
+        // happens. Legitimate cause today: a lease with a missing/unparseable startDate.
+        console.error(`[AutoInvoicing] lease ${lease._id} could not resolve a canonical period — falling back to legacy idempotency key (check lease.startDate)`);
+      }
       const idempotencyKey = periodKey
         ? buildRecurringChargeIdempotencyKey({ tenantId: lease.tenant, unitId: lease.unit, category: "RENT_CHARGE", periodKey })
         : `auto_rent_${String(lease.tenant)}_${targetYear}_${String(targetMonth + 1).padStart(2, "0")}`;
@@ -279,8 +303,64 @@ const processCompany = async (businessId, settings, billingPeriods, today, force
       } catch (err) {
         if (/idempotencyKey|duplicate key/i.test(String(err?.message || ""))) {
           skipped++;
+          skipReasons.duplicate++;
         } else {
           errors.push({ leaseId: String(lease._id), message: err?.message || String(err) });
+        }
+      }
+
+      // Recurring utility charges — same billing-day/period/idempotency pattern as rent above,
+      // one UTILITY_CHARGE invoice per configured row. Independent of whether the rent invoice
+      // itself just succeeded or was skipped as a duplicate — a different idempotency key, so one
+      // never blocks the other. Rows marked isIncluded are bundled into rent and never billed
+      // separately; a one-time charge (chargeTenantUtilitiesNow) never reaches tenant.utilities at
+      // all, so this loop only ever sees genuinely recurring rows.
+      const tenantUtilities = tenantMap.get(String(lease.tenant))?.utilities || [];
+      for (const row of tenantUtilities) {
+        if (row.isIncluded) continue;
+        const utilityCharge = Number(row.unitCharge || 0);
+        if (utilityCharge <= 0) continue;
+        const utilityLabel = row.utilityLabel || row.utility || "Utility";
+        const utilityIdempotencyKey = periodKey
+          ? buildRecurringChargeIdempotencyKey({ tenantId: lease.tenant, unitId: lease.unit, category: "UTILITY_CHARGE", utilityType: row.utility || utilityLabel, periodKey })
+          : `auto_utility_${String(lease.tenant)}_${String(row.utility || utilityLabel)}_${targetYear}_${String(targetMonth + 1).padStart(2, "0")}`;
+        try {
+          const utilResult = await createTenantInvoiceRecord({
+            req: systemReq,
+            payload: {
+              business: String(businessId),
+              tenant: String(lease.tenant),
+              unit: String(lease.unit),
+              property: String(unitInfo.property),
+              category: "UTILITY_CHARGE",
+              amount: utilityCharge,
+              description: unitNumber ? `${utilityLabel} — ${periodLabel} · Unit ${unitNumber}` : `${utilityLabel} — ${periodLabel}`,
+              invoiceDate: invoiceDate.toISOString(),
+              dueDate: dueDate.toISOString(),
+              idempotencyKey: utilityIdempotencyKey,
+              metadata: {
+                autoGenerated: true,
+                utilityType: row.utility || utilityLabel,
+                sourceTransactionType: "recurring_tenant_utility",
+                period: periodLabel,
+                triggeredBy,
+                ...(periodKey ? { periodKey, billingPeriodKey: periodRecord?.key || "monthly" } : {}),
+              },
+            },
+            options: { skipEnsureSystemAccounts: true, deferPostProcessing: true, batchContext },
+          });
+          created++;
+          if (utilResult?.tenantId) touchedTenantIds.add(String(utilResult.tenantId));
+          for (const accountId of utilResult?.touchedAccountIds || []) {
+            if (accountId) touchedAccountIds.add(String(accountId));
+          }
+        } catch (utilErr) {
+          if (/idempotencyKey|duplicate key/i.test(String(utilErr?.message || ""))) {
+            skipped++;
+            skipReasons.duplicate++;
+          } else {
+            errors.push({ leaseId: String(lease._id), message: `Utility "${utilityLabel}": ${utilErr?.message || String(utilErr)}` });
+          }
         }
       }
     }));
@@ -307,7 +387,7 @@ const processCompany = async (businessId, settings, billingPeriods, today, force
     );
   }
 
-  return { created, skipped, errors };
+  return { created, skipped, skipReasons, errors };
 };
 
 // Main entry point. Call with no args from cron (processes all enabled companies).
@@ -335,7 +415,14 @@ export const processAutoRentInvoices = async (
       const result = await processCompany(companyId, doc.autoInvoicing, billingPeriods, today, forceRun, triggeredBy);
       if (result === null) continue;
 
-      const summary = `Created ${result.created}, skipped ${result.skipped}, errors ${result.errors.length}`;
+      const reasons = result.skipReasons || {};
+      const reasonBits = [
+        reasons.missingProperty ? `${reasons.missingProperty} missing property` : null,
+        reasons.missingData ? `${reasons.missingData} missing tenant/unit/rent` : null,
+        reasons.notBillingMonth ? `${reasons.notBillingMonth} not billing month` : null,
+        reasons.duplicate ? `${reasons.duplicate} already invoiced` : null,
+      ].filter(Boolean).join(", ");
+      const summary = `Created ${result.created}, skipped ${result.skipped}${reasonBits ? ` (${reasonBits})` : ""}, errors ${result.errors.length}`;
 
       await CompanySettings.updateOne(
         { company: doc.company },

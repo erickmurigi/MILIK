@@ -12,7 +12,7 @@ import { getAccountByCode } from "../test/factories.financial.js";
 import { createLandlordAdvancement } from "../controllers/propertyController/landlordAdvancements.js";
 import { createLandlordReceipt, postLandlordReceipt } from "../controllers/propertyController/landlordReceipts.js";
 import { createExpenseRequisition, createVendorTakeOnBalance, updateExpenseRequisitionStatus } from "../controllers/propertyController/expenseRequisition.js";
-import { createDisbursement, createPettyCashAccount, requestReplenishment, approveReplenishment, postReplenishment } from "../controllers/propertyController/pettyCash.js";
+import { createDisbursement, createPettyCashAccount, getPettyCashLedger, requestReplenishment, approveReplenishment, postReplenishment } from "../controllers/propertyController/pettyCash.js";
 import { createJournalEntry, postJournalEntry } from "../controllers/propertyController/journalEntries.js";
 import { runIntegrityReport } from "../controllers/propertyController/ledgerDiagnostics.js";
 import { getCreditorsSummary } from "../controllers/propertyController/serviceProviders.js";
@@ -35,6 +35,9 @@ import { closeStatement, reverseStatement } from "../controllers/propertyControl
 import { createPayment, reversePayment } from "../controllers/propertyController/rentPayment.js";
 import { approve, createDraft } from "../controllers/propertyController/statementController.js";
 import { createTenantInvoice, createTenantInvoiceNote } from "../controllers/propertyController/tenantInvoices.js";
+import { reallocatePayment } from "../controllers/adminController/statementAllocations.js";
+import RentPayment from "../models/RentPayment.js";
+import TenantInvoice from "../models/TenantInvoice.js";
 import { closeDoubleCountedBalances, findMissedLandlordMoney } from "./landlordPayableService.js";
 import { moveLandlordVat } from "./landlordVatService.js";
 import { landlordFundsHeld, tenantDepositsHeld } from "./heldFundsService.js";
@@ -429,6 +432,71 @@ describe("a property manager's books", { timeout: 180000 }, () => {
     expect(s.netAmountDue).toBe(8200);
     await c.pay(s);
     expect(await c.books()).toMatchObject({ profit: 700, owed: 0, cash: 700 });
+  });
+
+  it("puts the landlord right when a payment they were already paid for is moved to another bill", async () => {
+    const now = { paymentDate: NOW, bookingDate: NOW, bankingDate: NOW, recordDate: NOW };
+    const paidOctober = async (charge) => {
+      const c = await setup();
+      await c.bill("RENT_CHARGE", 10000, 2);
+      const receipt = await c.receive(10000, 2);
+      await c.pay(await c.statement(2));
+      await c.bill(charge, 10000, charge === "RENT_CHARGE" ? 1 : 2);
+      const bill = await TenantInvoice.findOne({ business: c.company._id, category: charge }).sort({ createdAt: -1 }).lean();
+      if (charge !== "RENT_CHARGE") await c.bill("RENT_CHARGE", 10000, 1);
+      await c.call(reallocatePayment, { paymentId: String(receipt._id), allocations: [{ invoiceId: String(bill._id), amount: 10000 }], reason: "Wrong bill" }, { headers: { "x-active-company-id": String(c.company._id) } });
+      return c;
+    };
+
+    // Moved to the company's own fee: the landlord gives the rent back
+    const fee = await paidOctober("OTHER_CHARGE");
+    const owesBack = await fee.statement(1);
+    expect(owesBack.amountPayableByLandlordToManager).toBe(9000);
+    await fee.call(reverseStatement, { reason: "Again" }, { params: { statementId: String(owesBack._id) } });
+    expect((await fee.statement(1)).amountPayableByLandlordToManager).toBe(9000); // the same after a redo
+    expect(await fee.books()).toMatchObject({ profit: 10000, owed: 0 });
+    await fee.bill("RENT_CHARGE", 10000, 0);
+    await fee.receive(30000, 0, now);
+    await fee.pay(await fee.statement(0));
+    expect(await fee.books()).toMatchObject({ profit: 13000, owed: 0, cash: 13000 }); // the fee, and commission on three rents
+
+    // Moved to the next month's rent: not paid to the landlord a second time
+    const next = await paidOctober("RENT_CHARGE");
+    expect((await next.statement(1)).netAmountDue).toBe(0);
+    expect(await next.books()).toMatchObject({ profit: 1000, owed: 0, cash: 1000 });
+
+    // Paid in advance, but billed only after that month's statement was processed
+    const late = await setup();
+    await late.bill("RENT_CHARGE", 10000, 3);
+    await late.receive(20000, 3);
+    await late.pay(await late.statement(3));
+    await late.bill("UTILITY_CHARGE", 500, 2);
+    await late.statement(2);
+    await late.bill("RENT_CHARGE", 10000, 2);
+    await late.bill("UTILITY_CHARGE", 500, 1);
+    await late.pay(await late.statement(1), 9000);
+    expect(await findMissedLandlordMoney(late.company._id)).toEqual([]);
+    await RentPayment.updateMany({ business: late.company._id }, { $unset: { landlordMoves: 1 } }); // as older data would look
+    expect(await findMissedLandlordMoney(late.company._id)).toEqual([expect.objectContaining({ automatic: 0, older: 9000 })]);
+    expect(await late.books()).toMatchObject({ profit: 2000, owed: 0, cash: 2000 });
+  });
+
+  it("counts everything paid from a petty cash box, not only petty cash vouchers", async () => {
+    const c = await setup();
+    const [bank, office] = await Promise.all(["1110", "5200"].map((code) => getAccountByCode(c.company._id, code)));
+    const cash = await ChartOfAccount.create({ business: c.company._id, code: "1120", name: "Petty Cash", type: "asset", group: "assets", subGroup: "Cashbooks", isPosting: true });
+    const box = (await c.call(createPettyCashAccount, { name: "Box", floatAmount: 3000, glAccountId: String(cash._id) })).data;
+    const topUp = (await c.call(requestReplenishment, { pettyCashAccountId: String(box._id), amount: 3000, bankAccountId: String(bank._id) })).data;
+    await c.call(postReplenishment, {}, { params: { id: String(topUp._id) } });
+    const voucher = await c.call(createPaymentVoucher, {
+      category: "company_operational", amount: 800, status: "paid", dueDate: NOW, paidDate: NOW, settlementAccount: String(cash._id), paymentMethod: "cash", debitAccount: String(office._id), reference: "PC1",
+    });
+    const register = async () => c.call(getPettyCashLedger, {}, { params: { id: String(box._id) } });
+    const before = await register();
+    expect(before.account.currentBalance).toBe(2200);
+    expect(before.data.find((row) => row.kind === "other")).toMatchObject({ ref: voucher.voucherNo, amountOut: 800, balanceAfter: 2200 });
+    await c.call(updatePaymentVoucherStatus, { status: "reversed", reason: "x" }, { params: { id: String(voucher._id) } });
+    expect((await register()).account.currentBalance).toBe(3000);
   });
 
   it("closes balances that older statements left payable twice", async () => {

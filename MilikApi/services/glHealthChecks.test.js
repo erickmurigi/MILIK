@@ -9,6 +9,7 @@ import { createTestCompany, createTestChartOfAccounts } from "../test/factories.
 import { getAccountByCode } from "../test/factories.financial.js";
 import ChartOfAccount from "../models/ChartOfAccount.js";
 import PettyCashAccount from "../models/PettyCashAccount.js";
+import PettyCashReplenishment from "../models/PettyCashReplenishment.js";
 import AccountingPeriod from "../models/AccountingPeriod.js";
 import FinancialLedgerEntry from "../models/FinancialLedgerEntry.js";
 
@@ -66,9 +67,10 @@ describe("GL health checks", { timeout: 120000 }, () => {
     expect(row).toMatchObject({ side: "Dr", amount: 3000 });
   });
 
-  it("reports a petty cash box that disagrees with its GL account, stale stored balances, and late postings into closed periods", async () => {
+  it("reports petty cash boxes sharing a GL account that holds more than they do, stale stored balances, and late postings into closed periods", async () => {
     const { company, cash, income } = await setup();
-    await PettyCashAccount.create({ business: company._id, name: "Front desk", glAccountId: cash._id, currentBalance: 500, floatAmount: 1000 });
+    const [box] = await PettyCashAccount.create(["Front desk", "Site"].map((name) => ({ business: company._id, name, glAccountId: cash._id, floatAmount: 1000 })));
+    await PettyCashReplenishment.create({ business: company._id, pettyCashAccount: box._id, replenishmentNumber: "REP-1", requestDate: new Date(), amount: 500, status: "posted" });
     await pair(company._id, cash, income, 2000);
     await ChartOfAccount.updateOne({ _id: cash._id }, { $set: { balance: 999 } });
 

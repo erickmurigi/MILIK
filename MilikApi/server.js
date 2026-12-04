@@ -121,6 +121,7 @@ import carWashDisplayRoutes from "./modules/carwash/routes/display.js";
 import carWashCreditsRoutes from "./modules/carwash/routes/credits.js";
 import { processDueBilling } from "./modules/carwash/controllers/creditAccountsController.js";
 import { processAutoRentInvoices } from "./services/autoRentInvoicingService.js";
+import { applyDueRentReviews } from "./services/rentEscalationService.js";
 import { createPage } from "./services/browserService.js";
 import { processRenewalReminders } from "./modules/clients/services/renewalReminderService.js";
 import { processLeaseExpiryPushReminders } from "./services/leaseExpiryPushService.js";
@@ -1007,6 +1008,34 @@ async function startServer() {
       console.log("[CW Billing Cron] Scheduled — daily at 08:00 EAT");
     } catch (cronErr) {
       console.error("[CW Billing Cron] Failed to schedule:", cronErr?.message || cronErr);
+    }
+
+    // ── Rent escalation / review cron ────────────────────────────────────────
+    // Runs at 07:55 EAT daily, 5 minutes BEFORE rent auto-invoicing below — any escalation
+    // effective today must land before that day's rent invoice is generated, not after.
+    // Applies every lease's own due "Scheduled" rent review(s), in no particular order across
+    // companies (not opt-in like autoInvoicing — only leases that actually have a scheduled
+    // review are touched, everyone else is a no-op).
+    try {
+      const cron = await import("node-cron");
+      cron.default.schedule("55 7 * * *", trackJob("Rent escalations", { schedule: "55 7 * * *", everyMinutes: 1440 }, async (job) => {
+        console.log("[RentEscalations Cron] Running for", new Date().toISOString().slice(0, 10));
+        try {
+          const result = await applyDueRentReviews();
+          if (result.applied) {
+            console.log(`[RentEscalations Cron] Applied ${result.applied} review(s) across ${result.leasesTouched} lease(s)`);
+          }
+          if (result.errors.length) {
+            console.error(`[RentEscalations Cron] ${result.errors.length} error(s):`, result.errors);
+          }
+        } catch (err) {
+          console.error("[RentEscalations Cron] Error:", err?.message || err);
+          job.fail(err);
+        }
+      }), { timezone: "Africa/Nairobi" });
+      console.log("[RentEscalations Cron] Scheduled — daily at 07:55 EAT");
+    } catch (cronErr) {
+      console.error("[RentEscalations Cron] Failed to schedule:", cronErr?.message || cronErr);
     }
 
     // ── Auto rent invoicing cron ─────────────────────────────────────────────
