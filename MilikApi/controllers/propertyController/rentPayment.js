@@ -3311,7 +3311,8 @@ export const getPayments = async (req, res, next) => {
     const filter = {
       business,
       ledgerType: "receipts",
-      $or: [{ reversalOf: { $exists: false } }, { reversalOf: null }],
+      // null also matches a missing field; the old $or of the two made MongoDB read every receipt twice
+      reversalOf: null,
     };
 
     if (tenant) {

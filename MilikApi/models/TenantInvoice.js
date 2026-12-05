@@ -212,6 +212,8 @@ TenantInvoiceSchema.index({ business: 1, property: 1, status: 1, dueDate: 1 });
 // createdAt for ties) — nothing above covers that shape, forcing a full in-memory sort over
 // every active invoice in the business once the collection grows past a few thousand rows.
 TenantInvoiceSchema.index({ business: 1, status: 1, bookingDate: -1 });
+// the Invoices list's exact order: without it every page sorted all the company's invoices in memory
+TenantInvoiceSchema.index({ business: 1, bookingDate: -1, invoiceDate: -1, createdAt: -1, _id: -1 });
 
 TenantInvoiceSchema.index({
   business: 1,

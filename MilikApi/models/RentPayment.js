@@ -300,6 +300,8 @@ RentPaymentSchema.pre("save", function preSave(next) {
 });
 
 RentPaymentSchema.index({ business: 1, paymentDate: -1 });
+// the Receipts list's order (newest first, then by entry time): pages come straight off the index
+RentPaymentSchema.index({ business: 1, ledgerType: 1, paymentDate: -1, createdAt: -1 });
 RentPaymentSchema.index({ business: 1, isConfirmed: 1, ledgerType: 1 });
 RentPaymentSchema.index({ business: 1, tenant: 1, paymentDate: -1 });
 RentPaymentSchema.index({ "allocations.invoice": 1 });

@@ -3155,9 +3155,31 @@ export const getRentalAgedAnalysisReport = async (req, res, next) => {
       match.property = { $in: zoneProps.map((p) => p._id) };
     }
 
+    // ── Narrow to invoices that still owe something ────────────────────────────
+    // The pipeline below works out each invoice's balance by joining the receipts that paid it. Doing that
+    // for every invoice ever raised (most long since paid) took seconds per thousand tenants, so first sum
+    // every receipt allocation in one pass, keep only invoices with money still owed, and run the pipeline
+    // on just those. The pipeline still computes the balance itself, so the result is exactly the same.
+    const [paidRows, invoiceAmounts] = await Promise.all([
+      RentPayment.aggregate([
+        { $match: { business: businessOid, isReversed: { $ne: true }, isCancelled: { $ne: true } } },
+        { $project: { allocations: { invoice: 1, appliedAmount: 1 } } },
+        { $unwind: "$allocations" },
+        { $group: { _id: "$allocations.invoice", paid: { $sum: { $ifNull: ["$allocations.appliedAmount", 0] } } } },
+      ]).allowDiskUse(true),
+      TenantInvoice.find(match).select("_id amount").lean(),
+    ]);
+    // only ObjectId links count, as in the pipeline's join
+    const paidByInvoice = new Map(
+      paidRows.filter((row) => row._id instanceof mongoose.Types.ObjectId).map((row) => [String(row._id), Number(row.paid) || 0])
+    );
+    const stillOwed = invoiceAmounts
+      .filter((inv) => Math.max(0, (Number(inv.amount) || 0) - (paidByInvoice.get(String(inv._id)) || 0)) > 0.005)
+      .map((inv) => inv._id);
+
     // ── Aggregation pipeline ──────────────────────────────────────────────────
     const pipeline = [
-      { $match: match },
+      { $match: { ...match, _id: { $in: stillOwed } } },
 
       // Join matching RentPayments via the index on allocations.invoice.
       // localField/foreignField syntax lets MongoDB use the existing index.
@@ -3307,76 +3329,14 @@ export const getRentalAgedAnalysisReport = async (req, res, next) => {
         },
       },
 
-      // Resolve display names (pipeline-form keeps projections tight)
-      {
-        $lookup: {
-          from: "tenants",
-          localField: "tenant",
-          foreignField: "_id",
-          as: "_tenant",
-          pipeline: [{ $project: { tenantName: 1, name: 1 } }],
-        },
-      },
-      {
-        $lookup: {
-          from: "properties",
-          localField: "property",
-          foreignField: "_id",
-          as: "_property",
-          pipeline: [{ $project: { propertyName: 1, name: 1 } }],
-        },
-      },
-      {
-        $lookup: {
-          from: "units",
-          localField: "unit",
-          foreignField: "_id",
-          as: "_unit",
-          pipeline: [{ $project: { unitNumber: 1, name: 1 } }],
-        },
-      },
-      {
-        $lookup: {
-          from: "landlords",
-          localField: "landlord",
-          foreignField: "_id",
-          as: "_landlord",
-          pipeline: [{ $project: { name: 1 } }],
-        },
-      },
-
-      // Group by tenant — sum each aging bucket, track oldest effective due date
+      // Group by tenant first — sum each aging bucket, track oldest effective due date — then look the
+      // names up once per tenant rather than once per invoice (same first invoice, same names).
       {
         $group: {
           _id: "$tenant",
-          tenantName: {
-            $first: {
-              $ifNull: [
-                { $arrayElemAt: ["$_tenant.tenantName", 0] },
-                { $arrayElemAt: ["$_tenant.name", 0] },
-              ],
-            },
-          },
           propertyId: { $first: "$property" },
-          propertyName: {
-            $first: {
-              $ifNull: [
-                { $arrayElemAt: ["$_property.propertyName", 0] },
-                { $arrayElemAt: ["$_property.name", 0] },
-              ],
-            },
-          },
           unitId: { $first: "$unit" },
-          unitNumber: {
-            $first: {
-              $ifNull: [
-                { $arrayElemAt: ["$_unit.unitNumber", 0] },
-                { $arrayElemAt: ["$_unit.name", 0] },
-              ],
-            },
-          },
           landlordId: { $first: "$landlord" },
-          landlordName: { $first: { $arrayElemAt: ["$_landlord.name", 0] } },
           current: { $sum: "$_current" },
           days30: { $sum: "$_days30" },
           days60: { $sum: "$_days60" },
@@ -3386,6 +3346,19 @@ export const getRentalAgedAnalysisReport = async (req, res, next) => {
           oldestDueDate: { $min: "$_effectiveDueDate" },
         },
       },
+      { $lookup: { from: "tenants", localField: "_id", foreignField: "_id", as: "_tenant", pipeline: [{ $project: { tenantName: 1, name: 1 } }] } },
+      { $lookup: { from: "properties", localField: "propertyId", foreignField: "_id", as: "_property", pipeline: [{ $project: { propertyName: 1, name: 1 } }] } },
+      { $lookup: { from: "units", localField: "unitId", foreignField: "_id", as: "_unit", pipeline: [{ $project: { unitNumber: 1, name: 1 } }] } },
+      { $lookup: { from: "landlords", localField: "landlordId", foreignField: "_id", as: "_landlord", pipeline: [{ $project: { name: 1 } }] } },
+      {
+        $addFields: {
+          tenantName: { $ifNull: [{ $arrayElemAt: ["$_tenant.tenantName", 0] }, { $arrayElemAt: ["$_tenant.name", 0] }] },
+          propertyName: { $ifNull: [{ $arrayElemAt: ["$_property.propertyName", 0] }, { $arrayElemAt: ["$_property.name", 0] }] },
+          unitNumber: { $ifNull: [{ $arrayElemAt: ["$_unit.unitNumber", 0] }, { $arrayElemAt: ["$_unit.name", 0] }] },
+          landlordName: { $arrayElemAt: ["$_landlord.name", 0] },
+        },
+      },
+      { $project: { _tenant: 0, _property: 0, _unit: 0, _landlord: 0 } },
 
       { $sort: { total: -1 } },
     ];
