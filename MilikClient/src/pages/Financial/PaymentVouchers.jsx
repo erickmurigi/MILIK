@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
 import BankDetailsFields from "../../components/common/BankDetailsFields";
 import { printDocument, printTabularList } from "../../utils/printKit";
 import { useEntityCache } from "../../hooks/useEntityCache";
@@ -46,6 +46,8 @@ import { getProperties } from "../../redux/propertyRedux";
 import { saleApi } from "../../services/propertySaleApi";
 import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
 import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
@@ -209,8 +211,6 @@ const PaymentVouchers = () => {
   const debouncedSearch = useDebounce(filters.search, 400);
   const setFilters = useCallback((value) => setVoucherDraft((prev) => ({ ...prev, filters: typeof value === "function" ? value(prev.filters || filters) : value })), []);
   const setFilter = useCallback((key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value })), [setFilters]);
-  const [vouchers, setVouchers] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [rowActionKey, setRowActionKey] = useState("");
   const [liabilityAccounts, setLiabilityAccounts] = useState([]);
@@ -227,8 +227,6 @@ const PaymentVouchers = () => {
   const tabRoute = location.pathname;
   const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
-  const [serverTotal, setServerTotal] = useState(0);
-  const [serverPages, setServerPages] = useState(1);
   const [pendingPayVoucher, setPendingPayVoucher] = useState(null);
   const [pendingPaySettlementId, setPendingPaySettlementId] = useState("");
   // Lazy initializer avoids a flash of the list on a direct/refreshed load of the
@@ -562,38 +560,37 @@ const PaymentVouchers = () => {
     return base;
   }, [categories, form.category]);
 
-  const loadVouchersReqRef = useRef(0);
-  const loadVouchers = useCallback(async () => {
-    if (!currentCompany?._id) return;
-    const requestId = ++loadVouchersReqRef.current;
-    setLoading(true);
-    try {
-      // "All statuses" means the working list (reversed vouchers hidden); "Everything" adds them back
-      const showEverything = filters.status === "everything";
-      const { data: rows, total, pages } = await getPaymentVouchers({
-        ...filters,
-        status: showEverything ? "all" : filters.status,
-        includeReversed: showEverything,
-        search: debouncedSearch,
-        business: currentCompany._id,
-        company: currentCompany._id,
-        page: currentPage,
-        limit: pageSize,
-      });
-      if (requestId !== loadVouchersReqRef.current) return; // superseded by a newer request
-      setVouchers((Array.isArray(rows) ? rows : []).map(normalizeVoucher));
-      setServerTotal(total ?? 0);
-      setServerPages(pages ?? 1);
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to load payment vouchers");
-    } finally {
-      if (requestId === loadVouchersReqRef.current) setLoading(false);
-    }
+  // The page's own rows for exactly these filters + page, cached per tab: revisits and paging back
+  // paint at once, and hovering the pager loads the next page ahead of the click.
+  const voucherParams = useMemo(() => {
+    if (!currentCompany?._id) return null;
+    // "All statuses" means the working list (reversed vouchers hidden); "Everything" adds them back
+    const showEverything = filters.status === "everything";
+    return {
+      business: currentCompany._id,
+      company: currentCompany._id,
+      category: filters.category,
+      status: showEverything ? "all" : filters.status,
+      includeReversed: showEverything,
+      propertyId: filters.propertyId,
+      startDate: filters.startDate,
+      endDate: filters.endDate,
+      search: debouncedSearch,
+      page: currentPage,
+      limit: pageSize,
+    };
   }, [currentCompany?._id, debouncedSearch, filters.category, filters.status, filters.propertyId, filters.startDate, filters.endDate, currentPage, pageSize]);
-
-  useEffect(() => {
-    loadVouchers();
-  }, [loadVouchers]);
+  const fetchVoucherPage = useCallback(
+    (params, opts) => getPaymentVouchers(params, opts).then((res) => ({ ...res, data: (res.data || []).map(normalizeVoucher) })),
+    []
+  );
+  const onVoucherListError = useCallback(
+    (error) => toast.error(error?.response?.data?.message || "Failed to load payment vouchers"),
+    []
+  );
+  const {
+    rows: vouchers, pages: serverPages, total: serverTotal, loading, reload: loadVouchers, prefetchPage,
+  } = usePagedList(tabRoute, voucherParams, fetchVoucherPage, { onError: onVoucherListError });
 
   const filtered = vouchers;
 
@@ -610,18 +607,9 @@ const PaymentVouchers = () => {
   // exporting the whole filtered register needs its own fetch with every matching
   // row, not just whatever page happens to be visible.
   const fetchAllFilteredVouchers = async () => {
-    const showEverything = filters.status === "everything";
-    const { data: rows } = await getPaymentVouchers({
-      ...filters,
-      status: showEverything ? "all" : filters.status,
-      includeReversed: showEverything,
-      search: debouncedSearch,
-      business: currentCompany._id,
-      company: currentCompany._id,
-      page: 1,
-      limit: 2000,
-    });
-    return (Array.isArray(rows) ? rows : []).map(normalizeVoucher);
+    // the server sends at most 200 rows per request, so ask for every page
+    const bodies = await fetchAllPages((page, limit) => getPaymentVouchers({ ...voucherParams, page, limit }), 200);
+    return bodies.flatMap((body) => (Array.isArray(body?.data) ? body.data : [])).map(normalizeVoucher);
   };
 
   const categoryLabel = (voucher) => categories.find((c) => c.value === voucher.category)?.label || voucher.category || "-";
@@ -810,11 +798,9 @@ const PaymentVouchers = () => {
 
     setSaving(true);
     try {
-      const saved = editingVoucherId
-        ? await updatePaymentVoucher(editingVoucherId, payload, { business: currentCompany?._id, company: currentCompany?._id })
-        : await createPaymentVoucher(payload);
-      const normalized = normalizeVoucher(saved);
-      setVouchers((prev) => editingVoucherId ? prev.map((row) => row._id === editingVoucherId ? normalized : row) : [normalized, ...prev]);
+      if (editingVoucherId) await updatePaymentVoucher(editingVoucherId, payload, { business: currentCompany?._id, company: currentCompany?._id });
+      else await createPaymentVoucher(payload);
+      loadVouchers();
       closeForm();
       setEditingVoucherId("");
       setForm(blankForm);
@@ -842,15 +828,15 @@ const PaymentVouchers = () => {
       if (status === "paid" && (overrideSettlementId || voucher?.settlementAccountId)) {
         statusPayload.settlementAccount = overrideSettlementId || voucher.settlementAccountId;
       }
-      const updated = await updatePaymentVoucherStatus(id, statusPayload, { business: currentCompany?._id, company: currentCompany?._id });
-      setVouchers((prev) => prev.map((row) => row._id === id ? normalizeVoucher(updated) : row));
+      await updatePaymentVoucherStatus(id, statusPayload, { business: currentCompany?._id, company: currentCompany?._id });
+      loadVouchers();
       toast.success(`Voucher marked ${status}`);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to update voucher status");
     } finally {
       setRowActionKey("");
     }
-  }, [currentCompany?._id]);
+  }, [currentCompany?._id, loadVouchers]);
 
   const confirmPendingPay = async () => {
     if (!pendingPaySettlementId) return toast.warning("Please select a settlement account");
@@ -864,7 +850,7 @@ const PaymentVouchers = () => {
     setRowActionKey(`${voucher._id}:delete`);
     try {
       await deletePaymentVoucher(voucher._id, { business: currentCompany?._id, company: currentCompany?._id });
-      setVouchers((prev) => prev.filter((row) => row._id !== voucher._id));
+      loadVouchers();
       setSelectedIds((prev) => prev.filter((id) => id !== voucher._id));
       toast.success("Voucher deleted");
     } catch (error) {
@@ -872,7 +858,7 @@ const PaymentVouchers = () => {
     } finally {
       setRowActionKey("");
     }
-  }, [confirm, currentCompany?._id]);
+  }, [confirm, currentCompany?._id, loadVouchers]);
 
   const handlePrintVoucher = useCallback((voucher) => {
     const catLabel = categories.find((c) => c.value === voucher.category)?.label || voucher.category || "—";
@@ -1620,6 +1606,7 @@ const PaymentVouchers = () => {
               onPageChange={setCurrentPage}
               onPageSizeChange={(n) => { setPageSize(n); setCurrentPage(1); }}
               loading={loading}
+              onPrefetch={prefetchPage}
               label="vouchers"
             />
           </div>

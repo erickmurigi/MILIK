@@ -6,45 +6,21 @@ import {
   isOperatingExpenseAccount, isOperatingIncomeAccount, isSelfManagingLandlordExpenseAccount, isSelfManagingLandlordIncomeAccount,
 } from "../utils/accountClassifiers.js";
 import { isSelfManagingLandlordCompany } from "../utils/companyModules.js";
+import mongoose from "mongoose";
+import FinancialLedgerEntry from "../models/FinancialLedgerEntry.js";
+import { ownerSwitch, resolveOwnerKeyExpression } from "./ledgerOwnerKey.js";
 
-const LANDLORD_VOUCHERS = ["landlord_maintenance", "landlord_other", "manager_property"];
+// Mirrors resolveChargeOwner and the landlord statement's rules for debit and credit notes (see ledgerOwnerKey.js).
+const ownerExpression = ({ latePenaltyBeneficiary, leaseFeeBeneficiary }) => ownerSwitch({
+  latePenalty: latePenaltyBeneficiary === "landlord" ? "landlord" : "company",
+  leaseFee: leaseFeeBeneficiary === "landlord" ? "landlord" : "company",
+  none: null,
+});
 
-// A reversal carries the original's details inside its metadata
-const field = (name) => ({ $ifNull: [`$metadata.originalMetadata.${name}`, { $ifNull: [`$metadata.${name}`, ""] }] });
-const category = { $ifNull: ["$metadata.reversedEntryCategory", "$category"] };
-const is = (a, b) => ({ $eq: [a, b] });
-const landlordIf = (condition) => ({ $cond: [condition, "landlord", "company"] });
-
-// Mirrors resolveChargeOwner and the landlord statement's rules for debit and credit notes.
-const ownerExpression = ({ latePenaltyBeneficiary, leaseFeeBeneficiary }) => {
-  const latePenalty = latePenaltyBeneficiary === "landlord" ? "landlord" : "company";
-  const leaseFee = leaseFeeBeneficiary === "landlord" ? "landlord" : "company";
-  const from = (source) => is("$sourceTransactionType", source);
-  return {
-    $switch: {
-      branches: [
-        {
-          case: { $and: [{ $in: ["$sourceTransactionType", ["invoice", "invoice_note"]] }, { $in: [category, ["RENT_INVOICE", "UTILITY_INVOICE"]] }] },
-          then: "landlord",
-        },
-        { case: { $and: [from("invoice"), is(field("invoiceCategory"), "LATE_PENALTY_CHARGE")] }, then: latePenalty },
-        { case: { $and: [from("invoice"), is(field("billItemKey"), "lease_fee")] }, then: leaseFee },
-        { case: from("invoice"), then: landlordIf(is(field("chargeOwner"), "landlord")) },
-        { case: { $and: [from("invoice_note"), is(field("billItemKey"), "late_payment")] }, then: latePenalty },
-        {
-          case: from("invoice_note"),
-          then: landlordIf({ $not: [{ $or: [{ $in: [field("billItemKey"), ["lease_fee", "other_charge"]] }, is(field("includeInLandlordStatement"), false)] }] }),
-        },
-        { case: { $and: [from("payment_voucher"), is(field("voucherCategory"), "")] }, then: "by_account" }, // older vouchers
-        { case: from("payment_voucher"), then: landlordIf({ $in: [field("voucherCategory"), LANDLORD_VOUCHERS] }) },
-        { case: from("petty_cash_disbursement"), then: landlordIf(is(field("chargedToLandlord"), true)) },
-        { case: from("expense_requisition"), then: landlordIf({ $ne: [{ $ifNull: ["$property", null] }, null] }) },
-        { case: { $in: [field("statementBucket"), ["addition", "deduction"]] }, then: "landlord" }, // journals on a landlord's statement
-      ],
-      default: null, // journals, petty cash and other modules
-    },
-  };
-};
+// Every entry posted through the app carries its owner key. While a company still has older entries without
+// one (before the backfill), reports work the owner out from each entry's metadata, as they always did.
+const hasEntriesWithoutOwnerKey = (businessId) =>
+  FinancialLedgerEntry.exists({ business: new mongoose.Types.ObjectId(String(businessId)), ownerKey: null });
 
 /** { selfManaging, owner, isOwn }: group postings by `owner`, then ask isOwn(account, owner). */
 export const getProfitRules = async (businessId, company) => {
@@ -55,10 +31,20 @@ export const getProfitRules = async (businessId, company) => {
       isOwn: (account) => (account.type === "income" ? isSelfManagingLandlordIncomeAccount(account) : isSelfManagingLandlordExpenseAccount(account)),
     };
   }
-  const settings = await CompanySettings.findOne({ company: businessId }).select("incomeRules").lean();
+  const [settings, missingKeys] = await Promise.all([
+    CompanySettings.findOne({ company: businessId }).select("incomeRules").lean(),
+    hasEntriesWithoutOwnerKey(businessId),
+  ]);
+  const incomeRules = settings?.incomeRules || {};
   return {
     selfManaging: false,
-    owner: ownerExpression(settings?.incomeRules || {}),
+    // with every entry keyed, reports group by a plain field and can be summed from an index
+    owner: missingKeys
+      ? ownerExpression(incomeRules)
+      : resolveOwnerKeyExpression({
+          latePenalty: incomeRules.latePenaltyBeneficiary === "landlord" ? "landlord" : "company",
+          leaseFee: incomeRules.leaseFeeBeneficiary === "landlord" ? "landlord" : "company",
+        }),
     isOwn: (account, owner) => {
       if (owner === "company" || owner === "landlord") return owner === "company";
       if (account.type === "income") return isOperatingIncomeAccount(account);

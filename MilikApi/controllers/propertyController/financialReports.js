@@ -91,7 +91,13 @@ const buildLedgerMap = async ({ businessId, asOfDate = null, startDate = null, e
     if (asOfDate) match.transactionDate.$lte = asOfDate;
   }
 
-  const group = { _id: { account: "$accountId", owner: rules ? rules.owner : { $literal: null } }, debit: { $sum: debitExpr }, credit: { $sum: creditExpr } };
+  // Keep only what the sums read (the owner worked out here): with every entry carrying its owner key, all of
+  // it lives in the report index, so the database adds up index keys instead of opening every entry.
+  const project = {
+    _id: 0, accountId: 1, transactionDate: 1, debit: 1, credit: 1, direction: 1, amount: 1,
+    owner: rules ? rules.owner : { $literal: null },
+  };
+  const group = { _id: { account: "$accountId", owner: "$owner" }, debit: { $sum: debitExpr }, credit: { $sum: creditExpr } };
   if (splitAt) {
     const before = { $lt: ["$transactionDate", splitAt] };
     group.priorDebit = { $sum: { $cond: [before, debitExpr, 0] } };
@@ -100,7 +106,7 @@ const buildLedgerMap = async ({ businessId, asOfDate = null, startDate = null, e
     group.yearCredit = { $sum: { $cond: [before, 0, creditExpr] } };
   }
 
-  const results = await FinancialLedgerEntry.aggregate([{ $match: match }, { $group: group }]).allowDiskUse(true);
+  const results = await FinancialLedgerEntry.aggregate([{ $match: match }, { $project: project }, { $group: group }]).allowDiskUse(true);
 
   const zero = () => ({ debit: 0, credit: 0, prior: { debit: 0, credit: 0 }, year: { debit: 0, credit: 0 } });
   const addRow = (total, row) => {

@@ -36,8 +36,12 @@ for (const business of await TenantInvoice.distinct("business")) {
   check.forEach((r) => console.log(`  MAY HAVE BEEN PAID TWICE: ${name.get(String(r.property))}, ${money(r.amount)} on ${r.from}, also part of ${r.to}${r.nextUnpaid > 0 ? ` (${money(r.nextUnpaid)} still unpaid there: pay that much less)` : ""}`));
   for (const r of missed) {
     const say = (amount, how) => amount && console.log(`  ${amount > 0 ? "LANDLORD IS OWED" : "LANDLORD WAS OVERPAID"}: ${r.property}, about ${money(amount)} ${how}`);
+    const list = (when) => r.receipts.filter((x) => x.when === when).forEach((x) =>
+      console.log(`      ${x.number || "No number"}, ${x.tenant || "tenant"}, paid ${new Date(x.date).toLocaleDateString("en-GB")}: landlord's share ${x.amount < 0 ? "-" : ""}${money(x.amount)} (${x.reason})`));
     say(r.automatic, "(the next statement puts this right)");
+    list("automatic");
     say(r.older, "(from older months: check and settle by hand)");
+    list("older");
   }
   if (vat.alreadyPaid) console.log(`  CHECK: ${money(vat.amount)} VAT on landlords' rent; ${money(vat.alreadyPaid)} of it was already paid to KRA. Not changed.`);
   else if (vat.amount) console.log(`  ${apply && user ? "Moved" : "Books only"}: ${money(vat.amount)} VAT on landlords' rent shown as the company's debt to KRA`);

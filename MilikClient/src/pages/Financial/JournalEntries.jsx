@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
 import AppSelect from "../../components/common/AppSelect";
 import { useLocation, useNavigate } from "react-router-dom";
 import useDebounce from "../../hooks/useDebounce";
@@ -35,6 +35,7 @@ import { hasCompanyPermission } from "../../utils/permissions";
 import useScopedSessionDraft, { buildScopedDraftKey } from "../../hooks/useScopedSessionDraft";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
@@ -187,9 +188,7 @@ const JournalEntries = () => {
     },
   });
 
-  const [journals, setJournals] = useState([]);
   const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [rowActionKey, setRowActionKey] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingJournalId, setEditingJournalId] = useState("");
@@ -210,8 +209,6 @@ const JournalEntries = () => {
   const tabRoute = location.pathname;
   const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
-  const [serverTotal, setServerTotal] = useState(0);
-  const [serverPages, setServerPages] = useState(1);
 
   const { propertiesLoaded } = useEntityCache(currentCompany?._id);
   useEffect(() => {
@@ -245,33 +242,29 @@ const JournalEntries = () => {
     loadAccounts();
   }, [currentCompany?._id]);
 
-  const loadJournalsReqRef = useRef(0);
-  const loadJournals = useCallback(async () => {
-    if (!currentCompany?._id) return;
-    const requestId = ++loadJournalsReqRef.current;
-    setLoading(true);
-    try {
-      const { data: rows, total, pages } = await getJournalEntries({
-        business: currentCompany._id,
-        company: currentCompany._id,
-        ...(isAccountsWorkspace ? {} : { excludeSourceModules: "hr,carwash" }),
-        ...filters,
-        search: debouncedSearch,
-        page: currentPage,
-        limit: pageSize,
-      });
-      if (requestId !== loadJournalsReqRef.current) return; // superseded by a newer request
-      setJournals(Array.isArray(rows) ? rows : []);
-      setServerTotal(total ?? 0);
-      setServerPages(pages ?? 1);
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to load journal entries");
-    } finally {
-      if (requestId === loadJournalsReqRef.current) setLoading(false);
-    }
+  // The page's own rows for exactly these filters + page, cached per tab: revisits and paging back
+  // paint at once, and hovering the pager loads the next page ahead of the click.
+  const journalParams = useMemo(() => {
+    if (!currentCompany?._id) return null;
+    return {
+      business: currentCompany._id,
+      company: currentCompany._id,
+      ...(isAccountsWorkspace ? {} : { excludeSourceModules: "hr,carwash" }),
+      status: filters.status,
+      journalType: filters.journalType,
+      propertyId: filters.propertyId,
+      search: debouncedSearch,
+      page: currentPage,
+      limit: pageSize,
+    };
   }, [currentCompany?._id, isAccountsWorkspace, debouncedSearch, filters.status, filters.journalType, filters.propertyId, currentPage, pageSize]);
-
-  useEffect(() => { loadJournals(); }, [loadJournals]);
+  const onJournalListError = useCallback(
+    (error) => toast.error(error?.response?.data?.message || "Failed to load journal entries"),
+    []
+  );
+  const {
+    rows: journals, pages: serverPages, total: serverTotal, loading, reload: reloadJournals, prefetchPage,
+  } = usePagedList(tabRoute, journalParams, getJournalEntries, { onError: onJournalListError });
 
   const journalTypeFilterOptions = useMemo(
     () => JOURNAL_TYPES.map((type) => ({ value: type.value, label: getJournalTypePresentation(type.value)?.label || type.label })),
@@ -498,11 +491,7 @@ const JournalEntries = () => {
         ? await updateJournalEntry(editingJournalId, payload)
         : await createJournalEntry(payload);
 
-      setJournals((prev) =>
-        editingJournalId
-          ? prev.map((row) => (row._id === editingJournalId ? saved : row))
-          : [saved, ...prev]
-      );
+      reloadJournals();
       toast.success(
         editingJournalId
           ? `Journal ${saved?.journalNo || ""} updated`
@@ -530,14 +519,14 @@ const JournalEntries = () => {
         business: currentCompany?._id,
         company: currentCompany?._id,
       });
-      setJournals((prev) => prev.map((row) => (row._id === journal._id ? updated : row)));
+      reloadJournals();
       toast.success(`Journal ${updated?.journalNo || ""} posted`);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to post journal");
     } finally {
       setRowActionKey("");
     }
-  }, [canPostJournal, currentCompany?._id]);
+  }, [canPostJournal, currentCompany?._id, reloadJournals]);
 
   const handleReverseJournal = useCallback(async (journal) => {
     if (!canReverseJournal) {
@@ -554,14 +543,14 @@ const JournalEntries = () => {
         company: currentCompany?._id,
         reason: `Journal ${journal.journalNo} reversed`,
       });
-      setJournals((prev) => prev.map((row) => (row._id === journal._id ? updated : row)));
+      reloadJournals();
       toast.success(`Journal ${updated?.journalNo || ""} reversed`);
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to reverse journal");
     } finally {
       setRowActionKey("");
     }
-  }, [canReverseJournal, confirm, currentCompany?._id]);
+  }, [canReverseJournal, confirm, currentCompany?._id, reloadJournals]);
 
   const handleDeleteJournal = useCallback(async (journal) => {
     if (!canDeleteJournal) {
@@ -577,14 +566,14 @@ const JournalEntries = () => {
         business: currentCompany?._id,
         company: currentCompany?._id,
       });
-      setJournals((prev) => prev.filter((row) => row._id !== journal._id));
+      reloadJournals();
       toast.success("Journal deleted");
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete journal");
     } finally {
       setRowActionKey("");
     }
-  }, [canDeleteJournal, confirm, currentCompany?._id]);
+  }, [canDeleteJournal, confirm, currentCompany?._id, reloadJournals]);
 
   const renderJournalRow = useCallback((journal) => {
     const postedInfo = fmtPersonDate(journal.postedBy, journal.postedAt);
@@ -718,7 +707,7 @@ const JournalEntries = () => {
 
               <ListToolbar.Divider />
 
-              <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={loadJournals} title="Refresh" />
+              <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={reloadJournals} title="Refresh" />
               {hasOwnerJournals && canCreateJournal && (
                 <ListToolbar.Button variant="outline" onClick={openCreateModal} title="Two-line journal for owner / property statements">
                   Owner journal
@@ -765,6 +754,7 @@ const JournalEntries = () => {
               onPageChange={setCurrentPage}
               onPageSizeChange={(n) => { setPageSize(n); setCurrentPage(1); }}
               loading={loading}
+              onPrefetch={prefetchPage}
               label="entries"
             />
           </div>

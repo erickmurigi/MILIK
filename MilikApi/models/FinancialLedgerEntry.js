@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { OWNER_KEYS, ledgerOwnerKey } from "../services/ledgerOwnerKey.js";
 
 const LEDGER_CATEGORIES = [
   "RENT_INVOICE",
@@ -287,6 +288,12 @@ const FinancialLedgerEntrySchema = new mongoose.Schema(
       default: {},
     },
 
+    // Whose money this is (company / landlord / ...), set when posted: see services/ledgerOwnerKey.js
+    ownerKey: {
+      type: String,
+      enum: OWNER_KEYS,
+    },
+
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -332,8 +339,12 @@ FinancialLedgerEntrySchema.index({ business: 1, tenant: 1, transactionDate: -1 }
 FinancialLedgerEntrySchema.index({ business: 1, property: 1, status: 1, transactionDate: -1 });
 FinancialLedgerEntrySchema.index({ business: 1, landlord: 1, status: 1, transactionDate: -1 });
 FinancialLedgerEntrySchema.index({ business: 1, unit: 1, status: 1, transactionDate: -1 });
-// Optimized for report aggregations: $match on business+status+date, $group on accountId
-FinancialLedgerEntrySchema.index({ business: 1, status: 1, transactionDate: 1, accountId: 1 });
+// Report aggregations (Trial Balance, Balance Sheet, Income Statement): $match on business+status+date,
+// $group on accountId + owner. It also holds every field those sums read, so MongoDB answers them from the
+// index alone without opening a single entry.
+FinancialLedgerEntrySchema.index({ business: 1, status: 1, transactionDate: 1, accountId: 1, ownerKey: 1, debit: 1, credit: 1, direction: 1, amount: 1 });
+// Finds a company's entries that have no owner key yet (none, once backfilled)
+FinancialLedgerEntrySchema.index({ business: 1, ownerKey: 1 });
 // Covers income-statement property filter: business+property+sourceTransactionType+status+date
 FinancialLedgerEntrySchema.index({ business: 1, property: 1, sourceTransactionType: 1, status: 1, transactionDate: 1 });
 // Optimized for ledger activity: accountId range scan + sort by date/createdAt
@@ -348,6 +359,12 @@ FinancialLedgerEntrySchema.index(
 );
 // Optimized for reversal/idempotency checks: business+sourceType+sourceId equality, then filter by status
 FinancialLedgerEntrySchema.index({ business: 1, sourceTransactionType: 1, sourceTransactionId: 1, status: 1 });
+
+// Every posting records whose money it is (runs for save and insertMany alike)
+FinancialLedgerEntrySchema.pre("validate", function setOwnerKey(next) {
+  if (this.isNew) this.ownerKey = ledgerOwnerKey(this);
+  next();
+});
 
 FinancialLedgerEntrySchema.pre("findOneAndUpdate", function blockImmutableUpdate(next) {
   return next(new Error("FinancialLedgerEntry is immutable. Use reversal entries instead of updates."));

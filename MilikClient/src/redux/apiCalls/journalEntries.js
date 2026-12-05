@@ -1,7 +1,7 @@
 import { adminRequests } from "../../utils/requestMethods";
 import { extractList } from "./shared";
 
-export const getJournalEntries = async (filters = {}) => {
+export const getJournalEntries = async (filters = {}, { signal } = {}) => {
   const params = new URLSearchParams();
 
   if (filters.business) params.append("business", filters.business);
@@ -19,7 +19,7 @@ export const getJournalEntries = async (filters = {}) => {
   if (filters.limit) params.append("limit", filters.limit);
 
   const query = params.toString();
-  const res = await adminRequests.get(`/journals${query ? `?${query}` : ""}`);
+  const res = await adminRequests.get(`/journals${query ? `?${query}` : ""}`, { signal });
   return {
     data: extractList(res.data),
     total: res.data?.total ?? 0,

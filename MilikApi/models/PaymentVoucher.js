@@ -166,6 +166,8 @@ PaymentVoucherSchema.index({ business: 1, voucherNo: 1 }, { unique: true });
 PaymentVoucherSchema.index({ business: 1, status: 1 });
 PaymentVoucherSchema.index({ business: 1, category: 1 });
 PaymentVoucherSchema.index({ business: 1, property: 1, status: 1 });
+// the voucher list filtered by property, newest first (no in-memory sort)
+PaymentVoucherSchema.index({ business: 1, property: 1, createdAt: -1 });
 PaymentVoucherSchema.index({ landlord: 1 });
 PaymentVoucherSchema.index({ business: 1, tenant: 1, category: 1, status: 1 }, { partialFilterExpression: { tenant: { $type: "objectId" } } });
 PaymentVoucherSchema.index({ business: 1, saleOwner: 1, status: 1 });

@@ -238,9 +238,14 @@ export const findMissedLandlordMoney = async (business) => {
     const receipts = await RentPayment.find({
       business, unit: { $in: units.filter((u) => String(u.property) === String(property._id)).map((u) => u._id) },
       ledgerType: "receipts", isConfirmed: true, isCancelled: { $ne: true }, reversalOf: null, paidDirectToLandlord: { $ne: true }, "metadata.isTakeOnBalance": { $ne: true },
-    }).select("paymentDate bookingDate confirmedAt isReversed reversedAt landlordStatement landlordStatementReturned landlordMoves allocations").lean();
+    }).select("paymentDate bookingDate confirmedAt isReversed reversedAt landlordStatement landlordStatementReturned landlordMoves allocations receiptNumber tenant").populate("tenant", "name").lean();
 
-    const row = { property: property.propertyName, automatic: 0, older: 0 };
+    const row = { property: property.propertyName, automatic: 0, older: 0, receipts: [] };
+    const add = (receipt, when, amount, reason) => {
+      if (!amount) return;
+      row[when] += amount;
+      row.receipts.push({ when, reason, amount: round2(amount), number: receipt.receiptNumber, tenant: receipt.tenant?.name, date: receipt.bookingDate || receipt.paymentDate });
+    };
     for (const receipt of receipts) {
       const date = new Date(receipt.bookingDate || receipt.paymentDate);
       const statement = closed.find((s) => date >= s.periodStart && date <= new Date(s.cutoffAt || s.periodEnd));
@@ -249,7 +254,7 @@ export const findMissedLandlordMoney = async (business) => {
       if (counted && !receipt.isReversed && !receipt.landlordMoves?.length) {
         const billedLate = advancesUsed.filter(({ metadata, createdAt }) => metadata.receiptId === String(receipt._id) && createdAt > statement.closedAt &&
           closed.some((s) => new Date(metadata.invoiceDate) <= new Date(s.cutoffAt || s.periodEnd) && createdAt > s.closedAt));
-        row.older += billedLate.reduce((sum, { metadata }) => sum + Number(metadata.amount || 0), 0) * share;
+        add(receipt, "older", billedLate.reduce((sum, { metadata }) => sum + Number(metadata.amount || 0), 0) * share, "paid in advance, billed after that month's statement");
       }
       const missed = !receipt.isReversed && !counted;
       const notTakenBack = receipt.isReversed && counted && !receipt.landlordStatementReturned && new Date(receipt.reversedAt) > new Date(statement.closedAt);
@@ -258,7 +263,7 @@ export const findMissedLandlordMoney = async (business) => {
         .filter((a) => a.invoice && ["RENT_CHARGE", "UTILITY_CHARGE"].includes(a.category) && !(new Date(a.invoiceDate) > new Date(statement.cutoffAt || statement.periodEnd)))
         .reduce((sum, a) => sum + Number(a.appliedAmount || 0), 0);
       const since = new Date(missed ? receipt.confirmedAt : receipt.reversedAt);
-      row[since > lastClosedAt ? "automatic" : "older"] += (missed ? 1 : -1) * rent * share;
+      add(receipt, since > lastClosedAt ? "automatic" : "older", (missed ? 1 : -1) * rent * share, `${missed ? "recorded" : "reversed"} ${since.toLocaleDateString("en-GB")}, after that month's statement`);
     }
     row.automatic = round2(row.automatic);
     row.older = round2(row.older);

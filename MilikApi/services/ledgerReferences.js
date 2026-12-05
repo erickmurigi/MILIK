@@ -50,7 +50,8 @@ export const addDocumentNumbers = async (entries) => {
   const idsByType = new Map();
   for (const entry of entries) {
     if (!DOCUMENTS[entry.sourceTransactionType] || !/^[a-f\d]{24}$/i.test(recordId(entry))) continue;
-    idsByType.set(entry.sourceTransactionType, [...(idsByType.get(entry.sourceTransactionType) || []), recordId(entry)]);
+    if (!idsByType.has(entry.sourceTransactionType)) idsByType.set(entry.sourceTransactionType, []);
+    idsByType.get(entry.sourceTransactionType).push(recordId(entry)); // push: copying the list per entry was quadratic
   }
   const numbers = new Map();
   await Promise.all([...idsByType].map(async ([type, ids]) => {

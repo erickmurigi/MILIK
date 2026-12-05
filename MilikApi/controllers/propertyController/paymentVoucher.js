@@ -11,6 +11,7 @@ import Landlord from "../../models/Landlord.js";
 import "../../models/User.js";
 import ServiceProvider from "../../models/ServiceProvider.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
+import { refreshLedgerOwnerKeys } from "../../services/ledgerOwnerKey.js";
 import SaleOwner from "../../modules/propertySale/models/SaleOwner.js";
 import SaleProject from "../../modules/propertySale/models/SaleProject.js";
 import { resolvePSAccount } from "../../modules/propertySale/services/propertySaleAccountingService.js";
@@ -2262,13 +2263,15 @@ const chargeVoucherToLandlordHandler = async (req, res, next) => {
       // Reports read who bears a cost from this label; the posting itself stays exactly as it was
       const entries = { business: voucher.business, sourceTransactionType: "payment_voucher", sourceTransactionId: String(voucher._id) };
       const label = { ...(moved ? { property: voucher.property, landlord: voucher.landlord } : {}), "metadata.voucherCategory": "manager_property" };
-      if (voucher.sourceRequisition) {
-        await FinancialLedgerEntry.collection.updateMany(
-          { business: voucher.business, sourceTransactionType: "expense_requisition", sourceTransactionId: String(voucher.sourceRequisition) },
-          { $set: { property: voucher.property, landlord: voucher.landlord } },
-        );
+      const requisitionEntries = voucher.sourceRequisition
+        ? { business: voucher.business, sourceTransactionType: "expense_requisition", sourceTransactionId: String(voucher.sourceRequisition) }
+        : null;
+      if (requisitionEntries) {
+        await FinancialLedgerEntry.collection.updateMany(requisitionEntries, { $set: { property: voucher.property, landlord: voucher.landlord } });
       }
       await FinancialLedgerEntry.collection.updateMany(entries, { $set: label });
+      // who bears the cost just changed, so the owner key the reports group by must follow
+      await refreshLedgerOwnerKeys(FinancialLedgerEntry, requisitionEntries ? { $or: [entries, requisitionEntries] } : entries);
       voucher.expenseRecord = (await createExpenseRecordForVoucher(voucher, { statementDate: voucher.paidDate || voucher.approvedAt }))?._id || null;
     }
     await voucher.save();

@@ -36,6 +36,8 @@ const ServiceProviderSchema = new mongoose.Schema(
 
 ServiceProviderSchema.index({ business: 1, providerCode: 1 }, { unique: true });
 ServiceProviderSchema.index({ business: 1, name: 1 });
+// the list's default order (newest first): without it every page sorted all the company's providers in memory
+ServiceProviderSchema.index({ business: 1, createdAt: -1 });
 
 const ServiceProvider =
   mongoose.models.ServiceProvider ||

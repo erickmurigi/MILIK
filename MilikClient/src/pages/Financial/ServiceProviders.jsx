@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import BankDetailsFields from "../../components/common/BankDetailsFields";
 import { FaEdit, FaFileInvoiceDollar, FaFilePdf, FaHistory, FaPlus, FaRedoAlt, FaSave, FaSearch, FaTrash, FaUndo } from "react-icons/fa";
 import { useSelector } from "react-redux";
@@ -16,6 +16,7 @@ import {
 import { hasCompanyPermission } from "../../utils/permissions";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
 import { useLocation } from "react-router-dom";
 import useDebounce from "../../hooks/useDebounce";
 import AppSelect from "../../components/common/AppSelect";
@@ -89,8 +90,6 @@ const ServiceProviders = () => {
   const confirm = useConfirm();
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [expenseAccounts, setExpenseAccounts] = useState([]);
   // Rendered under more than one route; keying tab state by the actual route keeps each tab separate
   // and lets closing a tab clear its own state.
@@ -111,8 +110,6 @@ const ServiceProviders = () => {
   const [form, setForm] = useState(blankForm);
   const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
-  const [serverTotal, setServerTotal] = useState(0);
-  const [serverPages, setServerPages] = useState(1);
 
   const canCreate = hasCompanyPermission(currentUser, currentCompany, "expenses", "create", "accounts");
   const canUpdate = hasCompanyPermission(currentUser, currentCompany, "expenses", "update", "accounts");
@@ -144,32 +141,28 @@ const ServiceProviders = () => {
     setForm(blankForm);
   };
 
-  const loadRows = useCallback(async () => {
-    if (!currentCompany?._id) return;
-    setLoading(true);
-    try {
-      const { data, total, pages } = await getServiceProviders({
-        business: currentCompany._id,
-        company: currentCompany._id,
-        search: debouncedSearch,
-        category: categoryFilter && categoryFilter !== "all" ? categoryFilter : undefined,
-        active: activeFilter === "true" ? true : activeFilter === "false" ? false : undefined,
-        page: currentPage,
-        limit: pageSize,
-      });
-      setRows(Array.isArray(data) ? data : []);
-      setServerTotal(total ?? 0);
-      setServerPages(pages ?? 1);
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to load service providers");
-    } finally {
-      setLoading(false);
-    }
+  // The page's own rows for exactly these filters + page, cached per tab: revisits and paging back
+  // paint at once, hovering the pager loads the next page ahead of the click, and a slower older
+  // reply can no longer replace a newer one.
+  const listParams = useMemo(() => {
+    if (!currentCompany?._id) return null;
+    return {
+      business: currentCompany._id,
+      company: currentCompany._id,
+      search: debouncedSearch,
+      category: categoryFilter && categoryFilter !== "all" ? categoryFilter : undefined,
+      active: activeFilter === "true" ? true : activeFilter === "false" ? false : undefined,
+      page: currentPage,
+      limit: pageSize,
+    };
   }, [currentCompany?._id, debouncedSearch, categoryFilter, activeFilter, currentPage, pageSize]);
-
-  useEffect(() => {
-    loadRows();
-  }, [loadRows]);
+  const onListError = useCallback(
+    (error) => toast.error(error?.response?.data?.message || "Failed to load service providers"),
+    []
+  );
+  const {
+    rows, pages: serverPages, total: serverTotal, loading, reload: loadRows, prefetchPage,
+  } = usePagedList(tabRoute, listParams, getServiceProviders, { onError: onListError });
 
   useEffect(() => {
     if (!currentCompany?._id) return;
@@ -235,11 +228,7 @@ const ServiceProviders = () => {
         ? await updateServiceProvider(editingId, payload)
         : await createServiceProvider(payload);
 
-      setRows((prev) =>
-        editingId
-          ? prev.map((row) => (row._id === editingId ? saved : row))
-          : [saved, ...prev]
-      );
+      loadRows();
       closeModal();
       invalidateServiceProvidersCache(currentCompany?._id);
       toast.success(`Service provider ${editingId ? "updated" : "saved"}`);
@@ -263,13 +252,13 @@ const ServiceProviders = () => {
         business: currentCompany?._id,
         company: currentCompany?._id,
       });
-      setRows((prev) => prev.filter((item) => item._id !== row._id));
+      loadRows();
       invalidateServiceProvidersCache(currentCompany?._id);
       toast.success("Service provider deleted");
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete service provider");
     }
-  }, [canDelete, confirm, currentCompany]);
+  }, [canDelete, confirm, currentCompany, loadRows]);
 
   const clearFilters = () => {
     setSearch("");
@@ -462,6 +451,7 @@ const ServiceProviders = () => {
             onPageChange={setCurrentPage}
             onPageSizeChange={(n) => { setPageSize(n); setCurrentPage(1); }}
             loading={loading}
+            onPrefetch={prefetchPage}
             label="providers"
           />
         </div>

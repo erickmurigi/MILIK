@@ -1,7 +1,7 @@
 import { adminRequests } from "../../utils/requestMethods";
 import { extractList } from "./shared";
 
-export const getExpenseRequisitions = async (filters = {}) => {
+export const getExpenseRequisitions = async (filters = {}, { signal } = {}) => {
   const params = new URLSearchParams();
   if (filters.business) params.append("business", filters.business);
   if (filters.company) params.append("company", filters.company);
@@ -9,8 +9,15 @@ export const getExpenseRequisitions = async (filters = {}) => {
   if (filters.propertyId && filters.propertyId !== "all") params.append("property", filters.propertyId);
   if (filters.serviceProviderId && filters.serviceProviderId !== "all") params.append("serviceProvider", filters.serviceProviderId);
   if (filters.search) params.append("search", filters.search);
-  const res = await adminRequests.get(`/expense-requisitions${params.toString() ? `?${params.toString()}` : ""}`);
-  return extractList(res.data);
+  if (filters.page) params.append("page", filters.page);
+  if (filters.limit) params.append("limit", filters.limit);
+  const res = await adminRequests.get(`/expense-requisitions${params.toString() ? `?${params.toString()}` : ""}`, { signal });
+  return {
+    data: extractList(res.data),
+    total: res.data?.total ?? 0,
+    page: res.data?.page ?? 1,
+    pages: res.data?.pages ?? 1,
+  };
 };
 
 export const createExpenseRequisition = async (payload) => {
@@ -50,7 +57,7 @@ export const deleteExpenseRequisition = async (id, context = {}) => {
   return res.data;
 };
 
-export const getServiceProviders = async (filters = {}) => {
+export const getServiceProviders = async (filters = {}, { signal } = {}) => {
   const params = new URLSearchParams();
   if (filters.business) params.append("business", filters.business);
   if (filters.company) params.append("company", filters.company);
@@ -60,7 +67,7 @@ export const getServiceProviders = async (filters = {}) => {
   if (filters.category) params.append("category", filters.category);
   if (filters.page) params.append("page", filters.page);
   if (filters.limit) params.append("limit", filters.limit);
-  const res = await adminRequests.get(`/service-providers${params.toString() ? `?${params.toString()}` : ""}`);
+  const res = await adminRequests.get(`/service-providers${params.toString() ? `?${params.toString()}` : ""}`, { signal });
   return {
     data: extractList(res.data),
     total: res.data?.total ?? 0,

@@ -32,6 +32,7 @@ import { useEntityCache } from "../../hooks/useEntityCache";
 import { getCachedActiveServiceProviders } from "../../utils/serviceProvidersCache";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { useArrivalFilters, useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import PaginationBar from '../../components/PaginationBar';
@@ -129,13 +130,9 @@ const ExpenseRequisition = () => {
   const currentUser = useSelector(selectCurrentUser);
   const properties = useSelector(selectAllProperties);
 
-  const [rows, setRows] = useState([]);
-  const [serverTotal, setServerTotal] = useState(0);
-  const [serverPages, setServerPages] = useState(1);
   const [providers, setProviders] = useState([]);
   const [pinnedProvider, setPinnedProvider] = useState(null);
   const [expenseAccounts, setExpenseAccounts] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState("");
@@ -182,35 +179,27 @@ const ExpenseRequisition = () => {
     dispatch(getProperties({ business: currentCompany._id }));
   }, [dispatch, currentCompany?._id, propertiesLoaded]);
 
-  const loadRowsReqRef = useRef(0);
-  const loadRows = useCallback(async () => {
-    if (!currentCompany?._id) return;
-    const requestId = ++loadRowsReqRef.current;
-    setLoading(true);
-    try {
-      const params = {
-        business: currentCompany._id,
-        company: currentCompany._id,
-        page: currentPage,
-        limit: pageSize,
-        search: debouncedSearch || undefined,
-        status: filters.status !== "all" ? filters.status : undefined,
-        propertyId: filters.propertyId !== "all" ? filters.propertyId : undefined,
-      };
-      const res = await getExpenseRequisitions(params);
-      if (requestId !== loadRowsReqRef.current) return; // superseded by a newer request
-      const data = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
-      setRows(data);
-      setServerTotal(res?.total ?? data.length);
-      setServerPages(res?.pages ?? 1);
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to load expense requisitions");
-    } finally {
-      if (requestId === loadRowsReqRef.current) setLoading(false);
-    }
+  // The page's own rows for exactly these filters + page, cached per tab: revisits and paging back
+  // paint at once, and hovering the pager loads the next page ahead of the click.
+  const listParams = useMemo(() => {
+    if (!currentCompany?._id) return null;
+    return {
+      business: currentCompany._id,
+      company: currentCompany._id,
+      page: currentPage,
+      limit: pageSize,
+      search: debouncedSearch || undefined,
+      status: filters.status !== "all" ? filters.status : undefined,
+      propertyId: filters.propertyId !== "all" ? filters.propertyId : undefined,
+    };
   }, [currentCompany?._id, currentPage, pageSize, debouncedSearch, filters.status, filters.propertyId]);
-
-  useEffect(() => { loadRows(); }, [loadRows]);
+  const onListError = useCallback(
+    (error) => toast.error(error?.response?.data?.message || "Failed to load expense requisitions"),
+    []
+  );
+  const {
+    rows, pages: serverPages, total: serverTotal, loading, reload: loadRows, prefetchPage,
+  } = usePagedList(tabRoute, listParams, getExpenseRequisitions, { onError: onListError });
   useChangeEffect(() => { setCurrentPage(1); }, [debouncedSearch, filters.status, filters.propertyId, pageSize]);
 
   useEffect(() => {
@@ -335,7 +324,7 @@ const ExpenseRequisition = () => {
       const saved = editingId
         ? await updateExpenseRequisition(editingId, payload)
         : await createExpenseRequisition(payload);
-      setRows((prev) => (editingId ? prev.map((row) => (row._id === editingId ? saved : row)) : [saved, ...prev]));
+      loadRows();
       closeModal();
       setForm(blankForm);
       toast.success(
@@ -369,19 +358,19 @@ const ExpenseRequisition = () => {
         company: currentCompany?._id,
       });
       const deletedId = String(response?.deletedId || row._id || "");
-      setRows((prev) => prev.filter((item) => String(item?._id || "") !== deletedId));
+      loadRows();
       setSelectedIds((prev) => prev.filter((id) => String(id || "") !== deletedId));
       toast.success(response?.message || "Expense requisition deleted");
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to delete expense requisition");
     }
-  }, [canDelete, confirm, currentCompany?._id]);
+  }, [canDelete, confirm, currentCompany?._id, loadRows]);
 
   const handleStatus = useCallback((row, status) => {
     if (status === "draft") {
       updateExpenseRequisitionStatus(row._id, { status, business: currentCompany?._id, company: currentCompany?._id })
-        .then((saved) => {
-          setRows((prev) => prev.map((item) => (item._id === row._id ? saved : item)));
+        .then(() => {
+          loadRows();
           toast.success("Expense requisition moved back to draft");
         })
         .catch((error) => toast.error(error?.response?.data?.message || "Failed to update requisition"));
@@ -390,7 +379,7 @@ const ExpenseRequisition = () => {
     const defaultReason = status === "approved" ? (row?.approvalNote || "") : status === "rejected" ? (row?.rejectionReason || "") : (row?.cancellationReason || "Cancelled");
     const knownOverBudget = status === "approved" && row?.budgetCheck?.overBudget ? row.budgetCheck : null;
     setStatusModal({ open: true, row, status, reason: defaultReason, loading: false, overrideNote: row?.approvalOverrideNote || "", budgetCheck: knownOverBudget });
-  }, [currentCompany?._id]);
+  }, [currentCompany?._id, loadRows]);
 
   const handleStatusConfirm = async () => {
     const { row, status, reason, overrideNote, budgetCheck } = statusModal;
@@ -411,8 +400,8 @@ const ExpenseRequisition = () => {
     }
     setStatusModal((prev) => ({ ...prev, loading: true }));
     try {
-      const saved = await updateExpenseRequisitionStatus(row._id, payload);
-      setRows((prev) => prev.map((item) => (item._id === row._id ? saved : item)));
+      await updateExpenseRequisitionStatus(row._id, payload);
+      loadRows();
       toast.success(`Requisition ${status}`);
       setStatusModal({ open: false, row: null, status: "", reason: "", loading: false, overrideNote: "", budgetCheck: null });
     } catch (error) {
@@ -628,6 +617,7 @@ const ExpenseRequisition = () => {
               onPageChange={setCurrentPage}
               onPageSizeChange={(n) => { setPageSize(n); setCurrentPage(1); }}
               loading={loading}
+              onPrefetch={prefetchPage}
               label="requisitions"
               leftExtra={selectedIds.length > 0 && (
                 <span className="shrink-0 border border-[#0B3B2E] bg-[#F1F6F3] px-1.5 py-0.5 text-[10px] font-bold text-[#0B3B2E]">Selected {selectedIds.length}</span>

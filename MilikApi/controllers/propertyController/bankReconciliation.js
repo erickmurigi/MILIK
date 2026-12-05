@@ -430,6 +430,7 @@ export const importStatementLines = async (req, res, next) => {
     // confirm from its suggestions.
     let candidates = await getCandidateEntries(businessId, recon);
     const newlyCleared = [];
+    const matchOps = [];
     for (const line of created) {
       const matches = suggestMatchesForLine(candidates, line);
       if (matches.length === 1) {
@@ -437,11 +438,13 @@ export const importStatementLines = async (req, res, next) => {
         line.status = "matched";
         line.matchedEntry = entry._id;
         line.matchedAt = new Date();
-        await line.save();
+        matchOps.push({ updateOne: { filter: { _id: line._id }, update: { $set: { status: "matched", matchedEntry: entry._id, matchedAt: line.matchedAt } } } });
         newlyCleared.push(entry._id);
         candidates = candidates.filter((c) => String(c._id) !== String(entry._id));
       }
     }
+    // one write for every matched line instead of one save per line
+    if (matchOps.length) await BankStatementLine.bulkWrite(matchOps, { ordered: false });
     if (newlyCleared.length) {
       const clearedSet = new Set((recon.clearedEntries || []).map(String));
       newlyCleared.forEach((id) => clearedSet.add(String(id)));

@@ -696,16 +696,21 @@ export const getPettyCashLedger = async (req, res, next) => {
     const term = typeof search === "string" ? search.trim().toLowerCase() : "";
 
     const [disbursements, replenishments, balances] = await Promise.all([
-      PettyCashDisbursement.find({ business: businessId, pettyCashAccount: id }).lean(),
-      PettyCashReplenishment.find({ business: businessId, pettyCashAccount: id }).lean(),
+      // every row is needed for the running balance, but only the fields shown
+      PettyCashDisbursement.find({ business: businessId, pettyCashAccount: id })
+        .select("date createdAt voucherNumber description category property expenseAccountId receiptAttached receiptNote voidReason amount status createdBy")
+        .lean(),
+      PettyCashReplenishment.find({ business: businessId, pettyCashAccount: id })
+        .select("requestDate createdAt replenishmentNumber notes balanceBeforeReplenishment bankAccountId amount status requestedBy approvedBy")
+        .lean(),
       getPettyCashBalances(businessId),
     ]);
     const box = balances.get(String(id));
     const others = box.ownsLedger
-      ? await addDocumentNumbers(await FinancialLedgerEntry.find({
+      ? await FinancialLedgerEntry.find({
           business: businessId, accountId: account.glAccountId, status: "approved", reversalOf: null,
           sourceTransactionType: { $nin: ["petty_cash_disbursement", "petty_cash_replenishment"] },
-        }).select("transactionDate createdAt notes amount direction debit credit sourceTransactionType sourceTransactionId metadata").lean())
+        }).select("transactionDate createdAt notes amount direction debit credit sourceTransactionType sourceTransactionId metadata").lean()
       : [];
 
     let rows = [
@@ -755,7 +760,8 @@ export const getPettyCashLedger = async (req, res, next) => {
           sourceId: e.sourceTransactionId,
           date: e.transactionDate,
           createdAt: e.createdAt,
-          ref: e.documentNumber || "—",
+          ref: "—", // filled in below for the page shown
+          _entry: e,
           description: e.notes || "Paid from this box's ledger account",
           amountOut: isIn ? 0 : amount,
           amountIn: isIn ? amount : 0,
@@ -785,14 +791,22 @@ export const getPettyCashLedger = async (req, res, next) => {
       (!startDate || new Date(row.date) >= new Date(startDate)) &&
       (!endDate || dayOnly(row.date) <= dayOnly(endDate)) &&
       (!term || `${row.ref} ${row.description}`.toLowerCase().includes(term));
+    if (term) {
+      // a search can match an "other" row's document number, so those need numbering before filtering
+      const others = rows.filter((r) => r.kind === "other");
+      const numbered = await addDocumentNumbers(others.map((r) => r._entry));
+      others.forEach((row, i) => { row.ref = numbered[i]?.documentNumber || "—"; });
+    }
     rows = rows.filter(matches);
     rows.reverse();
 
     const { page: pageNum, limit: limitNum, skip } = parsePagination(req, { defaultLimit: 50, maxLimit: 200 });
     const total = rows.length;
     const pageRows = rows.slice(skip, skip + limitNum);
-    // the running balance needs every row, the names only the page shown
-    await Promise.all([
+    // the running balance needs every row; names and document numbers only the page shown
+    const pageOthers = pageRows.filter((r) => r.kind === "other");
+    const [numbered] = await Promise.all([
+      addDocumentNumbers(pageOthers.map((r) => r._entry)),
       PettyCashDisbursement.populate(pageRows.filter((r) => r.kind === "disbursement"), [
         { path: "property", select: "propertyName propertyCode" },
         { path: "expenseAccountId", select: "code name" },
@@ -805,9 +819,12 @@ export const getPettyCashLedger = async (req, res, next) => {
       ]),
     ]);
 
+    if (!term) pageOthers.forEach((row, i) => { row.ref = numbered[i]?.documentNumber || "—"; });
+    const data = pageRows.map(({ _entry, ...row }) => row);
+
     return res.status(200).json({
       success: true,
-      data: pageRows,
+      data,
       total,
       page: pageNum,
       pages: Math.max(1, Math.ceil(total / limitNum)),

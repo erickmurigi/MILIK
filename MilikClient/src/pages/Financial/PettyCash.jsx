@@ -25,6 +25,7 @@ import { getProperties } from "../../redux/propertyRedux";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
@@ -165,10 +166,7 @@ const PettyCash = () => {
   // and lets closing a tab clear its own state.
   const { pathname: tabRoute } = useLocation();
   const [selectedAccountId, setSelectedAccountId] = useTabState(`${tabRoute}:selectedAccountId`, "");
-  const [ledgerRows, setLedgerRows] = useState([]);
-  const [ledgerAccount, setLedgerAccount] = useState(null);
   const [coas, setCoas] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [glEntry, setGlEntry] = useState(null);
 
   // draft filters (apply on Search)
@@ -194,8 +192,6 @@ const PettyCash = () => {
   const [submitting, setSubmitting] = useState(false);
   const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
   const [page, setPage] = useTabState(`${tabRoute}:page`, 1);
-  const [total, setTotal] = useState(0);
-  const [pages, setPages] = useState(1);
 
   const canCreate  = hasCompanyPermission(currentUser, currentCompany, "pettyCash", "create", "accounts");
   const canApprove = hasCompanyPermission(currentUser, currentCompany, "pettyCash", "approve", "accounts");
@@ -237,33 +233,28 @@ const PettyCash = () => {
 
   useEffect(() => { loadAccounts(); }, [loadAccounts]);
 
-  const loadLedgerReqRef = useRef(0);
-  const loadLedger = useCallback(async () => {
-    if (!businessId || !selectedAccountId) return;
-    const requestId = ++loadLedgerReqRef.current;
-    setLoading(true);
-    try {
-      const res = await getPettyCashLedger(selectedAccountId, {
-        business: businessId,
-        type: filterType !== "any" ? filterType : undefined,
-        category: filterCategory !== "any" ? filterCategory : undefined,
-        status: filterStatus !== "any" ? filterStatus : undefined,
-        startDate: filterFrom || undefined,
-        endDate: filterTo || undefined,
-        search: search || undefined,
-        page,
-        limit: pageSize,
-      });
-      if (requestId !== loadLedgerReqRef.current) return; // superseded by a newer request
-      setLedgerRows(res.data);
-      setTotal(res.total);
-      setPages(res.pages);
-      setLedgerAccount(res.account);
-    } catch { toast.error("Failed to load petty cash ledger"); }
-    finally { if (requestId === loadLedgerReqRef.current) setLoading(false); }
+  // The selected box's own rows for exactly these filters + page, cached per tab: revisits and
+  // paging back paint at once, and hovering the pager loads the next page ahead of the click.
+  const ledgerParams = useMemo(() => {
+    if (!businessId || !selectedAccountId) return null;
+    return {
+      accountId: selectedAccountId,
+      business: businessId,
+      type: filterType !== "any" ? filterType : undefined,
+      category: filterCategory !== "any" ? filterCategory : undefined,
+      status: filterStatus !== "any" ? filterStatus : undefined,
+      startDate: filterFrom || undefined,
+      endDate: filterTo || undefined,
+      search: search || undefined,
+      page,
+      limit: pageSize,
+    };
   }, [businessId, selectedAccountId, filterType, filterCategory, filterStatus, filterFrom, filterTo, search, page, pageSize]);
-
-  useEffect(() => { loadLedger(); }, [loadLedger]);
+  const fetchLedgerPage = useCallback(({ accountId, ...params }, opts) => getPettyCashLedger(accountId, params, opts), []);
+  const onLedgerError = useCallback(() => toast.error("Failed to load petty cash ledger"), []);
+  const {
+    rows: ledgerRows, total, pages, loading, reload: loadLedger, prefetchPage,
+  } = usePagedList(tabRoute, ledgerParams, fetchLedgerPage, { onError: onLedgerError });
 
   const selectedAccount = useMemo(
     () => accounts.find((a) => String(a._id) === selectedAccountId) || null,
@@ -673,6 +664,7 @@ const PettyCash = () => {
                 onPageChange={setPage}
                 onPageSizeChange={(n) => { setPageSize(n); setPage(1); }}
                 loading={loading}
+                onPrefetch={prefetchPage}
                 label="transactions"
               />
             )}

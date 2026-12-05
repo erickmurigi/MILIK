@@ -133,10 +133,10 @@ export const rejectPettyCashReplenishment = async (id, payload = {}) => {
 
 // ─── Unified ledger ───────────────────────────────────────────────────────────
 
-export const getPettyCashLedger = async (accountId, params = {}) => {
+export const getPettyCashLedger = async (accountId, params = {}, { signal } = {}) => {
   try {
     const qs = buildParams(params);
-    const res = await adminRequests.get(`/petty-cash/accounts/${accountId}/ledger${qs ? `?${qs}` : ""}`);
+    const res = await adminRequests.get(`/petty-cash/accounts/${accountId}/ledger${qs ? `?${qs}` : ""}`, { signal });
     const d = res.data;
     return {
       data: Array.isArray(d?.data) ? d.data : [],
@@ -146,6 +146,7 @@ export const getPettyCashLedger = async (accountId, params = {}) => {
       account: d?.account || null,
     };
   } catch (err) {
+    if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") throw err; // superseded request
     throw extractApiError(err);
   }
 };

@@ -95,7 +95,7 @@ export const getLandlordPayments = async (companyId) => {
   return all;
 };
 
-export const getPaymentVouchers = async (filters = {}) => {
+export const getPaymentVouchers = async (filters = {}, { signal } = {}) => {
   const params = new URLSearchParams();
   if (filters.business) params.append("business", filters.business);
   if (filters.company) params.append("company", filters.company);
@@ -111,7 +111,7 @@ export const getPaymentVouchers = async (filters = {}) => {
   if (filters.limit) params.append("limit", filters.limit);
 
   const query = params.toString();
-  const res = await adminRequests.get(`/payment-vouchers${query ? `?${query}` : ""}`);
+  const res = await adminRequests.get(`/payment-vouchers${query ? `?${query}` : ""}`, { signal });
   return {
     data: extractList(res.data),
     total: res.data?.total ?? 0,
