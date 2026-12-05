@@ -241,7 +241,6 @@ const PaymentVouchers = () => {
   // already has some saved all reveal it; it never auto-hides once shown or once data exists.
   const [payeeBankOpen, setPayeeBankOpen] = useState(false);
   const hasPayeeBankValues = Object.values(form.payeeBank || {}).some((v) => String(v || "").trim());
-  const editingVoucher = useMemo(() => (editingVoucherId ? vouchers.find((row) => row._id === editingVoucherId) : null), [editingVoucherId, vouchers]);
   const selectedCategoryMeta = useMemo(
     () => categories.find((category) => category.value === form.category) || categories[0] || BASE_CATEGORIES[0],
     [categories, form.category]
@@ -591,6 +590,8 @@ const PaymentVouchers = () => {
   const {
     rows: vouchers, pages: serverPages, total: serverTotal, loading, reload: loadVouchers, prefetchPage,
   } = usePagedList(tabRoute, voucherParams, fetchVoucherPage, { onError: onVoucherListError });
+  // after the list is loaded: it reads `vouchers`, which only exists from here on
+  const editingVoucher = useMemo(() => (editingVoucherId ? vouchers.find((row) => row._id === editingVoucherId) : null), [editingVoucherId, vouchers]);
 
   const filtered = vouchers;
 
