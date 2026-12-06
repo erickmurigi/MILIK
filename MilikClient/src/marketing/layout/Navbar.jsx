@@ -100,7 +100,7 @@ export default function Navbar({ onOpenDemo }) {
           <button
             type="button"
             onClick={() => onOpenDemo?.()}
-            className="border border-[#FF8C00] bg-[#FF8C00] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#e67e00]"
+            className="border border-[#F85A00] bg-[#F85A00] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#D94E00]"
           >
             Book a Demo
           </button>
@@ -149,7 +149,7 @@ export default function Navbar({ onOpenDemo }) {
               <button
                 type="button"
                 onClick={() => { setMobileMenuOpen(false); onOpenDemo?.(); }}
-                className="flex-1 border border-[#FF8C00] bg-[#FF8C00] px-4 py-2.5 text-sm font-bold text-white"
+                className="flex-1 border border-[#F85A00] bg-[#F85A00] px-4 py-2.5 text-sm font-bold text-white"
               >
                 Book a Demo
               </button>

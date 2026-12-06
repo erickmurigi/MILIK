@@ -16,7 +16,7 @@ import {
   startLoginChallenge, readLoginChallenge, closeLoginChallenge, beginEnrolment, confirmEnrolment,
   consumeSecondFactor, describeDevice, TRUST_DAYS,
 } from "../services/adminTwoFactorService.js";
-import { getLicenceProvider } from "../services/licenceService.js";
+import { assertSeatAvailable, getLicenceProvider } from "../services/licenceService.js";
 
 // Constant-time string comparison to prevent timing attacks on credential checks.
 const timingSafeStringEqual = (a, b) => {
@@ -296,8 +296,10 @@ export const registerUser = async (req, res, next) => {
   try {
     const { email, password, surname, otherNames, phoneNumber, company, profile, idNumber } = req.body;
 
-    if (!req.user?.superAdminAccess && !req.user?.adminAccess) {
-      return next(createError(403, 'Only admins can create users'));
+    // Legacy create-user route (the app uses POST /api/users, which checks seats and caps access).
+    // Kept for Milik admins only, so company admins can't use it to skip those checks.
+    if (!isSystemAdminUser(req.user)) {
+      return next(createError(403, 'Create users from System Admin or Company Users'));
     }
 
     const accessibleCompanyIds = buildAccessibleCompanyIds(req.body);
@@ -338,6 +340,7 @@ export const registerUser = async (req, res, next) => {
       return next(createError(400, 'Email already registered in one of the selected companies'));
     }
 
+    await assertSeatAvailable(primaryCompany);
     const companyAssignments = sanitizeAssignments(req.body.companyAssignments, req.body.moduleAccess || {}, req.body.permissions || {});
     const autoGeneratePassword = normalizeBoolean(req.body.autoGeneratePassword, !password);
     const resolvedPassword = autoGeneratePassword ? buildTemporaryPassword(normalizedEmail) : String(password || '').trim();
@@ -449,6 +452,7 @@ export const loginUser = async (req, res, next) => {
     if (isAdminEmail && (adminPasswordHash || adminPasswordPlain) && adminPasswordMatches) {
       const gate = await gateAdminSecondFactor(req, adminCreds.email, { kind: "env" });
       if (gate) return res.status(200).json(gate);
+      await auditAdminSecurity(req, adminCreds.email, "auth.login", `Milik admin ${adminCreds.email} signed in${isTwoFactorEnforced() ? " (trusted device)" : ""}`);
       return res.status(200).json(buildEnvAdminLogin(res));
     }
 
@@ -551,7 +555,12 @@ const normalizeEmailValue = (v) => String(v || "").trim().toLowerCase();
 export const auditAdminSecurity = async (req, email, action, message, severity = "important") => {
   try {
     const provider = await getLicenceProvider();
-    if (!provider) return;
+    // Audit logs belong to a company; with no licence provider company there's nowhere to file it,
+    // so at least leave it in the server log rather than dropping it silently.
+    if (!provider) {
+      console.warn(`[admin-security] ${action}: ${message}`);
+      return;
+    }
     await logAuditEvent({
       req,
       company: provider._id,
@@ -600,6 +609,7 @@ const completeChallengeLogin = async (req, res, doc, claims, extra = {}) => {
   } else {
     if (normalizeEmailValue(claims.email) !== getAdminCredentials().email) throw createError(401, "This account can no longer sign in.");
     body = buildEnvAdminLogin(res);
+    await auditAdminSecurity(req, claims.email, "auth.login", `Milik admin ${claims.email} signed in with an authenticator code`);
   }
   let deviceToken = null;
   if (req.body?.trustDevice) {
@@ -755,16 +765,31 @@ export const getCurrentUser = async (req, res, next) => {
 
 export const logoutUser = async (req, res) => {
   try {
-    const rawToken =
-      (req.cookies ? extractAuthCookieToken(req.cookies) : null) ||
-      (req.headers?.authorization?.startsWith("Bearer ")
-        ? req.headers.authorization.slice(7)
-        : null);
+    // Revoke every token this browser holds. During "view as" the Bearer token is the support session
+    // and the cookie is still the Milik admin's own — signing out must end both, not just one.
+    const tokens = [...new Set([
+      req.cookies ? extractAuthCookieToken(req.cookies) : null,
+      req.headers?.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7) : null,
+    ].filter(Boolean))];
 
-    if (rawToken) {
+    for (const rawToken of tokens) {
       try {
         const decoded = jwt.decode(rawToken);
         if (decoded?.exp) await addToBlacklist(rawToken, decoded.exp * 1000);
+        if (decoded?.viewAs && decoded.exp * 1000 > Date.now()) {
+          await logAuditEvent({
+            req,
+            company: decoded.company,
+            actor: { email: decoded.viewAs.by, surname: `Milik support (${decoded.viewAs.by})` },
+            action: "support.view_as_ended",
+            category: "auth",
+            severity: "important",
+            targetType: "User",
+            targetId: decoded.id,
+            targetName: decoded.email,
+            message: `Milik support (${decoded.viewAs.by}) stopped viewing as ${decoded.email} (signed out)`,
+          });
+        }
       } catch (_) {
         // ignore decode errors — token is cleared regardless
       }
@@ -1029,6 +1054,7 @@ export const startViewAs = async (req, res, next) => {
     });
     const userDetails = sanitizeUserForResponse(await attachCompanyCollections(user));
     const name = `${user.surname || ""} ${user.otherNames || ""}`.trim() || user.email;
+    const viewAsReason = String(req.body?.reason || "").replace(/\s+/g, " ").trim().slice(0, 300);
 
     await logAuditEvent({
       req,
@@ -1040,8 +1066,8 @@ export const startViewAs = async (req, res, next) => {
       targetType: "User",
       targetId: user._id,
       targetName: name,
-      message: `Milik support (${by}) started viewing Milik as ${name} — read-only, ${VIEW_AS_MINUTES} minutes`,
-      metadata: { reason: String(req.body?.reason || "").slice(0, 300) },
+      message: `Milik support (${by}) started viewing Milik as ${name} — read-only, ${VIEW_AS_MINUTES} minutes${viewAsReason ? `. Reason: ${viewAsReason}` : ""}`,
+      metadata: { reason: viewAsReason },
     });
 
     // no auth cookie: the admin's own cookie session stays as it was, ready for when this ends

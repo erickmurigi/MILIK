@@ -183,7 +183,7 @@ const PropertySaleDashboard = () => {
                 <button
                   type="button"
                   onClick={() => navigate("/sale/deals")}
-                  className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#FF8C00]"
+                  className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#F85A00]"
                 >
                   View All →
                 </button>
@@ -278,7 +278,7 @@ const PropertySaleDashboard = () => {
                   <button
                     type="button"
                     onClick={() => navigate("/sale/listings")}
-                    className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#FF8C00]"
+                    className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#F85A00]"
                   >
                     View All →
                   </button>
@@ -392,7 +392,7 @@ const PropertySaleDashboard = () => {
               <button
                 type="button"
                 onClick={() => navigate("/sale/crm/leads")}
-                className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#FF8C00]"
+                className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#F85A00]"
               >
                 View All →
               </button>

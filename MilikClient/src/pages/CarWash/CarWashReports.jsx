@@ -84,7 +84,7 @@ const Th = ({ children, right }) => (
 );
 
 const NavBtn = ({ onClick, children }) => (
-  <button type="button" onClick={onClick} className="inline-flex items-center gap-1 text-[11px] font-extrabold uppercase text-[#0B3B2E] hover:text-[#FF8C00]">
+  <button type="button" onClick={onClick} className="inline-flex items-center gap-1 text-[11px] font-extrabold uppercase text-[#0B3B2E] hover:text-[#F85A00]">
     <FaExternalLinkAlt />{children}
   </button>
 );
@@ -438,7 +438,7 @@ const CarWashReports = () => {
           />
         )}
 
-        <button type="submit" className="inline-flex h-8 items-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00]">
+        <button type="submit" className="inline-flex h-8 items-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00]">
           <FaSearch />
           Search
         </button>
@@ -464,12 +464,12 @@ const CarWashReports = () => {
               {!applied.branch && <span className="border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-bold normal-case text-slate-500 tracking-normal">All Branches</span>}
               <span>Jobs: <strong className="text-[#0B3B2E]">{jobsCount}</strong></span>
               <span>Revenue: <strong className="text-[#0B3B2E]">{formatMoney(totalRevenue)}</strong></span>
-              <span>Paid Expenses: <strong className="text-[#FF8C00]">{formatMoney(totalExpenses)}</strong></span>
+              <span>Paid Expenses: <strong className="text-[#F85A00]">{formatMoney(totalExpenses)}</strong></span>
               <span>Pending: <strong className="text-cyan-700">{formatMoney(pendingExpenses)}</strong></span>
               <span>Net: <strong className={netPosition >= 0 ? "text-[#0B3B2E]" : "text-red-700"}>{formatMoney(netPosition)}</strong></span>
               <span>Cash: <strong className="text-[#0B3B2E]">{formatMoney(cashTotal)}</strong></span>
               <span>M-Pesa: <strong className="text-[#0B3B2E]">{formatMoney(mpesaTotal)}</strong></span>
-              <span>Open Jobs: <strong className="text-[#FF8C00]">{openJobs}</strong></span>
+              <span>Open Jobs: <strong className="text-[#F85A00]">{openJobs}</strong></span>
             </>
           )}
         </div>

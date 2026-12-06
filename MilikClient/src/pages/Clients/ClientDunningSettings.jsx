@@ -48,7 +48,7 @@ const TemplateField = ({ label, value, onChange, rows = 0 }) => {
 
 const ClientDunningSettings = () => {
   const navigate = useNavigate();
-  const { canEdit } = useClientsAccess();
+  const canEdit = useClientsAccess('clientCollections').can('manage');
   const [settings, setSettings] = useState(null);
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(null);

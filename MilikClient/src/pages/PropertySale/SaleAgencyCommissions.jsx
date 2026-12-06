@@ -400,6 +400,9 @@ const SaleAgencyCommissions = () => {
     { label: "Collection", value: (c) => (isDepositOnlyCommission(c) ? `${COLLECTION_STATUS_LABEL[c.collectionStatus] || c.collectionStatus}${["earned", "partly_paid"].includes(c.collectionStatus) ? ` · ${money(commissionOutstanding(c))} due` : ""}` : "—") },
   ];
 
+  const ownerFilterOptions = useMemo(() => ownersRef.map((o) => ({ value: o._id, label: `${o.fullName}${o.ownerNumber ? ` (${o.ownerNumber})` : ""}` })), [ownersRef]);
+  const dealFilterOptions  = useMemo(() => dealsRef.map((d) => ({ value: d._id, label: `${d.dealNumber}${d.listing?.title ? ` — ${d.listing.title}` : ""}` })), [dealsRef]);
+
   const [printing, setPrinting] = useState(false);
   const printReport = async () => {
     setPrinting(true);
@@ -435,10 +438,6 @@ const SaleAgencyCommissions = () => {
 
   const resetFilters = () => { setSearch(""); setStatusFilter(""); setOwnerFilt(""); setDealFilt(""); setCollectionFilt(""); setDateFrom(""); setDateTo(""); setPage(1); };
   const activeFilterCount = [search, statusFilter, ownerFilt, dealFilt, collectionFilt, dateFrom, dateTo].filter(Boolean).length;
-
-  const ownerFilterOptions = useMemo(() => ownersRef.map((o) => ({ value: o._id, label: `${o.fullName}${o.ownerNumber ? ` (${o.ownerNumber})` : ""}` })), [ownersRef]);
-  const dealFilterOptions  = useMemo(() => dealsRef.map((d) => ({ value: d._id, label: `${d.dealNumber}${d.listing?.title ? ` — ${d.listing.title}` : ""}` })), [dealsRef]);
-
 
   return (
     <PropertySaleShell>

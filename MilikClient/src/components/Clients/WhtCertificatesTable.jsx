@@ -69,7 +69,8 @@ export const MarkReceivedModal = ({ cert, onClose, onDone }) => {
 };
 
 const WhtCertificatesTable = ({ status = 'expected', type = '', clientId = '', showClient = true, reloadKey = 0, onTotals }) => {
-  const { businessId, canEdit } = useClientsAccess();
+  const { businessId, can } = useClientsAccess('clientReceipts');
+  const canEdit = can('manage');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(50);
   const query = JSON.stringify({ status, type: type || undefined, clientId: clientId || undefined, page, limit });

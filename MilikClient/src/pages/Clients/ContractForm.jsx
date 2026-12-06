@@ -153,7 +153,7 @@ const ContractForm = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canSave = hasCompanyPermission(user, company, 'clients', id ? 'edit' : 'create', 'clients');
+  const canSave = hasCompanyPermission(user, company, 'clientContracts', id ? 'edit' : 'create', 'clients');
 
   const { clients, options: clientOptions, refresh: refreshClients } = useBillingClients(businessId);
   const ownerOptions = useBillingUsers(businessId);

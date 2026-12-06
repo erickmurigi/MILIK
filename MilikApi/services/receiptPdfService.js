@@ -36,12 +36,37 @@ const resolvePrimaryLandlordId = async (unitId) => {
   return (list.find((l) => l.isPrimary) || list[0])?.landlordId || null;
 };
 
-export const generateReceiptPdf = async (receiptId, businessId) => {
-  const receipt = await RentPayment.findOne({ _id: receiptId, business: businessId })
-    .populate('tenant', 'name email tenantCode phone')
-    .populate({ path: 'unit', select: 'unitNumber name property', populate: { path: 'property', select: 'propertyName propertyCode address landlords' } })
-    .populate('business', COMPANY_PRINT_FIELDS)
-    .lean();
+const LANDLORD_PRINT_FIELDS = 'landlordName taxPin postalAddress location phoneNumber email';
+const withReceiptPrintRefs = (query) => query
+  .populate('tenant', 'name email tenantCode phone')
+  .populate({ path: 'unit', select: 'unitNumber name property', populate: { path: 'property', select: 'propertyName propertyCode address landlords' } })
+  .populate('business', COMPANY_PRINT_FIELDS)
+  .lean();
+const primaryLandlordIdOf = (landlords) => (landlords.find((l) => l.isPrimary) || landlords[0])?.landlordId || null;
+
+// Two queries for many receipts (bulk email attachments): the receipts, then all their landlords.
+// id → { receipt, landlord }, ready for generateReceiptPdf.
+export const loadReceiptsForPdf = async (receiptIds = [], businessId) => {
+  const receipts = await withReceiptPrintRefs(RentPayment.find({ _id: { $in: receiptIds }, business: businessId }));
+  const landlordIdOf = (r) => {
+    const list = r.unit?.property?.landlords;
+    return Array.isArray(list) ? primaryLandlordIdOf(list) : undefined;
+  };
+  const landlordIds = [...new Set(receipts.map(landlordIdOf).filter(Boolean).map(String))];
+  const landlords = landlordIds.length
+    ? await Landlord.find({ _id: { $in: landlordIds } }).select(LANDLORD_PRINT_FIELDS).lean()
+    : [];
+  const landlordMap = new Map(landlords.map((l) => [String(l._id), l]));
+  return new Map(receipts.map((r) => {
+    const id = landlordIdOf(r);
+    // undefined = property not loaded: generateReceiptPdf resolves it itself, as before
+    const landlord = id === undefined ? undefined : (id ? landlordMap.get(String(id)) || null : null);
+    return [String(r._id), { receipt: r, landlord }];
+  }));
+};
+
+export const generateReceiptPdf = async (receiptId, businessId, { receipt: preloaded, landlord: preloadedLandlord } = {}) => {
+  const receipt = preloaded || await withReceiptPrintRefs(RentPayment.findOne({ _id: receiptId, business: businessId }));
 
   if (!receipt) { const e = new Error('Receipt not found or access denied'); e.status = 404; throw e; }
 
@@ -53,13 +78,14 @@ export const generateReceiptPdf = async (receiptId, businessId) => {
   // The landlord is the supplier, so the letterhead carries the landlord's name, address and KRA
   // PIN. The company (the managing agent) is only the fallback when no landlord is linked.
   // The property (with its landlords) is already loaded above — no extra unit → property trips.
-  const loadedLandlords = Array.isArray(receipt.property?.landlords) ? receipt.property.landlords : null;
-  const landlordId = loadedLandlords
-    ? (loadedLandlords.find((l) => l.isPrimary) || loadedLandlords[0])?.landlordId || null
-    : await resolvePrimaryLandlordId(receipt.unit?._id || receipt.unit);
-  const landlord = landlordId
-    ? await Landlord.findById(landlordId).select('landlordName taxPin postalAddress location phoneNumber email').lean()
-    : null;
+  let landlord = preloadedLandlord;
+  if (landlord === undefined) {
+    const loadedLandlords = Array.isArray(receipt.property?.landlords) ? receipt.property.landlords : null;
+    const landlordId = loadedLandlords
+      ? primaryLandlordIdOf(loadedLandlords)
+      : await resolvePrimaryLandlordId(receipt.unit?._id || receipt.unit);
+    landlord = landlordId ? await Landlord.findById(landlordId).select(LANDLORD_PRINT_FIELDS).lean() : null;
+  }
   const supplier = company;
   const tenant = receipt.tenant || {};
   const property = receipt.property || {};

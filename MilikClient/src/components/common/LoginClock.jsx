@@ -39,10 +39,10 @@ export default function LoginClock({ align = "center" }) {
   const left = align === "left";
   return (
     <div className={`select-none ${left ? "text-left" : "text-center"}`} aria-live="off">
-      <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#FF8C00]">{greetingFor(now)}</p>
+      <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#F85A00]">{greetingFor(now)}</p>
       <p className="mt-3 text-6xl font-black tabular-nums leading-none tracking-tight text-white xl:text-7xl">{timeFormat.format(now)}</p>
       <p className="mt-4 text-base font-semibold text-emerald-100/75 xl:text-lg">{dateFormat.format(now)}</p>
-      <div className={`mt-6 h-1 w-12 bg-[#FF8C00] ${left ? "" : "mx-auto"}`} />
+      <div className={`mt-6 h-1 w-12 bg-[#F85A00] ${left ? "" : "mx-auto"}`} />
     </div>
   );
 }

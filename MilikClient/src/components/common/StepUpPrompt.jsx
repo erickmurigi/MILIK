@@ -57,7 +57,7 @@ export default function StepUpPrompt() {
     <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/40 px-4" role="dialog" aria-modal="true">
       <form onSubmit={submit} className="w-full max-w-sm border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center gap-2 bg-[#0B3B2E] px-4 py-2.5 text-sm font-bold text-white">
-          <FaShieldAlt className="text-[#FF8C00]" /> Confirm it's you
+          <FaShieldAlt className="text-[#F85A00]" /> Confirm it's you
         </div>
         <div className="space-y-3 p-4">
           {request.enrolled ? (
@@ -85,14 +85,14 @@ export default function StepUpPrompt() {
         </div>
         <div className="flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5">
           {request.enrolled ? (
-            <button type="button" onClick={() => { setUseRecovery((v) => !v); setCode(""); setError(""); }} className="text-xs font-bold text-[#0B3B2E] hover:text-[#FF8C00]">
+            <button type="button" onClick={() => { setUseRecovery((v) => !v); setCode(""); setError(""); }} className="text-xs font-bold text-[#0B3B2E] hover:text-[#F85A00]">
               {useRecovery ? "Use authenticator code" : "Use a recovery code"}
             </button>
           ) : <span />}
           <div className="flex gap-2">
             <button type="button" onClick={() => close(false)} className="h-7 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
             {request.enrolled && (
-              <button type="submit" disabled={busy || (!useRecovery && code.length !== 6) || !code.trim()} className="h-7 bg-[#FF8C00] px-3 text-xs font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
+              <button type="submit" disabled={busy || (!useRecovery && code.length !== 6) || !code.trim()} className="h-7 bg-[#F85A00] px-3 text-xs font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
                 {busy ? "Checking…" : "Confirm"}
               </button>
             )}

@@ -1,6 +1,7 @@
 // Route-to-chunk preload map.
 // Each entry: [routePrefix, () => import(chunkPath)]
-// On hover, call preloadRoute(path) to fetch the chunk before the user clicks.
+// On hover, call preloadRoute(path) to fetch the chunk before the user clicks; preloadRoutesWhenIdle
+// warms the pages of a company's open tabs in the background.
 // Vite deduplicates these with App.jsx's lazy() imports — no extra bundle cost.
 const PRELOAD_ENTRIES = [
   // Core
@@ -195,19 +196,50 @@ const PRELOAD_ENTRIES = [
   ['/portal-users',                       () => import('../pages/companySetup/PortalUsersPage')],
 ];
 
-export function preloadRoute(path) {
-  if (!path) return;
-  let bestFactory = null;
+const started = new Set(); // paths already preloaded (or with nothing to preload)
+
+const factoryFor = (path) => {
+  let best = null;
   let bestLen = 0;
   for (const [prefix, factory] of PRELOAD_ENTRIES) {
-    if (path === prefix || path.startsWith(prefix + '/') || path.startsWith(prefix + '?')) {
-      if (prefix.length > bestLen) {
-        bestFactory = factory;
-        bestLen = prefix.length;
-      }
+    const matches = prefix.endsWith('/')
+      ? path.startsWith(prefix)
+      : path === prefix || path.startsWith(prefix + '/');
+    if (matches && prefix.length > bestLen) {
+      best = factory;
+      bestLen = prefix.length;
     }
   }
-  if (bestFactory) {
-    try { bestFactory(); } catch { /* ignore preload errors */ }
+  return best;
+};
+
+export function preloadRoute(route) {
+  if (!route) return;
+  const path = route.split('?')[0];
+  if (started.has(path)) return;
+  started.add(path);
+  const factory = factoryFor(path);
+  if (factory) factory().catch(() => started.delete(path)); // a failed load may be retried later
+}
+
+// Background preloads, one chunk per idle moment so they never compete with the page being opened.
+const queue = [];
+let idleHandle = null;
+const hasIdle = typeof requestIdleCallback === 'function';
+
+const drain = () => {
+  idleHandle = null;
+  preloadRoute(queue.shift());
+  if (queue.length) idleHandle = hasIdle ? requestIdleCallback(drain, { timeout: 3000 }) : setTimeout(drain, 300);
+};
+
+/** Preloads these pages when the browser is idle, skipping any already loaded or queued. */
+export function preloadRoutesWhenIdle(routes) {
+  for (const route of routes) {
+    const path = route?.split('?')[0];
+    if (path && !started.has(path) && !queue.includes(path)) queue.push(path);
+  }
+  if (queue.length && idleHandle === null) {
+    idleHandle = hasIdle ? requestIdleCallback(drain, { timeout: 3000 }) : setTimeout(drain, 300);
   }
 }

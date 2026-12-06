@@ -46,8 +46,8 @@ import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
-const MILIK_ORANGE = "bg-[#FF8C00]";
-const MILIK_ORANGE_HOVER = "hover:bg-[#e67e00]";
+const MILIK_ORANGE = "bg-[#F85A00]";
+const MILIK_ORANGE_HOVER = "hover:bg-[#D94E00]";
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_COMPANY_UNIT_TYPES = ["studio", "1bed", "2bed", "3bed", "4bed", "commercial"];
 
@@ -806,7 +806,7 @@ const Vacants = () => {
       </div>
 
       <div className="space-y-3 rounded-lg border-2 border-orange-200 bg-white p-4 shadow-md">
-        <h4 className="border-b-2 border-[#FF8C00] pb-2 text-sm font-black text-gray-900">📍 Availability Details</h4>
+        <h4 className="border-b-2 border-[#F85A00] pb-2 text-sm font-black text-gray-900">📍 Availability Details</h4>
         <div>
           <span className="text-[11px] font-black uppercase tracking-wide text-gray-700">Availability Status</span>
           <p className="mt-2 text-sm font-black text-gray-900">{row.statusLabel}</p>

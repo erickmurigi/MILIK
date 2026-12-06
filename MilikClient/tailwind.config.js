@@ -22,7 +22,7 @@ export default {
       },
       colors: {
         // The real, in-use brand palette — anchored on the two colors every page already
-        // hardcodes (#0B3B2E primary green, #FF8C00 accent orange, plus their established
+        // hardcodes (#0B3B2E primary green, #F85A00 accent orange, plus their established
         // hover shades). The old "brand" scale here didn't match either and had zero usage
         // across the app; this one exists so future work has a correct token to reach for
         // instead of retyping the hex. See src/components/common/ListToolbar.jsx for the
@@ -46,12 +46,12 @@ export default {
           200: '#FFC966',
           300: '#FFB020',
           400: '#FF9D00',
-          500: '#FF8C00', // primary — matches the app's bg-[#FF8C00]
-          600: '#E67E00', // hover — matches the app's hover:bg-[#e67e00]
+          500: '#F85A00', // primary — matches the app's bg-[#F85A00]
+          600: '#D94E00', // hover — matches the app's hover:bg-[#D94E00]
           700: '#CC7000',
           800: '#B36200',
           900: '#8A4C00',
-          DEFAULT: '#FF8C00',
+          DEFAULT: '#F85A00',
         },
       },
       fontFamily: {

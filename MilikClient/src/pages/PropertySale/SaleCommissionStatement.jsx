@@ -11,9 +11,6 @@ import { POPUP_BLOCKED, money } from "./salePrint";
 const fmtKES  = (n) => new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", minimumFractionDigits: 2 }).format(Number(n) || 0);
 const fmtLabel = (s) => String(s || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
-// Print a commission statement straight from a list, without opening this page
-export const printCommissionStatementById = async (id, { company, T, win }) => printCommissionStatement(company, await saleApi.getCommission(id), T, win);
-
 const PRINT_STYLES = `
   @page { size: A4; margin: 18mm 16mm; }
   @media print {
@@ -68,6 +65,9 @@ const printCommissionStatement = (company, comm, T, win = null) => {
   });
   if (!printed) toast.error(POPUP_BLOCKED);
 };
+
+// Print a commission statement straight from a list, without opening this page
+export const printCommissionStatementById = async (id, { company, T, win }) => printCommissionStatement(company, await saleApi.getCommission(id), T, win);
 
 const statusStyle = (s) => ({
   pending:   "border-amber-200 bg-amber-50 text-amber-700",

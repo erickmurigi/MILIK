@@ -555,7 +555,7 @@ const LiabilitySubledger = () => {
             {canExport && !loading && groups.length > 0 && (
               <button
                 onClick={() => exportCSV({ tab, groups, total, accountCode: data.accountCode, accountName: data.accountName, asOf: filters.asOf })}
-                className="flex h-7 items-center gap-1.5 border border-[#FF8C00] bg-white px-3 text-[11px] font-bold text-[#FF8C00] hover:bg-orange-50"
+                className="flex h-7 items-center gap-1.5 border border-[#F85A00] bg-white px-3 text-[11px] font-bold text-[#F85A00] hover:bg-orange-50"
               >
                 <FaFileDownload size={9} /> CSV
               </button>

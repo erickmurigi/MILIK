@@ -29,7 +29,7 @@ function AboutMilik() {
       <div className="min-h-full bg-gray-50 p-3">
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-            <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#FF8C00]">About us</p>
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#F85A00]">About us</p>
             <h1 className="mt-2 text-3xl font-black text-slate-900">About MILIK</h1>
             <p className="mt-3 max-w-3xl text-sm leading-7 text-slate-600">
               MILIK is a property management system focused on helping teams run cleaner operations, stronger reporting, and more reliable

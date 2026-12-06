@@ -335,7 +335,7 @@ const CarWashPayments = () => {
             value={filters.reference}
             onChange={e => setF("reference", e.target.value)}
           />
-          <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00] whitespace-nowrap">
+          <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00] whitespace-nowrap">
             <FaSearch /> Search
           </button>
           <button type="button" onClick={resetFilters} className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-bold text-white hover:bg-[#0A3127] whitespace-nowrap">
@@ -360,7 +360,7 @@ const CarWashPayments = () => {
             Date: <strong className="normal-case text-slate-900">{formatDateRange(appliedFilters.dateFrom, appliedFilters.dateTo)}</strong>
           </span>
           <span className="ml-auto flex items-center gap-3">
-            {pageStats.pendingCount > 0    && <span>Pending: <strong className="text-[#FF8C00]">{pageStats.pendingCount}</strong></span>}
+            {pageStats.pendingCount > 0    && <span>Pending: <strong className="text-[#F85A00]">{pageStats.pendingCount}</strong></span>}
             {pageStats.reconciledCount > 0 && <span>Reconciled: <strong className="text-emerald-700">{pageStats.reconciledCount}</strong></span>}
             {pageStats.flaggedCount > 0    && <span>Flagged: <strong className="text-red-700">{pageStats.flaggedCount}</strong></span>}
           </span>
@@ -466,7 +466,7 @@ const CarWashPayments = () => {
                     <React.Fragment key={row._id}>
                       <tr className="border-b border-slate-200 hover:bg-slate-50">
                         <td className="px-2 py-1">
-                          <button type="button" onClick={() => toggleExpanded(row._id)} className="text-[#0B3B2E] hover:text-[#FF8C00]">
+                          <button type="button" onClick={() => toggleExpanded(row._id)} className="text-[#0B3B2E] hover:text-[#F85A00]">
                             {expanded ? <FaChevronDown /> : <FaChevronRight />}
                           </button>
                         </td>

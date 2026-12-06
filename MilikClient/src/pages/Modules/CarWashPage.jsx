@@ -204,7 +204,7 @@ export default function CarWashPage() {
           {/* Features */}
           <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
-              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">What it does</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">What it does</p>
               <h2 className="mt-2 text-2xl font-extrabold text-slate-950 sm:text-3xl">What the car wash module handles — from first job to end-of-day close.</h2>
               <p className="mt-3 text-sm leading-6 text-slate-600">The tools your team actually needs, without the ones they don't. Straightforward to learn, reliable in daily use.</p>
             </div>
@@ -223,7 +223,7 @@ export default function CarWashPage() {
           <section className="border-y border-slate-200 bg-white py-14">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
               <div className="max-w-2xl">
-                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Who uses it</p>
+                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Who uses it</p>
                 <h2 className="mt-2 text-2xl font-extrabold text-slate-950 sm:text-3xl">Right for single locations and multi-branch operators alike.</h2>
               </div>
               <div className="mt-8 grid gap-4 lg:grid-cols-3">
@@ -240,7 +240,7 @@ export default function CarWashPage() {
           {/* Other modules */}
           <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
-              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Other modules</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Other modules</p>
               <h2 className="mt-2 text-2xl font-extrabold text-slate-950 sm:text-3xl">Also managing property, staff or stock? Milik handles those too.</h2>
               <p className="mt-3 text-sm leading-6 text-slate-600">Milik modules stack onto each other. Add property management, payroll, inventory or property sales to the same workspace — same login, same accounting, no extra setup.</p>
             </div>
@@ -266,7 +266,7 @@ export default function CarWashPage() {
           <section className="mx-auto max-w-7xl px-4 pb-14 sm:px-6 lg:px-8">
             <div className="border border-slate-800 bg-slate-900 p-6 text-white sm:p-8">
               <div className="max-w-2xl">
-                <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#FF8C00]">Ready to streamline your car wash?</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#F85A00]">Ready to streamline your car wash?</p>
                 <h2 className="mt-2 text-2xl font-extrabold sm:text-3xl">See the car wash module in the guided demo workspace.</h2>
                 <p className="mt-3 text-sm leading-6 text-white/80">
                   Request a free demo and explore job flows, loyalty programs, cashbooks and staff commissions with real sample data.

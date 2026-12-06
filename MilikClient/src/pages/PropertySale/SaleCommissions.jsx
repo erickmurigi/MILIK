@@ -583,6 +583,8 @@ const SaleCommissions = () => {
   }, [confirm, biz, invalidate, queryClient]);
 
   const company = useSelector((s) => s.company?.currentCompany);
+  const agentFilterOptions = useMemo(() => agentsRef.map((a) => ({ value: a._id, label: `${a.fullName}${a.agentNumber ? ` (${a.agentNumber})` : ""}` })), [agentsRef]);
+  const dealFilterOptions  = useMemo(() => dealsRef.map((d) => ({ value: d._id, label: `${d.dealNumber}${d.listing?.title ? ` — ${d.listing.title}` : ""}` })), [dealsRef]);
   const [printing, setPrinting] = useState(false);
   const printReport = async () => {
     setPrinting(true);
@@ -661,8 +663,6 @@ const SaleCommissions = () => {
   const resetFilters = () => { setSearch(""); setStatusFilter(""); setAgentFilt(""); setDealFilt(""); setDateFrom(""); setDateTo(""); setPage(1); };
   const activeFilterCount = [search, statusFilter, agentFilt, dealFilt, dateFrom, dateTo].filter(Boolean).length;
 
-  const agentFilterOptions = useMemo(() => agentsRef.map((a) => ({ value: a._id, label: `${a.fullName}${a.agentNumber ? ` (${a.agentNumber})` : ""}` })), [agentsRef]);
-  const dealFilterOptions  = useMemo(() => dealsRef.map((d) => ({ value: d._id, label: `${d.dealNumber}${d.listing?.title ? ` — ${d.listing.title}` : ""}` })), [dealsRef]);
   const handlePrintStatement = useCallback((e) => {
     const id = e.currentTarget.dataset.id;
     printSaleDocument((win) => printCommissionStatementById(id, { company: currentCompany, T, win }));

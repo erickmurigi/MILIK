@@ -11,6 +11,7 @@ import {
   FaFilter,
   FaKey,
   FaSave,
+  FaShieldAlt,
   FaSearch,
   FaStar,
   FaRegStar,
@@ -202,6 +203,7 @@ export default function AddUserPage() {
   const currentCompany = useSelector(selectCurrentCompany);
   const isEditing = Boolean(id);
   const isSystemAdmin = Boolean(currentUser?.isSystemAdmin || currentUser?.superAdminAccess);
+  const isSelf = isEditing && String(id) === String(currentUser?._id || currentUser?.id || '');
 
   const [companies, setCompanies] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -281,7 +283,11 @@ export default function AddUserPage() {
       setIsLoading(true);
       try {
         const [companyRes, userRes] = await Promise.all([
-          adminRequests.get('/companies', { params: { limit: 500 } }),
+          // GET /companies is Milik-admin only (403 for a company admin, which failed this whole load);
+          // a company admin picks from the companies they can open
+          isSystemAdmin
+            ? adminRequests.get('/companies', { params: { limit: 500, view: 'list' } })
+            : adminRequests.get('/companies/accessible'),
           isEditing ? adminRequests.get(`/users/${id}`) : Promise.resolve(null),
         ]);
         const companyList = Array.isArray(companyRes?.data?.companies)
@@ -572,8 +578,7 @@ export default function AddUserPage() {
       email: form.email,
       profile: form.profile,
       userControl: form.userControl,
-      superAdminAccess: form.superAdminAccess,
-      adminAccess: form.adminAccess,
+      ...(isSystemAdmin ? { adminAccess: form.adminAccess } : {}),
       setupAccess: form.setupAccess,
       companySetupAccess: form.companySetupAccess,
       company: form.primaryCompany,
@@ -625,6 +630,10 @@ export default function AddUserPage() {
 
   const normalizedSearch = permissionSearch.trim().toLowerCase();
   const isFiltering = Boolean(normalizedSearch) || sensitiveOnly;
+  // Company admin (adminAccess) and Milik system admin pass every permission check on the server
+  // (permissionControl.js returns true for them before the module level or any granular right is read),
+  // so the editor below is shown but marked as not applying rather than looking like it limits them.
+  const rightsBypassed = Boolean(form.adminAccess || form.superAdminAccess);
   const matchesFilters = (permission) => {
     if (sensitiveOnly && !DANGER_ACTIONS.has(permission.action)) return false;
     if (!normalizedSearch) return true;
@@ -718,7 +727,10 @@ export default function AddUserPage() {
                       />
                     </div>
 
-                    {(isEditing || !form.autoGeneratePassword) && (
+                    {/* setting someone else's password: admins only, never on another admin (server enforces; Reset password emails one) */}
+                    {(isEditing
+                      ? isSelf || isSystemAdmin || (currentUser?.adminAccess && !form.adminAccess)
+                      : !form.autoGeneratePassword) && (
                       <>
                         <div>
                           <label className={labelClass} htmlFor="password">Password {isEditing ? '(optional)' : <Required />}</label>
@@ -781,7 +793,8 @@ export default function AddUserPage() {
                         <p className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">Administrative privileges</p>
                         <div className="flex flex-wrap gap-2">
                           {[
-                            ['adminAccess',        'Company admin',        'bypasses granular permission checks for this company'],
+                            // only Milik admins make company admins (the server refuses it from anyone else)
+                            ...(isSystemAdmin ? [['adminAccess', 'Company admin', 'full access to every module & action — module levels and rights below stop applying']] : []),
                             ['setupAccess',        'Operational settings', 'edit zones, chart of accounts, templates & setup data'],
                             ['companySetupAccess', 'Company setup',        'edit company profile, branding & module activation'],
                           ].map(([field, label, hint]) => (
@@ -794,18 +807,6 @@ export default function AddUserPage() {
                             />
                           ))}
                         </div>
-                      </div>
-                    )}
-
-                    {isSystemAdmin && (
-                      <div>
-                        <p className="mb-1 text-[10px] font-black uppercase tracking-wide text-slate-500">System access</p>
-                        <ToggleField
-                          checked={Boolean(form.superAdminAccess)}
-                          onChange={(e) => updateForm('superAdminAccess', e.target.checked)}
-                          label="Milik super admin"
-                          hint="unrestricted access across every company"
-                        />
                       </div>
                     )}
 
@@ -960,6 +961,30 @@ export default function AddUserPage() {
                   right={<span className="hidden text-[10px] font-normal normal-case text-slate-500 sm:block">Module level sets the ceiling — role presets &amp; checkboxes fine-tune within it</span>}
                 >
                   <div className="-m-2.5">
+                    {rightsBypassed && (
+                      <div role="status" className="flex items-start gap-2 border-b border-amber-300 bg-amber-50 px-3 py-2.5">
+                        <FaShieldAlt className="mt-0.5 shrink-0 text-amber-600" size={13} />
+                        <div className="text-[11px] leading-snug text-amber-900">
+                          <p className="font-black">
+                            {form.superAdminAccess
+                              ? 'Milik system admin — full access to every company, module and action'
+                              : 'Company admin — full access to every module and action in this company'}
+                          </p>
+                          <p className="mt-0.5">
+                            The module levels, role presets and rights below don&apos;t apply while
+                            {form.superAdminAccess ? ' system admin access is on' : <> <span className="font-bold">Company admin</span> is ticked</>}
+                            {' '}(a module switched off for the company stays off). They are kept as they are —
+                            {form.superAdminAccess ? ' remove system admin access' : ' untick Company admin above'} and they take effect again.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                    <fieldset
+                      disabled={rightsBypassed}
+                      aria-disabled={rightsBypassed}
+                      title={rightsBypassed ? 'Not applied while this user is an admin' : undefined}
+                      className={`m-0 min-w-0 border-0 p-0 ${rightsBypassed ? 'pointer-events-none select-none opacity-50 grayscale' : ''}`}
+                    >
                     <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
                       <div className="relative min-w-[180px] flex-1">
                         <FaSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400" />
@@ -1001,7 +1026,16 @@ export default function AddUserPage() {
                           s.permissions.filter((p) => !p.moduleKey || enabledModuleKeys.includes(p.moduleKey))
                         );
                         const totalGranted = sectionPermissionCount(assignment.permissions, allEnabledPerms);
-                        const unreviewedSet = unreviewedByCompany[assignment.company];
+                        // "New" = never set for this user in any saved record AND not set in this session
+                        // either — so ticking/unticking one (or applying a role/quick set) clears its badge
+                        // straight away instead of leaving it flagged until the page is reloaded.
+                        const savedUnreviewed = unreviewedByCompany[assignment.company];
+                        const unreviewedSet = savedUnreviewed
+                          ? new Set([...savedUnreviewed].filter((key) => {
+                              const dot = key.lastIndexOf('.');
+                              return !isPermissionKeyPresent(assignment.permissions, key.slice(0, dot), key.slice(dot + 1));
+                            }))
+                          : null;
                         const totalUnreviewed = unreviewedSet
                           ? allEnabledPerms.filter((p) => unreviewedSet.has(`${p.resource}.${p.action}`)).length
                           : 0;
@@ -1023,8 +1057,11 @@ export default function AddUserPage() {
                                 <span className="text-[10px] font-semibold text-slate-400">
                                   {totalGranted} permission{totalGranted !== 1 ? 's' : ''} granted
                                 </span>
-                                {totalUnreviewed > 0 && (
-                                  <span className="inline-flex items-center gap-1 bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-700">
+                                {totalUnreviewed > 0 && !rightsBypassed && (
+                                  <span
+                                    title="Rights this user's saved record never set (new since they were last saved, or never touched). Until set, each follows the module level: View = see only, Full = everything."
+                                    className="inline-flex items-center gap-1 bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-700"
+                                  >
                                     <FaExclamationTriangle size={8} /> {totalUnreviewed} new — not yet reviewed
                                   </span>
                                 )}
@@ -1443,6 +1480,7 @@ export default function AddUserPage() {
                         </div>
                       )}
                     </div>
+                    </fieldset>
                   </div>
                 </Section>
               </div>

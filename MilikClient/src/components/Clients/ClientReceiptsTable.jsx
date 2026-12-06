@@ -17,7 +17,7 @@ import {
 
 const cache = createListCache();
 
-const ReceiptDetail = ({ receiptId, onChanged, canEdit }) => {
+const ReceiptDetail = ({ receiptId, onChanged, canReverse }) => {
   const [detail, setDetail] = useState(null);
   const [reversing, setReversing] = useState(null);
 
@@ -49,7 +49,7 @@ const ReceiptDetail = ({ receiptId, onChanged, canEdit }) => {
                 <td className="py-1 text-slate-500">{a.kind === 'credit_application' ? `Credit · ${fmtDate(a.appliedAt)}` : 'Receipt'}</td>
                 <td className="py-1 text-right tabular-nums">{money(a.amount)}</td>
                 <td className="w-6 py-1 text-right">
-                  {canEdit && a.kind === 'credit_application' && a.status === 'active' && receipt.status === 'posted' && (
+                  {canReverse && a.kind === 'credit_application' && a.status === 'active' && receipt.status === 'posted' && (
                     <button type="button" title="Undo this credit application" className={iconBtnDanger} onClick={() => setReversing(a)}><FaUndoAlt size={10} /></button>
                   )}
                 </td>
@@ -105,7 +105,10 @@ const ReceiptDetail = ({ receiptId, onChanged, canEdit }) => {
 };
 
 const ClientReceiptsTable = ({ params, reloadKey = 0, onTotals, showClient = true, onChanged }) => {
-  const { businessId, company, canEdit } = useClientsAccess();
+  const { businessId, company, can } = useClientsAccess('clientReceipts');
+  const canApply = can('create');
+  const canReverse = can('reverse');
+  const canCheque = can('manage');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(50);
   const query = { ...params, page, limit };
@@ -185,7 +188,7 @@ const ClientReceiptsTable = ({ params, reloadKey = 0, onTotals, showClient = tru
         rows={rows}
         loading={isFetching && rows.length === 0}
         empty="No receipts found"
-        renderExpanded={(r) => <ReceiptDetail receiptId={r._id} canEdit={canEdit} onChanged={changed} />}
+        renderExpanded={(r) => <ReceiptDetail receiptId={r._id} canReverse={canReverse} onChanged={changed} />}
         rowClassName={(r) => (r.status === 'reversed' ? 'opacity-60' : '')}
         renderRow={(r) => {
           const wht = Number(r.whtIncomeTax?.amount || 0) + Number(r.whtVat?.amount || 0);
@@ -214,19 +217,19 @@ const ClientReceiptsTable = ({ params, reloadKey = 0, onTotals, showClient = tru
             <div className="flex justify-end gap-0.5">
               <button type="button" title="Print receipt" className={iconBtn} onClick={() => printReceipt(r)}><FaPrint size={12} /></button>
               {live && <button type="button" title="Email receipt to client" className={iconBtn} onClick={() => emailReceipt(r)}><FaEnvelope size={12} /></button>}
-              {canEdit && live && r.unappliedAmount > 0 && (
-                <>
-                  <button type="button" title="Apply credit to invoices" className={iconBtn} onClick={() => setModal({ type: 'apply', receipt: r })}><FaCheck size={12} /></button>
-                  <button type="button" title="Refund credit" className={iconBtn} onClick={() => setModal({ type: 'refund', receipt: r })}><FaHandHoldingUsd size={12} /></button>
-                </>
+              {canApply && live && r.unappliedAmount > 0 && (
+                <button type="button" title="Apply credit to invoices" className={iconBtn} onClick={() => setModal({ type: 'apply', receipt: r })}><FaCheck size={12} /></button>
               )}
-              {canEdit && live && r.method === 'cheque' && r.chequeStatus === 'pending' && (
+              {canReverse && live && r.unappliedAmount > 0 && (
+                <button type="button" title="Refund credit" className={iconBtn} onClick={() => setModal({ type: 'refund', receipt: r })}><FaHandHoldingUsd size={12} /></button>
+              )}
+              {canCheque && live && r.method === 'cheque' && r.chequeStatus === 'pending' && (
                 <>
                   <button type="button" title="Mark cheque cleared" className={iconBtn} onClick={() => chequeAction(r, 'cleared')}><FaCheck size={12} /></button>
                   <button type="button" title="Mark cheque bounced (reverses receipt)" className={iconBtnDanger} onClick={() => chequeAction(r, 'bounced')}><FaTimesCircle size={12} /></button>
                 </>
               )}
-              {canEdit && live && (
+              {canReverse && live && (
                 <button type="button" title="Reverse receipt" className={iconBtnDanger} onClick={() => setModal({ type: 'reverse', receipt: r })}><FaBan size={12} /></button>
               )}
             </div>

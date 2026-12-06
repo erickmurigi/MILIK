@@ -393,7 +393,7 @@ const resolveMpesaConfigName = (config = {}, index = 0) => {
 // decrypted here, once, for every consumer — Safaricom-calling controllers, the client-facing
 // masker, and the passkey-clash check all go through this one accessor and never see ciphertext.
 // decryptStoredSecret is a no-op passthrough for any legacy plaintext value already in the DB.
-const MPESA_SECRET_FIELDS = ['consumerKey', 'consumerSecret', 'passkey', 'initiatorPassword', 'securityCredential'];
+export const MPESA_SECRET_FIELDS = ['consumerKey', 'consumerSecret', 'passkey', 'initiatorPassword', 'securityCredential'];
 
 const decryptMpesaConfigSecrets = (config) => {
   const next = { ...config };
@@ -432,7 +432,7 @@ export const getRawMpesaPaybillConfigs = (paymentIntegration = {}) => {
 
 // Same encrypt-at-rest/decrypt-on-read chokepoint pattern as M-Pesa above, for KCB Buni's OAuth
 // consumerKey/consumerSecret (encrypted in controllers/company.js's applyKcbB2BMutation).
-const KCB_SECRET_FIELDS = ['consumerKey', 'consumerSecret'];
+export const KCB_SECRET_FIELDS = ['consumerKey', 'consumerSecret'];
 
 const decryptKcbConfigSecrets = (config) => {
   const next = { ...config };
@@ -454,7 +454,7 @@ export const getRawKcbB2BConfigs = (paymentIntegration = {}) => {
 // every inbound C2B/B2B call's Basic Auth header (coopB2BCollections.js), so a plaintext leak here
 // is directly forgeable, same risk class as KCB/Equity's OAuth secrets above (encrypted in
 // controllers/company.js's applyCoopB2BMutation).
-const COOP_SECRET_FIELDS = ['connectionPassword'];
+export const COOP_SECRET_FIELDS = ['connectionPassword'];
 
 const decryptCoopConfigSecrets = (config) => {
   const next = { ...config };
@@ -475,7 +475,7 @@ export const getRawCoopB2BConfigs = (paymentIntegration = {}) => {
 // Same chokepoint pattern again for Equity's Jenga API: apiKey/consumerSecret authenticate the
 // outbound create-payment-link call, privateKeyPem signs it, ipnPassword is checked against the
 // inbound IPN's Basic Auth header (encrypted in controllers/company.js's applyEquityB2BMutation).
-const EQUITY_SECRET_FIELDS = ['apiKey', 'consumerSecret', 'privateKeyPem', 'ipnPassword'];
+export const EQUITY_SECRET_FIELDS = ['apiKey', 'consumerSecret', 'privateKeyPem', 'ipnPassword'];
 
 const decryptEquityConfigSecrets = (config) => {
   const next = { ...config };

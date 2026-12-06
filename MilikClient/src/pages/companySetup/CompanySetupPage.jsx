@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import useDebounce from "../../hooks/useDebounce";
+import { usePagedList } from "../../hooks/usePagedList";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 import { useDispatch, useSelector } from "react-redux";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
@@ -52,6 +54,16 @@ const SMS_DRAFT_ID = "__new_sms_profile__";
 const validSmsSections = new Set(["configuration", "templates", "sent", "failed", "pending"]);
 
 const COMING_SOON_BANKS = ["NCBA Bank", "Absa Bank", "Family Bank", "I&M Bank"];
+
+const LOG_STATUSES = new Set(["sent", "failed", "pending"]);
+const MAX_LOG_PAGE_SIZE = 100; // the server's cap for message logs
+const LOG_PAGE_SIZES = [25, 50, 100];
+const fetchLogPage = ({ business, ...query }, { signal }) =>
+  getSmsLogs(business, { ...query, signal }).then((res) => ({
+    data: res?.logs || [],
+    total: res?.pagination?.total || 0,
+    pages: res?.pagination?.pages || 1,
+  }));
 
 const PATH_TAB_MAP = {
   "/company-setup/structure": "structure",
@@ -348,88 +360,6 @@ const normalizeForm = (company = {}) => {
   };
 };
 
-
-const toClientTaxCodeId = (value, fallback) => {
-  if (!value) return fallback;
-  if (typeof value === "string") return value;
-  if (typeof value === "object" && value?.toString) return value.toString();
-  return fallback;
-};
-
-const sanitizeTaxKey = (value, fallback = "") =>
-  String(value || fallback)
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, "_");
-
-const normalizeTaxConfiguration = (settings = {}) => ({
-  taxSettings: {
-    enabled: Boolean(settings?.taxSettings?.enabled),
-    defaultTaxMode: settings?.taxSettings?.defaultTaxMode || "exclusive",
-    defaultTaxCodeKey: settings?.taxSettings?.defaultTaxCodeKey || "vat_standard",
-    defaultVatRate: Number(settings?.taxSettings?.defaultVatRate || 16),
-    roundingPrecision: Number(settings?.taxSettings?.roundingPrecision ?? 2),
-    outputVatAccountCode: settings?.taxSettings?.outputVatAccountCode || "2140",
-    invoiceTaxableByDefault: Boolean(settings?.taxSettings?.invoiceTaxableByDefault),
-    invoiceTaxabilityByCategory: {
-      rent: Boolean(settings?.taxSettings?.invoiceTaxabilityByCategory?.rent),
-      utility: Boolean(settings?.taxSettings?.invoiceTaxabilityByCategory?.utility),
-      penalty: Boolean(settings?.taxSettings?.invoiceTaxabilityByCategory?.penalty),
-      deposit: Boolean(settings?.taxSettings?.invoiceTaxabilityByCategory?.deposit),
-    },
-  },
-  taxCodes: Array.isArray(settings?.taxCodes) && settings.taxCodes.length > 0
-    ? settings.taxCodes.map((code, index) => ({
-        _id: toClientTaxCodeId(code?._id, `tax-code-${index + 1}`),
-        key: sanitizeTaxKey(code?.key || code?.name, `tax_code_${index + 1}`),
-        name: code?.name || `Tax Code ${index + 1}`,
-        type: code?.type || "vat",
-        rate: Number(code?.rate || 0),
-        isDefault: Boolean(code?.isDefault),
-        isActive: code?.isActive !== false,
-        description: code?.description || "",
-      }))
-    : [
-        { _id: "tax-no-tax", key: "no_tax", name: "No Tax", type: "none", rate: 0, isDefault: false, isActive: true, description: "Non-taxable item" },
-        { _id: "tax-vat-standard", key: "vat_standard", name: "VAT Standard", type: "vat", rate: 16, isDefault: true, isActive: true, description: "Standard output VAT" },
-      ],
-});
-
-const buildTaxSavePayload = (taxConfig = {}) => ({
-  taxSettings: {
-    enabled: Boolean(taxConfig?.taxSettings?.enabled),
-    defaultTaxMode: String(taxConfig?.taxSettings?.defaultTaxMode || "exclusive").toLowerCase() === "inclusive" ? "inclusive" : "exclusive",
-    defaultTaxCodeKey: sanitizeTaxKey(taxConfig?.taxSettings?.defaultTaxCodeKey, "vat_standard"),
-    defaultVatRate: Number(taxConfig?.taxSettings?.defaultVatRate || 0),
-    roundingPrecision: Number(taxConfig?.taxSettings?.roundingPrecision ?? 2),
-    outputVatAccountCode: String(taxConfig?.taxSettings?.outputVatAccountCode || "").trim(),
-    invoiceTaxableByDefault: Boolean(taxConfig?.taxSettings?.invoiceTaxableByDefault),
-    invoiceTaxabilityByCategory: {
-      rent: Boolean(taxConfig?.taxSettings?.invoiceTaxabilityByCategory?.rent),
-      utility: Boolean(taxConfig?.taxSettings?.invoiceTaxabilityByCategory?.utility),
-      penalty: Boolean(taxConfig?.taxSettings?.invoiceTaxabilityByCategory?.penalty),
-      deposit: Boolean(taxConfig?.taxSettings?.invoiceTaxabilityByCategory?.deposit),
-    },
-  },
-  taxCodes: (Array.isArray(taxConfig?.taxCodes) ? taxConfig.taxCodes : []).map((code, index) => {
-    const rawId = toClientTaxCodeId(code?._id, "");
-    const payload = {
-      key: sanitizeTaxKey(code?.key || code?.name, `tax_code_${index + 1}`),
-      name: String(code?.name || `Tax Code ${index + 1}`).trim(),
-      type: String(code?.type || "vat").trim().toLowerCase(),
-      rate: Number(code?.rate || 0),
-      isDefault: Boolean(code?.isDefault),
-      isActive: code?.isActive !== false,
-      description: String(code?.description || "").trim(),
-    };
-
-    if (/^[a-f\d]{24}$/i.test(rawId)) {
-      payload._id = rawId;
-    }
-
-    return payload;
-  }),
-});
 
 const normalizePaymentConfigs = (company = {}) => {
   const configs = company?.paymentIntegration?.mpesaPaybills;
@@ -1320,13 +1250,9 @@ export default function CompanySetupPage() {
   const [emailProfileSearch, setEmailProfileSearch] = useState("");
   const [smsProfileSearch, setSmsProfileSearch] = useTabState(`${tabRoute}:smsProfileSearch`, "");
   const [emailSubTab, setEmailSubTab] = useTabState(`${tabRoute}:emailSubTab`, "profiles");
-  const [emailLogs, setEmailLogs] = useState([]);
-  const [emailLogsLoading, setEmailLogsLoading] = useState(false);
   const [emailLogsSearch, setEmailLogsSearch] = useTabState(`${tabRoute}:emailLogsSearch`, "");
   const [emailLogsPage, setEmailLogsPage] = useTabState(`${tabRoute}:emailLogsPage`, 1);
   const [EMAIL_LOGS_PAGE_SIZE, setEmailLogsPageSize] = useTabState(`${tabRoute}:emailLogsPageSize`, 50);
-  const [smsLogs, setSmsLogs] = useState([]);
-  const [smsLogsLoading, setSmsLogsLoading] = useState(false);
   const [smsLogsSearch, setSmsLogsSearch] = useTabState(`${tabRoute}:smsLogsSearch`, "");
   const [smsLogsPage, setSmsLogsPage] = useTabState(`${tabRoute}:smsLogsPage`, 1);
   const [SMS_LOGS_PAGE_SIZE, setSmsLogsPageSize] = useTabState(`${tabRoute}:smsLogsPageSize`, 50);
@@ -1363,7 +1289,7 @@ export default function CompanySetupPage() {
     hasApiKey: false, apiKeyMasked: "", hasConsumerSecret: false, consumerSecretMasked: "",
     hasPrivateKey: false, hasIpnPassword: false, ipnPasswordMasked: "",
   });
-  const [taxConfig, setTaxConfig] = useState(normalizeTaxConfiguration());
+  const [taxEnabled, setTaxEnabled] = useState(false);
   const [activityView, setActivityView] = useTabState(`${tabRoute}:activityView`, "activities");
   const [activityCategory, setActivityCategory] = useTabState(`${tabRoute}:activityCategory`, "all");
   const [activitySeverity, setActivitySeverity] = useTabState(`${tabRoute}:activitySeverity`, "all");
@@ -1444,9 +1370,10 @@ export default function CompanySetupPage() {
     }
   }, [activeTab, searchParams, setSearchParams, fallbackSmsSection]);
 
+  // a refreshed company (mount-time reload, a save in another tab) must not wipe a half-typed profile
   useEffect(() => {
-    setCompany(normalizeForm(currentCompany));
-  }, [currentCompany]);
+    if (!isEditingProfile) setCompany(normalizeForm(currentCompany));
+  }, [currentCompany, isEditingProfile]);
 
   // Audit logs — re-run on category/severity/actor/date filter change and explicit refresh
   const activityActorDebounced = useDebounce(activityActor.trim(), 400);
@@ -1490,8 +1417,9 @@ export default function CompanySetupPage() {
 
   useEffect(() => {
     if (activeTab !== "activities") return undefined;
+    // live refresh only while someone is looking (no polling from a background browser tab)
     const intervalId = window.setInterval(() => {
-      setActivityRefreshKey((key) => key + 1);
+      if (!document.hidden) setActivityRefreshKey((key) => key + 1);
     }, 30000);
     return () => window.clearInterval(intervalId);
   }, [activeTab]);
@@ -1502,34 +1430,6 @@ export default function CompanySetupPage() {
     }
   }, [dispatch, currentCompany?._id]);
 
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadTaxConfiguration = async () => {
-      if (!currentCompany?._id) {
-        if (!cancelled) setTaxConfig(normalizeTaxConfiguration());
-        return;
-      }
-
-      try {
-        const response = await adminRequests.get(`/company-settings/${currentCompany._id}`);
-        if (!cancelled) {
-          setTaxConfig(normalizeTaxConfiguration(response?.data || {}));
-        }
-      } catch {
-        if (!cancelled) {
-          setTaxConfig(normalizeTaxConfiguration());
-        }
-      }
-    };
-
-    loadTaxConfiguration();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [currentCompany?._id]);
 
   useEffect(() => {
     if (paymentConfigs.length === 0) {
@@ -1585,29 +1485,33 @@ export default function CompanySetupPage() {
     }
   }, [emailProfiles, selectedEmailProfileId]);
 
-  useEffect(() => {
-    if (!["sent", "failed", "pending"].includes(emailSubTab)) return;
-    if (!currentCompany?._id) return;
-    setEmailLogsLoading(true);
-    getSmsLogs(currentCompany._id, { channel: "email", limit: 200, status: emailSubTab === "pending" ? "pending" : emailSubTab })
-      .then((data) => setEmailLogs(data?.logs || []))
-      .catch(() => setEmailLogs([]))
-      .finally(() => setEmailLogsLoading(false));
-    setEmailLogsPage(1);
-    setEmailLogsSearch("");
-  }, [emailSubTab, currentCompany?._id]);
-
-  useEffect(() => {
-    if (!["sent", "failed", "pending"].includes(activeSmsSection)) return;
-    if (!currentCompany?._id) return;
-    setSmsLogsLoading(true);
-    getSmsLogs(currentCompany._id, { channel: "sms", limit: 200, status: activeSmsSection })
-      .then((data) => setSmsLogs(Array.isArray(data) ? data : []))
-      .catch(() => setSmsLogs([]))
-      .finally(() => setSmsLogsLoading(false));
-    setSmsLogsPage(1);
-    setSmsLogsSearch("");
-  }, [activeSmsSection, currentCompany?._id]);
+  // Email / SMS logs: one page at a time from the server (search runs there too), and only while
+  // that list is on screen. Server pages are capped at 100 rows.
+  const emailLogsSearchDebounced = useDebounce(emailLogsSearch.trim(), 400);
+  const smsLogsSearchDebounced = useDebounce(smsLogsSearch.trim(), 400);
+  const emailLogsShown = activeTab === "email" && LOG_STATUSES.has(emailSubTab);
+  const smsLogsShown = activeTab === "sms" && LOG_STATUSES.has(activeSmsSection);
+  const emailLogsLimit = Math.min(EMAIL_LOGS_PAGE_SIZE, MAX_LOG_PAGE_SIZE);
+  const smsLogsLimit = Math.min(SMS_LOGS_PAGE_SIZE, MAX_LOG_PAGE_SIZE);
+  const emailLogParams = useMemo(() => (emailLogsShown && currentCompany?._id ? {
+    business: currentCompany._id, channel: "email", status: emailSubTab,
+    search: emailLogsSearchDebounced, page: emailLogsPage, limit: emailLogsLimit,
+  } : null), [emailLogsShown, currentCompany?._id, emailSubTab, emailLogsSearchDebounced, emailLogsPage, emailLogsLimit]);
+  const smsLogParams = useMemo(() => (smsLogsShown && currentCompany?._id ? {
+    business: currentCompany._id, channel: "sms", status: activeSmsSection,
+    search: smsLogsSearchDebounced, page: smsLogsPage, limit: smsLogsLimit,
+  } : null), [smsLogsShown, currentCompany?._id, activeSmsSection, smsLogsSearchDebounced, smsLogsPage, smsLogsLimit]);
+  const {
+    rows: emailLogs, total: emailLogsTotal, pages: emailLogsPages, loading: emailLogsLoading,
+    reload: reloadEmailLogs, prefetchPage: prefetchEmailLogsPage,
+  } = usePagedList(`${tabRoute}:emailLogs`, emailLogParams, fetchLogPage);
+  const {
+    rows: smsLogs, total: smsLogsTotal, pages: smsLogsPages, loading: smsLogsLoading,
+    reload: reloadSmsLogs, prefetchPage: prefetchSmsLogsPage,
+  } = usePagedList(`${tabRoute}:smsLogs`, smsLogParams, fetchLogPage);
+  // another status or a new search starts from page 1 (not on mount, so a tab revisit keeps its page)
+  useChangeEffect(() => { setEmailLogsPage(1); }, [emailSubTab, emailLogsSearchDebounced]);
+  useChangeEffect(() => { setSmsLogsPage(1); }, [activeSmsSection, smsLogsSearchDebounced]);
 
   useEffect(() => {
     if (smsProfiles.length === 0) {
@@ -1871,8 +1775,13 @@ export default function CompanySetupPage() {
   };
 
   const handleRegisterUrls = async () => {
-    const shortCode = paymentForm.shortCode.trim();
-    if (!shortCode) { toast.error("Save the Paybill configuration first, then register the URLs."); return; }
+    // Safaricom gets the SAVED paybill's shortcode and credentials: an unsaved edit to the shortcode
+    // would register URLs no saved config answers to
+    const shortCode = String(selectedExistingConfig?.shortCode || "").trim();
+    if (!shortCode || paymentForm.shortCode.trim() !== shortCode) {
+      toast.error("Save the Paybill configuration first, then register the URLs.");
+      return;
+    }
     setRegisteringUrls(true);
     try {
       const result = await adminRequests.post("/mpesa-collections/register-urls", { shortCode }).then((r) => r.data);
@@ -1935,7 +1844,7 @@ export default function CompanySetupPage() {
         paymentIntegration: { coopB2BConfigs: { action, configId, config } },
       }));
       toast.success(successMessage);
-      return response?.company || null;
+      return response || null; // the saved company (null = save failed)
     } catch (err) {
       toast.error(err?.response?.data?.message || err?.message || "Failed to update Co-op B2B configuration");
       return null;
@@ -1949,7 +1858,7 @@ export default function CompanySetupPage() {
     if (!coopForm.institutionCode.trim()) { toast.error("Enter the Institution Code"); return; }
     if (!coopForm.connectionID.trim()) { toast.error("Enter the Connection ID"); return; }
     const isNew = selectedCoopConfigId === COOP_DRAFT_ID;
-    await mutateCoopConfig({
+    const saved = await mutateCoopConfig({
       action: isNew ? "create" : "update",
       configId: isNew ? "" : selectedCoopConfigId,
       config: {
@@ -1967,7 +1876,7 @@ export default function CompanySetupPage() {
       },
       successMessage: isNew ? "Co-op B2B configuration saved" : "Co-op B2B configuration updated",
     });
-    setCoopModalOpen(false);
+    if (saved) setCoopModalOpen(false); // a failed save keeps the form, so nothing typed is lost
   };
 
   const handleDeleteCoopConfig = useCallback(async (cfg) => {
@@ -2017,7 +1926,7 @@ export default function CompanySetupPage() {
         paymentIntegration: { kcbB2BConfigs: { action, configId, config } },
       }));
       toast.success(successMessage);
-      return response?.company || null;
+      return response || null; // the saved company (null = save failed)
     } catch (err) {
       toast.error(err?.response?.data?.message || err?.message || "Failed to update KCB Bank configuration");
       return null;
@@ -2030,7 +1939,7 @@ export default function CompanySetupPage() {
     if (!kcbForm.name.trim()) { toast.error("Enter a configuration name"); return; }
     if (!kcbForm.tillNumber.trim()) { toast.error("Enter the Till Number"); return; }
     const isNew = selectedKcbConfigId === KCB_DRAFT_ID;
-    await mutateKcbConfig({
+    const saved = await mutateKcbConfig({
       action: isNew ? "create" : "update",
       configId: isNew ? "" : selectedKcbConfigId,
       config: {
@@ -2046,7 +1955,7 @@ export default function CompanySetupPage() {
       },
       successMessage: isNew ? "KCB Bank configuration saved" : "KCB Bank configuration updated",
     });
-    setKcbModalOpen(false);
+    if (saved) setKcbModalOpen(false); // a failed save keeps the form, so nothing typed is lost
   };
 
   const handleDeleteKcbConfig = useCallback(async (cfg) => {
@@ -2081,7 +1990,7 @@ export default function CompanySetupPage() {
         paymentIntegration: { equityB2BConfigs: { action, configId, config } },
       }));
       toast.success(successMessage);
-      return response?.company || null;
+      return response || null; // the saved company (null = save failed)
     } catch (err) {
       toast.error(err?.response?.data?.message || err?.message || "Failed to update Equity Bank configuration");
       return null;
@@ -2094,7 +2003,7 @@ export default function CompanySetupPage() {
     if (!equityForm.name.trim()) { toast.error("Enter a configuration name"); return; }
     if (!equityForm.merchantCode.trim()) { toast.error("Enter the Merchant Code"); return; }
     const isNew = selectedEquityConfigId === EQUITY_DRAFT_ID;
-    await mutateEquityConfig({
+    const saved = await mutateEquityConfig({
       action: isNew ? "create" : "update",
       configId: isNew ? "" : selectedEquityConfigId,
       config: {
@@ -2112,7 +2021,7 @@ export default function CompanySetupPage() {
       },
       successMessage: isNew ? "Equity Bank configuration saved" : "Equity Bank configuration updated",
     });
-    setEquityModalOpen(false);
+    if (saved) setEquityModalOpen(false); // a failed save keeps the form, so nothing typed is lost
   };
 
   const handleDeleteEquityConfig = useCallback(async (cfg) => {
@@ -2179,19 +2088,15 @@ export default function CompanySetupPage() {
     return { total, active, configured, defaults, automatedTemplates };
   }, [smsProfiles, smsTemplates, hasPM, hasCW]);
 
-  const taxSetupSummary = useMemo(() => {
-    const taxableCategoryCount = Object.values(taxConfig?.taxSettings?.invoiceTaxabilityByCategory || {}).filter(Boolean).length;
-    const defaultCode = (taxConfig?.taxCodes || []).find((code) => code.key === taxConfig?.taxSettings?.defaultTaxCodeKey) ||
-      (taxConfig?.taxCodes || []).find((code) => code.isDefault) ||
-      null;
-
-    return {
-      enabled: Boolean(taxConfig?.taxSettings?.enabled),
-      defaultMode: taxConfig?.taxSettings?.defaultTaxMode === "inclusive" ? "Inclusive" : "Exclusive",
-      defaultCodeLabel: defaultCode?.name || "Not set",
-      taxableCategoryCount,
-    };
-  }, [taxConfig]);
+  // only Property Management companies show the tax badge, so only they ask for the settings
+  useEffect(() => {
+    if (!hasPM || !currentCompany?._id) return undefined;
+    const controller = new AbortController();
+    adminRequests.get(`/company-settings/${currentCompany._id}`, { signal: controller.signal })
+      .then((res) => setTaxEnabled(Boolean(res?.data?.taxSettings?.enabled)))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [hasPM, currentCompany?._id]);
 
   const emailUsageOptions = useMemo(() => [
     { value: "receipts",           label: "Receipts" },
@@ -2214,20 +2119,8 @@ export default function CompanySetupPage() {
     return emailProfiles.filter((p) => `${p.name} ${p.senderEmail} ${p.smtpHost}`.toLowerCase().includes(q));
   }, [emailProfiles, emailProfileSearch]);
 
-  const filteredEmailLogs = useMemo(() => {
-    if (!emailLogsSearch) return emailLogs;
-    const q = emailLogsSearch.toLowerCase();
-    return emailLogs.filter((log) =>
-      String(log.to || "").toLowerCase().includes(q) ||
-      String(log.recipientName || "").toLowerCase().includes(q) ||
-      String(log.subject || "").toLowerCase().includes(q) ||
-      String(log.templateKey || "").toLowerCase().includes(q) ||
-      String(log.profileName || "").toLowerCase().includes(q) ||
-      String(log.contextType || "").toLowerCase().includes(q)
-    );
-  }, [emailLogs, emailLogsSearch]);
   // logs aren't cleared while a sub-tab reloads, so only the stale/spinner flags are needed
-  const { stale: emailLogsStale, showSpinner: emailLogsSpinner, spinnerVisible: emailLogsSpinnerVisible } = useStaleRows(emailLogs, emailLogsLoading);
+  const { displayRows: emailLogRows, stale: emailLogsStale, showSpinner: emailLogsSpinner, spinnerVisible: emailLogsSpinnerVisible } = useStaleRows(emailLogs, emailLogsLoading);
 
   const filteredSmsProfiles = useMemo(() => {
     if (!smsProfileSearch.trim()) return smsProfiles;
@@ -2243,20 +2136,7 @@ export default function CompanySetupPage() {
     { key: "pending", label: "Inbox / Pending", icon: <FaHistory className="text-[9px]" /> },
   ], [hasPM, hasCW]);
 
-  const filteredSmsLogs = useMemo(() => {
-    if (!smsLogsSearch) return smsLogs;
-    const q = smsLogsSearch.toLowerCase();
-    return smsLogs.filter((log) =>
-      String(log.to || "").toLowerCase().includes(q) ||
-      String(log.recipientName || "").toLowerCase().includes(q) ||
-      String(log.body || "").toLowerCase().includes(q) ||
-      String(log.templateKey || "").toLowerCase().includes(q) ||
-      String(log.profileName || "").toLowerCase().includes(q) ||
-      String(log.provider || "").toLowerCase().includes(q) ||
-      String(log.contextType || "").toLowerCase().includes(q)
-    );
-  }, [smsLogs, smsLogsSearch]);
-  const { stale: smsLogsStale, showSpinner: smsLogsSpinner, spinnerVisible: smsLogsSpinnerVisible } = useStaleRows(smsLogs, smsLogsLoading);
+  const { displayRows: smsLogRows, stale: smsLogsStale, showSpinner: smsLogsSpinner, spinnerVisible: smsLogsSpinnerVisible } = useStaleRows(smsLogs, smsLogsLoading);
 
   const smsTemplatesMemo = useMemo(() => {
     const moduleVisibleTemplates = smsTemplates.filter((t) => {
@@ -2366,8 +2246,10 @@ export default function CompanySetupPage() {
     setIsRefreshing(true);
     try {
       await dispatch(getCompany(currentCompany._id));
-      const response = await adminRequests.get(`/company-settings/${currentCompany._id}`);
-      setTaxConfig(normalizeTaxConfiguration(response?.data || {}));
+      if (hasPM) {
+        const response = await adminRequests.get(`/company-settings/${currentCompany._id}`);
+        setTaxEnabled(Boolean(response?.data?.taxSettings?.enabled));
+      }
       toast.success("Company setup refreshed");
     } catch {
       toast.error("Failed to refresh company setup");
@@ -2571,14 +2453,13 @@ export default function CompanySetupPage() {
         profileId: targetProfileId,
         toEmail: testRecipient,
       });
-      await dispatch(getCompany(currentCompany._id));
       toast.success(response?.data?.message || "Test email sent successfully");
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || "Failed to send test email");
     } finally {
       setTestingEmail(false);
     }
-  }, [currentCompany?._id, currentCompany?.email, selectedEmailProfileId, emailForm.testRecipient, dispatch]);
+  }, [currentCompany?._id, currentCompany?.email, selectedEmailProfileId, emailForm.testRecipient]);
 
   const switchSmsSection = (sectionKey) => {
     const nextParams = new URLSearchParams(searchParams);
@@ -3151,965 +3032,6 @@ export default function CompanySetupPage() {
   );
 
 
-  const renderStructureTab = () => {
-    const selectedMode = normalizeCompanyOperatingMode(company.companyMode);
-    const enabledModuleCount = Object.values(company.modules || {}).filter(Boolean).length;
-
-    return (
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card
-          title="Operating Mode"
-          subtitle="Choose how the active company should be treated across MILIK. This changes workspace wording and defaults, but it must not rewrite posted history."
-        >
-          <div>
-            <AppSelect
-              value={selectedMode}
-              onChange={(v) => v && handleCompanyModeChange(v)}
-              options={companyOperatingModeOptions.map(({ value, label }) => ({ value, label }))}
-              searchable
-              size="md"
-            />
-            {selectedMode && (
-              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
-                {companyOperatingModeOptions.find((o) => o.value === selectedMode)?.description}
-              </p>
-            )}
-          </div>
-
-          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-            <div className="text-xs font-extrabold uppercase tracking-wide text-slate-700">Current Structure Snapshot</div>
-            <div className="mt-3 space-y-2 text-sm text-slate-700">
-              <div className="flex items-center justify-between gap-3">
-                <span>Operating mode</span>
-                <span className="font-bold text-slate-900">
-                  {companyOperatingModeOptions.find((option) => option.value === selectedMode)?.label || "Other"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span>Enabled modules</span>
-                <span className="font-bold text-slate-900">{enabledModuleCount}</span>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span>Fiscal start</span>
-                <span className="font-bold text-slate-900">{company.fiscalStartMonth} {company.fiscalStartYear}</span>
-              </div>
-            </div>
-          </div>
-        </Card>
-
-        <div className="space-y-3 xl:col-span-2">
-          <Card
-            title="Enabled Modules"
-            subtitle={isSystemAdmin
-              ? "Turn modules on or off for this company. Disabled modules hide their navigation and features workspace-wide."
-              : "The modules contracted for this company. Only MILIK can change this — it reflects your plan."}
-          >
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {LIVE_MODULE_KEYS.map((key) => {
-                const label = MODULE_LABELS[key];
-                const enabled = Boolean(company.modules?.[key]);
-                return (
-                  <label
-                    key={key}
-                    className={[
-                      "flex items-center justify-between gap-3 border px-3 py-2.5 transition select-none",
-                      enabled ? "border-[#0B3B2E]/25 bg-[#EDF5F1]" : "border-slate-200 bg-white",
-                      isSystemAdmin ? "cursor-pointer hover:border-slate-300" : "cursor-not-allowed opacity-80",
-                    ].join(" ")}
-                  >
-                    <div>
-                      <div className="text-[12px] font-bold text-slate-900">{label}</div>
-                      <div className="text-[10px] text-slate-500">{key}</div>
-                    </div>
-                    <div className="relative flex-shrink-0">
-                      <input
-                        type="checkbox"
-                        className="peer sr-only"
-                        checked={enabled}
-                        disabled={!isSystemAdmin}
-                        onChange={() =>
-                          handleCompanyFieldChange("modules", { ...company.modules, [key]: !enabled })
-                        }
-                      />
-                      <div className={`h-5 w-9 rounded-full transition-colors ${enabled ? "bg-[#0B3B2E]" : "bg-slate-200"}`} />
-                      <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${enabled ? "translate-x-4 left-0.5" : "left-0.5"}`} />
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-
-            {!isSystemAdmin && (
-              <div className="mt-4 border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-slate-600">
-                <FaShieldAlt className="mr-1.5 inline text-slate-400" />
-                Module access is part of your MILIK contract. To add or remove a module, contact your MILIK account manager.
-              </div>
-            )}
-            <div className="mt-2 border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] text-amber-800">
-              Module changes are future-facing. They do not alter any posted history, transactions, or ledger entries.
-            </div>
-
-            <div className="mt-4 flex justify-end gap-2">
-              <button className="border border-slate-300 bg-white px-4 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50" onClick={() => setCompany(normalizeForm(currentCompany))}>
-                Reset
-              </button>
-              <button disabled={savingDetails} onClick={handleSaveDetails} className="inline-flex items-center gap-2 bg-[#FF8C00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
-                <FaSave /> {savingDetails ? "Saving..." : "Save Structure"}
-              </button>
-            </div>
-          </Card>
-        </div>
-      </div>
-    );
-  };
-
-
-  const renderPaymentsTab = () => (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="shrink-0 flex flex-wrap items-center gap-1.5">
-        <button onClick={() => setPaymentSubTab("paybill")} className={`rounded border px-3 py-1.5 text-xs font-bold transition ${paymentSubTab === "paybill" ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>M-Pesa Paybill</button>
-        <button onClick={() => setPaymentSubTab("banks")} className={`rounded border px-3 py-1.5 text-xs font-bold transition ${paymentSubTab === "banks" ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>Co-operative Bank</button>
-        <button onClick={() => setPaymentSubTab("kcb")} className={`rounded border px-3 py-1.5 text-xs font-bold transition ${paymentSubTab === "kcb" ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>KCB Bank</button>
-        <button onClick={() => setPaymentSubTab("equity")} className={`rounded border px-3 py-1.5 text-xs font-bold transition ${paymentSubTab === "equity" ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>Equity Bank</button>
-        <span className="mx-1 h-5 w-px bg-slate-200" />
-        {COMING_SOON_BANKS.map((bank) => (
-          <button
-            key={bank}
-            onClick={() => toast.info(`${bank} integration is coming soon.`, { autoClose: 2500 })}
-            className="inline-flex items-center gap-1.5 rounded border border-dashed border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-400 transition hover:border-slate-300 hover:text-slate-500"
-          >
-            {bank} <span className="rounded bg-slate-200 px-1 py-px text-[9px] font-black uppercase tracking-wide text-slate-500">Soon</span>
-          </button>
-        ))}
-      </div>
-
-      {paymentSubTab === "paybill" && (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        <ListToolbar>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {paymentSummary.total}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Active: {paymentSummary.active}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {paymentSummary.enabled}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Configured: {paymentSummary.configured}</span>
-          <ListToolbar.Divider />
-          <ListToolbar.Input
-            value={paymentSearch}
-            onChange={(e) => setPaymentSearch(e.target.value)}
-            placeholder="Search paybills…"
-            width="w-48"
-          />
-          <div className="flex-1" />
-          <ListToolbar.Button icon={FaPlus} onClick={beginCreatePaymentConfig} variant="primary">
-            Add Paybill
-          </ListToolbar.Button>
-        </ListToolbar>
-
-        <MilikTable
-          columns={[
-            { label: "#", width: "36px" },
-            { label: "Configuration" },
-            { label: "Cashbook" },
-            { label: "Status", align: "center", width: "150px" },
-          ]}
-          rows={filteredPaymentConfigs}
-          rowKey="_id"
-          onRowClick={(config) => beginEditPaymentConfig(config)}
-          renderRow={renderPaymentConfigRow}
-          renderActions={renderPaymentConfigActions}
-          empty='No paybill configuration added yet — click "Add Paybill" to get started.'
-        />
-      </div>
-      )}
-
-      {paymentSubTab === "banks" && (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        <ListToolbar>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {coopConfigs.length}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {coopConfigs.filter((c) => c.enabled).length}</span>
-          <ListToolbar.Divider />
-          <span className="shrink-0 truncate text-[10px] text-slate-400">
-            Tenants pay via M-Pesa to Co-op Paybill using format: <span className="font-mono font-bold text-slate-600">[AccountNo]#[TenantCode]</span>
-          </span>
-          <div className="flex-1" />
-          <ListToolbar.Button icon={FaPlus} onClick={beginCreateCoopConfig} variant="primary">
-            Add Co-op Config
-          </ListToolbar.Button>
-        </ListToolbar>
-
-        <MilikTable
-          columns={[
-            { label: "#", width: "36px" },
-            { label: "Configuration" },
-            { label: "Account · Paybill" },
-            { label: "Status", align: "center", width: "120px" },
-          ]}
-          rows={coopConfigs}
-          rowKey="_id"
-          onRowClick={(cfg) => beginEditCoopConfig(cfg)}
-          renderRow={renderCoopConfigRow}
-          renderActions={renderCoopConfigActions}
-          empty='No Co-op Bank B2B configuration yet — click "Add Co-op Config" to set up.'
-        />
-      </div>
-      )}
-
-      {paymentSubTab === "kcb" && (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        <ListToolbar>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {kcbConfigs.length}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {kcbConfigs.filter((c) => c.enabled).length}</span>
-          <ListToolbar.Divider />
-          <span className="shrink-0 truncate text-[10px] text-slate-400">
-            Tenants pay via M-Pesa or KCB to your Till Number; KCB sends an IPN for each successful payment.
-          </span>
-          <div className="flex-1" />
-          <ListToolbar.Button icon={FaPlus} onClick={beginCreateKcbConfig} variant="primary">
-            Add KCB Config
-          </ListToolbar.Button>
-        </ListToolbar>
-
-        <MilikTable
-          columns={[
-            { label: "#", width: "36px" },
-            { label: "Configuration" },
-            { label: "Till · Short Code" },
-            { label: "Status", align: "center", width: "120px" },
-          ]}
-          rows={kcbConfigs}
-          rowKey="_id"
-          onRowClick={(cfg) => beginEditKcbConfig(cfg)}
-          renderRow={renderKcbConfigRow}
-          renderActions={renderKcbConfigActions}
-          empty='No KCB Bank configuration yet — click "Add KCB Config" to set up.'
-        />
-      </div>
-      )}
-
-      {paymentSubTab === "equity" && (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        <ListToolbar>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {equityConfigs.length}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {equityConfigs.filter((c) => c.enabled).length}</span>
-          <ListToolbar.Divider />
-          <span className="shrink-0 truncate text-[10px] text-slate-400">
-            Equity has no fixed till to pay anytime — send tenants a Payment Link from the Receipts &gt; Equity Payment Links page.
-          </span>
-          <div className="flex-1" />
-          <ListToolbar.Button icon={FaPlus} onClick={beginCreateEquityConfig} variant="primary">
-            Add Equity Config
-          </ListToolbar.Button>
-        </ListToolbar>
-
-        <MilikTable
-          columns={[
-            { label: "#", width: "36px" },
-            { label: "Configuration" },
-            { label: "Merchant Code" },
-            { label: "Status", align: "center", width: "120px" },
-          ]}
-          rows={equityConfigs}
-          rowKey="_id"
-          onRowClick={(cfg) => beginEditEquityConfig(cfg)}
-          renderRow={renderEquityConfigRow}
-          renderActions={renderEquityConfigActions}
-          empty='No Equity Bank configuration yet — click "Add Equity Config" to set up.'
-        />
-      </div>
-      )}
-    </div>
-  );
-
-
-  const renderEmailTab = () => {
-    const emailLogSubTabs = [
-      { key: "profiles", label: "Profiles", count: emailSummary.total },
-      ...(hasPM || hasHR || hasSale || hasInventory ? [{ key: "templates", label: "Email Templates", count: null }] : []),
-      { key: "sent", label: "Sent", count: null },
-      { key: "failed", label: "Failed", count: null },
-      { key: "pending", label: "Inbox / Pending", count: null },
-    ];
-
-    const emailLogsTotalPages = Math.max(1, Math.ceil(filteredEmailLogs.length / EMAIL_LOGS_PAGE_SIZE));
-    const emailLogsSafePage = Math.min(emailLogsPage, emailLogsTotalPages);
-    const emailLogsStart = filteredEmailLogs.length === 0 ? 0 : (emailLogsSafePage - 1) * EMAIL_LOGS_PAGE_SIZE;
-    const emailLogsEnd = emailLogsStart + EMAIL_LOGS_PAGE_SIZE;
-    const emailLogsPaged = filteredEmailLogs.slice(emailLogsStart, emailLogsEnd);
-
-    return (
-      <div className="flex h-full min-h-0 flex-col gap-3">
-        {/* Sub-tab bar */}
-        <div className="shrink-0 flex flex-wrap gap-1 border border-slate-200 bg-[#EDF5F1] p-1">
-          {emailLogSubTabs.map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setEmailSubTab(t.key)}
-              className={`inline-flex h-7 items-center gap-1.5 rounded px-3 text-xs font-bold transition ${emailSubTab === t.key ? "bg-[#0B3B2E] text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"}`}
-            >
-              {t.key === "profiles" && <FaPlug className="text-[9px]" />}
-              {t.key === "templates" && <FaListAlt className="text-[9px]" />}
-              {t.key === "sent" && <FaPaperPlane className="text-[9px]" />}
-              {t.key === "failed" && <FaExclamationTriangle className="text-[9px]" />}
-              {t.key === "pending" && <FaHistory className="text-[9px]" />}
-              {t.label}
-              {t.count !== null && <span className="ml-0.5 rounded-full bg-white/20 px-1.5 py-0.5 text-[9px] font-bold leading-none">{t.count}</span>}
-            </button>
-          ))}
-        </div>
-
-        {/* ── Profiles sub-tab ── */}
-        {emailSubTab === "profiles" && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-            <ListToolbar>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {emailSummary.total}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {emailSummary.active}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Configured: {emailSummary.configured}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Default: {emailSummary.defaults}</span>
-              <ListToolbar.Divider />
-              <ListToolbar.Input
-                value={emailProfileSearch}
-                onChange={(e) => setEmailProfileSearch(e.target.value)}
-                placeholder="Search email profiles…"
-                width="w-48"
-              />
-              <div className="flex-1" />
-              <ListToolbar.Button
-                icon={FaPowerOff}
-                onClick={handleToggleEmailEnabled}
-                disabled={togglingEmail}
-                variant={emailEnabled ? "danger" : "outlineOk"}
-              >
-                {emailEnabled ? "Disable Email Sending" : "Enable Email Sending"}
-              </ListToolbar.Button>
-              <ListToolbar.Button icon={FaPlus} onClick={beginCreateEmailProfile} variant="primary">
-                Add Email Profile
-              </ListToolbar.Button>
-            </ListToolbar>
-
-            {!emailEnabled && (
-              <div className="border-b border-red-200 bg-red-50 px-3 py-1.5 text-[11px] font-semibold text-red-700">
-                Email sending is paused for this company — no outgoing emails will be sent until re-enabled.
-              </div>
-            )}
-
-            <MilikTable
-              columns={[
-                { label: "#", width: "32px" },
-                { label: "Name" },
-                { label: "Sender Email" },
-                { label: "SMTP Host" },
-                { label: "Test", align: "center", width: "90px" },
-                { label: "Status", align: "center", width: "130px" },
-              ]}
-              rows={filteredEmailProfiles}
-              rowKey="_id"
-              onRowClick={(profile) => beginEditEmailProfile(profile)}
-              renderRow={renderEmailProfileRow}
-              renderActions={renderEmailProfileActions}
-              empty='No email profiles configured yet — click "Add Email Profile" to get started.'
-            />
-          </div>
-        )}
-
-        {/* ── Templates sub-tab ── */}
-        {emailSubTab === "templates" && renderEmailTemplatesTab()}
-
-        {/* ── Logs sub-tabs (sent / failed / pending) ── */}
-        {["sent", "failed", "pending"].includes(emailSubTab) && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-            {/* compact header */}
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#0B3B2E] px-3 py-2">
-              <div className="flex items-center gap-2">
-                {emailSubTab === "sent" && <FaPaperPlane className="text-emerald-400 text-xs" />}
-                {emailSubTab === "failed" && <FaExclamationTriangle className="text-red-400 text-xs" />}
-                {emailSubTab === "pending" && <FaHistory className="text-slate-300 text-xs" />}
-                <span className="text-xs font-bold text-white capitalize">{emailSubTab === "pending" ? "Inbox / Pending" : emailSubTab} Emails</span>
-                <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white">{filteredEmailLogs.length}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <FaSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[9px] text-slate-400" />
-                  <input
-                    value={emailLogsSearch}
-                    onChange={(e) => { setEmailLogsSearch(e.target.value); setEmailLogsPage(1); }}
-                    placeholder="Search logs…"
-                    className="h-7 w-44 rounded border border-slate-600 bg-[#0B3B2E] pl-7 pr-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20"
-                  />
-                </div>
-                <button
-                  onClick={() => {
-                    setEmailLogsLoading(true);
-                    getSmsLogs(currentCompany._id, { channel: "email", limit: 200, status: emailSubTab === "pending" ? "pending" : emailSubTab })
-                      .then((data) => setEmailLogs(data?.logs || []))
-                      .catch(() => setEmailLogs([]))
-                      .finally(() => setEmailLogsLoading(false));
-                  }}
-                  className="inline-flex h-7 items-center gap-1 rounded border border-slate-600 bg-[#0B3B2E] px-2 text-xs font-bold text-white transition hover:bg-[#0A3127]"
-                >
-                  <FaSyncAlt className="text-[9px]" /> Refresh
-                </button>
-              </div>
-            </div>
-
-            {/* table body */}
-            {emailLogsSpinner ? (
-              <div className={`flex items-center justify-center py-12 text-sm text-slate-500 ${emailLogsSpinnerVisible ? "" : "invisible"}`}>Loading email logs…</div>
-            ) : filteredEmailLogs.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-400">
-                <FaEnvelope className="text-3xl opacity-30" />
-                <p className="text-sm font-semibold">No {emailSubTab} emails found</p>
-                <p className="text-xs">Emails sent through the system will appear here once they are logged.</p>
-              </div>
-            ) : (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <div className="min-h-0 flex-1 overflow-auto">
-                  <table className="w-full min-w-[860px] text-xs">
-                    <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
-                      <tr>
-                        <th className="px-3 py-2 text-left font-bold">#</th>
-                        <th className="px-3 py-2 text-left font-bold">To</th>
-                        <th className="px-3 py-2 text-left font-bold">Subject</th>
-                        <th className="px-3 py-2 text-left font-bold">Template</th>
-                        <th className="px-3 py-2 text-left font-bold">Profile</th>
-                        <th className="px-3 py-2 text-left font-bold">Context</th>
-                        <th className="px-3 py-2 text-center font-bold">Status</th>
-                        <th className="px-3 py-2 text-right font-bold">Date</th>
-                      </tr>
-                      {emailLogsStale && <TableProgressBar colSpan={8} />}
-                    </thead>
-                    <tbody className={emailLogsStale ? STALE_BODY_CLASS : undefined}>
-                      {emailLogsPaged.map((log, idx) => (
-                        <tr key={log._id || idx} className="border-b border-slate-100 transition hover:bg-slate-50">
-                          <td className="px-3 py-2 font-mono text-slate-400">{emailLogsStart + idx + 1}</td>
-                          <td className="px-3 py-2">
-                            <div className="font-semibold text-slate-900">{log.to || "—"}</div>
-                            {log.recipientName ? <div className="text-[10px] text-slate-500">{log.recipientName}</div> : null}
-                          </td>
-                          <td className="max-w-[200px] truncate px-3 py-2 text-slate-700" title={log.subject}>{log.subject || "—"}</td>
-                          <td className="px-3 py-2 font-mono text-slate-600">{log.templateKey || "—"}</td>
-                          <td className="px-3 py-2 text-slate-700">{log.profileName || "—"}</td>
-                          <td className="px-3 py-2 text-slate-600 capitalize">{log.contextType ? String(log.contextType).replace(/_/g, " ") : "—"}</td>
-                          <td className="px-3 py-2 text-center">
-                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${logStatusBadge(log.status)}`}>
-                              {log.status || "—"}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2 text-right text-slate-500 whitespace-nowrap">
-                            {log.sentAt ? new Date(log.sentAt).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {/* pagination footer */}
-                <PaginationBar
-                  page={emailLogsSafePage}
-                  pages={emailLogsTotalPages}
-                  total={filteredEmailLogs.length}
-                  pageSize={EMAIL_LOGS_PAGE_SIZE}
-                  onPageChange={setEmailLogsPage}
-                  onPageSizeChange={(n) => { setEmailLogsPageSize(n); setEmailLogsPage(1); }}
-                  label="email logs"
-                />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const renderSmsConfiguration = () => (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-      <ListToolbar>
-        <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {smsSummary.total}</span>
-        <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {smsSummary.active}</span>
-        <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Configured: {smsSummary.configured}</span>
-        <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Default: {smsSummary.defaults}</span>
-        <ListToolbar.Divider />
-        <ListToolbar.Input
-          value={smsProfileSearch}
-          onChange={(e) => setSmsProfileSearch(e.target.value)}
-          placeholder="Search SMS profiles…"
-          width="w-48"
-        />
-        <div className="flex-1" />
-        <ListToolbar.Button icon={FaPlus} onClick={beginCreateSmsProfile} variant="primary">
-          Add Configuration
-        </ListToolbar.Button>
-      </ListToolbar>
-
-      <MilikTable
-        columns={[
-          { label: "#", width: "32px" },
-          { label: "Name" },
-          { label: "Provider" },
-          { label: "Sender ID" },
-          { label: "Country", align: "center", width: "90px" },
-          { label: "Status", align: "center", width: "130px" },
-        ]}
-        rows={filteredSmsProfiles}
-        rowKey="_id"
-        onRowClick={(profile) => beginEditSmsProfile(profile)}
-        renderRow={renderSmsProfileRow}
-        renderActions={renderSmsProfileActions}
-        empty='No SMS configuration added yet — click "Add Configuration" to get started.'
-      />
-    </div>
-  );
-
-  const renderSmsTemplatesTab = () => {
-    const { moduleVisibleTemplates, filteredTemplates, enabledCount, autoCount } = smsTemplatesMemo;
-
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        <ListToolbar>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {moduleVisibleTemplates.length}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {enabledCount}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Automatic: {autoCount}</span>
-          <ListToolbar.Divider />
-          <ListToolbar.Input
-            value={smsTemplateSearch}
-            onChange={(e) => setSmsTemplateSearch(e.target.value)}
-            placeholder="Search templates…"
-            width="w-48"
-          />
-          <AppSelect
-            value={smsTemplateRecipientFilter}
-            onChange={(v) => setSmsTemplateRecipientFilter(v ?? "all")}
-            options={[
-              ...(hasPM ? [{ value: "tenant", label: "Tenant" }, { value: "landlord", label: "Landlord" }] : []),
-              ...(hasCW ? [{ value: "carwash_customer", label: "Customer" }] : []),
-              ...(hasHR ? [{ value: "employee", label: "Employee" }] : []),
-              ...(hasSale ? [{ value: "sale_buyer", label: "Buyer" }, { value: "sale_agent", label: "Agent" }] : []),
-              ...(hasInventory ? [{ value: "supplier", label: "Supplier" }] : []),
-              ...(!hasPM && !hasCW && !hasHR && !hasSale && !hasInventory ? [{ value: "internal", label: "Internal" }] : []),
-            ]}
-            placeholder="All Recipients"
-            clearable
-            size="sm"
-          />
-          <AppSelect
-            value={smsTemplateStatusFilter}
-            onChange={(v) => setSmsTemplateStatusFilter(v ?? "all")}
-            options={[
-              { value: "enabled", label: "Enabled" },
-              { value: "disabled", label: "Disabled" },
-            ]}
-            placeholder="All Status"
-            clearable
-            size="sm"
-          />
-          <AppSelect
-            value={smsTemplatesModeFilter}
-            onChange={(v) => setSmsTemplatesModeFilter(v ?? "all")}
-            options={[
-              { value: "manual", label: "Manual" },
-              { value: "automatic", label: "Automatic" },
-            ]}
-            placeholder="All Modes"
-            clearable
-            size="sm"
-          />
-          <div className="flex-1" />
-          <ListToolbar.Button icon={FaSyncAlt} onClick={handleResetSmsTemplates} variant="outline">
-            Reset Defaults
-          </ListToolbar.Button>
-        </ListToolbar>
-
-        <MilikTable
-          columns={[
-            { label: "#", width: "32px" },
-            { label: "Template" },
-            { label: "Recipient", align: "center", width: "100px" },
-            { label: "Status", align: "center", width: "90px" },
-            { label: "Mode", align: "center", width: "80px" },
-            { label: "Chars / SMS", align: "center", width: "90px" },
-            { label: "Message Preview & Placeholders" },
-          ]}
-          rows={filteredTemplates}
-          rowKey="_id"
-          onRowClick={(template) => openSmsTemplateEditor(template)}
-          renderRow={renderSmsTemplateRow}
-          renderActions={renderSmsTemplateActions}
-          empty="No templates match the current filters."
-        />
-      </div>
-    );
-  };
-
-  const renderEmailTemplatesTab = () => {
-    const { moduleVisibleTemplates, filteredTemplates, enabledCount, autoCount } = emailTemplatesMemo;
-
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        <ListToolbar>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {moduleVisibleTemplates.length}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {enabledCount}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Automatic: {autoCount}</span>
-          <ListToolbar.Divider />
-          <ListToolbar.Input
-            value={emailTemplateSearch}
-            onChange={(e) => setEmailTemplateSearch(e.target.value)}
-            placeholder="Search templates…"
-            width="w-48"
-          />
-          <AppSelect
-            value={emailTemplateRecipientFilter}
-            onChange={(v) => setEmailTemplateRecipientFilter(v ?? "all")}
-            options={[
-              ...(hasPM ? [{ value: "tenant", label: "Tenant" }, { value: "landlord", label: "Landlord" }] : []),
-              ...(hasHR ? [{ value: "employee", label: "Employee" }] : []),
-              ...(hasSale ? [{ value: "sale_buyer", label: "Buyer" }, { value: "sale_agent", label: "Agent" }] : []),
-              ...(hasInventory ? [{ value: "supplier", label: "Supplier" }] : []),
-            ]}
-            placeholder="All Recipients"
-            clearable
-            size="sm"
-          />
-          <AppSelect
-            value={emailTemplateStatusFilter}
-            onChange={(v) => setEmailTemplateStatusFilter(v ?? "all")}
-            options={[
-              { value: "enabled", label: "Enabled" },
-              { value: "disabled", label: "Disabled" },
-            ]}
-            placeholder="All Status"
-            clearable
-            size="sm"
-          />
-          <AppSelect
-            value={emailTemplatesModeFilter}
-            onChange={(v) => setEmailTemplatesModeFilter(v ?? "all")}
-            options={[
-              { value: "manual", label: "Manual" },
-              { value: "automatic", label: "Automatic" },
-            ]}
-            placeholder="All Modes"
-            clearable
-            size="sm"
-          />
-          <div className="flex-1" />
-          <ListToolbar.Button icon={FaSyncAlt} onClick={handleResetEmailTemplates} variant="outline">
-            Reset Defaults
-          </ListToolbar.Button>
-        </ListToolbar>
-
-        <MilikTable
-          columns={[
-            { label: "#", width: "32px" },
-            { label: "Template" },
-            { label: "Recipient", align: "center", width: "100px" },
-            { label: "Status", align: "center", width: "90px" },
-            { label: "Mode", align: "center", width: "80px" },
-            { label: "Subject & Body Preview" },
-          ]}
-          rows={filteredTemplates}
-          rowKey="_id"
-          onRowClick={(template) => openEmailTemplateEditor(template)}
-          renderRow={renderEmailTemplateRow}
-          renderActions={renderEmailTemplateActions}
-          empty="No templates match the current filters."
-        />
-      </div>
-    );
-  };
-
-  const renderSmsTab = () => {
-    const smsLogsTotalPages = Math.max(1, Math.ceil(filteredSmsLogs.length / SMS_LOGS_PAGE_SIZE));
-    const smsLogsSafePage = Math.min(smsLogsPage, smsLogsTotalPages);
-    const smsLogsStart = filteredSmsLogs.length === 0 ? 0 : (smsLogsSafePage - 1) * SMS_LOGS_PAGE_SIZE;
-    const smsLogsEnd = smsLogsStart + SMS_LOGS_PAGE_SIZE;
-    const smsLogsPaged = filteredSmsLogs.slice(smsLogsStart, smsLogsEnd);
-
-    return (
-      <div className="flex h-full min-h-0 flex-col gap-3">
-        {/* Sub-tab bar */}
-        <div className="shrink-0 flex flex-wrap gap-1 border border-slate-200 bg-[#EDF5F1] p-1">
-          {smsNavItems.map((item) => {
-            const isActive = activeSmsSection === item.key;
-            return (
-              <button
-                key={item.key}
-                onClick={() => switchSmsSection(item.key)}
-                className={`inline-flex h-7 items-center gap-1.5 rounded px-3 text-xs font-bold transition ${isActive ? "bg-[#0B3B2E] text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"}`}
-              >
-                {item.icon}
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Configuration / Templates sub-views */}
-        {activeSmsSection === "templates" && renderSmsTemplatesTab()}
-        {activeSmsSection === "configuration" && renderSmsConfiguration()}
-
-        {/* ── Logs sub-tabs (sent / failed / pending) ── */}
-        {["sent", "failed", "pending"].includes(activeSmsSection) && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-            {/* compact header */}
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#0B3B2E] px-3 py-2">
-              <div className="flex items-center gap-2">
-                {activeSmsSection === "sent" && <FaPaperPlane className="text-emerald-400 text-xs" />}
-                {activeSmsSection === "failed" && <FaExclamationTriangle className="text-red-400 text-xs" />}
-                {activeSmsSection === "pending" && <FaHistory className="text-slate-300 text-xs" />}
-                <span className="text-xs font-bold text-white capitalize">{activeSmsSection === "pending" ? "Inbox / Pending" : activeSmsSection} SMS</span>
-                <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white">{filteredSmsLogs.length}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <FaSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[9px] text-slate-400" />
-                  <input
-                    value={smsLogsSearch}
-                    onChange={(e) => { setSmsLogsSearch(e.target.value); setSmsLogsPage(1); }}
-                    placeholder="Search logs…"
-                    className="h-7 w-44 rounded border border-slate-600 bg-[#0B3B2E] pl-7 pr-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20"
-                  />
-                </div>
-                <button
-                  onClick={() => {
-                    setSmsLogsLoading(true);
-                    getSmsLogs(currentCompany._id, { channel: "sms", limit: 200, status: activeSmsSection })
-                      .then((data) => setSmsLogs(Array.isArray(data) ? data : []))
-                      .catch(() => setSmsLogs([]))
-                      .finally(() => setSmsLogsLoading(false));
-                  }}
-                  className="inline-flex h-7 items-center gap-1 rounded border border-slate-600 bg-[#0B3B2E] px-2 text-xs font-bold text-white transition hover:bg-[#0A3127]"
-                >
-                  <FaSyncAlt className="text-[9px]" /> Refresh
-                </button>
-              </div>
-            </div>
-
-            {/* table body */}
-            {smsLogsSpinner ? (
-              <div className={`flex items-center justify-center py-12 text-sm text-slate-500 ${smsLogsSpinnerVisible ? "" : "invisible"}`}>Loading SMS logs…</div>
-            ) : filteredSmsLogs.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-400">
-                <FaSms className="text-3xl opacity-30" />
-                <p className="text-sm font-semibold">No {activeSmsSection} SMS found</p>
-                <p className="text-xs">SMS messages sent through the system will appear here once they are logged.</p>
-              </div>
-            ) : (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <div className="min-h-0 flex-1 overflow-auto">
-                  <table className="w-full min-w-[860px] text-xs">
-                    <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
-                      <tr>
-                        <th className="px-3 py-2 text-left font-bold">#</th>
-                        <th className="px-3 py-2 text-left font-bold">To</th>
-                        <th className="px-3 py-2 text-left font-bold">Message</th>
-                        <th className="px-3 py-2 text-left font-bold">Template</th>
-                        <th className="px-3 py-2 text-left font-bold">Provider</th>
-                        <th className="px-3 py-2 text-left font-bold">Context</th>
-                        <th className="px-3 py-2 text-center font-bold">Status</th>
-                        <th className="px-3 py-2 text-right font-bold">Date</th>
-                      </tr>
-                      {smsLogsStale && <TableProgressBar colSpan={8} />}
-                    </thead>
-                    <tbody className={smsLogsStale ? STALE_BODY_CLASS : undefined}>
-                      {smsLogsPaged.map((log, idx) => (
-                        <tr key={log._id || idx} className="border-b border-slate-100 transition hover:bg-slate-50">
-                          <td className="px-3 py-2 font-mono text-slate-400">{smsLogsStart + idx + 1}</td>
-                          <td className="px-3 py-2">
-                            <div className="font-semibold text-slate-900">{log.to || "—"}</div>
-                            {log.recipientName ? <div className="text-[10px] text-slate-500">{log.recipientName}</div> : null}
-                          </td>
-                          <td className="max-w-[220px] truncate px-3 py-2 text-slate-700" title={log.body}>{log.body || "—"}</td>
-                          <td className="px-3 py-2 font-mono text-slate-600">{log.templateKey || "—"}</td>
-                          <td className="px-3 py-2 text-slate-700 capitalize">{log.provider || log.profileName || "—"}</td>
-                          <td className="px-3 py-2 text-slate-600 capitalize">{log.contextType ? String(log.contextType).replace(/_/g, " ") : "—"}</td>
-                          <td className="px-3 py-2 text-center">
-                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${logStatusBadge(log.status)}`}>
-                              {log.status || "—"}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-right text-slate-500">
-                            {log.sentAt ? new Date(log.sentAt).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {/* pagination footer */}
-                <PaginationBar
-                  page={smsLogsSafePage}
-                  pages={smsLogsTotalPages}
-                  total={filteredSmsLogs.length}
-                  pageSize={SMS_LOGS_PAGE_SIZE}
-                  onPageChange={setSmsLogsPage}
-                  onPageSizeChange={(n) => { setSmsLogsPageSize(n); setSmsLogsPage(1); }}
-                  label="SMS logs"
-                />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const renderActivitiesTab = () => {
-    const { filteredLogs, criticalCount, signedInCount, lockedCount, searchLower } = activityLogsMemo;
-
-    const actTotalPages = Math.max(1, Math.ceil(filteredLogs.length / ACTIVITIES_PAGE_SIZE));
-    const actPage = Math.min(activitiesPage, actTotalPages);
-    const actSlice = filteredLogs.slice((actPage - 1) * ACTIVITIES_PAGE_SIZE, actPage * ACTIVITIES_PAGE_SIZE);
-
-    const sesTotalPages = Math.max(1, Math.ceil(userSessions.length / SESSIONS_PAGE_SIZE));
-    const sesPage = Math.min(sessionsPage, sesTotalPages);
-    const sesSlice = userSessions.slice((sesPage - 1) * SESSIONS_PAGE_SIZE, sesPage * SESSIONS_PAGE_SIZE);
-
-    const hasActivityFilters = activityCategory !== "all" || activitySeverity !== "all" || activityActor.trim() || activityDateFrom || activityDateTo || activitySearch.trim();
-    const clearActivityFilters = () => {
-      setActivityCategory("all"); setActivitySeverity("all"); setActivityActor("");
-      setActivityDateFrom(""); setActivityDateTo(""); setActivitySearch(""); setActivitiesPage(1);
-    };
-
-    return (
-      <div className="flex h-full min-h-0 flex-col gap-2">
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-          <ListToolbar>
-            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Events: {auditLogs.length}</span>
-            <span className="shrink-0 border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">Critical: {criticalCount}</span>
-            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Users: {signedInCount}/{userSessions.length}</span>
-            {lockedCount > 0 && (
-              <span className="shrink-0 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">Locked: {lockedCount}</span>
-            )}
-            <ListToolbar.Divider />
-            <ListToolbar.Button icon={FaHistory} onClick={() => setActivityView("activities")} variant={activityView === "activities" ? "primary" : "outline"}>Activities</ListToolbar.Button>
-            <ListToolbar.Button icon={FaUsers} onClick={() => { setActivityView("sessions"); setSessionsPage(1); }} variant={activityView === "sessions" ? "primary" : "outline"}>Sessions</ListToolbar.Button>
-            {activityView === "activities" && (
-              <>
-                <ListToolbar.Divider />
-                <ListToolbar.Input
-                  value={activitySearch}
-                  onChange={(e) => { setActivitySearch(e.target.value); setActivitiesPage(1); }}
-                  placeholder="Search events…"
-                  width="w-40"
-                />
-                <AppSelect
-                  value={activityCategory}
-                  onChange={(v) => { setActivityCategory(v ?? "all"); setActivitiesPage(1); }}
-                  options={[
-                    { value: "auth", label: "Sign-ins" },
-                    { value: "users", label: "User access" },
-                    { value: "company", label: "Company setup" },
-                    { value: "settings", label: "Operational settings" },
-                    { value: "finance", label: "Finance & accounting" },
-                    ...(hasPM ? [{ value: "property", label: "Tenants & property" }] : []),
-                    ...(hasCW ? [{ value: "carwash", label: "Car wash" }] : []),
-                    ...(hasHR ? [{ value: "hr", label: "HR & payroll" }] : []),
-                    ...(hasSale ? [{ value: "propertySale", label: "Property sales" }] : []),
-                    ...(hasInventory ? [{ value: "inventory", label: "Inventory & POS" }] : []),
-                    ...(hasClients ? [{ value: "clients", label: "Client contracts" }] : []),
-                  ]}
-                  placeholder="All categories"
-                  clearable
-                  size="sm"
-                />
-                <AppSelect
-                  value={activitySeverity}
-                  onChange={(v) => { setActivitySeverity(v ?? "all"); setActivitiesPage(1); }}
-                  options={[
-                    { value: "critical", label: "Critical" },
-                    { value: "important", label: "Important" },
-                    { value: "info", label: "Info" },
-                  ]}
-                  placeholder="All severities"
-                  clearable
-                  size="sm"
-                />
-                <ListToolbar.Input
-                  value={activityActor}
-                  onChange={(e) => { setActivityActor(e.target.value); setActivitiesPage(1); }}
-                  placeholder="Actor name/email…"
-                  width="w-36"
-                />
-                <input type="date" value={activityDateFrom} onChange={(e) => { setActivityDateFrom(e.target.value); setActivitiesPage(1); }} className="h-[22px] shrink-0 border border-slate-200 bg-white px-1.5 text-[10px] focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]" title="From date" />
-                <span className="shrink-0 text-[10px] text-slate-400">to</span>
-                <input type="date" value={activityDateTo} onChange={(e) => { setActivityDateTo(e.target.value); setActivitiesPage(1); }} className="h-[22px] shrink-0 border border-slate-200 bg-white px-1.5 text-[10px] focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]" title="To date" />
-                {hasActivityFilters && (
-                  <ListToolbar.Button icon={FaRedoAlt} onClick={clearActivityFilters} variant="outline">Clear</ListToolbar.Button>
-                )}
-              </>
-            )}
-            <div className="flex-1" />
-            {activityView === "activities" && (
-              <ListToolbar.Button icon={FaFileExport} onClick={handleExportActivityLog} disabled={exportingActivity} variant="outline">
-                {exportingActivity ? "Exporting…" : "Export CSV"}
-              </ListToolbar.Button>
-            )}
-            <ListToolbar.Button icon={FaSyncAlt} onClick={() => setActivityRefreshKey((k) => k + 1)} variant="outline">Refresh</ListToolbar.Button>
-          </ListToolbar>
-
-          {activityView === "activities" ? (
-            <>
-              <MilikTable
-                columns={[
-                  { label: "#", width: "32px" },
-                  { label: "When", width: "130px" },
-                  { label: "Who", width: "160px" },
-                  { label: "Activity" },
-                  { label: "Area", align: "center", width: "100px" },
-                  { label: "Target", width: "160px" },
-                ]}
-                rows={actSlice}
-                rowKey="_id"
-                loading={loadingAudit && actSlice.length === 0}
-                renderRow={renderActivityLogRow}
-                empty={searchLower ? "No events match your search." : "No activity has been logged yet."}
-              />
-              <PaginationBar page={actPage} pages={actTotalPages} total={filteredLogs.length} pageSize={ACTIVITIES_PAGE_SIZE} onPageChange={setActivitiesPage} onPageSizeChange={(n) => { setActivitiesPageSize(n); setActivitiesPage(1); }} label="events" />
-            </>
-          ) : (
-            <>
-              <MilikTable
-                columns={[
-                  { label: "#", width: "32px" },
-                  { label: "User" },
-                  { label: "Role", width: "140px" },
-                  { label: "Last Sign-In", width: "160px" },
-                  { label: "Status", align: "center", width: "100px" },
-                ]}
-                rows={sesSlice}
-                rowKey="_id"
-                loading={loadingAudit && sesSlice.length === 0}
-                renderRow={renderUserSessionRow}
-                empty="No users found for this company."
-              />
-              <PaginationBar page={sesPage} pages={sesTotalPages} total={userSessions.length} pageSize={SESSIONS_PAGE_SIZE} onPageChange={setSessionsPage} onPageSizeChange={(n) => { setSessionsPageSize(n); setSessionsPage(1); }} label="users" />
-            </>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  const renderTab = () => {
-    switch (activeTab) {
-      case "details":
-        return renderDetailsTab();
-      case "structure":
-        return renderStructureTab();
-      case "payments":
-        return renderPaymentsTab();
-      case "email":
-        return renderEmailTab();
-      case "sms":
-        return renderSmsTab();
-      case "activities":
-        return renderActivitiesTab();
-      default:
-        return (
-          <Card title="Coming Soon" subtitle="This tab is preserved and ready for the next implementation pass.">
-            <div className="text-sm text-slate-700">This section is ready for wiring. The current pass focused on the live company details flow and the multi-Paybill payment configuration foundation.</div>
-          </Card>
-        );
-    }
-  };
-
   const renderPaymentConfigRow = useCallback((config, idx) => {
     const status = buildPaymentStatus(config);
     const theme = statusTheme[status.code] || statusTheme.not_configured;
@@ -4464,6 +3386,949 @@ export default function CompanySetupPage() {
     );
   }, [sessionsPage, SESSIONS_PAGE_SIZE]);
 
+  const renderStructureTab = () => {
+    const selectedMode = normalizeCompanyOperatingMode(company.companyMode);
+    const enabledModuleCount = Object.values(company.modules || {}).filter(Boolean).length;
+
+    return (
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <Card
+          title="Operating Mode"
+          subtitle="Choose how the active company should be treated across MILIK. This changes workspace wording and defaults, but it must not rewrite posted history."
+        >
+          <div>
+            <AppSelect
+              value={selectedMode}
+              onChange={(v) => v && handleCompanyModeChange(v)}
+              options={companyOperatingModeOptions.map(({ value, label }) => ({ value, label }))}
+              searchable
+              size="md"
+            />
+            {selectedMode && (
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                {companyOperatingModeOptions.find((o) => o.value === selectedMode)?.description}
+              </p>
+            )}
+          </div>
+
+          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+            <div className="text-xs font-extrabold uppercase tracking-wide text-slate-700">Current Structure Snapshot</div>
+            <div className="mt-3 space-y-2 text-sm text-slate-700">
+              <div className="flex items-center justify-between gap-3">
+                <span>Operating mode</span>
+                <span className="font-bold text-slate-900">
+                  {companyOperatingModeOptions.find((option) => option.value === selectedMode)?.label || "Other"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span>Enabled modules</span>
+                <span className="font-bold text-slate-900">{enabledModuleCount}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span>Fiscal start</span>
+                <span className="font-bold text-slate-900">{company.fiscalStartMonth} {company.fiscalStartYear}</span>
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        <div className="space-y-3 xl:col-span-2">
+          <Card
+            title="Enabled Modules"
+            subtitle={isSystemAdmin
+              ? "Turn modules on or off for this company. Disabled modules hide their navigation and features workspace-wide."
+              : "The modules contracted for this company. Only MILIK can change this — it reflects your plan."}
+          >
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {LIVE_MODULE_KEYS.map((key) => {
+                const label = MODULE_LABELS[key];
+                const enabled = Boolean(company.modules?.[key]);
+                return (
+                  <label
+                    key={key}
+                    className={[
+                      "flex items-center justify-between gap-3 border px-3 py-2.5 transition select-none",
+                      enabled ? "border-[#0B3B2E]/25 bg-[#EDF5F1]" : "border-slate-200 bg-white",
+                      isSystemAdmin ? "cursor-pointer hover:border-slate-300" : "cursor-not-allowed opacity-80",
+                    ].join(" ")}
+                  >
+                    <div>
+                      <div className="text-[12px] font-bold text-slate-900">{label}</div>
+                      <div className="text-[10px] text-slate-500">{key}</div>
+                    </div>
+                    <div className="relative flex-shrink-0">
+                      <input
+                        type="checkbox"
+                        className="peer sr-only"
+                        checked={enabled}
+                        disabled={!isSystemAdmin}
+                        onChange={() =>
+                          handleCompanyFieldChange("modules", { ...company.modules, [key]: !enabled })
+                        }
+                      />
+                      <div className={`h-5 w-9 rounded-full transition-colors ${enabled ? "bg-[#0B3B2E]" : "bg-slate-200"}`} />
+                      <div className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${enabled ? "translate-x-4 left-0.5" : "left-0.5"}`} />
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            {!isSystemAdmin && (
+              <div className="mt-4 border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-slate-600">
+                <FaShieldAlt className="mr-1.5 inline text-slate-400" />
+                Module access is part of your MILIK contract. To add or remove a module, contact your MILIK account manager.
+              </div>
+            )}
+            <div className="mt-2 border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] text-amber-800">
+              Module changes are future-facing. They do not alter any posted history, transactions, or ledger entries.
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button className="border border-slate-300 bg-white px-4 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50" onClick={() => setCompany(normalizeForm(currentCompany))}>
+                Reset
+              </button>
+              <button disabled={savingDetails} onClick={handleSaveDetails} className="inline-flex items-center gap-2 bg-[#F85A00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
+                <FaSave /> {savingDetails ? "Saving..." : "Save Structure"}
+              </button>
+            </div>
+          </Card>
+        </div>
+      </div>
+    );
+  };
+
+
+  const renderPaymentsTab = () => (
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="shrink-0 flex flex-wrap items-center gap-1.5">
+        <button onClick={() => setPaymentSubTab("paybill")} className={`rounded border px-3 py-1.5 text-xs font-bold transition ${paymentSubTab === "paybill" ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>M-Pesa Paybill</button>
+        <button onClick={() => setPaymentSubTab("banks")} className={`rounded border px-3 py-1.5 text-xs font-bold transition ${paymentSubTab === "banks" ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>Co-operative Bank</button>
+        <button onClick={() => setPaymentSubTab("kcb")} className={`rounded border px-3 py-1.5 text-xs font-bold transition ${paymentSubTab === "kcb" ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>KCB Bank</button>
+        <button onClick={() => setPaymentSubTab("equity")} className={`rounded border px-3 py-1.5 text-xs font-bold transition ${paymentSubTab === "equity" ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>Equity Bank</button>
+        <span className="mx-1 h-5 w-px bg-slate-200" />
+        {COMING_SOON_BANKS.map((bank) => (
+          <button
+            key={bank}
+            onClick={() => toast.info(`${bank} integration is coming soon.`, { autoClose: 2500 })}
+            className="inline-flex items-center gap-1.5 rounded border border-dashed border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-400 transition hover:border-slate-300 hover:text-slate-500"
+          >
+            {bank} <span className="rounded bg-slate-200 px-1 py-px text-[9px] font-black uppercase tracking-wide text-slate-500">Soon</span>
+          </button>
+        ))}
+      </div>
+
+      {paymentSubTab === "paybill" && (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+        <ListToolbar>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {paymentSummary.total}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Active: {paymentSummary.active}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {paymentSummary.enabled}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Configured: {paymentSummary.configured}</span>
+          <ListToolbar.Divider />
+          <ListToolbar.Input
+            value={paymentSearch}
+            onChange={(e) => setPaymentSearch(e.target.value)}
+            placeholder="Search paybills…"
+            width="w-48"
+          />
+          <div className="flex-1" />
+          <ListToolbar.Button icon={FaPlus} onClick={beginCreatePaymentConfig} variant="primary">
+            Add Paybill
+          </ListToolbar.Button>
+        </ListToolbar>
+
+        <MilikTable
+          columns={[
+            { label: "#", width: "36px" },
+            { label: "Configuration" },
+            { label: "Cashbook" },
+            { label: "Status", align: "center", width: "150px" },
+          ]}
+          rows={filteredPaymentConfigs}
+          rowKey="_id"
+          onRowClick={(config) => beginEditPaymentConfig(config)}
+          renderRow={renderPaymentConfigRow}
+          renderActions={renderPaymentConfigActions}
+          empty='No paybill configuration added yet — click "Add Paybill" to get started.'
+        />
+      </div>
+      )}
+
+      {paymentSubTab === "banks" && (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+        <ListToolbar>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {coopConfigs.length}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {coopConfigs.filter((c) => c.enabled).length}</span>
+          <ListToolbar.Divider />
+          <span className="shrink-0 truncate text-[10px] text-slate-400">
+            Tenants pay via M-Pesa to Co-op Paybill using format: <span className="font-mono font-bold text-slate-600">[AccountNo]#[TenantCode]</span>
+          </span>
+          <div className="flex-1" />
+          <ListToolbar.Button icon={FaPlus} onClick={beginCreateCoopConfig} variant="primary">
+            Add Co-op Config
+          </ListToolbar.Button>
+        </ListToolbar>
+
+        <MilikTable
+          columns={[
+            { label: "#", width: "36px" },
+            { label: "Configuration" },
+            { label: "Account · Paybill" },
+            { label: "Status", align: "center", width: "120px" },
+          ]}
+          rows={coopConfigs}
+          rowKey="_id"
+          onRowClick={(cfg) => beginEditCoopConfig(cfg)}
+          renderRow={renderCoopConfigRow}
+          renderActions={renderCoopConfigActions}
+          empty='No Co-op Bank B2B configuration yet — click "Add Co-op Config" to set up.'
+        />
+      </div>
+      )}
+
+      {paymentSubTab === "kcb" && (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+        <ListToolbar>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {kcbConfigs.length}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {kcbConfigs.filter((c) => c.enabled).length}</span>
+          <ListToolbar.Divider />
+          <span className="shrink-0 truncate text-[10px] text-slate-400">
+            Tenants pay via M-Pesa or KCB to your Till Number; KCB sends an IPN for each successful payment.
+          </span>
+          <div className="flex-1" />
+          <ListToolbar.Button icon={FaPlus} onClick={beginCreateKcbConfig} variant="primary">
+            Add KCB Config
+          </ListToolbar.Button>
+        </ListToolbar>
+
+        <MilikTable
+          columns={[
+            { label: "#", width: "36px" },
+            { label: "Configuration" },
+            { label: "Till · Short Code" },
+            { label: "Status", align: "center", width: "120px" },
+          ]}
+          rows={kcbConfigs}
+          rowKey="_id"
+          onRowClick={(cfg) => beginEditKcbConfig(cfg)}
+          renderRow={renderKcbConfigRow}
+          renderActions={renderKcbConfigActions}
+          empty='No KCB Bank configuration yet — click "Add KCB Config" to set up.'
+        />
+      </div>
+      )}
+
+      {paymentSubTab === "equity" && (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+        <ListToolbar>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {equityConfigs.length}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {equityConfigs.filter((c) => c.enabled).length}</span>
+          <ListToolbar.Divider />
+          <span className="shrink-0 truncate text-[10px] text-slate-400">
+            Equity has no fixed till to pay anytime — send tenants a Payment Link from the Receipts &gt; Equity Payment Links page.
+          </span>
+          <div className="flex-1" />
+          <ListToolbar.Button icon={FaPlus} onClick={beginCreateEquityConfig} variant="primary">
+            Add Equity Config
+          </ListToolbar.Button>
+        </ListToolbar>
+
+        <MilikTable
+          columns={[
+            { label: "#", width: "36px" },
+            { label: "Configuration" },
+            { label: "Merchant Code" },
+            { label: "Status", align: "center", width: "120px" },
+          ]}
+          rows={equityConfigs}
+          rowKey="_id"
+          onRowClick={(cfg) => beginEditEquityConfig(cfg)}
+          renderRow={renderEquityConfigRow}
+          renderActions={renderEquityConfigActions}
+          empty='No Equity Bank configuration yet — click "Add Equity Config" to set up.'
+        />
+      </div>
+      )}
+    </div>
+  );
+
+
+  const renderEmailTemplatesTab = () => {
+    const { moduleVisibleTemplates, filteredTemplates, enabledCount, autoCount } = emailTemplatesMemo;
+
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+        <ListToolbar>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {moduleVisibleTemplates.length}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {enabledCount}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Automatic: {autoCount}</span>
+          <ListToolbar.Divider />
+          <ListToolbar.Input
+            value={emailTemplateSearch}
+            onChange={(e) => setEmailTemplateSearch(e.target.value)}
+            placeholder="Search templates…"
+            width="w-48"
+          />
+          <AppSelect
+            value={emailTemplateRecipientFilter}
+            onChange={(v) => setEmailTemplateRecipientFilter(v ?? "all")}
+            options={[
+              ...(hasPM ? [{ value: "tenant", label: "Tenant" }, { value: "landlord", label: "Landlord" }] : []),
+              ...(hasHR ? [{ value: "employee", label: "Employee" }] : []),
+              ...(hasSale ? [{ value: "sale_buyer", label: "Buyer" }, { value: "sale_agent", label: "Agent" }] : []),
+              ...(hasInventory ? [{ value: "supplier", label: "Supplier" }] : []),
+            ]}
+            placeholder="All Recipients"
+            clearable
+            size="sm"
+          />
+          <AppSelect
+            value={emailTemplateStatusFilter}
+            onChange={(v) => setEmailTemplateStatusFilter(v ?? "all")}
+            options={[
+              { value: "enabled", label: "Enabled" },
+              { value: "disabled", label: "Disabled" },
+            ]}
+            placeholder="All Status"
+            clearable
+            size="sm"
+          />
+          <AppSelect
+            value={emailTemplatesModeFilter}
+            onChange={(v) => setEmailTemplatesModeFilter(v ?? "all")}
+            options={[
+              { value: "manual", label: "Manual" },
+              { value: "automatic", label: "Automatic" },
+            ]}
+            placeholder="All Modes"
+            clearable
+            size="sm"
+          />
+          <div className="flex-1" />
+          <ListToolbar.Button icon={FaSyncAlt} onClick={handleResetEmailTemplates} variant="outline">
+            Reset Defaults
+          </ListToolbar.Button>
+        </ListToolbar>
+
+        <MilikTable
+          columns={[
+            { label: "#", width: "32px" },
+            { label: "Template" },
+            { label: "Recipient", align: "center", width: "100px" },
+            { label: "Status", align: "center", width: "90px" },
+            { label: "Mode", align: "center", width: "80px" },
+            { label: "Subject & Body Preview" },
+          ]}
+          rows={filteredTemplates}
+          rowKey="_id"
+          onRowClick={(template) => openEmailTemplateEditor(template)}
+          renderRow={renderEmailTemplateRow}
+          renderActions={renderEmailTemplateActions}
+          empty="No templates match the current filters."
+        />
+      </div>
+    );
+  };
+
+  const renderEmailTab = () => {
+    const emailLogSubTabs = [
+      { key: "profiles", label: "Profiles", count: emailSummary.total },
+      ...(hasPM || hasHR || hasSale || hasInventory ? [{ key: "templates", label: "Email Templates", count: null }] : []),
+      { key: "sent", label: "Sent", count: null },
+      { key: "failed", label: "Failed", count: null },
+      { key: "pending", label: "Inbox / Pending", count: null },
+    ];
+
+    const emailLogsStart = (emailLogsPage - 1) * emailLogsLimit;
+
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-3">
+        {/* Sub-tab bar */}
+        <div className="shrink-0 flex flex-wrap gap-1 border border-slate-200 bg-[#EDF5F1] p-1">
+          {emailLogSubTabs.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setEmailSubTab(t.key)}
+              className={`inline-flex h-7 items-center gap-1.5 rounded px-3 text-xs font-bold transition ${emailSubTab === t.key ? "bg-[#0B3B2E] text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"}`}
+            >
+              {t.key === "profiles" && <FaPlug className="text-[9px]" />}
+              {t.key === "templates" && <FaListAlt className="text-[9px]" />}
+              {t.key === "sent" && <FaPaperPlane className="text-[9px]" />}
+              {t.key === "failed" && <FaExclamationTriangle className="text-[9px]" />}
+              {t.key === "pending" && <FaHistory className="text-[9px]" />}
+              {t.label}
+              {t.count !== null && <span className="ml-0.5 rounded-full bg-white/20 px-1.5 py-0.5 text-[9px] font-bold leading-none">{t.count}</span>}
+            </button>
+          ))}
+        </div>
+
+        {/* ── Profiles sub-tab ── */}
+        {emailSubTab === "profiles" && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+            <ListToolbar>
+              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {emailSummary.total}</span>
+              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {emailSummary.active}</span>
+              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Configured: {emailSummary.configured}</span>
+              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Default: {emailSummary.defaults}</span>
+              <ListToolbar.Divider />
+              <ListToolbar.Input
+                value={emailProfileSearch}
+                onChange={(e) => setEmailProfileSearch(e.target.value)}
+                placeholder="Search email profiles…"
+                width="w-48"
+              />
+              <div className="flex-1" />
+              <ListToolbar.Button
+                icon={FaPowerOff}
+                onClick={handleToggleEmailEnabled}
+                disabled={togglingEmail}
+                variant={emailEnabled ? "danger" : "outlineOk"}
+              >
+                {emailEnabled ? "Disable Email Sending" : "Enable Email Sending"}
+              </ListToolbar.Button>
+              <ListToolbar.Button icon={FaPlus} onClick={beginCreateEmailProfile} variant="primary">
+                Add Email Profile
+              </ListToolbar.Button>
+            </ListToolbar>
+
+            {!emailEnabled && (
+              <div className="border-b border-red-200 bg-red-50 px-3 py-1.5 text-[11px] font-semibold text-red-700">
+                Email sending is paused for this company — no outgoing emails will be sent until re-enabled.
+              </div>
+            )}
+
+            <MilikTable
+              columns={[
+                { label: "#", width: "32px" },
+                { label: "Name" },
+                { label: "Sender Email" },
+                { label: "SMTP Host" },
+                { label: "Test", align: "center", width: "90px" },
+                { label: "Status", align: "center", width: "130px" },
+              ]}
+              rows={filteredEmailProfiles}
+              rowKey="_id"
+              onRowClick={(profile) => beginEditEmailProfile(profile)}
+              renderRow={renderEmailProfileRow}
+              renderActions={renderEmailProfileActions}
+              empty='No email profiles configured yet — click "Add Email Profile" to get started.'
+            />
+          </div>
+        )}
+
+        {/* ── Templates sub-tab ── */}
+        {emailSubTab === "templates" && renderEmailTemplatesTab()}
+
+        {/* ── Logs sub-tabs (sent / failed / pending) ── */}
+        {["sent", "failed", "pending"].includes(emailSubTab) && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+            {/* compact header */}
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#0B3B2E] px-3 py-2">
+              <div className="flex items-center gap-2">
+                {emailSubTab === "sent" && <FaPaperPlane className="text-emerald-400 text-xs" />}
+                {emailSubTab === "failed" && <FaExclamationTriangle className="text-red-400 text-xs" />}
+                {emailSubTab === "pending" && <FaHistory className="text-slate-300 text-xs" />}
+                <span className="text-xs font-bold text-white capitalize">{emailSubTab === "pending" ? "Inbox / Pending" : emailSubTab} Emails</span>
+                <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white">{emailLogsTotal}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <FaSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[9px] text-slate-400" />
+                  <input
+                    value={emailLogsSearch}
+                    onChange={(e) => setEmailLogsSearch(e.target.value)}
+                    placeholder="Search logs…"
+                    className="h-7 w-44 rounded border border-slate-600 bg-[#0B3B2E] pl-7 pr-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20"
+                  />
+                </div>
+                <button
+                  onClick={reloadEmailLogs}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-slate-600 bg-[#0B3B2E] px-2 text-xs font-bold text-white transition hover:bg-[#0A3127]"
+                >
+                  <FaSyncAlt className="text-[9px]" /> Refresh
+                </button>
+              </div>
+            </div>
+
+            {/* table body */}
+            {emailLogsSpinner ? (
+              <div className={`flex items-center justify-center py-12 text-sm text-slate-500 ${emailLogsSpinnerVisible ? "" : "invisible"}`}>Loading email logs…</div>
+            ) : emailLogRows.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-400">
+                <FaEnvelope className="text-3xl opacity-30" />
+                <p className="text-sm font-semibold">No {emailSubTab} emails found</p>
+                <p className="text-xs">Emails sent through the system will appear here once they are logged.</p>
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <table className="w-full min-w-[860px] text-xs">
+                    <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-bold">#</th>
+                        <th className="px-3 py-2 text-left font-bold">To</th>
+                        <th className="px-3 py-2 text-left font-bold">Subject</th>
+                        <th className="px-3 py-2 text-left font-bold">Template</th>
+                        <th className="px-3 py-2 text-left font-bold">Profile</th>
+                        <th className="px-3 py-2 text-left font-bold">Context</th>
+                        <th className="px-3 py-2 text-center font-bold">Status</th>
+                        <th className="px-3 py-2 text-right font-bold">Date</th>
+                      </tr>
+                      {emailLogsStale && <TableProgressBar colSpan={8} />}
+                    </thead>
+                    <tbody className={emailLogsStale ? STALE_BODY_CLASS : undefined}>
+                      {emailLogRows.map((log, idx) => (
+                        <tr key={log._id || idx} className="border-b border-slate-100 transition hover:bg-slate-50">
+                          <td className="px-3 py-2 font-mono text-slate-400">{emailLogsStart + idx + 1}</td>
+                          <td className="px-3 py-2">
+                            <div className="font-semibold text-slate-900">{log.to || "—"}</div>
+                            {log.recipientName ? <div className="text-[10px] text-slate-500">{log.recipientName}</div> : null}
+                          </td>
+                          <td className="max-w-[200px] truncate px-3 py-2 text-slate-700" title={log.subject}>{log.subject || "—"}</td>
+                          <td className="px-3 py-2 font-mono text-slate-600">{log.templateKey || "—"}</td>
+                          <td className="px-3 py-2 text-slate-700">{log.profileName || "—"}</td>
+                          <td className="px-3 py-2 text-slate-600 capitalize">{log.contextType ? String(log.contextType).replace(/_/g, " ") : "—"}</td>
+                          <td className="px-3 py-2 text-center">
+                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${logStatusBadge(log.status)}`}>
+                              {log.status || "—"}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right text-slate-500 whitespace-nowrap">
+                            {log.sentAt ? new Date(log.sentAt).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {/* pagination footer */}
+                <PaginationBar
+                  page={emailLogsPage}
+                  pages={emailLogsPages}
+                  total={emailLogsTotal}
+                  pageSize={emailLogsLimit}
+                  pageSizes={LOG_PAGE_SIZES}
+                  onPageChange={setEmailLogsPage}
+                  onPrefetch={prefetchEmailLogsPage}
+                  onPageSizeChange={(n) => { setEmailLogsPageSize(n); setEmailLogsPage(1); }}
+                  label="email logs"
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderSmsConfiguration = () => (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+      <ListToolbar>
+        <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {smsSummary.total}</span>
+        <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {smsSummary.active}</span>
+        <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Configured: {smsSummary.configured}</span>
+        <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Default: {smsSummary.defaults}</span>
+        <ListToolbar.Divider />
+        <ListToolbar.Input
+          value={smsProfileSearch}
+          onChange={(e) => setSmsProfileSearch(e.target.value)}
+          placeholder="Search SMS profiles…"
+          width="w-48"
+        />
+        <div className="flex-1" />
+        <ListToolbar.Button icon={FaPlus} onClick={beginCreateSmsProfile} variant="primary">
+          Add Configuration
+        </ListToolbar.Button>
+      </ListToolbar>
+
+      <MilikTable
+        columns={[
+          { label: "#", width: "32px" },
+          { label: "Name" },
+          { label: "Provider" },
+          { label: "Sender ID" },
+          { label: "Country", align: "center", width: "90px" },
+          { label: "Status", align: "center", width: "130px" },
+        ]}
+        rows={filteredSmsProfiles}
+        rowKey="_id"
+        onRowClick={(profile) => beginEditSmsProfile(profile)}
+        renderRow={renderSmsProfileRow}
+        renderActions={renderSmsProfileActions}
+        empty='No SMS configuration added yet — click "Add Configuration" to get started.'
+      />
+    </div>
+  );
+
+  const renderSmsTemplatesTab = () => {
+    const { moduleVisibleTemplates, filteredTemplates, enabledCount, autoCount } = smsTemplatesMemo;
+
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+        <ListToolbar>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {moduleVisibleTemplates.length}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Enabled: {enabledCount}</span>
+          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Automatic: {autoCount}</span>
+          <ListToolbar.Divider />
+          <ListToolbar.Input
+            value={smsTemplateSearch}
+            onChange={(e) => setSmsTemplateSearch(e.target.value)}
+            placeholder="Search templates…"
+            width="w-48"
+          />
+          <AppSelect
+            value={smsTemplateRecipientFilter}
+            onChange={(v) => setSmsTemplateRecipientFilter(v ?? "all")}
+            options={[
+              ...(hasPM ? [{ value: "tenant", label: "Tenant" }, { value: "landlord", label: "Landlord" }] : []),
+              ...(hasCW ? [{ value: "carwash_customer", label: "Customer" }] : []),
+              ...(hasHR ? [{ value: "employee", label: "Employee" }] : []),
+              ...(hasSale ? [{ value: "sale_buyer", label: "Buyer" }, { value: "sale_agent", label: "Agent" }] : []),
+              ...(hasInventory ? [{ value: "supplier", label: "Supplier" }] : []),
+              ...(!hasPM && !hasCW && !hasHR && !hasSale && !hasInventory ? [{ value: "internal", label: "Internal" }] : []),
+            ]}
+            placeholder="All Recipients"
+            clearable
+            size="sm"
+          />
+          <AppSelect
+            value={smsTemplateStatusFilter}
+            onChange={(v) => setSmsTemplateStatusFilter(v ?? "all")}
+            options={[
+              { value: "enabled", label: "Enabled" },
+              { value: "disabled", label: "Disabled" },
+            ]}
+            placeholder="All Status"
+            clearable
+            size="sm"
+          />
+          <AppSelect
+            value={smsTemplatesModeFilter}
+            onChange={(v) => setSmsTemplatesModeFilter(v ?? "all")}
+            options={[
+              { value: "manual", label: "Manual" },
+              { value: "automatic", label: "Automatic" },
+            ]}
+            placeholder="All Modes"
+            clearable
+            size="sm"
+          />
+          <div className="flex-1" />
+          <ListToolbar.Button icon={FaSyncAlt} onClick={handleResetSmsTemplates} variant="outline">
+            Reset Defaults
+          </ListToolbar.Button>
+        </ListToolbar>
+
+        <MilikTable
+          columns={[
+            { label: "#", width: "32px" },
+            { label: "Template" },
+            { label: "Recipient", align: "center", width: "100px" },
+            { label: "Status", align: "center", width: "90px" },
+            { label: "Mode", align: "center", width: "80px" },
+            { label: "Chars / SMS", align: "center", width: "90px" },
+            { label: "Message Preview & Placeholders" },
+          ]}
+          rows={filteredTemplates}
+          rowKey="_id"
+          onRowClick={(template) => openSmsTemplateEditor(template)}
+          renderRow={renderSmsTemplateRow}
+          renderActions={renderSmsTemplateActions}
+          empty="No templates match the current filters."
+        />
+      </div>
+    );
+  };
+
+  const renderSmsTab = () => {
+    const smsLogsStart = (smsLogsPage - 1) * smsLogsLimit;
+
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-3">
+        {/* Sub-tab bar */}
+        <div className="shrink-0 flex flex-wrap gap-1 border border-slate-200 bg-[#EDF5F1] p-1">
+          {smsNavItems.map((item) => {
+            const isActive = activeSmsSection === item.key;
+            return (
+              <button
+                key={item.key}
+                onClick={() => switchSmsSection(item.key)}
+                className={`inline-flex h-7 items-center gap-1.5 rounded px-3 text-xs font-bold transition ${isActive ? "bg-[#0B3B2E] text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"}`}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Configuration / Templates sub-views */}
+        {activeSmsSection === "templates" && renderSmsTemplatesTab()}
+        {activeSmsSection === "configuration" && renderSmsConfiguration()}
+
+        {/* ── Logs sub-tabs (sent / failed / pending) ── */}
+        {["sent", "failed", "pending"].includes(activeSmsSection) && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+            {/* compact header */}
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#0B3B2E] px-3 py-2">
+              <div className="flex items-center gap-2">
+                {activeSmsSection === "sent" && <FaPaperPlane className="text-emerald-400 text-xs" />}
+                {activeSmsSection === "failed" && <FaExclamationTriangle className="text-red-400 text-xs" />}
+                {activeSmsSection === "pending" && <FaHistory className="text-slate-300 text-xs" />}
+                <span className="text-xs font-bold text-white capitalize">{activeSmsSection === "pending" ? "Inbox / Pending" : activeSmsSection} SMS</span>
+                <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white">{smsLogsTotal}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <FaSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[9px] text-slate-400" />
+                  <input
+                    value={smsLogsSearch}
+                    onChange={(e) => setSmsLogsSearch(e.target.value)}
+                    placeholder="Search logs…"
+                    className="h-7 w-44 rounded border border-slate-600 bg-[#0B3B2E] pl-7 pr-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20"
+                  />
+                </div>
+                <button
+                  onClick={reloadSmsLogs}
+                  className="inline-flex h-7 items-center gap-1 rounded border border-slate-600 bg-[#0B3B2E] px-2 text-xs font-bold text-white transition hover:bg-[#0A3127]"
+                >
+                  <FaSyncAlt className="text-[9px]" /> Refresh
+                </button>
+              </div>
+            </div>
+
+            {/* table body */}
+            {smsLogsSpinner ? (
+              <div className={`flex items-center justify-center py-12 text-sm text-slate-500 ${smsLogsSpinnerVisible ? "" : "invisible"}`}>Loading SMS logs…</div>
+            ) : smsLogRows.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-400">
+                <FaSms className="text-3xl opacity-30" />
+                <p className="text-sm font-semibold">No {activeSmsSection} SMS found</p>
+                <p className="text-xs">SMS messages sent through the system will appear here once they are logged.</p>
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <table className="w-full min-w-[860px] text-xs">
+                    <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-bold">#</th>
+                        <th className="px-3 py-2 text-left font-bold">To</th>
+                        <th className="px-3 py-2 text-left font-bold">Message</th>
+                        <th className="px-3 py-2 text-left font-bold">Template</th>
+                        <th className="px-3 py-2 text-left font-bold">Provider</th>
+                        <th className="px-3 py-2 text-left font-bold">Context</th>
+                        <th className="px-3 py-2 text-center font-bold">Status</th>
+                        <th className="px-3 py-2 text-right font-bold">Date</th>
+                      </tr>
+                      {smsLogsStale && <TableProgressBar colSpan={8} />}
+                    </thead>
+                    <tbody className={smsLogsStale ? STALE_BODY_CLASS : undefined}>
+                      {smsLogRows.map((log, idx) => (
+                        <tr key={log._id || idx} className="border-b border-slate-100 transition hover:bg-slate-50">
+                          <td className="px-3 py-2 font-mono text-slate-400">{smsLogsStart + idx + 1}</td>
+                          <td className="px-3 py-2">
+                            <div className="font-semibold text-slate-900">{log.to || "—"}</div>
+                            {log.recipientName ? <div className="text-[10px] text-slate-500">{log.recipientName}</div> : null}
+                          </td>
+                          <td className="max-w-[220px] truncate px-3 py-2 text-slate-700" title={log.body}>{log.body || "—"}</td>
+                          <td className="px-3 py-2 font-mono text-slate-600">{log.templateKey || "—"}</td>
+                          <td className="px-3 py-2 text-slate-700 capitalize">{log.provider || log.profileName || "—"}</td>
+                          <td className="px-3 py-2 text-slate-600 capitalize">{log.contextType ? String(log.contextType).replace(/_/g, " ") : "—"}</td>
+                          <td className="px-3 py-2 text-center">
+                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${logStatusBadge(log.status)}`}>
+                              {log.status || "—"}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right text-slate-500">
+                            {log.sentAt ? new Date(log.sentAt).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {/* pagination footer */}
+                <PaginationBar
+                  page={smsLogsPage}
+                  pages={smsLogsPages}
+                  total={smsLogsTotal}
+                  pageSize={smsLogsLimit}
+                  pageSizes={LOG_PAGE_SIZES}
+                  onPageChange={setSmsLogsPage}
+                  onPrefetch={prefetchSmsLogsPage}
+                  onPageSizeChange={(n) => { setSmsLogsPageSize(n); setSmsLogsPage(1); }}
+                  label="SMS logs"
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderActivitiesTab = () => {
+    const { filteredLogs, criticalCount, signedInCount, lockedCount, searchLower } = activityLogsMemo;
+
+    const actTotalPages = Math.max(1, Math.ceil(filteredLogs.length / ACTIVITIES_PAGE_SIZE));
+    const actPage = Math.min(activitiesPage, actTotalPages);
+    const actSlice = filteredLogs.slice((actPage - 1) * ACTIVITIES_PAGE_SIZE, actPage * ACTIVITIES_PAGE_SIZE);
+
+    const sesTotalPages = Math.max(1, Math.ceil(userSessions.length / SESSIONS_PAGE_SIZE));
+    const sesPage = Math.min(sessionsPage, sesTotalPages);
+    const sesSlice = userSessions.slice((sesPage - 1) * SESSIONS_PAGE_SIZE, sesPage * SESSIONS_PAGE_SIZE);
+
+    const hasActivityFilters = activityCategory !== "all" || activitySeverity !== "all" || activityActor.trim() || activityDateFrom || activityDateTo || activitySearch.trim();
+    const clearActivityFilters = () => {
+      setActivityCategory("all"); setActivitySeverity("all"); setActivityActor("");
+      setActivityDateFrom(""); setActivityDateTo(""); setActivitySearch(""); setActivitiesPage(1);
+    };
+
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+          <ListToolbar>
+            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Events: {auditLogs.length}</span>
+            <span className="shrink-0 border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">Critical: {criticalCount}</span>
+            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Users: {signedInCount}/{userSessions.length}</span>
+            {lockedCount > 0 && (
+              <span className="shrink-0 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">Locked: {lockedCount}</span>
+            )}
+            <ListToolbar.Divider />
+            <ListToolbar.Button icon={FaHistory} onClick={() => setActivityView("activities")} variant={activityView === "activities" ? "primary" : "outline"}>Activities</ListToolbar.Button>
+            <ListToolbar.Button icon={FaUsers} onClick={() => { setActivityView("sessions"); setSessionsPage(1); }} variant={activityView === "sessions" ? "primary" : "outline"}>Sessions</ListToolbar.Button>
+            {activityView === "activities" && (
+              <>
+                <ListToolbar.Divider />
+                <ListToolbar.Input
+                  value={activitySearch}
+                  onChange={(e) => { setActivitySearch(e.target.value); setActivitiesPage(1); }}
+                  placeholder="Search events…"
+                  width="w-40"
+                />
+                <AppSelect
+                  value={activityCategory}
+                  onChange={(v) => { setActivityCategory(v ?? "all"); setActivitiesPage(1); }}
+                  options={[
+                    { value: "auth", label: "Sign-ins" },
+                    { value: "users", label: "User access" },
+                    { value: "company", label: "Company setup" },
+                    { value: "settings", label: "Operational settings" },
+                    { value: "finance", label: "Finance & accounting" },
+                    ...(hasPM ? [{ value: "property", label: "Tenants & property" }] : []),
+                    ...(hasCW ? [{ value: "carwash", label: "Car wash" }] : []),
+                    ...(hasHR ? [{ value: "hr", label: "HR & payroll" }] : []),
+                    ...(hasSale ? [{ value: "propertySale", label: "Property sales" }] : []),
+                    ...(hasInventory ? [{ value: "inventory", label: "Inventory & POS" }] : []),
+                    ...(hasClients ? [{ value: "clients", label: "Client contracts" }] : []),
+                  ]}
+                  placeholder="All categories"
+                  clearable
+                  size="sm"
+                />
+                <AppSelect
+                  value={activitySeverity}
+                  onChange={(v) => { setActivitySeverity(v ?? "all"); setActivitiesPage(1); }}
+                  options={[
+                    { value: "critical", label: "Critical" },
+                    { value: "important", label: "Important" },
+                    { value: "info", label: "Info" },
+                  ]}
+                  placeholder="All severities"
+                  clearable
+                  size="sm"
+                />
+                <ListToolbar.Input
+                  value={activityActor}
+                  onChange={(e) => { setActivityActor(e.target.value); setActivitiesPage(1); }}
+                  placeholder="Actor name/email…"
+                  width="w-36"
+                />
+                <input type="date" value={activityDateFrom} onChange={(e) => { setActivityDateFrom(e.target.value); setActivitiesPage(1); }} className="h-[22px] shrink-0 border border-slate-200 bg-white px-1.5 text-[10px] focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]" title="From date" />
+                <span className="shrink-0 text-[10px] text-slate-400">to</span>
+                <input type="date" value={activityDateTo} onChange={(e) => { setActivityDateTo(e.target.value); setActivitiesPage(1); }} className="h-[22px] shrink-0 border border-slate-200 bg-white px-1.5 text-[10px] focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]" title="To date" />
+                {hasActivityFilters && (
+                  <ListToolbar.Button icon={FaRedoAlt} onClick={clearActivityFilters} variant="outline">Clear</ListToolbar.Button>
+                )}
+              </>
+            )}
+            <div className="flex-1" />
+            {activityView === "activities" && (
+              <ListToolbar.Button icon={FaFileExport} onClick={handleExportActivityLog} disabled={exportingActivity} variant="outline">
+                {exportingActivity ? "Exporting…" : "Export CSV"}
+              </ListToolbar.Button>
+            )}
+            <ListToolbar.Button icon={FaSyncAlt} onClick={() => setActivityRefreshKey((k) => k + 1)} variant="outline">Refresh</ListToolbar.Button>
+          </ListToolbar>
+
+          {activityView === "activities" ? (
+            <>
+              <MilikTable
+                columns={[
+                  { label: "#", width: "32px" },
+                  { label: "When", width: "130px" },
+                  { label: "Who", width: "160px" },
+                  { label: "Activity" },
+                  { label: "Area", align: "center", width: "100px" },
+                  { label: "Target", width: "160px" },
+                ]}
+                rows={actSlice}
+                rowKey="_id"
+                loading={loadingAudit && actSlice.length === 0}
+                renderRow={renderActivityLogRow}
+                empty={searchLower ? "No events match your search." : "No activity has been logged yet."}
+              />
+              <PaginationBar page={actPage} pages={actTotalPages} total={filteredLogs.length} pageSize={ACTIVITIES_PAGE_SIZE} onPageChange={setActivitiesPage} onPageSizeChange={(n) => { setActivitiesPageSize(n); setActivitiesPage(1); }} label="events" />
+            </>
+          ) : (
+            <>
+              <MilikTable
+                columns={[
+                  { label: "#", width: "32px" },
+                  { label: "User" },
+                  { label: "Role", width: "140px" },
+                  { label: "Last Sign-In", width: "160px" },
+                  { label: "Status", align: "center", width: "100px" },
+                ]}
+                rows={sesSlice}
+                rowKey="_id"
+                loading={loadingAudit && sesSlice.length === 0}
+                renderRow={renderUserSessionRow}
+                empty="No users found for this company."
+              />
+              <PaginationBar page={sesPage} pages={sesTotalPages} total={userSessions.length} pageSize={SESSIONS_PAGE_SIZE} onPageChange={setSessionsPage} onPageSizeChange={(n) => { setSessionsPageSize(n); setSessionsPage(1); }} label="users" />
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderTab = () => {
+    switch (activeTab) {
+      case "details":
+        return renderDetailsTab();
+      case "structure":
+        return renderStructureTab();
+      case "payments":
+        return renderPaymentsTab();
+      case "email":
+        return renderEmailTab();
+      case "sms":
+        return renderSmsTab();
+      case "activities":
+        return renderActivitiesTab();
+      default:
+        return (
+          <Card title="Coming Soon" subtitle="This tab is preserved and ready for the next implementation pass.">
+            <div className="text-sm text-slate-700">This section is ready for wiring. The current pass focused on the live company details flow and the multi-Paybill payment configuration foundation.</div>
+          </Card>
+        );
+    }
+  };
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full flex-col overflow-hidden bg-slate-50">
@@ -4493,9 +4358,9 @@ export default function CompanySetupPage() {
                 {emailSummary.active} / {emailSummary.total} email
               </span>
               {hasPM && (
-                <span className={`inline-flex items-center gap-1 border px-1.5 py-0.5 text-[10px] font-bold ${taxSetupSummary.enabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
+                <span className={`inline-flex items-center gap-1 border px-1.5 py-0.5 text-[10px] font-bold ${taxEnabled ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
                   <FaShieldAlt size={8} />
-                  Tax {taxSetupSummary.enabled ? "enabled" : "disabled"}
+                  Tax {taxEnabled ? "enabled" : "disabled"}
                 </span>
               )}
             </div>
@@ -4533,7 +4398,7 @@ export default function CompanySetupPage() {
             <button className="border border-slate-300 bg-white px-4 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50" onClick={closeSmsConfigModal}>
               Cancel
             </button>
-            <button disabled={savingSmsProfiles} onClick={handleSaveSmsProfile} className="inline-flex items-center gap-2 bg-[#FF8C00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
+            <button disabled={savingSmsProfiles} onClick={handleSaveSmsProfile} className="inline-flex items-center gap-2 bg-[#F85A00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
               <FaSave /> {savingSmsProfiles ? "Saving..." : selectedSmsProfileId === SMS_DRAFT_ID ? "Save Configuration" : "Update Configuration"}
             </button>
           </div>
@@ -4952,7 +4817,7 @@ export default function CompanySetupPage() {
             <button className="border border-slate-300 bg-white px-4 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50" onClick={() => setPaymentModalOpen(false)}>
               Cancel
             </button>
-            <button disabled={savingPayments} onClick={handleSavePaymentConfig} className="inline-flex items-center gap-2 bg-[#FF8C00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
+            <button disabled={savingPayments} onClick={handleSavePaymentConfig} className="inline-flex items-center gap-2 bg-[#F85A00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
               <FaSave /> {savingPayments ? "Saving..." : selectedPaymentConfigId === PAYMENT_DRAFT_ID ? "Save Config" : "Update Config"}
             </button>
           </div>
@@ -4975,7 +4840,7 @@ export default function CompanySetupPage() {
                   value={paymentForm.defaultCashbookAccountId}
                   onChange={(v) => {
                     const selected = cashbookOptions.find((item) => String(item._id) === String(v));
-                    setPaymentForm((prev) => ({ ...prev, defaultCashbookAccountId: v ?? "", defaultCashbookAccountName: selected?.name || prev.defaultCashbookAccountName || "" }));
+                    setPaymentForm((prev) => ({ ...prev, defaultCashbookAccountId: v ?? "", defaultCashbookAccountName: selected?.name || "" }));
                   }}
                   options={cashbookOptions.map((account) => ({ value: account._id, label: account.name + (account.code ? ` (${account.code})` : "") }))}
                   placeholder={loadingCashbooks ? "Loading cashbooks..." : "Select receiving cashbook"}
@@ -5086,7 +4951,7 @@ export default function CompanySetupPage() {
             <button className="border border-slate-300 bg-white px-4 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50" onClick={() => setCoopModalOpen(false)}>
               Cancel
             </button>
-            <button disabled={savingCoop} onClick={handleSaveCoopConfig} className="inline-flex items-center gap-2 bg-[#FF8C00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
+            <button disabled={savingCoop} onClick={handleSaveCoopConfig} className="inline-flex items-center gap-2 bg-[#F85A00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
               <FaSave /> {savingCoop ? "Saving..." : selectedCoopConfigId === COOP_DRAFT_ID ? "Save Config" : "Update Config"}
             </button>
           </div>
@@ -5147,12 +5012,12 @@ export default function CompanySetupPage() {
                 <button type="button" className={credentialButtonClass} disabled={!coopForm.connectionPassword} onClick={() => copyToClipboard(coopForm.connectionPassword, "Password")}>Copy</button>
               </div>
               {coopForm.connectionPassword
-                ? <p className="mt-1 text-[10px] font-semibold text-[#FF8C00]">Copy this password before saving. It is hidden once saved.</p>
+                ? <p className="mt-1 text-[10px] font-semibold text-[#F85A00]">Copy this password before saving. It is hidden once saved.</p>
                 : coopForm.hasConnectionPassword && <p className="mt-1 text-[10px] text-slate-400">Saved: {coopForm.connectionPasswordMasked || "Yes"}</p>}
             </div>
 
             {coopForm.institutionCode && (
-              <div className="border border-slate-200 border-l-[3px] border-l-[#FF8C00] bg-slate-50 p-3 md:col-span-2">
+              <div className="border border-slate-200 border-l-[3px] border-l-[#F85A00] bg-slate-50 p-3 md:col-span-2">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[#0B3B2E]">Share with Co-op Bank</span>
                   <button
@@ -5198,7 +5063,7 @@ export default function CompanySetupPage() {
                 value={coopForm.defaultCashbookAccountId}
                 onChange={(v) => {
                   const sel = cashbookOptions.find((a) => String(a._id) === String(v));
-                  setCoopForm((p) => ({ ...p, defaultCashbookAccountId: v ?? "", defaultCashbookAccountName: sel?.name || p.defaultCashbookAccountName || "" }));
+                  setCoopForm((p) => ({ ...p, defaultCashbookAccountId: v ?? "", defaultCashbookAccountName: sel?.name || "" }));
                 }}
                 options={cashbookOptions.map((a) => ({ value: a._id, label: a.name + (a.code ? ` (${a.code})` : "") }))}
                 placeholder={loadingCashbooks ? "Loading..." : "Select receiving cashbook"}
@@ -5248,7 +5113,7 @@ export default function CompanySetupPage() {
             <button className="border border-slate-300 bg-white px-4 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50" onClick={() => setKcbModalOpen(false)}>
               Cancel
             </button>
-            <button disabled={savingKcb} onClick={handleSaveKcbConfig} className="inline-flex items-center gap-2 bg-[#FF8C00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
+            <button disabled={savingKcb} onClick={handleSaveKcbConfig} className="inline-flex items-center gap-2 bg-[#F85A00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
               <FaSave /> {savingKcb ? "Saving..." : selectedKcbConfigId === KCB_DRAFT_ID ? "Save Config" : "Update Config"}
             </button>
           </div>
@@ -5312,7 +5177,7 @@ export default function CompanySetupPage() {
                 value={kcbForm.defaultCashbookAccountId}
                 onChange={(v) => {
                   const sel = cashbookOptions.find((a) => String(a._id) === String(v));
-                  setKcbForm((p) => ({ ...p, defaultCashbookAccountId: v ?? "", defaultCashbookAccountName: sel?.name || p.defaultCashbookAccountName || "" }));
+                  setKcbForm((p) => ({ ...p, defaultCashbookAccountId: v ?? "", defaultCashbookAccountName: sel?.name || "" }));
                 }}
                 options={cashbookOptions.map((a) => ({ value: a._id, label: a.name + (a.code ? ` (${a.code})` : "") }))}
                 placeholder={loadingCashbooks ? "Loading..." : "Select receiving cashbook"}
@@ -5358,7 +5223,7 @@ export default function CompanySetupPage() {
             <button className="border border-slate-300 bg-white px-4 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50" onClick={() => setEquityModalOpen(false)}>
               Cancel
             </button>
-            <button disabled={savingEquity} onClick={handleSaveEquityConfig} className="inline-flex items-center gap-2 bg-[#FF8C00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
+            <button disabled={savingEquity} onClick={handleSaveEquityConfig} className="inline-flex items-center gap-2 bg-[#F85A00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
               <FaSave /> {savingEquity ? "Saving..." : selectedEquityConfigId === EQUITY_DRAFT_ID ? "Save Config" : "Update Config"}
             </button>
           </div>
@@ -5440,7 +5305,7 @@ export default function CompanySetupPage() {
                 value={equityForm.defaultCashbookAccountId}
                 onChange={(v) => {
                   const sel = cashbookOptions.find((a) => String(a._id) === String(v));
-                  setEquityForm((p) => ({ ...p, defaultCashbookAccountId: v ?? "", defaultCashbookAccountName: sel?.name || p.defaultCashbookAccountName || "" }));
+                  setEquityForm((p) => ({ ...p, defaultCashbookAccountId: v ?? "", defaultCashbookAccountName: sel?.name || "" }));
                 }}
                 options={cashbookOptions.map((a) => ({ value: a._id, label: a.name + (a.code ? ` (${a.code})` : "") }))}
                 placeholder={loadingCashbooks ? "Loading..." : "Select receiving cashbook"}
@@ -5489,7 +5354,7 @@ export default function CompanySetupPage() {
             <button className="border border-slate-300 bg-white px-4 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50" onClick={() => setEmailModalOpen(false)}>
               Cancel
             </button>
-            <button disabled={savingEmails} onClick={handleSaveEmailProfile} className="inline-flex items-center gap-2 bg-[#FF8C00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
+            <button disabled={savingEmails} onClick={handleSaveEmailProfile} className="inline-flex items-center gap-2 bg-[#F85A00] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
               <FaSave /> {savingEmails ? "Saving..." : selectedEmailProfileId === EMAIL_DRAFT_ID ? "Save Profile" : "Update Profile"}
             </button>
           </div>

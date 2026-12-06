@@ -41,8 +41,8 @@ const QuoteForm = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canSave = hasCompanyPermission(user, company, 'clients', id ? 'edit' : 'create', 'clients');
-  const canCreate = hasCompanyPermission(user, company, 'clients', 'create', 'clients');
+  const canSave = hasCompanyPermission(user, company, 'clientQuotes', id ? 'edit' : 'create', 'clients');
+  const canCreate = hasCompanyPermission(user, company, 'clientQuotes', 'create', 'clients');
 
   const { options: clientOptions } = useBillingClients(businessId);
   const incomeOptions = useIncomeAccounts(businessId);

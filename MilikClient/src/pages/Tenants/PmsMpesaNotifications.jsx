@@ -165,7 +165,7 @@ function AssignTenantModal({ notif, businessId, onClose, onAssigned }) {
               value={search} onChange={handleSearchChange}
               onKeyDown={e => e.key === "Enter" && doSearch()} />
             <button type="button" onClick={() => doSearch()} disabled={searching}
-              className="inline-flex h-9 items-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
+              className="inline-flex h-9 items-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
               {searching ? <Spinner size="sm" /> : <FaSearch size={10} />}
               Search
             </button>

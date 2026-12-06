@@ -21,15 +21,15 @@ const PERIODS = [
 const CHARTS = [
   {
     key: "profit", label: "Profit", net: "Profit", report: "/accounts/income-statement",
-    series: [{ key: "income", name: "Income", color: "#0B3B2E" }, { key: "expenses", name: "Expenses", color: "#C8511A" }],
+    series: [{ key: "income", name: "Income", color: "#0B3B2E" }, { key: "expenses", name: "Expenses", color: "#F85A00" }],
   },
   {
     key: "cash", label: "Cash", net: "Net change", report: "/accounts/cash-flow",
-    series: [{ key: "cashIn", name: "Cash in", color: "#0B3B2E" }, { key: "cashOut", name: "Cash out", color: "#C8511A" }],
+    series: [{ key: "cashIn", name: "Cash in", color: "#0B3B2E" }, { key: "cashOut", name: "Cash out", color: "#F85A00" }],
   },
 ];
 const OWN_COLOR = "#12805C";
-const HELD_COLORS = { landlords: "#C8511A", deposits: "#2563A8", sales: "#D29A0B", customers: "#8B5CC7", taxes: "#C2407A" };
+const HELD_COLORS = { landlords: "#F85A00", deposits: "#2563A8", sales: "#D29A0B", customers: "#8B5CC7", taxes: "#C2407A" };
 const TODO_DOT = { bad: "bg-rose-600", warn: "bg-amber-500", info: "bg-slate-400" };
 const TODO_TEXT = { bad: "text-rose-800", warn: "text-amber-800", info: "text-slate-800" };
 
@@ -144,7 +144,7 @@ const AccountsDashboard = () => {
       title="To do"
       className={PANEL}
       right={
-        <button type="button" onClick={refresh} disabled={isFetching} title="Refresh figures" aria-label="Refresh figures" className="text-[11px] text-[#0B3B2E] hover:text-[#C8511A] disabled:opacity-40">
+        <button type="button" onClick={refresh} disabled={isFetching} title="Refresh figures" aria-label="Refresh figures" className="text-[11px] text-[#0B3B2E] hover:text-[#F85A00] disabled:opacity-40">
           <FaRedoAlt className={isFetching ? "animate-spin" : ""} />
         </button>
       }

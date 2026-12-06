@@ -53,8 +53,8 @@ const DEFAULT_BOOKING_DUE_DAY = 5;
 // Milik theme constants
 const MILIK_GREEN_BG = "bg-[#0B3B2E]";
 const MILIK_GREEN_BG_HOVER = "hover:bg-[#0A3127]";
-const MILIK_ORANGE_BG = "bg-[#FF8C00]";
-const MILIK_ORANGE_BG_HOVER = "hover:bg-[#e67e00]";
+const MILIK_ORANGE_BG = "bg-[#F85A00]";
+const MILIK_ORANGE_BG_HOVER = "hover:bg-[#D94E00]";
 const MILIK_ORANGE_RING = "";
 const MILIK_ORANGE_BORDER_FOCUS = "";
 

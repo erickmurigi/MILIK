@@ -25,6 +25,7 @@ const adminSecuritySchema = new mongoose.Schema(
     trustedDevices: [trustedDeviceSchema],
     challenge: { jti: { type: String, default: "" }, attempts: { type: Number, default: 0 } },
     stepUpUntil: { type: Date, default: null },
+    stepUpSession: { type: String, default: "" }, // the login session that confirmed it
   },
   { timestamps: true }
 );

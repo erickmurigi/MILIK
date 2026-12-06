@@ -305,9 +305,9 @@ const ContractDetail = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit', 'clients');
-  const canApprove = hasCompanyPermission(user, company, 'clients', 'approve', 'clients');
-  const canDelete = hasCompanyPermission(user, company, 'clients', 'delete', 'clients');
+  const canEdit = hasCompanyPermission(user, company, 'clientContracts', 'edit', 'clients');
+  const canApprove = hasCompanyPermission(user, company, 'clientContracts', 'approve', 'clients');
+  const canDelete = hasCompanyPermission(user, company, 'clientContracts', 'delete', 'clients');
 
   const [tab, setTab] = useTabState(`${location.pathname}:tab`, location.state?.tab || 'overview');
   const [contract, setContract] = useState(null);
@@ -402,7 +402,7 @@ const ContractDetail = () => {
           {canEdit && ['active', 'pending_renewal'].includes(s) && <ListToolbar.Button variant="outline" icon={FaPause} onClick={() => setModal('suspend')}>Suspend</ListToolbar.Button>}
           {canEdit && s === 'suspended' && <ListToolbar.Button variant="outlineOk" icon={FaPlay} onClick={() => setModal('resume')}>Resume</ListToolbar.Button>}
           {canEdit && ['active', 'pending_renewal', 'expired', 'suspended'].includes(s) && <ListToolbar.Button variant="outline" icon={FaRedo} onClick={() => setModal('renew')}>Renew</ListToolbar.Button>}
-          {canEdit && (isLive || s === 'expired') && <ListToolbar.Button variant="danger" icon={FaStop} onClick={() => setModal('terminate')}>Terminate</ListToolbar.Button>}
+          {canDelete && (isLive || s === 'expired') && <ListToolbar.Button variant="danger" icon={FaStop} onClick={() => setModal('terminate')}>Terminate</ListToolbar.Button>}
           {canDelete && (isDraft || isPending) && <ListToolbar.Button variant="danger" icon={FaBan} onClick={() => setModal('cancel')}>Cancel</ListToolbar.Button>}
           <ListToolbar.Divider />
           <ListToolbar.Button variant="outline" icon={FaPrint} onClick={() => pdf(true)}>Print</ListToolbar.Button>

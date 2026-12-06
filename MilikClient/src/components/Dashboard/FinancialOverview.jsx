@@ -7,7 +7,7 @@ import { MONTHS, collectionRate, fmtKES, fullKES, isMonthDue, shortKES } from '.
 import { useTerm } from '../../hooks/useTerm';
 
 const SERIES = [
-  { key: 'billed', name: 'Billed', color: '#C8511A' },
+  { key: 'billed', name: 'Billed', color: '#F85A00' },
   { key: 'collected', name: 'Collected', color: '#0B3B2E' },
 ];
 const MONTH_OPTIONS = MONTHS.map((label, value) => ({ value, label }));
@@ -79,7 +79,7 @@ const FinancialOverview = ({ summary, month, onMonthChange, onYearChange, onRefr
           ))}
           <AppSelect value={month} onChange={(v) => onMonthChange(Number(v))} options={MONTH_OPTIONS} compact />
           <AppSelect value={year} onChange={(v) => onYearChange(Number(v))} options={yearOptions} compact />
-          <button type="button" onClick={onRefresh} disabled={refreshing} title="Refresh figures" aria-label="Refresh figures" className="text-[11px] text-[#0B3B2E] hover:text-[#C8511A] disabled:opacity-40">
+          <button type="button" onClick={onRefresh} disabled={refreshing} title="Refresh figures" aria-label="Refresh figures" className="text-[11px] text-[#0B3B2E] hover:text-[#F85A00] disabled:opacity-40">
             <FaRedoAlt className={refreshing ? 'animate-spin' : ''} />
           </button>
         </>

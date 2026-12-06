@@ -25,7 +25,7 @@ const Field = ({ label, children, className = '' }) => (
 );
 
 const SettingsTab = () => {
-  const { canEdit } = useClientsAccess();
+  const canEdit = useClientsAccess('clientEtims').can('manage');
   const [settings, setSettings] = useState(null);
   const [cmcKey, setCmcKey] = useState('');
   const [saving, setSaving] = useState(false);
@@ -136,7 +136,7 @@ const SettingsTab = () => {
 };
 
 const SubmissionsTab = () => {
-  const { canEdit } = useClientsAccess();
+  const canEdit = useClientsAccess('clientEtims').can('process');
   const [status, setStatus] = useTabState('/clients/etims:status', '');
   const [documentType, setDocumentType] = useTabState('/clients/etims:documentType', '');
   const [page, setPage] = useTabState('/clients/etims:page', 1);

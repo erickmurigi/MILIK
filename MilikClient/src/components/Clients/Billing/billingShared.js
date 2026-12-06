@@ -289,7 +289,7 @@ export const useBillingUsers = (businessId) => {
   useEffect(() => {
     if (!businessId) return;
     let alive = true;
-    cached(key, async () => listOf(await adminRequests.get('/users', { params: { companyId: businessId, limit: 500 } }), 'users'))
+    cached(key, async () => listOf(await adminRequests.get('/users/lookup', { params: { companyId: businessId } }), 'users'))
       .then((rows) => { if (alive) setUsers(rows); })
       .catch(() => {});
     return () => { alive = false; };

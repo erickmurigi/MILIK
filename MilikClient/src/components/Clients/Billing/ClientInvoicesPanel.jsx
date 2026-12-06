@@ -63,9 +63,11 @@ const ClientInvoicesPanel = ({ clientId = '', contractId = '' }) => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canCreate = hasCompanyPermission(user, company, 'clients', 'create', 'clients');
-  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit', 'clients');
-  const canDelete = hasCompanyPermission(user, company, 'clients', 'delete', 'clients');
+  const canCreate = hasCompanyPermission(user, company, 'clientInvoices', 'create', 'clients');
+  const canEdit = hasCompanyPermission(user, company, 'clientInvoices', 'edit', 'clients');
+  const canPost = hasCompanyPermission(user, company, 'clientInvoices', 'post', 'clients');
+  const canDelete = hasCompanyPermission(user, company, 'clientInvoices', 'delete', 'clients');
+  const canRaiseNote = hasCompanyPermission(user, company, 'clientCreditNotes', 'create', 'clients');
   const scoped = Boolean(clientId || contractId);
   const { options: clientOptions } = useBillingClients(clientId ? '' : businessId);
 
@@ -254,12 +256,12 @@ const ClientInvoicesPanel = ({ clientId = '', contractId = '' }) => {
               <button type="button" className={iconBtn} title="View" onClick={() => openInvoice(inv)}><FaEye size={12} /></button>
               {isDraft && canEdit && <button type="button" className={iconBtn} title="Edit draft" onClick={() => navigate(`/clients/invoices/${inv._id}/edit`, { state: { tabTitle: `Edit ${inv.invoiceNumber}` } })}><FaEdit size={12} /></button>}
               <button type="button" className={iconBtn} title="Print / PDF" onClick={() => printPdf(inv)}><FaPrint size={12} /></button>
-              {isDraft && canEdit && <button type="button" className={iconBtn} title="Post to ledger" onClick={() => setModal({ kind: 'post', invoice: inv })}><FaCheck size={12} /></button>}
+              {isDraft && canPost && <button type="button" className={iconBtn} title="Post to ledger" onClick={() => setModal({ kind: 'post', invoice: inv })}><FaCheck size={12} /></button>}
               {inv.status !== 'cancelled' && <button type="button" className={iconBtn} title={isDraft ? 'Post & email' : 'Email invoice'} onClick={() => setModal({ kind: 'send', invoice: inv })}><FaEnvelope size={12} /></button>}
               {live && <button type="button" className={iconBtn} title="Send SMS" onClick={() => setModal({ kind: 'sms', invoice: inv })}><FaSms size={12} /></button>}
               {isOpen && <button type="button" className={iconBtn} title="Record payment" onClick={() => recordPayment(inv)}><FaMoneyBillWave size={12} /></button>}
-              {live && inv.status !== 'credited' && canEdit && <button type="button" className={iconBtn} title="Credit note" onClick={() => setModal({ kind: 'credit', invoice: inv })}><FaMinusCircle size={12} /></button>}
-              {live && canEdit && <button type="button" className={iconBtn} title="Debit note" onClick={() => setModal({ kind: 'debit', invoice: inv })}><FaPlusCircle size={12} /></button>}
+              {live && inv.status !== 'credited' && canRaiseNote && <button type="button" className={iconBtn} title="Credit note" onClick={() => setModal({ kind: 'credit', invoice: inv })}><FaMinusCircle size={12} /></button>}
+              {live && canRaiseNote && <button type="button" className={iconBtn} title="Debit note" onClick={() => setModal({ kind: 'debit', invoice: inv })}><FaPlusCircle size={12} /></button>}
               {canDelete && !['cancelled', 'paid', 'partial', 'partially_paid', 'credited'].includes(inv.status) && !(Number(inv.paidAmount) > 0) && (
                 <button type="button" className={iconBtnDanger} title="Cancel invoice" onClick={() => setModal({ kind: 'cancel', invoice: inv })}><FaBan size={12} /></button>
               )}

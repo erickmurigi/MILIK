@@ -207,7 +207,7 @@ export default function HRReportLeave() {
 
                 {/* By Employee */}
                 <div className="print-card border border-slate-200 bg-white shadow-sm overflow-hidden">
-                  <div className="bg-[#FF8C00] px-4 py-2.5 flex items-center gap-2">
+                  <div className="bg-[#F85A00] px-4 py-2.5 flex items-center gap-2">
                     <FaUsers size={11} className="text-white" />
                     <span className="text-[11px] font-black uppercase tracking-widest text-white">By Employee (Top 20)</span>
                   </div>

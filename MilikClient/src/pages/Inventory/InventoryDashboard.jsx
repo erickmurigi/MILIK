@@ -226,7 +226,7 @@ const InventoryDashboard = () => {
             title={date === today ? "Today's Sales" : `Sales — ${dateLabel}`}
             right={
               <button type="button" onClick={() => navigate("/pos/sales")}
-                className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#FF8C00]">
+                className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#F85A00]">
                 View All →
               </button>
             }

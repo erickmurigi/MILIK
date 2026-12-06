@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import ScrollToTop from "./components/common/ScrollToTop";
 import { useDispatch, useSelector } from "react-redux";
 import { clearCurrentCompany, getCompanySuccess, setCurrentCompany } from "./redux/companiesRedux";
@@ -41,14 +41,19 @@ const PageLoader = () => (
 );
 
 // ─── Lazy page imports ────────────────────────────────────────────────────────
+// Persistent chrome for in-app routes (see components/Layout/AppShell.jsx)
+const AppShell          = lazy(() => import("./components/Layout/AppShell"));
+
 // Public / auth
 const NotFound          = lazy(() => import("./pages/NotFound/NotFound"));
-const Home              = lazy(() => import("./marketing/pages/Home"));
+const Home              = lazy(() => import("./site/pages/Home"));
+const SitePricing       = lazy(() => import("./site/pages/Pricing"));
+const SiteContact       = lazy(() => import("./site/pages/Contact"));
 const RentalListings    = lazy(() => import("./pages/Listings/RentalListings"));
 const PrivacyPolicy     = lazy(() => import("./pages/Public/PrivacyPolicy"));
 // Module landing pages (public, SEO-indexed)
-const ProductPage       = lazy(() => import("./marketing/pages/ProductPage"));
-const SolutionPage      = lazy(() => import("./marketing/pages/SolutionPage"));
+const ProductPage       = lazy(() => import("./site/pages/Product"));
+const SolutionPage      = lazy(() => import("./site/pages/Solution"));
 const Login             = lazy(() => import("./pages/Login/Login"));
 const FirstTimePassword = lazy(() => import("./pages/Login/FirstTimePassword"));
 
@@ -601,6 +606,13 @@ function PublicEntryRoute() {
   return <Home />;
 }
 
+// Layout route for everything outside the app shell: switching company remounts the open page, so
+// nothing loaded for the previous company survives the switch (AppShell does the same for its pages).
+function CompanyKeyedOutlet() {
+  const companyKey = useSelector((state) => String(selectCurrentCompany(state)?._id || "none"));
+  return <Outlet key={companyKey} />;
+}
+
 // ─── App ──────────────────────────────────────────────────────────────────────
 function App() {
   const dispatch = useDispatch();
@@ -785,399 +797,415 @@ function App() {
         <ErrorBoundary>
         <Suspense fallback={<PageLoader />}>
           <Routes>
-            {/* ── Public display screens (no auth) ─────────────────────── */}
-            <Route path="/display/carwash/:businessId" element={<CarWashQueueDisplay />} />
-            <Route path="/listings/:businessId" element={<RentalListings />} />
-            <Route path="/privacy" element={<PrivacyPolicy />} />
+            {/* ── Outside the app shell: public pages, sign-in, portals, and in-app pages that bring their
+                own full-screen chrome (module launcher, print views). Keyed by company like the shell page. */}
+            <Route element={<CompanyKeyedOutlet />}>
+              {/* ── Public display screens (no auth) ─────────────────────── */}
+              <Route path="/display/carwash/:businessId" element={<CarWashQueueDisplay />} />
+              <Route path="/listings/:businessId" element={<RentalListings />} />
+              <Route path="/privacy" element={<PrivacyPolicy />} />
 
-            {/* ── Public ────────────────────────────────────────────────── */}
-            <Route path="/" element={<PublicEntryRoute />} />
-            <Route path="/home" element={<Navigate to="/" replace />} />
-            <Route path="/products/:slug" element={<ProductPage />} />
-            <Route path="/solutions/:slug" element={<SolutionPage />} />
-            {/* Old module URLs — kept as redirects so nothing already indexed/linked 404s. */}
-            <Route path="/property-management" element={<Navigate to="/products/property-management" replace />} />
-            <Route path="/car-wash" element={<Navigate to="/products/car-wash-management" replace />} />
-            <Route path="/human-resources" element={<Navigate to="/products/hr-payroll" replace />} />
-            <Route path="/inventory-pos" element={<Navigate to="/products/inventory-pos" replace />} />
-            <Route path="/property-sales" element={<Navigate to="/products/property-land-sales" replace />} />
-            <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
-            {/* Backend super-admin creation route (/auth/super-admin) was disabled — always 410s now.
-                Super admin access is via the embedded Milik admin credentials at /login instead. */}
-            <Route path="/setup-admin" element={<Navigate to="/login" replace />} />
-            <Route path="/first-time-password" element={<Guard allowMustChangePassword><FirstTimePassword /></Guard>} />
+              {/* ── Public ────────────────────────────────────────────────── */}
+              <Route path="/" element={<PublicEntryRoute />} />
+              <Route path="/home" element={<Navigate to="/" replace />} />
+              <Route path="/products/:slug" element={<ProductPage />} />
+              <Route path="/solutions/:slug" element={<SolutionPage />} />
+              <Route path="/pricing" element={<SitePricing />} />
+              <Route path="/contact" element={<SiteContact />} />
+              <Route path="/demo" element={<Navigate to="/contact" replace />} />
+              {/* Old module URLs — kept as redirects so nothing already indexed/linked 404s. */}
+              <Route path="/property-management" element={<Navigate to="/products/property-management" replace />} />
+              <Route path="/car-wash" element={<Navigate to="/products/car-wash-management" replace />} />
+              <Route path="/human-resources" element={<Navigate to="/products/hr-payroll" replace />} />
+              <Route path="/inventory-pos" element={<Navigate to="/products/inventory-pos" replace />} />
+              <Route path="/property-sales" element={<Navigate to="/products/property-land-sales" replace />} />
+              <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
+              {/* Backend super-admin creation route (/auth/super-admin) was disabled — always 410s now.
+                  Super admin access is via the embedded Milik admin credentials at /login instead. */}
+              <Route path="/setup-admin" element={<Navigate to="/login" replace />} />
+              <Route path="/first-time-password" element={<Guard allowMustChangePassword><FirstTimePassword /></Guard>} />
 
-            {/* ── Core dashboards ───────────────────────────────────────── */}
-            <Route path="/moduleDashboard" element={<Guard><ModulesDashboard /></Guard>} />
-            <Route path="/dashboard"       element={<Guard moduleKey="propertyManagement"><Dashboard /></Guard>} />
-            <Route path="/my-account"      element={<Guard><MyAccount /></Guard>} />
-            <Route path="/communications/sms"   element={<Guard resource="communications"><SmsManager /></Guard>} />
-            <Route path="/communications/email" element={<Guard resource="communications"><EmailManager /></Guard>} />
+              {/* ── Module launcher (own full-screen chrome) ─────────────── */}
+              <Route path="/moduleDashboard" element={<Guard><ModulesDashboard /></Guard>} />
 
-            {/* ── Financial Accounts module ─────────────────────────────── */}
-            <Route path="/accounts" element={<Navigate to="/accounts/dashboard" replace />} />
-            <Route path="/accounts/dashboard"                              element={<Guard moduleKey="accounts"><AccountsDashboard /></Guard>} />
-            <Route path="/accounts/chart-of-accounts"                      element={<Guard moduleKey="accounts" resource="chartOfAccounts"><ChartOfAccounts /></Guard>} />
-            <Route path="/accounts/chart-of-accounts/:accountId/activity"  element={<Guard moduleKey="accounts" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />
-            <Route path="/accounts/cost-centres"                           element={<Guard moduleKey="accounts" resource="costCentres"><CostCentres /></Guard>} />
-            <Route path="/accounts/journals"                               element={<Guard moduleKey="accounts" resource="journals"><JournalEntries /></Guard>} />
-            <Route path="/accounts/journals/new"                           element={<Guard moduleKey="accounts" resource="journals" action="create"><JournalEntryForm /></Guard>} />
-            <Route path="/accounts/journals/:id"                           element={<Guard moduleKey="accounts" resource="journals"><JournalEntryForm /></Guard>} />
-            <Route path="/accounts/payment-vouchers"                       element={<Guard moduleKey="accounts" resource="paymentVouchers"><PaymentVouchers /></Guard>} />
-            <Route path="/accounts/payment-vouchers/new"                   element={<Guard moduleKey="accounts" resource="paymentVouchers"><PaymentVouchers /></Guard>} />
-            <Route path="/accounts/petty-cash"                             element={<Guard moduleKey="accounts" resource="pettyCash"><PettyCash /></Guard>} />
-            <Route path="/accounts/petty-cash/accounts"                    element={<Guard moduleKey="accounts" resource="pettyCash"><PettyCashAccounts /></Guard>} />
-            <Route path="/accounts/expenses"                               element={<Guard moduleKey="accounts" resource="expenses"><ExpenseRequisition /></Guard>} />
-            <Route path="/accounts/service-providers"                      element={<Guard moduleKey="accounts" resource="expenses"><ServiceProviders /></Guard>} />
-            <Route path="/accounts/trial-balance"                          element={<Guard moduleKey="accounts" resource="financialReports"><TrialBalanceReport /></Guard>} />
-            <Route path="/accounts/income-statement"                       element={<Guard moduleKey="accounts" resource="financialReports"><IncomeStatementReport /></Guard>} />
-            <Route path="/accounts/profit-by-tag"                          element={<Guard moduleKey="accounts" resource="financialReports"><ProfitByTagReport /></Guard>} />
-            <Route path="/accounts/balance-sheet"                          element={<Guard moduleKey="accounts" resource="financialReports"><BalanceSheetReport /></Guard>} />
-            <Route path="/accounts/liability-subledger"                    element={<Guard moduleKey="accounts" resource="financialReports"><LiabilitySubledger /></Guard>} />
-            <Route path="/accounts/tax-reports"                            element={<Guard moduleKey="accounts" resource="financialReports"><TaxReports /></Guard>} />
-            <Route path="/accounts/cash-flow"                              element={<Guard moduleKey="accounts" resource="financialReports"><CashFlowReport /></Guard>} />
-            <Route path="/accounts/arrears-aged-analysis"                  element={<Guard moduleKey="accounts" resource="financialReports"><ArrearsAgedAnalysis /></Guard>} />
-            <Route path="/accounts/payment-aged-analysis"                  element={<Guard moduleKey="accounts" resource="financialReports"><PaymentAgedAnalysis /></Guard>} />
-            <Route path="/accounts/bank-reconciliation"                    element={<Guard moduleKey="accounts" resource="bankReconciliation"><BankReconciliation /></Guard>} />
-            <Route path="/accounts/fixed-assets"                           element={<Guard moduleKey="accounts" resource="fixedAssets"><FixedAssets /></Guard>} />
-            <Route path="/accounts/fixed-assets/depreciation"              element={<Guard moduleKey="accounts" resource="fixedAssets" action="depreciate"><FixedAssetsDepreciation /></Guard>} />
-            <Route path="/accounts/budget"                                 element={<Guard moduleKey="accounts" resource="budgets"><BudgetVsActual /></Guard>} />
-            <Route path="/accounts/budget/analysis"                        element={<Guard moduleKey="accounts" resource="budgets"><BudgetVsActual /></Guard>} />
-            {/* Retired — Service Providers now carries the Outstanding column, statement drill-down and
-                opening-balance flow this page used to duplicate, reading the same backend data. */}
-            <Route path="/accounts/creditor-ledger"                        element={<Navigate to="/accounts/service-providers" replace />} />
-            <Route path="/accounts/gl-integrity"                           element={<Guard moduleKey="accounts" resource="financialReports"><GLIntegrityReport /></Guard>} />
-            <Route path="/accounts/vat-remittance"                         element={<Guard moduleKey="accounts" resource="financialReports"><VatRemittance /></Guard>} />
-            <Route path="/accounts/wht-remittance"                         element={<Guard moduleKey="accounts" resource="financialReports"><WhtRemittance /></Guard>} />
-            <Route path="/accounts/accounting-periods"                     element={<Guard moduleKey="accounts"><AccountingPeriods /></Guard>} />
-            <Route path="/accounts/year-end-close"                         element={<Guard moduleKey="accounts"><AccountingPeriods /></Guard>} />
-            <Route path="/accounts/financial-ratios"                       element={<Guard moduleKey="accounts"><FinancialRatiosDashboard /></Guard>} />
+              {/* ── Property Sale print views (full-screen, no app chrome) ─ */}
+              <Route path="/sale/payments/:id/receipt"         element={<Guard moduleKey="propertySale" resource="sale-payments"><SalePaymentReceipt /></Guard>} />
+              <Route path="/sale/deals/:id/statement"          element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleDealStatement /></Guard>} />
+              <Route path="/sale/commissions/:id/statement"    element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissionStatement /></Guard>} />
+              <Route path="/sale/deals/:id/summary"            element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleDealSummary /></Guard>} />
+              <Route path="/sale/agents/:id/performance"       element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgentPerformance /></Guard>} />
 
-            {/* ── Car Wash module ───────────────────────────────────────── */}
-            {/* Dashboard falls back to /carwash/jobs so users without dashboard access don't get ejected from the module */}
-            <Route path="/carwash/dashboard"                  element={<Guard moduleKey="carwash" resource="carwash-dashboard" fallback="/carwash/jobs"><CarWashDashboard /></Guard>} />
-            <Route path="/carwash/jobs"                       element={<Guard moduleKey="carwash" resource="carwash-jobs"><CarWashJobs /></Guard>} />
-            <Route path="/carwash/washboard"                  element={<Guard moduleKey="carwash" resource="carwash-jobs"><CarWashWashboard /></Guard>} />
-            <Route path="/carwash/jobs/new"                   element={<Guard moduleKey="carwash" resource="carwash-jobs" action="create"><CarWashAddJob /></Guard>} />
-            <Route path="/carwash/jobs/:id/edit"              element={<Guard moduleKey="carwash" resource="carwash-jobs" action="update"><CarWashAddJob /></Guard>} />
-            <Route path="/carwash/customers"                    element={<Guard moduleKey="carwash" resource="carwash-loyalty"><CarWashCustomers /></Guard>} />
-            <Route path="/carwash/customers/opening-balances"  element={<Guard moduleKey="carwash" resource="carwash-loyalty"><CarWashOpeningBalances /></Guard>} />
-            <Route path="/carwash/customers/credit-balances"   element={<Guard moduleKey="carwash" resource="carwash-loyalty"><CarWashCreditBalances /></Guard>} />
-            <Route path="/carwash/accounts"                   element={<Guard moduleKey="carwash" resource="carwash-payments"><CarWashAccounts /></Guard>} />
-            <Route path="/carwash/services"                   element={<Guard moduleKey="carwash" resource="carwash-services"><CarWashServices /></Guard>} />
-            <Route path="/carwash/payments"                   element={<Guard moduleKey="carwash" resource="carwash-payments"><CarWashPayments /></Guard>} />
-            <Route path="/carwash/deposits"                   element={<Guard moduleKey="carwash" resource="carwash-deposits"><CarWashDeposits /></Guard>} />
-            <Route path="/carwash/expenses"                   element={<Guard moduleKey="carwash" resource="carwash-expenses"><CarWashExpenses /></Guard>} />
-            <Route path="/carwash/cashbooks"                  element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><CarWashCashbooks /></Guard>} />
-            <Route path="/carwash/chart-of-accounts"          element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><ChartOfAccounts /></Guard>} />
-            <Route path="/carwash/chart-of-accounts/:accountId/activity" element={<Guard moduleKey="carwash" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />
-            <Route path="/carwash/staff"                      element={<Guard moduleKey="carwash" resource="carwash-staff"><CarWashStaff /></Guard>} />
-            <Route path="/carwash/reports"                    element={<Guard moduleKey="carwash" resource="carwash-reports"><CarWashReports /></Guard>} />
-            <Route path="/carwash/reports/services"           element={<Guard moduleKey="carwash" resource="carwash-reports"><CarWashServiceReport /></Guard>} />
-            <Route path="/carwash/reports/staff"              element={<Guard moduleKey="carwash" resource="carwash-reports"><CarWashStaffReport /></Guard>} />
-            <Route path="/carwash/reports/expenses"           element={<Guard moduleKey="carwash" resource="carwash-reports"><CarWashExpensesReport /></Guard>} />
-            <Route path="/carwash/commissions"                element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashCommissions /></Guard>} />
-            <Route path="/carwash/commissions/payouts"        element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashCommissionPayouts /></Guard>} />
-            <Route path="/carwash/commissions/rules"          element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashCommissionRules /></Guard>} />
-            <Route path="/carwash/commissions/savings"        element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashStaffSavings /></Guard>} />
-            <Route path="/carwash/commissions/damages"        element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashStaffDamages /></Guard>} />
-            <Route path="/carwash/loyalty"                    element={<Guard moduleKey="carwash" resource="carwash-loyalty"><CarWashLoyalty /></Guard>} />
-            <Route path="/carwash/branches"                   element={<Guard moduleKey="carwash" resource="carwash-branches"><CarWashBranches /></Guard>} />
-            <Route path="/carwash/mpesa-notifications"        element={<Guard moduleKey="carwash" resource="carwash-payments"><CarWashMpesaNotifications /></Guard>} />
+              {/* ── ESS Portal ───────────────────────────────────────────── */}
+              <Route path="/ess/login" element={<ESSLogin />} />
+              <Route path="/ess" element={<ESSProtectedRoute><ESSLayout /></ESSProtectedRoute>}>
+                <Route index element={<Navigate to="/ess/dashboard" replace />} />
+                <Route path="dashboard"  element={<ESSDashboard />} />
+                <Route path="payslips"   element={<ESSPayslips />} />
+                <Route path="leave"      element={<ESSLeave />} />
+                <Route path="attendance" element={<ESSAttendance />} />
+                <Route path="letters"     element={<ESSLetters />} />
+                <Route path="appraisals" element={<ESSAppraisals />} />
+                <Route path="profile"    element={<ESSProfile />} />
+              </Route>
 
-            {/* ── Inventory & POS module ────────────────────────────────── */}
-            <Route path="/inventory/dashboard"       element={<Guard moduleKey="inventory" resource="inv-dashboard"><InventoryDashboard /></Guard>} />
-            <Route path="/inventory/locations"       element={<Guard moduleKey="inventory" resource="inv-locations"><InvLocations /></Guard>} />
-            <Route path="/inventory/categories"      element={<Guard moduleKey="inventory" resource="inv-categories"><InvCategories /></Guard>} />
-            <Route path="/inventory/products"        element={<Guard moduleKey="inventory" resource="inv-products"><InvProducts /></Guard>} />
-            <Route path="/inventory/suppliers"       element={<Guard moduleKey="inventory" resource="inv-suppliers"><InvSuppliers /></Guard>} />
-            <Route path="/inventory/purchase-orders" element={<Guard moduleKey="inventory" resource="inv-purchase-orders"><InvPurchaseOrders /></Guard>} />
-            <Route path="/inventory/transfers"       element={<Guard moduleKey="inventory" resource="inv-transfers"><InvStockTransfers /></Guard>} />
-            <Route path="/inventory/stock-movements" element={<Guard moduleKey="inventory" resource="inv-stock"><InvStockMovements /></Guard>} />
-            <Route path="/inventory/adjustments"     element={<Guard moduleKey="inventory" resource="inv-stock"><InvStockAdjustments /></Guard>} />
-            <Route path="/inventory/valuation"       element={<Guard moduleKey="inventory" resource="inv-reports"><InvStockValuation /></Guard>} />
-            <Route path="/inventory/low-stock"       element={<Guard moduleKey="inventory" resource="inv-reports"><InvLowStock /></Guard>} />
-            <Route path="/inventory/tills"           element={<Guard moduleKey="inventory" resource="inv-tills"><InvTills /></Guard>} />
-            <Route path="/pos/terminal"              element={<Guard moduleKey="inventory" resource="pos-terminal"><POSTerminal /></Guard>} />
-            <Route path="/pos/sales"                 element={<Guard moduleKey="inventory" resource="pos-sales"><POSSalesHistory /></Guard>} />
-            <Route path="/pos/sessions"              element={<Guard moduleKey="inventory" resource="pos-sessions"><POSSessions /></Guard>} />
-            <Route path="/inventory/setup/tax-groups"      element={<Guard moduleKey="inventory" resource="inv-locations"><InvTaxGroups /></Guard>} />
-            <Route path="/inventory/setup/units"           element={<Guard moduleKey="inventory" resource="inv-locations"><InvUnitsOfMeasure /></Guard>} />
-            <Route path="/inventory/setup/payment-methods" element={<Guard moduleKey="inventory" resource="inv-locations"><InvPaymentMethods /></Guard>} />
+              {/* ── Landlord Portal ──────────────────────────────────────── */}
+              <Route path="/landlord-portal/login" element={<LandlordPortalLogin />} />
+              <Route path="/landlord-portal" element={<LandlordPortalProtectedRoute><LandlordPortalLayout /></LandlordPortalProtectedRoute>}>
+                <Route index element={<Navigate to="/landlord-portal/statements" replace />} />
+                <Route path="statements" element={<LandlordPortalStatements />} />
+                <Route path="units"      element={<LandlordPortalUnits />} />
+                <Route path="tenants"    element={<LandlordPortalTenants />} />
+              </Route>
 
-            {/* ── HR module ─────────────────────────────────────────────── */}
-            <Route path="/hr/dashboard"                        element={<Guard moduleKey="hr"><HRDashboard /></Guard>} />
-            <Route path="/hr/employees"                        element={<Guard moduleKey="hr" resource="hrEmployees"><HREmployees /></Guard>} />
-            <Route path="/hr/employees/new"                    element={<Guard moduleKey="hr" resource="hrEmployees" action="create"><HRAddEmployee /></Guard>} />
-            <Route path="/hr/employees/:id"                    element={<Guard moduleKey="hr" resource="hrEmployees"><HREmployeeProfile /></Guard>} />
-            <Route path="/hr/employees/:id/edit"               element={<Guard moduleKey="hr" resource="hrEmployees" action="update"><HRAddEmployee /></Guard>} />
-            <Route path="/hr/setup"                            element={<Guard moduleKey="hr" resource="hrSetup"><HRSetup /></Guard>} />
-            <Route path="/hr/leave"                            element={<Guard moduleKey="hr" resource="hrLeave"><HRLeaveApplications /></Guard>} />
-            <Route path="/hr/leave/types"                      element={<Guard moduleKey="hr" resource="hrLeave"><HRLeaveTypes /></Guard>} />
-            <Route path="/hr/leave/balances"                   element={<Guard moduleKey="hr" resource="hrLeave"><HRLeaveBalances /></Guard>} />
-            <Route path="/hr/payroll"                          element={<Guard moduleKey="hr" resource="hrPayroll"><HRPayrollPeriods /></Guard>} />
-            <Route path="/hr/payroll/register"                 element={<Guard moduleKey="hr" resource="hrPayroll"><HRPayrollRegister /></Guard>} />
-            <Route path="/hr/payroll/:periodId"                element={<Guard moduleKey="hr" resource="hrPayroll"><HRPayrollPeriodDetail /></Guard>} />
-            <Route path="/hr/payroll/:periodId/payslip/:payslipId" element={<Guard moduleKey="hr" resource="hrPayroll"><HRPayslip /></Guard>} />
-            <Route path="/hr/statutory"                        element={<Guard moduleKey="hr" resource="hrStatutory"><HRStatutoryDeductions /></Guard>} />
-            <Route path="/hr/appraisals"                       element={<Guard moduleKey="hr" resource="hrAppraisals"><HRAppraisals /></Guard>} />
-            <Route path="/hr/appraisals/kpis"                  element={<Guard moduleKey="hr" resource="hrAppraisals"><HRKpiLibrary /></Guard>} />
-            <Route path="/hr/appraisals/cycles"                element={<Guard moduleKey="hr" resource="hrAppraisals"><HRAppraisalCycles /></Guard>} />
-            <Route path="/hr/reports/headcount"                element={<Guard moduleKey="hr" resource="hrReports"><HRReportHeadcount /></Guard>} />
-            <Route path="/hr/reports/payroll"                  element={<Guard moduleKey="hr" resource="hrReports"><HRReportPayroll /></Guard>} />
-            <Route path="/hr/reports/leave"                    element={<Guard moduleKey="hr" resource="hrReports"><HRReportLeave /></Guard>} />
-            <Route path="/hr/reports/p9"                       element={<Guard moduleKey="hr" resource="hrReports"><HRReportP9 /></Guard>} />
-            <Route path="/hr/reports/attendance"               element={<Guard moduleKey="hr" resource="hrReports"><HRReportAttendance /></Guard>} />
-            <Route path="/hr/reports/remittance"               element={<Guard moduleKey="hr" resource="hrReports"><HRRemittance /></Guard>} />
-            <Route path="/hr/letters"                          element={<Guard moduleKey="hr" resource="hrEmployees"><HRLetters /></Guard>} />
-            <Route path="/hr/attendance"                       element={<Guard moduleKey="hr" resource="hrEmployees"><HRAttendance /></Guard>} />
-            <Route path="/hr/financials"                       element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><HRFinancials /></Guard>} />
-            <Route path="/hr/chart-of-accounts"                element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><ChartOfAccounts /></Guard>} />
-            <Route path="/hr/chart-of-accounts/:accountId/activity" element={<Guard moduleKey="hr" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />
-
-            {/* ── Property Sale module ──────────────────────────────────── */}
-            <Route path="/sale/dashboard"                    element={<Guard moduleKey="propertySale"><PropertySaleDashboard /></Guard>} />
-            <Route path="/sale/listings"                     element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleListings /></Guard>} />
-            <Route path="/sale/projects"                     element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleProjects /></Guard>} />
-            <Route path="/sale/projects/:id"                 element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleProjectDetail /></Guard>} />
-            <Route path="/sale/units"                        element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleUnits /></Guard>} />
-            <Route path="/sale/availability"                 element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleAvailabilitySearch /></Guard>} />
-            <Route path="/sale/buyers"                       element={<Guard moduleKey="propertySale" resource="sale-buyers"><SaleBuyers /></Guard>} />
-            <Route path="/sale/agents"                       element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgents /></Guard>} />
-            <Route path="/sale/owners"                       element={<Guard moduleKey="propertySale" resource="sale-owners"><SaleOwners /></Guard>} />
-            <Route path="/sale/owner-statements"             element={<Guard moduleKey="propertySale" resource="sale-owner-statements"><SaleOwnerStatements /></Guard>} />
-            <Route path="/sale/owner-statements/approved"    element={<Guard moduleKey="propertySale" resource="sale-owner-statements"><SaleOwnerStatementsApproved /></Guard>} />
-            <Route path="/sale/owner-payouts"                element={<Guard moduleKey="propertySale" resource="sale-owners"><SaleOwnerPayouts /></Guard>} />
-            <Route path="/sale/advocates"                    element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocates /></Guard>} />
-            <Route path="/sale/advocate-remittances"         element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocateRemittances /></Guard>} />
-            <Route path="/sale/advocate-remittances/history" element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocateRechargeHistory /></Guard>} />
-            <Route path="/sale/offers"                       element={<Guard moduleKey="propertySale" resource="sale-offers"><SaleOffers /></Guard>} />
-            <Route path="/sale/deals"                        element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleDeals /></Guard>} />
-            <Route path="/sale/payments"                     element={<Guard moduleKey="propertySale" resource="sale-payments"><SalePayments /></Guard>} />
-            <Route path="/sale/commissions"                  element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissions /></Guard>} />
-            <Route path="/sale/agency-commissions"           element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleAgencyCommissions /></Guard>} />
-            <Route path="/sale/commission-payouts"           element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissionPayouts /></Guard>} />
-            <Route path="/sale/commission-receipts"          element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissionReceipts /></Guard>} />
-            <Route path="/sale/reports/commission-receivable" element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleCommissionReceivable /></Guard>} />
-            <Route path="/sale/reports/deposits-pending"     element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleDepositsPending /></Guard>} />
-            <Route path="/sale/reports/commission-earned-vs-received"    element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleCommissionEarnedVsReceived /></Guard>} />
-            <Route path="/sale/reports"                      element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleReportsHub /></Guard>} />
-            <Route path="/sale/reports/sales"                element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleReports /></Guard>} />
-            <Route path="/sale/reports/monthly/:year/:month" element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleMonthlyDetail /></Guard>} />
-            <Route path="/sale/reports/cash-flow"            element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleCashFlow /></Guard>} />
-            <Route path="/sale/reports/funnel"               element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleConversionFunnel /></Guard>} />
-            <Route path="/sale/crm/leads"                    element={<Guard moduleKey="propertySale" resource="sale-crm-leads"><SaleLeads /></Guard>} />
-            <Route path="/sale/crm/activities"               element={<Guard moduleKey="propertySale" resource="sale-crm-activities"><SaleActivities /></Guard>} />
-            <Route path="/sale/payments/:id/receipt"         element={<Guard moduleKey="propertySale" resource="sale-payments"><SalePaymentReceipt /></Guard>} />
-            <Route path="/sale/deals/:id/statement"          element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleDealStatement /></Guard>} />
-            <Route path="/sale/commissions/:id/statement"    element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissionStatement /></Guard>} />
-            <Route path="/sale/deals/:id/summary"            element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleDealSummary /></Guard>} />
-            <Route path="/sale/agents/performance"           element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgentsPerformance /></Guard>} />
-            <Route path="/sale/agents/:id/performance"       element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgentPerformance /></Guard>} />
-            <Route path="/sale/schedule"                     element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleSchedule /></Guard>} />
-            <Route path="/sale/invoices"                     element={<Guard moduleKey="propertySale" resource="sale-invoices"><SaleInvoices /></Guard>} />
-            <Route path="/sale/templates"                    element={<Guard moduleKey="propertySale"><SaleTemplates /></Guard>} />
-            <Route path="/sale/chart-of-accounts"            element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><ChartOfAccounts /></Guard>} />
-            <Route path="/sale/chart-of-accounts/:accountId/activity" element={<Guard moduleKey="propertySale" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />
-
-            {/* ── Client Management module ──────────────────────────────── */}
-            <Route path="/clients/dashboard"          element={<Guard resource="clients" moduleKey="clients"><ClientsDashboard /></Guard>} />
-            <Route path="/clients/contracts"         element={<Guard resource="clients" moduleKey="clients"><ClientsContracts /></Guard>} />
-            <Route path="/clients/contracts/new"     element={<Guard resource="clients" moduleKey="clients" action="create"><ContractForm /></Guard>} />
-            <Route path="/clients/contracts/:id/edit" element={<Guard resource="clients" moduleKey="clients" action="edit"><ContractForm /></Guard>} />
-            <Route path="/clients/contracts/:id"     element={<Guard resource="clients" moduleKey="clients"><ContractDetail /></Guard>} />
-            <Route path="/clients/billing/run"       element={<Guard resource="clients" moduleKey="clients"><BillingRun /></Guard>} />
-            <Route path="/clients/billing/runs"      element={<Guard resource="clients" moduleKey="clients"><BillingRunHistory /></Guard>} />
-            <Route path="/clients/billing/runs/:id"  element={<Guard resource="clients" moduleKey="clients"><BillingRunHistory /></Guard>} />
-            <Route path="/clients/billing/settings"  element={<Guard resource="clients" moduleKey="clients"><BillingSettings /></Guard>} />
-            <Route path="/clients/invoices"          element={<Guard resource="clients" moduleKey="clients"><ClientsInvoices /></Guard>} />
-            <Route path="/clients/invoices/new"      element={<Guard resource="clients" moduleKey="clients" action="create"><InvoiceForm /></Guard>} />
-            <Route path="/clients/invoices/:id/edit" element={<Guard resource="clients" moduleKey="clients" action="edit"><InvoiceForm /></Guard>} />
-            <Route path="/clients/invoices/:id"      element={<Guard resource="clients" moduleKey="clients"><InvoiceDetail /></Guard>} />
-            <Route path="/clients/notes"             element={<Guard resource="clients" moduleKey="clients"><CreditNotes /></Guard>} />
-            <Route path="/clients/quotes"            element={<Guard resource="clients" moduleKey="clients"><Quotes /></Guard>} />
-            <Route path="/clients/quotes/new"        element={<Guard resource="clients" moduleKey="clients" action="create"><QuoteForm /></Guard>} />
-            <Route path="/clients/quotes/:id/edit"   element={<Guard resource="clients" moduleKey="clients" action="edit"><QuoteForm /></Guard>} />
-            <Route path="/clients/revenue"           element={<Guard resource="clients" moduleKey="clients"><RevenueRecognition /></Guard>} />
-            <Route path="/clients"                   element={<Guard resource="clients" moduleKey="clients"><ClientsList /></Guard>} />
-            <Route path="/clients/new"               element={<Guard resource="clients" moduleKey="clients" action="create"><ClientForm /></Guard>} />
-            <Route path="/clients/receipts"          element={<Guard resource="clients" moduleKey="clients"><ClientReceipts /></Guard>} />
-            <Route path="/clients/receipts/new"      element={<Guard resource="clients" moduleKey="clients" action="create"><AddClientReceipt /></Guard>} />
-            <Route path="/clients/mpesa-unmatched"   element={<Guard resource="clients" moduleKey="clients"><ClientMpesaUnmatched /></Guard>} />
-            <Route path="/clients/wht-certificates"  element={<Guard resource="clients" moduleKey="clients"><ClientWhtCertificates /></Guard>} />
-            <Route path="/clients/collections"       element={<Guard resource="clients" moduleKey="clients"><ClientCollections /></Guard>} />
-            <Route path="/clients/collections/settings" element={<Guard resource="clients" moduleKey="clients"><ClientDunningSettings /></Guard>} />
-            <Route path="/clients/reports/:report"   element={<Guard resource="clients" moduleKey="clients"><ClientReports /></Guard>} />
-            <Route path="/clients/etims"             element={<Guard resource="clients" moduleKey="clients"><ClientEtimsSettings /></Guard>} />
-            <Route path="/clients/:id/edit"          element={<Guard resource="clients" moduleKey="clients" action="edit"><ClientForm /></Guard>} />
-            {/* Keep last: /clients/:id would otherwise swallow the static paths above. */}
-            <Route path="/clients/:id"               element={<Guard resource="clients" moduleKey="clients"><ClientDetail /></Guard>} />
-
-            {/* ── System setup ──────────────────────────────────────────── */}
-            <Route path="/system-setup"          element={<SuperAdminRoute><Navigate to="/system-setup/overview" replace /></SuperAdminRoute>} />
-            <Route path="/system-setup/overview" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
-            <Route path="/system-setup/companies"element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
-            <Route path="/system-setup/licences" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
-            <Route path="/system-setup/security" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
-            <Route path="/system-setup/health" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
-            <Route path="/system-setup/analytics" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
-            <Route path="/system-setup/users"    element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
-            <Route path="/system-setup/trials"   element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
-            <Route path="/system-setup/audit"    element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
-            <Route path="/system-setup/rights"   element={<SuperAdminRoute><Navigate to="/system-setup/users" replace /></SuperAdminRoute>} />
-            <Route path="/system-setup/database" element={<SuperAdminRoute><Navigate to="/system-setup/overview" replace /></SuperAdminRoute>} />
-            <Route path="/system-setup/sessions" element={<SuperAdminRoute><Navigate to="/system-setup/trials" replace /></SuperAdminRoute>} />
-            <Route path="/add-company"           element={<SuperAdminRoute><AddCompanyWizard /></SuperAdminRoute>} />
-            <Route path="/add-company/:id"       element={<SuperAdminRoute><AddCompanyWizard /></SuperAdminRoute>} />
-            <Route path="/add-user"              element={<SuperAdminRoute><AddUserPage /></SuperAdminRoute>} />
-            <Route path="/add-user/:id"          element={<SuperAdminRoute><AddUserPage /></SuperAdminRoute>} />
-
-            {/* ── Company Users (Tools > Users) ─────────────────────── */}
-            <Route path="/users"          element={<Guard resource="users"><CompanyUsers /></Guard>} />
-            <Route path="/users/new"      element={<Guard resource="users" action="create"><AddUserPage /></Guard>} />
-            <Route path="/users/:id/edit" element={<Guard resource="users" action="update"><AddUserPage /></Guard>} />
-
-            {/* ── Landlords ─────────────────────────────────────────────── */}
-            <Route path="/landlords"                    element={<Guard companyMode={{ allowLandlord: false }} resource="landlords" moduleKey="propertyManagement"><Landlords /></Guard>} />
-            <Route path="/landlords/new"                element={<Guard companyMode={{ allowLandlord: false }} resource="landlords" action="create" moduleKey="propertyManagement"><AddLandlord /></Guard>} />
-            <Route path="/landlord-payments"            element={<Guard companyMode={{ allowLandlord: false }} resource="landlordPayments" moduleKey="accounts"><LandlordPayments /></Guard>} />
-            <Route path="/landlord-payment-history"     element={<Guard companyMode={{ allowLandlord: false }} resource="landlordPayments" moduleKey="accounts"><LandlordPaymentHistory /></Guard>} />
-            <Route path="/financial/landlord-statement" element={<Guard companyMode={{ allowLandlord: false }} resource="statements" moduleKey="propertyManagement"><LandlordCommissionsStatement /></Guard>} />
-            {/* Self-managing landlord companies' equivalent — same page (it self-adapts based on
-                company mode into a "Property Performance Statement"), reached via its own route
-                since the manager-mode route above is deliberately blocked for landlord mode. */}
-            <Route path="/financial/property-performance-statement" element={<Guard resource="statements" moduleKey="propertyManagement"><LandlordCommissionsStatement /></Guard>} />
-            <Route path="/invoices/landlord"            element={<Navigate to="/landlord/statements" replace />} />
-            <Route path="/landlord/processed-statements"element={<Guard companyMode={{ allowLandlord: false }} resource="processedStatements" moduleKey="accounts"><ProcessedStatements /></Guard>} />
-            <Route path="/landlord/management-fee-invoices" element={<Guard companyMode={{ allowLandlord: false }} resource="processedStatements" moduleKey="accounts"><ManagementFeeInvoices /></Guard>} />
-            <Route path="/landlord/statements"          element={<Guard companyMode={{ allowLandlord: false }} resource="statements" moduleKey="propertyManagement"><LandlordCommissionsStatement /></Guard>} />
-            <Route path="/landlords/standing-orders"    element={<Guard companyMode={{ allowLandlord: false }} resource="standingOrders" moduleKey="accounts"><LandlordStandingOrders /></Guard>} />
-            <Route path="/landlords/advancement"        element={<Guard companyMode={{ allowLandlord: false }} resource="landlordAdvancements" moduleKey="accounts"><LandlordAdvancements /></Guard>} />
-            <Route path="/landlords/advancement/new"     element={<Guard companyMode={{ allowLandlord: false }} resource="landlordAdvancements" action="create" moduleKey="accounts"><AddLandlordAdvancement /></Guard>} />
-            <Route path="/landlords/advancement/:id/edit" element={<Guard companyMode={{ allowLandlord: false }} resource="landlordAdvancements" action="update" moduleKey="accounts"><AddLandlordAdvancement /></Guard>} />
-            <Route path="/landlord/statement-allocations" element={<SuperAdminRoute><LandlordStatementAllocations /></SuperAdminRoute>} />
-
-            {/* ── Properties & Units ────────────────────────────────────── */}
-            <Route path="/properties"                     element={<Guard resource="properties" moduleKey="propertyManagement"><Properties /></Guard>} />
-            <Route path="/properties/new"                 element={<Guard resource="properties" action="create" moduleKey="propertyManagement"><AddProperty /></Guard>} />
-            <Route path="/properties/zones"               element={<Guard resource="properties" moduleKey="propertyManagement"><Zones /></Guard>} />
-            <Route path="/properties/:id"                 element={<Guard resource="properties" moduleKey="propertyManagement"><PropertyDetail /></Guard>} />
-            <Route path="/properties/:id/ledger"          element={<Guard resource="properties" moduleKey="propertyManagement"><PropertyLedger /></Guard>} />
-            <Route path="/properties/edit/:id"            element={<Guard resource="properties" action="update" moduleKey="propertyManagement"><EditProperty /></Guard>} />
-            <Route path="/properties/commission-settings" element={<Guard companyMode={{ allowLandlord: false }} resource="commissions" moduleKey="propertyManagement"><PropertyCommissionSettings /></Guard>} />
-            <Route path="/properties/commissions-list"    element={<Guard companyMode={{ allowLandlord: false }} resource="commissions" moduleKey="propertyManagement"><CommissionsList /></Guard>} />
-            <Route path="/property-expenses"              element={<Guard resource="propertyExpenses" moduleKey="propertyManagement"><PropertyExpenses /></Guard>} />
-            <Route path="/units"                          element={<Guard resource="units" moduleKey="propertyManagement"><Units /></Guard>} />
-            <Route path="/units/new"                      element={<Guard resource="units" action="create" moduleKey="propertyManagement"><AddUnit /></Guard>} />
-            <Route path="/units/:id"                      element={<Guard resource="units" action="update" moduleKey="propertyManagement"><AddUnit /></Guard>} />
-            <Route path="/units/space-types"              element={<Guard resource="units" moduleKey="propertyManagement"><UnitTypesPage /></Guard>} />
-
-            {/* ── Tenants ───────────────────────────────────────────────── */}
-            <Route path="/agreements"           element={<Guard resource="tenants" moduleKey="propertyManagement"><TenantAgreements /></Guard>} />
-            <Route path="/tenants"              element={<Guard resource="tenants" moduleKey="propertyManagement"><Tenants /></Guard>} />
-            <Route path="/tenants/terminated"   element={<Guard resource="tenants" moduleKey="propertyManagement"><TerminatedTenants /></Guard>} />
-            <Route path="/tenant/new"           element={<Guard resource="tenants" action="create" moduleKey="propertyManagement"><AddTenant /></Guard>} />
-            <Route path="/tenant/:id/statement" element={<Guard resource="tenants" moduleKey="propertyManagement"><TenantStatement /></Guard>} />
-            <Route path="/tenant/:id/edit"      element={<Guard resource="tenants" action="update" moduleKey="propertyManagement"><AddTenant /></Guard>} />
-            <Route path="/tenants/deposits"         element={<Guard resource="deposits" moduleKey="propertyManagement"><TenantDeposits /></Guard>} />
-            <Route path="/tenants/take-on-balances" element={<Guard resource="takeOnBalances" moduleKey="propertyManagement"><TakeOnBalances /></Guard>} />
-            <Route path="/invoices/rental"          element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><RentalInvoices /></Guard>} />
-            <Route path="/invoices/new"             element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><RentalInvoices initialOpenSingleBooking /></Guard>} />
-            <Route path="/invoices/rental/:id"      element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><RentalInvoices /></Guard>} />
-            <Route path="/invoices/notes"           element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><InvoiceNotes /></Guard>} />
-            <Route path="/invoices/lease-fee"       element={<Guard resource="invoices" moduleKey="propertyManagement"><LeaseFeeInvoices /></Guard>} />
-            <Route path="/invoices/lease-fee/new"   element={<Guard resource="invoices" moduleKey="propertyManagement"><InvoiceNotes lockedBillItemKey="lease_fee" newNotePage /></Guard>} />
-            <Route path="/invoices/notes/new"       element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><InvoiceNotes newNotePage /></Guard>} />
-            <Route path="/invoices/utility-bills"   element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><UtilityBills /></Guard>} />
-            <Route path="/invoices/vat"             element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><RentalInvoiceVATReport /></Guard>} />
-            <Route path="/invoices/withholding-vat" element={<Navigate to="/reports/tax-reports" replace />} />
-            <Route path="/invoices/withholding-tax" element={<Navigate to="/reports/tax-reports" replace />} />
-            <Route path="/receipts"                 element={<Guard resource="receipts" moduleKey="propertyManagement"><Receipts /></Guard>} />
-            <Route path="/receipts/new"             element={<Guard resource="receipts" action="create" moduleKey="propertyManagement"><AddReceipt /></Guard>} />
-            <Route path="/receipts/batch"           element={<Guard resource="receipts" action="create" moduleKey="propertyManagement"><BatchReceipts /></Guard>} />
-            <Route path="/receipts/prepayments"     element={<Guard resource="prepayments" moduleKey="propertyManagement"><TenantPrepayments /></Guard>} />
-            <Route path="/receipts/mpesa-collections"   element={<Guard resource="receipts" action="view"   moduleKey="propertyManagement"><PmsMpesaNotifications /></Guard>} />
-            <Route path="/receipts/coop-collections"    element={<Guard resource="receipts" action="view"   moduleKey="propertyManagement"><CoopCollections /></Guard>} />
-            <Route path="/receipts/kcb-collections"     element={<Guard resource="receipts" action="view"   moduleKey="propertyManagement"><KcbCollections /></Guard>} />
-            <Route path="/receipts/equity-payment-links" element={<Guard resource="receipts" action="view"  moduleKey="propertyManagement"><EquityPaymentLinks /></Guard>} />
-            <Route path="/receipts/landlord"        element={<Guard companyMode={{ allowLandlord: false }} resource="landlordReceipts" moduleKey="accounts"><LandlordReceipts /></Guard>} />
-            <Route path="/receipts/:id"             element={<Guard resource="receipts" moduleKey="propertyManagement"><Receipts /></Guard>} />
-
-            {/* ── Financial ─────────────────────────────────────────────── */}
-            <Route path="/financial/payment-vouchers"              element={<Guard resource="paymentVouchers" moduleKey="accounts"><PaymentVouchers /></Guard>} />
-            <Route path="/financial/petty-cash"                    element={<Guard resource="pettyCash" moduleKey="accounts"><PettyCash /></Guard>} />
-            <Route path="/financial/service-providers"             element={<Guard resource="expenses" moduleKey="accounts"><ServiceProviders /></Guard>} />
-            <Route path="/expenses/requisition"                    element={<Guard resource="expenses" moduleKey="accounts"><ExpenseRequisition /></Guard>} />
-            <Route path="/expenses/payment-vouchers"               element={<Guard resource="paymentVouchers" moduleKey="accounts"><PaymentVouchers /></Guard>} />
-            <Route path="/financial/journals"                      element={<Guard resource="journals" moduleKey={GL_ACCESS_MODULES}><JournalEntries /></Guard>} />
-            <Route path="/financial/journals/new"                  element={<Guard resource="journals" action="create" moduleKey={GL_ACCESS_MODULES}><JournalEntryForm /></Guard>} />
-            <Route path="/financial/journals/:id"                  element={<Guard resource="journals" moduleKey={GL_ACCESS_MODULES}><JournalEntryForm /></Guard>} />
-            <Route path="/financial/chart-of-accounts"             element={<Guard resource="chartOfAccounts" moduleKey={GL_ACCESS_MODULES}><ChartOfAccounts /></Guard>} />
-            <Route path="/financial/chart-of-accounts/:accountId/activity" element={<Guard resource="chartOfAccounts" moduleKey={GL_ACCESS_MODULES}><LedgerAccountActivity /></Guard>} />
-            <Route path="/financial/ledger-entries"                element={<Navigate to="/financial/chart-of-accounts" replace />} />
-
-            {/* ── Operations ────────────────────────────────────────────── */}
-            <Route path="/vacants"                element={<Guard resource="units" moduleKey="propertyManagement"><Vacants /></Guard>} />
-            <Route path="/maintenances"           element={<Guard resource="maintenances" moduleKey="propertyManagement"><Maintenances /></Guard>} />
-            <Route path="/inspections"            element={<Guard resource="inspections" moduleKey="propertyManagement"><Inspections /></Guard>} />
-            <Route path="/meter-readings"         element={<Guard resource="meterReadings" moduleKey="propertyManagement"><MeterReadings /></Guard>} />
-            <Route path="/invoices/late-penalties"element={<Guard resource="latePenalties" moduleKey="propertyManagement"><LatePenalties /></Guard>} />
-            <Route path="/tools/import-export"    element={<Navigate to="/reports/export" replace />} />
-            <Route path="/tools/backup"           element={<Navigate to="/settings" replace />} />
-
-            {/* ── Reports ───────────────────────────────────────────────── */}
-            <Route path="/reports/zone-vacancy"            element={<Guard resource="pmReports" moduleKey="propertyManagement"><ZoneVacancyReport /></Guard>} />
-            <Route path="/reports/rental-collection"       element={<Guard resource="pmReports" moduleKey="propertyManagement"><RentalCollectionReport /></Guard>} />
-            <Route path="/reports/export"                  element={<Guard resource="pmReports" moduleKey="propertyManagement"><RentalCollectionReport /></Guard>} />
-            <Route path="/reports/property-income-summary" element={<Guard resource="pmReports" moduleKey="propertyManagement"><PropertyIncomeSummaryReport /></Guard>} />
-            <Route path="/reports/mri-tax-summary"         element={<Guard resource="pmReports" moduleKey="propertyManagement"><MRITaxSummaryReport /></Guard>} />
-            <Route path="/reports/paid-balance"            element={<Guard resource="pmReports" moduleKey="propertyManagement"><PaidBalanceReport /></Guard>} />
-            <Route path="/reports/aged-analysis"           element={<Guard resource="agedAnalysis" moduleKey="propertyManagement"><AgedAnalysisReport /></Guard>} />
-            <Route path="/reports/rental-aged-analysis"    element={<Guard resource="agedAnalysis" moduleKey="propertyManagement"><RentalAgedAnalysisReport /></Guard>} />
-            <Route path="/reports/commissions"             element={<Guard companyMode={{ allowLandlord: false }} resource="commissionReports" moduleKey="propertyManagement"><CommissionReports /></Guard>} />
-            <Route path="/reports/trial-balance"           element={<Guard resource="financialReports" moduleKey="accounts"><TrialBalanceReport /></Guard>} />
-            <Route path="/reports/income-statement"        element={<Guard resource="financialReports" moduleKey="accounts"><IncomeStatementReport /></Guard>} />
-            <Route path="/reports/balance-sheet"           element={<Guard resource="financialReports" moduleKey="accounts"><BalanceSheetReport /></Guard>} />
-            <Route path="/reports/tax-reports"             element={<Guard resource="financialReports" moduleKey="accounts"><TaxReports /></Guard>} />
-
-            {/* ── Company & settings ────────────────────────────────────── */}
-            <Route path="/company-setup"             element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
-            <Route path="/company-setup/structure"   element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
-            <Route path="/company-setup/payments"    element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
-            <Route path="/company-setup/email"       element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
-            <Route path="/company-setup/sms"         element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
-            <Route path="/company-setup/activities"  element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
-            <Route path="/settings"      element={<Guard resource="companySettings" action="update"><CompanySettings /></Guard>} />
-            <Route path="/portal-users/:portalKey" element={<Guard resource="companySettings" action="update"><PortalUsersPage /></Guard>} />
-
-            {/* ── Help ──────────────────────────────────────────────────── */}
-            <Route path="/help/documentation" element={<Guard><SupportDocumentation /></Guard>} />
-            <Route path="/help/support"       element={<Guard><SupportDocumentation /></Guard>} />
-            <Route path="/help/about"         element={<Guard><AboutMilik /></Guard>} />
-
-            {/* ── ESS Portal ───────────────────────────────────────────── */}
-            <Route path="/ess/login" element={<ESSLogin />} />
-            <Route path="/ess" element={<ESSProtectedRoute><ESSLayout /></ESSProtectedRoute>}>
-              <Route index element={<Navigate to="/ess/dashboard" replace />} />
-              <Route path="dashboard"  element={<ESSDashboard />} />
-              <Route path="payslips"   element={<ESSPayslips />} />
-              <Route path="leave"      element={<ESSLeave />} />
-              <Route path="attendance" element={<ESSAttendance />} />
-              <Route path="letters"     element={<ESSLetters />} />
-              <Route path="appraisals" element={<ESSAppraisals />} />
-              <Route path="profile"    element={<ESSProfile />} />
+              <Route path="*" element={<NotFound />} />
             </Route>
 
-            {/* ── Landlord Portal ──────────────────────────────────────── */}
-            <Route path="/landlord-portal/login" element={<LandlordPortalLogin />} />
-            <Route path="/landlord-portal" element={<LandlordPortalProtectedRoute><LandlordPortalLayout /></LandlordPortalProtectedRoute>}>
-              <Route index element={<Navigate to="/landlord-portal/statements" replace />} />
-              <Route path="statements" element={<LandlordPortalStatements />} />
-              <Route path="units"      element={<LandlordPortalUnits />} />
-              <Route path="tenants"    element={<LandlordPortalTenants />} />
-            </Route>
+            {/* ── App shell: the chrome mounts once and stays alive across navigations; only the page
+                swaps. Every page below wraps itself in DashboardLayout, which renders just its content here. */}
+            <Route element={<Guard><AppShell /></Guard>}>
+              {/* ── Core dashboards ───────────────────────────────────────── */}
+              <Route path="/dashboard"       element={<Guard moduleKey="propertyManagement"><Dashboard /></Guard>} />
+              <Route path="/my-account"      element={<Guard><MyAccount /></Guard>} />
+              <Route path="/communications/sms"   element={<Guard resource="communications"><SmsManager /></Guard>} />
+              <Route path="/communications/email" element={<Guard resource="communications"><EmailManager /></Guard>} />
 
-            <Route path="*" element={<NotFound />} />
+              {/* ── Financial Accounts module ─────────────────────────────── */}
+              <Route path="/accounts" element={<Navigate to="/accounts/dashboard" replace />} />
+              <Route path="/accounts/dashboard"                              element={<Guard moduleKey="accounts"><AccountsDashboard /></Guard>} />
+              <Route path="/accounts/chart-of-accounts"                      element={<Guard moduleKey="accounts" resource="chartOfAccounts"><ChartOfAccounts /></Guard>} />
+              <Route path="/accounts/chart-of-accounts/:accountId/activity"  element={<Guard moduleKey="accounts" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />
+              <Route path="/accounts/cost-centres"                           element={<Guard moduleKey="accounts" resource="costCentres"><CostCentres /></Guard>} />
+              <Route path="/accounts/journals"                               element={<Guard moduleKey="accounts" resource="journals"><JournalEntries /></Guard>} />
+              <Route path="/accounts/journals/new"                           element={<Guard moduleKey="accounts" resource="journals" action="create"><JournalEntryForm /></Guard>} />
+              <Route path="/accounts/journals/:id"                           element={<Guard moduleKey="accounts" resource="journals"><JournalEntryForm /></Guard>} />
+              <Route path="/accounts/payment-vouchers"                       element={<Guard moduleKey="accounts" resource="paymentVouchers"><PaymentVouchers /></Guard>} />
+              <Route path="/accounts/payment-vouchers/new"                   element={<Guard moduleKey="accounts" resource="paymentVouchers"><PaymentVouchers /></Guard>} />
+              <Route path="/accounts/petty-cash"                             element={<Guard moduleKey="accounts" resource="pettyCash"><PettyCash /></Guard>} />
+              <Route path="/accounts/petty-cash/accounts"                    element={<Guard moduleKey="accounts" resource="pettyCash"><PettyCashAccounts /></Guard>} />
+              <Route path="/accounts/expenses"                               element={<Guard moduleKey="accounts" resource="expenses"><ExpenseRequisition /></Guard>} />
+              <Route path="/accounts/service-providers"                      element={<Guard moduleKey="accounts" resource="expenses"><ServiceProviders /></Guard>} />
+              <Route path="/accounts/trial-balance"                          element={<Guard moduleKey="accounts" resource="financialReports"><TrialBalanceReport /></Guard>} />
+              <Route path="/accounts/income-statement"                       element={<Guard moduleKey="accounts" resource="financialReports"><IncomeStatementReport /></Guard>} />
+              <Route path="/accounts/profit-by-tag"                          element={<Guard moduleKey="accounts" resource="financialReports"><ProfitByTagReport /></Guard>} />
+              <Route path="/accounts/balance-sheet"                          element={<Guard moduleKey="accounts" resource="financialReports"><BalanceSheetReport /></Guard>} />
+              <Route path="/accounts/liability-subledger"                    element={<Guard moduleKey="accounts" resource="financialReports"><LiabilitySubledger /></Guard>} />
+              <Route path="/accounts/tax-reports"                            element={<Guard moduleKey="accounts" resource="financialReports"><TaxReports /></Guard>} />
+              <Route path="/accounts/cash-flow"                              element={<Guard moduleKey="accounts" resource="financialReports"><CashFlowReport /></Guard>} />
+              <Route path="/accounts/arrears-aged-analysis"                  element={<Guard moduleKey="accounts" resource="financialReports"><ArrearsAgedAnalysis /></Guard>} />
+              <Route path="/accounts/payment-aged-analysis"                  element={<Guard moduleKey="accounts" resource="financialReports"><PaymentAgedAnalysis /></Guard>} />
+              <Route path="/accounts/bank-reconciliation"                    element={<Guard moduleKey="accounts" resource="bankReconciliation"><BankReconciliation /></Guard>} />
+              <Route path="/accounts/fixed-assets"                           element={<Guard moduleKey="accounts" resource="fixedAssets"><FixedAssets /></Guard>} />
+              <Route path="/accounts/fixed-assets/depreciation"              element={<Guard moduleKey="accounts" resource="fixedAssets" action="depreciate"><FixedAssetsDepreciation /></Guard>} />
+              <Route path="/accounts/budget"                                 element={<Guard moduleKey="accounts" resource="budgets"><BudgetVsActual /></Guard>} />
+              <Route path="/accounts/budget/analysis"                        element={<Guard moduleKey="accounts" resource="budgets"><BudgetVsActual /></Guard>} />
+              {/* Retired — Service Providers now carries the Outstanding column, statement drill-down and
+                  opening-balance flow this page used to duplicate, reading the same backend data. */}
+              <Route path="/accounts/creditor-ledger"                        element={<Navigate to="/accounts/service-providers" replace />} />
+              <Route path="/accounts/gl-integrity"                           element={<Guard moduleKey="accounts" resource="financialReports"><GLIntegrityReport /></Guard>} />
+              <Route path="/accounts/vat-remittance"                         element={<Guard moduleKey="accounts" resource="financialReports"><VatRemittance /></Guard>} />
+              <Route path="/accounts/wht-remittance"                         element={<Guard moduleKey="accounts" resource="financialReports"><WhtRemittance /></Guard>} />
+              <Route path="/accounts/accounting-periods"                     element={<Guard moduleKey="accounts"><AccountingPeriods /></Guard>} />
+              <Route path="/accounts/year-end-close"                         element={<Guard moduleKey="accounts"><AccountingPeriods /></Guard>} />
+              <Route path="/accounts/financial-ratios"                       element={<Guard moduleKey="accounts"><FinancialRatiosDashboard /></Guard>} />
+
+              {/* ── Car Wash module ───────────────────────────────────────── */}
+              {/* Dashboard falls back to /carwash/jobs so users without dashboard access don't get ejected from the module */}
+              <Route path="/carwash/dashboard"                  element={<Guard moduleKey="carwash" resource="carwash-dashboard" fallback="/carwash/jobs"><CarWashDashboard /></Guard>} />
+              <Route path="/carwash/jobs"                       element={<Guard moduleKey="carwash" resource="carwash-jobs"><CarWashJobs /></Guard>} />
+              <Route path="/carwash/washboard"                  element={<Guard moduleKey="carwash" resource="carwash-jobs"><CarWashWashboard /></Guard>} />
+              <Route path="/carwash/jobs/new"                   element={<Guard moduleKey="carwash" resource="carwash-jobs" action="create"><CarWashAddJob /></Guard>} />
+              <Route path="/carwash/jobs/:id/edit"              element={<Guard moduleKey="carwash" resource="carwash-jobs" action="update"><CarWashAddJob /></Guard>} />
+              <Route path="/carwash/customers"                    element={<Guard moduleKey="carwash" resource="carwash-loyalty"><CarWashCustomers /></Guard>} />
+              <Route path="/carwash/customers/opening-balances"  element={<Guard moduleKey="carwash" resource="carwash-loyalty"><CarWashOpeningBalances /></Guard>} />
+              <Route path="/carwash/customers/credit-balances"   element={<Guard moduleKey="carwash" resource="carwash-loyalty"><CarWashCreditBalances /></Guard>} />
+              <Route path="/carwash/accounts"                   element={<Guard moduleKey="carwash" resource="carwash-payments"><CarWashAccounts /></Guard>} />
+              <Route path="/carwash/services"                   element={<Guard moduleKey="carwash" resource="carwash-services"><CarWashServices /></Guard>} />
+              <Route path="/carwash/payments"                   element={<Guard moduleKey="carwash" resource="carwash-payments"><CarWashPayments /></Guard>} />
+              <Route path="/carwash/deposits"                   element={<Guard moduleKey="carwash" resource="carwash-deposits"><CarWashDeposits /></Guard>} />
+              <Route path="/carwash/expenses"                   element={<Guard moduleKey="carwash" resource="carwash-expenses"><CarWashExpenses /></Guard>} />
+              <Route path="/carwash/cashbooks"                  element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><CarWashCashbooks /></Guard>} />
+              <Route path="/carwash/chart-of-accounts"          element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><ChartOfAccounts /></Guard>} />
+              <Route path="/carwash/chart-of-accounts/:accountId/activity" element={<Guard moduleKey="carwash" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />
+              <Route path="/carwash/staff"                      element={<Guard moduleKey="carwash" resource="carwash-staff"><CarWashStaff /></Guard>} />
+              <Route path="/carwash/reports"                    element={<Guard moduleKey="carwash" resource="carwash-reports"><CarWashReports /></Guard>} />
+              <Route path="/carwash/reports/services"           element={<Guard moduleKey="carwash" resource="carwash-reports"><CarWashServiceReport /></Guard>} />
+              <Route path="/carwash/reports/staff"              element={<Guard moduleKey="carwash" resource="carwash-reports"><CarWashStaffReport /></Guard>} />
+              <Route path="/carwash/reports/expenses"           element={<Guard moduleKey="carwash" resource="carwash-reports"><CarWashExpensesReport /></Guard>} />
+              <Route path="/carwash/commissions"                element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashCommissions /></Guard>} />
+              <Route path="/carwash/commissions/payouts"        element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashCommissionPayouts /></Guard>} />
+              <Route path="/carwash/commissions/rules"          element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashCommissionRules /></Guard>} />
+              <Route path="/carwash/commissions/savings"        element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashStaffSavings /></Guard>} />
+              <Route path="/carwash/commissions/damages"        element={<Guard moduleKey="carwash" resource="carwash-commissions"><CarWashStaffDamages /></Guard>} />
+              <Route path="/carwash/loyalty"                    element={<Guard moduleKey="carwash" resource="carwash-loyalty"><CarWashLoyalty /></Guard>} />
+              <Route path="/carwash/branches"                   element={<Guard moduleKey="carwash" resource="carwash-branches"><CarWashBranches /></Guard>} />
+              <Route path="/carwash/mpesa-notifications"        element={<Guard moduleKey="carwash" resource="carwash-payments"><CarWashMpesaNotifications /></Guard>} />
+
+              {/* ── Inventory & POS module ────────────────────────────────── */}
+              <Route path="/inventory/dashboard"       element={<Guard moduleKey="inventory" resource="inv-dashboard"><InventoryDashboard /></Guard>} />
+              <Route path="/inventory/locations"       element={<Guard moduleKey="inventory" resource="inv-locations"><InvLocations /></Guard>} />
+              <Route path="/inventory/categories"      element={<Guard moduleKey="inventory" resource="inv-categories"><InvCategories /></Guard>} />
+              <Route path="/inventory/products"        element={<Guard moduleKey="inventory" resource="inv-products"><InvProducts /></Guard>} />
+              <Route path="/inventory/suppliers"       element={<Guard moduleKey="inventory" resource="inv-suppliers"><InvSuppliers /></Guard>} />
+              <Route path="/inventory/purchase-orders" element={<Guard moduleKey="inventory" resource="inv-purchase-orders"><InvPurchaseOrders /></Guard>} />
+              <Route path="/inventory/transfers"       element={<Guard moduleKey="inventory" resource="inv-transfers"><InvStockTransfers /></Guard>} />
+              <Route path="/inventory/stock-movements" element={<Guard moduleKey="inventory" resource="inv-stock"><InvStockMovements /></Guard>} />
+              <Route path="/inventory/adjustments"     element={<Guard moduleKey="inventory" resource="inv-stock"><InvStockAdjustments /></Guard>} />
+              <Route path="/inventory/valuation"       element={<Guard moduleKey="inventory" resource="inv-reports"><InvStockValuation /></Guard>} />
+              <Route path="/inventory/low-stock"       element={<Guard moduleKey="inventory" resource="inv-reports"><InvLowStock /></Guard>} />
+              <Route path="/inventory/tills"           element={<Guard moduleKey="inventory" resource="inv-tills"><InvTills /></Guard>} />
+              <Route path="/pos/terminal"              element={<Guard moduleKey="inventory" resource="pos-terminal"><POSTerminal /></Guard>} />
+              <Route path="/pos/sales"                 element={<Guard moduleKey="inventory" resource="pos-sales"><POSSalesHistory /></Guard>} />
+              <Route path="/pos/sessions"              element={<Guard moduleKey="inventory" resource="pos-sessions"><POSSessions /></Guard>} />
+              <Route path="/inventory/setup/tax-groups"      element={<Guard moduleKey="inventory" resource="inv-locations"><InvTaxGroups /></Guard>} />
+              <Route path="/inventory/setup/units"           element={<Guard moduleKey="inventory" resource="inv-locations"><InvUnitsOfMeasure /></Guard>} />
+              <Route path="/inventory/setup/payment-methods" element={<Guard moduleKey="inventory" resource="inv-locations"><InvPaymentMethods /></Guard>} />
+
+              {/* ── HR module ─────────────────────────────────────────────── */}
+              <Route path="/hr/dashboard"                        element={<Guard moduleKey="hr"><HRDashboard /></Guard>} />
+              <Route path="/hr/employees"                        element={<Guard moduleKey="hr" resource="hrEmployees"><HREmployees /></Guard>} />
+              <Route path="/hr/employees/new"                    element={<Guard moduleKey="hr" resource="hrEmployees" action="create"><HRAddEmployee /></Guard>} />
+              <Route path="/hr/employees/:id"                    element={<Guard moduleKey="hr" resource="hrEmployees"><HREmployeeProfile /></Guard>} />
+              <Route path="/hr/employees/:id/edit"               element={<Guard moduleKey="hr" resource="hrEmployees" action="update"><HRAddEmployee /></Guard>} />
+              <Route path="/hr/setup"                            element={<Guard moduleKey="hr" resource="hrSetup"><HRSetup /></Guard>} />
+              <Route path="/hr/leave"                            element={<Guard moduleKey="hr" resource="hrLeave"><HRLeaveApplications /></Guard>} />
+              <Route path="/hr/leave/types"                      element={<Guard moduleKey="hr" resource="hrLeave"><HRLeaveTypes /></Guard>} />
+              <Route path="/hr/leave/balances"                   element={<Guard moduleKey="hr" resource="hrLeave"><HRLeaveBalances /></Guard>} />
+              <Route path="/hr/payroll"                          element={<Guard moduleKey="hr" resource="hrPayroll"><HRPayrollPeriods /></Guard>} />
+              <Route path="/hr/payroll/register"                 element={<Guard moduleKey="hr" resource="hrPayroll"><HRPayrollRegister /></Guard>} />
+              <Route path="/hr/payroll/:periodId"                element={<Guard moduleKey="hr" resource="hrPayroll"><HRPayrollPeriodDetail /></Guard>} />
+              <Route path="/hr/payroll/:periodId/payslip/:payslipId" element={<Guard moduleKey="hr" resource="hrPayroll"><HRPayslip /></Guard>} />
+              <Route path="/hr/statutory"                        element={<Guard moduleKey="hr" resource="hrStatutory"><HRStatutoryDeductions /></Guard>} />
+              <Route path="/hr/appraisals"                       element={<Guard moduleKey="hr" resource="hrAppraisals"><HRAppraisals /></Guard>} />
+              <Route path="/hr/appraisals/kpis"                  element={<Guard moduleKey="hr" resource="hrAppraisals"><HRKpiLibrary /></Guard>} />
+              <Route path="/hr/appraisals/cycles"                element={<Guard moduleKey="hr" resource="hrAppraisals"><HRAppraisalCycles /></Guard>} />
+              <Route path="/hr/reports/headcount"                element={<Guard moduleKey="hr" resource="hrReports"><HRReportHeadcount /></Guard>} />
+              <Route path="/hr/reports/payroll"                  element={<Guard moduleKey="hr" resource="hrReports"><HRReportPayroll /></Guard>} />
+              <Route path="/hr/reports/leave"                    element={<Guard moduleKey="hr" resource="hrReports"><HRReportLeave /></Guard>} />
+              <Route path="/hr/reports/p9"                       element={<Guard moduleKey="hr" resource="hrReports"><HRReportP9 /></Guard>} />
+              <Route path="/hr/reports/attendance"               element={<Guard moduleKey="hr" resource="hrReports"><HRReportAttendance /></Guard>} />
+              <Route path="/hr/reports/remittance"               element={<Guard moduleKey="hr" resource="hrReports"><HRRemittance /></Guard>} />
+              <Route path="/hr/letters"                          element={<Guard moduleKey="hr" resource="hrEmployees"><HRLetters /></Guard>} />
+              <Route path="/hr/attendance"                       element={<Guard moduleKey="hr" resource="hrEmployees"><HRAttendance /></Guard>} />
+              <Route path="/hr/financials"                       element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><HRFinancials /></Guard>} />
+              <Route path="/hr/chart-of-accounts"                element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><ChartOfAccounts /></Guard>} />
+              <Route path="/hr/chart-of-accounts/:accountId/activity" element={<Guard moduleKey="hr" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />
+
+              {/* ── Property Sale module ──────────────────────────────────── */}
+              <Route path="/sale/dashboard"                    element={<Guard moduleKey="propertySale"><PropertySaleDashboard /></Guard>} />
+              <Route path="/sale/listings"                     element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleListings /></Guard>} />
+              <Route path="/sale/projects"                     element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleProjects /></Guard>} />
+              <Route path="/sale/projects/:id"                 element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleProjectDetail /></Guard>} />
+              <Route path="/sale/units"                        element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleUnits /></Guard>} />
+              <Route path="/sale/availability"                 element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleAvailabilitySearch /></Guard>} />
+              <Route path="/sale/buyers"                       element={<Guard moduleKey="propertySale" resource="sale-buyers"><SaleBuyers /></Guard>} />
+              <Route path="/sale/agents"                       element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgents /></Guard>} />
+              <Route path="/sale/owners"                       element={<Guard moduleKey="propertySale" resource="sale-owners"><SaleOwners /></Guard>} />
+              <Route path="/sale/owner-statements"             element={<Guard moduleKey="propertySale" resource="sale-owner-statements"><SaleOwnerStatements /></Guard>} />
+              <Route path="/sale/owner-statements/approved"    element={<Guard moduleKey="propertySale" resource="sale-owner-statements"><SaleOwnerStatementsApproved /></Guard>} />
+              <Route path="/sale/owner-payouts"                element={<Guard moduleKey="propertySale" resource="sale-owners"><SaleOwnerPayouts /></Guard>} />
+              <Route path="/sale/advocates"                    element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocates /></Guard>} />
+              <Route path="/sale/advocate-remittances"         element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocateRemittances /></Guard>} />
+              <Route path="/sale/advocate-remittances/history" element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocateRechargeHistory /></Guard>} />
+              <Route path="/sale/offers"                       element={<Guard moduleKey="propertySale" resource="sale-offers"><SaleOffers /></Guard>} />
+              <Route path="/sale/deals"                        element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleDeals /></Guard>} />
+              <Route path="/sale/payments"                     element={<Guard moduleKey="propertySale" resource="sale-payments"><SalePayments /></Guard>} />
+              <Route path="/sale/commissions"                  element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissions /></Guard>} />
+              <Route path="/sale/agency-commissions"           element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleAgencyCommissions /></Guard>} />
+              <Route path="/sale/commission-payouts"           element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissionPayouts /></Guard>} />
+              <Route path="/sale/commission-receipts"          element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissionReceipts /></Guard>} />
+              <Route path="/sale/reports/commission-receivable" element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleCommissionReceivable /></Guard>} />
+              <Route path="/sale/reports/deposits-pending"     element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleDepositsPending /></Guard>} />
+              <Route path="/sale/reports/commission-earned-vs-received"    element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleCommissionEarnedVsReceived /></Guard>} />
+              <Route path="/sale/reports"                      element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleReportsHub /></Guard>} />
+              <Route path="/sale/reports/sales"                element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleReports /></Guard>} />
+              <Route path="/sale/reports/monthly/:year/:month" element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleMonthlyDetail /></Guard>} />
+              <Route path="/sale/reports/cash-flow"            element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleCashFlow /></Guard>} />
+              <Route path="/sale/reports/funnel"               element={<Guard moduleKey="propertySale" resource="sale-reports"><SaleConversionFunnel /></Guard>} />
+              <Route path="/sale/crm/leads"                    element={<Guard moduleKey="propertySale" resource="sale-crm-leads"><SaleLeads /></Guard>} />
+              <Route path="/sale/crm/activities"               element={<Guard moduleKey="propertySale" resource="sale-crm-activities"><SaleActivities /></Guard>} />
+              <Route path="/sale/agents/performance"           element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgentsPerformance /></Guard>} />
+              <Route path="/sale/schedule"                     element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleSchedule /></Guard>} />
+              <Route path="/sale/invoices"                     element={<Guard moduleKey="propertySale" resource="sale-invoices"><SaleInvoices /></Guard>} />
+              <Route path="/sale/templates"                    element={<Guard moduleKey="propertySale"><SaleTemplates /></Guard>} />
+              <Route path="/sale/chart-of-accounts"            element={<Guard moduleKey={GL_ACCESS_MODULES} resource="chartOfAccounts"><ChartOfAccounts /></Guard>} />
+              <Route path="/sale/chart-of-accounts/:accountId/activity" element={<Guard moduleKey="propertySale" resource="chartOfAccounts"><LedgerAccountActivity /></Guard>} />
+
+              {/* ── Client Management module ──────────────────────────────── */}
+              <Route path="/clients/dashboard"          element={<Guard resource="clientReports" moduleKey="clients"><ClientsDashboard /></Guard>} />
+              <Route path="/clients/contracts"         element={<Guard resource="clientContracts" moduleKey="clients"><ClientsContracts /></Guard>} />
+              <Route path="/clients/contracts/new"     element={<Guard resource="clientContracts" moduleKey="clients" action="create"><ContractForm /></Guard>} />
+              <Route path="/clients/contracts/:id/edit" element={<Guard resource="clientContracts" moduleKey="clients" action="edit"><ContractForm /></Guard>} />
+              <Route path="/clients/contracts/:id"     element={<Guard resource="clientContracts" moduleKey="clients"><ContractDetail /></Guard>} />
+              <Route path="/clients/billing/run"       element={<Guard resource="clientBilling" moduleKey="clients"><BillingRun /></Guard>} />
+              <Route path="/clients/billing/runs"      element={<Guard resource="clientBilling" moduleKey="clients"><BillingRunHistory /></Guard>} />
+              <Route path="/clients/billing/runs/:id"  element={<Guard resource="clientBilling" moduleKey="clients"><BillingRunHistory /></Guard>} />
+              <Route path="/clients/billing/settings"  element={<Guard resource="clientBilling" moduleKey="clients"><BillingSettings /></Guard>} />
+              <Route path="/clients/invoices"          element={<Guard resource="clientInvoices" moduleKey="clients"><ClientsInvoices /></Guard>} />
+              <Route path="/clients/invoices/new"      element={<Guard resource="clientInvoices" moduleKey="clients" action="create"><InvoiceForm /></Guard>} />
+              <Route path="/clients/invoices/:id/edit" element={<Guard resource="clientInvoices" moduleKey="clients" action="edit"><InvoiceForm /></Guard>} />
+              <Route path="/clients/invoices/:id"      element={<Guard resource="clientInvoices" moduleKey="clients"><InvoiceDetail /></Guard>} />
+              <Route path="/clients/notes"             element={<Guard resource="clientCreditNotes" moduleKey="clients"><CreditNotes /></Guard>} />
+              <Route path="/clients/quotes"            element={<Guard resource="clientQuotes" moduleKey="clients"><Quotes /></Guard>} />
+              <Route path="/clients/quotes/new"        element={<Guard resource="clientQuotes" moduleKey="clients" action="create"><QuoteForm /></Guard>} />
+              <Route path="/clients/quotes/:id/edit"   element={<Guard resource="clientQuotes" moduleKey="clients" action="edit"><QuoteForm /></Guard>} />
+              <Route path="/clients/revenue"           element={<Guard resource="clientRevenue" moduleKey="clients"><RevenueRecognition /></Guard>} />
+              <Route path="/clients"                   element={<Guard resource="clientRecords" moduleKey="clients"><ClientsList /></Guard>} />
+              <Route path="/clients/new"               element={<Guard resource="clientRecords" moduleKey="clients" action="create"><ClientForm /></Guard>} />
+              <Route path="/clients/receipts"          element={<Guard resource="clientReceipts" moduleKey="clients"><ClientReceipts /></Guard>} />
+              <Route path="/clients/receipts/new"      element={<Guard resource="clientReceipts" moduleKey="clients" action="create"><AddClientReceipt /></Guard>} />
+              <Route path="/clients/mpesa-unmatched"   element={<Guard resource="clientReceipts" moduleKey="clients"><ClientMpesaUnmatched /></Guard>} />
+              <Route path="/clients/wht-certificates"  element={<Guard resource="clientReceipts" moduleKey="clients"><ClientWhtCertificates /></Guard>} />
+              <Route path="/clients/collections"       element={<Guard resource="clientCollections" moduleKey="clients"><ClientCollections /></Guard>} />
+              <Route path="/clients/collections/settings" element={<Guard resource="clientCollections" moduleKey="clients"><ClientDunningSettings /></Guard>} />
+              <Route path="/clients/reports/:report"   element={<Guard resource="clientReports" moduleKey="clients"><ClientReports /></Guard>} />
+              <Route path="/clients/etims"             element={<Guard resource="clientEtims" moduleKey="clients"><ClientEtimsSettings /></Guard>} />
+              <Route path="/clients/:id/edit"          element={<Guard resource="clientRecords" moduleKey="clients" action="edit"><ClientForm /></Guard>} />
+              {/* Keep last: /clients/:id would otherwise swallow the static paths above. */}
+              <Route path="/clients/:id"               element={<Guard resource="clientRecords" moduleKey="clients"><ClientDetail /></Guard>} />
+
+              {/* ── System setup ──────────────────────────────────────────── */}
+              <Route path="/system-setup"          element={<SuperAdminRoute><Navigate to="/system-setup/overview" replace /></SuperAdminRoute>} />
+              <Route path="/system-setup/overview" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+              <Route path="/system-setup/companies"element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+              <Route path="/system-setup/licences" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+              <Route path="/system-setup/security" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+              <Route path="/system-setup/health" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+              <Route path="/system-setup/analytics" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+              <Route path="/system-setup/users"    element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+              <Route path="/system-setup/setup"    element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+              <Route path="/system-setup/trials"   element={<SuperAdminRoute><Navigate to="/system-setup/setup" replace /></SuperAdminRoute>} />
+              <Route path="/system-setup/audit"    element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
+              <Route path="/system-setup/rights"   element={<SuperAdminRoute><Navigate to="/system-setup/users" replace /></SuperAdminRoute>} />
+              <Route path="/system-setup/database" element={<SuperAdminRoute><Navigate to="/system-setup/overview" replace /></SuperAdminRoute>} />
+              <Route path="/system-setup/sessions" element={<SuperAdminRoute><Navigate to="/system-setup/setup" replace /></SuperAdminRoute>} />
+              <Route path="/add-company"           element={<SuperAdminRoute><AddCompanyWizard /></SuperAdminRoute>} />
+              <Route path="/add-company/:id"       element={<SuperAdminRoute><AddCompanyWizard /></SuperAdminRoute>} />
+              <Route path="/add-user"              element={<SuperAdminRoute><AddUserPage /></SuperAdminRoute>} />
+              <Route path="/add-user/:id"          element={<SuperAdminRoute><AddUserPage /></SuperAdminRoute>} />
+
+              {/* ── Company Users (Tools > Users) ─────────────────────── */}
+              <Route path="/users"          element={<Guard resource="users"><CompanyUsers /></Guard>} />
+              <Route path="/users/new"      element={<Guard resource="users" action="create"><AddUserPage /></Guard>} />
+              <Route path="/users/:id/edit" element={<Guard resource="users" action="update"><AddUserPage /></Guard>} />
+
+              {/* ── Landlords ─────────────────────────────────────────────── */}
+              <Route path="/landlords"                    element={<Guard companyMode={{ allowLandlord: false }} resource="landlords" moduleKey="propertyManagement"><Landlords /></Guard>} />
+              <Route path="/landlords/new"                element={<Guard companyMode={{ allowLandlord: false }} resource="landlords" action="create" moduleKey="propertyManagement"><AddLandlord /></Guard>} />
+              <Route path="/landlord-payments"            element={<Guard companyMode={{ allowLandlord: false }} resource="landlordPayments" moduleKey="accounts"><LandlordPayments /></Guard>} />
+              <Route path="/landlord-payment-history"     element={<Guard companyMode={{ allowLandlord: false }} resource="landlordPayments" moduleKey="accounts"><LandlordPaymentHistory /></Guard>} />
+              <Route path="/financial/landlord-statement" element={<Guard companyMode={{ allowLandlord: false }} resource="statements" moduleKey="propertyManagement"><LandlordCommissionsStatement /></Guard>} />
+              {/* Self-managing landlord companies' equivalent — same page (it self-adapts based on
+                  company mode into a "Property Performance Statement"), reached via its own route
+                  since the manager-mode route above is deliberately blocked for landlord mode. */}
+              <Route path="/financial/property-performance-statement" element={<Guard resource="statements" moduleKey="propertyManagement"><LandlordCommissionsStatement /></Guard>} />
+              <Route path="/invoices/landlord"            element={<Navigate to="/landlord/statements" replace />} />
+              <Route path="/landlord/processed-statements"element={<Guard companyMode={{ allowLandlord: false }} resource="processedStatements" moduleKey="accounts"><ProcessedStatements /></Guard>} />
+              <Route path="/landlord/management-fee-invoices" element={<Guard companyMode={{ allowLandlord: false }} resource="processedStatements" moduleKey="accounts"><ManagementFeeInvoices /></Guard>} />
+              <Route path="/landlord/statements"          element={<Guard companyMode={{ allowLandlord: false }} resource="statements" moduleKey="propertyManagement"><LandlordCommissionsStatement /></Guard>} />
+              <Route path="/landlords/standing-orders"    element={<Guard companyMode={{ allowLandlord: false }} resource="standingOrders" moduleKey="accounts"><LandlordStandingOrders /></Guard>} />
+              <Route path="/landlords/advancement"        element={<Guard companyMode={{ allowLandlord: false }} resource="landlordAdvancements" moduleKey="accounts"><LandlordAdvancements /></Guard>} />
+              <Route path="/landlords/advancement/new"     element={<Guard companyMode={{ allowLandlord: false }} resource="landlordAdvancements" action="create" moduleKey="accounts"><AddLandlordAdvancement /></Guard>} />
+              <Route path="/landlords/advancement/:id/edit" element={<Guard companyMode={{ allowLandlord: false }} resource="landlordAdvancements" action="update" moduleKey="accounts"><AddLandlordAdvancement /></Guard>} />
+              <Route path="/landlord/statement-allocations" element={<SuperAdminRoute><LandlordStatementAllocations /></SuperAdminRoute>} />
+
+              {/* ── Properties & Units ────────────────────────────────────── */}
+              <Route path="/properties"                     element={<Guard resource="properties" moduleKey="propertyManagement"><Properties /></Guard>} />
+              <Route path="/properties/new"                 element={<Guard resource="properties" action="create" moduleKey="propertyManagement"><AddProperty /></Guard>} />
+              <Route path="/properties/zones"               element={<Guard resource="properties" moduleKey="propertyManagement"><Zones /></Guard>} />
+              <Route path="/properties/:id"                 element={<Guard resource="properties" moduleKey="propertyManagement"><PropertyDetail /></Guard>} />
+              <Route path="/properties/:id/ledger"          element={<Guard resource="properties" moduleKey="propertyManagement"><PropertyLedger /></Guard>} />
+              <Route path="/properties/edit/:id"            element={<Guard resource="properties" action="update" moduleKey="propertyManagement"><EditProperty /></Guard>} />
+              <Route path="/properties/commission-settings" element={<Guard companyMode={{ allowLandlord: false }} resource="commissions" moduleKey="propertyManagement"><PropertyCommissionSettings /></Guard>} />
+              <Route path="/properties/commissions-list"    element={<Guard companyMode={{ allowLandlord: false }} resource="commissions" moduleKey="propertyManagement"><CommissionsList /></Guard>} />
+              <Route path="/property-expenses"              element={<Guard resource="propertyExpenses" moduleKey="propertyManagement"><PropertyExpenses /></Guard>} />
+              <Route path="/units"                          element={<Guard resource="units" moduleKey="propertyManagement"><Units /></Guard>} />
+              <Route path="/units/new"                      element={<Guard resource="units" action="create" moduleKey="propertyManagement"><AddUnit /></Guard>} />
+              <Route path="/units/:id"                      element={<Guard resource="units" action="update" moduleKey="propertyManagement"><AddUnit /></Guard>} />
+              <Route path="/units/space-types"              element={<Guard resource="units" moduleKey="propertyManagement"><UnitTypesPage /></Guard>} />
+
+              {/* ── Tenants ───────────────────────────────────────────────── */}
+              <Route path="/agreements"           element={<Guard resource="tenants" moduleKey="propertyManagement"><TenantAgreements /></Guard>} />
+              <Route path="/tenants"              element={<Guard resource="tenants" moduleKey="propertyManagement"><Tenants /></Guard>} />
+              <Route path="/tenants/terminated"   element={<Guard resource="tenants" moduleKey="propertyManagement"><TerminatedTenants /></Guard>} />
+              <Route path="/tenant/new"           element={<Guard resource="tenants" action="create" moduleKey="propertyManagement"><AddTenant /></Guard>} />
+              <Route path="/tenant/:id/statement" element={<Guard resource="tenants" moduleKey="propertyManagement"><TenantStatement /></Guard>} />
+              <Route path="/tenant/:id/edit"      element={<Guard resource="tenants" action="update" moduleKey="propertyManagement"><AddTenant /></Guard>} />
+              <Route path="/tenants/deposits"         element={<Guard resource="deposits" moduleKey="propertyManagement"><TenantDeposits /></Guard>} />
+              <Route path="/tenants/take-on-balances" element={<Guard resource="takeOnBalances" moduleKey="propertyManagement"><TakeOnBalances /></Guard>} />
+              <Route path="/invoices/rental"          element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><RentalInvoices /></Guard>} />
+              <Route path="/invoices/new"             element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><RentalInvoices initialOpenSingleBooking /></Guard>} />
+              <Route path="/invoices/rental/:id"      element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><RentalInvoices /></Guard>} />
+              <Route path="/invoices/notes"           element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><InvoiceNotes /></Guard>} />
+              <Route path="/invoices/lease-fee"       element={<Guard resource="invoices" moduleKey="propertyManagement"><LeaseFeeInvoices /></Guard>} />
+              <Route path="/invoices/lease-fee/new"   element={<Guard resource="invoices" moduleKey="propertyManagement"><InvoiceNotes lockedBillItemKey="lease_fee" newNotePage /></Guard>} />
+              <Route path="/invoices/notes/new"       element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><InvoiceNotes newNotePage /></Guard>} />
+              <Route path="/invoices/utility-bills"   element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><UtilityBills /></Guard>} />
+              <Route path="/invoices/vat"             element={<Guard resource="tenantInvoices" moduleKey="propertyManagement"><RentalInvoiceVATReport /></Guard>} />
+              <Route path="/invoices/withholding-vat" element={<Navigate to="/reports/tax-reports" replace />} />
+              <Route path="/invoices/withholding-tax" element={<Navigate to="/reports/tax-reports" replace />} />
+              <Route path="/receipts"                 element={<Guard resource="receipts" moduleKey="propertyManagement"><Receipts /></Guard>} />
+              <Route path="/receipts/new"             element={<Guard resource="receipts" action="create" moduleKey="propertyManagement"><AddReceipt /></Guard>} />
+              <Route path="/receipts/batch"           element={<Guard resource="receipts" action="create" moduleKey="propertyManagement"><BatchReceipts /></Guard>} />
+              <Route path="/receipts/prepayments"     element={<Guard resource="prepayments" moduleKey="propertyManagement"><TenantPrepayments /></Guard>} />
+              <Route path="/receipts/mpesa-collections"   element={<Guard resource="receipts" action="view"   moduleKey="propertyManagement"><PmsMpesaNotifications /></Guard>} />
+              <Route path="/receipts/coop-collections"    element={<Guard resource="receipts" action="view"   moduleKey="propertyManagement"><CoopCollections /></Guard>} />
+              <Route path="/receipts/kcb-collections"     element={<Guard resource="receipts" action="view"   moduleKey="propertyManagement"><KcbCollections /></Guard>} />
+              <Route path="/receipts/equity-payment-links" element={<Guard resource="receipts" action="view"  moduleKey="propertyManagement"><EquityPaymentLinks /></Guard>} />
+              <Route path="/receipts/landlord"        element={<Guard companyMode={{ allowLandlord: false }} resource="landlordReceipts" moduleKey="accounts"><LandlordReceipts /></Guard>} />
+              <Route path="/receipts/:id"             element={<Guard resource="receipts" moduleKey="propertyManagement"><Receipts /></Guard>} />
+
+              {/* ── Financial ─────────────────────────────────────────────── */}
+              <Route path="/financial/payment-vouchers"              element={<Guard resource="paymentVouchers" moduleKey="accounts"><PaymentVouchers /></Guard>} />
+              <Route path="/financial/petty-cash"                    element={<Guard resource="pettyCash" moduleKey="accounts"><PettyCash /></Guard>} />
+              <Route path="/financial/service-providers"             element={<Guard resource="expenses" moduleKey="accounts"><ServiceProviders /></Guard>} />
+              <Route path="/expenses/requisition"                    element={<Guard resource="expenses" moduleKey="accounts"><ExpenseRequisition /></Guard>} />
+              <Route path="/expenses/payment-vouchers"               element={<Guard resource="paymentVouchers" moduleKey="accounts"><PaymentVouchers /></Guard>} />
+              <Route path="/financial/journals"                      element={<Guard resource="journals" moduleKey={GL_ACCESS_MODULES}><JournalEntries /></Guard>} />
+              <Route path="/financial/journals/new"                  element={<Guard resource="journals" action="create" moduleKey={GL_ACCESS_MODULES}><JournalEntryForm /></Guard>} />
+              <Route path="/financial/journals/:id"                  element={<Guard resource="journals" moduleKey={GL_ACCESS_MODULES}><JournalEntryForm /></Guard>} />
+              <Route path="/financial/chart-of-accounts"             element={<Guard resource="chartOfAccounts" moduleKey={GL_ACCESS_MODULES}><ChartOfAccounts /></Guard>} />
+              <Route path="/financial/chart-of-accounts/:accountId/activity" element={<Guard resource="chartOfAccounts" moduleKey={GL_ACCESS_MODULES}><LedgerAccountActivity /></Guard>} />
+              <Route path="/financial/ledger-entries"                element={<Navigate to="/financial/chart-of-accounts" replace />} />
+
+              {/* ── Operations ────────────────────────────────────────────── */}
+              <Route path="/vacants"                element={<Guard resource="units" moduleKey="propertyManagement"><Vacants /></Guard>} />
+              <Route path="/maintenances"           element={<Guard resource="maintenances" moduleKey="propertyManagement"><Maintenances /></Guard>} />
+              <Route path="/inspections"            element={<Guard resource="inspections" moduleKey="propertyManagement"><Inspections /></Guard>} />
+              <Route path="/meter-readings"         element={<Guard resource="meterReadings" moduleKey="propertyManagement"><MeterReadings /></Guard>} />
+              <Route path="/invoices/late-penalties"element={<Guard resource="latePenalties" moduleKey="propertyManagement"><LatePenalties /></Guard>} />
+              <Route path="/tools/import-export"    element={<Navigate to="/reports/export" replace />} />
+              <Route path="/tools/backup"           element={<Navigate to="/settings" replace />} />
+
+              {/* ── Reports ───────────────────────────────────────────────── */}
+              <Route path="/reports/zone-vacancy"            element={<Guard resource="pmReports" moduleKey="propertyManagement"><ZoneVacancyReport /></Guard>} />
+              <Route path="/reports/rental-collection"       element={<Guard resource="pmReports" moduleKey="propertyManagement"><RentalCollectionReport /></Guard>} />
+              <Route path="/reports/export"                  element={<Guard resource="pmReports" moduleKey="propertyManagement"><RentalCollectionReport /></Guard>} />
+              <Route path="/reports/property-income-summary" element={<Guard resource="pmReports" moduleKey="propertyManagement"><PropertyIncomeSummaryReport /></Guard>} />
+              <Route path="/reports/mri-tax-summary"         element={<Guard resource="pmReports" moduleKey="propertyManagement"><MRITaxSummaryReport /></Guard>} />
+              <Route path="/reports/paid-balance"            element={<Guard resource="pmReports" moduleKey="propertyManagement"><PaidBalanceReport /></Guard>} />
+              <Route path="/reports/aged-analysis"           element={<Guard resource="agedAnalysis" moduleKey="propertyManagement"><AgedAnalysisReport /></Guard>} />
+              <Route path="/reports/rental-aged-analysis"    element={<Guard resource="agedAnalysis" moduleKey="propertyManagement"><RentalAgedAnalysisReport /></Guard>} />
+              <Route path="/reports/commissions"             element={<Guard companyMode={{ allowLandlord: false }} resource="commissionReports" moduleKey="propertyManagement"><CommissionReports /></Guard>} />
+              <Route path="/reports/trial-balance"           element={<Guard resource="financialReports" moduleKey="accounts"><TrialBalanceReport /></Guard>} />
+              <Route path="/reports/income-statement"        element={<Guard resource="financialReports" moduleKey="accounts"><IncomeStatementReport /></Guard>} />
+              <Route path="/reports/balance-sheet"           element={<Guard resource="financialReports" moduleKey="accounts"><BalanceSheetReport /></Guard>} />
+              <Route path="/reports/tax-reports"             element={<Guard resource="financialReports" moduleKey="accounts"><TaxReports /></Guard>} />
+
+              {/* ── Company & settings ────────────────────────────────────── */}
+              <Route path="/company-setup"             element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+              <Route path="/company-setup/structure"   element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+              <Route path="/company-setup/payments"    element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+              <Route path="/company-setup/email"       element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+              <Route path="/company-setup/sms"         element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+              <Route path="/company-setup/activities"  element={<Guard resource="companySettings" action="update"><CompanySetupPage /></Guard>} />
+              <Route path="/settings"      element={<Guard resource="companySettings" action="update"><CompanySettings /></Guard>} />
+              <Route path="/portal-users/:portalKey" element={<Guard resource="companySettings" action="update"><PortalUsersPage /></Guard>} />
+
+              {/* ── Help ──────────────────────────────────────────────────── */}
+              <Route path="/help/documentation" element={<Guard><SupportDocumentation /></Guard>} />
+              <Route path="/help/support"       element={<Guard><SupportDocumentation /></Guard>} />
+              <Route path="/help/about"         element={<Guard><AboutMilik /></Guard>} />
+            </Route>
           </Routes>
         </Suspense>
         </ErrorBoundary>

@@ -182,6 +182,13 @@ export const hasCompanyActionPermission = ({ user = {}, company = {}, moduleKey 
   // exactly backwards: the whole point of an explicit false is to narrow a broad role.
   if (explicit === false) return false;
 
+  // Locking a user (PATCH /api/users/:id/toggle-lock → users.lock) with nothing explicitly set for it
+  // follows users.update, so everyone who already managed users keeps locking them; unticking
+  // "Lock or unlock users" (explicit false, handled just above) still denies it specifically.
+  if (resourceKey === "users" && normalizedAction === "lock") {
+    return hasCompanyActionPermission({ user, company, moduleKey, resource: "users", action: "update" });
+  }
+
   const scopedLevel = moduleKey ? String(getScopedModuleAccess(user, moduleKey, companyId) || "") : "";
   const lower = scopedLevel.toLowerCase();
 

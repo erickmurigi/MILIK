@@ -186,7 +186,7 @@ export default function Employees() {
               <button onClick={printAllEmployees} className="inline-flex h-7 items-center gap-1.5 rounded border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">
                 <FaPrint size={10} /> Print List
               </button>
-              <button onClick={() => navigate('/hr/employees/new')} className="inline-flex h-7 items-center gap-1.5 rounded bg-[#FF8C00] px-3 text-xs font-black text-white hover:bg-[#e67e00]">
+              <button onClick={() => navigate('/hr/employees/new')} className="inline-flex h-7 items-center gap-1.5 rounded bg-[#F85A00] px-3 text-xs font-black text-white hover:bg-[#D94E00]">
                 <FaUserPlus size={10} /> Add Employee
               </button>
             </div>

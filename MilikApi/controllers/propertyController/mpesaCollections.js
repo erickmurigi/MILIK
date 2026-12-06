@@ -596,9 +596,9 @@ export const registerPmsPaybillUrls = async (req, res, next) => {
     if (!company) return next(createError(404, "Company not found"));
 
     const configs = getRawMpesaPaybillConfigs(company?.paymentIntegration || {});
-    const config =
-      configs.find((c) => normalizeText(c?.shortCode) === shortCode) ||
-      getPrimaryMpesaPaybillConfig(configs);
+    // exact match only: falling back to the primary paybill would register this shortcode's URLs
+    // with another paybill's credentials
+    const config = configs.find((c) => normalizeText(c?.shortCode) === shortCode);
 
     if (!config) {
       return next(createError(404, `No Paybill configuration found for shortcode ${shortCode}`));

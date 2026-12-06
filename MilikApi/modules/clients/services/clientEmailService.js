@@ -256,7 +256,7 @@ export const sendInvoiceEmail = async (invoice, client, company, { pdf = null, b
           <!-- How to pay -->
           <tr>
             <td style="padding:0 32px 24px;">
-              <div style="border:1px solid #e5e7eb;border-left:3px solid #FF8C00;padding:10px 14px;font-size:13px;color:#374151;">
+              <div style="border:1px solid #e5e7eb;border-left:3px solid #F85A00;padding:10px 14px;font-size:13px;color:#374151;">
                 <div style="font-weight:bold;color:#0B3B2E;margin-bottom:4px;">How to pay</div>
                 ${paymentLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
                 <div style="color:#6b7280;margin-top:4px;">Please quote invoice ${escapeHtml(invoice.invoiceNumber)} with your payment.</div>

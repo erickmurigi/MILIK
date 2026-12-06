@@ -1,13 +1,6 @@
 import mongoose from "mongoose";
 import Company from "../models/Company.js";
 import User from "../models/User.js";
-import Tenant from "../models/Tenant.js";
-import Landlord from "../models/Landlord.js";
-import Property from "../models/Property.js";
-import TenantInvoice from "../models/TenantInvoice.js";
-import RentPayment from "../models/RentPayment.js";
-import FinancialLedgerEntry from "../models/FinancialLedgerEntry.js";
-import LandlordStatement from "../models/LandlordStatement.js";
 import CompanySettings from "../models/CompanySettings.js";
 import ChartOfAccount from "../models/ChartOfAccount.js";
 import { createError } from "../utils/error.js";
@@ -25,6 +18,10 @@ import {
   getRawKcbB2BConfigs,
   getRawEquityB2BConfigs,
   getRawSmsProfiles,
+  MPESA_SECRET_FIELDS,
+  KCB_SECRET_FIELDS,
+  COOP_SECRET_FIELDS,
+  EQUITY_SECRET_FIELDS,
   mergeSmsTemplatesWithDefaults,
   mergeEmailTemplatesWithDefaults,
   normalizeCompanyModules,
@@ -41,6 +38,11 @@ import { canAccessCompanyId, normalizeCompanyId, invalidateCompanyCache } from "
 import { isSystemAdminUser, hasCompanySetupAccess } from "../utils/permissionControl.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 import { ensureSystemChartOfAccounts } from "../services/chartOfAccountsService.js";
+import { requireStepUp } from "../services/adminTwoFactorService.js";
+import { getLicenceProvider } from "../services/licenceService.js";
+import ClientContract from "../modules/clients/models/ClientContract.js";
+import { syncContractSchedule } from "../modules/clients/services/clientScheduleService.js";
+import { assertCompanyPurgeAllowed, purgeCompanyRecords } from "../services/companyDataResetService.js";
 import {
   buildCompanyInternalCopyRecipients,
   buildCompanySmtpTransporter,
@@ -50,8 +52,13 @@ import {
   resolveCompanyMailSender,
 } from "../utils/smtpMailer.js";
 
+// bank configs: only `enabled` (enough for setup readiness) — never their credentials
 const companySummarySelect =
-  "companyName companyCode baseCurrency country town email phoneNo slogan logo unitTypes isActive accountStatus locked licence.status licence.suspendsOn licence.overdueAmount companyMode modules fiscalStartMonth fiscalStartYear operationPeriodType paymentIntegration.mpesaPaybills paymentIntegration.mpesaPaybill communication.emailEnabled communication.emailProfiles communication.defaultEmailProfileId communication.smsProfiles communication.defaultSmsProfileId communication.smsTemplates communication.emailTemplates";
+  "companyName companyCode isLicenceProvider setupNotNeeded registrationNo postalAddress baseCurrency country town email phoneNo slogan logo unitTypes isActive accountStatus locked licence.status licence.suspendsOn licence.overdueAmount companyMode modules fiscalStartMonth fiscalStartYear operationPeriodType createdAt updatedAt paymentIntegration.mpesaPaybills paymentIntegration.mpesaPaybill paymentIntegration.coopB2BConfigs.enabled paymentIntegration.kcbB2BConfigs.enabled paymentIntegration.equityB2BConfigs.enabled communication.emailEnabled communication.emailProfiles communication.defaultEmailProfileId communication.smsProfiles communication.defaultSmsProfileId communication.smsTemplates communication.emailTemplates";
+
+const companyListSelect = companySummarySelect
+  .replace(" communication.smsTemplates", "")
+  .replace(" communication.emailTemplates", "");
 
 const buildCompanyCode = (companyName = "") =>
   String(companyName)
@@ -61,10 +68,28 @@ const buildCompanyCode = (companyName = "") =>
     .join("")
     .substring(0, 5);
 
+// Company users get only what the login payload gives them (authController serializer): the
+// subscription banner fields, never the contract, billing links or limits. Milik admins see it all.
+const trimLicenceForCompanyUser = (licence) =>
+  licence?.status
+    ? { status: licence.status, suspendsOn: licence.suspendsOn || null, overdueAmount: licence.overdueAmount || 0 }
+    : undefined;
+
 const serializeCompanyResponse = (companyDoc, user = null) => {
   const company = companyDoc?.toObject ? companyDoc.toObject() : companyDoc;
-  return serializeCompanyForClient(company, user);
+  const serialized = serializeCompanyForClient(company, user);
+  if (serialized && !isSystemAdminUser(user)) {
+    const licence = trimLicenceForCompanyUser(serialized.licence);
+    if (licence) serialized.licence = licence;
+    else delete serialized.licence;
+  }
+  return serialized;
 };
+
+// requireStepUp as an awaitable check, for actions that are only dangerous for some payloads.
+// It passes anyone who isn't a Milik admin (company admins have no authenticator).
+const assertStepUp = (req) =>
+  new Promise((resolve, reject) => requireStepUp(req, null, (err) => (err ? reject(err) : resolve())));
 
 // Keeps the simple regime picker honest on every subsequent edit, without disturbing a custom
 // taxCodes list or per-category breakdown the admin may have since tuned in Settings — only the
@@ -111,6 +136,19 @@ const isCashbookLikeAccount = (account = {}) => {
 
 const getCompanyMpesaConfigs = (company) => getRawMpesaPaybillConfigs(company?.paymentIntegration || {});
 
+// The getRaw*Configs readers decrypt every secret, so a config read, edited and written back
+// would otherwise land in the DB in plaintext — every untouched sibling config and every secret
+// the user didn't retype. All writes go through the setters below, which seal them here.
+const sealSecrets = (configs, fields) => (Array.isArray(configs) ? configs : []).map((config) => {
+  if (!config) return config;
+  const sealed = config.toObject ? config.toObject() : { ...config };
+  for (const field of fields) {
+    const value = sealed[field];
+    if (typeof value === "string" && value && !value.startsWith("enc:")) sealed[field] = encryptStoredSecret(value);
+  }
+  return sealed;
+});
+
 const setCompanyMpesaConfigs = (company, configs = []) => {
   const currentIntegration = company.paymentIntegration?.toObject
     ? company.paymentIntegration.toObject()
@@ -118,7 +156,7 @@ const setCompanyMpesaConfigs = (company, configs = []) => {
 
   company.paymentIntegration = {
     ...currentIntegration,
-    mpesaPaybills: configs,
+    mpesaPaybills: sealSecrets(configs, MPESA_SECRET_FIELDS),
   };
 };
 
@@ -128,7 +166,7 @@ const setCompanyCoopConfigs = (company, configs = []) => {
   const cur = company.paymentIntegration?.toObject
     ? company.paymentIntegration.toObject()
     : company.paymentIntegration || {};
-  company.paymentIntegration = { ...cur, coopB2BConfigs: configs };
+  company.paymentIntegration = { ...cur, coopB2BConfigs: sealSecrets(configs, COOP_SECRET_FIELDS) };
 };
 
 // Co-op Bank calls one Milik-wide endpoint and the connection ID (or the institution code
@@ -229,7 +267,7 @@ const setCompanyKcbConfigs = (company, configs = []) => {
   const cur = company.paymentIntegration?.toObject
     ? company.paymentIntegration.toObject()
     : company.paymentIntegration || {};
-  company.paymentIntegration = { ...cur, kcbB2BConfigs: configs };
+  company.paymentIntegration = { ...cur, kcbB2BConfigs: sealSecrets(configs, KCB_SECRET_FIELDS) };
 };
 
 // Mirrors applyCoopB2BMutation exactly, except consumerKey/consumerSecret are OAuth
@@ -298,7 +336,7 @@ const setCompanyEquityConfigs = (company, configs = []) => {
   const cur = company.paymentIntegration?.toObject
     ? company.paymentIntegration.toObject()
     : company.paymentIntegration || {};
-  company.paymentIntegration = { ...cur, equityB2BConfigs: configs };
+  company.paymentIntegration = { ...cur, equityB2BConfigs: sealSecrets(configs, EQUITY_SECRET_FIELDS) };
 };
 
 // Mirrors applyKcbB2BMutation, with four secrets instead of two — apiKey, consumerSecret and
@@ -1558,9 +1596,22 @@ export const createCompany = async (req, res, next) => {
       // another request already created settings for this brand-new company: nothing to do
     }
 
+    await logAuditEvent({
+      req,
+      company: savedCompany._id,
+      action: "company.created",
+      category: "company",
+      severity: "important",
+      targetType: "Company",
+      targetId: savedCompany._id,
+      targetName: savedCompany.companyName,
+      message: `Registered company ${savedCompany.companyName}`,
+      metadata: { companyCode: savedCompany.companyCode, companyMode: savedCompany.companyMode, modules: savedCompany.modules },
+    });
+
     res.status(201).json({
       success: true,
-      company: serializeCompanyResponse(savedCompany),
+      company: serializeCompanyResponse(savedCompany, req.user),
       message: "Company created successfully",
     });
   } catch (err) {
@@ -1615,9 +1666,12 @@ export const getAllCompanies = async (req, res, next) => {
       ];
     }
 
+    // ?view=list (System Admin lists, user-form company picker): no SMS/email templates — dozens of
+    // long bodies per company that a list never shows
+    const listView = req.query.view === "list";
     const [companies, total] = await Promise.all([
       Company.find(query)
-        .select(companySummarySelect)
+        .select(listView ? companyListSelect : companySummarySelect)
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -1627,7 +1681,14 @@ export const getAllCompanies = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      companies: companies.map((company) => serializeCompanyResponse(company, req.user)),
+      companies: companies.map((company) => {
+        const serialized = serializeCompanyResponse(company, req.user);
+        if (listView && serialized?.communication) {
+          delete serialized.communication.smsTemplates;
+          delete serialized.communication.emailTemplates;
+        }
+        return serialized;
+      }),
       pagination: {
         currentPage: page,
         totalPages: Math.ceil(total / limit),
@@ -1762,12 +1823,18 @@ export const updateCompany = async (req, res, next) => {
       }
     });
 
-    if (req.body.modules !== undefined) {
-      const requestedModules = normalizeCompanyModules(req.body.modules);
-      const currentModules = normalizeCompanyModules(company.modules);
-      const modulesChanged = Object.keys(requestedModules).some(
-        (key) => Boolean(requestedModules[key]) !== Boolean(currentModules[key])
-      );
+    const requestedModules = req.body.modules !== undefined ? normalizeCompanyModules(req.body.modules) : null;
+    const currentModules = normalizeCompanyModules(company.modules);
+    const modulesChanged = Boolean(requestedModules) && Object.keys(requestedModules).some(
+      (key) => Boolean(requestedModules[key]) !== Boolean(currentModules[key])
+    );
+    const pi = req.body.paymentIntegration;
+    const paymentsChanged = Boolean(pi?.mpesaPaybills || pi?.mpesaPaybill || pi?.coopB2BConfigs || pi?.kcbB2BConfigs || pi?.equityB2BConfigs);
+    // payment credentials/routing and contracted modules: a Milik admin confirms with the authenticator
+    // (an unchanged modules resend — every form save includes it — doesn't count)
+    if (modulesChanged || paymentsChanged) await assertStepUp(req);
+
+    if (requestedModules) {
 
       // Module access reflects the client's contracted MILIK plan — only MILIK staff (system
       // admins) may change it. A company-side user with plain company-setup access must not be
@@ -2109,58 +2176,155 @@ export const testCompanyEmailProfile = async (req, res, next) => {
   }
 };
 
+const sameId = (a, b) => Boolean(a) && Boolean(b) && String(a) === String(b);
+
+// Users of a company being deleted: those who belong only to it go; those who also belong to other
+// companies keep their login, lose this company, and are re-homed if it was their home company.
+// Milik admins are never deleted (re-homed to the licence provider if this was their only company).
+const detachCompanyUsers = async (companyId, provider) => {
+  const users = await User.find({
+    $or: [
+      { company: companyId },
+      { primaryCompany: companyId },
+      { accessibleCompanies: companyId },
+      { "companyAssignments.company": companyId },
+    ],
+  }).select("company primaryCompany accessibleCompanies companyAssignments.company superAdminAccess isSystemAdmin").lean();
+  if (!users.length) return { usersDeleted: 0, usersDetached: 0 };
+
+  const othersOf = (u) => [...new Set(
+    [u.primaryCompany, u.company, ...(u.accessibleCompanies || []), ...(u.companyAssignments || []).map((a) => a?.company)]
+      .filter((id) => id && !sameId(id, companyId))
+      .map(String)
+  )];
+  // only companies that still exist can become someone's home
+  const candidateIds = [...new Set(users.flatMap(othersOf))];
+  const live = new Set(candidateIds.length
+    ? (await Company.find({ _id: { $in: candidateIds } }).select("_id").lean()).map((c) => String(c._id))
+    : []);
+
+  const toDelete = [];
+  const ops = [];
+  for (const u of users) {
+    const others = othersOf(u).filter((id) => live.has(id));
+    const milikStaff = Boolean(u.superAdminAccess || u.isSystemAdmin); // never deleted with a client company
+    if (!others.length && !milikStaff) { toDelete.push(u._id); continue; }
+    if (!others.length) {
+      if (!provider) throw createError(409, "A Milik admin belongs only to this company and there is no licence provider company to move them to");
+      ops.push({ updateOne: { filter: { _id: u._id }, update: { $set: {
+        company: provider._id, primaryCompany: provider._id, accessibleCompanies: [provider._id], companyAssignments: [],
+      } } } });
+      continue;
+    }
+    const home = others[0]; // primaryCompany first when it survives (see othersOf)
+    const $set = {};
+    if (!u.company || sameId(u.company, companyId) || !live.has(String(u.company))) $set.company = home;
+    if (!u.primaryCompany || sameId(u.primaryCompany, companyId) || !live.has(String(u.primaryCompany))) $set.primaryCompany = $set.company || u.company;
+    ops.push({ updateOne: { filter: { _id: u._id }, update: {
+      $pull: { accessibleCompanies: companyId, companyAssignments: { company: companyId } },
+      ...(Object.keys($set).length ? { $set } : {}),
+    } } });
+  }
+
+  const [deleted] = await Promise.all([
+    toDelete.length ? User.deleteMany({ _id: { $in: toDelete } }) : { deletedCount: 0 },
+    ops.length ? User.bulkWrite(ops, { ordered: false }) : null,
+  ]);
+  return { usersDeleted: deleted.deletedCount, usersDetached: ops.length };
+};
+
+// The deleted company's licence contract (in the licence provider's Contract Management) is ended so it
+// stops billing a company that no longer exists. The client and every past invoice stay in Milik's
+// books; nothing is credited automatically. Returns the contract number, or null.
+const endLicenceContract = async (company, provider, req) => {
+  const contractId = company?.licence?.contract;
+  if (!contractId || !provider) return null;
+  const contract = await ClientContract.findOne({ _id: contractId, business: provider._id });
+  if (!contract || ["terminated", "renewed", "cancelled", "expired"].includes(contract.status)) return contract?.contractNumber || null;
+  const wasLive = !["draft", "pending_approval"].includes(contract.status);
+  const reason = `Company ${company.companyName} was deleted`;
+  Object.assign(contract, {
+    status: "terminated",
+    renewalStage: "lost",
+    lostReason: reason,
+    terminationReason: reason,
+    terminatedAt: new Date(),
+    terminationEffectiveDate: new Date(),
+    updatedBy: /^[a-f\d]{24}$/i.test(String(req.user?.id || "")) ? req.user.id : contract.updatedBy,
+  });
+  await contract.save();
+  if (wasLive) await syncContractSchedule({ contract });
+  return contract.contractNumber || String(contract._id);
+};
+
+// Permanently deletes a company and ALL its data. Milik admins only, behind the authenticator step-up
+// (route), with the company name typed back. Offer the backup download first (UI).
 export const deleteCompany = async (req, res, next) => {
   try {
     if (!isSystemAdminUser(req.user)) {
-      return next(createError(403, "Only Milik/System Admin can delete or archive companies"));
+      return next(createError(403, "Only Milik/System Admin can delete companies"));
+    }
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return next(createError(400, "Invalid company id"));
     }
 
-    const company = await Company.findById(req.params.id);
-
+    const companyId = new mongoose.Types.ObjectId(req.params.id);
+    const company = await Company.findById(companyId).select("companyName companyCode isLicenceProvider licence.contract").lean();
     if (!company) {
       return next(createError(404, "Company not found"));
     }
 
-    const companyId = req.params.id;
-    const dependencyChecks = [
-      ["users", User.countDocuments({
-        $or: [
-          { company: companyId },
-          { primaryCompany: companyId },
-          { accessibleCompanies: companyId },
-          { "companyAssignments.company": companyId },
-        ],
-      })],
-      ["tenants", Tenant.countDocuments({ business: companyId })],
-      ["landlords", Landlord.countDocuments({ company: companyId })],
-      ["properties", Property.countDocuments({ business: companyId })],
-      ["invoices", TenantInvoice.countDocuments({ business: companyId })],
-      ["receipts", RentPayment.countDocuments({ business: companyId })],
-      ["ledger entries", FinancialLedgerEntry.countDocuments({ business: companyId })],
-      ["landlord statements", LandlordStatement.countDocuments({ business: companyId })],
-      ["settings/history", CompanySettings.countDocuments({ company: companyId })],
-    ];
-
-    const resolved = await Promise.all(dependencyChecks.map(async ([label, promise]) => [label, await promise]));
-    const blockers = resolved.filter(([, count]) => count > 0).map(([label, count]) => `${label} (${count})`);
-
-    if (blockers.length) {
-      company.isActive = false;
-      company.accountStatus = "Archived";
-      await company.save();
-      return res.status(200).json({
-        success: true,
-        archived: true,
-        company: serializeCompanyResponse(company, req.user),
-        message: `Company was archived instead of deleted because it has active dependencies: ${blockers.join(", ")}.`,
-      });
+    const typed = normalizeText(req.body?.confirmName).toLowerCase();
+    if (!typed || typed !== normalizeText(company.companyName).toLowerCase()) {
+      return next(createError(400, "Type the company name exactly as shown to confirm the delete"));
+    }
+    if (company.isLicenceProvider) {
+      return next(createError(400, "The licence provider company cannot be deleted"));
+    }
+    if (sameId(req.user?.company?._id || req.user?.company, companyId)) {
+      return next(createError(400, "You cannot delete the company your own account belongs to"));
     }
 
-    await company.deleteOne();
+    await assertCompanyPurgeAllowed(companyId);
+    const provider = await getLicenceProvider();
+
+    // nobody signs in or posts while the records go
+    await Company.updateOne({ _id: companyId }, { $set: { locked: true, isActive: false } });
+    invalidateCompanyCache(String(companyId));
+
+    const counts = await purgeCompanyRecords(companyId);
+    const { usersDeleted, usersDetached } = await detachCompanyUsers(companyId, provider);
+    const licenceContract = await endLicenceContract(company, provider, req);
+    await Company.deleteOne({ _id: companyId });
+    invalidateCompanyCache(String(companyId));
+
+    const totalRecords = Object.values(counts).reduce((sum, n) => sum + n, 0);
+    // the company's own audit trail is gone with it, so this is recorded as Milik's own activity
+    if (provider) {
+      await logAuditEvent({
+        req,
+        company: provider._id,
+        action: "company.deleted",
+        category: "company",
+        severity: "critical",
+        targetType: "Company",
+        targetId: companyId,
+        targetName: company.companyName,
+        message: `Permanently deleted company ${company.companyName} and all its data (${totalRecords} records, ${usersDeleted} users)`,
+        metadata: { companyName: company.companyName, companyCode: company.companyCode || "", counts, totalRecords, usersDeleted, usersDetached, licenceContract },
+      });
+    } else {
+      console.warn(`[company.deleted] ${company.companyName} (${companyId}) deleted with no licence provider to audit under`, { counts, usersDeleted, usersDetached });
+    }
 
     res.status(200).json({
       success: true,
-      message: "Company deleted successfully",
+      deleted: true,
+      counts,
+      totalRecords,
+      usersDeleted,
+      usersDetached,
+      message: `${company.companyName} and all its data were permanently deleted`,
     });
   } catch (err) {
     console.error("Delete company error:", err);
@@ -2210,63 +2374,3 @@ export const toggleCompanyLock = async (req, res, next) => {
   }
 };
 
-export const getCompanyUsers = async (req, res, next) => {
-  try {
-    const { page = 1, limit = 10, search: rawSearch2 } = req.query;
-    const search = escapeRegex(rawSearch2);
-
-    if (!canAccessCompanyId(req.user, req.params.id)) {
-      return next(createError(403, "You can only view your company's users"));
-    }
-
-    if (!isSystemAdminUser(req.user) && !hasCompanySetupAccess(req.user) && !req.user?.adminAccess) {
-      return next(createError(403, "Viewing company users requires admin or setup access"));
-    }
-
-    const companyId = req.params.id;
-    const query = {
-      isSystemAuditUser: { $ne: true },
-      $or: [
-        { company: companyId },
-        { primaryCompany: companyId },
-        { accessibleCompanies: companyId },
-        { "companyAssignments.company": companyId },
-      ],
-    };
-
-    if (search) {
-      query.$and = [
-        {
-          $or: [
-            { surname: { $regex: search, $options: "i" } },
-            { otherNames: { $regex: search, $options: "i" } },
-            { email: { $regex: search, $options: "i" } },
-            { phoneNumber: { $regex: search, $options: "i" } },
-          ],
-        },
-      ];
-    }
-
-    const users = await User.find(query)
-      .limit(Number(limit))
-      .skip((Number(page) - 1) * Number(limit))
-      .sort({ createdAt: -1 })
-      .select("-password -resetPasswordToken -resetPasswordExpire");
-
-    const total = await User.countDocuments(query);
-
-    res.status(200).json({
-      success: true,
-      users,
-      pagination: {
-        currentPage: Number(page),
-        totalPages: Math.ceil(total / Number(limit)),
-        total,
-      },
-      message: "Users retrieved successfully",
-    });
-  } catch (err) {
-    console.error("Get company users error:", err);
-    next(err);
-  }
-};

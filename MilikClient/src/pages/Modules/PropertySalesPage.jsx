@@ -199,7 +199,7 @@ export default function PropertySalesPage() {
           {/* Features */}
           <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
-              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">What it does</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">What it does</p>
               <h2 className="mt-2 text-2xl font-extrabold text-slate-950 sm:text-3xl">What the property sales module handles — from enquiry to commission payout.</h2>
               <p className="mt-3 text-sm leading-6 text-slate-600">One pipeline for every listing, buyer and agent — with commissions calculated automatically, not worked out by hand at month-end.</p>
             </div>
@@ -218,7 +218,7 @@ export default function PropertySalesPage() {
           <section className="border-y border-slate-200 bg-white py-14">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
               <div className="max-w-2xl">
-                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Who uses it</p>
+                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Who uses it</p>
                 <h2 className="mt-2 text-2xl font-extrabold text-slate-950 sm:text-3xl">For agencies, developers and independent agents alike.</h2>
               </div>
               <div className="mt-8 grid gap-4 lg:grid-cols-3">
@@ -235,7 +235,7 @@ export default function PropertySalesPage() {
           {/* Other modules */}
           <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
-              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Other modules</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Other modules</p>
               <h2 className="mt-2 text-2xl font-extrabold text-slate-950 sm:text-3xl">Also managing rentals, staff or stock? Milik covers that too.</h2>
               <p className="mt-3 text-sm leading-6 text-slate-600">Every Milik module uses the same workspace and the same accounting layer. Add more when your business needs it — no migration, no new system to learn.</p>
             </div>
@@ -261,7 +261,7 @@ export default function PropertySalesPage() {
           <section className="mx-auto max-w-7xl px-4 pb-14 sm:px-6 lg:px-8">
             <div className="border border-slate-800 bg-slate-900 p-6 text-white sm:p-8">
               <div className="max-w-2xl">
-                <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#FF8C00]">Ready to see your pipeline in one place?</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#F85A00]">Ready to see your pipeline in one place?</p>
                 <h2 className="mt-2 text-2xl font-extrabold sm:text-3xl">Explore property sales in the Milik demo workspace.</h2>
                 <p className="mt-3 text-sm leading-6 text-white/80">
                   Request a free demo and see listings, buyer leads, deal stages and agent commissions with real sample data.

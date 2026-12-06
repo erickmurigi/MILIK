@@ -254,11 +254,6 @@ function AssignModal({ notif, onClose, onAssigned }) {
   const [saving, setSaving] = useState(false);
   const inputRef = useRef(null);
 
-  useEffect(() => {
-    inputRef.current?.focus();
-    if (notif?.plate) doSearch(notif.plate);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
   const doSearch = async (q = search) => {
     const term = q.trim();
     if (!term) return;
@@ -273,6 +268,11 @@ function AssignModal({ notif, onClose, onAssigned }) {
       setSearching(false);
     }
   };
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    if (notif?.plate) doSearch(notif.plate);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSubmit = async () => {
     if (!selected) return;
@@ -325,7 +325,7 @@ function AssignModal({ notif, onClose, onAssigned }) {
               type="button"
               onClick={() => doSearch()}
               disabled={searching}
-              className="inline-flex h-9 items-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00] disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00] disabled:opacity-50"
             >
               <FaSearch size={10} /> Search
             </button>

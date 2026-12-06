@@ -59,6 +59,8 @@ const DEFINITIONS = [
   { resource: 'maintenances',     moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'close', 'delete'] },
   { resource: 'inspections',      moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'close', 'delete'] },
   { resource: 'meterReadings',    moduleKey: 'propertyManagement',  actions: ['view', 'create'] },
+  { resource: 'utilities',        moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'delete'] },
+  { resource: 'notifications',    moduleKey: 'propertyManagement',  actions: ['view', 'create', 'delete'] },
   { resource: 'latePenalties',    moduleKey: 'propertyManagement',  actions: ['view', 'process'] },
   { resource: 'propertyExpenses', moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'delete'] },
   { resource: 'zones',            moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'delete'] },
@@ -94,6 +96,9 @@ const DEFINITIONS = [
   { resource: 'sale-crm-leads',            moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
   { resource: 'sale-crm-activities',       moduleKey: 'propertySale', actions: ['view', 'create', 'update'] },
   { resource: 'sale-reports',              moduleKey: 'propertySale', actions: ['view'] },
+  // Writes to Property Sales Setup (modules/propertySale/routes/settings.js). Reads stay open to module users;
+  // company setup rights (admin / setupAccess) also pass there.
+  { resource: 'sale-settings',             moduleKey: 'propertySale', actions: ['update'] },
   // Lifts "own records only" for a login that is also a sales agent (a manager who sells) — see
   // modules/propertySale/middleware/agentScope.js. Logins with no agent profile are never agent-scoped.
   { resource: 'sale-records',              moduleKey: 'propertySale', actions: ['viewAll'] },
@@ -112,7 +117,9 @@ const DEFINITIONS = [
   // ─── MILIK Car Wash ───────────────────────────────────────────────────────
   { resource: 'carwash-dashboard',   moduleKey: 'carwash',          actions: ['view'] },
   { resource: 'carwash-jobs',        moduleKey: 'carwash',          actions: ['view', 'create', 'update'] },
-  { resource: 'carwash-payments',    moduleKey: 'carwash',          actions: ['view', 'record'] },
+  // 'update' = allocate / reassign / reverse an M-Pesa notification (modules/carwash/routes/mpesa.js checks
+  // "edit", which normalizes to "update") — undeclared until Dec 2026, so only Full access could do it.
+  { resource: 'carwash-payments',    moduleKey: 'carwash',          actions: ['view', 'record', 'update'] },
   { resource: 'carwash-deposits',    moduleKey: 'carwash',          actions: ['view', 'create', 'update'] },
   { resource: 'carwash-expenses',    moduleKey: 'carwash',          actions: ['view', 'create', 'update', 'delete'] },
   { resource: 'carwash-services',    moduleKey: 'carwash',          actions: ['view', 'manage'] },
@@ -146,14 +153,9 @@ const DEFINITIONS = [
   { resource: 'email',               moduleKey: null,               actions: ['view', 'send', 'manage'] },
 
   // ─── Clients (billing/contracts module) ─────────────────────────────────────
-  // This module has no granular checkboxes in the frontend permission UI yet (no entries in
-  // MilikClient/src/utils/accessMatrix.js) — declaring these resources here still gives real
-  // protection today via the module-level fallback in hasCompanyActionPermission: "Full access" on
-  // the `clients` module gets everything, "View only" gets view/export only, no module access gets
-  // nothing. Previously several of these routes checked permissions that were never declared here
-  // (so explicit grants were silently stripped on save) and several others had no permission check
-  // of any kind, not even module-membership. Add real granular checkboxes here once the frontend
-  // grows a Clients section.
+  // Mirrored 1:1 by the "Contract Management" section of MilikClient/src/utils/accessMatrix.js, so each
+  // can be granted/denied per user and role. Unset keys fall back to the `clients` module tier in
+  // hasCompanyActionPermission ("Full access" gets everything, "View only" view/export only).
   { resource: 'clientRecords',       moduleKey: 'clients', actions: ['view', 'create', 'update', 'delete'] },
   { resource: 'clientContracts',     moduleKey: 'clients', actions: ['view', 'create', 'update', 'approve', 'delete', 'process'] },
   { resource: 'clientInvoices',      moduleKey: 'clients', actions: ['view', 'create', 'update', 'send', 'post', 'reverse', 'delete'] },

@@ -72,6 +72,16 @@ const ImportModal = ({
     }
   };
 
+  const handleClose = () => {
+    setSelectedFile(null);
+    setParseResult(null);
+    setShowErrors(false);
+    setIsParsing(false);
+    setIsImporting(false);
+    setImportFailures([]);
+    onClose();
+  };
+
   const handleImport = async () => {
     if (!parseResult?.validCount) return;
     setIsImporting(true);
@@ -95,16 +105,6 @@ const ImportModal = ({
     } finally {
       setIsImporting(false);
     }
-  };
-
-  const handleClose = () => {
-    setSelectedFile(null);
-    setParseResult(null);
-    setShowErrors(false);
-    setIsParsing(false);
-    setIsImporting(false);
-    setImportFailures([]);
-    onClose();
   };
 
   if (!isOpen) return null;

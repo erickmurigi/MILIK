@@ -375,7 +375,7 @@ const CarWashStaff = () => {
           size="sm"
           clearable
         />
-        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00]">
+        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00]">
           <FaSearch /> Search
         </button>
         <button type="button" onClick={resetFilters} className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-bold text-white hover:bg-[#0A3127]">
@@ -388,7 +388,7 @@ const CarWashStaff = () => {
           <span>Showing: <strong className="text-[#0B3B2E]">{rows.length}</strong> / {pagination.total}</span>
           <span>Page: <strong className="text-[#0B3B2E]">{pagination.page}</strong> / {pagination.pages}</span>
           <span>Active: <strong className="text-[#0B3B2E]">{rowStats.active}</strong></span>
-          <span>Inactive: <strong className="text-[#FF8C00]">{rowStats.inactive}</strong></span>
+          <span>Inactive: <strong className="text-[#F85A00]">{rowStats.inactive}</strong></span>
         </div>
         {/* Mobile card list */}
         <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
@@ -450,7 +450,7 @@ const CarWashStaff = () => {
                       <button
                         type="button"
                         onClick={() => toggleExpanded(row._id)}
-                        className="text-[#0B3B2E] hover:text-[#FF8C00]"
+                        className="text-[#0B3B2E] hover:text-[#F85A00]"
                         title={expanded ? "Hide wallet" : "View wallet"}
                       >
                         {expanded ? <FaChevronDown /> : <FaChevronRight />}

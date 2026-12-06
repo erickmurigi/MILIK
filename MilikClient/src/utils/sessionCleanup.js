@@ -1,4 +1,6 @@
 import { disconnectSocket } from "./socketService";
+import { forgetAllTabs } from "./workspaceTabsStore";
+import { clearAllDirty } from "./unsavedChanges";
 
 const SESSION_KEYS = [
   "milik_token",
@@ -11,30 +13,19 @@ const SESSION_KEYS = [
   "milik-active-module",
   "milik_last_activity_at",
   "persist:root",
-];
-
-const SESSION_KEY_PREFIXES = [
-  "milik-workspace-tabs-",
-  "milik-active-tabs-by-workspace-",
-  "milik-open-modules-",
-  "milik-active-module-",
+  // a support "view as" session set aside — signing out ends it too (logout revokes both tokens)
+  "milik_view_as_return",
+  "milik_view_as",
 ];
 
 export const clearClientSessionStorage = () => {
   disconnectSocket();
+  // every company's open tabs and remembered page state (in memory and saved)
+  forgetAllTabs();
+  clearAllDirty();
 
   try {
-    const keysToRemove = new Set(SESSION_KEYS);
-
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (!key) continue;
-      if (SESSION_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) {
-        keysToRemove.add(key);
-      }
-    }
-
-    keysToRemove.forEach((key) => {
+    SESSION_KEYS.forEach((key) => {
       try {
         localStorage.removeItem(key);
       } catch (error) {
@@ -44,6 +35,13 @@ export const clearClientSessionStorage = () => {
   } catch (error) {
     console.warn("Failed to clear localStorage session keys", error);
   }
+
+  // the company switcher's "recent companies" (one list per user)
+  try {
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith("milik-recent-companies:"))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch { /* storage blocked */ }
 
   try {
     sessionStorage.clear();

@@ -56,9 +56,10 @@ router.get("/", async (_req, res, next) => {
     const clientIds = companies.map((c) => c.licence?.client).filter(Boolean);
     const contractIds = companies.map((c) => c.licence?.contract).filter(Boolean);
     const [seatRows, clients, contracts] = await Promise.all([
+      // same rule as assertSeatAvailable: one seat per user, in their home company
       User.aggregate([
-        { $match: { company: { $in: ids }, isActive: { $ne: false } } },
-        { $group: { _id: "$company", n: { $sum: 1 } } },
+        { $match: { isActive: { $ne: false }, isSystemAuditUser: { $ne: true }, isSystemAdmin: { $ne: true }, superAdminAccess: { $ne: true }, $or: [{ primaryCompany: { $in: ids } }, { primaryCompany: null, company: { $in: ids } }] } },
+        { $group: { _id: { $ifNull: ["$primaryCompany", "$company"] }, n: { $sum: 1 } } },
       ]),
       clientIds.length ? Client.find({ _id: { $in: clientIds } }).select("clientCode name").lean() : [],
       contractIds.length ? ClientContract.find({ _id: { $in: contractIds } }).select(CONTRACT_FIELDS).lean() : [],

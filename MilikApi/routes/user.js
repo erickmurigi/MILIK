@@ -8,10 +8,11 @@ import { verifyUser } from '../controllers/verifyToken.js';
 import { normalizeCompanyModules, serializeCompanyForClient } from '../utils/companyModules.js';
 import { buildTemporaryPassword, normalizeBoolean } from '../utils/onboardingAccess.js';
 import { sendUserOnboardingEmail } from '../utils/onboardingMailer.js';
-import { sanitizePermissionMap } from '../utils/accessMatrix.js';
+import { ACCESS_MATRIX, sanitizePermissionMap } from '../utils/accessMatrix.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
 import { escapeRegex } from '../utils/escapeRegex.js';
-import { hasCompanyActionPermission } from '../utils/permissionControl.js';
+import { getCompanyAssignment, getScopedPermissions, hasCompanyActionPermission } from '../utils/permissionControl.js';
+import { requireStepUp } from '../services/adminTwoFactorService.js';
 
 // Fields that decide what a user can reach. Only someone with the users.update right may change them;
 // a user editing their own profile keeps their access exactly as an administrator set it.
@@ -184,6 +185,58 @@ const ensureSharedCompanyAccess = async (requestUser, targetUser) => {
   return buildCompanyIds(targetUser.toObject ? targetUser.toObject() : targetUser).some((id) => canAccessCompany(authUser, id));
 };
 
+// Delete / lock / reset-password act on the whole account, so (like edit) a company admin may only
+// do them to users who belong to their company alone — never to someone who also works elsewhere.
+const ensureOwnsUserOutright = async (requestUser, targetUser) => {
+  if (isSystemAdmin(requestUser)) return true;
+  const authUser = await User.findById(userId(requestUser)).select('company').lean();
+  const ownCompanyId = String(authUser?.company || '');
+  const targetCompanyIds = buildCompanyIds(targetUser.toObject ? targetUser.toObject() : targetUser);
+  return Boolean(ownCompanyId) && targetCompanyIds.length > 0 && targetCompanyIds.every((id) => id === ownCompanyId);
+};
+const OTHER_COMPANY_MESSAGE = 'This user also works in another company. Only Milik Admin can change their account.';
+
+// Milik admins and company admins manage access freely. Anyone else holding users.create/update may
+// only hand out what they hold themselves, and may not touch admin-level accounts.
+const isAccessManager = (user = {}) => isSystemAdmin(user) || Boolean(user?.adminAccess);
+const isPrivilegedUser = (user = {}) => Boolean(user?.adminAccess || user?.setupAccess || user?.companySetupAccess || isSystemAdmin(user));
+const PRIVILEGED_TARGET_MESSAGE = 'Only a company admin can change an admin or setup account.';
+const ACCESS_RANK = { 'Not allowed': 0, 'View only': 1, 'Full access': 2 };
+const RANK_ACCESS = ['Not allowed', 'View only', 'Full access'];
+
+const capAssignmentsToCaller = (assignments = [], caller = {}, companyDocs = []) => {
+  if (isAccessManager(caller)) return assignments;
+  const companyById = new Map(companyDocs.map((c) => [String(c._id), c]));
+  return assignments.map((assignment) => {
+    const company = companyById.get(String(assignment.company)) || { _id: assignment.company };
+    const callerModules = getCompanyAssignment(caller, assignment.company)?.moduleAccess || caller.moduleAccess || {};
+    const moduleAccess = { ...assignment.moduleAccess };
+    Object.entries(moduleAccess).forEach(([key, level]) => {
+      if (!(level in ACCESS_RANK)) return;
+      const callerRank = ACCESS_RANK[callerModules[key]] ?? 0;
+      if (ACCESS_RANK[level] > callerRank) moduleAccess[key] = RANK_ACCESS[callerRank];
+    });
+    // Deny whatever the account would get (a ticked box, or its module level) that the caller can't do
+    // themselves. Only those keys are written, so the permission map — and the login token — stay small.
+    const permissions = { ...assignment.permissions };
+    const target = { company: assignment.company, companyAssignments: [{ company: assignment.company, moduleAccess, permissions }] };
+    for (const { resource, moduleKey, actions } of ACCESS_MATRIX) {
+      for (const action of actions) {
+        if (!hasCompanyActionPermission({ user: target, company, moduleKey, resource, action })) continue;
+        if (hasCompanyActionPermission({ user: caller, company, moduleKey, resource, action })) continue;
+        permissions[resource] = { ...(permissions[resource] || {}), [action]: false };
+      }
+    }
+    return { ...assignment, moduleAccess, permissions };
+  });
+};
+
+// Full user records (emails, phones, permission maps) need user-management rights. users.view has no
+// module, so hasCompanyActionPermission would default it to allowed — require an explicit grant.
+const canReadUserList = (user = {}, companyId) => isAccessManager(user)
+  || getScopedPermissions(user, companyId)?.users?.view === true
+  || ['create', 'update'].some((action) => hasCompanyActionPermission({ user, company: companyId, resource: 'users', action }));
+
 router.get('/', verifyUser, async (req, res) => {
   try {
     const { companyId, search: rawSearch, status = 'all', moduleKey = '', profile = '' } = req.query;
@@ -200,17 +253,24 @@ router.get('/', verifyUser, async (req, res) => {
 
     const requestedCompanyIds = companyId ? [String(companyId)] : accessibleIds;
 
-    if (!isSystemAdmin(req.user) && requestedCompanyIds.some((id) => !accessibleIds.includes(String(id)))) {
-      return res.status(403).json({ message: 'You do not have access to this company' });
+    if (!isSystemAdmin(req.user)) {
+      if (!requestedCompanyIds.length || requestedCompanyIds.some((id) => !accessibleIds.includes(String(id)))) {
+        return res.status(403).json({ message: 'You do not have access to this company' });
+      }
+      if (!requestedCompanyIds.every((id) => canReadUserList(req.user, id))) {
+        return res.status(403).json({ message: 'Permission denied for users.view' });
+      }
     }
 
+    // ObjectIds, not strings: the status-count aggregate below doesn't cast like find() does
+    const scopeIds = requestedCompanyIds.filter((id) => mongoose.Types.ObjectId.isValid(String(id))).map((id) => new mongoose.Types.ObjectId(String(id)));
     const query = requestedCompanyIds.length > 0
       ? {
           isSystemAuditUser: { $ne: true },
           $or: [
-            { company: { $in: requestedCompanyIds } },
-            { primaryCompany: { $in: requestedCompanyIds } },
-            { accessibleCompanies: { $in: requestedCompanyIds } },
+            { company: { $in: scopeIds } },
+            { primaryCompany: { $in: scopeIds } },
+            { accessibleCompanies: { $in: scopeIds } },
           ],
         }
       : { isSystemAuditUser: { $ne: true } };
@@ -248,13 +308,24 @@ router.get('/', verifyUser, async (req, res) => {
       : null;
 
     const listQuery = statusClause ? { ...query, $and: [...commonFilters, statusClause] } : query;
-    const lockedQuery = { ...query, $and: [...commonFilters, { locked: true }] };
+    const filteredQuery = commonFilters.length ? { ...query, $and: commonFilters } : query;
 
-    const [users, total, lockedTotal] = await Promise.all([
+    // status counts across the whole filtered set (every status tab), in the same round trip
+    const [users, total, statusRows] = await Promise.all([
       User.find(listQuery).sort({ createdAt: -1 }).skip((safePage - 1) * safeLimit).limit(safeLimit).lean(),
       User.countDocuments(listQuery),
-      User.countDocuments(lockedQuery),
+      User.aggregate([
+        { $match: filteredQuery },
+        { $group: {
+          _id: null,
+          all: { $sum: 1 },
+          locked: { $sum: { $cond: [{ $eq: ['$locked', true] }, 1, 0] } },
+          inactive: { $sum: { $cond: [{ $and: [{ $ne: ['$locked', true] }, { $eq: ['$isActive', false] }] }, 1, 0] } },
+        } },
+      ]),
     ]);
+    const { all = 0, locked: lockedTotal = 0, inactive = 0 } = statusRows[0] || {};
+    const statusCounts = { all, active: all - lockedTotal - inactive, locked: lockedTotal, inactive };
 
     // Collect all company IDs referenced across all users in one pass — batch to avoid N+1
     const flatIds = users.flatMap((u) => {
@@ -291,7 +362,61 @@ router.get('/', verifyUser, async (req, res) => {
       return { ...result, accessSummary: buildAccessSummary(result) };
     });
 
-    res.json({ users: serializedUsers, totalPages: Math.ceil(total / safeLimit), currentPage: safePage, total, lockedTotal });
+    res.json({ users: serializedUsers, totalPages: Math.ceil(total / safeLimit), currentPage: safePage, total, lockedTotal, statusCounts });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// System Admin: how many users each company has (a user counts once for every company they can open),
+// counted in the database instead of downloading every user to count them in the browser.
+router.get('/company-counts', verifyUser, async (req, res) => {
+  try {
+    if (!isSystemAdmin(req.user)) return res.status(403).json({ message: 'Only Milik admins can see user counts' });
+    const [rows, total] = await Promise.all([
+      User.aggregate([
+        { $match: { isSystemAuditUser: { $ne: true } } },
+        {
+          $project: {
+            ids: {
+              $setUnion: [
+                { $filter: { input: ['$company', '$primaryCompany'], cond: { $ne: ['$$this', null] } } },
+                { $ifNull: ['$accessibleCompanies', []] },
+                { $ifNull: ['$companyAssignments.company', []] },
+              ],
+            },
+          },
+        },
+        { $unwind: '$ids' },
+        { $group: { _id: '$ids', n: { $sum: 1 } } },
+      ]),
+      User.countDocuments({ isSystemAuditUser: { $ne: true } }),
+    ]);
+    res.json({ counts: Object.fromEntries(rows.map((r) => [String(r._id), r.n])), total });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// Names only, for "pick a person" fields (sales agents, account managers, portal links). Any user of
+// the company may read it — no emails/phones beyond the login email, no permission maps.
+router.get('/lookup', verifyUser, async (req, res) => {
+  try {
+    const companyId = String(req.query.companyId || req.user?.company || '');
+    if (!mongoose.Types.ObjectId.isValid(companyId)) return res.status(400).json({ message: 'companyId is required' });
+    if (!isSystemAdmin(req.user)) {
+      const authUser = await User.findById(userId(req.user)).select('company primaryCompany accessibleCompanies companyAssignments').lean();
+      if (!userAccessibleCompanyIds(authUser).includes(companyId)) return res.status(403).json({ message: 'You do not have access to this company' });
+    }
+    const users = await User.find({
+      isSystemAuditUser: { $ne: true },
+      $or: [{ company: companyId }, { primaryCompany: companyId }, { accessibleCompanies: companyId }],
+    })
+      .select('surname otherNames email profile locked isActive lastLogin')
+      .sort({ surname: 1, otherNames: 1 })
+      .limit(1000)
+      .lean();
+    res.json({ users });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -304,6 +429,10 @@ router.get('/:id', verifyUser, async (req, res) => {
 
     const shared = await ensureSharedCompanyAccess(req.user, user);
     if (!shared) return res.status(403).json({ message: 'You do not have access to this user' });
+    const isSelf = String(user._id) === userId(req.user);
+    if (!isSelf && !isSystemAdmin(req.user) && !buildCompanyIds(user.toObject()).some((id) => canReadUserList(req.user, id))) {
+      return res.status(403).json({ message: 'Permission denied for users.view' });
+    }
 
     const serialized = await serializeUser(user);
     res.json({ ...serialized, accessSummary: buildAccessSummary(serialized) });
@@ -312,7 +441,7 @@ router.get('/:id', verifyUser, async (req, res) => {
   }
 });
 
-router.post('/', verifyUser, async (req, res) => {
+router.post('/', verifyUser, requireStepUp, async (req, res) => {
   try {
     const normalizedEmail = String(req.body.email || '').toLowerCase().trim();
     if (!hasRequiredUserFields(req.body)) {
@@ -369,7 +498,11 @@ router.post('/', verifyUser, async (req, res) => {
 
     const mustChangePassword = normalizeBoolean(req.body.mustChangePassword, autoGeneratePassword);
     const shouldSendOnboardingEmail = normalizeBoolean(req.body.sendOnboardingEmail, autoGeneratePassword);
-    const companyAssignments = sanitizeAssignments(req.body.companyAssignments, companies, req.body.moduleAccess || {}, req.body.permissions || {});
+    const companyAssignments = capAssignmentsToCaller(
+      sanitizeAssignments(req.body.companyAssignments, companies, req.body.moduleAccess || {}, req.body.permissions || {}),
+      req.user,
+      companies
+    );
 
     // Explicit whitelist — never spread req.body directly to prevent mass assignment
     // of internal fields (locked, isActive, lastLogin, isSystemAuditUser, etc.)
@@ -478,7 +611,7 @@ router.post('/', verifyUser, async (req, res) => {
   }
 });
 
-router.put('/:id', verifyUser, async (req, res) => {
+router.put('/:id', verifyUser, requireStepUp, async (req, res) => {
   try {
     const existingUser = await User.findById(req.params.id);
     if (!existingUser) return res.status(404).json({ message: 'User not found' });
@@ -535,11 +668,30 @@ router.put('/:id', verifyUser, async (req, res) => {
     const canManageUsers = isSystemAdmin(req.user) || hasCompanyActionPermission({
       user: req.user, company: String(existingUser.company || authUser?.company || ''), resource: 'users', action: 'update',
     });
-    if (!canManageUsers) {
-      if (String(existingUser._id) !== userId(req.user)) {
-        return res.status(403).json({ message: 'Permission denied for users.update' });
-      }
-      ACCESS_FIELDS.forEach((key) => delete updatePayload[key]);
+    const isSelf = String(existingUser._id) === userId(req.user);
+    const manager = isAccessManager(req.user);
+    if (!canManageUsers && !isSelf) {
+      return res.status(403).json({ message: 'Permission denied for users.update' });
+    }
+    if (!manager) {
+      // Editing yourself never changes your own access; a non-admin user manager can't touch admin
+      // accounts, and whatever access they do give is capped to their own (capAssignmentsToCaller).
+      if (isSelf) ACCESS_FIELDS.forEach((key) => delete updatePayload[key]);
+      else if (isPrivilegedUser(existingUser)) return res.status(403).json({ message: PRIVILEGED_TARGET_MESSAGE });
+      delete updatePayload.permissions;
+      delete updatePayload.moduleAccess;
+      delete updatePayload.rights;
+    }
+
+    // Setting someone else's password directly would let the editor sign in as them: only admins may,
+    // and never on another admin's account (Reset password emails a temporary one instead).
+    if (body.password && !isSelf && (!manager || (!isSystemAdmin(req.user) && existingUser.adminAccess))) {
+      return res.status(403).json({ message: "Use Reset password to change this user's password." });
+    }
+
+    const reactivating = body.isActive !== undefined && normalizeBoolean(body.isActive, true) && existingUser.isActive === false;
+    if (body.isActive !== undefined && !isSelf && canManageUsers) {
+      updatePayload.isActive = normalizeBoolean(body.isActive, existingUser.isActive !== false);
     }
 
     // Remove undefined keys so Mongoose doesn't unset existing values
@@ -577,15 +729,30 @@ router.put('/:id', verifyUser, async (req, res) => {
       return res.status(400).json({ message: 'One or more selected companies were not found' });
     }
 
-    updatePayload.company = primaryCompany;
+    // A seat is taken in the user's home (primary) company: moving them in, or reactivating them, needs one.
+    const previousPrimary = String(existingUser.primaryCompany || existingUser.company || '');
+    if ((primaryCompany !== previousPrimary || reactivating) && updatePayload.isActive !== false) {
+      try {
+        await assertSeatAvailable(primaryCompany, 1, { excludeUserId: primaryCompany === previousPrimary && !reactivating ? existingUser._id : null });
+      } catch (seatErr) {
+        return res.status(seatErr.status || 409).json({ message: seatErr.message });
+      }
+    }
+
     updatePayload.primaryCompany = primaryCompany;
+    // `company` is the company they are working in right now (switchCompany moves it); only reset it
+    // when it no longer points at one they can open.
+    updatePayload.company = companyIds.includes(String(existingUser.company || '')) ? String(existingUser.company) : primaryCompany;
     updatePayload.accessibleCompanies = companyIds;
-    updatePayload.companyAssignments = sanitizeAssignments(
-      updatePayload.companyAssignments || existingUser.companyAssignments,
-      companies,
-      updatePayload.moduleAccess || existingUser.moduleAccess || {},
-      updatePayload.permissions || existingUser.permissions || {}
-    );
+    const assignmentsChanged = manager || body.companyAssignments !== undefined;
+    updatePayload.companyAssignments = assignmentsChanged
+      ? capAssignmentsToCaller(sanitizeAssignments(
+        updatePayload.companyAssignments || existingUser.companyAssignments,
+        companies,
+        updatePayload.moduleAccess || existingUser.moduleAccess || {},
+        updatePayload.permissions || existingUser.permissions || {}
+      ), req.user, companies)
+      : sanitizeAssignments(existingUser.companyAssignments, companies, existingUser.moduleAccess || {}, existingUser.permissions || {});
 
     // Revoke this user's already-issued tokens the instant their rights/company scope actually
     // change (verifyToken.js rejects any token issued before this stamp) — but only when one of
@@ -595,7 +762,7 @@ router.put('/:id', verifyUser, async (req, res) => {
       'companyAssignments', 'moduleAccess', 'permissions', 'rights',
       'adminAccess', 'setupAccess', 'companySetupAccess', 'primaryCompany', 'accessibleCompanies',
     ];
-    if (RIGHTS_FIELDS.some((key) => body[key] !== undefined)) {
+    if (RIGHTS_FIELDS.some((key) => body[key] !== undefined) || updatePayload.isActive === false) {
       updatePayload.permissionsChangedAt = new Date();
     }
 
@@ -629,7 +796,7 @@ router.put('/:id', verifyUser, async (req, res) => {
   }
 });
 
-router.delete('/:id', verifyUser, async (req, res) => {
+router.delete('/:id', verifyUser, requireStepUp, async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
     if (!user || user.isSystemAuditUser) return res.status(404).json({ message: 'User not found' });
@@ -642,6 +809,8 @@ router.delete('/:id', verifyUser, async (req, res) => {
 
     const shared = await ensureSharedCompanyAccess(req.user, user);
     if (!shared) return res.status(403).json({ message: 'You do not have access to this user' });
+    if (!(await ensureOwnsUserOutright(req.user, user))) return res.status(403).json({ message: OTHER_COMPANY_MESSAGE });
+    if (!isAccessManager(req.user) && isPrivilegedUser(user)) return res.status(403).json({ message: PRIVILEGED_TARGET_MESSAGE });
 
     await User.findByIdAndDelete(req.params.id);
     const name = `${user.surname || ''} ${user.otherNames || ''}`.trim() || user.email;
@@ -663,7 +832,7 @@ router.delete('/:id', verifyUser, async (req, res) => {
   }
 });
 
-router.patch('/:id/toggle-lock', verifyUser, async (req, res) => {
+router.patch('/:id/toggle-lock', verifyUser, requireStepUp, async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
     if (!user || user.isSystemAuditUser) return res.status(404).json({ message: 'User not found' });
@@ -676,8 +845,11 @@ router.patch('/:id/toggle-lock', verifyUser, async (req, res) => {
 
     const shared = await ensureSharedCompanyAccess(req.user, user);
     if (!shared) return res.status(403).json({ message: 'You do not have access to this user' });
+    if (!(await ensureOwnsUserOutright(req.user, user))) return res.status(403).json({ message: OTHER_COMPANY_MESSAGE });
+    if (!isAccessManager(req.user) && isPrivilegedUser(user)) return res.status(403).json({ message: PRIVILEGED_TARGET_MESSAGE });
 
     user.locked = !user.locked;
+    if (user.locked) user.permissionsChangedAt = new Date(); // ends their open sessions now, not at next login
     await user.save();
     await logAuditEvent({
       req,
@@ -697,7 +869,7 @@ router.patch('/:id/toggle-lock', verifyUser, async (req, res) => {
   }
 });
 
-router.post('/:id/reset-password', verifyUser, async (req, res) => {
+router.post('/:id/reset-password', verifyUser, requireStepUp, async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
     if (!user || user.isSystemAuditUser) return res.status(404).json({ message: 'User not found' });
@@ -707,6 +879,8 @@ router.post('/:id/reset-password', verifyUser, async (req, res) => {
 
     const shared = await ensureSharedCompanyAccess(req.user, user);
     if (!shared) return res.status(403).json({ message: 'You do not have access to this user' });
+    if (!(await ensureOwnsUserOutright(req.user, user))) return res.status(403).json({ message: OTHER_COMPANY_MESSAGE });
+    if (!isAccessManager(req.user) && isPrivilegedUser(user)) return res.status(403).json({ message: PRIVILEGED_TARGET_MESSAGE });
 
     const company = await Company.findById(user.primaryCompany || user.company).select(COMPANY_SELECT).lean();
     const tempPassword = buildTemporaryPassword(user.email);

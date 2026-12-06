@@ -62,7 +62,7 @@ const InvLowStock = () => {
             <button
               type="button"
               onClick={() => navigate("/inventory/purchase-orders")}
-              className="inline-flex h-7 items-center gap-1.5 bg-[#FF8C00] px-2.5 text-[10px] font-bold text-white hover:bg-[#E67E00]"
+              className="inline-flex h-7 items-center gap-1.5 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]"
             >
               <FaFileInvoice className="text-[9px]" /> Create PO
             </button>

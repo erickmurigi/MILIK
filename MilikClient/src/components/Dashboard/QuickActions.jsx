@@ -40,7 +40,7 @@ const QuickActions = ({ summary, isLandlord }) => {
             >
               <Icon className="shrink-0 text-xs text-[#0B3B2E]" />
               <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700" title={label}>{label}</span>
-              <span className={`shrink-0 text-xs font-extrabold tabular-nums ${count > 0 ? 'text-[#C8511A]' : 'text-slate-400'}`}>{count ?? '…'}</span>
+              <span className={`shrink-0 text-xs font-extrabold tabular-nums ${count > 0 ? 'text-[#F85A00]' : 'text-slate-400'}`}>{count ?? '…'}</span>
               <FaArrowRight size={9} className="shrink-0 text-slate-300" />
             </button>
           );

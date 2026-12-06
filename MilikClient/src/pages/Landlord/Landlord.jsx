@@ -54,8 +54,8 @@ const emptyFilters = {
 
 const MILIK_GREEN = "bg-[#0B3B2E]"; // deep MILIK-ish green
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
-const MILIK_ORANGE = "bg-[#FF8C00]";
-const MILIK_ORANGE_HOVER = "hover:bg-[#e67e00]";
+const MILIK_ORANGE = "bg-[#F85A00]";
+const MILIK_ORANGE_HOVER = "hover:bg-[#D94E00]";
 
 
 // Module-scope — pure function, no component state needed

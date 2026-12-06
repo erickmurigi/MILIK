@@ -2,7 +2,7 @@ import React from "react";
 
 const STAT_TONES = {
   green:  "bg-[#0B3B2E] border-[#0B3B2E]",
-  orange: "bg-[#C8511A] border-[#C8511A]",
+  orange: "bg-[#F85A00] border-[#F85A00]",
   slate:  "bg-slate-700 border-slate-700",
   red:    "bg-rose-700 border-rose-700",
   blue:   "bg-blue-700 border-blue-700",
@@ -40,7 +40,7 @@ const DashboardCard = ({ title, right, children, className = "" }) => (
 
 /** The "View All →" link that sits in a card header. */
 export const DashboardLinkButton = ({ onClick, children = "View All →" }) => (
-  <button type="button" onClick={onClick} className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#FF8C00]">
+  <button type="button" onClick={onClick} className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#F85A00]">
     {children}
   </button>
 );

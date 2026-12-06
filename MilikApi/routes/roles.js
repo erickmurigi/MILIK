@@ -6,15 +6,28 @@ import { resolveBusinessIdOrThrow } from "../utils/requestContext.js";
 import { sanitizePermissionMap } from "../utils/accessMatrix.js";
 import { sanitizeModuleAccess, enabledModuleAccessDefaults } from "./user.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
+import { hasCompanyActionPermission, getAccessibleCompanyIds, getScopedPermissions } from "../utils/permissionControl.js";
 
 const router = express.Router();
 
 const currentUserId = (req) => String(req?.user?._id || req?.user?.id || "");
 
+// Every role's full permission map is readable here, so only people who manage access may list them:
+// system admins, company admin/setup users (Company Settings > Roles), and holders of users.create /
+// users.update (the role picker in Add/Edit User) or an explicit users.view grant. users.view counts
+// only when explicitly granted — unscoped resources default "view" to allowed, which is too loose here.
+export const canReadRoles = (user, business) => {
+  const can = (resource, action) => hasCompanyActionPermission({ user, company: business, resource, action });
+  if (can("companySettings", "view") || can("users", "create") || can("users", "update")) return true;
+  return getAccessibleCompanyIds(user).includes(String(business))
+    && sanitizePermissionMap(getScopedPermissions(user, business)).users?.view === true;
+};
+
 // GET /api/roles
 router.get("/", verifyUser, async (req, res, next) => {
   try {
     const business = resolveBusinessIdOrThrow(req, "roles");
+    if (!canReadRoles(req.user, business)) return res.status(403).json({ message: "You don't have permission to view roles" });
     const { includeInactive } = req.query;
     const query = { business };
     if (!includeInactive) query.isActive = true;

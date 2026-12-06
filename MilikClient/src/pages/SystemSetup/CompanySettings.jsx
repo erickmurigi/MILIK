@@ -938,7 +938,7 @@ const StatusPill = ({ active, on = "Active", off = "Inactive" }) => (
 // Small header button for a section (sits on the green header bar)
 const HeaderButton = ({ children, onClick, disabled = false, variant = "solid" }) => (
   <button type="button" onClick={onClick} disabled={disabled}
-    className={`inline-flex h-6 items-center gap-1 px-2.5 text-[10px] font-bold disabled:opacity-50 ${variant === "solid" ? "bg-[#FF8C00] text-white hover:bg-[#E67E00]" : "border border-white/30 text-white hover:bg-white/10"}`}>
+    className={`inline-flex h-6 items-center gap-1 px-2.5 text-[10px] font-bold disabled:opacity-50 ${variant === "solid" ? "bg-[#F85A00] text-white hover:bg-[#D94E00]" : "border border-white/30 text-white hover:bg-white/10"}`}>
     {children}
   </button>
 );
@@ -955,7 +955,7 @@ const Input = ({ className = "", ...props }) => (
 const ActionButton = ({ children, onClick, variant = "default", disabled = false }) => {
   const classes = {
     default: "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
-    primary: "border-transparent bg-[#FF8C00] text-white hover:bg-[#E67E00]",
+    primary: "border-transparent bg-[#F85A00] text-white hover:bg-[#D94E00]",
     subtle: "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100",
     danger: "border-red-200 bg-red-50 text-red-700 hover:bg-red-100",
   };
@@ -4190,7 +4190,7 @@ const CompanySettings = () => {
         <div className="flex items-center justify-between gap-3 border border-amber-200 bg-amber-50 px-3 py-2">
           <span className="text-[11px] font-semibold text-amber-700">You have unsaved changes</span>
           <button onClick={saveInvPOSSettings} disabled={savingInvPOS}
-            className="inline-flex items-center gap-1.5 bg-[#FF8C00] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#E67E00] disabled:opacity-60">
+            className="inline-flex items-center gap-1.5 bg-[#F85A00] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#D94E00] disabled:opacity-60">
             {savingInvPOS ? <Spinner size="sm" /> : <FaSave />} Save Changes
           </button>
         </div>

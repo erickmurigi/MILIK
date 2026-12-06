@@ -25,6 +25,8 @@ import {
   sendTestSms,
 } from '../../redux/apiCalls';
 import StatusBadge from '../common/StatusBadge';
+import { MAX_RECIPIENTS_PER_SEND, RECIPIENT_LIMIT_MESSAGE } from './sendLimits';
+import { countSmsInfo, smsSegmentProgress } from '../../utils/smsSegments';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -38,26 +40,6 @@ const RECIPIENT_STATUS_MAP = {
   sent:    'border-emerald-200 bg-emerald-50 text-emerald-700',
   blocked: 'border-red-200 bg-red-50 text-red-700',
   failed:  'border-red-200 bg-red-50 text-red-700',
-};
-
-const countSmsInfo = (text = '') => {
-  if (!text) return { chars: 0, segments: 0, remaining: 160, encoding: 'GSM-7' };
-  // \x00-\x7F is the full ASCII range, deliberately — anything outside it needs Unicode SMS encoding.
-  // eslint-disable-next-line no-control-regex
-  const isUnicode = /[^\x00-\x7F]/.test(text);
-  const maxSingle = isUnicode ? 70 : 160;
-  const maxMulti  = isUnicode ? 67 : 153;
-  const len = text.length;
-  const segments = len <= maxSingle ? 1 : Math.ceil(len / maxMulti);
-  const remaining = segments === 1 ? maxSingle - len : segments * maxMulti - len;
-  return { chars: len, segments, remaining, encoding: isUnicode ? 'Unicode' : 'GSM-7' };
-};
-
-const smsSegmentProgress = (info) => {
-  const maxPerSeg = info.segments === 1
-    ? (info.encoding === 'Unicode' ? 70 : 160)
-    : (info.encoding === 'Unicode' ? 67 : 153);
-  return Math.min(100, Math.round(((maxPerSeg - info.remaining) / maxPerSeg) * 100));
 };
 
 const fmtDateTime = (value) => {
@@ -124,10 +106,15 @@ const CommunicationComposerModal = ({
   const [historyFilter,  setHistoryFilter]  = useState('all');
 
   const prevPreviewKey = useRef('');
+  // what was last sent (channel/template/recipients/text): Send stays off until one of them changes,
+  // so a second click can't message everyone again or queue a second background job
+  const [sentKey, setSentKey] = useState('');
+  const currentSendKey = `${activeChannel}::${selectedTemplateKey}::${normalizedIds.join(',')}::${customBody}`;
 
   useEffect(() => {
     if (!open) return;
     setActiveTab('compose');
+    setSentKey(''); // a fresh opening may send again
     setActiveChannel(defaultChannel);
     setSelectedTemplateKey('');
     setCustomBody('');
@@ -161,7 +148,9 @@ const CommunicationComposerModal = ({
       }
     })();
     return () => { mounted = false; };
-  }, [open, businessId, contextType, allowedChannels, defaultChannel]);
+    // joined: parents pass a fresh inline array each render, which refetched templates and reset the channel
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, businessId, contextType, allowedChannels.join(','), defaultChannel]);
 
   const templatesForChannel = useMemo(() => channels?.[activeChannel]?.templates || [], [channels, activeChannel]);
   const profileStatus = channels?.[activeChannel]?.profileStatus || null;
@@ -205,22 +194,18 @@ const CommunicationComposerModal = ({
     return parts.length ? `${parts.join(' · ')}.` : 'See recipient details below for why.';
   }, [preview, activeChannel]);
 
-  useEffect(() => {
-    if (!open || !selectedTemplateKey) return;
-    const key = `${activeChannel}::${selectedTemplateKey}::${normalizedIds.join(',')}`;
-    if (prevPreviewKey.current === key) return;
-    prevPreviewKey.current = key;
-    handlePreview();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, selectedTemplateKey, activeChannel]);
-
-  const handlePreview = async () => {
+  const handlePreview = async (body = customBody) => {
     if (!businessId || !contextType || !activeChannel || !selectedTemplateKey) {
       toast.warning('Choose a template first.');
       return;
     }
     if (!normalizedIds.length) {
       toast.warning('Select at least one record before previewing.');
+      return;
+    }
+    if (normalizedIds.length > MAX_RECIPIENTS_PER_SEND) {
+      setPreview(null);
+      toast.error(RECIPIENT_LIMIT_MESSAGE);
       return;
     }
     try {
@@ -231,7 +216,7 @@ const CommunicationComposerModal = ({
         channel: activeChannel,
         templateKey: selectedTemplateKey,
         recordIds: normalizedIds,
-        customBody: customBody || undefined,
+        customBody: body || undefined,
       });
       setPreview(res);
     } catch (err) {
@@ -242,10 +227,24 @@ const CommunicationComposerModal = ({
     }
   };
 
+  useEffect(() => {
+    if (!open || !selectedTemplateKey) return;
+    const key = `${activeChannel}::${selectedTemplateKey}::${normalizedIds.join(',')}`;
+    if (prevPreviewKey.current === key) return;
+    prevPreviewKey.current = key;
+    // this runs in the same commit that loads the new template's body into customBody, so the
+    // customBody state here is still the previous template's — preview the new template's own text
+    const tpl = templatesForChannel.find((t) => t.key === selectedTemplateKey);
+    handlePreview(tpl ? (tpl.messageBody || tpl.body || '') : customBody);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, selectedTemplateKey, activeChannel]);
+
   const handleSend = async () => {
     if (!selectedTemplateKey) { toast.warning('Choose a template first.'); return; }
+    if (normalizedIds.length > MAX_RECIPIENTS_PER_SEND) { toast.error(RECIPIENT_LIMIT_MESSAGE); return; }
     try {
       setSending(true);
+      const attemptKey = currentSendKey;
       const res = await sendCommunicationMessage({
         business: businessId,
         contextType,
@@ -255,6 +254,7 @@ const CommunicationComposerModal = ({
         customBody: customBody || undefined,
       });
       // 202 = queued for background delivery (bulk sends > 10 recipients)
+      setSentKey(attemptKey);
       if (res?.queued) {
         toast.success(`${res.message || `Sending to ${res.count} recipients in the background.`} Check the communication log for delivery status.`);
         if (typeof onSent === 'function') onSent(res);
@@ -303,11 +303,11 @@ const CommunicationComposerModal = ({
     if (!businessId) return;
     setHistoryLoading(true);
     try {
-      const logs = await getSmsLogs(businessId, {
+      const res = await getSmsLogs(businessId, {
         limit:   50,
         channel: historyFilter !== 'all' ? historyFilter : undefined,
       });
-      setHistoryLogs(Array.isArray(logs) ? logs : []);
+      setHistoryLogs(res?.logs || []);
     } catch {
       setHistoryLogs([]);
     } finally {
@@ -327,6 +327,7 @@ const CommunicationComposerModal = ({
   const sentCount      = preview?.summary?.sentCount;
   const hasSendResults = sentCount !== undefined;
   const previews       = preview?.previews || [];
+  const overLimit       = normalizedIds.length > MAX_RECIPIENTS_PER_SEND;
   const multiChannel    = allowedChannels.filter((c) => ['sms', 'email'].includes(c)).length > 1;
 
   return (
@@ -563,6 +564,9 @@ const CommunicationComposerModal = ({
 
               {/* actions — directly under the content (not force-pushed to the panel's full
                   height), since channels like email have nothing further to fill that gap with */}
+              {overLimit && (
+                <p className="mx-3 mt-2 border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700">{RECIPIENT_LIMIT_MESSAGE}</p>
+              )}
               <div className="flex gap-2 px-3 py-2.5">
                 <button
                   type="button"
@@ -576,7 +580,7 @@ const CommunicationComposerModal = ({
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={sending || previewLoading || !preview || sendableCount === 0}
+                  disabled={sending || previewLoading || !preview || sendableCount === 0 || sentKey === currentSendKey || overLimit}
                   className="flex flex-1 items-center justify-center gap-1.5 bg-[#0B3B2E] px-2 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <FaPaperPlane size={10} />

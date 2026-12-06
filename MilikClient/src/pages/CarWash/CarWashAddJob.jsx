@@ -1307,7 +1307,7 @@ const CarWashAddJob = () => {
                     )}
                   </label>
                   <input
-                    className={`${inputClass} ${isVoucherJob ? "border-orange-400 focus:border-[#FF8C00] focus:ring-orange-400/20" : ""}`}
+                    className={`${inputClass} ${isVoucherJob ? "border-orange-400 focus:border-[#F85A00] focus:ring-orange-400/20" : ""}`}
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder={isVoucherJob ? "Customer's phone — SMS sent here" : "Captured from M-Pesa on payment"}
@@ -1859,7 +1859,7 @@ const CarWashAddJob = () => {
                     <input
                       id="voucher-chk"
                       type="checkbox"
-                      className="h-3.5 w-3.5 accent-[#FF8C00]"
+                      className="h-3.5 w-3.5 accent-[#F85A00]"
                       checked={isVoucherJob}
                       onChange={(e) => {
                         setIsVoucherJob(e.target.checked);

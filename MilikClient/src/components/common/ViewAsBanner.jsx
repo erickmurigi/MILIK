@@ -42,7 +42,7 @@ export default function ViewAsBanner() {
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-0 z-[9999] flex justify-center">
-      <div className="pointer-events-auto flex items-center gap-2 bg-[#FF8C00] px-3 py-1 text-[11px] font-bold text-white shadow-md">
+      <div className="pointer-events-auto flex items-center gap-2 bg-[#F85A00] px-3 py-1 text-[11px] font-bold text-white shadow-md">
         <FaEye />
         <span>
           Viewing as {info.name}{info.email ? ` (${info.email})` : ""} · read-only · {minutesLeft} min left

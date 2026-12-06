@@ -34,13 +34,18 @@ const SmsLogSchema = new mongoose.Schema(
     error: { type: String, trim: true, default: '' },
     recordId: { type: String, trim: true, default: '' },
     isTest: { type: Boolean, default: false },
+    // never attempted (blocked by missing data, no address, duplicate recipient) — not resendable
+    blocked: { type: Boolean, default: false },
     sentAt: { type: Date, default: Date.now, index: true },
   },
   { timestamps: true }
 );
 
-SmsLogSchema.index({ business: 1, sentAt: -1 });
-SmsLogSchema.index({ business: 1, channel: 1, sentAt: -1 });
+// Log lists sort by { sentAt: -1, createdAt: -1 }: both keys are in the index so a page is read
+// straight off it instead of sorting every matching log in memory.
+SmsLogSchema.index({ business: 1, sentAt: -1, createdAt: -1 });
+SmsLogSchema.index({ business: 1, channel: 1, sentAt: -1, createdAt: -1 });
+SmsLogSchema.index({ business: 1, channel: 1, status: 1, sentAt: -1, createdAt: -1 });
 SmsLogSchema.index({ business: 1, status: 1, sentAt: -1 });
 SmsLogSchema.index({ business: 1, contextType: 1, recordId: 1, status: 1 });
 

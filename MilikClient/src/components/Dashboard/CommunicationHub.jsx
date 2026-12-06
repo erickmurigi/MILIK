@@ -63,7 +63,7 @@ const CommunicationHub = ({ darkMode }) => {
     try {
       const [smsRes, emailRes] = await Promise.allSettled([
         adminRequests.get(`/communications/sms-logs?business=${businessId}&limit=20&channel=sms`),
-        adminRequests.get(`/communications/sms-logs?business=${businessId}&limit=20&channel=email`),
+        adminRequests.get(`/communications/email-logs?business=${businessId}&limit=20`),
       ]);
       setLogs({
         sms: smsRes.status === "fulfilled" ? (smsRes.value?.data?.logs || smsRes.value?.data || []) : [],

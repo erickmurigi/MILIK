@@ -288,7 +288,9 @@ const fetchDetail = async (id) => {
 const ClientDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { canEdit, canCreate } = useClientsAccess();
+  const { canEdit, can } = useClientsAccess();
+  const canReceipt = can('create', 'clientReceipts');
+  const canHold = can('manage', 'clientCollections');
   const cached = detailCache.peek(id);
   const [client, setClient] = useState(cached?.client || null);
   const [summary, setSummary] = useState(cached?.summary || null);
@@ -378,12 +380,12 @@ const ClientDetail = () => {
           </p>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-1">
-          {canCreate && <ListToolbar.Button icon={FaReceipt} onClick={() => navigate(`/clients/receipts/new?clientId=${id}`)}>Record Receipt</ListToolbar.Button>}
+          {canReceipt && <ListToolbar.Button icon={FaReceipt} onClick={() => navigate(`/clients/receipts/new?clientId=${id}`)}>Record Receipt</ListToolbar.Button>}
           <ListToolbar.Button variant="outline" icon={FaPrint} onClick={() => setTab('statement')}>Statement</ListToolbar.Button>
           <ListToolbar.Button variant="outline" icon={FaSms} onClick={() => setModal('sms')}>SMS</ListToolbar.Button>
           <ListToolbar.Button variant="outline" icon={FaEnvelope} disabled={!primaryEmail} onClick={() => { window.location.href = `mailto:${primaryEmail}`; }}>Email</ListToolbar.Button>
           {canEdit && <ListToolbar.Button variant="outline" icon={FaEdit} onClick={goEdit}>Edit</ListToolbar.Button>}
-          {canEdit && (
+          {canHold && (
             client.creditHold
               ? <ListToolbar.Button variant="outlineOk" icon={FaLockOpen} onClick={() => setModal('release')}>Release hold</ListToolbar.Button>
               : <ListToolbar.Button variant="outline" icon={FaLock} onClick={() => setModal('hold')}>Credit hold</ListToolbar.Button>
@@ -401,7 +403,7 @@ const ClientDetail = () => {
           label="Unapplied credit"
           value={`KES ${money(s.unappliedCredit)}`}
           sub={s.unappliedCredit > 0 && s.openInvoices > 0 ? 'Click to apply' : `Net ${money(s.netBalance)}`}
-          onClick={s.unappliedCredit > 0 && s.openInvoices > 0 && canEdit ? () => setModal('apply') : undefined}
+          onClick={s.unappliedCredit > 0 && s.openInvoices > 0 && canReceipt ? () => setModal('apply') : undefined}
         />
         <Kpi label="Credit used" value={usedPct != null ? `${usedPct}%` : 'No limit'} sub={s.creditLimit ? `of KES ${money(s.creditLimit)}` : ''}>
           {usedPct != null && (
@@ -425,8 +427,8 @@ const ClientDetail = () => {
             <ListToolbar>
               <Chip>Unapplied: KES {money(s.unappliedCredit)}</Chip>
               <ListToolbar.Divider />
-              {canEdit && s.unappliedCredit > 0 && s.openInvoices > 0 && <ListToolbar.Button variant="outline" onClick={() => setModal('apply')}>Apply credit</ListToolbar.Button>}
-              {canCreate && <ListToolbar.Button icon={FaReceipt} onClick={() => navigate(`/clients/receipts/new?clientId=${id}`)}>Record Receipt</ListToolbar.Button>}
+              {canReceipt && s.unappliedCredit > 0 && s.openInvoices > 0 && <ListToolbar.Button variant="outline" onClick={() => setModal('apply')}>Apply credit</ListToolbar.Button>}
+              {canReceipt && <ListToolbar.Button icon={FaReceipt} onClick={() => navigate(`/clients/receipts/new?clientId=${id}`)}>Record Receipt</ListToolbar.Button>}
             </ListToolbar>
             <ClientReceiptsTable params={{ clientId: id, includeReversed: 'true' }} showClient={false} reloadKey={receiptsReload} onChanged={load} />
           </>

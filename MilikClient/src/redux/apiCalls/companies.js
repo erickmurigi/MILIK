@@ -13,9 +13,6 @@ import {
   updateCompanyStart,
   updateCompanySuccess,
   updateCompanyFailure,
-  deleteCompanyStart,
-  deleteCompanySuccess,
-  deleteCompanyFailure,
 } from "../companiesRedux";
 
 // Helper to transform wizard data to backend format
@@ -88,24 +85,6 @@ export const updateCompany = (id, companyData) => async (dispatch) => {
     return res.data;
   } catch (err) {
     dispatch(updateCompanyFailure());
-    throw err;
-  }
-};
-
-// DELETE company by ID
-export const deleteCompany = (id) => async (dispatch) => {
-  dispatch(deleteCompanyStart());
-  try {
-    const res = await adminRequests.delete(`/companies/${id}`);
-    if (res.data?.archived) {
-      // Company has active data — backend archived it instead of deleting
-      dispatch(updateCompanySuccess({ id, company: res.data.company }));
-    } else {
-      dispatch(deleteCompanySuccess(id));
-    }
-    return res.data;
-  } catch (err) {
-    dispatch(deleteCompanyFailure());
     throw err;
   }
 };

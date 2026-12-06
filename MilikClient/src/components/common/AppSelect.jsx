@@ -167,18 +167,6 @@ const AppSelect = ({
     el?.scrollIntoView({ block: "nearest" });
   }, [highlightedIndex]);
 
-  const handleTriggerKeyDown = (e) => {
-    if (disabled) return;
-    if (!open) {
-      if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(e.key)) {
-        e.preventDefault();
-        openDropdown();
-      }
-      return;
-    }
-    handleListKeyDown(e);
-  };
-
   const handleListKeyDown = (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -198,6 +186,18 @@ const AppSelect = ({
       e.preventDefault();
       selectOption(filtered[highlightedIndex]);
     }
+  };
+
+  const handleTriggerKeyDown = (e) => {
+    if (disabled) return;
+    if (!open) {
+      if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(e.key)) {
+        e.preventDefault();
+        openDropdown();
+      }
+      return;
+    }
+    handleListKeyDown(e);
   };
 
   const heightCls = compact ? "h-[22px] text-[11px]" : size === "sm" ? "h-7 text-xs" : "h-9 text-sm";

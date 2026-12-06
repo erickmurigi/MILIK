@@ -89,16 +89,22 @@ export const STATUS_TONES = {
 };
 
 // ─── Session / permissions ───────────────────────────────────────────────────
-export const useClientsAccess = () => {
+// `resource` is the backend's client* permission key for the page (see modules/clients/routes/*.js);
+// canCreate/canEdit/canDelete apply to it, `can(action, otherResource)` checks anything else.
+export const useClientsAccess = (resource = 'clientRecords') => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
-  return useMemo(() => ({
-    company,
-    businessId: company?._id || '',
-    canCreate: hasCompanyPermission(user, company, 'clients', 'create', 'clients'),
-    canEdit: hasCompanyPermission(user, company, 'clients', 'edit', 'clients'),
-    canDelete: hasCompanyPermission(user, company, 'clients', 'delete', 'clients'),
-  }), [user, company]);
+  return useMemo(() => {
+    const can = (action, res = resource) => hasCompanyPermission(user, company, res, action, 'clients');
+    return {
+      company,
+      businessId: company?._id || '',
+      can,
+      canCreate: can('create'),
+      canEdit: can('update'),
+      canDelete: can('delete'),
+    };
+  }, [user, company, resource]);
 };
 
 // ─── Module-level caches (survive tab unmount/remount) ───────────────────────

@@ -34,8 +34,8 @@ export const isViewAsActive = () => Boolean(readJson(RETURN_KEY));
  * admin's session aside, signs the browser in as that user and reloads into their workspace.
  * `signIn(data)` stores a signed-in response in redux (completeLogin).
  */
-export const startViewAsSession = async ({ userId, returnPath, signIn, flush }) => {
-  const res = await adminRequests.post("/view-as/start", { userId });
+export const startViewAsSession = async ({ userId, reason = "", returnPath, signIn, flush }) => {
+  const res = await adminRequests.post("/view-as/start", { userId, reason: String(reason).trim().slice(0, 300) });
   localStorage.setItem(RETURN_KEY, JSON.stringify({
     token: localStorage.getItem("milik_token"),
     user: localStorage.getItem("milik_user"),

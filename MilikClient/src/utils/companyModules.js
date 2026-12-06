@@ -132,26 +132,6 @@ export const isPropertyManagerCompany = (company = {}) =>
   normalizeCompanyOperatingMode(company?.companyMode || company?.operatingMode || company?.mode) ===
   COMPANY_OPERATING_MODES.PROPERTY_MANAGER;
 
-export const normalizeCompanyEntity = (company = null) => {
-  if (!company || typeof company !== 'object') return company;
-
-  const modules = normalizeCompanyModules(company);
-
-  return {
-    ...company,
-    companyMode: normalizeCompanyOperatingMode(company?.companyMode || company?.operatingMode || company?.mode),
-    modules,
-    enabledModules: Object.keys(modules).filter((key) => modules[key]),
-  };
-};
-
-export const normalizeCompanyCollection = (companies = []) =>
-  (Array.isArray(companies) ? companies : []).map((company) => normalizeCompanyEntity(company));
-
-export const applyCompanyModeBaseModules = (modules = {}, companyMode = '') => ({
-  ...normalizeCompanyModules(modules),
-});
-
 export const MODULE_LABELS = {
   propertyManagement:  'Property Management',
   accounts:            'Accounting',
@@ -230,6 +210,26 @@ export const normalizeCompanyModules = (companyOrModules = {}) => {
 
   return normalized;
 };
+
+export const normalizeCompanyEntity = (company = null) => {
+  if (!company || typeof company !== 'object') return company;
+
+  const modules = normalizeCompanyModules(company);
+
+  return {
+    ...company,
+    companyMode: normalizeCompanyOperatingMode(company?.companyMode || company?.operatingMode || company?.mode),
+    modules,
+    enabledModules: Object.keys(modules).filter((key) => modules[key]),
+  };
+};
+
+export const normalizeCompanyCollection = (companies = []) =>
+  (Array.isArray(companies) ? companies : []).map((company) => normalizeCompanyEntity(company));
+
+export const applyCompanyModeBaseModules = (modules = {}, companyMode = '') => ({
+  ...normalizeCompanyModules(modules),
+});
 
 export const hasCompanyModule = (company, moduleKey) => {
   if (!moduleKey) return true;

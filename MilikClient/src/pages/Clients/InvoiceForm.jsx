@@ -46,7 +46,7 @@ const InvoiceForm = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canSave = hasCompanyPermission(user, company, 'clients', id ? 'edit' : 'create', 'clients');
+  const canSave = hasCompanyPermission(user, company, 'clientInvoices', id ? 'edit' : 'create', 'clients');
 
   const { clients, options: clientOptions } = useBillingClients(businessId);
   const incomeOptions = useIncomeAccounts(businessId);

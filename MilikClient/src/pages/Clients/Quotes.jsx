@@ -26,8 +26,8 @@ const Quotes = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canCreate = hasCompanyPermission(user, company, 'clients', 'create', 'clients');
-  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit', 'clients');
+  const canCreate = hasCompanyPermission(user, company, 'clientQuotes', 'create', 'clients');
+  const canEdit = hasCompanyPermission(user, company, 'clientQuotes', 'edit', 'clients');
   const { options: clientOptions } = useBillingClients(businessId);
 
   const [searchInput, setSearchInput] = useTabState('/clients/quotes:searchInput', '');

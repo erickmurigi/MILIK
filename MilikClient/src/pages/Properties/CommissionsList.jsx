@@ -19,7 +19,7 @@ import { useChangeEffect } from "../../hooks/useChangeEffect";
 const MILIK_GREEN = "#0B3B2E";
 const MILIK_GREEN_BG = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
-const MILIK_ORANGE = "#FF8C00";
+const MILIK_ORANGE = "#F85A00";
 
 const CommissionsList = () => {
   const confirm = useConfirm();

@@ -28,21 +28,23 @@ const viewOnlyClerk = async (company, permissions = {}) => {
 };
 
 describe("route guard at the /api mount", () => {
-  it("now actually enforces writes: a View-only clerk cannot delete or reverse a receipt", async () => {
+  // /api/rent-payments and /api/payment-vouchers are selfChecked now (their routes check the exact right
+  // the editor grants), so the guard is exercised here on chart-of-accounts, which it still judges.
+  it("now actually enforces writes: a View-only clerk cannot delete or edit a ledger account", async () => {
     const company = await createTestCompany();
     const clerk = await viewOnlyClerk(company);
-    const del = await run({ user: clerk, company, method: "DELETE", path: "/rent-payments/64b000000000000000000001" });
-    const rev = await run({ user: clerk, company, method: "PUT", path: "/rent-payments/reverse/64b000000000000000000001" });
-    expect(del).toMatchObject({ denied: true, status: 403, message: expect.stringMatching(/receipts\.delete/) });
-    expect(rev).toMatchObject({ denied: true, message: expect.stringMatching(/receipts\.reverse/) });
+    const del = await run({ user: clerk, company, method: "DELETE", path: "/chart-of-accounts/64b000000000000000000001" });
+    const upd = await run({ user: clerk, company, method: "PUT", path: "/chart-of-accounts/64b000000000000000000001" });
+    expect(del).toMatchObject({ denied: true, status: 403, message: expect.stringMatching(/chartOfAccounts\.delete/) });
+    expect(upd).toMatchObject({ denied: true, message: expect.stringMatching(/chartOfAccounts\.update/) });
   });
 
   it("allows the write once the specific right is ticked, and an admin always", async () => {
     const company = await createTestCompany();
-    const clerk = await viewOnlyClerk(company, { receipts: { delete: true } });
+    const clerk = await viewOnlyClerk(company, { chartOfAccounts: { delete: true } });
     const admin = await createTestUser({ company });
-    expect(await run({ user: clerk, company, method: "DELETE", path: "/rent-payments/64b000000000000000000001" })).toEqual({ denied: false });
-    expect(await run({ user: admin, company, method: "DELETE", path: "/rent-payments/64b000000000000000000001" })).toEqual({ denied: false });
+    expect(await run({ user: clerk, company, method: "DELETE", path: "/chart-of-accounts/64b000000000000000000001" })).toEqual({ denied: false });
+    expect(await run({ user: admin, company, method: "DELETE", path: "/chart-of-accounts/64b000000000000000000001" })).toEqual({ denied: false });
   });
 
   it("leaves reads alone for now", async () => {
@@ -51,11 +53,11 @@ describe("route guard at the /api mount", () => {
     expect(await run({ user: clerk, company, method: "GET", path: "/rent-payments" })).toEqual({ denied: false });
   });
 
-  it("reads the action from after the prefix: deleting a payment voucher needs .delete, not .process", async () => {
+  it("leaves selfChecked prefixes to the route's own check (receipts, payment vouchers)", async () => {
     const company = await createTestCompany();
     const clerk = await viewOnlyClerk(company);
-    const res = await run({ user: clerk, company, method: "DELETE", path: "/payment-vouchers/64b000000000000000000001" });
-    expect(res.message).toMatch(/paymentVouchers\.delete/);
+    expect(await run({ user: clerk, company, method: "DELETE", path: "/rent-payments/64b000000000000000000001" })).toEqual({ denied: false });
+    expect(await run({ user: clerk, company, method: "DELETE", path: "/payment-vouchers/64b000000000000000000001" })).toEqual({ denied: false });
   });
 
   it("lets anyone save their own profile but nobody else's", async () => {

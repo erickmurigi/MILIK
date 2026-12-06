@@ -90,7 +90,7 @@ export default function TwoFactorStep({ email, mode, challengeToken, onSignedIn,
 
   return (
     <div>
-      <div className="flex items-center gap-2 text-[#FF8C00]">
+      <div className="flex items-center gap-2 text-[#F85A00]">
         <FaShieldAlt />
         <p className="text-xs font-bold uppercase tracking-[0.22em]">Milik admin security</p>
       </div>
@@ -155,7 +155,7 @@ export default function TwoFactorStep({ email, mode, challengeToken, onSignedIn,
           <div className="flex items-center justify-between text-sm font-bold">
             <button type="button" onClick={onCancel} className="text-slate-500 hover:text-[#0B3B2E]">Back</button>
             {mode === 'verify' && (
-              <button type="button" onClick={() => { setUseRecovery((v) => !v); setCode(''); setError(''); }} className="text-[#0B3B2E] hover:text-[#FF8C00]">
+              <button type="button" onClick={() => { setUseRecovery((v) => !v); setCode(''); setError(''); }} className="text-[#0B3B2E] hover:text-[#F85A00]">
                 {useRecovery ? 'Use authenticator code' : 'Lost your phone? Use a recovery code'}
               </button>
             )}

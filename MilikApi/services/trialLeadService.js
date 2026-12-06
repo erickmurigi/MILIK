@@ -19,6 +19,9 @@ const MODULE_LABELS = {
   car_wash: "Car Wash",
   human_resources: "HR & Payroll",
   inventory_pos: "Inventory & POS",
+  accounting: "Accounting",
+  client_billing: "Client Billing",
+  listings: "Listings",
 };
 const ROLE_LABELS = { property_manager: "Property manager", landlord: "Landlord" };
 
@@ -67,6 +70,53 @@ const appendNote = (lead, note) =>
     { $set: { notes: [lead.notes, note].filter(Boolean).join("\n\n").slice(0, 5000), nextFollowUpDate: new Date() } }
   );
 
+// One request → one lead. Returns "created", "merged" or null (nothing to do).
+const syncOneTrial = async ({ trial, business, resubmitted, stageValues }) => {
+  const when = new Date(trial.updatedAt || trial.createdAt || Date.now()).toLocaleDateString("en-GB");
+  if (trial.saleLead) {
+    // already a lead: only a fresh resubmission is worth a note
+    if (!resubmitted) return null;
+    const lead = await SaleLead.findOne({ _id: trial.saleLead, business });
+    if (!lead) return null;
+    await appendNote(lead, `Requested a trial again on ${when}.${wantedModules(trial) ? ` Interested in: ${wantedModules(trial)}.` : ""}`);
+    return "merged";
+  }
+
+  const existing = await findExistingLead(business, trial);
+  if (existing) {
+    await appendNote(existing, `Website trial request on ${when}.\n${describeRequest(trial)}`);
+    await TrialRequest.updateOne({ _id: trial._id, $or: [{ saleLead: null }, { saleLead: { $exists: false } }] }, { $set: { saleLead: existing._id } });
+    return "merged";
+  }
+
+  const leadNumber = await generateSequentialNumber(SaleLead, business, "LDR");
+  const stage = stageFor(trial.status, stageValues);
+  const lead = await SaleLead.create({
+    business,
+    leadNumber,
+    fullName: trial.name || trial.company || trial.email,
+    phone: trial.phone || "",
+    email: trial.email || "",
+    source: WEBSITE_TRIAL_SOURCE,
+    status: stage,
+    customerType: ROLE_LABELS[trial.role] || "",
+    purchaseRequirements: wantedModules(trial),
+    notes: describeRequest(trial),
+    // a new request gets a same-day follow-up; an old expired demo needs one too
+    nextFollowUpDate: stage === "new" || trial.status === "demo_expired" ? new Date() : null,
+  });
+  // claim the request; if another sync got there first, drop this copy
+  const claim = await TrialRequest.updateOne(
+    { _id: trial._id, $or: [{ saleLead: null }, { saleLead: { $exists: false } }] },
+    { $set: { saleLead: lead._id } }
+  );
+  if (!claim.modifiedCount) {
+    await SaleLead.deleteOne({ _id: lead._id });
+    return null;
+  }
+  return "created";
+};
+
 /**
  * Links website requests to Sales CRM leads in the licence provider company.
  * trialIds: limit to these requests (a fresh submission); omitted = every request not yet linked.
@@ -86,54 +136,17 @@ export const syncTrialRequestsToLeads = async ({ trialIds = null, resubmitted = 
 
   let created = 0;
   let merged = 0;
+  let failed = 0;
+  // one bad request is logged and skipped, it doesn't stop the rest of the batch
   for (const trial of trials) {
-    const when = new Date(trial.updatedAt || trial.createdAt || Date.now()).toLocaleDateString("en-GB");
-    if (trial.saleLead) {
-      // already a lead: only a fresh resubmission is worth a note
-      if (resubmitted) {
-        const lead = await SaleLead.findOne({ _id: trial.saleLead, business });
-        if (lead) {
-          await appendNote(lead, `Requested a trial again on ${when}.${wantedModules(trial) ? ` Interested in: ${wantedModules(trial)}.` : ""}`);
-          merged += 1;
-        }
-      }
-      continue;
+    try {
+      const result = await syncOneTrial({ trial, business, resubmitted, stageValues });
+      if (result === "created") created += 1;
+      else if (result === "merged") merged += 1;
+    } catch (err) {
+      failed += 1;
+      console.error(`[trial-leads] sync failed for trial request ${trial._id}:`, err?.message || err);
     }
-
-    const existing = await findExistingLead(business, trial);
-    if (existing) {
-      await appendNote(existing, `Website trial request on ${when}.\n${describeRequest(trial)}`);
-      await TrialRequest.updateOne({ _id: trial._id, $or: [{ saleLead: null }, { saleLead: { $exists: false } }] }, { $set: { saleLead: existing._id } });
-      merged += 1;
-      continue;
-    }
-
-    const leadNumber = await generateSequentialNumber(SaleLead, business, "LDR");
-    const stage = stageFor(trial.status, stageValues);
-    const lead = await SaleLead.create({
-      business,
-      leadNumber,
-      fullName: trial.name || trial.company || trial.email,
-      phone: trial.phone || "",
-      email: trial.email || "",
-      source: WEBSITE_TRIAL_SOURCE,
-      status: stage,
-      customerType: ROLE_LABELS[trial.role] || "",
-      purchaseRequirements: wantedModules(trial),
-      notes: describeRequest(trial),
-      // a new request gets a same-day follow-up; an old expired demo needs one too
-      nextFollowUpDate: stage === "new" || trial.status === "demo_expired" ? new Date() : null,
-    });
-    // claim the request; if another sync got there first, drop this copy
-    const claim = await TrialRequest.updateOne(
-      { _id: trial._id, $or: [{ saleLead: null }, { saleLead: { $exists: false } }] },
-      { $set: { saleLead: lead._id } }
-    );
-    if (!claim.modifiedCount) {
-      await SaleLead.deleteOne({ _id: lead._id });
-      continue;
-    }
-    created += 1;
   }
-  return { created, merged };
+  return failed ? { created, merged, failed } : { created, merged };
 };

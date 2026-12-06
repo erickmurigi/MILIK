@@ -80,8 +80,8 @@ import MilikTable from "../../components/common/MilikTable";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
-const MILIK_ORANGE = "bg-[#FF8C00]";
-const MILIK_ORANGE_HOVER = "hover:bg-[#e67e00]";
+const MILIK_ORANGE = "bg-[#F85A00]";
+const MILIK_ORANGE_HOVER = "hover:bg-[#D94E00]";
 
 // Company-wide ACTIVE invoices are only needed inside the receipt form (balance + deposit
 // prepayment option), so they load when the form opens and are reused for 30s across opens.

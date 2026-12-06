@@ -285,6 +285,11 @@ TenantSchema.index({ additionalUnits: 1 });
 TenantSchema.index({ business: 1, additionalUnits: 1, status: 1 });
 TenantSchema.index({ business: 1, moveInDate: -1 });
 TenantSchema.index({ business: 1, createdAt: -1 });
+// Activity log's "unit transfers" feed: indexes only tenants that have ever moved unit.
+TenantSchema.index(
+  { business: 1, updatedAt: -1 },
+  { partialFilterExpression: { "unitTransferHistory.0": { $exists: true } } }
+);
 TenantSchema.index({ business: 1, balance: 1 });
 
 const isTenantPlaceholder = (v) => {

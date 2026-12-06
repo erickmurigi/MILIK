@@ -83,8 +83,8 @@ const CreditNotes = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canReverse = hasCompanyPermission(user, company, 'clients', 'reverse', 'clients');
-  const canCreate = hasCompanyPermission(user, company, 'clients', 'create', 'clients');
+  const canReverse = hasCompanyPermission(user, company, 'clientCreditNotes', 'reverse', 'clients');
+  const canCreate = hasCompanyPermission(user, company, 'clientCreditNotes', 'create', 'clients');
   const { clients, options: clientOptions } = useBillingClients(businessId);
 
   const [searchInput, setSearchInput] = useTabState('/clients/notes:searchInput', '');

@@ -55,7 +55,8 @@ const TopList = ({ rows, valueKey, tone, onOpen, empty }) => {
 
 const ClientsDashboard = () => {
   const navigate = useNavigate();
-  const { businessId, canCreate } = useClientsAccess();
+  const { businessId, canCreate, can } = useClientsAccess();
+  const canReceipt = can('create', 'clientReceipts');
   const [period, setPeriod] = useTabState('/clients/dashboard:period', 'month');
   const range = useMemo(() => periodRange(period), [period]);
   const key = `${businessId}:${range.from}:${range.to}`;
@@ -100,7 +101,7 @@ const ClientsDashboard = () => {
         <ListToolbar.Button variant="outline" onClick={() => navigate('/clients/reports/ar-aging')}>AR aging</ListToolbar.Button>
         <ListToolbar.Button variant="outline" onClick={() => navigate('/clients/collections')}>Collections</ListToolbar.Button>
         <ListToolbar.Divider />
-        {canCreate && <ListToolbar.Button variant="outline" icon={FaReceipt} onClick={() => navigate('/clients/receipts/new')}>Record Receipt</ListToolbar.Button>}
+        {canReceipt && <ListToolbar.Button variant="outline" icon={FaReceipt} onClick={() => navigate('/clients/receipts/new')}>Record Receipt</ListToolbar.Button>}
         {canCreate && <ListToolbar.Button icon={FaPlus} onClick={() => navigate('/clients/new')}>New Client</ListToolbar.Button>}
       </ListToolbar>
 

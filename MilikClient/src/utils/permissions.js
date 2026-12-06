@@ -42,10 +42,10 @@ const ACTION_ALIASES = {
   reclassify: 'update',
 };
 
-export const normalizeAction = (action = 'view') => {
-  const text = String(action || 'view').toLowerCase();
-  return ACTION_ALIASES[text] || text;
-};
+// Same normalization as the server's normalizeKey: strip non-alphanumerics, lowercase.
+const normalizeKey = (value = '') => String(value || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+export const normalizeAction = (action = 'view') => ACTION_ALIASES[normalizeKey(action)] || normalizeKey(action) || 'view';
 
 const resolveCompanyId = (company) => String(company?._id || company || '');
 
@@ -57,7 +57,10 @@ const getAssignment = (user = {}, currentCompany = null) => {
   ) || null;
 };
 
-const getPermissionValue = (permissions = {}, resource, action) => {
+// rawAction: the action as the page names it ("post", "import"). Saved permission maps keep that
+// exact name, but normalizeAction maps it to an alias ("process", "create") — check the raw name
+// first, as the server does (permissionControl.js getPermissionValue).
+const getPermissionValue = (permissions = {}, resource, action, rawAction = action) => {
   if (!permissions || typeof permissions !== 'object') return undefined;
   const keys = [
     `${resource}.${action}`,
@@ -65,12 +68,16 @@ const getPermissionValue = (permissions = {}, resource, action) => {
     `${resource}_${action}`,
     `${action}_${resource}`,
     `${action}:${resource}`,
+    `${action}.${resource}`,
+    `${resource}${action}`,
   ];
   for (const key of keys) {
     if (Object.prototype.hasOwnProperty.call(permissions, key)) return permissions[key];
   }
   if (permissions?.[resource] && typeof permissions[resource] === 'object') {
-    return permissions[resource][action];
+    const nested = permissions[resource];
+    if (rawAction && Object.prototype.hasOwnProperty.call(nested, rawAction)) return nested[rawAction];
+    if (Object.prototype.hasOwnProperty.call(nested, action)) return nested[action];
   }
   const legacyKeys = LEGACY_PERMISSION_ALIASES?.[resource]?.[action] || [];
   for (const key of legacyKeys) {
@@ -95,6 +102,32 @@ const MODULE_ACCESS_MAP = {
   assetValuation: 'assetValuation',
   pos: 'inventory',
   carwash: 'carwash',
+};
+
+const ACCESS_VALUES = ['not allowed', 'view only', 'full access'];
+
+// Per module key, like the server's getUserModuleAccessLevel: the company assignment's value when it is a
+// real level, else the user-level one — not "the whole assignment map or the whole user map".
+const resolveModuleLevel = (user, assignment, moduleKey) => {
+  const key = MODULE_ACCESS_MAP[moduleKey] || moduleKey;
+  const scoped = String(assignment?.moduleAccess?.[key] || '').trim().toLowerCase();
+  if (ACCESS_VALUES.includes(scoped)) return scoped;
+  const own = String(user?.moduleAccess?.[key] || '').trim().toLowerCase();
+  return ACCESS_VALUES.includes(own) ? own : '';
+};
+
+// Mirrors the server's hasModuleAccess floor (checked before any explicit grant): a module switched off
+// for the company, or set to "Not allowed" for this user (company admins excepted), denies everything in
+// it. Only judged when the company object actually carries its module map (a bare id can't tell).
+const moduleFloorAllows = (user, assignment, currentCompany, moduleKey) => {
+  const modules = currentCompany && typeof currentCompany === 'object' ? currentCompany.modules : null;
+  if (modules && typeof modules === 'object' && Object.prototype.hasOwnProperty.call(modules, moduleKey)) {
+    const raw = modules[moduleKey];
+    const enabled = raw && typeof raw === 'object' ? raw.enabled !== false : raw !== false && raw !== 'false';
+    if (!enabled) return false;
+  }
+  if (user?.adminAccess) return true;
+  return resolveModuleLevel(user, assignment, moduleKey) !== 'not allowed';
 };
 
 const checkModuleAccess = (moduleAccess = {}, moduleKey, normalizedAction) => {
@@ -125,21 +158,29 @@ export const hasCompanyPermission = (
   }
 
   const assignment = getAssignment(user, currentCompany);
+  if (moduleKey && !Array.isArray(moduleKey) && !moduleFloorAllows(user, assignment, currentCompany, moduleKey)) return false;
   const permissions = assignment?.permissions || user?.permissions || {};
-  const explicit = getPermissionValue(permissions, resource, normalizedAction);
+  const explicit = getPermissionValue(permissions, resource, normalizedAction, String(action || ''));
   if (explicit === true) return true;
 
   if (user?.adminAccess) return true;
 
-  const moduleAccess = assignment?.moduleAccess || user?.moduleAccess || {};
+  // An explicit "no" wins over a module-level grant, exactly as the server decides — otherwise the page
+  // shows a button the server then refuses.
+  if (explicit === false) return false;
 
-  // Full access at module level overrides any explicit false from unset granular permissions
-  if (moduleKey && !Array.isArray(moduleKey)) {
-    const accessText = String(moduleAccess?.[MODULE_ACCESS_MAP[moduleKey] || moduleKey] || '').toLowerCase();
-    if (accessText === 'full access') return true;
+  // users.lock with nothing explicitly set follows users.update — same as the server.
+  if (resource === 'users' && normalizedAction === 'lock') {
+    return hasCompanyPermission(user, currentCompany, 'users', 'update', moduleKey);
   }
 
-  if (explicit === false) return false;
+  const moduleAccess = assignment?.moduleAccess || user?.moduleAccess || {};
+
+  if (moduleKey && !Array.isArray(moduleKey)) {
+    const level = resolveModuleLevel(user, assignment, moduleKey);
+    if (normalizedAction === 'view' || normalizedAction === 'export') return level === 'view only' || level === 'full access';
+    return level === 'full access';
+  }
 
   // Accept moduleKey as string or string[].
   // String[]: user must have access through at least one of the listed modules (OR semantics).

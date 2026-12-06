@@ -60,7 +60,7 @@ const BillingRun = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canRun = hasCompanyPermission(user, company, 'clients', 'process', 'clients');
+  const canRun = hasCompanyPermission(user, company, 'clientBilling', 'process', 'clients');
   const { clients, options: clientOptions } = useBillingClients(businessId);
   const { settings, loaded: settingsLoaded } = useBillingSettings();
 

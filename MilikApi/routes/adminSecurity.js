@@ -8,7 +8,7 @@ import { isSystemAdminUser } from "../utils/permissionControl.js";
 import { createError } from "../utils/error.js";
 import AdminSecurity from "../models/AdminSecurity.js";
 import {
-  isTwoFactorEnforced, getAdminSecurity, isEnrolled, consumeSecondFactor, grantStepUp, requireStepUp,
+  isTwoFactorEnforced, getAdminSecurity, isEnrolled, consumeSecondFactor, grantStepUp, hasActiveStepUp, requireStepUp,
   regenerateRecoveryCodes, resetTwoFactor, STEP_UP_MINUTES,
 } from "../services/adminTwoFactorService.js";
 
@@ -42,7 +42,7 @@ router.get("/", async (req, res, next) => {
       enabledAt: doc?.enabledAt || null,
       email: req.user.email,
       recoveryCodesLeft: (doc?.recoveryCodes || []).filter((c) => !c.usedAt).length,
-      stepUpUntil: doc?.stepUpUntil && new Date(doc.stepUpUntil).getTime() > now ? doc.stepUpUntil : null,
+      stepUpUntil: hasActiveStepUp(doc, req.user, now) ? doc.stepUpUntil : null,
       devices: (doc?.trustedDevices || [])
         .filter((d) => new Date(d.expiresAt).getTime() > now)
         .sort((a, b) => new Date(b.lastUsedAt) - new Date(a.lastUsedAt))
@@ -68,7 +68,7 @@ router.post("/step-up", stepUpLimiter, async (req, res, next) => {
       await auditAdminSecurity(req, doc.email, "auth.2fa_failed", `Wrong code confirming an admin action (${doc.email})`, "important");
       return next(createError(401, "That code didn't match. Try the newest code in your app."));
     }
-    const until = await grantStepUp(doc);
+    const until = await grantStepUp(doc, req.user);
     if (used === "recovery") {
       await auditAdminSecurity(req, doc.email, "auth.2fa_recovery_used", `${doc.email} confirmed an admin action with a recovery code`, "critical");
     }
@@ -92,6 +92,7 @@ router.post("/recovery-codes", requireStepUp, async (req, res, next) => {
 
 router.delete("/devices/:deviceId", async (req, res, next) => {
   try {
+    if (!/^[a-f0-9]{24}$/i.test(String(req.params.deviceId))) return next(createError(400, "Unknown device."));
     const result = await AdminSecurity.updateOne(
       { email: String(req.user.email || "").toLowerCase() },
       { $pull: { trustedDevices: { _id: req.params.deviceId } } }

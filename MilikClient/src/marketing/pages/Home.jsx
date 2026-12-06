@@ -189,7 +189,7 @@ function Home() {
         return (
           <>
             {cameFromListings && (
-              <div className="border-b border-[#FF8C00]/30 bg-[#FF8C00]/10">
+              <div className="border-b border-[#F85A00]/30 bg-[#F85A00]/10">
                 <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 py-3 text-center sm:flex-row sm:px-6 sm:text-left lg:px-8">
                   <p className="text-sm font-bold text-[#0B3B2E]">
                     Coming from Milik Listings — tell us about your properties below and we'll set you up to list vacant units.
@@ -202,12 +202,12 @@ function Home() {
             <section className="relative overflow-hidden bg-[#0B3B2E]">
               <svg aria-hidden className="pointer-events-none absolute -left-20 -top-20 h-96 w-96 opacity-60" viewBox="0 0 360 360" fill="none">
                 <rect x="0" y="0" width="220" height="220" stroke="white" strokeOpacity="0.06" strokeWidth="16" />
-                <rect x="110" y="90" width="180" height="180" stroke="#FF8C00" strokeOpacity="0.12" strokeWidth="12" />
+                <rect x="110" y="90" width="180" height="180" stroke="#F85A00" strokeOpacity="0.12" strokeWidth="12" />
               </svg>
 
               <div className="relative mx-auto grid max-w-[90rem] gap-10 px-4 py-12 sm:px-6 lg:grid-cols-[1.5fr_0.85fr_0.55fr] lg:items-start lg:gap-8 lg:px-8 lg:py-16">
                 <div>
-                  <div className="inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] text-[#FF8C00]">
+                  <div className="inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] text-[#F85A00]">
                     Own every part of your business.
                   </div>
                   <h1 className="mt-4 text-3xl font-extrabold leading-[1.1] tracking-tight text-white sm:text-4xl lg:text-[2.75rem]">
@@ -221,7 +221,7 @@ function Home() {
                     <button
                       type="button"
                       onClick={() => openDemo()}
-                      className="inline-flex items-center gap-2 border border-[#FF8C00] bg-[#FF8C00] px-6 py-3.5 text-sm font-bold text-white shadow-[0_10px_24px_-8px_rgba(255,140,0,0.55)] transition hover:bg-[#e67e00]"
+                      className="inline-flex items-center gap-2 border border-[#F85A00] bg-[#F85A00] px-6 py-3.5 text-sm font-bold text-white shadow-[0_10px_24px_-8px_rgba(248, 90, 0,0.55)] transition hover:bg-[#D94E00]"
                     >
                       Book a Free Demo <FaArrowRight />
                     </button>
@@ -250,7 +250,7 @@ function Home() {
                       <Link
                         key={p.key}
                         to={p.href}
-                        className="flex items-center gap-2 border border-white/15 bg-white/5 px-3.5 py-3 text-xs font-bold text-white/85 transition hover:border-[#FF8C00]/50 hover:bg-white/10 hover:text-[#FF8C00]"
+                        className="flex items-center gap-2 border border-white/15 bg-white/5 px-3.5 py-3 text-xs font-bold text-white/85 transition hover:border-[#F85A00]/50 hover:bg-white/10 hover:text-[#F85A00]"
                       >
                         <Icon className="flex-shrink-0 text-xs" /> {p.title}
                       </Link>
@@ -381,7 +381,7 @@ function Home() {
                           onClick={() => openDemo([p.key])}
                           className={`mt-4 inline-flex items-center justify-center gap-2 border px-4 py-2.5 text-xs font-bold uppercase tracking-[0.12em] transition ${
                             p.featured
-                              ? "border-[#FF8C00] bg-[#FF8C00] text-white hover:bg-[#e67e00]"
+                              ? "border-[#F85A00] bg-[#F85A00] text-white hover:bg-[#D94E00]"
                               : "border-[#0B3B2E] text-[#0B3B2E] hover:bg-[#0B3B2E] hover:text-white"
                           }`}
                         >
@@ -395,7 +395,7 @@ function Home() {
                 <div className="mt-10 border border-slate-800 bg-slate-900 p-6 text-white sm:p-8">
                   <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
                     <div>
-                      <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Car Wash · HR · Inventory & POS · Property Sales</p>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Car Wash · HR · Inventory & POS · Property Sales</p>
                       <h3 className="mt-2 text-lg font-extrabold sm:text-xl">Need pricing for another module? Talk to us.</h3>
                       <p className="mt-2 max-w-xl text-sm leading-6 text-white/75">Each module is priced per business based on size, usage and whether you're bundling multiple modules — same-day response.</p>
                     </div>
@@ -450,7 +450,7 @@ function Home() {
             <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
               <div className="grid gap-8 border border-[#0B3B2E] bg-[#0B3B2E] p-8 text-white lg:grid-cols-[1.1fr_0.9fr] lg:items-start lg:p-12">
                 <div>
-                  <p className="inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">
+                  <p className="inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">
                     Included with Property Management
                   </p>
                   <h2 className="mt-4 text-2xl font-extrabold leading-tight sm:text-3xl">Your vacant units, seen by renters searching right now.</h2>
@@ -458,16 +458,16 @@ function Home() {
                     Every property manager and landlord on Milik can publish vacant units to Milik Listings — a dedicated rental search site — at no extra cost. More people search for a place to rent every day than search for property management software, so your units get found without extra marketing spend.
                   </p>
                   <ul className="mt-5 space-y-2 text-sm text-white/85">
-                    <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#FF8C00]" /> Toggle a unit public and it's live — no separate setup</li>
-                    <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#FF8C00]" /> Inquiries land as leads in your dashboard, not lost DMs</li>
-                    <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#FF8C00]" /> A verified badge builds renter trust over informal listings</li>
+                    <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#F85A00]" /> Toggle a unit public and it's live — no separate setup</li>
+                    <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#F85A00]" /> Inquiries land as leads in your dashboard, not lost DMs</li>
+                    <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#F85A00]" /> A verified badge builds renter trust over informal listings</li>
                   </ul>
                   <div className="mt-6 flex flex-wrap gap-3">
                     <a
                       href={LISTINGS_SITE_URL}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 border border-[#FF8C00] bg-[#FF8C00] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#e67e00]"
+                      className="inline-flex items-center gap-2 border border-[#F85A00] bg-[#F85A00] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#D94E00]"
                     >
                       Browse Live Listings <FaArrowRight />
                     </a>
@@ -485,7 +485,7 @@ function Home() {
                   {LISTING_SAMPLES.map((row) => (
                     <div key={row.title} className="flex items-center justify-between gap-3 px-4 py-3.5">
                       <span className="text-xs font-semibold text-white/90">{row.title}</span>
-                      <span className="text-xs font-extrabold text-[#FF8C00]">{row.price}</span>
+                      <span className="text-xs font-extrabold text-[#F85A00]">{row.price}</span>
                     </div>
                   ))}
                   <div className="px-4 py-3.5 text-center text-[10px] font-bold uppercase tracking-[0.18em] text-white/50">
@@ -499,7 +499,7 @@ function Home() {
             <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
               <div className="relative overflow-hidden border border-[#0B3B2E] bg-[#0B3B2E] p-8 sm:p-12">
                 <svg aria-hidden className="pointer-events-none absolute -right-16 -top-16 hidden h-72 w-72 opacity-50 sm:block" viewBox="0 0 300 300" fill="none">
-                  <rect x="20" y="20" width="170" height="170" stroke="#FF8C00" strokeOpacity="0.18" strokeWidth="12" />
+                  <rect x="20" y="20" width="170" height="170" stroke="#F85A00" strokeOpacity="0.18" strokeWidth="12" />
                   <rect x="90" y="90" width="150" height="150" stroke="white" strokeOpacity="0.08" strokeWidth="10" />
                 </svg>
                 <div className="relative grid gap-6 lg:grid-cols-[1fr_auto] lg:items-center">
@@ -514,7 +514,7 @@ function Home() {
                     <button
                       type="button"
                       onClick={() => openDemo()}
-                      className="inline-flex items-center justify-center gap-2 border border-[#FF8C00] bg-[#FF8C00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#e67e00]"
+                      className="inline-flex items-center justify-center gap-2 border border-[#F85A00] bg-[#F85A00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#D94E00]"
                     >
                       Book a Free Demo <FaArrowRight />
                     </button>

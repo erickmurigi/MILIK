@@ -2,7 +2,7 @@
 // Inside a <thead>: <TableProgressBar colSpan={n} />. Elsewhere (div tables, cards): <TableProgressBar />.
 const Bar = () => (
   <div className="milik-table-progress h-0.5 w-full overflow-hidden bg-[#0B3B2E]/15">
-    <div className="h-full w-1/3 bg-[#FF8C00]" />
+    <div className="h-full w-1/3 bg-[#F85A00]" />
   </div>
 );
 

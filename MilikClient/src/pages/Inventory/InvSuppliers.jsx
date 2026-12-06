@@ -162,7 +162,7 @@ const InvSuppliers = () => {
                 className="inline-flex h-7 items-center gap-1 border border-slate-300 bg-white px-2.5 text-[10px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
                 <FaSyncAlt className={backfilling ? "animate-spin" : ""} /> Sync AP Accounts
               </button>
-              <button type="button" onClick={openAdd} className="inline-flex h-7 items-center gap-1 bg-[#FF8C00] px-2.5 text-[10px] font-bold text-white hover:bg-[#E67E00]">
+              <button type="button" onClick={openAdd} className="inline-flex h-7 items-center gap-1 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]">
                 <FaPlus /> New Supplier
               </button>
             </div>

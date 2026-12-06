@@ -43,7 +43,7 @@ export default function SolutionPage() {
                 <button
                   type="button"
                   onClick={() => openDemo()}
-                  className="inline-flex items-center gap-2 border border-[#FF8C00] bg-[#FF8C00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#e67e00]"
+                  className="inline-flex items-center gap-2 border border-[#F85A00] bg-[#F85A00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#D94E00]"
                 >
                   Book a Free Demo <FaArrowRight />
                 </button>
@@ -137,7 +137,7 @@ export default function SolutionPage() {
                 <button
                   type="button"
                   onClick={() => openDemo()}
-                  className="inline-flex items-center justify-center gap-2 border border-[#FF8C00] bg-[#FF8C00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#e67e00]"
+                  className="inline-flex items-center justify-center gap-2 border border-[#F85A00] bg-[#F85A00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#D94E00]"
                 >
                   Book a Free Demo <FaArrowRight />
                 </button>

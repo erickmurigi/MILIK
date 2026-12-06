@@ -14,7 +14,7 @@ import { printTabularList } from "../../utils/printList";
 import { formatMoney } from "../../utils/money";
 
 const MILIK_GREEN = "#0B3B2E";
-const MILIK_ORANGE = "#FF8C00";
+const MILIK_ORANGE = "#F85A00";
 const MILIK_RED = "#DC2626";
 
 const todayString = () => new Date().toISOString().split("T")[0];
@@ -393,7 +393,7 @@ const TrialBalanceReport = () => {
                 </ListToolbar.Button>
                 <ListToolbar.Button
                   variant="outline"
-                  className="border-[#FF8C00] text-[#FF8C00] hover:bg-orange-50"
+                  className="border-[#F85A00] text-[#F85A00] hover:bg-orange-50"
                   onClick={handleExportCSV}
                   disabled={!canExportReports}
                   title={canExportReports ? "Export to CSV" : "No permission"}

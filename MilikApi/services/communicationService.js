@@ -6,9 +6,9 @@ import SaleBuyer from '../modules/propertySale/models/SaleBuyer.js';
 import SaleAgent from '../modules/propertySale/models/SaleAgent.js';
 import InvSupplier from '../modules/inventory/models/InvSupplier.js';
 import Landlord from '../models/Landlord.js';
-import { generateStatementPdf } from './statementPdfService.js';
-import { generateInvoicePdf } from './invoicePdfService.js';
-import { generateReceiptPdf } from './receiptPdfService.js';
+import { generateStatementPdf, loadStatementsForPdf } from './statementPdfService.js';
+import { generateInvoicePdf, loadInvoicesForPdf } from './invoicePdfService.js';
+import { generateReceiptPdf, loadReceiptsForPdf } from './receiptPdfService.js';
 import { generateManagementFeeInvoicePdf } from './managementFeeInvoicePdfService.js';
 import { COMPANY_PRINT_FIELDS } from '../utils/printCompanyFields.js';
 import MeterReading from '../models/MeterReading.js';
@@ -474,7 +474,7 @@ export const getAvailableTemplates = async ({ businessId, contextType = '' }) =>
   const primarySmsProfile = getPrimarySmsProfile(smsProfiles, company?.communication?.defaultSmsProfileId || null);
 
   return {
-    company,
+    company: toPublicCompany(company),
     contextType,
     channels: {
       sms: {
@@ -507,7 +507,7 @@ const ensureCompany = async (businessId) => {
   return company;
 };
 
-const loadTenantRecords = async (ids = [], businessId) => {
+const loadTenantRecords = async (ids = [], businessId, company = null) => {
   const rows = await Tenant.find({ _id: { $in: ids }, business: businessId })
     .populate({ path: 'unit', select: 'unitNumber property', populate: { path: 'property', select: 'propertyName smsExemptions emailExemptions' } })
     .lean();
@@ -518,7 +518,7 @@ const loadTenantRecords = async (ids = [], businessId) => {
       tenant,
       property: tenant?.unit?.property,
       unit: tenant?.unit,
-      company: null,
+      company,
       channel: 'sms',
     }),
     recipientName: getTenantDisplayName(tenant),
@@ -530,11 +530,11 @@ const loadTenantRecords = async (ids = [], businessId) => {
   }));
 };
 
-const loadLandlordRecords = async (ids = [], businessId) => {
+const loadLandlordRecords = async (ids = [], businessId, company = null) => {
   const rows = await Landlord.find({ _id: { $in: ids }, company: businessId }).lean();
   return rows.map((landlord) => ({
     recordId: String(landlord._id),
-    payload: buildLandlordBulkPayload({ landlord, company: null, channel: 'sms' }),
+    payload: buildLandlordBulkPayload({ landlord, company, channel: 'sms' }),
     recipientName: getLandlordDisplayName(landlord),
     recipientPhone: landlord?.phoneNumber || '',
     recipientEmail: landlord?.email || '',
@@ -605,7 +605,7 @@ const loadInvSupplierRecords = async (ids = [], businessId) => {
   }));
 };
 
-const loadProcessedStatementRecords = async (ids = [], businessId) => {
+const loadProcessedStatementRecords = async (ids = [], businessId, company = null) => {
   const rows = await ProcessedStatement.find({ _id: { $in: ids }, business: businessId })
     .populate('landlord', 'landlordName email phoneNumber landlordCode')
     .populate('property', 'propertyName propertyCode')
@@ -613,7 +613,7 @@ const loadProcessedStatementRecords = async (ids = [], businessId) => {
 
   return rows.map((statement) => ({
     recordId: String(statement._id),
-    payload: buildProcessedStatementPayload({ statement, company: null, channel: 'sms' }),
+    payload: buildProcessedStatementPayload({ statement, company, channel: 'sms' }),
     recipientName: getLandlordDisplayName(statement?.landlord),
     recipientPhone: statement?.landlord?.phoneNumber || '',
     recipientEmail: statement?.landlord?.email || '',
@@ -621,7 +621,7 @@ const loadProcessedStatementRecords = async (ids = [], businessId) => {
   }));
 };
 
-const loadReceiptRecords = async (ids = [], businessId) => {
+const loadReceiptRecords = async (ids = [], businessId, company = null) => {
   const rows = await RentPayment.find({ _id: { $in: ids }, business: businessId })
     .populate('tenant', 'name email phone tenantCode balance')
     .populate({ path: 'unit', select: 'unitNumber property', populate: { path: 'property', select: 'propertyName propertyCode smsExemptions emailExemptions' } })
@@ -634,7 +634,7 @@ const loadReceiptRecords = async (ids = [], businessId) => {
       tenant: receipt?.tenant,
       property: receipt?.unit?.property,
       unit: receipt?.unit,
-      company: null,
+      company,
       channel: 'sms',
     }),
     recipientName: getTenantDisplayName(receipt?.tenant),
@@ -645,7 +645,7 @@ const loadReceiptRecords = async (ids = [], businessId) => {
   }));
 };
 
-const loadInvoiceRecords = async (ids = [], businessId) => {
+const loadInvoiceRecords = async (ids = [], businessId, company = null) => {
   const rows = await TenantInvoice.find({ _id: { $in: ids }, business: businessId })
     .populate('tenant', 'name email phone tenantCode rent')
     .populate('property', 'propertyName propertyCode smsExemptions emailExemptions')
@@ -659,7 +659,7 @@ const loadInvoiceRecords = async (ids = [], businessId) => {
       tenant: invoice?.tenant,
       property: invoice?.property,
       unit: invoice?.unit,
-      company: null,
+      company,
       channel: 'sms',
     }),
     recipientName: getTenantDisplayName(invoice?.tenant),
@@ -670,7 +670,7 @@ const loadInvoiceRecords = async (ids = [], businessId) => {
   }));
 };
 
-const loadMeterReadingRecords = async (ids = [], businessId) => {
+const loadMeterReadingRecords = async (ids = [], businessId, company = null) => {
   const rows = await MeterReading.find({ _id: { $in: ids }, business: businessId })
     .populate('tenant', 'name email phone tenantCode')
     .populate('property', 'propertyName propertyCode smsExemptions emailExemptions')
@@ -684,7 +684,7 @@ const loadMeterReadingRecords = async (ids = [], businessId) => {
       tenant: reading?.tenant,
       property: reading?.property,
       unit: reading?.unit,
-      company: null,
+      company,
       channel: 'sms',
     }),
     recipientName: getTenantDisplayName(reading?.tenant),
@@ -695,7 +695,7 @@ const loadMeterReadingRecords = async (ids = [], businessId) => {
   }));
 };
 
-const loadLandlordPaymentRecords = async (ids = [], businessId) => {
+const loadLandlordPaymentRecords = async (ids = [], businessId, company = null) => {
   const rows = await ProcessedStatement.find({ _id: { $in: ids }, business: businessId })
     .populate('landlord', 'landlordName email phoneNumber landlordCode')
     .populate('property', 'propertyName propertyCode')
@@ -703,7 +703,7 @@ const loadLandlordPaymentRecords = async (ids = [], businessId) => {
 
   return rows.map((statement) => ({
     recordId: String(statement._id),
-    payload: buildLandlordPaymentPayload({ statement, company: null, channel: 'sms' }),
+    payload: buildLandlordPaymentPayload({ statement, company, channel: 'sms' }),
     recipientName: getLandlordDisplayName(statement?.landlord),
     recipientPhone: statement?.landlord?.phoneNumber || '',
     recipientEmail: statement?.landlord?.email || '',
@@ -711,7 +711,7 @@ const loadLandlordPaymentRecords = async (ids = [], businessId) => {
   }));
 };
 
-const loadManagementFeeInvoiceRecords = async (ids = [], businessId) => {
+const loadManagementFeeInvoiceRecords = async (ids = [], businessId, company = null) => {
   const rows = await ProcessedStatement.find({ _id: { $in: ids }, business: businessId, commissionGrossAmount: { $gt: 0 } })
     .populate('landlord', 'landlordName email phoneNumber landlordCode')
     .populate('property', 'propertyName propertyCode')
@@ -719,7 +719,7 @@ const loadManagementFeeInvoiceRecords = async (ids = [], businessId) => {
 
   return rows.map((statement) => ({
     recordId: String(statement._id),
-    payload: buildManagementFeeInvoicePayload({ statement, company: null, channel: 'email' }),
+    payload: buildManagementFeeInvoicePayload({ statement, company, channel: 'email' }),
     recipientName: getLandlordDisplayName(statement?.landlord),
     recipientPhone: statement?.landlord?.phoneNumber || '',
     recipientEmail: statement?.landlord?.email || '',
@@ -864,6 +864,17 @@ const buildRecordPreview = ({ company, channel, contextType, template, record, p
   };
 };
 
+// What a browser may see of a preview/send result. The company document carries every SMS/email
+// profile's (encrypted) API keys and SMTP passwords, and each preview's raw `payload` is internal.
+const toPublicCompany = (company) => (company
+  ? { _id: company._id, companyName: company.companyName || '', baseCurrency: company.baseCurrency || '' }
+  : null);
+export const toPublicCommunicationResult = (result) => (result ? {
+  ...result,
+  company: toPublicCompany(result.company),
+  ...(Array.isArray(result.previews) ? { previews: result.previews.map(({ payload, ...item }) => item) } : {}),
+} : result);
+
 export const previewCommunication = async ({ businessId, contextType, channel, templateKey, recordIds = [], profileId = '', customBody = '', customSubject = '' }) => {
   const loader = CONTEXT_LOADERS[contextType];
   if (!loader) {
@@ -886,7 +897,7 @@ export const previewCommunication = async ({ businessId, contextType, channel, t
     ...(normalizeText(customBody)    ? { messageBody: customBody, body: customBody } : {}),
     ...(normalizeText(customSubject) ? { subject: customSubject } : {}),
   };
-  const loaded = await loader(normalizedIds, businessId);
+  const loaded = await loader(normalizedIds, businessId, company);
   const previews = [];
 
   const profileResolution = channel === 'sms'
@@ -1177,8 +1188,10 @@ const dispatchSms = async ({ profile, to, body }) => {
   throw new Error('The selected SMS provider is not configured for live dispatch yet.');
 };
 
+const EMAIL_OFF_MESSAGE = 'Email sending is turned off';
+
 const dispatchEmail = async ({ profile, to, subject, text, html, attachments }) => {
-  if (!isEmailEnabled()) return;
+  if (!isEmailEnabled()) throw new Error(EMAIL_OFF_MESSAGE);
   const transporter = buildCompanySmtpTransporter(profile);
   await transporter.sendMail({
     from: resolveCompanyMailSender(profile),
@@ -1212,7 +1225,7 @@ const withTimeout = (promise, ms, label) =>
     new Promise((_, reject) => setTimeout(() => reject(new Error(`Send timed out after ${ms}ms (${label})`)), ms)),
   ]);
 
-const buildLogEntry = ({ businessId, channel, contextType, templateKey, preview, profile, item, status, providerResult = {}, error = '' }) => ({
+const buildLogEntry = ({ businessId, channel, contextType, templateKey, preview, profile, item, status, providerResult = {}, error = '', blocked = false }) => ({
   business: businessId,
   channel,
   contextType,
@@ -1230,6 +1243,7 @@ const buildLogEntry = ({ businessId, channel, contextType, templateKey, preview,
   providerStatus: providerResult.status || '',
   costLabel: providerResult.cost || '',
   recordId: item.recordId,
+  blocked, // never attempted (blocked / no address / duplicate): Resend must not send it
 });
 
 // Pre-generate all PDFs in parallel before the send loop so each email
@@ -1245,13 +1259,17 @@ const preBuildAttachments = async ({ contextType, items, businessId }) => {
       .populate('property', 'propertyCode propertyName')
       .lean();
     const stmtMap = new Map(statements.map((s) => [String(s._id), s]));
+    const sourceIds = unique(statements.map((s) => s.sourceStatement));
+    const sourceMap = sourceIds.length ? await loadStatementsForPdf(sourceIds, businessId) : new Map();
 
     await batchedSettled(sendableIds, async (id) => {
       const ps = stmtMap.get(String(id));
       const sourceStatementId = String(ps?.sourceStatement || '');
       if (!sourceStatementId) return;
+      const source = sourceMap.get(sourceStatementId);
+      if (!source) return; // generateStatementPdf would 404 on it
       try {
-        const pdfBuffer = await generateStatementPdf(sourceStatementId, businessId);
+        const pdfBuffer = await generateStatementPdf(sourceStatementId, businessId, { statement: source });
         const propertyCode = ps?.property?.propertyCode || 'STMT';
         const periodLabel = ps?.periodStart
           ? new Date(ps.periodStart).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }).replace(' ', '-')
@@ -1263,9 +1281,12 @@ const preBuildAttachments = async ({ contextType, items, businessId }) => {
 
   if (contextType === 'invoice' || contextType === 'penalty_invoice') {
     const itemMap = new Map(items.map((i) => [i.recordId, i]));
+    const invoiceMap = await loadInvoicesForPdf(sendableIds, businessId);
     await batchedSettled(sendableIds, async (id) => {
+      const invoice = invoiceMap.get(String(id));
+      if (!invoice) return;
       try {
-        const pdfBuffer = await generateInvoicePdf(id, businessId);
+        const pdfBuffer = await generateInvoicePdf(id, businessId, { invoice });
         const invoiceNum = itemMap.get(id)?.payload?.invoiceNumber || String(id);
         cache.set(String(id), [{ filename: `Invoice-${invoiceNum}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }]);
       } catch { /* best-effort */ }
@@ -1274,9 +1295,12 @@ const preBuildAttachments = async ({ contextType, items, businessId }) => {
 
   if (contextType === 'receipt') {
     const itemMap = new Map(items.map((i) => [i.recordId, i]));
+    const receiptMap = await loadReceiptsForPdf(sendableIds, businessId);
     await batchedSettled(sendableIds, async (id) => {
+      const loaded = receiptMap.get(String(id));
+      if (!loaded) return;
       try {
-        const pdfBuffer = await generateReceiptPdf(id, businessId);
+        const pdfBuffer = await generateReceiptPdf(id, businessId, loaded);
         const receiptNum = itemMap.get(id)?.payload?.receiptNumber || String(id);
         cache.set(String(id), [{ filename: `Receipt-${receiptNum}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }]);
       } catch { /* best-effort */ }
@@ -1308,9 +1332,13 @@ const preBuildAttachments = async ({ contextType, items, businessId }) => {
 export const sendCommunication = async ({ businessId, contextType, channel, templateKey, recordIds = [], profileId = '', customBody = '', customSubject = '' }) => {
   const preview = await previewCommunication({ businessId, contextType, channel, templateKey, recordIds, profileId, customBody, customSubject });
   const results = [];
+  const company = preview.company;
+  const emailOffReason = channel !== 'email' ? ''
+    : !isCompanyEmailEnabled(company) ? `${EMAIL_OFF_MESSAGE} for this company`
+      : !isEmailEnabled() ? EMAIL_OFF_MESSAGE : '';
 
-  if (!preview.senderProfile?.sendingAvailable) {
-    const statusReason = preview.senderProfile?.statusReason || `No active ${channel.toUpperCase()} profile is available for this company.`;
+  if (emailOffReason || !preview.senderProfile?.sendingAvailable) {
+    const statusReason = emailOffReason || preview.senderProfile?.statusReason || `No active ${channel.toUpperCase()} profile is available for this company.`;
     const failResults = preview.previews.map((item) => ({
       recordId: item.recordId,
       recipientName: item.recipientName,
@@ -1320,7 +1348,7 @@ export const sendCommunication = async ({ businessId, contextType, channel, temp
       message: statusReason,
     }));
 
-    SmsLog.insertMany(preview.previews.map((item) => ({
+    await SmsLog.insertMany(preview.previews.map((item) => ({
       business: businessId,
       channel,
       contextType,
@@ -1331,27 +1359,16 @@ export const sendCommunication = async ({ businessId, contextType, channel, temp
       to: channel === 'sms' ? (item.recipientPhone || '') : (item.recipientEmail || ''),
       recipientName: item.recipientName,
       body: item.body || '',
+      subject: item.subject || '',
       status: 'failed',
       error: statusReason,
       recordId: item.recordId,
-    }))).catch(() => {});
+    }))).catch((err) => console.error('[comms] saving send logs failed:', err?.message || err));
 
     return {
-      ...preview,
+      ...toPublicCommunicationResult(preview),
       summary: { ...preview.summary, sentCount: 0, failedCount: preview.previews.length },
       results: failResults,
-    };
-  }
-
-  const company = preview.company;
-
-  if (channel === 'email' && !isCompanyEmailEnabled(company)) {
-    return {
-      ...preview,
-      summary: { ...preview.summary, sentCount: 0, failedCount: 0 },
-      results: [],
-      skipped: true,
-      skipReason: 'Email sending is currently disabled for this company.',
     };
   }
 
@@ -1383,14 +1400,14 @@ export const sendCommunication = async ({ businessId, contextType, channel, temp
     await Promise.allSettled(batch.map(async (item) => {
       if (!item.canSend) {
         results.push({ recordId: item.recordId, recipientName: item.recipientName, status: 'failed', messageId: '', cost: '', message: item.reason || 'Not sendable.' });
-        pendingLogs.push(buildLogEntry({ businessId, channel, contextType, templateKey, preview, profile, item, status: 'failed', error: item.reason || 'Blocked' }));
+        pendingLogs.push(buildLogEntry({ businessId, channel, contextType, templateKey, preview, profile, item, status: 'failed', error: item.reason || 'Blocked', blocked: true }));
         return;
       }
 
       const dest = channel === 'sms' ? (item.recipientPhone || '') : (item.recipientEmail || '');
       if (!dest || (deduplicateByAddress && seenAddresses.has(dest))) {
         results.push({ recordId: item.recordId, recipientName: item.recipientName, status: 'failed', messageId: '', cost: '', message: !dest ? 'No recipient address.' : 'Duplicate recipient — skipped.' });
-        pendingLogs.push(buildLogEntry({ businessId, channel, contextType, templateKey, preview, profile, item, status: 'failed', error: !dest ? 'No address' : 'Duplicate' }));
+        pendingLogs.push(buildLogEntry({ businessId, channel, contextType, templateKey, preview, profile, item, status: 'failed', error: !dest ? 'No address' : 'Duplicate', blocked: true }));
         return;
       }
       if (deduplicateByAddress) seenAddresses.add(dest);
@@ -1427,14 +1444,18 @@ export const sendCommunication = async ({ businessId, contextType, channel, temp
         results.push({ recordId: item.recordId, recipientName: item.recipientName, status: 'failed', messageId: '', cost: '', message: errMsg });
       }
     }));
+    // saved per batch: if the server restarts mid-job, what already went out is still on record
+    // (otherwise a re-send would message those people twice)
+    if (pendingLogs.length) {
+      await SmsLog.insertMany(pendingLogs.splice(0), { ordered: false })
+        .catch((err) => console.error('[comms] saving send logs failed:', err?.message || err));
+    }
   }
-
-  if (pendingLogs.length) SmsLog.insertMany(pendingLogs).catch(() => {});
 
   const sentCount = results.filter((r) => r.status === 'sent').length;
 
   return {
-    ...preview,
+    ...toPublicCommunicationResult(preview),
     summary: {
       ...preview.summary,
       sentCount,
@@ -1465,7 +1486,7 @@ export const sendAdHocSms = async ({ businessId, phone, body, templateKey = 'adh
       to: phone,
       recipientName,
       body,
-      status: result?.messageId ? 'sent' : 'failed',
+      status: 'sent', // the provider accepted it (it didn't throw); some providers return no id
       providerMessageId: result?.messageId || '',
       providerStatus: result?.status || '',
       costLabel: result?.cost || '',
@@ -1514,7 +1535,7 @@ export const sendAdHocSmsToMasked = async ({ businessId, maskedNumber, body, tem
       to: `masked:${maskedNumber}`,
       recipientName,
       body,
-      status: result?.messageId ? 'sent' : 'dispatched',
+      status: 'sent', // 'dispatched' isn't a log status, so these logs used to fail to save
       providerMessageId: result?.messageId || '',
       providerStatus: result?.status || '',
       costLabel: result?.cost || '',
@@ -1542,64 +1563,110 @@ export const sendAdHocSmsToMasked = async ({ businessId, maskedNumber, body, tem
   }
 };
 
-export const resendSmsLog = async ({ businessId, logId }) => {
-  const log = await SmsLog.findOne({ _id: logId, business: businessId });
-  if (!log) throw Object.assign(new Error('SMS log not found.'), { status: 404 });
-  if (log.status !== 'failed') throw Object.assign(new Error('Only failed messages can be resent.'), { status: 400 });
+const NOT_RESENDABLE_ERRORS = ['Duplicate', 'No address', 'Blocked'];
 
+export const resendSmsLog = async ({ businessId, logId }) => {
   const company = await ensureCompany(businessId);
   const profiles = getRawSmsProfiles(company.communication || {});
-  const profile = getPrimarySmsProfile(profiles, company.communication?.defaultSmsProfileId || null);
-  if (!profile?.enabled) throw Object.assign(new Error('No active SMS profile configured.'), { status: 400 });
 
-  const isMasked = String(log.to || '').startsWith('masked:');
-  let result;
-  if (isMasked) {
-    const maskedNumber = String(log.to).slice('masked:'.length);
-    result = await sendSmsViaAfricasTalkingMasked({ profile, maskedNumber, body: log.body });
-  } else {
-    result = await dispatchSms({ profile, to: log.to, body: log.body });
+  // Claim it atomically (failed → pending): a second click or another user finds nothing to claim.
+  // Only real SMS send failures qualify — not emails, and not messages that were never attempted
+  // (blocked by missing data, no number, or a duplicate recipient that already got its copy).
+  const log = await SmsLog.findOneAndUpdate(
+    { _id: logId, business: businessId, channel: 'sms', status: 'failed', blocked: { $ne: true }, error: { $nin: NOT_RESENDABLE_ERRORS } },
+    { $set: { status: 'pending' } },
+    { new: true }
+  );
+  if (!log) {
+    const exists = await SmsLog.exists({ _id: logId, business: businessId });
+    if (!exists) throw Object.assign(new Error('SMS log not found.'), { status: 404 });
+    throw Object.assign(new Error('Only SMS messages that failed to send can be resent.'), { status: 400 });
   }
 
-  await SmsLog.updateOne(
-    { _id: logId },
-    { status: 'sent', providerMessageId: result?.messageId || '', providerStatus: result?.status || '',
-      costLabel: result?.cost || '', provider: profile?.provider || log.provider, error: '', sentAt: new Date() }
-  );
+  // the profile it was first sent with, if it still exists; otherwise the default
+  const profile = profiles.find((p) => p?.enabled && log.profileName && p.name === log.profileName)
+    || getPrimarySmsProfile(profiles, company.communication?.defaultSmsProfileId || null);
+  if (!profile?.enabled) {
+    await SmsLog.updateOne({ _id: log._id }, { $set: { status: 'failed' } });
+    throw Object.assign(new Error('No active SMS profile configured.'), { status: 400 });
+  }
+
+  try {
+    const isMasked = String(log.to || '').startsWith('masked:');
+    const result = isMasked
+      ? await sendSmsViaAfricasTalkingMasked({ profile, maskedNumber: String(log.to).slice('masked:'.length), body: log.body })
+      : await dispatchSms({ profile, to: log.to, body: log.body });
+
+    await SmsLog.updateOne(
+      { _id: log._id },
+      { $set: { status: 'sent', providerMessageId: result?.messageId || '', providerStatus: result?.status || '',
+        costLabel: result?.cost || '', profileName: profile.name || log.profileName, provider: profile?.provider || log.provider, error: '', sentAt: new Date() } }
+    );
+  } catch (err) {
+    await SmsLog.updateOne({ _id: log._id }, { $set: { status: 'failed', error: String(err?.message || 'Resend failed').slice(0, 500) } });
+    throw err;
+  }
 
   return { success: true };
 };
 
-export const getSmsLogs = async ({ businessId, limit = 25, page = 1, channel, contextType, status, search } = {}) => {
+// Shared by the log list and its CSV export. `typeBase` leaves out the type and status so the
+// type dropdown and status counts can show every option for the other filters.
+const buildLogFilters = ({ businessId, channel, contextType, status, search, templateKey, from, to }) => {
+  const typeBase = { business: businessId };
+  if (channel)     typeBase.channel     = channel;
+  if (contextType) typeBase.contextType = contextType;
+  const fromDate = from ? new Date(`${String(from).slice(0, 10)}T00:00:00.000Z`) : null;
+  const toDate   = to ? new Date(`${String(to).slice(0, 10)}T23:59:59.999Z`) : null;
+  if ((fromDate && !Number.isNaN(fromDate.getTime())) || (toDate && !Number.isNaN(toDate.getTime()))) {
+    typeBase.sentAt = {};
+    if (fromDate && !Number.isNaN(fromDate.getTime())) typeBase.sentAt.$gte = fromDate;
+    if (toDate && !Number.isNaN(toDate.getTime())) typeBase.sentAt.$lte = toDate;
+  }
+  if (search) {
+    const re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    typeBase.$or = ['to', 'recipientName', 'subject', 'body', 'templateKey', 'profileName', 'provider', 'contextType'].map((field) => ({ [field]: re }));
+  }
+  const countBase = templateKey ? { ...typeBase, templateKey } : typeBase;
+  const filter = status ? { ...countBase, status } : countBase;
+  return { typeBase, countBase, filter };
+};
+
+export const getSmsLogs = async ({ businessId, limit = 25, page = 1, channel, contextType, status, search, templateKey, from, to } = {}) => {
   const safeLimit = Math.min(Math.max(Number(limit || 25), 1), 100);
   const safePage  = Math.max(Number(page || 1), 1);
   const skip      = (safePage - 1) * safeLimit;
+  const { typeBase, countBase, filter } = buildLogFilters({ businessId, channel, contextType, status, search, templateKey, from, to });
 
-  const baseFilter = { business: businessId };
-  if (channel)     baseFilter.channel     = channel;
-  if (contextType) baseFilter.contextType = contextType;
-
-  const filter = { ...baseFilter };
-  if (status) filter.status = status;
-  if (search) {
-    const re = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    filter.$or = [{ to: re }, { recipientName: re }, { body: re }, { templateKey: re }];
-  }
-
-  const [logs, total, sentCount, failedCount, pendingCount, allCount] = await Promise.all([
+  // status counts follow every filter except the status itself; the type list ignores the type too
+  const [logs, total, byStatus, byType] = await Promise.all([
     SmsLog.find(filter).sort({ sentAt: -1, createdAt: -1 }).skip(skip).limit(safeLimit).lean(),
     SmsLog.countDocuments(filter),
-    SmsLog.countDocuments({ ...baseFilter, status: 'sent' }),
-    SmsLog.countDocuments({ ...baseFilter, status: 'failed' }),
-    SmsLog.countDocuments({ ...baseFilter, status: 'pending' }),
-    SmsLog.countDocuments(baseFilter),
+    SmsLog.aggregate([{ $match: countBase }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
+    SmsLog.aggregate([{ $match: typeBase }, { $group: { _id: '$templateKey', n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 100 }]),
   ]);
+  const countOf = (key) => byStatus.find((row) => row._id === key)?.n || 0;
+  const [sentCount, failedCount, pendingCount] = ['sent', 'failed', 'pending'].map(countOf);
+  const allCount = byStatus.reduce((sum, row) => sum + row.n, 0);
 
   return {
     logs,
     pagination: { page: safePage, limit: safeLimit, total, pages: Math.max(Math.ceil(total / safeLimit), 1) },
     counts: { all: allCount, sent: sentCount, failed: failedCount, pending: pendingCount },
+    types: byType.filter((row) => row._id).map((row) => ({ key: row._id, count: row.n })),
   };
+};
+
+export const LOG_EXPORT_LIMIT = 5000;
+
+/** Every log matching the list's filters (newest first, capped), for the CSV export. */
+export const exportSmsLogs = async (filters = {}) => {
+  const { filter } = buildLogFilters(filters);
+  return SmsLog.find(filter)
+    .sort({ sentAt: -1, createdAt: -1 })
+    .limit(LOG_EXPORT_LIMIT)
+    .select('sentAt createdAt channel recipientName to subject body templateKey status error provider profileName costLabel providerMessageId')
+    .lean();
 };
 
 export const sendTestSms = async ({ businessId, phone, message, profileId = '' } = {}) => {
@@ -1772,4 +1839,76 @@ export const sendTestEmail = async ({ businessId, email, subject, body } = {}) =
   }
 
   return { success: true, to: email };
+};
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// A message typed by hand in the Communications compose panel, to one phone number or email address.
+// Logged like any other send (not a test), so it stays on the audit trail once it has gone out.
+export const sendManualMessage = async ({ businessId, channel, to, subject = '', body } = {}) => {
+  const isSms = channel === 'sms';
+  const badRequest = (message) => Object.assign(new Error(message), { statusCode: 400, status: 400 });
+  if (!isSms && channel !== 'email') throw badRequest('Channel must be sms or email.');
+  const text = String(body || '').trim().slice(0, 5000);
+  const cleanSubject = normalizeText(subject).slice(0, 500);
+  if (!text) throw badRequest('A message is required.');
+  if (!isSms && !cleanSubject) throw badRequest('A subject is required.');
+
+  const company = await ensureCompany(businessId);
+  const { profile, status: profileStatus } = isSms ? resolveSmsProfile({ company }) : resolveEmailProfile({ company });
+  const dest = isSms
+    ? normalizePhoneNumber(normalizeText(to), profile?.defaultCountryCode || '+254')
+    : safeLower(to);
+  if (isSms && !dest) throw badRequest('A valid phone number is required.');
+  if (!isSms && !EMAIL_PATTERN.test(dest)) throw badRequest('A valid email address is required.');
+
+  let error = !isSms && !isCompanyEmailEnabled(company) ? `${EMAIL_OFF_MESSAGE} for this company`
+    : !isSms && !isEmailEnabled() ? EMAIL_OFF_MESSAGE
+      : !profile || !profile.enabled || !profileStatus?.isConfigured
+        ? profileStatus?.reason || `No active ${isSms ? 'SMS' : 'email'} profile is set up. Add one in Settings → Communications.`
+        : '';
+  let providerResult = {};
+  if (!error) {
+    try {
+      providerResult = isSms
+        ? (await withTimeout(dispatchSms({ profile, to: dest, body: text }), SEND_TIMEOUT_MS, dest)) || {}
+        : (await withTimeout(dispatchEmail({
+          profile, to: dest, subject: cleanSubject, text,
+          html: buildEmailHtml({ companyName: company.companyName || company.name || 'MILIK', subject: cleanSubject, body: text }),
+        }), SEND_TIMEOUT_MS, dest)) || {};
+    } catch (err) {
+      error = err?.response?.data?.message || err?.message || `Failed to send ${isSms ? 'SMS' : 'email'}.`;
+    }
+  }
+
+  const status = error ? 'failed' : 'sent';
+  await SmsLog.create({
+    business: businessId,
+    channel,
+    contextType: 'manual',
+    templateKey: 'manual',
+    templateName: 'Manual message',
+    profileName: profile?.name || '',
+    provider: profile?.provider || (isSms ? '' : 'smtp'),
+    to: dest,
+    body: text,
+    subject: isSms ? '' : cleanSubject,
+    status,
+    error: String(error).slice(0, 500),
+    providerMessageId: providerResult.messageId || '',
+    providerStatus: providerResult.status || '',
+    costLabel: providerResult.cost || '',
+    isTest: false,
+  }).catch((err) => console.error('[comms] saving manual send log failed:', err?.message || err));
+
+  const sent = status === 'sent' ? 1 : 0;
+  return {
+    channel,
+    summary: { totalRecipients: 1, sendableCount: 1, blockedCount: 0, sentCount: sent, failedCount: 1 - sent },
+    results: [{
+      recordId: '', recipientName: dest, status,
+      messageId: providerResult.messageId || '', cost: providerResult.cost || '',
+      message: error || `${isSms ? 'SMS' : 'Email'} sent.`,
+    }],
+  };
 };

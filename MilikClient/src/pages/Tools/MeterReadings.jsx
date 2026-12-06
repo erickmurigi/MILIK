@@ -641,6 +641,26 @@ const MeterReadings = () => {
 
   const batchIncludedCount = batchUnits.filter((unit) => batchIncluded[unit._id]).length;
 
+  const refreshReadings = useCallback(async () => {
+    if (!businessId) return;
+    try {
+      const list = await getMeterReadings({ business: businessId });
+      const normalized = Array.isArray(list) ? list : [];
+      setReadings(normalized);
+      setSelectedReadingIds((prev) => prev.filter((id) => normalized.some((row) => row._id === id)));
+      // Keep the page-data cache in step with this mutation (rather than just deleting
+      // it) so a tab revisit within the staleness window still renders instantly.
+      const cached = pageDataCache.get(businessId);
+      pageDataCache.set(businessId, { utilityList: cached?.utilityList || [], readings: normalized, loadedAt: Date.now() });
+    } catch (error) {
+      toast.error(
+        error.response?.data?.message ||
+          error.response?.data?.error ||
+          "Failed to refresh meter readings."
+      );
+    }
+  }, [businessId]);
+
   const handleBatchSubmit = async (e) => {
     e.preventDefault();
     if (!businessId) {
@@ -931,26 +951,6 @@ const MeterReadings = () => {
     });
     setShowAddModal(true);
   }, []);
-
-  const refreshReadings = useCallback(async () => {
-    if (!businessId) return;
-    try {
-      const list = await getMeterReadings({ business: businessId });
-      const normalized = Array.isArray(list) ? list : [];
-      setReadings(normalized);
-      setSelectedReadingIds((prev) => prev.filter((id) => normalized.some((row) => row._id === id)));
-      // Keep the page-data cache in step with this mutation (rather than just deleting
-      // it) so a tab revisit within the staleness window still renders instantly.
-      const cached = pageDataCache.get(businessId);
-      pageDataCache.set(businessId, { utilityList: cached?.utilityList || [], readings: normalized, loadedAt: Date.now() });
-    } catch (error) {
-      toast.error(
-        error.response?.data?.message ||
-          error.response?.data?.error ||
-          "Failed to refresh meter readings."
-      );
-    }
-  }, [businessId]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

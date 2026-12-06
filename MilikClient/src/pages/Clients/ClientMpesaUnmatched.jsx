@@ -94,7 +94,8 @@ const MatchModal = ({ row, onClose, onDone }) => {
 };
 
 const ClientMpesaUnmatched = () => {
-  const { businessId, canEdit } = useClientsAccess();
+  const { businessId, can } = useClientsAccess('clientReceipts');
+  const canEdit = can('import');
   const [page, setPage] = useTabState('/clients/mpesa-unmatched:page', 1);
   const [limit, setLimit] = useTabState('/clients/mpesa-unmatched:limit', 50);
   const key = `${businessId}:${page}:${limit}`;

@@ -109,6 +109,8 @@ export default function CompanyDataResetModal({ company, onClose, onFinished }) 
   const downloadBackup = async () => {
     setDownloading(true);
     try {
+      // JSON preflight first: the backup needs the authenticator, and a blob error can't carry that prompt
+      await adminRequests.get(`/companies/${companyId}/data-reset/backup`, { params: { scope, preflight: 1 } });
       const res = await adminRequests.get(`/companies/${companyId}/data-reset/backup`, { params: { scope }, responseType: "blob", timeout: 0 });
       const safeName = String(company?.companyName || "company").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
       const url = URL.createObjectURL(res.data);

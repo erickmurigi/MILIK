@@ -40,6 +40,7 @@ const JOB_STATE = {
   failing: ["Failing", "border-red-200 bg-red-50 text-red-700"],
   late: ["Late", "border-amber-200 bg-amber-50 text-amber-800"],
   never: ["Not run yet", "border-slate-200 bg-slate-50 text-slate-600"],
+  idle: ["Idle", "border-slate-200 bg-slate-50 text-slate-600"], // queued job not used yet
 };
 
 const money = (n) => `KES ${Number(n || 0).toLocaleString("en-KE", { maximumFractionDigits: 0 })}`;
@@ -110,6 +111,32 @@ export default function HealthPanel() {
                 <Stat label="In flight" value={s.inFlight ?? 0} />
                 <Stat label="Node" value={s.node} />
               </div>
+              {(data.workers?.length || 0) > 1 && (
+                <table className="mt-2 w-full table-fixed">
+                  <thead>
+                    <tr>
+                      <th className={TH}>Process</th>
+                      <th className={`${TH} w-20 text-right`}>Uptime</th>
+                      <th className={`${TH} w-20 text-right`}>Memory</th>
+                      <th className={`${TH} w-24 text-right`}>Loop p99</th>
+                      <th className={`${TH} w-20 text-right`}>Req/min</th>
+                      <th className={`${TH} w-24`}>Reported</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.workers.map((w) => (
+                      <tr key={w.worker}>
+                        <td className={`${TD} truncate font-mono text-[10px]`}>{w.worker}</td>
+                        <td className={NUM}>{uptime(w.uptimeSeconds)}</td>
+                        <td className={NUM}>{w.memoryMb?.rss ?? "—"} MB</td>
+                        <td className={NUM}>{Math.round(w.eventLoop?.lastMinuteP99Ms || 0)} ms</td>
+                        <td className={NUM}>{w.requestsLastMinute?.total ?? 0}</td>
+                        <td className={TD}>{ago(w.updatedAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </Section>
 
             <Section title="Licences & Security">
@@ -120,6 +147,7 @@ export default function HealthPanel() {
                 <Stat label="Locked companies" value={data.licences.lockedCompanies} />
                 <Stat label="Wrong 2FA codes 24h" value={data.security.last24h?.["auth.2fa_failed"]?.count || 0} tone={(data.security.last24h?.["auth.2fa_failed"]?.count || 0) >= 5 ? "bad" : ""} />
                 <Stat label="Recovery codes used 24h" value={data.security.last24h?.["auth.2fa_recovery_used"]?.count || 0} tone={data.security.last24h?.["auth.2fa_recovery_used"] ? "warn" : ""} />
+                <Stat label="2FA resets 24h" value={data.security.last24h?.["auth.2fa_reset"]?.count || 0} tone={data.security.last24h?.["auth.2fa_reset"] ? "warn" : ""} />
                 <Stat label="View-as sessions 7d" value={data.security.viewAsSessions.length} />
               </div>
               {data.licences.attention.length > 0 && (
@@ -134,7 +162,7 @@ export default function HealthPanel() {
               )}
             </Section>
 
-            <Section title="Scheduled Jobs" className="xl:col-span-2">
+            <Section title="Scheduled & Background Jobs" className="xl:col-span-2">
               <table className="w-full table-fixed">
                 <thead>
                   <tr>

@@ -47,17 +47,27 @@ saleBuyerSchema.index({ business: 1, createdAt: -1 });
 saleBuyerSchema.index({ business: 1, assignedAgent: 1, createdAt: -1 });
 saleBuyerSchema.index({ business: 1, fullName: "text", buyerNumber: "text", phone: "text", email: "text", idNumber: "text" }, { default_language: "none" });
 
-// In the licence provider (MILIK SOFTWARE LIMITED) a new buyer is a customer to bill, so a matching
-// Contract Management client is made for them (services/salesCrmClientLink.js). Loaded lazily so this
-// model stays free of service imports; a failure is logged and never blocks saving the buyer.
-saleBuyerSchema.pre("save", function markNew() {
-  this.$locals.wasNew = this.isNew;
-});
-saleBuyerSchema.post("save", function linkProviderClient(doc) {
-  if (!doc.$locals?.wasNew) return;
+// In the licence provider (MILIK SOFTWARE LIMITED) a buyer is a customer to bill, so a matching
+// Contract Management client is kept for them (services/salesCrmClientLink.js): created for a new buyer,
+// and found/filled in when an existing buyer's name, email or phone changes (e.g. a lead converted onto
+// an existing buyer). Loaded lazily so this model stays free of service imports; a failure is logged
+// and never blocks saving the buyer. Other companies return straight away (provider check is cached).
+const linkProviderClient = (doc) => {
+  if (!doc) return;
   import("../../../services/salesCrmClientLink.js")
     .then(({ ensureClientForProviderBuyer }) => ensureClientForProviderBuyer(doc))
     .catch((err) => console.error("[sales-crm] client link failed:", err?.message || err));
+};
+saleBuyerSchema.pre("save", function markContactChange() {
+  this.$locals.contactChanged = this.isNew || this.isModified("fullName") || this.isModified("email") || this.isModified("phone");
+});
+saleBuyerSchema.post("save", function afterSave(doc) {
+  if (doc.$locals?.contactChanged) linkProviderClient(doc);
+});
+saleBuyerSchema.post("findOneAndUpdate", function afterUpdate(doc) {
+  const update = this.getUpdate() || {};
+  const fields = { ...update, ...(update.$set || {}) };
+  if (["fullName", "email", "phone"].some((key) => key in fields)) linkProviderClient(doc);
 });
 
 export default mongoose.model("SaleBuyer", saleBuyerSchema);

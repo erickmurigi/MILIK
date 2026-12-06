@@ -167,7 +167,7 @@ const CarWashServiceReport = () => {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00]">
+        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00]">
           <FaSearch />
           Search
         </button>
@@ -188,8 +188,8 @@ const CarWashServiceReport = () => {
         <span>Total Jobs: <strong className="text-[#0B3B2E]">{totalJobs}</strong></span>
         <span>Total Revenue: <strong className="text-[#0B3B2E]">{formatMoney(totalRevenue)}</strong></span>
         <span>Avg Job Value: <strong className="text-[#0B3B2E]">{formatMoney(avgJobValue)}</strong></span>
-        {applied.category && <span>Category: <strong className="text-[#FF8C00]">{applied.category}</strong></span>}
-        {search && <span>Filtered: <strong className="text-[#FF8C00]">{rows.length}</strong></span>}
+        {applied.category && <span>Category: <strong className="text-[#F85A00]">{applied.category}</strong></span>}
+        {search && <span>Filtered: <strong className="text-[#F85A00]">{rows.length}</strong></span>}
       </div>
 
       <div className="overflow-x-auto border border-slate-200 bg-white shadow-sm">

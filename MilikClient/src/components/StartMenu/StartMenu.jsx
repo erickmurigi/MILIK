@@ -11,6 +11,7 @@ import { useSelector } from "react-redux";
 import { selectCurrentUser, selectCurrentCompany } from "../../redux/selectors";
 import { toast } from "react-toastify";
 import { clearClientSessionStorage } from "../../utils/sessionCleanup";
+import { confirmLeave, dirtyPaths } from "../../utils/unsavedChanges";
 import { getCompanyOperatingModeLabel, isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { isModuleVisibleToUser } from "../../utils/moduleVisibility";
 import { useTermPresetLabel, useTerm } from "../../hooks/useTerm";
@@ -101,10 +102,18 @@ const StartMenu = ({ variant = "floating" }) => {
     return () => window.removeEventListener("mousedown", onDown);
   }, [open]);
 
+  // Escape, and the browser's Back/Forward (the menu now lives in the persistent app shell, so it
+  // no longer closes by unmounting with the page)
   useEffect(() => {
+    if (!open) return undefined;
     const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
-    if (open) window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const onHistory = () => setOpen(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("popstate", onHistory);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("popstate", onHistory);
+    };
   }, [open]);
 
   const activeModules = useMemo(() => {
@@ -131,7 +140,12 @@ const StartMenu = ({ variant = "floating" }) => {
 
   const go = useCallback((path) => { setOpen(false); navigate(path); }, [navigate]);
 
-  const onSignOut = () => { clearClientSessionStorage(); setOpen(false); window.location.replace("/login"); };
+  const onSignOut = async () => {
+    setOpen(false);
+    if (!(await confirmLeave(dirtyPaths()))) return;
+    clearClientSessionStorage();
+    window.location.replace("/login");
+  };
 
   const handleModuleClick = useCallback((item) => {
     setOpen(false);
@@ -157,7 +171,7 @@ const StartMenu = ({ variant = "floating" }) => {
         ? "group flex h-full items-center gap-2 border-r border-white/10 px-3 text-white transition hover:bg-white/10 active:bg-white/20"
         : "group flex items-center gap-2 rounded-2xl border border-emerald-100 bg-white/85 px-4 py-2 shadow-lg backdrop-blur-xl transition hover:shadow-xl active:scale-[0.98]"}
     >
-      <span className={`flex items-center justify-center rounded-lg text-white ${isBar ? "h-[22px] w-[22px] bg-white/15 text-[11px]" : "h-8 w-8 bg-gradient-to-br from-[#F97316] to-[#16A34A] text-sm shadow"}`}>
+      <span className={`flex items-center justify-center rounded-lg text-white ${isBar ? "h-[22px] w-[22px] bg-white/15 text-[11px]" : "h-8 w-8 bg-gradient-to-br from-[#F85A00] to-[#16A34A] text-sm shadow"}`}>
         <FaThLarge />
       </span>
       <span className={`font-black tracking-widest ${isBar ? "hidden text-[11px] sm:inline" : "text-[13px] text-slate-900"}`}>MENU</span>

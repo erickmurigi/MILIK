@@ -183,7 +183,7 @@ const InvUnitsOfMeasure = () => {
                   {seeding ? "Adding…" : "Add Standard Units"}
                 </button>
               )}
-              <button type="button" onClick={openAdd} className="inline-flex h-7 items-center gap-1 bg-[#FF8C00] px-2.5 text-[10px] font-bold text-white hover:bg-[#E67E00]">
+              <button type="button" onClick={openAdd} className="inline-flex h-7 items-center gap-1 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]">
                 <FaPlus /> New Unit
               </button>
             </div>

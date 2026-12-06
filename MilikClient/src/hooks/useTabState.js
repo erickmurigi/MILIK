@@ -1,34 +1,61 @@
 import { useState, useCallback } from "react";
+import { store } from "../redux/store";
+import { onTabsForgotten } from "../utils/workspaceTabsStore";
 
-// Survives component unmounts — cleared when a tab is closed or on logout
-const _cache = new Map();
+// What each open tab was showing (filters, page, sub-tab, cached rows), kept per company so that
+// switching back to a company finds its tabs exactly as they were left. The company is read from the
+// store at call time, not from React: a switch dispatches before the remounted pages first render.
+// A mounted page keeps writing to the company it was opened for, even if it outlives a switch.
+const MAX_COMPANIES = 3; // same as the saved tabs (workspaceTabsStore)
+const _byCompany = new Map(); // companyId -> Map("<route>:<name>" -> value), most recent last
+
+const companyKey = () => String(store.getState()?.company?.currentCompany?._id || "none");
+
+/** The current company's tab cache (a Map) — capture it to write back to the same company later. */
+export const currentTabCache = () => {
+  const key = companyKey();
+  let cache = _byCompany.get(key);
+  if (cache) {
+    if (_byCompany.size > 1) { _byCompany.delete(key); _byCompany.set(key, cache); } // mark as recent
+    return cache;
+  }
+  cache = new Map();
+  _byCompany.set(key, cache);
+  while (_byCompany.size > MAX_COMPANIES) _byCompany.delete(_byCompany.keys().next().value);
+  return cache;
+};
 
 export const clearTabCache = (routePrefix) => {
-  for (const key of _cache.keys()) {
-    if (key.startsWith(routePrefix + ":")) _cache.delete(key);
+  const cache = currentTabCache();
+  for (const key of [...cache.keys()]) {
+    if (key.startsWith(routePrefix + ":")) cache.delete(key);
   }
 };
 
-export const clearAllTabCache = () => _cache.clear();
+/** Every company's tab state — logout (sessionCleanup -> forgetAllTabs). */
+export const clearAllTabCache = () => _byCompany.clear();
+onTabsForgotten(clearAllTabCache);
 
 // Clears every key whose route part ("<route>:<name>") matches — e.g. all tabs of one module.
 export const clearTabCacheWhere = (routeMatches) => {
-  for (const key of [..._cache.keys()]) {
+  const cache = currentTabCache();
+  for (const key of [...cache.keys()]) {
     const i = key.indexOf(":");
-    if (i > 0 && routeMatches(key.slice(0, i))) _cache.delete(key);
+    if (i > 0 && routeMatches(key.slice(0, i))) cache.delete(key);
   }
 };
 
-export const getTabCache = (key) => _cache.get(key);
-export const setTabCache = (key, value) => _cache.set(key, value);
+export const getTabCache = (key) => currentTabCache().get(key);
+export const setTabCache = (key, value) => currentTabCache().set(key, value);
 
 /**
  * Drop-in useState replacement that persists state across tab switches.
  * cacheKey must be globally unique: "/route/path:stateName"
  */
 export function useTabState(cacheKey, defaultValue) {
+  const [cache] = useState(currentTabCache);
   const [state, setState] = useState(() => {
-    if (_cache.has(cacheKey)) return _cache.get(cacheKey);
+    if (cache.has(cacheKey)) return cache.get(cacheKey);
     return typeof defaultValue === "function" ? defaultValue() : defaultValue;
   });
 
@@ -36,11 +63,11 @@ export function useTabState(cacheKey, defaultValue) {
     (val) => {
       setState((prev) => {
         const next = typeof val === "function" ? val(prev) : val;
-        _cache.set(cacheKey, next);
+        cache.set(cacheKey, next);
         return next;
       });
     },
-    [cacheKey]
+    [cache, cacheKey]
   );
 
   return [state, setTabState];
@@ -60,7 +87,7 @@ export function useArrivalFilters(route, listFilters, toState) {
     const visit = window.history.state?.key;
     if (listFilters && !_appliedArrivals.has(visit)) {
       if (visit) _appliedArrivals.add(visit);
-      Object.entries({ currentPage: 1, ...toState(listFilters) }).forEach(([name, value]) => _cache.set(`${route}:${name}`, value));
+      Object.entries({ currentPage: 1, ...toState(listFilters) }).forEach(([name, value]) => currentTabCache().set(`${route}:${name}`, value));
     }
     return null;
   });

@@ -242,6 +242,16 @@ const keptCounterFilter = (scope) =>
 
 const companyFilter = (Model, companyId, extra = {}) => ({ [scopeFieldOf(Model)]: companyId, ...extra });
 
+// Credentials never leave in a backup file (eTIMS CMC key, ESS passwords, API keys…): any path whose
+// last segment looks like a secret is projected out, nested sub-documents included.
+const SECRET_PATH = /(encrypted|secret|password|passkey|privatekey\w*|apikey|credential)$/i;
+const secretPathsOf = (schema, prefix = "") => Object.entries(schema.paths).flatMap(([name, type]) => {
+  const full = `${prefix}${name}`;
+  if (SECRET_PATH.test(name.split(".").pop())) return [full];
+  return type.schema ? secretPathsOf(type.schema, `${full}.`) : [];
+});
+const backupProjection = (Model) => secretPathsOf(Model.schema).map((p) => `-${p}`).join(" ");
+
 const resetFilter = (step, companyId, scope) => {
   const Model = mongoose.model(step.model);
   if (step.model === COUNTERS) return companyFilter(Model, companyId, keptCounterFilter(scope));
@@ -344,7 +354,7 @@ export const streamCompanyExport = async ({ companyId, scope, user, res }) => {
       const Model = mongoose.model(name);
       await write(`${index ? "," : ""}${JSON.stringify(name)}:[`);
       let n = 0;
-      for await (const doc of Model.find(companyFilter(Model, companyId)).lean().cursor({ batchSize: 500 })) {
+      for await (const doc of Model.find(companyFilter(Model, companyId)).select(backupProjection(Model)).lean().cursor({ batchSize: 500 })) {
         await write(`${n ? "," : ""}${JSON.stringify(doc)}`);
         n += 1;
       }
@@ -555,6 +565,41 @@ export const retryCompanyReset = async ({ companyId, jobId, user }) => {
   if (!job) throw createError(404, "No failed reset to retry");
   await enqueueCompanyReset(job._id, companyId, user);
   return job.toObject();
+};
+
+// ── Full company delete (System Admin → Delete company) ──
+// Every record of every company-scoped model goes — setup, settings, audit trail and numbering
+// included. Users are handled by the caller (people can belong to several companies), the Company
+// document goes last, and TrialRequest is Milik's own sales lead (its `company` is a typed name).
+const PURGE_SKIP = new Set(["Company", "User", "TrialRequest"]);
+const PURGE_ORDER = [
+  ...TRANSACTIONS.map(([m]) => m), ...MASTERS.map(([m]) => m), ...SETUP, COUNTERS, ...KEEP,
+].filter((m) => !PURGE_SKIP.has(m));
+
+/** Throws 409 if a full delete can't run safely right now (unclassified models, reset running). */
+export const assertCompanyPurgeAllowed = async (companyId) => {
+  const [unclassified, running] = await Promise.all([
+    findUnclassifiedModels(),
+    CompanyDataReset.exists({ company: companyId, status: "running" }),
+  ]);
+  if (running) throw createError(409, "A data reset is running for this company. Wait for it to finish first");
+  if (unclassified.length) {
+    throw createError(409, `Delete is unavailable: these record types are not classified yet: ${unclassified.join(", ")}`);
+  }
+};
+
+/** Deletes every company-scoped record (not users, not the Company). Returns { model: deletedCount }. */
+export const purgeCompanyRecords = async (companyId) => {
+  await loadAllModels();
+  const models = PURGE_ORDER.map((name) => mongoose.model(name)).filter((M) => scopeFieldOf(M));
+  // count in parallel, then delete only what holds something, children first
+  const sizes = await Promise.all(models.map((M) => M.countDocuments(companyFilter(M, companyId))));
+  const counts = {};
+  for (const [i, Model] of models.entries()) {
+    if (!sizes[i]) continue;
+    counts[Model.modelName] = (await Model.deleteMany(companyFilter(Model, companyId))).deletedCount;
+  }
+  return counts;
 };
 
 export const latestCompanyReset = (companyId) =>

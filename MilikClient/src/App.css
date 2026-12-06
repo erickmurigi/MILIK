@@ -1,6 +1,15 @@
 @import url('https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@300;400;600;700;800;900&display=swap');
 @import "tailwindcss";
 
+/* Milik brand: green #0B3B2E, orange #F85A00 (the logo's orange; hover #D94E00).
+   orange-500 is pinned to the brand orange so Tailwind utilities match hard-coded hex. */
+@theme {
+  --color-milik-green: #0B3B2E;
+  --color-milik-orange: #F85A00;
+  --color-milik-orange-hover: #D94E00;
+  --color-orange-500: #F85A00;
+}
+
 
 html {
   scroll-behavior: smooth;

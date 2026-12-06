@@ -34,6 +34,8 @@ export default defineConfig([
       // not accidental missing logic. This is ESLint's own documented escape hatch for exactly
       // that case; a genuinely empty `if`/`for`/`while` block is still flagged as before.
       'no-empty': ['error', { allowEmptyCatch: true }],
+      // A const used above its definition crashes at runtime ("Cannot access X before initialization").
+      'no-use-before-define': ['error', { functions: false, classes: true, variables: true }],
     },
   },
 ])

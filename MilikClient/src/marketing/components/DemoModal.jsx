@@ -207,7 +207,7 @@ const DemoModal = ({ isOpen, onClose, initialModules = [] }) => {
                 <div className="mt-6 space-y-2">
                   {selectedList.map((m) => (
                     <div key={m.key} className="flex items-center gap-3 border border-white/15 bg-white/5 px-4 py-3">
-                      <FaCheckCircle className="flex-shrink-0 text-[#FF8C00]" />
+                      <FaCheckCircle className="flex-shrink-0 text-[#F85A00]" />
                       <span className="text-sm font-semibold">{m.label}</span>
                     </div>
                   ))}
@@ -217,14 +217,14 @@ const DemoModal = ({ isOpen, onClose, initialModules = [] }) => {
 
             <div className="mt-8 space-y-3">
               <div className="flex items-center gap-3 border border-white/15 bg-white/5 px-4 py-3.5">
-                <FaClock className="flex-shrink-0 text-[#FF8C00]" />
+                <FaClock className="flex-shrink-0 text-[#F85A00]" />
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-white/55">Access window</p>
                   <p className="mt-0.5 text-sm font-bold">We'll get you started within 24 hours</p>
                 </div>
               </div>
               <div className="flex items-center gap-3 border border-white/15 bg-white/5 px-4 py-3.5">
-                <FaLock className="flex-shrink-0 text-[#FF8C00]" />
+                <FaLock className="flex-shrink-0 text-[#F85A00]" />
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-white/55">Environment</p>
                   <p className="mt-0.5 text-sm font-bold">We'll set up your workspace personally</p>
@@ -247,7 +247,7 @@ const DemoModal = ({ isOpen, onClose, initialModules = [] }) => {
             {step === 1 ? (
               <>
                 <div className="mb-5">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Step 1 of 2</p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Step 1 of 2</p>
                   <h3 className="mt-2 text-2xl font-extrabold text-slate-900">Which modules does your business need?</h3>
                   <p className="mt-1.5 text-sm leading-6 text-slate-500">Select all that apply — you can activate more after onboarding.</p>
                 </div>
@@ -299,7 +299,7 @@ const DemoModal = ({ isOpen, onClose, initialModules = [] }) => {
                 <div className="inline-flex h-16 w-16 items-center justify-center border border-[#0B3B2E] bg-[#0B3B2E]/10 text-[#0B3B2E]">
                   <FaCheckCircle className="text-3xl" />
                 </div>
-                <p className="mt-5 text-xs font-extrabold uppercase tracking-[0.24em] text-[#FF8C00]">Request received</p>
+                <p className="mt-5 text-xs font-extrabold uppercase tracking-[0.24em] text-[#F85A00]">Request received</p>
                 <h3 className="mt-2 text-2xl font-extrabold text-slate-900">We'll be in touch!</h3>
                 <p className="mt-3 text-sm leading-7 text-slate-500">
                   Thank you for your interest in Milik. Our team will review your request and reach out via email or phone shortly.
@@ -323,7 +323,7 @@ const DemoModal = ({ isOpen, onClose, initialModules = [] }) => {
                 </button>
 
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Step 2 of 2</p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Step 2 of 2</p>
                   <h3 className="mt-2 text-2xl font-extrabold text-slate-900">Just a few details and we'll be in touch.</h3>
                   <p className="mt-1.5 text-sm leading-6 text-slate-500">Takes less than a minute. We'll reach out via email or phone.</p>
                 </div>

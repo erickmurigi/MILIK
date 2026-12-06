@@ -6,11 +6,15 @@ import {
   getAvailableTemplates,
   getCommunicationPermissionTarget,
   getSmsLogs,
+  exportSmsLogs,
+  LOG_EXPORT_LIMIT,
   resendSmsLog,
   previewCommunication,
+  toPublicCommunicationResult,
   sendCommunication,
   sendTestSms,
   sendTestEmail,
+  sendManualMessage,
 } from '../../services/communicationService.js';
 import SmsLog from '../../models/SmsLog.js';
 import { parsePagination } from '../../utils/pagination.js';
@@ -24,6 +28,15 @@ registerJob(BULK_SEND_JOB, async (args) => {
   return { summary: result?.summary ?? null };
 }, { attempts: 1, rerunOnStall: false, concurrency: 2 });
 
+
+// Per preview/send. Background jobs run one send at a time per worker, so this bounds a job's length.
+export const maxRecipientsPerSend = () => Number(process.env.COMMS_MAX_RECIPIENTS_PER_SEND) || 2000;
+const assertRecipientCap = (recordIds) => {
+  const max = maxRecipientsPerSend();
+  if (recordIds.length > max) {
+    throw createError(400, `Up to ${max.toLocaleString('en-US')} recipients per send — split it into smaller groups.`);
+  }
+};
 
 const ensurePermission = ({ req, businessId, contextType, action = 'view' }) => {
   const target = getCommunicationPermissionTarget(contextType);
@@ -83,8 +96,10 @@ export const previewCommunicationController = async (req, res, next) => {
     }
 
     ensurePermission({ req, businessId, contextType, action: 'view' });
+    assertRecipientCap(recordIds);
 
     const customBody = String(req.body?.customBody || '').trim();
+    const customSubject = String(req.body?.customSubject || '').trim();
 
     const result = await previewCommunication({
       businessId,
@@ -94,9 +109,10 @@ export const previewCommunicationController = async (req, res, next) => {
       recordIds,
       profileId,
       customBody,
+      customSubject,
     });
 
-    return res.status(200).json(result);
+    return res.status(200).json(toPublicCommunicationResult(result));
   } catch (error) {
     return next(error);
   }
@@ -123,6 +139,7 @@ export const sendCommunicationController = async (req, res, next) => {
     }
 
     ensurePermission({ req, businessId, contextType, action: 'send' });
+    assertRecipientCap(recordIds);
 
     const customBody    = String(req.body?.customBody    || '').trim();
     const customSubject = String(req.body?.customSubject || '').trim();
@@ -147,23 +164,69 @@ export const sendCommunicationController = async (req, res, next) => {
   }
 };
 
-export const getSmsLogsController = async (req, res, next) => {
+// Filters shared by the SMS/email log list and its CSV export.
+const readLogFilters = (req, channel) => {
+  const q = req.query || {};
+  const text = (key) => String(q[key] || '').trim() || undefined;
+  return {
+    channel: channel || text('channel'),
+    contextType: text('contextType'),
+    status: text('status'),
+    search: text('search'),
+    templateKey: text('templateKey'),
+    from: text('from'),
+    to: text('to'),
+  };
+};
+
+const logsController = (channel) => async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
     if (!businessId) return next(createError(400, 'Business is required.'));
-
     const { page, limit } = parsePagination(req, { defaultLimit: 25, maxLimit: 100 });
-    const channel     = String(req.query?.channel     || '').trim() || undefined;
-    const contextType = String(req.query?.contextType || '').trim() || undefined;
-    const status      = String(req.query?.status      || '').trim() || undefined;
-    const search      = String(req.query?.search      || '').trim() || undefined;
-
-    const result = await getSmsLogs({ businessId, limit, page, channel, contextType, status, search });
+    const filters = readLogFilters(req, channel);
+    // no channel = both, but only for someone who may see email logs too (the route checked SMS)
+    if (!filters.channel && !hasCompanyActionPermission({ user: req.user, company: businessId, resource: 'email', action: 'view' })) {
+      filters.channel = 'sms';
+    }
+    const result = await getSmsLogs({ businessId, limit, page, ...filters });
     return res.status(200).json(result);
   } catch (error) {
     return next(error);
   }
 };
+
+const csvCell = (value) => {
+  const text = String(value ?? '');
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+const exportController = (channel) => async (req, res, next) => {
+  try {
+    const businessId = resolveBusinessId(req);
+    if (!businessId) return next(createError(400, 'Business is required.'));
+    const filters = readLogFilters(req, channel);
+    const rows = await exportSmsLogs({ businessId, ...filters });
+    const isEmail = filters.channel === 'email';
+    const header = ['Sent at', 'Recipient', isEmail ? 'Email' : 'Phone', ...(isEmail ? ['Subject'] : []), 'Message', 'Type', 'Status', 'Error', 'Provider', 'Cost', 'Message ID'];
+    const lines = rows.map((log) => [
+      new Date(log.sentAt || log.createdAt).toISOString().replace('T', ' ').slice(0, 19),
+      log.recipientName, log.to, ...(isEmail ? [log.subject] : []), log.body, log.templateKey, log.status, log.error,
+      log.profileName || log.provider, log.costLabel, log.providerMessageId,
+    ].map(csvCell).join(','));
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${isEmail ? 'email' : 'sms'}-log-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.setHeader('X-Export-Truncated', rows.length >= LOG_EXPORT_LIMIT ? '1' : '0');
+    // the byte-order mark makes Excel read the file as UTF-8
+    return res.status(200).send(`﻿${[header.join(','), ...lines].join('\r\n')}`);
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getSmsLogsController = logsController(null);
+export const exportSmsLogsController = exportController('sms');
+export const exportEmailLogsController = exportController('email');
 
 export const deleteSmsLogController = async (req, res, next) => {
   try {
@@ -239,16 +302,21 @@ export const sendTestEmailController = async (req, res, next) => {
   }
 };
 
-export const getEmailLogsController = async (req, res, next) => {
+export const getEmailLogsController = logsController('email');
+
+// POST /communications/send-manual — one hand-typed SMS/email from the compose panel; logged as a real send.
+export const sendManualMessageController = async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
     if (!businessId) return next(createError(400, 'Business is required.'));
-
-    const { page, limit } = parsePagination(req, { defaultLimit: 25, maxLimit: 100 });
-    const status      = String(req.query?.status || '').trim() || undefined;
-    const search      = String(req.query?.search || '').trim() || undefined;
-
-    const result = await getSmsLogs({ businessId, limit, page, channel: 'email', status, search });
+    const channel = String(req.body?.channel || '').trim().toLowerCase();
+    const result = await sendManualMessage({
+      businessId,
+      channel,
+      to: String(req.body?.to || '').trim(),
+      subject: String(req.body?.subject || ''),
+      body: String(req.body?.body || ''),
+    });
     return res.status(200).json(result);
   } catch (error) {
     return next(error);

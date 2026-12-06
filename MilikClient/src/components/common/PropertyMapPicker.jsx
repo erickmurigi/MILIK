@@ -11,9 +11,9 @@ const NAIROBI = [-1.2921, 36.8219];
 const PIN_ICON = L.divIcon({
   html: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 32" width="30" height="40">
     <filter id="shadow"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#00000044"/></filter>
-    <path filter="url(#shadow)" d="M12 0C5.4 0 0 5.4 0 12c0 9.5 12 20 12 20S24 21.5 24 12C24 5.4 18.6 0 12 0z" fill="#ea580c"/>
+    <path filter="url(#shadow)" d="M12 0C5.4 0 0 5.4 0 12c0 9.5 12 20 12 20S24 21.5 24 12C24 5.4 18.6 0 12 0z" fill="#F85A00"/>
     <circle cx="12" cy="12" r="5.5" fill="white"/>
-    <circle cx="12" cy="12" r="3" fill="#ea580c"/>
+    <circle cx="12" cy="12" r="3" fill="#F85A00"/>
   </svg>`,
   className: "",
   iconSize: [30, 40],

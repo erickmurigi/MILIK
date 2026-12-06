@@ -114,7 +114,7 @@ function SendLinkModal({ businessId, equityConfigs, onClose, onCreated }) {
               value={search} onChange={e => setSearch(e.target.value)}
               onKeyDown={e => e.key === "Enter" && doSearch()} />
             <button type="button" onClick={doSearch} disabled={searching}
-              className="inline-flex h-9 items-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00] disabled:opacity-50">
+              className="inline-flex h-9 items-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00] disabled:opacity-50">
               <FaSearch size={10} /> Search
             </button>
           </div>

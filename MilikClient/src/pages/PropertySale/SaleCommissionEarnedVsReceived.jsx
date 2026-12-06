@@ -128,7 +128,7 @@ export default function SaleCommissionEarnedVsReceived() {
                   <td className="px-3 py-1.5">
                     <div className="space-y-0.5" title={`Earned incl. VAT ${fmtKES(earned)} · Settled ${fmtKES(settled)}`}>
                       <div className="h-1.5 bg-[#0B3B2E]" style={{ width: `${(earned / scale) * 100}%` }} />
-                      <div className="h-1.5 bg-[#FF8C00]" style={{ width: `${(settled / scale) * 100}%` }} />
+                      <div className="h-1.5 bg-[#F85A00]" style={{ width: `${(settled / scale) * 100}%` }} />
                     </div>
                   </td>
                 </>
@@ -145,7 +145,7 @@ export default function SaleCommissionEarnedVsReceived() {
                 <td className={ft}>{fmtKES(totals.writtenOff)}</td>
                 <td className="px-3 py-1.5 text-[10px] font-semibold normal-case text-slate-500">
                   <span className="mr-1 inline-block h-1.5 w-3 bg-[#0B3B2E]" />Earned incl. VAT
-                  <span className="ml-3 mr-1 inline-block h-1.5 w-3 bg-[#FF8C00]" />Settled (received + WHT)
+                  <span className="ml-3 mr-1 inline-block h-1.5 w-3 bg-[#F85A00]" />Settled (received + WHT)
                 </td>
               </>
             )}

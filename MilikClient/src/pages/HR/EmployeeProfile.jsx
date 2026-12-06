@@ -571,7 +571,7 @@ export default function EmployeeProfile() {
 
                     {/* Compensation */}
                     <div className="print-card rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                      <SectionHeader icon={FaMoneyBillWave} label="Compensation" color="text-[#FF8C00]" />
+                      <SectionHeader icon={FaMoneyBillWave} label="Compensation" color="text-[#F85A00]" />
                       <div className="grid grid-cols-2 gap-3">
                         <Field label="Basic Salary"   value={fmtCurrency(emp.basicSalary)} />
                         <Field label="Gross Salary"   value={fmtCurrency(grossSalary)} />

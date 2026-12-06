@@ -4,7 +4,7 @@ import DashboardCard, { DashboardLinkButton } from './DashboardCard';
 import { MONTHS, collectionRate, fmtKES, fullKES, isMonthDue } from './dashboardUtils';
 import { useTerms } from '../../hooks/useTerm';
 
-const health = (pct) => (pct >= 80 ? '#0B3B2E' : pct >= 50 ? '#C8511A' : '#DC2626');
+const health = (pct) => (pct >= 80 ? '#0B3B2E' : pct >= 50 ? '#F85A00' : '#DC2626');
 
 // Up to this many properties fit in one row, so they stay in one row at their normal size instead of stretching
 const FEW = 8;

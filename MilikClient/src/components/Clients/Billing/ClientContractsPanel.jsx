@@ -52,8 +52,8 @@ const ClientContractsPanel = ({ clientId = '', embedded = false }) => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canCreate = hasCompanyPermission(user, company, 'clients', 'create', 'clients');
-  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit', 'clients');
+  const canCreate = hasCompanyPermission(user, company, 'clientContracts', 'create', 'clients');
+  const canEdit = hasCompanyPermission(user, company, 'clientContracts', 'edit', 'clients');
   const { options: clientOptions } = useBillingClients(embedded ? '' : businessId);
   const ownerOptions = useBillingUsers(businessId);
 

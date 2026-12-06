@@ -47,6 +47,9 @@ export async function sendTrialRequestNotification(trialRequest) {
     human_resources: "Human Resources",
     inventory_pos: "Inventory & POS",
     property_sales: "Property Sales",
+    accounting: "Accounting",
+    client_billing: "Client Billing",
+    listings: "Listings",
   };
   const selectedModulesText = Array.isArray(trialRequest?.selectedModules) && trialRequest.selectedModules.length > 0
     ? trialRequest.selectedModules.map((m) => moduleLabels[m] || m).join(", ")

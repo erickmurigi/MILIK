@@ -199,7 +199,7 @@ export default function HRPage() {
           {/* Features */}
           <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
-              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">What it does</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">What it does</p>
               <h2 className="mt-2 text-2xl font-extrabold text-slate-950 sm:text-3xl">What the HR module handles — from onboarding to year-end appraisals.</h2>
               <p className="mt-3 text-sm leading-6 text-slate-600">Manage your full employee lifecycle in one place. No scattered spreadsheets, no shared drives, no missed leave balances.</p>
             </div>
@@ -218,7 +218,7 @@ export default function HRPage() {
           <section className="border-y border-slate-200 bg-white py-14">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
               <div className="max-w-2xl">
-                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Who uses it</p>
+                <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Who uses it</p>
                 <h2 className="mt-2 text-2xl font-extrabold text-slate-950 sm:text-3xl">Works for any business that has people to manage.</h2>
               </div>
               <div className="mt-8 grid gap-4 lg:grid-cols-3">
@@ -235,7 +235,7 @@ export default function HRPage() {
           {/* Other modules */}
           <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
-              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Other modules</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Other modules</p>
               <h2 className="mt-2 text-2xl font-extrabold text-slate-950 sm:text-3xl">Property to manage? Stock to track? Car wash to run? Milik covers those too.</h2>
               <p className="mt-3 text-sm leading-6 text-slate-600">HR is one module in a wider system. Activate what your business needs — every module shares the same accounting core and user management. One login, one system.</p>
             </div>
@@ -261,7 +261,7 @@ export default function HRPage() {
           <section className="mx-auto max-w-7xl px-4 pb-14 sm:px-6 lg:px-8">
             <div className="border border-slate-800 bg-slate-900 p-6 text-white sm:p-8">
               <div className="max-w-2xl">
-                <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#FF8C00]">Ready to manage your team properly?</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#F85A00]">Ready to manage your team properly?</p>
                 <h2 className="mt-2 text-2xl font-extrabold sm:text-3xl">Explore HR and payroll in the Milik demo workspace.</h2>
                 <p className="mt-3 text-sm leading-6 text-white/80">
                   Request a free demo and see employee records, payroll runs, leave management and KPI tracking in a guided demo environment.

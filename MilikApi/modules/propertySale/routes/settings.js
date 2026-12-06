@@ -1,5 +1,6 @@
 import express from "express";
-import { verifyUser, requireCompanyModule } from "../../../controllers/verifyToken.js";
+import { verifyUser, requireCompanyModule, attachResolvedCompany } from "../../../controllers/verifyToken.js";
+import { hasCompanyActionPermission } from "../../../utils/permissionControl.js";
 import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js";
 import {
   getSettings,
@@ -33,6 +34,24 @@ const router = express.Router();
 // visibility itself, etc.) — a sales agent kept to their own records has no business reading or
 // writing any of it, so every route here is fully blocked for them, not just filtered.
 router.use(verifyUser, requireCompanyModule("propertySale"), attachAgentScope, blockScopedAgent("Sales agents can't access Setup — ask a sales manager"));
+
+// Reads stay open to module users (forms across the module need the lists). Every write needs
+// sale-settings.update (Full access on Property Sales, or an explicit grant) or company setup rights
+// (admin / setupAccess) — a View only user must not change types, commission or accounting defaults.
+export const requireSaleSettingsWrite = async (req, _res, next) => {
+  if (req.method === "GET" || req.method === "HEAD") return next();
+  try {
+    const company = await attachResolvedCompany(req);
+    const can = (resource, moduleKey) => hasCompanyActionPermission({ user: req.user, company, moduleKey, resource, action: "update" });
+    if (can("sale-settings", "propertySale") || can("companySettings", null)) return next();
+    const err = new Error("You don't have permission to change Property Sales setup");
+    err.status = 403;
+    return next(err);
+  } catch (err) {
+    return next(err);
+  }
+};
+router.use(requireSaleSettingsWrite);
 
 router.get("/", getSettings);
 

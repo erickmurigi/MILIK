@@ -17,7 +17,7 @@ import {
 const STATUS_CFG: Record<string, { bg: string; color: string }> = {
   Active:     { bg: '#D1FAE5', color: '#065F46' },
   Probation:  { bg: '#FEF3C7', color: '#D97706' },
-  Suspended:  { bg: '#FFEDD5', color: '#EA580C' },
+  Suspended:  { bg: '#FFEDD5', color: '#F85A00' },
   Terminated: { bg: '#FEE2E2', color: '#DC2626' },
 };
 

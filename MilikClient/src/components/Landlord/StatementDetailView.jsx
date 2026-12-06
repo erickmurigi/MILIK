@@ -18,7 +18,7 @@ import { openPrintWindow, letterheadHtml, footerHtml, wrapPage, pageBoxCss, esca
 import StatementPrintView from "./StatementPrintView";
 
 const MILIK_GREEN = "#0B3B2E";
-const MILIK_ORANGE = "#FF8C00";
+const MILIK_ORANGE = "#F85A00";
 
 const resolveStatementSettlement = (summary = {}, landlordTerm = "Landlord") => {
   const netStatement = Number(summary?.netStatement || 0);

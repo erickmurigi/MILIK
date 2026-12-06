@@ -277,7 +277,7 @@ function Login() {
           fill="none"
           strokeWidth="12"
         >
-          <rect x="30" y="30" width="230" height="230" stroke="#FF8C00" strokeOpacity="0.55" />
+          <rect x="30" y="30" width="230" height="230" stroke="#F85A00" strokeOpacity="0.55" />
           <rect x="140" y="140" width="230" height="230" stroke="#ffffff" strokeOpacity="0.22" />
         </svg>
 
@@ -294,7 +294,7 @@ function Login() {
           <rect x="-10" y="70" width="150" height="150" stroke="#0B3B2E" strokeOpacity="0.22" strokeWidth="6" />
         </svg>
         {/* soft clouds of colour: orange at the top left, green at the bottom right */}
-        <div aria-hidden="true" className="pointer-events-none absolute -left-32 -top-32 h-[26rem] w-[26rem] rounded-full bg-[#FF8C00]/20 blur-3xl sm:h-[34rem] sm:w-[34rem]" />
+        <div aria-hidden="true" className="pointer-events-none absolute -left-32 -top-32 h-[26rem] w-[26rem] rounded-full bg-[#F85A00]/20 blur-3xl sm:h-[34rem] sm:w-[34rem]" />
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-32 -right-32 h-[26rem] w-[26rem] rounded-full bg-[#0B3B2E]/20 blur-3xl sm:h-[34rem] sm:w-[34rem]" />
         <div className="relative w-full max-w-[26rem] rounded-2xl border border-slate-200/80 bg-white p-7 shadow-[0_20px_50px_-20px_rgba(11,59,46,0.25)] sm:p-9">
 
@@ -312,7 +312,7 @@ function Login() {
             />
           ) : (
           <>
-          <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Existing user sign in</p>
+          <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#F85A00]">Existing user sign in</p>
           <h2 className="mt-2 text-3xl font-extrabold text-[#0B3B2E]">Welcome back</h2>
           <p className="mt-1.5 text-sm font-medium text-slate-500">Sign in to continue to your workspace.</p>
 
@@ -411,7 +411,7 @@ function Login() {
 
           <p className="mt-7 border-t border-slate-100 pt-5 text-center text-sm font-medium text-slate-500">
             New to Milik?{' '}
-            <Link to="/" className="font-bold text-[#0B3B2E] transition-colors hover:text-[#FF8C00]">
+            <Link to="/" className="font-bold text-[#0B3B2E] transition-colors hover:text-[#F85A00]">
               Explore the public overview
             </Link>
           </p>

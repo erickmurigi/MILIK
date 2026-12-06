@@ -216,10 +216,14 @@ export const verifyToken = (req, res, next) => {
     req.user = user;
     // A locked company (by a Milik admin, or a suspended licence) is shut out at once — not only at the
     // next login. Milik admins are never locked out, so they can always fix it.
+    // Checked for the company the request acts on too: someone with access to several companies can
+    // point a request at another one (x-company-id / ?business=), which must not get round its lock.
     if (user?.company && !isSystemAdminUser(user)) {
       try {
-        const home = await getCachedCompany(String(user.company));
-        if (home?.locked) {
+        const ids = [...new Set([String(user.company), String(getActiveCompanyIdFromRequest(req) || "")].filter(Boolean))];
+        const companies = await Promise.all(ids.map((id) => getCachedCompany(id)));
+        const home = companies.find((company) => company?.locked);
+        if (home) {
           const lockedErr = createError(403, home.licence?.lockedByLicence
             ? "This company's Milik subscription is suspended for non-payment. Contact Milik to restore access."
             : "This company account has been locked. Contact Milik/System Admin.");
@@ -236,7 +240,9 @@ export const verifyToken = (req, res, next) => {
     // reach an already-signed-in session once /auth/refresh happens to rotate the token near expiry
     // — up to several days later. Rejecting here as a revoked session matches the exact message
     // both clients' axios interceptors already redirect to login on, so no client change is needed.
-    if (user?.id && !isSystemAdminUser(user)) {
+    // Milik admins stored as users are checked too (losing admin, a lock or a reset must end their open
+    // sessions); only the environment-configured admin, which has no user record, is exempt.
+    if (user?.id && /^[a-f0-9]{24}$/i.test(String(user.id))) {
       try {
         const changedAt = await getCachedPermissionsChangedAt(String(user.id));
         if (changedAt && Number(user.iat) * 1000 < changedAt.getTime()) {

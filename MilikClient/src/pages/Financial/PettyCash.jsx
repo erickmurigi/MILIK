@@ -284,6 +284,15 @@ const PettyCash = () => {
   );
   const expenseAccounts = useMemo(() => coas.filter((a) => a.isActive !== false && String(a.type).toLowerCase() === "expense"), [coas]);
 
+  const closeDisbModal = () => {
+    if (_pcDisbDraftKey) { try { window.sessionStorage.removeItem(_pcDisbDraftKey); } catch {} }
+    setShowNewDisbursement(false);
+  };
+  const closeRepModal = () => {
+    if (_pcRepDraftKey) { try { window.sessionStorage.removeItem(_pcRepDraftKey); } catch {} }
+    setShowReplenishment(false);
+  };
+
   // ─── Disbursement form
   const today = new Date().toISOString().split("T")[0];
   const [disbForm, setDisbForm] = useState({ date: today, amount: "", description: "", category: "maintenance", propertyId: "", expenseAccountId: "", receiptAttached: false, receiptNote: "" });
@@ -408,15 +417,6 @@ const PettyCash = () => {
       await loadLedger();
     } catch (err) { toast.error(err.message); }
     finally { setSubmitting(false); }
-  };
-
-  const closeDisbModal = () => {
-    if (_pcDisbDraftKey) { try { window.sessionStorage.removeItem(_pcDisbDraftKey); } catch {} }
-    setShowNewDisbursement(false);
-  };
-  const closeRepModal = () => {
-    if (_pcRepDraftKey) { try { window.sessionStorage.removeItem(_pcRepDraftKey); } catch {} }
-    setShowReplenishment(false);
   };
 
   // ─────────────────────────────────────────────────────────────────────────────

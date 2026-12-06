@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ErrorBoundary from "../common/ErrorBoundary";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
@@ -26,6 +26,7 @@ import TabManager from "../../components/Layout/TabManager";
 import ModuleTabManager from "../../components/Layout/ModuleTabManager";
 import Navbar from "../../components/Dashboard/Navbar";
 import StartMenu from "../../components/StartMenu/StartMenu";
+import { PageBodyContext, ShellContext } from "./shellContext";
 import {
   WORKSPACE_IDS,
   getWorkspaceFromRoute,
@@ -37,6 +38,8 @@ import { hasCompanyPermission } from "../../utils/permissions";
 import { useTerm, useTerms } from "../../hooks/useTerm";
 import { useQuery } from "@tanstack/react-query";
 import { saleApi } from "../../services/propertySaleApi";
+import { useScrollMemory } from "../../hooks/useScrollMemory";
+import { useUnsavedChangesGuard } from "../../utils/unsavedChanges";
 
 const MENU_PERMISSION_MAP = {
   "properties-list": { resource: "properties", action: "view", moduleKey: "propertyManagement" },
@@ -252,18 +255,33 @@ const LicenceNotice = ({ licence }) => {
   return null;
 };
 
-const DashboardLayout = ({ children, lockContentScroll = false }) => {
-  // Every page wraps itself in its own <DashboardLayout>, so this component remounts fresh on
-  // every navigation — a plain useState(false) here meant dark mode silently reset on every
-  // page change. Persisting to localStorage (read lazily so the very first paint is already
-  // correct) survives that remount.
-  const [darkMode, setDarkMode] = useState(() => {
-    try {
-      return localStorage.getItem(DARK_MODE_STORAGE_KEY) === "true";
-    } catch {
-      return false;
-    }
-  });
+// Only show the "Switching Company" banner when the company has NOT yet been
+// optimistically set — i.e. currentCompany still differs from the target.
+const selectIsCompanySwitching = (state) => {
+  if (!state.company?.isSwitching) return false;
+  const targetId = state.company?.switchTargetCompanyId;
+  const currentId = state.company?.currentCompany?._id;
+  // If already showing the target company (optimistic update applied), stay silent.
+  return !targetId || String(currentId) !== String(targetId);
+};
+
+const readDarkMode = () => {
+  try {
+    return localStorage.getItem(DARK_MODE_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+};
+
+const MemoTabManager = React.memo(TabManager);
+const MemoModuleTabManager = React.memo(ModuleTabManager);
+
+// The app chrome (toolbar, page tabs, module bar) around a content slot. Rendered once by AppShell
+// for in-app routes, or by a standalone DashboardLayout on a route outside the shell.
+export const DashboardChrome = ({ children, lockContentScroll = false, setLockContentScroll }) => {
+  // Persisted (read lazily so the very first paint is already correct) so it survives a reload
+  // and a standalone layout remounting on navigation.
+  const [darkMode, setDarkMode] = useState(readDarkMode);
 
   useEffect(() => {
     try {
@@ -275,15 +293,6 @@ const DashboardLayout = ({ children, lockContentScroll = false }) => {
   const location = useLocation();
   const currentUser = useSelector(selectCurrentUser);
   const currentCompany = useSelector(selectCurrentCompany);
-  // Only show the "Switching Company" banner when the company has NOT yet been
-  // optimistically set — i.e. currentCompany still differs from the target.
-  const isCompanySwitching = useSelector((state) => {
-    if (!state.company?.isSwitching) return false;
-    const targetId = state.company?.switchTargetCompanyId;
-    const currentId = state.company?.currentCompany?._id;
-    // If already showing the target company (optimistic update applied), stay silent.
-    return !targetId || String(currentId) !== String(targetId);
-  });
   const currentWorkspace = useMemo(() => getWorkspaceFromRoute(location.pathname), [location.pathname]);
   const workspaceLabel = useMemo(() => getWorkspaceLabel(currentWorkspace), [currentWorkspace]);
   const activeCompanyContext = currentCompany || currentUser?.company || null;
@@ -291,7 +300,10 @@ const DashboardLayout = ({ children, lockContentScroll = false }) => {
     () => isSelfManagingLandlordCompany(activeCompanyContext),
     [activeCompanyContext]
   );
-
+  const shellValue = useMemo(() => ({ darkMode, setLockContentScroll }), [darkMode, setLockContentScroll]);
+  const contentRef = useRef(null);
+  useScrollMemory(contentRef, location.pathname, currentCompany?._id);
+  useUnsavedChangesGuard(contentRef, location.pathname);
 
   return (
     <div
@@ -325,7 +337,7 @@ const DashboardLayout = ({ children, lockContentScroll = false }) => {
         />
         <div className={`${darkMode ? "border-gray-700 bg-gray-800" : "border-gray-200 bg-white"} border-t`}>
           <div className="max-w-full overflow-x-auto overflow-y-hidden whitespace-nowrap">
-            <TabManager darkMode={darkMode} />
+            <MemoTabManager darkMode={darkMode} />
           </div>
         </div>
         <LicenceNotice licence={activeCompanyContext?.licence} />
@@ -346,50 +358,92 @@ const DashboardLayout = ({ children, lockContentScroll = false }) => {
           }`}
         >
           <div
+            ref={contentRef}
             className={`max-w-full ${
               lockContentScroll ? "h-full min-h-0" : "min-h-[calc(100vh-6rem)]"
             }`}
           >
-            {isCompanySwitching && (
-              <div className="mx-4 mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 text-sm shadow-sm">
-                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="font-extrabold uppercase tracking-[0.18em] text-emerald-700">
-                      Switching Company
-                    </p>
-                    <p className="mt-1 font-semibold text-slate-800">
-                      Loading the new workspace and clearing previous company data.
-                    </p>
-                  </div>
-                  <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-white px-4 py-2 text-xs font-bold uppercase tracking-[0.14em] text-emerald-700">
-                    <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" />
-                    Please wait
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {isCompanySwitching ? (
-              <div className="mx-4 rounded-2xl border border-slate-200 bg-white px-5 py-10 text-center shadow-sm">
-                <p className="text-sm font-semibold text-slate-700">
-                  Preparing the selected company workspace...
-                </p>
-              </div>
-            ) : (
-              <ErrorBoundary key={location.pathname}>
-                {React.Children.map(children, (child) => {
-                  if (!React.isValidElement(child)) return child;
-                  if (typeof child.type === "string") return child;
-                  return React.cloneElement(child, { darkMode });
-                })}
-              </ErrorBoundary>
-            )}
+            <ShellContext.Provider value={shellValue}>{children}</ShellContext.Provider>
           </div>
         </main>
       </div>
 
-      <ModuleTabManager darkMode={darkMode} />
+      <MemoModuleTabManager darkMode={darkMode} />
     </div>
+  );
+};
+
+// The page's own content inside the chrome: the company-switch placeholder, then the page under a
+// per-path error boundary with darkMode handed to its direct component children.
+const PageBody = ({ children }) => {
+  const { darkMode } = useContext(ShellContext);
+  const { pathname } = useLocation();
+  const isCompanySwitching = useSelector(selectIsCompanySwitching);
+
+  return (
+    <PageBodyContext.Provider value>
+      {isCompanySwitching ? (
+        <>
+          <div className="mx-4 mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 text-sm shadow-sm">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-extrabold uppercase tracking-[0.18em] text-emerald-700">
+                  Switching Company
+                </p>
+                <p className="mt-1 font-semibold text-slate-800">
+                  Loading the new workspace and clearing previous company data.
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-white px-4 py-2 text-xs font-bold uppercase tracking-[0.14em] text-emerald-700">
+                <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" />
+                Please wait
+              </div>
+            </div>
+          </div>
+          <div className="mx-4 rounded-2xl border border-slate-200 bg-white px-5 py-10 text-center shadow-sm">
+            <p className="text-sm font-semibold text-slate-700">
+              Preparing the selected company workspace...
+            </p>
+          </div>
+        </>
+      ) : (
+        <ErrorBoundary key={pathname}>
+          {React.Children.map(children, (child) => {
+            if (!React.isValidElement(child)) return child;
+            if (typeof child.type === "string") return child;
+            return React.cloneElement(child, { darkMode });
+          })}
+        </ErrorBoundary>
+      )}
+    </PageBodyContext.Provider>
+  );
+};
+
+// Under the persistent AppShell: tell the shell this page's scroll mode, render only the content.
+const ShellPage = ({ lockContentScroll, setLockContentScroll, children }) => {
+  useLayoutEffect(() => {
+    setLockContentScroll(lockContentScroll);
+  }, [lockContentScroll, setLockContentScroll]);
+  return <PageBody>{children}</PageBody>;
+};
+
+// Every page wraps itself in this. Inside AppShell the chrome is already mounted (and stays mounted
+// across navigations), so only the page content renders here; outside it, the full chrome renders.
+const DashboardLayout = ({ children, lockContentScroll = false }) => {
+  const shell = useContext(ShellContext);
+  const nested = useContext(PageBodyContext);
+  if (nested) return children;
+  if (shell?.setLockContentScroll) {
+    return (
+      <ShellPage lockContentScroll={lockContentScroll} setLockContentScroll={shell.setLockContentScroll}>
+        {children}
+      </ShellPage>
+    );
+  }
+  return (
+    <DashboardChrome lockContentScroll={lockContentScroll}>
+      <PageBody>{children}</PageBody>
+    </DashboardChrome>
   );
 };
 
@@ -586,7 +640,7 @@ const FinancialDropdown = ({ categoryId, items, darkMode, onMenuEnter, onMenuLea
   );
 };
 
-const TopToolbar = ({
+const TopToolbar = React.memo(({
   darkMode,
   setDarkMode,
   currentWorkspace,
@@ -599,6 +653,15 @@ const TopToolbar = ({
   const [hoveredFinancialItem, setHoveredFinancialItem] = useState(null);
   const hoverCloseTimerRef = useRef(null);
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+
+  // The toolbar outlives navigations under AppShell, so close any open menu when the page changes.
+  const [menuPath, setMenuPath] = useState(pathname);
+  if (menuPath !== pathname) {
+    setMenuPath(pathname);
+    setActiveMenu(null);
+    setHoveredFinancialItem(null);
+  }
 
   const clearHoverCloseTimer = useCallback(() => {
     if (hoverCloseTimerRef.current) {
@@ -688,7 +751,7 @@ const TopToolbar = ({
         "new-user": "/add-user",
         companies: "/system-setup/companies",
         users: "/system-setup/users",
-        trials: "/system-setup/trials",
+        setup: "/system-setup/setup",
         licences: "/system-setup/licences",
         security: "/system-setup/security",
         health: "/system-setup/health",
@@ -1029,7 +1092,7 @@ const TopToolbar = ({
           submenu: [
             { id: "companies", label: "All Companies", icon: FaBuilding },
             { id: "new-company", label: "Register Company", icon: FaBuilding },
-            { id: "trials", label: "Free Trials", icon: FaDatabase },
+            { id: "setup", label: "Setup", icon: FaDatabase },
           ],
         },
         {
@@ -2259,6 +2322,6 @@ const TopToolbar = ({
       )}
     </div>
   );
-};
+});
 
 export default DashboardLayout;

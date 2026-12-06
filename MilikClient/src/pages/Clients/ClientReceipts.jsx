@@ -33,7 +33,7 @@ const exportColumns = [
 
 const ClientReceipts = () => {
   const navigate = useNavigate();
-  const { businessId, canCreate } = useClientsAccess();
+  const { businessId, canCreate } = useClientsAccess('clientReceipts');
   const { options: clientOptions } = useClientLookup(businessId);
   const debounceRef = useRef(null);
 

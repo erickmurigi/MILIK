@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 const SPINNER_DELAY_MS = 200;
 
+const EMPTY = [];
+
 // Loading without blanking — the Milik standard for every list/table (MilikTable uses it; custom
 // tables should too).
 //
@@ -40,7 +42,5 @@ export function useStaleRows(rows, loading, refreshing = false) {
 
   return { displayRows, stale, showSpinner, spinnerVisible };
 }
-
-const EMPTY = [];
 
 export const STALE_BODY_CLASS = "pointer-events-none select-none opacity-50 transition-opacity duration-150";

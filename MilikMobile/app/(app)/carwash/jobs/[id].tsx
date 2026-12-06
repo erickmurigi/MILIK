@@ -618,15 +618,15 @@ export default function JobDetailScreen() {
                       activeOpacity={0.8}
                     >
                       {stk.state === 'sending'
-                        ? <ActivityIndicator size="small" color="#C8511A" />
-                        : <Ionicons name="phone-portrait-outline" size={16} color="#C8511A" />}
+                        ? <ActivityIndicator size="small" color="#F85A00" />
+                        : <Ionicons name="phone-portrait-outline" size={16} color="#F85A00" />}
                       <Text style={styles.stkBtnText}>
                         {stk.state === 'sending' ? 'Sending…' : stk.state === 'waiting' ? 'Waiting for the customer…' : 'Ask customer to pay by M-Pesa prompt'}
                       </Text>
                     </TouchableOpacity>
                     {stk.state === 'waiting' ? (
                       <View style={[styles.stkNote, { borderColor: '#FED7AA', backgroundColor: '#FFF7ED' }]}>
-                        <ActivityIndicator size="small" color="#C8511A" />
+                        <ActivityIndicator size="small" color="#F85A00" />
                         <Text style={[styles.stkNoteText, { color: '#9A3412' }]}>
                           Prompt sent to {stk.phone}. Waiting for the customer to enter their PIN — this can take up to 90 seconds.
                         </Text>
@@ -755,7 +755,7 @@ const styles = StyleSheet.create({
   payBtnText: { fontSize: 15, fontWeight: '800', color: '#fff' },
 
   stkBtn:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, paddingVertical: 12, borderWidth: 1.5, borderColor: '#FED7AA', backgroundColor: '#FFF7ED' },
-  stkBtnText: { fontSize: 13, fontWeight: '700', color: '#C8511A' },
+  stkBtnText: { fontSize: 13, fontWeight: '700', color: '#F85A00' },
   stkNote:    { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 10, borderWidth: 1 },
   stkNoteText:{ flex: 1, fontSize: 12, lineHeight: 17 },
 

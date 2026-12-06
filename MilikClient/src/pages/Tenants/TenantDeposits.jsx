@@ -61,8 +61,8 @@ const DEPOSIT_STATUS_FILTERS = [
   { val: "Partially Paid", label: "Partially Paid" },
   { val: "Paid", label: "Paid" },
 ];
-const MILIK_ORANGE = "bg-[#FF8C00]";
-const MILIK_ORANGE_HOVER = "hover:bg-[#e67e00]";
+const MILIK_ORANGE = "bg-[#F85A00]";
+const MILIK_ORANGE_HOVER = "hover:bg-[#D94E00]";
 const emptyFilters = {
   status: "ACTIVE",
   invoiceNo: "",
@@ -444,6 +444,44 @@ const TenantDeposits = () => {
     setBatchDepositAmounts((prev) => ({ ...prev, [tenantId]: value }));
   };
 
+  // This is a full, unpaginated fetch into local state (client-paginated below via
+  // currentPageRows), not Redux — so it would normally be refetched from scratch every
+  // time this tab remounts. A tiny module-level cache (outside React, so it survives
+  // unmount) keyed by business gives the same "instant on revisit" behavior as
+  // useEntityCache. `force: true` (after any mutation, or the invoicesUpdated event
+  // another page fires) always hits the server; a plain call (mount effect) reuses the
+  // cache when it's still fresh.
+  const loadDepositInvoices = useCallback(async ({ force = false } = {}) => {
+    if (!currentCompany?._id) {
+      setDepositInvoices([]);
+      return;
+    }
+    const businessId = currentCompany._id;
+    const cached = depositInvoicesCache.get(businessId);
+    if (!force && cached && Date.now() - cached.loadedAt < STALE_MS) {
+      setDepositInvoices(cached.depositInvoices);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const rows = await getTenantInvoices({
+        business: businessId,
+        category: "DEPOSIT_CHARGE",
+        includeSnapshots: true,
+      });
+      const nextRows = Array.isArray(rows) ? rows : [];
+      setDepositInvoices(nextRows);
+      depositInvoicesCache.set(businessId, { depositInvoices: nextRows, loadedAt: Date.now() });
+    } catch (error) {
+      console.error("Failed to load deposit invoices:", error);
+      setDepositInvoices([]);
+      toast.error(error?.message || "Failed to load deposit invoices.");
+    } finally {
+      setLoading(false);
+    }
+  }, [currentCompany?._id]);
+
   const handleBatchDepositSubmit = async (e) => {
     e.preventDefault();
     if (!currentCompany?._id) {
@@ -533,44 +571,6 @@ const TenantDeposits = () => {
       setBatchDepositSaving(false);
     }
   };
-
-  // This is a full, unpaginated fetch into local state (client-paginated below via
-  // currentPageRows), not Redux — so it would normally be refetched from scratch every
-  // time this tab remounts. A tiny module-level cache (outside React, so it survives
-  // unmount) keyed by business gives the same "instant on revisit" behavior as
-  // useEntityCache. `force: true` (after any mutation, or the invoicesUpdated event
-  // another page fires) always hits the server; a plain call (mount effect) reuses the
-  // cache when it's still fresh.
-  const loadDepositInvoices = useCallback(async ({ force = false } = {}) => {
-    if (!currentCompany?._id) {
-      setDepositInvoices([]);
-      return;
-    }
-    const businessId = currentCompany._id;
-    const cached = depositInvoicesCache.get(businessId);
-    if (!force && cached && Date.now() - cached.loadedAt < STALE_MS) {
-      setDepositInvoices(cached.depositInvoices);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const rows = await getTenantInvoices({
-        business: businessId,
-        category: "DEPOSIT_CHARGE",
-        includeSnapshots: true,
-      });
-      const nextRows = Array.isArray(rows) ? rows : [];
-      setDepositInvoices(nextRows);
-      depositInvoicesCache.set(businessId, { depositInvoices: nextRows, loadedAt: Date.now() });
-    } catch (error) {
-      console.error("Failed to load deposit invoices:", error);
-      setDepositInvoices([]);
-      toast.error(error?.message || "Failed to load deposit invoices.");
-    } finally {
-      setLoading(false);
-    }
-  }, [currentCompany?._id]);
 
   useEffect(() => {
     if (!currentCompany?._id) return;

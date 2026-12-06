@@ -7,6 +7,7 @@ vi.mock("../../services/communicationService.js", () => ({
   getSmsLogs: vi.fn(),
   resendSmsLog: vi.fn(),
   previewCommunication: vi.fn(),
+  toPublicCommunicationResult: (r) => r,
   sendCommunication: vi.fn(async () => ({ summary: { sentCount: 11, failedCount: 0 } })),
   sendTestSms: vi.fn(),
   sendTestEmail: vi.fn(),

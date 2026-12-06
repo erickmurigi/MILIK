@@ -25,6 +25,25 @@ describe("computeLicenceStatus", () => {
     expect(computeLicenceStatus({ licence: { plan: "trial", trialEndsAt: daysAgo(1) }, now }).status).toBe("suspended");
   });
 
+  it("runs a trial through the whole of its last day, Nairobi time", () => {
+    const lastDay = new Date("2026-12-20T00:00:00.000Z");
+    const at = (iso) => computeLicenceStatus({ licence: { plan: "trial", trialEndsAt: lastDay }, now: new Date(iso) }).status;
+    expect(at("2026-12-20T03:30:00.000Z")).toBe("trial"); // 06:30 Nairobi on the last day
+    expect(at("2026-12-20T20:59:00.000Z")).toBe("trial"); // 23:59 Nairobi
+    expect(at("2026-12-20T21:00:01.000Z")).toBe("suspended"); // just after midnight Nairobi
+  });
+
+  it("never suspends a perpetual licence for unpaid or ended support", () => {
+    const perpetual = { plan: "perpetual", graceDays: 7 };
+    const overdue = { amount: 5000, oldestDue: daysAgo(60) };
+    const late = computeLicenceStatus({ licence: perpetual, contract: active, overdue, now });
+    expect(late.status).toBe("grace");
+    expect(late.suspendsOn).toBeNull();
+    expect(computeLicenceStatus({ licence: perpetual, contract: { status: "terminated", contractNumber: "C" }, now }).status).toBe("active");
+    expect(computeLicenceStatus({ licence: perpetual, now }).status).toBe("active");
+    expect(nextLockState({ company: { locked: false, licence: perpetual }, status: late.status })).toBeNull();
+  });
+
   it("is setup (not enforced) without a live contract", () => {
     expect(computeLicenceStatus({ licence: sub, now }).status).toBe("setup");
     expect(computeLicenceStatus({ licence: sub, contract: { status: "draft" }, now }).status).toBe("setup");

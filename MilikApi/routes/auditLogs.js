@@ -50,6 +50,7 @@ const buildDerivedCriticalEvents = async ({ companyId, category, severity, limit
       isReversed: true,
       reversedAt: { $ne: null },
     })
+      .select("receiptNumber referenceNumber amount reversalReason reversalEntry reversedAt reversedBy tenant updatedAt")
       .populate("reversedBy", "surname otherNames email")
       .populate("tenant", "name tenantCode")
       .sort({ reversedAt: -1, updatedAt: -1 })
@@ -89,6 +90,7 @@ const buildDerivedCriticalEvents = async ({ companyId, category, severity, limit
       status: { $in: ["terminated", "moved_out"] },
       $or: [{ terminationDate: { $ne: null } }, { moveOutDate: { $ne: null } }],
     })
+      .select("name tenantCode unit terminationDate moveOutDate terminationReason depositRefundAmount depositRefundStatus updatedAt")
       .sort({ updatedAt: -1 })
       .limit(limit)
       .lean();
@@ -102,7 +104,7 @@ const buildDerivedCriticalEvents = async ({ companyId, category, severity, limit
         actorEmail: "",
         action: "tenants.terminate",
         category: "property",
-        severity: "critical",
+        severity: "important",
         targetType: "Tenant",
         targetId: String(tenant._id),
         targetName: tenant.name || tenant.tenantCode || String(tenant._id),
@@ -124,6 +126,7 @@ const buildDerivedCriticalEvents = async ({ companyId, category, severity, limit
       business: companyId,
       "unitTransferHistory.0": { $exists: true },
     })
+      .select("name tenantCode unitTransferHistory updatedAt")
       .populate("unitTransferHistory.transferredBy", "surname otherNames email")
       .sort({ updatedAt: -1 })
       .limit(limit)
@@ -139,7 +142,7 @@ const buildDerivedCriticalEvents = async ({ companyId, category, severity, limit
           actorEmail: transfer.transferredBy?.email || "",
           action: "tenants.transfer_unit",
           category: "property",
-          severity: "critical",
+          severity: "important",
           targetType: "Tenant",
           targetId: String(tenant._id),
           targetName: tenant.name || tenant.tenantCode || String(tenant._id),
@@ -204,6 +207,21 @@ router.get("/", verifyUser, async (req, res, next) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 300);
     const { query, category, severity } = buildLogQuery(req, companyId);
 
+    // ?page= asks for server-side paging over the stored log (System Admin's Audit panel), so every
+    // event is reachable and the total is exact. Derived events aren't stored rows and can't be paged
+    // alongside them, so they're only folded into the unpaged read below.
+    if (req.query.page !== undefined) {
+      const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+      const [logs, total, critical] = await Promise.all([
+        AuditLog.find(query).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+        AuditLog.countDocuments(query),
+        severity === "all" || severity === "critical"
+          ? AuditLog.countDocuments({ ...query, severity: "critical" })
+          : 0,
+      ]);
+      return res.json({ logs, total, critical, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) });
+    }
+
     const logs = await AuditLog.find(query)
       .sort({ createdAt: -1 })
       .limit(limit)
@@ -241,14 +259,19 @@ router.get("/export", verifyUser, async (req, res, next) => {
     }
 
     const { query } = buildLogQuery(req, companyId);
-    const logs = await AuditLog.find(query).sort({ createdAt: -1 }).limit(5000).lean();
+    const allCompanies = companyId === ALL_COMPANIES;
+    let logsQuery = AuditLog.find(query).sort({ createdAt: -1 }).limit(5000);
+    // a cross-company export needs to say whose event each row is
+    if (allCompanies) logsQuery = logsQuery.populate("company", "companyName");
+    const logs = await logsQuery.lean();
 
     const esc = (value) => {
       const s = value == null ? "" : String(value);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const header = ["Date", "Actor", "Actor Email", "Action", "Category", "Severity", "Message", "Target Type", "Target Name", "Changes"];
+    const header = [...(allCompanies ? ["Company"] : []), "Date", "Actor", "Actor Email", "Action", "Category", "Severity", "Message", "Target Type", "Target Name", "Changes"];
     const rows = logs.map((log) => [
+      ...(allCompanies ? [log.company?.companyName || ""] : []),
       new Date(log.createdAt).toISOString(),
       log.actorName || "System",
       log.actorEmail || "",

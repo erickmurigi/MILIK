@@ -1,5 +1,6 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
+import jwt from 'jsonwebtoken';
 import { validateRequest } from '../utils/validateRequest.js';
 import { loginSchema, createUserSchema } from '../utils/validationSchemas.js';
 import {
@@ -53,12 +54,28 @@ const refreshLimiter = rateLimit({
   skipSuccessfulRequests: true,
 });
 
+// Codes are only 6 digits: also throttle per admin account (taken from the challenge token, which
+// is verified properly in the controller — decoding here only picks the bucket), so guessing can't be
+// spread across many IPs.
+const twoFactorAccountLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many code attempts for this account. Please try again in 15 minutes." },
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => {
+    const claims = jwt.decode(String(req.body?.challengeToken || '')) || {};
+    return String(claims.email || '').trim().toLowerCase() || 'unknown';
+  },
+});
+
 router.post('/login', loginLimiter, loginAccountLimiter, validateRequest(loginSchema), loginUser);
 router.post('/refresh', refreshLimiter, refreshToken);
 // Milik admins' second sign-in step (the challenge token comes from /login)
-router.post('/2fa/setup', loginLimiter, twoFactorSetup);
-router.post('/2fa/enable', loginLimiter, twoFactorEnable);
-router.post('/2fa/verify', loginLimiter, twoFactorVerify);
+router.post('/2fa/setup', loginLimiter, twoFactorAccountLimiter, twoFactorSetup);
+router.post('/2fa/enable', loginLimiter, twoFactorAccountLimiter, twoFactorEnable);
+router.post('/2fa/verify', loginLimiter, twoFactorAccountLimiter, twoFactorVerify);
 
 router.post('/', verifyUser, validateRequest(createUserSchema), registerUser);
 router.get('/me', verifyUser, getCurrentUser);

@@ -34,14 +34,22 @@ const STATUS_TONE = { paid: 'success', partially_paid: 'warning', pending: 'info
 
 
 
-export const generateInvoicePdf = async (invoiceId, businessId) => {
-  const invoice = await TenantInvoice.findOne({ _id: invoiceId, business: businessId })
-    .populate('tenant', 'name email tenantCode phone')
-    .populate('property', 'propertyName propertyCode address invoicePaymentTerms mpesaPaybill')
-    .populate('unit', 'unitNumber name')
-    .populate('business', `${COMPANY_PRINT_FIELDS} slogan invoicePaymentTerms`)
-    .populate('landlord', 'landlordName taxPin postalAddress location phoneNumber email')
-    .lean();
+const withInvoicePrintRefs = (query) => query
+  .populate('tenant', 'name email tenantCode phone')
+  .populate('property', 'propertyName propertyCode address invoicePaymentTerms mpesaPaybill')
+  .populate('unit', 'unitNumber name')
+  .populate('business', `${COMPANY_PRINT_FIELDS} slogan invoicePaymentTerms`)
+  .populate('landlord', 'landlordName taxPin postalAddress location phoneNumber email')
+  .lean();
+
+// One query for many invoices (bulk email attachments) — id → invoice, ready for generateInvoicePdf.
+export const loadInvoicesForPdf = async (invoiceIds = [], businessId) => {
+  const rows = await withInvoicePrintRefs(TenantInvoice.find({ _id: { $in: invoiceIds }, business: businessId }));
+  return new Map(rows.map((row) => [String(row._id), row]));
+};
+
+export const generateInvoicePdf = async (invoiceId, businessId, { invoice: preloaded } = {}) => {
+  const invoice = preloaded || await withInvoicePrintRefs(TenantInvoice.findOne({ _id: invoiceId, business: businessId }));
 
   if (!invoice) { const e = new Error('Invoice not found or access denied'); e.status = 404; throw e; }
 

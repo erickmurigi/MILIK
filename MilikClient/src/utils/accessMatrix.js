@@ -53,6 +53,7 @@ export const ACCESS_SECTIONS = [
       { resource: 'leases', action: 'create',    label: 'Create lease agreements',           moduleKey: 'propertyManagement' },
       { resource: 'leases', action: 'update',    label: 'Update / renew leases',             moduleKey: 'propertyManagement' },
       { resource: 'leases', action: 'terminate', label: 'Terminate leases',                  moduleKey: 'propertyManagement' },
+      { resource: 'leases', action: 'delete',    label: 'Delete lease records',              moduleKey: 'propertyManagement' },
       { resource: 'deposits',       action: 'view',   label: 'View tenant deposits',         moduleKey: 'propertyManagement' },
       { resource: 'deposits',       action: 'create', label: 'Record tenant deposits',       moduleKey: 'propertyManagement' },
       { resource: 'deposits',       action: 'refund', label: 'Refund / release deposits',    moduleKey: 'propertyManagement' },
@@ -78,6 +79,7 @@ export const ACCESS_SECTIONS = [
       { resource: 'receipts',       action: 'import',  label: 'Import M-Pesa statements',             moduleKey: 'propertyManagement' },
       { resource: 'receipts',       action: 'reverse', label: 'Reverse receipts',                     moduleKey: 'propertyManagement' },
       { resource: 'receipts',       action: 'delete',  label: 'Delete receipt records',               moduleKey: 'propertyManagement' },
+      { resource: 'receipts',       action: 'export',  label: 'Print / export receipts',              moduleKey: 'propertyManagement' },
       { resource: 'receipts',       action: 'reallocate',      label: 'Reallocate receipt invoice lines', moduleKey: 'propertyManagement' },
       { resource: 'receipts',       action: 'movePrepayment',  label: 'Move receipt to unapplied / prepayment', moduleKey: 'propertyManagement' },
       { resource: 'prepayments',    action: 'view',    label: 'View tenant prepayments',              moduleKey: 'propertyManagement' },
@@ -91,6 +93,7 @@ export const ACCESS_SECTIONS = [
       { resource: 'statements',     action: 'reverse', label: 'Reverse / cancel landlord statements', moduleKey: 'propertyManagement' },
       { resource: 'statements',         action: 'delete',  label: 'Delete landlord statement records',             moduleKey: 'propertyManagement' },
       { resource: 'processedStatements', action: 'view',    label: 'View processed statements',                    moduleKey: 'accounts' },
+      { resource: 'processedStatements', action: 'update',  label: 'Edit processed statements',                    moduleKey: 'accounts' },
       { resource: 'processedStatements', action: 'reverse', label: 'Reverse processed statements',                 moduleKey: 'accounts' },
       { resource: 'processedStatements', action: 'send',    label: 'Send processed statements to landlords',       moduleKey: 'accounts' },
       { resource: 'processedStatements', action: 'export',  label: 'Print / export processed statements',          moduleKey: 'accounts' },
@@ -109,6 +112,10 @@ export const ACCESS_SECTIONS = [
       { resource: 'chartOfAccounts',     action: 'create',     label: 'Create chart of accounts entries',        moduleKey: 'accounts' },
       { resource: 'chartOfAccounts',     action: 'update',     label: 'Update chart of accounts entries',        moduleKey: 'accounts' },
       { resource: 'chartOfAccounts',     action: 'delete',     label: 'Delete chart of accounts entries',        moduleKey: 'accounts' },
+      { resource: 'costCentres',         action: 'view',       label: 'View cost centres',                       moduleKey: 'accounts' },
+      { resource: 'costCentres',         action: 'create',     label: 'Create cost centres',                     moduleKey: 'accounts' },
+      { resource: 'costCentres',         action: 'update',     label: 'Update cost centres',                     moduleKey: 'accounts' },
+      { resource: 'costCentres',         action: 'delete',     label: 'Delete cost centres',                     moduleKey: 'accounts' },
       { resource: 'journals',            action: 'view',       label: 'View journal entries',                     moduleKey: 'accounts' },
       { resource: 'journals',            action: 'create',     label: 'Create journal entries',                  moduleKey: 'accounts' },
       { resource: 'journals',            action: 'update',     label: 'Update / submit journal entries',         moduleKey: 'accounts' },
@@ -223,6 +230,13 @@ export const ACCESS_SECTIONS = [
       { resource: 'inspections',       action: 'delete',  label: 'Delete inspections',               moduleKey: 'propertyManagement' },
       { resource: 'meterReadings',     action: 'view',    label: 'View meter readings',              moduleKey: 'propertyManagement' },
       { resource: 'meterReadings',     action: 'create',  label: 'Create meter readings',            moduleKey: 'propertyManagement' },
+      { resource: 'utilities',         action: 'view',    label: 'View utilities',                   moduleKey: 'propertyManagement' },
+      { resource: 'utilities',         action: 'create',  label: 'Create utilities',                 moduleKey: 'propertyManagement' },
+      { resource: 'utilities',         action: 'update',  label: 'Edit utilities',                   moduleKey: 'propertyManagement' },
+      { resource: 'utilities',         action: 'delete',  label: 'Delete utilities',                 moduleKey: 'propertyManagement' },
+      { resource: 'notifications',     action: 'view',    label: 'View notices',                     moduleKey: 'propertyManagement' },
+      { resource: 'notifications',     action: 'create',  label: 'Send notices',                     moduleKey: 'propertyManagement' },
+      { resource: 'notifications',     action: 'delete',  label: 'Delete notices',                   moduleKey: 'propertyManagement' },
       { resource: 'latePenalties',     action: 'view',    label: 'View late penalties',              moduleKey: 'propertyManagement' },
       { resource: 'latePenalties',     action: 'process', label: 'Apply late penalties',             moduleKey: 'propertyManagement' },
       { resource: 'propertyExpenses',  action: 'view',    label: 'View property expenses',           moduleKey: 'propertyManagement' },
@@ -300,6 +314,9 @@ export const ACCESS_SECTIONS = [
       { resource: 'sale-payments',    action: 'view',    label: 'View sale payments',             moduleKey: 'propertySale' },
       { resource: 'sale-payments',    action: 'create',  label: 'Record sale payments',           moduleKey: 'propertySale' },
       { resource: 'sale-payments',    action: 'update',  label: 'Update / void sale payments',    moduleKey: 'propertySale' },
+      { resource: 'sale-payments',    action: 'process', label: 'Confirm sale payments (post to the books)', moduleKey: 'propertySale' },
+      { resource: 'sale-invoices',    action: 'view',    label: 'View buyer invoices',            moduleKey: 'propertySale' },
+      { resource: 'sale-invoices',    action: 'create',  label: 'Raise buyer invoices',           moduleKey: 'propertySale' },
       { resource: 'sale-commissions', action: 'view',    label: 'View sale commissions',          moduleKey: 'propertySale' },
       { resource: 'sale-commissions', action: 'process', label: 'Pay / recalculate sale commissions', moduleKey: 'propertySale' },
       { resource: 'sale-crm-leads',     action: 'view',   label: 'View CRM leads',                moduleKey: 'propertySale' },
@@ -310,11 +327,65 @@ export const ACCESS_SECTIONS = [
       { resource: 'sale-crm-activities', action: 'update', label: 'Update / remove activities',   moduleKey: 'propertySale' },
       { resource: 'sale-dashboard',   action: 'view',    label: 'View Property Sales dashboard',  moduleKey: 'propertySale' },
       { resource: 'sale-reports',     action: 'view',    label: 'View / export sale reports',     moduleKey: 'propertySale' },
+      { resource: 'sale-settings',    action: 'update',  label: 'Change Property Sales setup (types, commission & accounting defaults, templates)', moduleKey: 'propertySale' },
       { resource: 'sale-project-units', action: 'createProject', label: 'Sales agent: create projects (managers can always)', moduleKey: 'propertySale' },
       { resource: 'sale-project-units', action: 'generate', label: 'Sales agent: generate units in a project (managers can always)', moduleKey: 'propertySale' },
       { resource: 'sale-project-units', action: 'assign',   label: 'Sales agent: add their own existing listings to a project', moduleKey: 'propertySale' },
       { resource: 'sale-project-units', action: 'add',      label: 'Sales agent: add a single unit to a project', moduleKey: 'propertySale' },
       { resource: 'sale-records',     action: 'viewAll', label: "See every sales agent's leads, buyers, offers, deals and payments (for a login that is also a sales agent; others always see all)", moduleKey: 'propertySale' },
+    ],
+  },
+
+  // ─── Contract Management ─────────────────────────────────────────────────────
+  // Resource keys and actions are the exact strings MilikApi/modules/clients/routes/*.js pass to
+  // requireCompanyPermission(..., "clients"), mirrored 1:1 in MilikApi/utils/accessMatrix.js (whose
+  // sanitizePermissionMap drops anything not declared there). 'post' and 'import' stay as written: the
+  // server checks the raw action before its normalized alias.
+  {
+    id: 'clients',
+    label: 'Contract Management',
+    permissions: [
+      { resource: 'clientRecords',      action: 'view',    label: 'View clients',                          moduleKey: 'clients' },
+      { resource: 'clientRecords',      action: 'create',  label: 'Add clients',                           moduleKey: 'clients' },
+      { resource: 'clientRecords',      action: 'update',  label: 'Update clients',                        moduleKey: 'clients' },
+      { resource: 'clientRecords',      action: 'delete',  label: 'Delete / archive clients',              moduleKey: 'clients' },
+      { resource: 'clientContracts',    action: 'view',    label: 'View contracts',                        moduleKey: 'clients' },
+      { resource: 'clientContracts',    action: 'create',  label: 'Create contracts',                      moduleKey: 'clients' },
+      { resource: 'clientContracts',    action: 'update',  label: 'Edit, activate, amend, suspend or renew contracts', moduleKey: 'clients' },
+      { resource: 'clientContracts',    action: 'approve', label: 'Approve contracts',                     moduleKey: 'clients' },
+      { resource: 'clientContracts',    action: 'process', label: 'Run contract escalations',              moduleKey: 'clients' },
+      { resource: 'clientContracts',    action: 'delete',  label: 'Terminate / cancel contracts',          moduleKey: 'clients' },
+      { resource: 'clientInvoices',     action: 'view',    label: 'View client invoices',                  moduleKey: 'clients' },
+      { resource: 'clientInvoices',     action: 'create',  label: 'Create client invoices / record payments', moduleKey: 'clients' },
+      { resource: 'clientInvoices',     action: 'update',  label: 'Edit draft client invoices',            moduleKey: 'clients' },
+      { resource: 'clientInvoices',     action: 'post',    label: 'Post client invoices to the ledger',    moduleKey: 'clients' },
+      { resource: 'clientInvoices',     action: 'send',    label: 'Email client invoices',                 moduleKey: 'clients' },
+      { resource: 'clientInvoices',     action: 'reverse', label: 'Reverse client invoices',               moduleKey: 'clients' },
+      { resource: 'clientInvoices',     action: 'delete',  label: 'Cancel client invoices',                moduleKey: 'clients' },
+      { resource: 'clientCreditNotes',  action: 'view',    label: 'View credit / debit notes',             moduleKey: 'clients' },
+      { resource: 'clientCreditNotes',  action: 'create',  label: 'Raise credit / debit notes & late interest', moduleKey: 'clients' },
+      { resource: 'clientCreditNotes',  action: 'reverse', label: 'Reverse credit / debit notes',          moduleKey: 'clients' },
+      { resource: 'clientQuotes',       action: 'view',    label: 'View quotes',                           moduleKey: 'clients' },
+      { resource: 'clientQuotes',       action: 'create',  label: 'Create quotes',                         moduleKey: 'clients' },
+      { resource: 'clientQuotes',       action: 'update',  label: 'Edit, send, accept or decline quotes',  moduleKey: 'clients' },
+      { resource: 'clientBilling',      action: 'view',    label: 'View billing runs & billing settings',  moduleKey: 'clients' },
+      { resource: 'clientBilling',      action: 'process', label: 'Run billing',                           moduleKey: 'clients' },
+      { resource: 'clientRevenue',      action: 'view',    label: 'View revenue recognition',              moduleKey: 'clients' },
+      { resource: 'clientRevenue',      action: 'process', label: 'Recognise revenue',                     moduleKey: 'clients' },
+      { resource: 'clientReceipts',     action: 'view',    label: 'View client receipts, refunds & WHT certificates', moduleKey: 'clients' },
+      { resource: 'clientReceipts',     action: 'create',  label: 'Record client receipts / apply credit', moduleKey: 'clients' },
+      { resource: 'clientReceipts',     action: 'import',  label: 'Match unmatched M-Pesa payments',       moduleKey: 'clients' },
+      { resource: 'clientReceipts',     action: 'manage',  label: 'Update cheque status & WHT certificates', moduleKey: 'clients' },
+      { resource: 'clientReceipts',     action: 'reverse', label: 'Reverse receipts, allocations & refunds', moduleKey: 'clients' },
+      { resource: 'clientCollections',  action: 'view',    label: 'View collections, disputes & promises', moduleKey: 'clients' },
+      { resource: 'clientCollections',  action: 'manage',  label: 'Run reminders, manage disputes, promises, credit holds & dunning settings', moduleKey: 'clients' },
+      { resource: 'clientInteractions', action: 'view',    label: 'View client interactions',              moduleKey: 'clients' },
+      { resource: 'clientInteractions', action: 'create',  label: 'Log client interactions',               moduleKey: 'clients' },
+      { resource: 'clientInteractions', action: 'delete',  label: 'Delete client interactions',            moduleKey: 'clients' },
+      { resource: 'clientEtims',        action: 'view',    label: 'View eTIMS settings & submissions',     moduleKey: 'clients' },
+      { resource: 'clientEtims',        action: 'manage',  label: 'Manage eTIMS settings',                 moduleKey: 'clients' },
+      { resource: 'clientEtims',        action: 'process', label: 'Submit documents to eTIMS',             moduleKey: 'clients' },
+      { resource: 'clientReports',      action: 'view',    label: 'View Contract Management dashboard & reports', moduleKey: 'clients' },
     ],
   },
 
@@ -358,6 +429,7 @@ export const ACCESS_SECTIONS = [
       { resource: 'carwash-jobs',        action: 'update', label: 'Update wash jobs',                     moduleKey: 'carwash' },
       { resource: 'carwash-payments',    action: 'view',   label: 'View Car Wash payments',               moduleKey: 'carwash' },
       { resource: 'carwash-payments',    action: 'record', label: 'Record Car Wash payments',             moduleKey: 'carwash' },
+      { resource: 'carwash-payments',    action: 'update', label: 'Allocate, reassign or reverse M-Pesa payments', moduleKey: 'carwash' },
       { resource: 'carwash-deposits',    action: 'view',   label: 'View Car Wash deposits',               moduleKey: 'carwash' },
       { resource: 'carwash-deposits',    action: 'create', label: 'Record Car Wash deposits',             moduleKey: 'carwash' },
       { resource: 'carwash-deposits',    action: 'update', label: 'Confirm or cancel Car Wash deposits',  moduleKey: 'carwash' },
@@ -588,20 +660,6 @@ export const normalizePermissionMap = (rawPermissions = {}) => {
   return normalized;
 };
 
-// Effective value for a checkbox: the explicit override if one was ever set, otherwise the module's
-// current tier baseline (mirrors hasCompanyActionPermission's own fallback ladder exactly). `tier` is
-// the resolved moduleAccess value for this permission's module ('Full access' | 'View only' | 'Not
-// allowed' | falsy), or `null` for an unscoped resource (e.g. users, dashboard, sms, email).
-export const getEffectivePermissionValue = (permissions, tier, { resource, action }) => {
-  if (isPermissionKeyPresent(permissions, resource, action)) {
-    return Boolean(permissions?.[resource]?.[action]);
-  }
-  if (tier == null) return action === 'view' || action === 'export';
-  if (tier === 'Full access') return true;
-  if (tier === 'View only') return action === 'view' || action === 'export';
-  return false;
-};
-
 // True if a saved permission record ever explicitly set resource.action, in any
 // of the historical key formats. False means this specific action didn't exist
 // (or wasn't reachable) the last time this record was saved — used to flag
@@ -623,6 +681,20 @@ export const isPermissionKeyPresent = (rawPermissions = {}, resource, action) =>
   if (flatKeys.some((key) => Object.prototype.hasOwnProperty.call(rawPermissions, key))) return true;
   const legacyKeys = LEGACY_PERMISSION_ALIASES?.[resource]?.[action] || [];
   return legacyKeys.some((key) => Object.prototype.hasOwnProperty.call(rawPermissions, key));
+};
+
+// Effective value for a checkbox: the explicit override if one was ever set, otherwise the module's
+// current tier baseline (mirrors hasCompanyActionPermission's own fallback ladder exactly). `tier` is
+// the resolved moduleAccess value for this permission's module ('Full access' | 'View only' | 'Not
+// allowed' | falsy), or `null` for an unscoped resource (e.g. users, dashboard, sms, email).
+export const getEffectivePermissionValue = (permissions, tier, { resource, action }) => {
+  if (isPermissionKeyPresent(permissions, resource, action)) {
+    return Boolean(permissions?.[resource]?.[action]);
+  }
+  if (tier == null) return action === 'view' || action === 'export';
+  if (tier === 'Full access') return true;
+  if (tier === 'View only') return action === 'view' || action === 'export';
+  return false;
 };
 
 export const setPermissionGroupValue = (permissionMap = {}, permissions = [], nextValue = true) => {

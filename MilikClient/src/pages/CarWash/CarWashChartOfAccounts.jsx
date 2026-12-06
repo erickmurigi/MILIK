@@ -18,7 +18,7 @@ const emptyForm = { code: "", name: "", type: "income", subGroup: "Car Wash Inco
 const ACCOUNT_GROUPS = [
   { key: "assets", label: "Assets", accent: "#0B3B2E", countClass: "bg-emerald-100 text-emerald-800" },
   { key: "income", label: "Income", accent: "#0E7490", countClass: "bg-cyan-100 text-cyan-800" },
-  { key: "expenses", label: "Expenses", accent: "#FF8C00", countClass: "bg-orange-100 text-orange-800" },
+  { key: "expenses", label: "Expenses", accent: "#F85A00", countClass: "bg-orange-100 text-orange-800" },
   { key: "liabilities", label: "Liabilities", accent: "#7F1D1D", countClass: "bg-red-100 text-red-800" },
   { key: "equity", label: "Equity", accent: "#4C1D95", countClass: "bg-violet-100 text-violet-800" },
 ];
@@ -333,7 +333,7 @@ const CarWashChartOfAccounts = () => {
           searchable
           size="sm"
         />
-        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00]"><FaSearch />Search</button>
+        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00]"><FaSearch />Search</button>
         <button type="button" onClick={resetFilters} className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-bold text-white hover:bg-[#0A3127]"><FaRedoAlt />Reset</button>
       </form>
 
@@ -341,7 +341,7 @@ const CarWashChartOfAccounts = () => {
         <span>Showing: <strong className="text-[#0B3B2E]">{filteredAccounts.length}</strong></span>
         <span>Cashbooks: <strong className="text-[#0B3B2E]">{cashbookCount}</strong></span>
         <span>Income: <strong className="text-[#0B3B2E]">{incomeCount}</strong></span>
-        <span>Expenses: <strong className="text-[#FF8C00]">{expenseCount}</strong></span>
+        <span>Expenses: <strong className="text-[#F85A00]">{expenseCount}</strong></span>
         <span>Total Balance: <strong className="text-[#0B3B2E]">{formatMoney(totalBalance)}</strong></span>
         <span>Selected: <strong className="text-[#0B3B2E]">{selectedAccounts.length}</strong></span>
       </div>
@@ -380,7 +380,7 @@ const CarWashChartOfAccounts = () => {
                     {pageAccounts.map((account) => (
                       <tr key={account._id || account.code} className="border-b border-slate-200 hover:bg-slate-50">
                         <td className="px-2 py-1">
-                          <button type="button" onClick={() => toggleSelected(account._id)} className="text-[#0B3B2E] hover:text-[#FF8C00]">
+                          <button type="button" onClick={() => toggleSelected(account._id)} className="text-[#0B3B2E] hover:text-[#F85A00]">
                             {selectedIds.includes(account._id) ? <FaCheckSquare /> : <FaSquare />}
                           </button>
                         </td>

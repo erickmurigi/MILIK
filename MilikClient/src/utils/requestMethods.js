@@ -2,6 +2,7 @@ import axios from "axios";
 import { clearClientSessionStorage } from "./sessionCleanup";
 import { markSessionActivity } from "./sessionTimeout";
 import { bumpDataVersion } from "./dataVersion";
+import { clearDirty } from "./unsavedChanges";
 import { restoreAdminSession } from "./viewAsSession";
 
 const STORAGE_KEY = import.meta.env.VITE_STORAGE_KEY || "MilikPropertyManagement2026";
@@ -116,7 +117,11 @@ const isWrite = (config) => {
 
 adminRequests.interceptors.response.use(
   (response) => {
-    if (isWrite(response.config)) bumpDataVersion();
+    if (isWrite(response.config)) {
+      bumpDataVersion();
+      // saved: the page on screen no longer holds unsaved edits
+      clearDirty(window.location.pathname);
+    }
     return response;
   },
   (error) => {

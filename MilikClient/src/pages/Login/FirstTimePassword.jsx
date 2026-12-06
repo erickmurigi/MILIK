@@ -129,7 +129,7 @@ function FirstTimePassword() {
       <aside className="relative hidden items-center justify-center overflow-hidden bg-gradient-to-br from-[#0B3B2E] via-[#0A3127] to-[#06231b] lg:flex">
         {/* The two overlapping squares of the Milik mark, large and faint, centred behind the logo */}
         <svg aria-hidden="true" viewBox="0 0 400 400" className="pointer-events-none absolute inset-0 m-auto aspect-square h-auto w-[78%] max-w-[460px] select-none" fill="none" strokeWidth="10">
-          <rect x="35" y="35" width="220" height="220" stroke="#FF8C00" strokeOpacity="0.24" />
+          <rect x="35" y="35" width="220" height="220" stroke="#F85A00" strokeOpacity="0.24" />
           <rect x="145" y="145" width="220" height="220" stroke="#ffffff" strokeOpacity="0.13" />
         </svg>
 
@@ -148,7 +148,7 @@ function FirstTimePassword() {
           <rect x="-10" y="70" width="150" height="150" stroke="#0B3B2E" strokeOpacity="0.22" strokeWidth="6" />
         </svg>
         {/* soft clouds of colour: orange at the top left, green at the bottom right */}
-        <div aria-hidden="true" className="pointer-events-none absolute -left-32 -top-32 h-[26rem] w-[26rem] rounded-full bg-[#FF8C00]/20 blur-3xl sm:h-[34rem] sm:w-[34rem]" />
+        <div aria-hidden="true" className="pointer-events-none absolute -left-32 -top-32 h-[26rem] w-[26rem] rounded-full bg-[#F85A00]/20 blur-3xl sm:h-[34rem] sm:w-[34rem]" />
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-32 -right-32 h-[26rem] w-[26rem] rounded-full bg-[#0B3B2E]/20 blur-3xl sm:h-[34rem] sm:w-[34rem]" />
 
         <div className="relative w-full max-w-[26rem] rounded-2xl border border-slate-200/80 bg-white p-7 shadow-[0_20px_50px_-20px_rgba(11,59,46,0.25)] sm:p-9">
@@ -158,7 +158,7 @@ function FirstTimePassword() {
           </div>
 
           <div className="inline-flex items-center gap-2 rounded-full bg-[#0B3B2E]/10 px-3 py-1 text-[11px] font-black uppercase tracking-[0.18em] text-[#0B3B2E]">
-            <FaKey className="text-[#FF8C00]" /> First login required action
+            <FaKey className="text-[#F85A00]" /> First login required action
           </div>
           <h2 className="mt-3 text-3xl font-extrabold text-[#0B3B2E]">Set your own password</h2>
           <p className="mt-1.5 text-sm font-medium text-slate-500">{APP_LOGIN_HINT}</p>

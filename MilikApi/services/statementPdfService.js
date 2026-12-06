@@ -892,21 +892,29 @@ export const buildStatementPrintModel = async (statement, statementId, businessI
   };
 };
 
+const withStatementPrintRefs = (query) => query
+  .populate(
+    "property",
+    "propertyCode propertyName name address city commissionPercentage commissionRecognitionBasis commissionPaymentMode commissionFixedAmount totalUnits"
+  )
+  .populate(
+    "landlord",
+    "firstName lastName landlordName email phone phoneNumber taxPin"
+  )
+  .populate("business", `${COMPANY_PRINT_FIELDS} slogan POBOX Street City updatedAt`)
+  .lean();
+
+// One query for many statements (bulk email attachments) — id → statement, ready for generateStatementPdf.
+export const loadStatementsForPdf = async (statementIds = [], businessId) => {
+  const rows = await withStatementPrintRefs(LandlordStatement.find({ _id: { $in: statementIds }, business: businessId }));
+  return new Map(rows.map((row) => [String(row._id), row]));
+};
+
 export const generateStatementPdf = async (statementId, businessId, { statement: preloadedStatement } = {}) => {
-  const statement = preloadedStatement || await LandlordStatement.findOne({
+  const statement = preloadedStatement || await withStatementPrintRefs(LandlordStatement.findOne({
     _id: statementId,
     business: businessId,
-  })
-    .populate(
-      "property",
-      "propertyCode propertyName name address city commissionPercentage commissionRecognitionBasis commissionPaymentMode commissionFixedAmount totalUnits"
-    )
-    .populate(
-      "landlord",
-      "firstName lastName landlordName email phone phoneNumber taxPin"
-    )
-    .populate("business", `${COMPANY_PRINT_FIELDS} slogan POBOX Street City updatedAt`)
-    .lean();
+  }));
 
   if (!statement) { const e = new Error("Statement not found or access denied"); e.status = 404; throw e; }
 

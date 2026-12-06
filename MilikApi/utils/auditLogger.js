@@ -8,6 +8,14 @@ export const getActorName = (user = {}) =>
   user?.email ||
   "";
 
+// "Critical" must stay meaningful: everyday record edits (create/update/transfer…) are never
+// critical, whatever the caller passed. Deletes, reversals, voids, write-offs and anything about users,
+// roles, the company, licences, settings, security or the books keep the severity they were given.
+const ROUTINE_ACTION = /\.(create|created|update|updated|transfer_unit|rollback_transfer|reinstate|terminate|document_added|interaction\.created|update_reservation|legal_status_update|link_user|reassign|transfer_book|update_price|bulk_reprice|signed_copy)$/;
+const SENSITIVE_ACTION = /^(users|roles|company|licence|settings|auth|support|finance|accounting_period|hr[.]payroll|hr[.]employees[.]update_sensitive)([.]|$)/;
+export const effectiveSeverity = (action = "", severity = "important") =>
+  severity === "critical" && ROUTINE_ACTION.test(action) && !SENSITIVE_ACTION.test(action) ? "important" : severity;
+
 export const logAuditEvent = async ({
   req = null,
   company,
@@ -37,7 +45,7 @@ export const logAuditEvent = async ({
       actorEmail: actorPayload?.email || "",
       action,
       category,
-      severity,
+      severity: effectiveSeverity(action, severity),
       targetType,
       targetId: toId(targetId),
       targetName,

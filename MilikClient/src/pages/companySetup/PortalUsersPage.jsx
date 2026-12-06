@@ -121,7 +121,7 @@ export default function PortalUsersPage() {
   // not just users who already happen to carry the matching profile.
   const { data: usersData, isFetching: usersLoading, error: usersError } = useQuery({
     queryKey: ["portal-users-all", biz],
-    queryFn: () => adminRequests.get("/users", { params: { companyId: biz, limit: 500 } }).then((r) => r.data?.users || []),
+    queryFn: () => adminRequests.get("/users/lookup", { params: { companyId: biz } }).then((r) => r.data?.users || []),
     enabled: !!biz && portal.available && !portal.custom,
     staleTime: 15_000,
   });

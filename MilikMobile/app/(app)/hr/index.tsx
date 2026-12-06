@@ -70,7 +70,7 @@ export default function HRDashboardScreen() {
 
   const alerts: { key: string; text: string; route: string; color: string }[] = [];
   if (pending > 0) alerts.push({ key: 'leave', text: `${pending} leave application${pending > 1 ? 's' : ''} awaiting approval`, route: '/hr/leave', color: '#D97706' });
-  if ((s.suspended ?? 0) > 0) alerts.push({ key: 'susp', text: `${s.suspended} employee${(s.suspended ?? 0) > 1 ? 's' : ''} currently suspended`, route: '/hr/employees?status=Suspended', color: '#EA580C' });
+  if ((s.suspended ?? 0) > 0) alerts.push({ key: 'susp', text: `${s.suspended} employee${(s.suspended ?? 0) > 1 ? 's' : ''} currently suspended`, route: '/hr/employees?status=Suspended', color: '#F85A00' });
   const probEnding = s.probationEndingSoon ?? [];
   if (probEnding.length > 0) alerts.push({ key: 'prob', text: `${probEnding.length} employee${probEnding.length > 1 ? 's' : ''} ending probation within 30 days`, route: '/hr/employees?status=Probation', color: '#1D4ED8' });
 

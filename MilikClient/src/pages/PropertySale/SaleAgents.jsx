@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDispatch, useSelector } from "react-redux";
+import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { FaChartLine, FaEdit, FaExchangeAlt, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaTrash } from "react-icons/fa";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
@@ -19,8 +19,7 @@ import Modal from "../../components/common/Modal";
 import MilikTable from "../../components/common/MilikTable";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { useTerms, TERM_DEFAULTS } from "../../hooks/useTerm";
-import { getUsers } from "../../redux/apiCalls";
-import { selectAllUsers } from "../../redux/selectors";
+import { adminRequests } from "../../utils/requestMethods";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
@@ -114,12 +113,16 @@ function TransferBookModal({ agent, agentOptions, saving, onTransfer, onClose })
 // Modal owns its form state so keystrokes never re-render the page or its rows.
 function AgentFormModal({ editingId, initial, saving, onClose, onSubmit, companyId, companyWhtRate = 5 }) {
   const T = useTerms("saleAgent");
-  const dispatch = useDispatch();
-  const users = useSelector(selectAllUsers);
   const [form, setForm] = useState(initial);
   const f = (key) => (e) => setForm((p) => ({ ...p, [key]: e.target.value }));
 
-  useEffect(() => { if (companyId) dispatch(getUsers(companyId)); }, [companyId, dispatch]);
+  // names only (/users/lookup): picking a login doesn't need user-management rights
+  const { data: users = [] } = useQuery({
+    queryKey: ["user-lookup", companyId],
+    queryFn: () => adminRequests.get("/users/lookup", { params: { companyId } }).then((r) => r.data?.users || []),
+    enabled: !!companyId,
+    staleTime: 60_000,
+  });
   // Every agent's login link (active and inactive), so a login already used by another agent is labelled
   // here — the server refuses a second link either way (one login ↔ one agent per company).
   const { data: linkData } = useQuery({

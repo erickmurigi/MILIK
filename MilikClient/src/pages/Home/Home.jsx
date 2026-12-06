@@ -215,7 +215,7 @@ const FAQS = [
 
 /** Section eyebrow label — small bold orange uppercase tag used above every section heading. */
 function Eyebrow({ children }) {
-  return <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">{children}</p>;
+  return <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">{children}</p>;
 }
 
 /** Hero's "see what Milik tracks" panel — built, not screenshotted. */
@@ -363,7 +363,7 @@ function Home() {
       </nav>
 
       {cameFromListings && (
-        <div className="border-b border-[#FF8C00]/30 bg-[#FF8C00]/10">
+        <div className="border-b border-[#F85A00]/30 bg-[#F85A00]/10">
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 py-3 text-center sm:flex-row sm:px-6 sm:text-left lg:px-8">
             <p className="text-sm font-bold text-[#0B3B2E]">
               Coming from Milik Listings — tell us about your properties below and we'll set you up to list vacant units.
@@ -479,7 +479,7 @@ function Home() {
       <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
         <div className="grid gap-8 border border-[#0B3B2E] bg-[#0B3B2E] p-8 text-white lg:grid-cols-[1.1fr_0.9fr] lg:items-start lg:p-12">
           <div>
-            <p className="inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">
+            <p className="inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">
               Included with Property Management
             </p>
             <h2 className="mt-4 text-2xl font-extrabold leading-tight sm:text-3xl">Your vacant units, seen by renters searching right now.</h2>
@@ -487,16 +487,16 @@ function Home() {
               Every property manager and landlord on Milik can publish vacant units to Milik Listings — a dedicated rental search site — at no extra cost. More people search for a place to rent every day than search for property management software, so your units get found without extra marketing spend.
             </p>
             <ul className="mt-5 space-y-2 text-sm text-white/85">
-              <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#FF8C00]" /> Toggle a unit public and it's live — no separate setup</li>
-              <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#FF8C00]" /> Inquiries land as leads in your dashboard, not lost DMs</li>
-              <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#FF8C00]" /> A verified badge builds renter trust over informal listings</li>
+              <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#F85A00]" /> Toggle a unit public and it's live — no separate setup</li>
+              <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#F85A00]" /> Inquiries land as leads in your dashboard, not lost DMs</li>
+              <li className="flex items-center gap-2"><FaCheckCircle className="flex-shrink-0 text-[#F85A00]" /> A verified badge builds renter trust over informal listings</li>
             </ul>
             <div className="mt-6 flex flex-wrap gap-3">
               <a
                 href={LISTINGS_SITE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 border border-[#FF8C00] bg-[#FF8C00] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#e67e00]"
+                className="inline-flex items-center gap-2 border border-[#F85A00] bg-[#F85A00] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#D94E00]"
               >
                 Browse Live Listings <FaArrowRight />
               </a>
@@ -514,7 +514,7 @@ function Home() {
             {LISTING_SAMPLES.map((row) => (
               <div key={row.title} className="flex items-center justify-between gap-3 px-4 py-3.5">
                 <span className="text-xs font-semibold text-white/90">{row.title}</span>
-                <span className="text-xs font-extrabold text-[#FF8C00]">{row.price}</span>
+                <span className="text-xs font-extrabold text-[#F85A00]">{row.price}</span>
               </div>
             ))}
             <div className="px-4 py-3.5 text-center text-[10px] font-bold uppercase tracking-[0.18em] text-white/50">
@@ -565,7 +565,7 @@ function Home() {
           <div className="mt-10 border border-slate-800 bg-slate-900 p-6 text-white sm:p-8">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#FF8C00]">Car Wash · HR · Inventory & POS · Property Sales</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#F85A00]">Car Wash · HR · Inventory & POS · Property Sales</p>
                 <h3 className="mt-2 text-lg font-extrabold sm:text-xl">Need pricing for another module? Talk to us.</h3>
                 <p className="mt-2 max-w-xl text-sm leading-6 text-white/75">Each module is priced per business based on size, usage and whether you're bundling multiple modules — same-day response.</p>
               </div>

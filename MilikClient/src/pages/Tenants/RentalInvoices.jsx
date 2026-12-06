@@ -99,8 +99,8 @@ import {
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
-const MILIK_ORANGE = "bg-[#FF8C00]";
-const MILIK_ORANGE_HOVER = "hover:bg-[#e67e00]";
+const MILIK_ORANGE = "bg-[#F85A00]";
+const MILIK_ORANGE_HOVER = "hover:bg-[#D94E00]";
 
 
 
@@ -120,6 +120,13 @@ const emptyFilters = {
 };
 
 
+const getAdditionalUnitDisplayNames = (tenant) => {
+  const units = Array.isArray(tenant?.additionalUnits) ? tenant.additionalUnits : [];
+  return units
+    .map((unit) => unit?.unitName || unit?.name || unit?.unitNumber || "")
+    .filter(Boolean);
+};
+
 const getUnitDisplayName = (tenant) => {
   const primary = tenant?.unit?.unitName || tenant?.unit?.name || tenant?.unit?.unitNumber || tenant?.unitName || "";
   const additional = getAdditionalUnitDisplayNames(tenant);
@@ -128,13 +135,6 @@ const getUnitDisplayName = (tenant) => {
 };
 
 
-
-const getAdditionalUnitDisplayNames = (tenant) => {
-  const units = Array.isArray(tenant?.additionalUnits) ? tenant.additionalUnits : [];
-  return units
-    .map((unit) => unit?.unitName || unit?.name || unit?.unitNumber || "")
-    .filter(Boolean);
-};
 
 
 const formatCurrency = (value = 0) => `KES ${Number(value || 0).toLocaleString()}`;

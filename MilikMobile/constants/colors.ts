@@ -2,7 +2,7 @@ export const Colors = {
   primary:       '#0B3B2E',
   primaryLight:  '#0E4C3D',
   primaryFaded:  '#EDF5F1',
-  accent:        '#C8511A',
+  accent:        '#F85A00',
   accentLight:   '#FEF3EB',
 
   success:       '#16A34A',

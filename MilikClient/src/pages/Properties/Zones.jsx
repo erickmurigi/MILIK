@@ -17,7 +17,7 @@ import { useTerm } from '../../hooks/useTerm';
 // ── constants ────────────────────────────────────────────────────────────────
 const ZONE_COLORS = [
   '#0B3B2E', '#1D6A4E', '#2D9CDB', '#F2994A', '#EB5757',
-  '#9B51E0', '#F2C94C', '#219653', '#56CCF2', '#E67E00',
+  '#9B51E0', '#F2C94C', '#219653', '#56CCF2', '#D94E00',
 ];
 
 const TYPE_OPTIONS = [

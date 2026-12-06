@@ -1,21 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { FaHome, FaTimes, FaCog, FaBuilding, FaCar, FaHandshake, FaUsers, FaBook, FaBoxes, FaSms, FaFileContract } from 'react-icons/fa';
 import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
+import { WORKSPACE_IDS, getWorkspaceFromRoute } from '../../utils/workspaceRoutes';
+import { clearTabCacheWhere } from '../../hooks/useTabState';
 import {
-  WORKSPACE_IDS,
-  getWorkspaceDefaultRoute,
-  getWorkspaceFromRoute,
-} from '../../utils/workspaceRoutes';
-import { isModuleVisibleToUser } from '../../utils/moduleVisibility';
-import { clearAllTabCache, clearTabCacheWhere } from '../../hooks/useTabState';
+  getCompanyModules, isWorkspaceAllowed, lastRouteInWorkspace, subscribeTabs, touchCompany, updateCompanyModules,
+} from '../../utils/workspaceTabsStore';
+import { preloadRoute, preloadRoutesWhenIdle } from '../../utils/routePreloader';
+import { confirmLeave, dirtyPaths } from '../../utils/unsavedChanges';
 import { useTerm } from '../../hooks/useTerm';
 
 const MODULES = {
   [WORKSPACE_IDS.PROPERTY]: {
     id: WORKSPACE_IDS.PROPERTY,
-    moduleKey: 'propertyManagement',
     title: 'Property Management',
     route: '/dashboard',
     icon: <FaHome className="w-4 h-4" />,
@@ -23,7 +22,6 @@ const MODULES = {
   },
   [WORKSPACE_IDS.ACCOUNTS]: {
     id: WORKSPACE_IDS.ACCOUNTS,
-    moduleKey: 'accounts',
     title: 'Financial Accounts',
     route: '/accounts/dashboard',
     icon: <FaBook className="w-4 h-4" />,
@@ -31,7 +29,6 @@ const MODULES = {
   },
   [WORKSPACE_IDS.PROPERTY_SALE]: {
     id: WORKSPACE_IDS.PROPERTY_SALE,
-    moduleKey: 'propertySale',
     title: 'Property Sales',
     route: '/sale/dashboard',
     icon: <FaHandshake className="w-4 h-4" />,
@@ -39,7 +36,6 @@ const MODULES = {
   },
   [WORKSPACE_IDS.INVENTORY]: {
     id: WORKSPACE_IDS.INVENTORY,
-    moduleKey: 'inventory',
     title: 'Inventory & POS',
     route: '/inventory/dashboard',
     icon: <FaBoxes className="w-4 h-4" />,
@@ -47,7 +43,6 @@ const MODULES = {
   },
   [WORKSPACE_IDS.CARWASH]: {
     id: WORKSPACE_IDS.CARWASH,
-    moduleKey: 'carwash',
     title: 'MILIK Car Wash',
     route: '/carwash/dashboard',
     icon: <FaCar className="w-4 h-4" />,
@@ -55,7 +50,6 @@ const MODULES = {
   },
   [WORKSPACE_IDS.HUMAN_RESOURCE]: {
     id: WORKSPACE_IDS.HUMAN_RESOURCE,
-    moduleKey: 'hr',
     title: 'Human Resource',
     route: '/hr/dashboard',
     icon: <FaUsers className="w-4 h-4" />,
@@ -84,7 +78,6 @@ const MODULES = {
   },
   [WORKSPACE_IDS.CLIENTS]: {
     id: WORKSPACE_IDS.CLIENTS,
-    moduleKey: 'clients',
     title: 'Contract Management',
     route: '/clients/dashboard',
     icon: <FaFileContract className="w-4 h-4" />,
@@ -94,7 +87,7 @@ const MODULES = {
 
 // Every workspace in WORKSPACE_IDS (except NEUTRAL, which is cross-module and never gets
 // its own tab) must have an entry above, or that workspace can never appear in this bar —
-// sanitizeOpenModules silently drops anything MODULES doesn't know about. This caught the
+// visibleIds silently drops anything MODULES doesn't know about. This caught the
 // Clients workspace being missing once already; keep it so the next new workspace doesn't
 // repeat it silently.
 if (import.meta.env.DEV) {
@@ -102,7 +95,6 @@ if (import.meta.env.DEV) {
     (id) => id !== WORKSPACE_IDS.NEUTRAL && !MODULES[id]
   );
   if (missingFromModules.length) {
-    // eslint-disable-next-line no-console
     console.warn(
       `ModuleTabManager: MODULES is missing workspace id(s): ${missingFromModules.join(', ')}. ` +
       'Add an entry for each in MODULES or its module tab will never show.'
@@ -110,48 +102,14 @@ if (import.meta.env.DEV) {
   }
 }
 
-const MODULES_STORAGE_KEY_PREFIX = 'milik-open-modules';
-const ACTIVE_MODULE_STORAGE_KEY_PREFIX = 'milik-active-module';
+// Gates both the company's subscription to this workspace's module AND the current user's own
+// moduleAccess level for it (utils/moduleVisibility.js) — a user with "Not allowed" set must not be
+// able to restore, open or switch into a tab for it, same as the route itself would block them.
+const visibleIds = (modules, user, company) =>
+  modules.filter((id, index) => MODULES[id] && modules.indexOf(id) === index && isWorkspaceAllowed(user, company, id));
 
-const getModulesStorageKey = (companyKey) => `${MODULES_STORAGE_KEY_PREFIX}-${companyKey}`;
-const getActiveModuleStorageKey = (companyKey) =>
-  `${ACTIVE_MODULE_STORAGE_KEY_PREFIX}-${companyKey}`;
-
-// Gates both the company's subscription to this workspace's module AND the current user's
-// own moduleAccess level for it (see utils/moduleVisibility.js) — a user with "Not allowed"
-// set must not be able to restore, open or switch into a tab for it, same as the route
-// itself would block them.
-const isCompanyWorkspaceAllowed = (user, company, workspaceId) => {
-  const moduleKey = MODULES[workspaceId]?.moduleKey;
-  if (!moduleKey) return true;
-  if (!company?._id) return workspaceId === WORKSPACE_IDS.PROPERTY;
-  return isModuleVisibleToUser(user, company, moduleKey);
-};
-
-const sanitizeOpenModules = (modules = [], user, company) =>
-  (Array.isArray(modules) ? modules : []).filter(
-    (workspaceId, index, list) =>
-      MODULES[workspaceId] &&
-      list.indexOf(workspaceId) === index &&
-      isCompanyWorkspaceAllowed(user, company, workspaceId)
-  );
-
-const readOpenModules = (companyKey, user, company) => {
-  const saved = localStorage.getItem(getModulesStorageKey(companyKey));
-  if (!saved) return [];
-
-  try {
-    return sanitizeOpenModules(JSON.parse(saved), user, company);
-  } catch {
-    return [];
-  }
-};
-
-const readActiveModule = (companyKey, user, company, openModules = []) => {
-  const saved = localStorage.getItem(getActiveModuleStorageKey(companyKey));
-  if (saved && openModules.includes(saved) && isCompanyWorkspaceAllowed(user, company, saved)) return saved;
-  return openModules[0] || null;
-};
+// Same as TabManager's: each history entry is recorded once, under the company that navigated to it.
+let syncedLocationKey = null;
 
 const ModuleTabManager = ({ darkMode }) => {
   const saleModuleName = useTerm('saleModule');
@@ -159,99 +117,71 @@ const ModuleTabManager = ({ darkMode }) => {
   const navigate = useNavigate();
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
-  const currentCompanyKey = String(currentCompany?._id || 'default-company');
-  const previousCompanyKeyRef = useRef(currentCompanyKey);
+  const companyId = currentCompany?._id;
 
-  const currentModule = useMemo(() => getWorkspaceFromRoute(location.pathname), [location.pathname]);
-
-  const pendingRouteRef = useRef(null);
-  const [isNavigating, setIsNavigating] = useState(false);
-
-  // Where the user last was inside each module, so switching back lands on that page (with its
-  // query string) instead of the module's dashboard.
-  const lastLocationRef = useRef({});
-  useEffect(() => {
-    if (currentModule) lastLocationRef.current[currentModule] = location.pathname + location.search;
-  }, [currentModule, location.pathname, location.search]);
-
-  const [openModules, setOpenModules] = useState(() => readOpenModules(currentCompanyKey, currentUser, currentCompany));
-  const [activeModule, setActiveModule] = useState(() =>
-    readActiveModule(currentCompanyKey, currentUser, currentCompany, readOpenModules(currentCompanyKey, currentUser, currentCompany))
+  // The company's module tabs as saved (workspaceTabsStore); access is checked when shown.
+  const { openModules, activeModule } = useSyncExternalStore(subscribeTabs, () => getCompanyModules(companyId));
+  useEffect(() => { touchCompany(companyId); }, [companyId]);
+  const visible = useMemo(
+    () => visibleIds(openModules, currentUser, currentCompany),
+    [openModules, currentUser, currentCompany]
   );
 
-  useEffect(() => {
-    localStorage.setItem(getModulesStorageKey(currentCompanyKey), JSON.stringify(openModules));
-    localStorage.setItem(getActiveModuleStorageKey(currentCompanyKey), activeModule);
-  }, [currentCompanyKey, openModules, activeModule]);
-
-  useEffect(() => {
-    if (previousCompanyKeyRef.current === currentCompanyKey) return;
-
-    clearAllTabCache();
-    lastLocationRef.current = {};
-    setOpenModules([]);
-    setActiveModule(null);
-
-    localStorage.setItem(getModulesStorageKey(currentCompanyKey), JSON.stringify([]));
-    localStorage.removeItem(getActiveModuleStorageKey(currentCompanyKey));
-
-    previousCompanyKeyRef.current = currentCompanyKey;
-  }, [currentCompanyKey]);
-
-  useEffect(() => {
-    if (!pendingRouteRef.current) return;
-    pendingRouteRef.current = null;
-    setIsNavigating(false);
-  }, [location.pathname]);
-
-  useEffect(() => {
-    if (!currentModule) return;
-    if (!isCompanyWorkspaceAllowed(currentUser, currentCompany, currentModule)) return;
-
-    setOpenModules((prev) => {
-      const clean = sanitizeOpenModules(prev, currentUser, currentCompany);
-      return clean.includes(currentModule) ? clean : [...clean, currentModule];
+  // The module of the page on screen is open and active.
+  useLayoutEffect(() => {
+    if (location.key === syncedLocationKey) return;
+    syncedLocationKey = location.key;
+    const moduleId = getWorkspaceFromRoute(location.pathname);
+    if (!MODULES[moduleId] || !isWorkspaceAllowed(currentUser, currentCompany, moduleId)) return;
+    updateCompanyModules(companyId, (prev) => {
+      const open = prev.openModules.includes(moduleId);
+      if (open && prev.activeModule === moduleId) return prev;
+      return { openModules: open ? prev.openModules : [...prev.openModules, moduleId], activeModule: moduleId };
     });
-    setActiveModule(currentModule);
-  }, [currentUser, currentCompany, currentModule, location.pathname, navigate]);
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps -- once per history entry
 
-  const switchModule = (moduleId) => {
-    const config = MODULES[moduleId];
-    if (!config) return;
-    if (!isCompanyWorkspaceAllowed(currentUser, currentCompany, moduleId)) return;
+  // Each open module's last page, warmed in the background.
+  useEffect(() => {
+    preloadRoutesWhenIdle(visible.map((id) => lastRouteInWorkspace(companyId, id)));
+  }, [companyId, visible]);
 
-    const route = lastLocationRef.current[moduleId] || config.route || getWorkspaceDefaultRoute(moduleId);
-    if (route !== location.pathname + location.search) {
-      pendingRouteRef.current = route;
-      setIsNavigating(true);
-    }
-    setActiveModule(moduleId);
+  // the location a tab click started from: the bar shows until the next page commits (a new key)
+  const [navigatingFrom, setNavigatingFrom] = useState(null);
+  const isNavigating = navigatingFrom !== null && navigatingFrom === location.key;
+
+  // Back to the tab that was active in that module (with its query string), not its dashboard.
+  const switchModule = useCallback(async (moduleId) => {
+    if (!MODULES[moduleId] || !isWorkspaceAllowed(currentUser, currentCompany, moduleId)) return;
+    const route = lastRouteInWorkspace(companyId, moduleId);
+    if (route.split('?')[0] !== location.pathname && !(await confirmLeave())) return;
+    updateCompanyModules(companyId, (prev) => (prev.activeModule === moduleId ? prev : { ...prev, activeModule: moduleId }));
+    if (route === location.pathname + location.search) return;
+    preloadRoute(route);
+    setNavigatingFrom(location.key);
     navigate(route);
-  };
+  }, [companyId, currentUser, currentCompany, location.pathname, location.search, location.key, navigate]);
 
-  const closeModule = (moduleId) => {
+  const closeModule = async (moduleId) => {
     if (!MODULES[moduleId]?.closable) return;
+    // its pages' remembered state goes with it, unsaved edits included
+    if (!(await confirmLeave(dirtyPaths().filter((path) => getWorkspaceFromRoute(path) === moduleId)))) return;
     // forget only this module's remembered pages — the other open modules keep theirs
     clearTabCacheWhere((route) => getWorkspaceFromRoute(route) === moduleId);
-    delete lastLocationRef.current[moduleId];
-
-    const nextModules = openModules.filter((id) => id !== moduleId);
-    setOpenModules(nextModules);
-
-    if (moduleId === activeModule) {
-      if (nextModules.length > 0) {
-        switchModule(nextModules[0]);
-      } else {
-        setActiveModule(null);
-        navigate('/moduleDashboard');
-      }
+    const wasActive = activeModule === moduleId || getWorkspaceFromRoute(location.pathname) === moduleId;
+    updateCompanyModules(companyId, (prev) => ({
+      openModules: prev.openModules.filter((id) => id !== moduleId),
+      activeModule: prev.activeModule === moduleId ? null : prev.activeModule,
+    }));
+    if (!wasActive) return;
+    const next = visible.find((id) => id !== moduleId);
+    if (next) switchModule(next);
+    else {
+      setNavigatingFrom(location.key);
+      navigate('/moduleDashboard');
     }
   };
 
-  const visibleModules = useMemo(
-    () => sanitizeOpenModules(openModules, currentUser, currentCompany).map((id) => MODULES[id]).filter(Boolean),
-    [currentUser, currentCompany, openModules]
-  );
+  const visibleModules = useMemo(() => visible.map((id) => MODULES[id]), [visible]);
 
   if (visibleModules.length === 0) return null;
 
@@ -271,11 +201,12 @@ const ModuleTabManager = ({ darkMode }) => {
       {visibleModules.map((module) => {
         const isActive = activeModule === module.id;
         // The Sales module carries the company's own name for it (Company Settings -> Terminology)
-        const moduleTitle = module.moduleKey === 'propertySale' ? saleModuleName : module.title;
+        const moduleTitle = module.id === WORKSPACE_IDS.PROPERTY_SALE ? saleModuleName : module.title;
         return (
           <div
             key={module.id}
             onClick={() => switchModule(module.id)}
+            onMouseEnter={() => { if (!isActive) preloadRoute(lastRouteInWorkspace(companyId, module.id)); }}
             title={moduleTitle}
             className={`flex items-center gap-2 px-3 py-1.5 rounded cursor-pointer whitespace-nowrap transition-all duration-150 text-sm font-medium border-t-2 ${
               isActive

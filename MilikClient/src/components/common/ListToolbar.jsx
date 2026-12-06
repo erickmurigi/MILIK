@@ -5,7 +5,7 @@ import React from "react";
 
 const VARIANTS = {
   primary: "bg-[#0B3B2E] hover:bg-[#0A3127] text-white",
-  accent: "bg-[#FF8C00] hover:bg-[#e67e00] text-white",
+  accent: "bg-[#F85A00] hover:bg-[#D94E00] text-white",
   danger: "bg-red-600 hover:bg-red-700 text-white",
   toggle: "bg-orange-600 hover:bg-orange-700 text-white",
   dark: "border border-[#0B3B2E] text-[#0B3B2E] hover:bg-[#0B3B2E]/5",

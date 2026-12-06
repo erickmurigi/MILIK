@@ -57,8 +57,8 @@ const modalLookupsCache = new Map();
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
-const MILIK_ORANGE = "bg-[#FF8C00]";
-const MILIK_ORANGE_HOVER = "hover:bg-[#e67e00]";
+const MILIK_ORANGE = "bg-[#F85A00]";
+const MILIK_ORANGE_HOVER = "hover:bg-[#D94E00]";
 
 const billItemOptions = [
   { value: "rent", label: "Rent", category: "RENT_CHARGE", defaultLabel: "Rent" },
@@ -1167,7 +1167,7 @@ const TakeOnBalances = () => {
         entityName="take-on balance"
         parseFile={parseTakeOnBalancesExcel}
         downloadTemplate={downloadTakeOnBalancesTemplate}
-        submitColorClass="bg-[#FF8C00] hover:bg-[#e67e00]"
+        submitColorClass="bg-[#F85A00] hover:bg-[#D94E00]"
         getErrorRowLabel={(e) => e.data?.tenantName || e.data?.tenantCode}
         getFailureRowLabel={(f) => f.data?.tenantName || f.data?.tenantCode}
         previewCols={[

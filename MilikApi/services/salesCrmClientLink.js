@@ -20,7 +20,7 @@ const providerId = async () => {
 };
 export const resetSalesCrmProviderCache = () => { providerCache = { id: null, at: 0 }; };
 
-/** Returns the matched or created client, or null when the buyer isn't in the licence provider. */
+/** Returns the matched (contact details filled in) or created client, or null outside the licence provider. */
 export const ensureClientForProviderBuyer = async (buyer) => {
   if (!buyer?.business) return null;
   const pid = await providerId();
@@ -33,7 +33,15 @@ export const ensureClientForProviderBuyer = async (buyer) => {
   if (phone) or.push({ phone });
   if (or.length) {
     const existing = await Client.findOne({ business: pid, $or: or }).lean();
-    if (existing) return existing;
+    if (existing) {
+      // fill in contact details the client is missing; never overwrite what is already there
+      const fill = {};
+      if (email && !existing.email) fill.email = email;
+      if (phone && !existing.phone) fill.phone = phone;
+      if (!Object.keys(fill).length) return existing;
+      await Client.updateOne({ _id: existing._id }, { $set: fill });
+      return { ...existing, ...fill };
+    }
   }
 
   const clientCode = await nextClientCode(pid);

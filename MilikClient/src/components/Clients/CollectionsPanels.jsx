@@ -58,7 +58,7 @@ const usePaged = (fetcher, deps) => {
 // ─── Today's reminders (dry run) + run now ───────────────────────────────────
 export const DunningPreviewPanel = () => {
   const confirm = useConfirm();
-  const { canEdit } = useClientsAccess();
+  const canEdit = useClientsAccess('clientCollections').can('manage');
   const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
@@ -300,7 +300,7 @@ export const PromiseModal = ({ clientId: fixedClientId = '', onClose, onDone }) 
 };
 
 export const PromisesPanel = ({ clientId = '' }) => {
-  const { canEdit } = useClientsAccess();
+  const canEdit = useClientsAccess('clientCollections').can('manage');
   const [status, setStatus] = useState('open');
   const [creating, setCreating] = useState(false);
   const { data, isFetching, reload, pager } = usePaged(
@@ -378,7 +378,8 @@ export const PromisesPanel = ({ clientId = '' }) => {
  * and auto-allocation until resolved.
  */
 export const DisputesPanel = ({ clientId: fixedClientId = '' }) => {
-  const { businessId, canEdit } = useClientsAccess();
+  const { businessId, can } = useClientsAccess('clientCollections');
+  const canEdit = can('manage');
   const { options: clientOptions } = useClientLookup(businessId);
   const [clientId, setClientId] = useState(fixedClientId);
   const [invoices, setInvoices] = useState([]);

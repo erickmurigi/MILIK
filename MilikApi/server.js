@@ -46,6 +46,7 @@ import http from "http";
 import cors from "cors";
 import compression from "compression";
 import { getPressureSnapshot, trackRequests } from "./utils/pressureMonitor.js";
+import os from "os";
 import { cacheReport, invalidateReportsOnWrite } from "./utils/reportCache.js";
 import { requestScopeMiddleware } from "./utils/requestScope.js";
 import companyRoutes from "./routes/companies.js";
@@ -81,7 +82,7 @@ import adminSecurityRoutes from "./routes/adminSecurity.js";
 import viewAsRoutes from "./routes/viewAs.js";
 import platformHealthRoutes from "./routes/platformHealth.js";
 import { blockViewAsWrites } from "./utils/viewAsGuard.js";
-import { trackJob } from "./utils/jobHealth.js";
+import { startWorkerHeartbeat, trackJob } from "./utils/jobHealth.js";
 import { trackUsage, startUsageFlusher, flushUsage } from "./utils/usageTracker.js";
 import usageAnalyticsRoutes from "./routes/usageAnalytics.js";
 import { syncTrialRequestsToLeads } from "./services/trialLeadService.js";
@@ -1303,6 +1304,7 @@ async function startServer() {
     }
 
     await startJobWorkers(); // background job queue (in-process fallback without REDIS_URL)
+    startWorkerHeartbeat(getPressureSnapshot, { host: os.hostname() }); // System Admin → Health lists every process
 
     server.listen(PORT, () => {
       console.log(`Backend server is running on port ${PORT}`);

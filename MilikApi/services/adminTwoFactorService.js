@@ -249,13 +249,21 @@ export const regenerateRecoveryCodes = async (email) => {
 export const resetTwoFactor = (email) =>
   AdminSecurity.updateOne(
     { email: normalizeEmail(email) },
-    { $set: { totpSecret: "", pendingSecret: "", pendingFor: "", enabledAt: null, lastUsedStep: 0, recoveryCodes: [], trustedDevices: [], stepUpUntil: null } }
+    { $set: { totpSecret: "", pendingSecret: "", pendingFor: "", enabledAt: null, lastUsedStep: 0, recoveryCodes: [], trustedDevices: [], stepUpUntil: null, stepUpSession: "" } }
   );
 
 // ── step-up for dangerous actions ──
-export const grantStepUp = (doc, now = Date.now()) => {
+// Step-up belongs to the signed-in session that confirmed the code (one login = one token `iat`),
+// not to the whole account: another browser or a stolen token signed in as the same admin gets nothing.
+export const stepUpSessionKey = (user = {}) => `${user?.id || user?._id || ""}:${user?.iat || ""}`;
+
+export const hasActiveStepUp = (doc, user, now = Date.now()) => Boolean(
+  doc?.stepUpUntil && new Date(doc.stepUpUntil).getTime() > now && doc.stepUpSession === stepUpSessionKey(user)
+);
+
+export const grantStepUp = (doc, user, now = Date.now()) => {
   const until = new Date(now + STEP_UP_MINUTES * 60 * 1000);
-  return AdminSecurity.updateOne({ _id: doc._id }, { $set: { stepUpUntil: until } }).then(() => until);
+  return AdminSecurity.updateOne({ _id: doc._id }, { $set: { stepUpUntil: until, stepUpSession: stepUpSessionKey(user) } }).then(() => until);
 };
 
 /**
@@ -266,8 +274,8 @@ export const grantStepUp = (doc, now = Date.now()) => {
 export const requireStepUp = async (req, _res, next) => {
   try {
     if (!isTwoFactorEnforced() || !isSystemAdminUser(req.user)) return next();
-    const doc = await AdminSecurity.findOne({ email: normalizeEmail(req.user.email) }).select("stepUpUntil totpSecret").lean();
-    if (doc?.stepUpUntil && new Date(doc.stepUpUntil).getTime() > Date.now()) return next();
+    const doc = await AdminSecurity.findOne({ email: normalizeEmail(req.user.email) }).select("stepUpUntil stepUpSession totpSecret").lean();
+    if (hasActiveStepUp(doc, req.user)) return next();
     const err = createError(403, "Confirm this action with your authenticator code.");
     err.data = { code: "STEP_UP_REQUIRED", enrolled: Boolean(doc?.totpSecret) };
     return next(err);

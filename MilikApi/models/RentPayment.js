@@ -336,6 +336,12 @@ RentPaymentSchema.index(
   }
 );
 
+// Activity log's "reversed receipts" feed: indexes only reversed receipts, so it stays tiny.
+RentPaymentSchema.index(
+  { business: 1, reversedAt: -1, updatedAt: -1 },
+  { partialFilterExpression: { isReversed: true } }
+);
+
 // Performance index for tenant balance recomputation
 RentPaymentSchema.index({ business: 1, tenant: 1, isConfirmed: 1, paymentDate: -1 });
 // getActiveReceiptsForTenant: ascending paymentDate sort used by snapshot engine

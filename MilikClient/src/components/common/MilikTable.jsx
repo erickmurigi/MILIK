@@ -1,8 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
-import { useLocation } from "react-router-dom";
+import React, { useMemo } from "react";
 import Spinner from "./Spinner";
 import { FaChevronDown, FaChevronRight, FaSort, FaSortUp, FaSortDown } from "react-icons/fa";
-import { getTabCache, setTabCache } from "../../hooks/useTabState";
 import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "./TableProgressBar";
 
@@ -69,38 +67,6 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
   const isExpandControlled = controlledExpandedKeys !== undefined;
   const expandedKeys = isExpandControlled ? controlledExpandedKeys : internalExpandedKeys;
   const setExpandedKeys = isExpandControlled ? onExpandedKeysChange : setInternalExpandedKeys;
-  const location = useLocation();
-  const internalRef = useRef(null);
-  const cacheKey = location.pathname + ":scrollTop";
-
-  // Combine forwarded ref + internal ref
-  const setRef = useCallback((el) => {
-    internalRef.current = el;
-    if (typeof ref === "function") ref(el);
-    else if (ref) ref.current = el;
-  }, [ref]);
-
-  // Restore scroll on mount
-  useEffect(() => {
-    const el = internalRef.current;
-    if (!el) return;
-    const saved = getTabCache(cacheKey);
-    if (saved) el.scrollTop = saved;
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Persist scroll on scroll (rAF-throttled, no re-renders)
-  useEffect(() => {
-    const el = internalRef.current;
-    if (!el) return;
-    let rafId = null;
-    const onScroll = () => {
-      if (rafId) return;
-      rafId = requestAnimationFrame(() => { setTabCache(cacheKey, el.scrollTop); rafId = null; });
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => { el.removeEventListener("scroll", onScroll); if (rafId) cancelAnimationFrame(rafId); };
-  }, [cacheKey]);
-
   const hasExpand  = !!renderExpanded;
   const hasActions = !!renderActions;
 
@@ -202,7 +168,7 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
   );
 
   return (
-    <div ref={setRef} aria-busy={!!loading} className={`flex-1 min-h-0 overflow-auto ${className ?? ""}`}>
+    <div ref={ref} data-scroll-key="milik-table" aria-busy={!!loading} className={`flex-1 min-h-0 overflow-auto ${className ?? ""}`}>
       <table
         className="w-full border-collapse text-xs"
         style={{ ...(minWidth ? { minWidth } : {}), ...(tableFixed ? { tableLayout: 'fixed' } : {}) }}
@@ -281,7 +247,7 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
                     <tr>
                       <td colSpan={colCount} className="px-3 pt-2.5 pb-1 bg-white">
                         <div className="flex items-center gap-2.5">
-                          <div className="h-4 w-1 rounded-full bg-[#FF8C00] shrink-0" />
+                          <div className="h-4 w-1 rounded-full bg-[#F85A00] shrink-0" />
                           <span className="text-[11px] font-black tracking-widest text-slate-800 uppercase">
                             {key}
                           </span>
@@ -289,7 +255,7 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
                             {items.length}
                           </span>
                         </div>
-                        <div className="mt-1.5 h-px bg-gradient-to-r from-[#FF8C00]/50 via-orange-200/60 to-transparent" />
+                        <div className="mt-1.5 h-px bg-gradient-to-r from-[#F85A00]/50 via-orange-200/60 to-transparent" />
                       </td>
                     </tr>
                     {renderDataRows(items, start)}

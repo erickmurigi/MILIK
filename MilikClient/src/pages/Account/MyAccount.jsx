@@ -376,7 +376,7 @@ const MyAccount = () => {
                   className={[
                     "flex items-center gap-2 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-extrabold transition",
                     isActive
-                      ? "border-transparent bg-gradient-to-r from-[#F97316] to-[#16A34A] text-white"
+                      ? "border-transparent bg-gradient-to-r from-[#F85A00] to-[#16A34A] text-white"
                       : "border-slate-200 bg-white/70 text-slate-800 hover:bg-white",
                   ].join(" ")}
                 >

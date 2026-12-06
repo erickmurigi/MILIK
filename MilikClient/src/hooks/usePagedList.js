@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getTabCache, setTabCache } from "./useTabState";
+import { currentTabCache, getTabCache } from "./useTabState";
 import { getDataVersion } from "../utils/dataVersion";
 
 // A list page's OWN rows, kept out of the shared Redux slices.
@@ -25,7 +25,8 @@ const CACHE_LIMIT = 20;
 const FRESH_MS = 30_000;
 const EMPTY = { key: null, data: [], total: 0, pages: 1 };
 
-// In-flight prefetches by cache key, so a click can join one instead of re-requesting.
+// In-flight prefetches by cache key, so a click can join one instead of re-requesting. Keys hold the
+// query, which names its company, so two companies never share one.
 const prefetching = new Map();
 
 const isFresh = (entry) =>
@@ -40,6 +41,7 @@ const toEntry = (key, res, version) => {
     data,
     total: Number(res?.total ?? data.length) || 0,
     pages: Math.max(1, Number(res?.pages) || 1),
+    meta: res?.meta ?? null, // optional extras a page wants kept with its rows (e.g. status counts)
     version,
     at: Date.now(),
   };
@@ -61,17 +63,20 @@ export function usePagedList(namespace, params, fetchPage, { onError } = {}) {
   const errorRef = useRef(onError);
   errorRef.current = onError;
 
-  const remember = useCallback((entry) => {
-    setTabCache(prefix + entry.key, entry);
-    const index = (getTabCache(indexKey) || []).filter((k) => k !== entry.key);
+  // `cache` is the company's tab cache captured when the request started: a reply that lands after a
+  // company switch is kept with the company that asked for it.
+  const remember = useCallback((cache, entry) => {
+    cache.set(prefix + entry.key, entry);
+    const index = (cache.get(indexKey) || []).filter((k) => k !== entry.key);
     index.push(entry.key);
-    while (index.length > CACHE_LIMIT) setTabCache(prefix + index.shift(), undefined);
-    setTabCache(indexKey, index);
+    while (index.length > CACHE_LIMIT) cache.delete(prefix + index.shift());
+    cache.set(indexKey, index);
   }, [prefix, indexKey]);
 
   const load = useCallback(async (force = false) => {
     if (!key) return;
-    const cached = getTabCache(prefix + key);
+    const cache = currentTabCache();
+    const cached = cache.get(prefix + key);
     // never show rows that belong to a different query (same object → React skips the render)
     setList((prev) => cached || (prev.key === key ? prev : EMPTY));
     if (!force && isFresh(cached)) {
@@ -96,7 +101,7 @@ export function usePagedList(namespace, params, fetchPage, { onError } = {}) {
         entry = toEntry(key, await fetchRef.current(JSON.parse(key), { signal: controller.signal }), version);
       }
       if (requestId !== requestRef.current) return; // superseded by a newer query
-      remember(entry);
+      remember(cache, entry);
       setList(entry);
     } catch (err) {
       if (requestId !== requestRef.current || isAbort(err)) return;
@@ -119,12 +124,13 @@ export function usePagedList(namespace, params, fetchPage, { onError } = {}) {
     const nextParams = { ...base, page }; // same key order as the page's own params
     const nextKey = JSON.stringify(nextParams);
     const cacheKey = prefix + nextKey;
-    if (isFresh(getTabCache(cacheKey)) || prefetching.has(cacheKey)) return;
+    const cache = currentTabCache();
+    if (isFresh(cache.get(cacheKey)) || prefetching.has(cacheKey)) return;
     const version = getDataVersion();
     const pending = Promise.resolve(fetchRef.current(nextParams, {}))
       .then((res) => {
         const entry = toEntry(nextKey, res, version);
-        remember(entry);
+        remember(cache, entry);
         return entry;
       })
       .finally(() => prefetching.delete(cacheKey));
@@ -134,8 +140,9 @@ export function usePagedList(namespace, params, fetchPage, { onError } = {}) {
 
   // After a create/edit/delete/import every cached view may be stale: drop them, then refetch.
   const reload = useCallback(() => {
-    for (const k of getTabCache(indexKey) || []) setTabCache(prefix + k, undefined);
-    setTabCache(indexKey, []);
+    const cache = currentTabCache();
+    for (const k of cache.get(indexKey) || []) cache.delete(prefix + k);
+    cache.delete(indexKey);
     return load(true);
   }, [indexKey, prefix, load]);
 
@@ -146,6 +153,7 @@ export function usePagedList(namespace, params, fetchPage, { onError } = {}) {
     // rows faded meanwhile), instead of collapsing to "page 1 of 1" for a moment
     total: list.total,
     pages: list.pages,
+    meta: list.meta ?? null,
     loading,
     // true while the table has nothing valid for this query to show yet
     blank: !isCurrent,

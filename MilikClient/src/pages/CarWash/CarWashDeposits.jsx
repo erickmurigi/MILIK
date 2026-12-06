@@ -232,7 +232,7 @@ const CarWashDeposits = () => {
           options={cashbooks.map((account) => ({ value: account._id, label: `${account.code} - ${account.name}` }))}
         />
         <input className="h-8 border border-slate-300 px-2 text-xs font-semibold text-slate-700 focus:border-[#0B3B2E] focus:outline-none" placeholder="Reference" value={filters.reference} onChange={(event) => setFilters((prev) => ({ ...prev, reference: event.target.value }))} />
-        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00]"><FaSearch />Search</button>
+        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00]"><FaSearch />Search</button>
         <button type="button" onClick={resetFilters} className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-bold text-white hover:bg-[#0A3127]"><FaRedoAlt />Reset</button>
       </form>
 
@@ -240,7 +240,7 @@ const CarWashDeposits = () => {
         <div className="flex-shrink-0 flex min-h-8 flex-wrap items-center gap-x-5 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-600">
           <span>Showing: <strong className="text-[#0B3B2E]">{rows.length}</strong> / {pagination.total}</span>
           <span>Page Total: <strong className="text-[#0B3B2E]">{formatMoney(pageTotal)}</strong></span>
-          <span>Pending: <strong className="text-[#FF8C00]">{formatMoney(summary?.pending?.amount)}</strong></span>
+          <span>Pending: <strong className="text-[#F85A00]">{formatMoney(summary?.pending?.amount)}</strong></span>
           <span>Confirmed: <strong className="text-[#0B3B2E]">{formatMoney(summary?.confirmed?.amount)}</strong></span>
           <span>Cancelled: <strong className="text-red-700">{formatMoney(summary?.cancelled?.amount)}</strong></span>
         </div>
@@ -329,7 +329,7 @@ const CarWashDeposits = () => {
               return (
                 <React.Fragment key={row._id}>
                   <tr className="border-b border-slate-200 hover:bg-slate-50">
-                    <td className="px-2 py-1"><button type="button" onClick={() => toggleExpanded(row._id)} className="text-[#0B3B2E] hover:text-[#FF8C00]">{expanded ? <FaChevronDown /> : <FaChevronRight />}</button></td>
+                    <td className="px-2 py-1"><button type="button" onClick={() => toggleExpanded(row._id)} className="text-[#0B3B2E] hover:text-[#F85A00]">{expanded ? <FaChevronDown /> : <FaChevronRight />}</button></td>
                     <td className="px-2 py-1 text-slate-700">{row.depositDate ? new Date(row.depositDate).toLocaleDateString("en-GB") : "-"}</td>
                     <td className="px-2 py-1 font-extrabold text-slate-900">{row.depositNumber || "-"}</td>
                     <td className="px-2 py-1 font-bold uppercase text-slate-700">{row.destination || "-"}</td>

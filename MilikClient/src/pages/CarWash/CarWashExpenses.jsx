@@ -206,7 +206,7 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
           </table>
           <div className="border-t border-slate-100 bg-slate-50 px-2 py-1">
             <button type="button" onClick={addItem}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0B3B2E] hover:text-[#FF8C00]">
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0B3B2E] hover:text-[#F85A00]">
               <FaPlus size={8} /> Add Item
             </button>
           </div>
@@ -509,7 +509,7 @@ const CarWashExpenses = () => {
         <input className="h-8 border border-slate-300 px-2 text-xs text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
           placeholder="Payee / ref / description"
           value={filters.search} onChange={(e) => setFilters((p) => ({ ...p, search: e.target.value }))} />
-        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00]"><FaSearch /> Search</button>
+        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00]"><FaSearch /> Search</button>
         <button type="button" onClick={resetFilters} className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-bold text-white hover:bg-[#0A3127]"><FaRedoAlt /> Reset</button>
       </form>
 
@@ -624,7 +624,7 @@ const CarWashExpenses = () => {
                     <React.Fragment key={row._id}>
                       <tr className="border-b border-slate-200 hover:bg-slate-50">
                         <td className="px-2 py-1">
-                          <button type="button" onClick={() => toggleExpanded(row._id)} className="text-[#0B3B2E] hover:text-[#FF8C00]">
+                          <button type="button" onClick={() => toggleExpanded(row._id)} className="text-[#0B3B2E] hover:text-[#F85A00]">
                             {expanded ? <FaChevronDown /> : <FaChevronRight />}
                           </button>
                         </td>

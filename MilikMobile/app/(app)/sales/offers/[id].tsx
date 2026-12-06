@@ -18,7 +18,7 @@ import { SBG, SC, refName, saleError, OFFER_STATUS_STYLE, OFFER_TRANSITIONS } fr
 const STATUS_STYLE = OFFER_STATUS_STYLE;
 
 const TRANSITION_LABEL: Record<string, { label: string; color: string; icon: React.ComponentProps<typeof Ionicons>['name'] }> = {
-  negotiating: { label: 'Counter Offer', color: '#EA580C', icon: 'swap-horizontal-outline' },
+  negotiating: { label: 'Counter Offer', color: '#F85A00', icon: 'swap-horizontal-outline' },
   accepted:    { label: 'Accept',        color: '#065F46', icon: 'checkmark-outline' },
   rejected:    { label: 'Reject',        color: '#DC2626', icon: 'close-outline' },
   expired:     { label: 'Mark Expired',  color: '#64748B', icon: 'time-outline' },

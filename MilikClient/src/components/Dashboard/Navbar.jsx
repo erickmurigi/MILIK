@@ -12,6 +12,7 @@ import { clearAuth } from "../../redux/authSlice";
 import { logoutUser } from "../../redux/apiCalls";
 import { clearCompanyState } from "../../redux/companiesRedux";
 import { clearClientSessionStorage } from "../../utils/sessionCleanup";
+import { confirmLeave, dirtyPaths } from "../../utils/unsavedChanges";
 import { selectCurrentUser } from "../../redux/selectors";
 import CompanySwitcher from "../common/CompanySwitcher";
 
@@ -61,6 +62,7 @@ const Navbar = React.memo(({ setSidebarOpen, darkMode, setDarkMode }) => {
     ? `${currentUser.surname || ""} ${currentUser.otherNames || ""}`.trim()
     : "User";
   const handleLogout = async () => {
+    if (!(await confirmLeave(dirtyPaths()))) return;
     try {
       await dispatch(logoutUser());
     } catch {

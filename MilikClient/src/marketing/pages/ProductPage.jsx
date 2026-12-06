@@ -53,11 +53,11 @@ export default function ProductPage() {
           <section className="relative overflow-hidden bg-[#0B3B2E]">
             <svg aria-hidden className="pointer-events-none absolute -left-20 -top-20 h-96 w-96 opacity-60" viewBox="0 0 360 360" fill="none">
               <rect x="0" y="0" width="220" height="220" stroke="white" strokeOpacity="0.06" strokeWidth="16" />
-              <rect x="110" y="90" width="180" height="180" stroke="#FF8C00" strokeOpacity="0.12" strokeWidth="12" />
+              <rect x="110" y="90" width="180" height="180" stroke="#F85A00" strokeOpacity="0.12" strokeWidth="12" />
             </svg>
             <div className="relative mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-6 lg:grid-cols-2 lg:items-start lg:gap-14 lg:px-8 lg:py-16">
               <div>
-                <p className="inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] text-[#FF8C00]">{data.title}</p>
+                <p className="inline-flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] text-[#F85A00]">{data.title}</p>
                 <h1 className="mt-4 text-3xl font-extrabold leading-[1.1] tracking-tight text-white sm:text-4xl lg:text-[2.6rem]">
                   {data.heroHeadline}
                 </h1>
@@ -66,7 +66,7 @@ export default function ProductPage() {
                   <button
                     type="button"
                     onClick={() => openDemo(data.included ? [] : [data.key])}
-                    className="inline-flex items-center gap-2 border border-[#FF8C00] bg-[#FF8C00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#e67e00]"
+                    className="inline-flex items-center gap-2 border border-[#F85A00] bg-[#F85A00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#D94E00]"
                   >
                     Book a Free Demo <FaArrowRight />
                   </button>
@@ -193,7 +193,7 @@ export default function ProductPage() {
                 <button
                   type="button"
                   onClick={() => openDemo(data.included ? [] : [data.key])}
-                  className="inline-flex items-center justify-center gap-2 border border-[#FF8C00] bg-[#FF8C00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#e67e00]"
+                  className="inline-flex items-center justify-center gap-2 border border-[#F85A00] bg-[#F85A00] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#D94E00]"
                 >
                   Book a Free Demo <FaArrowRight />
                 </button>

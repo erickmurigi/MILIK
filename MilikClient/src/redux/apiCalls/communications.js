@@ -20,12 +20,15 @@ export const sendCommunicationMessage = async (payload) => {
   return res.data;
 };
 
-export const getSmsLogs = async (business, { limit = 30, channel, contextType, status } = {}) => {
+// Resolves to { logs, pagination: { page, limit, total, pages }, counts }.
+export const getSmsLogs = async (business, { limit = 30, page, channel, contextType, status, search, signal } = {}) => {
   const params = new URLSearchParams({ business, limit });
+  if (page) params.set('page', page);
   if (channel) params.set('channel', channel);
   if (contextType) params.set('contextType', contextType);
   if (status) params.set('status', status);
-  const res = await adminRequests.get(`/communications/sms-logs?${params}`);
+  if (search) params.set('search', search);
+  const res = await adminRequests.get(`/communications/sms-logs?${params}`, { signal });
   return res.data;
 };
 

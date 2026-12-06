@@ -62,7 +62,7 @@ import PaginationBar from "../../components/PaginationBar";
 import DepositSettlementModal from "./DepositSettlementModal";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
-const MILIK_ORANGE = "bg-[#FF8C00]";
+const MILIK_ORANGE = "bg-[#F85A00]";
 const DEFAULT_PAGE_SIZE = 50;
 
 // The listing keeps its own rows, keyed by the exact query that produced them. It used to render

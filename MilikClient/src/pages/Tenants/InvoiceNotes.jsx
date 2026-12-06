@@ -49,7 +49,7 @@ import { useTerms } from "../../hooks/useTerm";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
-const MILIK_ORANGE = "bg-[#FF8C00]";
+const MILIK_ORANGE = "bg-[#F85A00]";
 
 const todayInput = () => new Date().toISOString().split("T")[0];
 
@@ -1484,7 +1484,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
         entityName="note"
         parseFile={parseInvoiceNotesExcel}
         downloadTemplate={downloadInvoiceNotesTemplate}
-        submitColorClass="bg-[#FF8C00] hover:bg-[#e67e00]"
+        submitColorClass="bg-[#F85A00] hover:bg-[#D94E00]"
         onImport={async (notes) => {
           const res = await bulkImportInvoiceNotes({ notes });
           const successful = Array.isArray(res?.data?.successful) ? res.data.successful : [];

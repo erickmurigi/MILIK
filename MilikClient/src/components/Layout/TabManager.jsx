@@ -1,18 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { FaTimes, FaHome, FaChevronLeft, FaChevronRight, FaWindowClose } from 'react-icons/fa';
+import { FaTimes, FaHome, FaChevronLeft, FaChevronRight, FaWindowClose, FaThumbtack } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 import { selectCurrentCompany } from '../../redux/selectors';
+import { getWorkspaceFromRoute } from '../../utils/workspaceRoutes';
 import {
-  WORKSPACE_IDS,
-  getWorkspaceDefaultRoute,
-  getWorkspaceDefaultTab,
-  getWorkspaceFromRoute,
-} from '../../utils/workspaceRoutes';
+  activeTabIdOf, getCompanyTabs, orderedTabs, otherTabsOf, removableTabsOf, subscribeTabs, tabHref, tabsOf,
+  tabsRightOf, tabAfterClosing, touchCompany, updateCompanyTabs, withActiveTab, withMovedTab, withOnlyHomeTab,
+  withoutOtherTabs, withoutTab, withoutTabsToRight, withPinned, withRoute,
+} from '../../utils/workspaceTabsStore';
+import { confirmLeave, dirtyPaths as listDirtyPaths, isDirty, subscribe as subscribeDirty } from '../../utils/unsavedChanges';
+import TabContextMenu from './TabContextMenu';
+import TabOverflowMenu from './TabOverflowMenu';
 import { getPageTitle } from '../../utils/tabRouteNames';
 import { clearTabCache } from '../../hooks/useTabState';
 import { getTerm } from '../../hooks/useTerm';
-import { preloadRoute } from '../../utils/routePreloader';
+import { preloadRoute, preloadRoutesWhenIdle } from '../../utils/routePreloader';
 
 const resolveRouteTitle = (route, terminology) => {
   if (!route || !terminology) return null;
@@ -67,345 +71,298 @@ const resolveRouteTitle = (route, terminology) => {
   return null;
 };
 
-let tabIdCounter = 0;
-const generateUniqueTabId = (prefix = 'tab') => {
-  tabIdCounter += 1;
-  return `${prefix}-${Date.now()}-${tabIdCounter}`;
+const NO_TERMS = {};
+const NO_TABS = [];
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform || navigator.userAgent);
+const isEditable = (el) => el?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el?.tagName || '');
+const tabUrl = (tab, workspaceId) => window.location.origin + tabHref(tab, workspaceId);
+
+// Pages with unsaved edits, as a Set that only changes when that list does (for the tab dots).
+let dirtySnapshot = { key: '', paths: new Set() };
+const getDirtyPaths = () => {
+  const paths = listDirtyPaths();
+  const key = paths.join('|');
+  if (key !== dirtySnapshot.key) dirtySnapshot = { key, paths: new Set(paths) };
+  return dirtySnapshot.paths;
 };
 
-const TABS_STORAGE_KEY_PREFIX   = 'milik-workspace-tabs';
-const ACTIVE_STORAGE_KEY_PREFIX = 'milik-active-tabs-by-workspace';
-const MAX_CLOSABLE_TABS = 15;
-const STALE_MS = 30 * 24 * 60 * 60 * 1000;
-
-const getTabsStorageKey   = (k) => `${TABS_STORAGE_KEY_PREFIX}-${k}`;
-const getActiveStorageKey = (k) => `${ACTIVE_STORAGE_KEY_PREFIX}-${k}`;
-
-const buildInitialTabsByWorkspace = () => ({
-  [WORKSPACE_IDS.PROPERTY]:       [getWorkspaceDefaultTab(WORKSPACE_IDS.PROPERTY)],
-  [WORKSPACE_IDS.ACCOUNTS]:       [getWorkspaceDefaultTab(WORKSPACE_IDS.ACCOUNTS)],
-  [WORKSPACE_IDS.CARWASH]:        [getWorkspaceDefaultTab(WORKSPACE_IDS.CARWASH)],
-  [WORKSPACE_IDS.INVENTORY]:      [getWorkspaceDefaultTab(WORKSPACE_IDS.INVENTORY)],
-  [WORKSPACE_IDS.HUMAN_RESOURCE]: [getWorkspaceDefaultTab(WORKSPACE_IDS.HUMAN_RESOURCE)],
-  [WORKSPACE_IDS.PROPERTY_SALE]:  [getWorkspaceDefaultTab(WORKSPACE_IDS.PROPERTY_SALE)],
-  [WORKSPACE_IDS.SYSTEM_ADMIN]:   [getWorkspaceDefaultTab(WORKSPACE_IDS.SYSTEM_ADMIN)],
-  [WORKSPACE_IDS.COMPANY_SETUP]:  [getWorkspaceDefaultTab(WORKSPACE_IDS.COMPANY_SETUP)],
-  [WORKSPACE_IDS.COMMUNICATIONS]: [getWorkspaceDefaultTab(WORKSPACE_IDS.COMMUNICATIONS)],
-});
-
-const buildInitialActiveTabs = () => ({
-  [WORKSPACE_IDS.PROPERTY]:       'dashboard',
-  [WORKSPACE_IDS.ACCOUNTS]:       'acc-dashboard',
-  [WORKSPACE_IDS.CARWASH]:        'carwash-dashboard',
-  [WORKSPACE_IDS.INVENTORY]:      'inventory-dashboard',
-  [WORKSPACE_IDS.HUMAN_RESOURCE]: 'hr-dashboard',
-  [WORKSPACE_IDS.PROPERTY_SALE]:  'sale-dashboard',
-  [WORKSPACE_IDS.SYSTEM_ADMIN]:   'system-admin-home',
-  [WORKSPACE_IDS.COMPANY_SETUP]:  'company-setup-home',
-  [WORKSPACE_IDS.COMMUNICATIONS]: 'communications-home',
-});
-
-const pruneTabList = (tabs, now) =>
-  Array.isArray(tabs)
-    ? tabs.filter((t) => !t.closable || !t.lastAccessed || now - t.lastAccessed < STALE_MS)
-    : [];
-
-const readTabsByWorkspace = (companyKey) => {
-  const saved = localStorage.getItem(getTabsStorageKey(companyKey));
-  if (!saved) return buildInitialTabsByWorkspace();
-
-  try {
-    const parsed = JSON.parse(saved);
-    const now    = Date.now();
-    const base   = buildInitialTabsByWorkspace();
-
-    for (const [wsId, tabs] of Object.entries(parsed)) {
-      const pruned = pruneTabList(tabs, now);
-      base[wsId]   = pruned.length > 0 ? pruned : [getWorkspaceDefaultTab(wsId)];
-    }
-    return base;
-  } catch {
-    return buildInitialTabsByWorkspace();
-  }
-};
-
-const readActiveTabsByWorkspace = (companyKey) => {
-  const saved = localStorage.getItem(getActiveStorageKey(companyKey));
-  if (!saved) return buildInitialActiveTabs();
-
-  try {
-    return { ...buildInitialActiveTabs(), ...JSON.parse(saved) };
-  } catch {
-    return buildInitialActiveTabs();
-  }
-};
+// The last history entry turned into a tab. Module-level so a tab bar that remounts with each page —
+// or one rendered for a company switch that has not reached its new page yet — doesn't record the
+// same visit twice, or record the previous company's page under the new company.
+let syncedLocationKey = null;
+let currentLocationKey = null;
 
 const TabManager = ({ darkMode }) => {
-  const location           = useLocation();
-  const navigate           = useNavigate();
-  const currentCompany     = useSelector(selectCurrentCompany);
-  const terminology = useSelector((s) => s.companySettings?.companySettings?.terminology ?? {});
-  const resolveTitle = useCallback(
-    (route) => resolveRouteTitle(route, terminology),
-    [terminology]
-  );
-  const currentCompanyKey  = String(currentCompany?._id || 'default-company');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const currentCompany = useSelector(selectCurrentCompany);
+  const terminology = useSelector((s) => s.companySettings?.companySettings?.terminology ?? NO_TERMS);
+  const resolveTitle = useCallback((route) => resolveRouteTitle(route, terminology), [terminology]);
+  const companyId = currentCompany?._id;
   const currentCompanyName = String(currentCompany?.companyName || currentCompany?.name || '').trim();
-  const previousCompanyKeyRef = useRef(currentCompanyKey);
-  const locationPathRef = useRef(location.pathname);
+  const dirtyPaths = useSyncExternalStore(subscribeDirty, getDirtyPaths);
 
-  const [tabsByWorkspace, setTabsByWorkspace] = useState(() => readTabsByWorkspace(currentCompanyKey));
-  const [activeTabsByWorkspace, setActiveTabsByWorkspace] = useState(() =>
-    readActiveTabsByWorkspace(currentCompanyKey)
+  // The company's tabs live in workspaceTabsStore: changes land there at once, so they survive this
+  // bar remounting with the next page, and a company switch simply reads the other company's tabs.
+  const tabState = useSyncExternalStore(subscribeTabs, () => getCompanyTabs(companyId));
+  useEffect(() => { touchCompany(companyId); }, [companyId]);
+
+  const currentWorkspace = useMemo(() => getWorkspaceFromRoute(location.pathname), [location.pathname]);
+  const workspaceTabs = currentWorkspace ? tabsOf(tabState, currentWorkspace) : NO_TABS;
+  const activeTab = currentWorkspace ? activeTabIdOf(tabState, currentWorkspace) : null;
+  const sortedTabs = useMemo(() => orderedTabs(workspaceTabs), [workspaceTabs]);
+  const labelledTabs = useMemo(
+    () => sortedTabs.map((tab) => ({ tab, label: resolveTitle(tab.route) || tab.title || getPageTitle(tab.route) })),
+    [sortedTabs, resolveTitle]
   );
 
-  // Ref so the route-sync effect can read current tabs without adding it as a dep
-  const tabsByWorkspaceRef = useRef(tabsByWorkspace);
-  useEffect(() => { tabsByWorkspaceRef.current = tabsByWorkspace; });
+  // The page on screen has a tab and it is the active one. A layout effect, so a new tab shows in the
+  // same frame as its page; a visit to a page that already is the active tab changes nothing.
+  const requestedTitle = location.state?.tabTitle || null;
+  useLayoutEffect(() => {
+    currentLocationKey = location.key;
+    if (location.key === syncedLocationKey) return undefined;
+    const workspaceId = getWorkspaceFromRoute(location.pathname);
+    if (!workspaceId) return undefined; // the module picker has no tabs
+    // Recorded on the next frame, and only if we're still there: an address that only forwards
+    // (e.g. /system-setup → /system-setup/overview) has moved on by then and never becomes a tab.
+    const { key, pathname, search } = location;
+    const id = requestAnimationFrame(() => {
+      if (currentLocationKey !== key || syncedLocationKey === key) return;
+      syncedLocationKey = key;
+      const evicted = [];
+      updateCompanyTabs(companyId, (state) => withRoute(state, workspaceId, {
+        path: pathname,
+        search: search || '',
+        title: requestedTitle,
+        newTitle: getPageTitle(pathname),
+        evicted,
+      }));
+      evicted.forEach(clearTabCache);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps -- once per history entry
 
-  const pendingRouteRef = useRef(null);
-  const [isNavigating, setIsNavigating] = useState(false);
-
-  const scrollRef  = useRef(null);
-  const tabRefs    = useRef({});
-
-  // Eagerly preload all persisted tab routes during idle time so that
-  // navigating to any open tab is instant, even on first load of the session.
-  const bgPreloadDoneRef = useRef(false);
+  // Warm the pages of this workspace's tabs in the background, so switching to one is instant.
   useEffect(() => {
-    if (bgPreloadDoneRef.current) return;
-    bgPreloadDoneRef.current = true;
-    const routes = Object.values(tabsByWorkspaceRef.current)
-      .flat()
-      .map((t) => t.route)
-      .filter(Boolean);
-    const run = () => routes.forEach(preloadRoute);
-    if (typeof requestIdleCallback === 'function') {
-      const id = requestIdleCallback(run, { timeout: 2000 });
-      return () => cancelIdleCallback(id);
-    }
-    const id = setTimeout(run, 800);
-    return () => clearTimeout(id);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    if (currentWorkspace) preloadRoutesWhenIdle(tabsOf(getCompanyTabs(companyId), currentWorkspace).map((t) => t.route));
+  }, [companyId, currentWorkspace]);
 
+  // the location a tab click started from: the bar shows until the next page commits (a new key)
+  const [navigatingFrom, setNavigatingFrom] = useState(null);
+  const isNavigating = navigatingFrom !== null && navigatingFrom === location.key;
+
+  const go = useCallback((href) => {
+    if (href === location.pathname + location.search) return;
+    preloadRoute(href);
+    setNavigatingFrom(location.key);
+    navigate(href);
+  }, [location.pathname, location.search, location.key, navigate]);
+
+  // Unsaved work on any of these tabs is confirmed first; only then is there anything to wait for.
+  const confirmClosing = useCallback(async (tabs) => {
+    const paths = tabs.filter((t) => isDirty(t.route)).map((t) => t.route);
+    return !paths.length || confirmLeave(paths);
+  }, []);
+
+  const switchTab = useCallback(async (tab) => {
+    if (!currentWorkspace) return;
+    const state = getCompanyTabs(companyId);
+    const activeId = activeTabIdOf(state, currentWorkspace);
+    if (tab.id === activeId && tabHref(tab, currentWorkspace) === location.pathname + location.search) return;
+    if (tab.id !== activeId && isDirty(location.pathname) && !(await confirmLeave([location.pathname]))) return;
+    updateCompanyTabs(companyId, (s) => withActiveTab(s, currentWorkspace, tab.id)); // highlight now
+    go(tabHref(tab, currentWorkspace));
+  }, [companyId, currentWorkspace, location.pathname, location.search, go]);
+
+  // Applies a close ({ state, next }), dropping the cached page state of the tabs that went.
+  const applyClose = useCallback((close) => {
+    let before = NO_TABS;
+    let after = NO_TABS;
+    let next = null;
+    updateCompanyTabs(companyId, (state) => {
+      const result = close(state);
+      before = tabsOf(state, currentWorkspace);
+      after = tabsOf(result.state, currentWorkspace);
+      next = result.next;
+      return result.state;
+    });
+    before.forEach((t) => { if (t.route && !after.includes(t)) clearTabCache(t.route); });
+    if (next) go(tabHref(next, currentWorkspace));
+  }, [companyId, currentWorkspace, go]);
+
+  const closeTab = useCallback(async (tabId) => {
+    if (!currentWorkspace) return;
+    const closing = tabsOf(getCompanyTabs(companyId), currentWorkspace).find((t) => t.id === tabId);
+    if (!closing?.closable || closing.pinned) return;
+    if (isDirty(closing.route) && !(await confirmLeave([closing.route]))) return;
+    applyClose((state) => withoutTab(state, currentWorkspace, tabId));
+  }, [companyId, currentWorkspace, applyClose]);
+
+  const closeOthers = useCallback(async (tabId) => {
+    if (!currentWorkspace) return;
+    if (!(await confirmClosing(otherTabsOf(tabsOf(getCompanyTabs(companyId), currentWorkspace), tabId)))) return;
+    applyClose((state) => withoutOtherTabs(state, currentWorkspace, tabId));
+  }, [companyId, currentWorkspace, confirmClosing, applyClose]);
+
+  const closeToRight = useCallback(async (tabId) => {
+    if (!currentWorkspace) return;
+    if (!(await confirmClosing(tabsRightOf(tabsOf(getCompanyTabs(companyId), currentWorkspace), tabId)))) return;
+    applyClose((state) => withoutTabsToRight(state, currentWorkspace, tabId));
+  }, [companyId, currentWorkspace, confirmClosing, applyClose]);
+
+  const closeAllTabs = useCallback(async () => {
+    if (!currentWorkspace) return;
+    if (!(await confirmClosing(removableTabsOf(tabsOf(getCompanyTabs(companyId), currentWorkspace))))) return;
+    applyClose((state) => {
+      const next = withOnlyHomeTab(state, currentWorkspace);
+      const activeId = activeTabIdOf(next, currentWorkspace);
+      return { state: next, next: tabsOf(next, currentWorkspace).find((t) => t.id === activeId) || null };
+    });
+  }, [companyId, currentWorkspace, confirmClosing, applyClose]);
+
+  const setPinned = useCallback((tabId, pinned) => {
+    if (currentWorkspace) updateCompanyTabs(companyId, (state) => withPinned(state, currentWorkspace, tabId, pinned));
+  }, [companyId, currentWorkspace]);
+
+  // Alt shortcuts (Ctrl+Tab / Ctrl+W / Ctrl+T belong to the browser). On a Mac, Option+key types a
+  // character, so they are left alone while typing there.
+  useEffect(() => {
+    if (!currentWorkspace) return undefined;
+    const onKeyDown = (e) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented || (IS_MAC && isEditable(e.target))) return;
+      const state = getCompanyTabs(companyId);
+      const tabs = orderedTabs(tabsOf(state, currentWorkspace));
+      const activeId = activeTabIdOf(state, currentWorkspace);
+      const i = tabs.findIndex((t) => t.id === activeId);
+      let target;
+      if (e.code === 'KeyW') {
+        e.preventDefault();
+        if (!e.repeat) (e.shiftKey ? closeOthers : closeTab)(activeId);
+        return;
+      }
+      if (e.shiftKey) return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        target = tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+      } else if (/^Digit[1-9]$/.test(e.code)) {
+        const n = Number(e.code[5]);
+        target = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1];
+      } else return;
+      e.preventDefault(); // Alt+arrows would otherwise go back / forward in history
+      if (target && target.id !== activeId) switchTab(target);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [companyId, currentWorkspace, switchTab, closeTab, closeOthers]);
+
+  const scrollRef = useRef(null);
+  const tabRefs = useRef({});
   const [scrollState, setScrollState] = useState({ left: false, right: false });
 
   const checkScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    setScrollState({
-      left:  el.scrollLeft > 1,
-      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1,
-    });
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setScrollState((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
   }, []);
 
   useEffect(() => {
-    checkScroll();
     window.addEventListener('resize', checkScroll);
     return () => window.removeEventListener('resize', checkScroll);
   }, [checkScroll]);
 
   const scrollTabs = useCallback((dir) => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollBy({ left: dir === 'left' ? -160 : 160, behavior: 'smooth' });
+    scrollRef.current?.scrollBy({ left: dir === 'left' ? -160 : 160, behavior: 'smooth' });
   }, []);
 
-  useEffect(() => {
-    localStorage.setItem(getTabsStorageKey(currentCompanyKey), JSON.stringify(tabsByWorkspace));
-  }, [currentCompanyKey, tabsByWorkspace]);
-
-  useEffect(() => {
-    localStorage.setItem(getActiveStorageKey(currentCompanyKey), JSON.stringify(activeTabsByWorkspace));
-  }, [currentCompanyKey, activeTabsByWorkspace]);
-
-  const currentWorkspace = useMemo(
-    () => getWorkspaceFromRoute(location.pathname),
-    [location.pathname]
-  );
-
-  useEffect(() => { locationPathRef.current = location.pathname; }, [location.pathname]);
-
-  // Clear the pending-navigation indicator once the route actually commits.
-  useEffect(() => {
-    if (!pendingRouteRef.current) return;
-    pendingRouteRef.current = null;
-    setIsNavigating(false);
-  }, [location.pathname]);
-
-  // Reset tabs and navigate to module picker whenever the active company changes.
-  useEffect(() => {
-    if (previousCompanyKeyRef.current === currentCompanyKey) return;
-
-    const cleanTabs       = buildInitialTabsByWorkspace();
-    const cleanActiveTabs = buildInitialActiveTabs();
-
-    setTabsByWorkspace(cleanTabs);
-    setActiveTabsByWorkspace(cleanActiveTabs);
-    localStorage.setItem(getTabsStorageKey(currentCompanyKey),   JSON.stringify(cleanTabs));
-    localStorage.setItem(getActiveStorageKey(currentCompanyKey), JSON.stringify(cleanActiveTabs));
-
-    previousCompanyKeyRef.current = currentCompanyKey;
-    if (locationPathRef.current !== '/moduleDashboard') {
-      navigate('/moduleDashboard', { replace: true });
-    }
-  }, [currentCompanyKey, navigate]);
-
-  // Sync route navigation → tab state.
-  // State updates are kept outside functional updaters so that side-effect-free
-  // updaters are never called with embedded setState (StrictMode double-invoke safe).
-  useEffect(() => {
-    const currentPath    = location.pathname;
-    const requestedTitle = location.state?.tabTitle;
-    const workspaceId    = getWorkspaceFromRoute(currentPath);
-    const now            = Date.now();
-    const workspaceTabs  = tabsByWorkspaceRef.current[workspaceId] || [getWorkspaceDefaultTab(workspaceId)];
-    const existingTab    = workspaceTabs.find((tab) => tab.route === currentPath);
-    // the query string (?tab=…, ?status=…) is part of what the tab was showing — keep it so a
-    // switch back restores the same view instead of the page's default
-    const currentSearch  = location.search || '';
-
-    if (existingTab) {
-      const updated = workspaceTabs.map((tab) =>
-        tab.id === existingTab.id
-          ? {
-              ...tab,
-              lastAccessed: now,
-              search: currentSearch,
-              ...(requestedTitle && tab.title !== requestedTitle ? { title: requestedTitle } : {}),
-            }
-          : tab
-      );
-      setTabsByWorkspace((prev) => ({ ...prev, [workspaceId]: updated }));
-      setActiveTabsByWorkspace((a) => ({ ...a, [workspaceId]: existingTab.id }));
-      return;
-    }
-
-    const isDefault    = currentPath === getWorkspaceDefaultRoute(workspaceId);
-    const defaultTabId = getWorkspaceDefaultTab(workspaceId).id;
-
-    if (isDefault && workspaceTabs.some((tab) => tab.id === defaultTabId)) {
-      setActiveTabsByWorkspace((a) => ({ ...a, [workspaceId]: defaultTabId }));
-      return;
-    }
-
-    const newTab = {
-      id:           generateUniqueTabId(workspaceId),
-      title:        requestedTitle || getPageTitle(currentPath),
-      route:        currentPath,
-      search:       currentSearch,
-      closable:     true,
-      timestamp:    now,
-      lastAccessed: now,
-    };
-
-    const withNew     = [...workspaceTabs, newTab];
-    const nonClosable = withNew.filter((t) => !t.closable);
-    const closable    = withNew
-      .filter((t) => t.closable)
-      .sort((a, b) => (b.lastAccessed || b.timestamp || 0) - (a.lastAccessed || a.timestamp || 0));
-    const nextTabs = [...nonClosable, ...closable.slice(0, MAX_CLOSABLE_TABS)];
-
-    setTabsByWorkspace((prev) => ({ ...prev, [workspaceId]: nextTabs }));
-    setActiveTabsByWorkspace((a) => ({ ...a, [workspaceId]: newTab.id }));
-  }, [location.pathname, location.search, location.state]);
-
-  const workspaceTabs = tabsByWorkspace[currentWorkspace] || [getWorkspaceDefaultTab(currentWorkspace)];
-  const activeTab     = activeTabsByWorkspace[currentWorkspace] || workspaceTabs[0]?.id;
-  const sortedTabs    = useMemo(
-    () => [...workspaceTabs].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0)),
-    [workspaceTabs]
-  );
-
-  useEffect(() => { checkScroll(); }, [sortedTabs, checkScroll]);
-
-  // Auto-scroll the active tab chip into view whenever the active tab changes.
-  useEffect(() => {
-    const el        = tabRefs.current[activeTab];
+  // Keep the active tab in view, then update the scroll arrows.
+  useLayoutEffect(() => {
+    const el = tabRefs.current[activeTab];
     const container = scrollRef.current;
-    if (!el || !container) return;
-    const tabLeft      = el.offsetLeft;
-    const tabRight     = el.offsetLeft + el.offsetWidth;
-    const containerLeft  = container.scrollLeft;
-    const containerRight = container.scrollLeft + container.clientWidth;
-    if (tabLeft < containerLeft) {
-      container.scrollLeft = tabLeft - 8;
-    } else if (tabRight > containerRight) {
-      container.scrollLeft = tabRight - container.clientWidth + 8;
+    if (el && container) {
+      const tabLeft = el.offsetLeft;
+      const tabRight = tabLeft + el.offsetWidth;
+      if (tabLeft < container.scrollLeft) container.scrollLeft = tabLeft - 8;
+      else if (tabRight > container.scrollLeft + container.clientWidth) container.scrollLeft = tabRight - container.clientWidth + 8;
     }
     checkScroll();
-  }, [activeTab, checkScroll]);
+  }, [activeTab, sortedTabs, checkScroll]);
+
+  // Right-click menu; it belongs to the page it was opened on, so any navigation closes it.
+  const [menu, setMenu] = useState(null);
+  if (menu && menu.key !== location.key) setMenu(null);
+  const openMenu = (e, tab) => {
+    e.preventDefault();
+    const fromKeyboard = e.type === 'keydown' || (!e.clientX && !e.clientY);
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({ tabId: tab.id, key: location.key, x: fromKeyboard ? r.left : e.clientX, y: fromKeyboard ? r.bottom : e.clientY });
+  };
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const menuTab = menu ? sortedTabs.find((t) => t.id === menu.tabId) : null;
+
+  const menuItems = () => {
+    const tab = menuTab;
+    const removable = tab.closable && !tab.pinned;
+    const href = tabHref(tab, currentWorkspace);
+    return [
+      { label: 'Close', hint: tab.id === activeTab ? 'Alt+W' : null, disabled: !removable, onSelect: () => closeTab(tab.id) },
+      { label: 'Close others', hint: tab.id === activeTab ? 'Alt+Shift+W' : null, disabled: !otherTabsOf(sortedTabs, tab.id).length, onSelect: () => closeOthers(tab.id) },
+      { label: 'Close tabs to the right', disabled: !tabsRightOf(sortedTabs, tab.id).length, onSelect: () => closeToRight(tab.id) },
+      'separator',
+      { label: tab.pinned ? 'Unpin' : 'Pin', disabled: !tab.closable, onSelect: () => setPinned(tab.id, !tab.pinned) },
+      'separator',
+      {
+        label: 'Copy link',
+        onSelect: () => navigator.clipboard?.writeText(tabUrl(tab, currentWorkspace))
+          .then(() => toast.success('Link copied'), () => toast.error('Could not copy the link')),
+      },
+      { label: 'Open in new window', onSelect: () => { preloadRoute(href); window.open(tabUrl(tab, currentWorkspace), '_blank', 'noopener'); } },
+    ];
+  };
+
+  // Drag to reorder, within the pinned group or within the rest.
+  const dragRef = useRef(null);
+  const [dragId, setDragId] = useState(null);
+  const [drop, setDrop] = useState(null);
+  const endDrag = () => { dragRef.current = null; setDragId(null); setDrop(null); };
+  const onDragOver = (e, tab) => {
+    const dragged = dragRef.current;
+    if (!dragged || Boolean(dragged.pinned) !== Boolean(tab.pinned)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const r = e.currentTarget.getBoundingClientRect();
+    const side = e.clientX < r.left + r.width / 2 ? 'before' : 'after';
+    setDrop((d) => (d?.id === tab.id && d.side === side ? d : { id: tab.id, side }));
+  };
+  const onDrop = (e, tab) => {
+    e.preventDefault();
+    const dragged = dragRef.current;
+    if (dragged && drop?.id === tab.id) {
+      const from = sortedTabs.findIndex((t) => t.id === dragged.id);
+      const at = sortedTabs.findIndex((t) => t.id === tab.id) + (drop.side === 'after' ? 1 : 0);
+      updateCompanyTabs(companyId, (state) => withMovedTab(state, currentWorkspace, dragged.id, at > from ? at - 1 : at));
+    }
+    endDrag();
+  };
 
   const currentTabTitle = useMemo(() => {
-    const direct = workspaceTabs.find((t) => t.route === location.pathname);
     const resolved = resolveTitle(location.pathname);
     if (resolved) return resolved;
+    const direct = workspaceTabs.find((t) => t.route === location.pathname);
     if (direct?.title) return direct.title;
-    const active = workspaceTabs.find((t) => t.id === activeTab);
-    if (active?.title) return active.title;
     return getPageTitle(location.pathname);
-  }, [activeTab, location.pathname, workspaceTabs, resolveTitle]);
+  }, [location.pathname, workspaceTabs, resolveTitle]);
 
   useEffect(() => {
-    const title = currentTabTitle || getPageTitle(location.pathname) || 'Milik';
-    document.title = currentCompanyName
-      ? `${title} | ${currentCompanyName} | Milik`
-      : `${title} | Milik`;
-  }, [currentCompanyName, currentTabTitle, location.pathname]);
-
-  const switchTab = useCallback((tabId, route) => {
-    if (route === location.pathname) return;
-    const search = workspaceTabs.find((t) => t.id === tabId)?.search || '';
-    const now = Date.now();
-    if (route) preloadRoute(route);
-    pendingRouteRef.current = route;
-    setIsNavigating(true);
-    setTabsByWorkspace((prev) => ({
-      ...prev,
-      [currentWorkspace]: (prev[currentWorkspace] || []).map((t) =>
-        t.id === tabId ? { ...t, lastAccessed: now } : t
-      ),
-    }));
-    setActiveTabsByWorkspace((prev) => ({ ...prev, [currentWorkspace]: tabId }));
-    navigate(route + search);
-  }, [currentWorkspace, navigate, location.pathname, workspaceTabs]);
-
-  const closeTab = useCallback((tabId, event) => {
-    event?.stopPropagation?.();
-    const closingTab = workspaceTabs.find((t) => t.id === tabId);
-    if (!closingTab?.closable) return;
-    if (closingTab.route) clearTabCache(closingTab.route);
-
-    const nextTabs = workspaceTabs.filter((t) => t.id !== tabId);
-    const fallback = nextTabs.length > 0 ? nextTabs : [getWorkspaceDefaultTab(currentWorkspace)];
-
-    setTabsByWorkspace((prev) => ({ ...prev, [currentWorkspace]: fallback }));
-
-    if (activeTab === tabId) {
-      const idx      = sortedTabs.findIndex((t) => t.id === tabId);
-      const nextTab  = sortedTabs[idx - 1] || sortedTabs[idx + 1] || fallback[0];
-      const nextRoute = nextTab.route || getWorkspaceDefaultRoute(currentWorkspace);
-      setActiveTabsByWorkspace((prev) => ({ ...prev, [currentWorkspace]: nextTab.id }));
-      if (nextRoute) preloadRoute(nextRoute);
-      pendingRouteRef.current = nextRoute;
-      setIsNavigating(true);
-      navigate(nextRoute + (nextTab.route ? nextTab.search || '' : ''));
-    }
-  }, [workspaceTabs, activeTab, sortedTabs, currentWorkspace, navigate]);
-
-  const closeAllTabs = useCallback(() => {
-    workspaceTabs.filter((t) => t.closable && t.route).forEach((t) => clearTabCache(t.route));
-    const defaultTab = getWorkspaceDefaultTab(currentWorkspace);
-    setTabsByWorkspace((prev) => ({ ...prev, [currentWorkspace]: [defaultTab] }));
-    setActiveTabsByWorkspace((prev) => ({ ...prev, [currentWorkspace]: defaultTab.id }));
-    pendingRouteRef.current = defaultTab.route;
-    setIsNavigating(true);
-    navigate(defaultTab.route);
-  }, [currentWorkspace, navigate, workspaceTabs]);
+    const title = currentTabTitle || 'Milik';
+    document.title = currentCompanyName ? `${title} | ${currentCompanyName} | Milik` : `${title} | Milik`;
+  }, [currentCompanyName, currentTabTitle]);
 
   const scrollBtnCls = darkMode
     ? 'flex-shrink-0 px-2 py-2 text-gray-400 hover:text-white hover:bg-gray-700 transition-colors duration-150'
     : 'flex-shrink-0 px-2 py-2 text-gray-300 hover:text-white hover:bg-[#2a5a47] transition-colors duration-150';
+  const closeOverflowTab = useCallback((tab) => closeTab(tab.id), [closeTab]);
 
   return (
     <div
@@ -425,21 +382,43 @@ const TabManager = ({ darkMode }) => {
         className="flex-1 overflow-x-auto"
         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
       >
-        <div className="flex min-h-[26px] items-center px-1.5 py-0.5 gap-0.5 min-w-max">
-          {sortedTabs.map((tab) => {
+        <div role="tablist" className="flex min-h-[26px] items-center px-1.5 py-0.5 gap-0.5 min-w-max">
+          {labelledTabs.map(({ tab, label }, index) => {
             const isActive = activeTab === tab.id;
+            const dirty = dirtyPaths.has(tab.route);
+            const shortcut = index < 8 ? `Alt+${index + 1}` : index === sortedTabs.length - 1 ? 'Alt+9' : '';
             return (
               <div
                 key={tab.id}
                 ref={(el) => { if (el) tabRefs.current[tab.id] = el; else delete tabRefs.current[tab.id]; }}
-                onClick={() => switchTab(tab.id, tab.route)}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); switchTab(tab.id, tab.route); } }}
+                onClick={() => switchTab(tab)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); switchTab(tab); }
+                  else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.currentTarget.focus(); openMenu(e, tab); }
+                  else if (e.key === 'Delete' && tab.closable && !tab.pinned) { e.preventDefault(); closeTab(tab.id); }
+                }}
+                onContextMenu={(e) => openMenu(e, tab)}
                 onMouseEnter={() => { if (!isActive && tab.route) preloadRoute(tab.route); }}
+                onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(tab.id); } }}
+                draggable
+                onDragStart={(e) => {
+                  dragRef.current = tab;
+                  setDragId(tab.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/uri-list', tabUrl(tab, currentWorkspace));
+                  e.dataTransfer.setData('text/plain', tabUrl(tab, currentWorkspace));
+                }}
+                onDragOver={(e) => onDragOver(e, tab)}
+                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDrop((d) => (d?.id === tab.id ? null : d)); }}
+                onDrop={(e) => onDrop(e, tab)}
+                onDragEnd={endDrag}
                 tabIndex={0}
                 role="tab"
                 aria-selected={isActive}
-                title={resolveTitle(tab.route) || tab.title}
-                className={`flex items-center px-2 py-0.5 cursor-pointer transition-colors duration-150 border-t border-l border-r select-none outline-none focus-visible:ring-1 focus-visible:ring-white/50 ${
+                title={`${label}${dirty ? ' (unsaved changes)' : ''}${shortcut ? ` · ${shortcut}` : ''}`}
+                className={`relative flex items-center px-2 py-0.5 cursor-pointer transition-colors duration-150 border-t border-l border-r select-none outline-none focus-visible:ring-1 focus-visible:ring-white/50 ${
+                  dragId === tab.id ? 'opacity-50 ' : ''
+                }${
                   isActive
                     ? darkMode
                       ? 'bg-gray-900 text-white border-gray-600 font-semibold'
@@ -449,16 +428,22 @@ const TabManager = ({ darkMode }) => {
                       : 'bg-[#2a5a47] text-gray-200 border-[#2a5a47] font-normal hover:bg-[#337a57] hover:text-white'
                 }`}
               >
+                {drop?.id === tab.id && (
+                  <span className={`absolute -top-px -bottom-px w-0.5 bg-white pointer-events-none ${drop.side === 'before' ? '-left-[2px]' : '-right-[2px]'}`} />
+                )}
                 {tab.route === '/dashboard' && (
                   <FaHome className="mr-1 h-3 w-3 flex-shrink-0" />
                 )}
-                <span className="text-[11px] uppercase truncate max-w-[130px]">{resolveTitle(tab.route) || tab.title}</span>
-                {tab.closable && sortedTabs.length > 1 && (
+                <span className="text-[11px] uppercase truncate max-w-[130px]">{label}</span>
+                {dirty && <span className="ml-1 text-[10px] leading-none" aria-label="Unsaved changes">•</span>}
+                {tab.pinned ? (
+                  <FaThumbtack className="ml-1 h-2 w-2 flex-shrink-0 opacity-80" aria-label="Pinned" />
+                ) : tab.closable && sortedTabs.length > 1 && (
                   <button
-                    onClick={(e) => closeTab(tab.id, e)}
+                    onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}
                     onMouseEnter={() => {
-                      const idx = sortedTabs.findIndex((t) => t.id === tab.id);
-                      const dest = sortedTabs[idx - 1] || sortedTabs[idx + 1];
+                      if (!isActive) return;
+                      const dest = tabAfterClosing(sortedTabs, tab);
                       if (dest?.route) preloadRoute(dest.route);
                     }}
                     className={`ml-1 p-0.5 flex-shrink-0 transition-colors duration-150 ${
@@ -468,6 +453,7 @@ const TabManager = ({ darkMode }) => {
                     }`}
                     title="Close tab"
                     type="button"
+                    tabIndex={-1}
                   >
                     <FaTimes className="h-2 w-2" />
                   </button>
@@ -484,15 +470,31 @@ const TabManager = ({ darkMode }) => {
         </button>
       )}
 
+      {sortedTabs.length > 0 && (
+        <TabOverflowMenu
+          tabs={labelledTabs}
+          activeId={activeTab}
+          dirtyPaths={dirtyPaths}
+          onSelect={switchTab}
+          onCloseTab={closeOverflowTab}
+          buttonCls={scrollBtnCls}
+          darkMode={darkMode}
+        />
+      )}
+
       {sortedTabs.length > 1 && (
         <button
           onClick={closeAllTabs}
           className={`${scrollBtnCls} hover:!bg-red-600 hover:!text-white`}
-          title="Close all tabs"
+          title="Close all tabs (pinned tabs stay)"
           type="button"
         >
           <FaWindowClose className="h-3.5 w-3.5" />
         </button>
+      )}
+
+      {menuTab && (
+        <TabContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={closeMenu} darkMode={darkMode} />
       )}
 
       {isNavigating && (

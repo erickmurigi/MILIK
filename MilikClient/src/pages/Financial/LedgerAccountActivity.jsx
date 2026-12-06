@@ -362,7 +362,7 @@ const LedgerAccountActivity = () => {
         <td className="whitespace-nowrap border-r border-gray-100 px-3 py-1 text-slate-700">{sourceLabel(entry)}</td>
         <td className="max-w-xs border-r border-gray-100 px-3 py-1 text-slate-600">
           <p className="truncate" title={entry.displayNarration || ""}>{entry.displayNarration || entry.notes || entry.category || "—"}</p>
-          {entry.isLandlordMoney && <span className="text-[10px] font-bold text-[#C8511A]">{type === "income" ? "Landlord's income" : "Landlord's cost"}: not on the Income Statement</span>}
+          {entry.isLandlordMoney && <span className="text-[10px] font-bold text-[#F85A00]">{type === "income" ? "Landlord's income" : "Landlord's cost"}: not on the Income Statement</span>}
           {(entry?.reversalOf || entry?.reversedByEntry) && (
             <p className="truncate font-mono text-[10px] text-slate-400">
               {entry?.reversalOf ? "↩ reversal" : `↩ reversed${entry?.reversedByUserName ? ` by ${entry.reversedByUserName}` : ""}`}
@@ -458,7 +458,7 @@ const LedgerAccountActivity = () => {
                 <Stat label={filters.startDate ? `Opening ${fmtDate(filters.startDate)}` : "Opening"} value={sided(type, data.openingBalance)} />
                 <Stat label="Debits" value={formatMoney(data.totals?.debit)} />
                 <Stat label="Credits" value={formatMoney(data.totals?.credit)} />
-                {data.companyTotal != null && <Stat label="On Income Statement" value={formatMoney(data.companyTotal)} tone="text-[#C8511A]" />}
+                {data.companyTotal != null && <Stat label="On Income Statement" value={formatMoney(data.companyTotal)} tone="text-[#F85A00]" />}
                 <Stat label={filters.endDate ? `Closing ${fmtDate(filters.endDate)}` : "Closing"} value={sided(type, closing)} tone={closing < -0.005 ? "text-rose-700" : "text-[#0B3B2E]"} />
               </>
             )}

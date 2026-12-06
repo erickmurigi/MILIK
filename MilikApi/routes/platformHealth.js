@@ -7,7 +7,7 @@ import { verifyUser } from "../controllers/verifyToken.js";
 import { isSystemAdminUser } from "../utils/permissionControl.js";
 import { createError } from "../utils/error.js";
 import { getPressureSnapshot } from "../utils/pressureMonitor.js";
-import { getJobHealth } from "../utils/jobHealth.js";
+import { getJobHealth, getWorkers } from "../utils/jobHealth.js";
 import Company from "../models/Company.js";
 import SmsLog from "../models/SmsLog.js";
 import AuditLog from "../models/AuditLog.js";
@@ -71,15 +71,19 @@ const payments = async (since7d) => {
     ["Co-op Bank", CoopCollection],
     ["KCB", KcbCollection],
   ];
+  // `_id >= sinceId` walks the _id index over just the week's records (an ObjectId starts with its
+  // creation time); M-Pesa has no createdAt-first index, so createdAt alone read every collection ever.
+  const sinceId = mongoose.Types.ObjectId.createFromTime(Math.floor(since7d.getTime() / 1000));
+  const recentUnmatched = { _id: { $gte: sinceId }, createdAt: { $gte: since7d }, matchingStatus: "unmatched" };
   const results = await Promise.all(sources.map(async ([label, Model]) => {
     const [unmatched, last, byCompany] = await Promise.all([
       Model.aggregate([
-        { $match: { createdAt: { $gte: since7d }, matchingStatus: "unmatched" } },
+        { $match: recentUnmatched },
         { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: "$amount" } } },
       ]),
-      Model.findOne({}).sort({ createdAt: -1 }).select("createdAt").lean(),
+      Model.findOne({}).sort({ _id: -1 }).select("createdAt").lean(), // newest record, off the _id index
       Model.aggregate([
-        { $match: { createdAt: { $gte: since7d }, matchingStatus: "unmatched" } },
+        { $match: recentUnmatched },
         { $group: { _id: "$business", count: { $sum: 1 }, amount: { $sum: "$amount" } } },
         { $sort: { count: -1 } },
         { $limit: 5 },
@@ -101,7 +105,7 @@ const buildHealth = async () => {
   const since24h = new Date(now - DAY);
   const since7d = new Date(now - 7 * DAY);
 
-  const [db, jobs, msg, pay, licenceCounts, attention, locked, security, viewAs] = await Promise.all([
+  const [db, jobs, msg, pay, licenceCounts, attention, locked, security, viewAs, workers] = await Promise.all([
     pingDb(),
     getJobHealth(now),
     messaging(since7d, since24h),
@@ -116,6 +120,7 @@ const buildHealth = async () => {
     ]),
     AuditLog.find({ createdAt: { $gte: new Date(now - 7 * DAY) }, action: "support.view_as_started" })
       .select("company message createdAt").sort({ createdAt: -1 }).limit(10).lean(),
+    getWorkers(now),
   ]);
 
   // company names for every id shown
@@ -132,6 +137,8 @@ const buildHealth = async () => {
     server: { ...getPressureSnapshot(), node: process.version, environment: process.env.NODE_ENV || "development" },
     database: { ...db, state: mongoose.connection.readyState },
     jobs,
+    // every server process that reported in the last few minutes (each records its own load)
+    workers: workers.map((w) => ({ worker: w.worker, startedAt: w.startedAt, updatedAt: w.updatedAt, ...w.snapshot })),
     messaging: {
       totals: msg.totals,
       topFailing: msg.topFailing.map((r) => ({ company: names[String(r._id.business)] || "—", channel: r._id.channel, failed: r.failed, lastAt: r.lastAt, lastError: r.lastError })),

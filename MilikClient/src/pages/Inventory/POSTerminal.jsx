@@ -685,6 +685,9 @@ const POSTerminal = () => {
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   };
 
+  const locationName = locations.find((l) => l._id === selectedLocation)?.name || "";
+  const tillName     = session?.till?.name || tills.find((t) => t._id === selectedTill)?.name || "";
+
   /* Checkout */
   const handleCheckout = async () => {
     if (!cart.length) return;
@@ -797,9 +800,6 @@ const POSTerminal = () => {
       </DashboardLayout>
     );
   }
-
-  const locationName = locations.find((l) => l._id === selectedLocation)?.name || "";
-  const tillName     = session.till?.name || tills.find((t) => t._id === selectedTill)?.name || "";
 
   /* ── Active cashier UI ── */
   return (

@@ -6,7 +6,7 @@ import { callController } from "../test/callController.js";
 import { createTestCompany } from "../test/factories.js";
 import { loginUser, twoFactorSetup, twoFactorEnable, twoFactorVerify } from "../controllers/authController.js";
 import {
-  base32Encode, totpAt, matchTotp, requireStepUp, TOTP_PERIOD_S,
+  base32Encode, totpAt, matchTotp, requireStepUp, stepUpSessionKey, TOTP_PERIOD_S,
 } from "./adminTwoFactorService.js";
 
 const stepNow = () => Math.floor(Date.now() / 1000 / TOTP_PERIOD_S);
@@ -158,8 +158,11 @@ describe("requireStepUp", () => {
     expect(err.status).toBe(403);
     expect(err.data.code).toBe("STEP_UP_REQUIRED");
 
-    await AdminSecurity.create({ email, stepUpUntil: new Date(Date.now() + 60_000) });
-    expect(await run({ email, isSystemAdmin: true })).toBeNull();
+    const session = { id: "admin1", iat: 1700000000, email, isSystemAdmin: true };
+    await AdminSecurity.create({ email, stepUpUntil: new Date(Date.now() + 60_000), stepUpSession: stepUpSessionKey(session) });
+    expect(await run(session)).toBeNull();
+    // the same admin signed in elsewhere (another token) still has to confirm a code
+    expect((await run({ ...session, iat: 1700000500 })).data.code).toBe("STEP_UP_REQUIRED");
     expect(await run({ email: "someone@co.test", adminAccess: true })).toBeNull();
   });
 });

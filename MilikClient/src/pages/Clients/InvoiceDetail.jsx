@@ -35,9 +35,12 @@ const InvoiceDetail = () => {
   const user = useSelector(selectCurrentUser);
   const company = useSelector(selectCurrentCompany);
   const businessId = company?._id || '';
-  const canEdit = hasCompanyPermission(user, company, 'clients', 'edit', 'clients');
-  const canDelete = hasCompanyPermission(user, company, 'clients', 'delete', 'clients');
-  const canReverse = hasCompanyPermission(user, company, 'clients', 'reverse', 'clients');
+  const canEdit = hasCompanyPermission(user, company, 'clientInvoices', 'edit', 'clients');
+  const canPost = hasCompanyPermission(user, company, 'clientInvoices', 'post', 'clients');
+  const canDelete = hasCompanyPermission(user, company, 'clientInvoices', 'delete', 'clients');
+  const canRaiseNote = hasCompanyPermission(user, company, 'clientCreditNotes', 'create', 'clients');
+  const canReverse = hasCompanyPermission(user, company, 'clientCreditNotes', 'reverse', 'clients');
+  const canEtims = hasCompanyPermission(user, company, 'clientEtims', 'process', 'clients');
   const { settings } = useBillingSettings();
 
   const [invoice, setInvoice] = useState(null);
@@ -108,12 +111,12 @@ const InvoiceDetail = () => {
           <ListToolbar.Button variant="outline" icon={FaArrowLeft} onClick={() => navigate('/clients/invoices')}>Invoices</ListToolbar.Button>
           <ListToolbar.Divider />
           {isDraft && canEdit && <ListToolbar.Button variant="outline" icon={FaEdit} onClick={() => navigate(`/clients/invoices/${id}/edit`, { state: { tabTitle: `Edit ${invoice.invoiceNumber}` } })}>Edit</ListToolbar.Button>}
-          {isDraft && canEdit && <ListToolbar.Button variant="outlineOk" icon={FaCheck} onClick={() => setModal('post')}>Post</ListToolbar.Button>}
+          {isDraft && canPost && <ListToolbar.Button variant="outlineOk" icon={FaCheck} onClick={() => setModal('post')}>Post</ListToolbar.Button>}
           {st !== 'cancelled' && <ListToolbar.Button icon={FaEnvelope} onClick={() => setModal('send')}>{isDraft ? 'Post & send' : invoice.sentAt ? 'Resend' : 'Send'}</ListToolbar.Button>}
           {isOpen && <ListToolbar.Button variant="dark" icon={FaMoneyBillWave} onClick={() => navigate(`/clients/receipts/new?clientId=${client._id}&invoiceId=${id}`, { state: { tabTitle: 'New Receipt' } })}>Record payment</ListToolbar.Button>}
-          {live && st !== 'credited' && canEdit && <ListToolbar.Button variant="outline" icon={FaMinusCircle} onClick={() => setModal('credit')}>Credit note</ListToolbar.Button>}
-          {live && canEdit && <ListToolbar.Button variant="outline" icon={FaPlusCircle} onClick={() => setModal('debit')}>Debit note</ListToolbar.Button>}
-          {live && invoice.etimsStatus !== 'submitted' && canEdit && <ListToolbar.Button variant="outline" icon={FaUpload} onClick={() => setModal('etims')}>Submit to eTIMS</ListToolbar.Button>}
+          {live && st !== 'credited' && canRaiseNote && <ListToolbar.Button variant="outline" icon={FaMinusCircle} onClick={() => setModal('credit')}>Credit note</ListToolbar.Button>}
+          {live && canRaiseNote && <ListToolbar.Button variant="outline" icon={FaPlusCircle} onClick={() => setModal('debit')}>Debit note</ListToolbar.Button>}
+          {live && invoice.etimsStatus !== 'submitted' && canEtims && <ListToolbar.Button variant="outline" icon={FaUpload} onClick={() => setModal('etims')}>Submit to eTIMS</ListToolbar.Button>}
           <ListToolbar.Divider />
           <ListToolbar.Button variant="outline" icon={FaPrint} onClick={() => pdf(true)}>Print</ListToolbar.Button>
           <ListToolbar.Button variant="outline" icon={FaFilePdf} onClick={() => pdf(false)}>PDF</ListToolbar.Button>

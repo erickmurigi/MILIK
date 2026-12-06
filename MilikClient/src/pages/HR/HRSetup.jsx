@@ -85,7 +85,7 @@ function DesigForm({ initial = DESIG_BLANK, onSave, onCancel, saving }) {
       <div><Label>Description</Label><input value={f.description} onChange={set('description')} className={inp} placeholder="Optional" /></div>
       <div className="flex justify-end gap-2">
         <button onClick={onCancel} className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50"><FaTimes size={9}/> Cancel</button>
-        <button onClick={() => onSave(f)} disabled={saving || !f.name.trim()} className="inline-flex h-7 items-center gap-1 rounded bg-[#FF8C00] px-3 text-xs font-black text-white hover:bg-[#e67e00] disabled:opacity-50"><FaCheck size={9}/> {saving ? 'Saving…' : 'Save'}</button>
+        <button onClick={() => onSave(f)} disabled={saving || !f.name.trim()} className="inline-flex h-7 items-center gap-1 rounded bg-[#F85A00] px-3 text-xs font-black text-white hover:bg-[#D94E00] disabled:opacity-50"><FaCheck size={9}/> {saving ? 'Saving…' : 'Save'}</button>
       </div>
     </div>
   );
@@ -631,7 +631,7 @@ export default function HRSetup() {
                       <span className="text-[11px] font-black uppercase tracking-widest text-slate-700">Designations</span>
                       {selectedDept && <span className="ml-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-black text-slate-500">{designations.length}</span>}
                     </div>
-                    {selectedDept && <button onClick={() => setDesigFormMode('new')} className="inline-flex h-7 items-center gap-1 rounded bg-[#FF8C00] px-2.5 text-[10px] font-black text-white hover:bg-[#e67e00]"><FaPlus size={8}/> New</button>}
+                    {selectedDept && <button onClick={() => setDesigFormMode('new')} className="inline-flex h-7 items-center gap-1 rounded bg-[#F85A00] px-2.5 text-[10px] font-black text-white hover:bg-[#D94E00]"><FaPlus size={8}/> New</button>}
                   </div>
                   {selectedDept && (
                     <div className="relative mt-2">

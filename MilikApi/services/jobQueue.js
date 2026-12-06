@@ -7,6 +7,7 @@
 //
 // Without REDIS_URL, or while Redis is unreachable, enqueueJob runs the handler in this process after the
 // current request (setImmediate) — exactly the fire-and-forget behaviour that existed before the queue.
+import { trackQueuedJob } from "../utils/jobHealth.js";
 import { randomUUID } from "node:crypto";
 
 const PREFIX = process.env.JOB_QUEUE_PREFIX || "milik";
@@ -161,7 +162,7 @@ export const registerJob = (name, handler, opts = {}) => {
   if (typeof handler !== "function") throw new Error(`Job "${name}" needs a handler function`);
   const { concurrency, lockDuration, rerunOnStall = true, ...jobOpts } = opts;
   registry.set(name, {
-    handler,
+    handler: trackQueuedJob(name, handler), // runs show in System Admin → Health
     jobOpts: { ...DEFAULT_JOB_OPTS, ...jobOpts },
     concurrency: concurrency || DEFAULT_WORKER_OPTS.concurrency,
     lockDuration: lockDuration || DEFAULT_WORKER_OPTS.lockDuration,

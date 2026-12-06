@@ -87,7 +87,7 @@ const LEAD_STATUS_STYLE: Record<string, { bg: string; color: string }> = {
   qualified:     { bg: '#EDE9FE', color: '#7C3AED' },
   site_visited:  { bg: '#E0E7FF', color: '#4338CA' },
   proposal_sent: { bg: '#FEF3C7', color: '#D97706' },
-  negotiating:   { bg: '#FFEDD5', color: '#EA580C' },
+  negotiating:   { bg: '#FFEDD5', color: '#F85A00' },
   converted:     { bg: '#D1FAE5', color: '#065F46' },
   lost:          { bg: '#FEE2E2', color: '#DC2626' },
 };
@@ -156,7 +156,7 @@ export const OFFER_STATUSES = ['pending', 'negotiating', 'accepted', 'rejected',
 
 export const OFFER_STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
   pending:     { bg: '#FEF3C7', color: '#D97706', label: 'Pending'     },
-  negotiating: { bg: '#FFEDD5', color: '#EA580C', label: 'Negotiating' },
+  negotiating: { bg: '#FFEDD5', color: '#F85A00', label: 'Negotiating' },
   accepted:    { bg: '#D1FAE5', color: '#065F46', label: 'Accepted'    },
   rejected:    { bg: '#FEE2E2', color: '#DC2626', label: 'Rejected'    },
   expired:     { bg: '#F1F5F9', color: '#64748B', label: 'Expired'     },

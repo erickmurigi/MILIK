@@ -159,9 +159,9 @@ const ModulesDashboard = () => {
                   type="button"
                   onClick={() => handleOpen(m)}
                   aria-label={`${m.title} — ${m.subtitle}`}
-                  className="group flex flex-col overflow-hidden border border-slate-200 bg-white text-left transition hover:border-[#0B3B2E] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF8C00]"
+                  className="group flex flex-col overflow-hidden border border-slate-200 bg-white text-left transition hover:border-[#0B3B2E] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F85A00]"
                 >
-                  <div className={`flex h-14 items-center justify-center ${isShared ? "bg-[#FF8C00]" : "bg-[#0B3B2E]"}`}>
+                  <div className={`flex h-14 items-center justify-center ${isShared ? "bg-[#F85A00]" : "bg-[#0B3B2E]"}`}>
                     <Icon className="text-2xl text-white" />
                   </div>
                   <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-3 py-2">
@@ -169,7 +169,7 @@ const ModulesDashboard = () => {
                       <div className="truncate text-sm font-black uppercase tracking-wide text-slate-900">{m.title}</div>
                       <div className="truncate text-xs font-semibold text-slate-600">{m.subtitle}</div>
                     </div>
-                    <FaArrowRight className="flex-shrink-0 text-[10px] text-[#FF8C00] opacity-0 transition group-hover:opacity-100" />
+                    <FaArrowRight className="flex-shrink-0 text-[10px] text-[#F85A00] opacity-0 transition group-hover:opacity-100" />
                   </div>
                 </button>
               );

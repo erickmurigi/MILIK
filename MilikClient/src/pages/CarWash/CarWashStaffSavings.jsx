@@ -57,7 +57,7 @@ const getInitials = (name = "") => {
 // Type pill
 const typePillClass = (type) =>
   type === "disbursement" ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-  : type === "deduction"  ? "border-orange-200 bg-orange-50 text-[#C8511A]"
+  : type === "deduction"  ? "border-orange-200 bg-orange-50 text-[#F85A00]"
   :                         "border-slate-200 bg-slate-50 text-slate-400";
 
 const DEFAULT_DETAIL_LIMIT = 50;
@@ -339,7 +339,7 @@ const CarWashStaffSavings = () => {
           </div>
         </td>
         <td className="px-3 py-2.5 text-right">
-          <span className="font-bold tabular-nums text-[#C8511A]">
+          <span className="font-bold tabular-nums text-[#F85A00]">
             {b.totalAccrued > 0 ? formatMoney(b.totalAccrued) : <span className="text-slate-300">—</span>}
           </span>
         </td>
@@ -378,7 +378,7 @@ const CarWashStaffSavings = () => {
           <button
             type="button"
             onClick={() => openDisburse(b)}
-            className="inline-flex items-center gap-1 bg-[#C8511A] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#b04616] transition-colors"
+            className="inline-flex items-center gap-1 bg-[#F85A00] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#b04616] transition-colors"
           >
             <FaHandHoldingUsd size={8} /> Pay Out
           </button>
@@ -530,9 +530,9 @@ const CarWashStaffSavings = () => {
                     <span className="text-[7px] font-bold uppercase tracking-wider text-white/40">In Pot</span>
                     <span className="text-sm font-black text-white tabular-nums">{formatMoney(selectedStaff.balance)}</span>
                   </div>
-                  <div className="flex flex-col px-3 py-1.5 bg-[#C8511A]/15 border-r border-white/10 min-w-[80px]">
-                    <span className="text-[7px] font-bold uppercase tracking-wider text-[#C8511A]/70">Deducted</span>
-                    <span className="text-sm font-black text-[#C8511A] tabular-nums">{formatMoney(selectedStaff.deducted)}</span>
+                  <div className="flex flex-col px-3 py-1.5 bg-[#F85A00]/15 border-r border-white/10 min-w-[80px]">
+                    <span className="text-[7px] font-bold uppercase tracking-wider text-[#F85A00]/70">Deducted</span>
+                    <span className="text-sm font-black text-[#F85A00] tabular-nums">{formatMoney(selectedStaff.deducted)}</span>
                   </div>
                   <div className="flex flex-col px-3 py-1.5 bg-amber-400/10 border-r border-white/10 min-w-[80px]">
                     <span className="text-[7px] font-bold uppercase tracking-wider text-amber-300/70">Pending</span>
@@ -624,7 +624,7 @@ const CarWashStaffSavings = () => {
                           {r.isReversed ? "REVERSED" : r.type === "deduction" ? "DEDUCTION" : r.type === "disbursement" ? "PAYOUT" : "LEGACY"}
                         </span>
                       </td>
-                      <td className={`px-3 py-2 text-right font-extrabold tabular-nums ${r.isReversed ? "text-slate-300 line-through" : r.type === "disbursement" ? "text-emerald-600" : "text-[#C8511A]"}`}>
+                      <td className={`px-3 py-2 text-right font-extrabold tabular-nums ${r.isReversed ? "text-slate-300 line-through" : r.type === "disbursement" ? "text-emerald-600" : "text-[#F85A00]"}`}>
                         {r.type === "disbursement" ? "−" : "+"}{formatMoney(r.amount)}
                       </td>
                       <td className="px-3 py-2 text-slate-600">
@@ -745,7 +745,7 @@ const CarWashStaffSavings = () => {
               <button type="button" onClick={() => setShowDisburse(false)}
                 className="h-8 border border-slate-300 px-4 text-xs font-bold text-slate-600 hover:bg-slate-100">Cancel</button>
               <button type="submit" disabled={disbursing}
-                className="h-8 bg-[#C8511A] px-5 text-xs font-bold text-white hover:bg-[#b04616] disabled:opacity-50">
+                className="h-8 bg-[#F85A00] px-5 text-xs font-bold text-white hover:bg-[#b04616] disabled:opacity-50">
                 {disbursing ? "Processing…" : `Pay Out ${dForm.amount ? formatMoney(Number(dForm.amount)) : ""}`}
               </button>
             </div>

@@ -307,7 +307,7 @@ const CashFlowReport = () => {
                   onClick={handleExportCSV}
                   disabled={!canExport || !report}
                   title={!canExport ? "No export permission" : "Export CSV"}
-                  className="flex h-7 items-center gap-1.5 rounded bg-[#FF8C00] px-3 text-[11px] font-bold text-white hover:bg-[#e67e00] disabled:opacity-50"
+                  className="flex h-7 items-center gap-1.5 rounded bg-[#F85A00] px-3 text-[11px] font-bold text-white hover:bg-[#D94E00] disabled:opacity-50"
                 >
                   <FaFileDownload size={9} /> Export CSV
                 </button>

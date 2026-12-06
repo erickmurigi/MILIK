@@ -67,7 +67,7 @@ export const clientsCollectionsApi = {
   submitCreditNoteEtims: (id, force = false) => adminRequests.post(`/clients/etims/credit-notes/${id}/submit`, { force }),
 
   // ─── Lookups ───────────────────────────────────────────────────────────────
-  companyUsers: (companyId) => get('/users', { companyId, limit: 500 }),
+  companyUsers: (companyId) => get('/users/lookup', { companyId }),
 };
 
 // Unwraps `{ success, data }` envelopes.

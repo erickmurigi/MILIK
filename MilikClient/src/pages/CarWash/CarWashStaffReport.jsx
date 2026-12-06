@@ -155,7 +155,7 @@ const CarWashStaffReport = () => {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00]">
+        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00]">
           <FaSearch />
           Search
         </button>
@@ -171,9 +171,9 @@ const CarWashStaffReport = () => {
         <span>Staff: <strong className="text-[#0B3B2E]">{staffCount}</strong></span>
         <span>Total Jobs: <strong className="text-[#0B3B2E]">{totalJobs}</strong></span>
         <span>Total Revenue: <strong className="text-[#0B3B2E]">{formatMoney(totalRevenue)}</strong></span>
-        <span>Total Commission: <strong className="text-[#FF8C00]">{formatMoney(totalCommission)}</strong></span>
+        <span>Total Commission: <strong className="text-[#F85A00]">{formatMoney(totalCommission)}</strong></span>
         <span>Net: <strong className={totalRevenue - totalCommission >= 0 ? "text-[#0B3B2E]" : "text-red-700"}>{formatMoney(totalRevenue - totalCommission)}</strong></span>
-        {search && <span>Filtered: <strong className="text-[#FF8C00]">{rows.length}</strong></span>}
+        {search && <span>Filtered: <strong className="text-[#F85A00]">{rows.length}</strong></span>}
       </div>
 
       <div className="overflow-x-auto border border-slate-200 bg-white shadow-sm">
@@ -203,7 +203,7 @@ const CarWashStaffReport = () => {
                   <td className="px-2 py-1.5 text-right font-extrabold text-slate-900">{row.jobs}</td>
                   <td className="px-2 py-1.5 text-right font-semibold text-emerald-700">{row.paidJobs}</td>
                   <td className="px-2 py-1.5 text-right font-extrabold text-slate-900">{formatMoney(row.revenue)}</td>
-                  <td className="px-2 py-1.5 text-right font-semibold text-[#FF8C00]">{formatMoney(row.commission)}</td>
+                  <td className="px-2 py-1.5 text-right font-semibold text-[#F85A00]">{formatMoney(row.commission)}</td>
                   <td className={`px-2 py-1.5 text-right font-extrabold ${row.netRevenue >= 0 ? "text-[#0B3B2E]" : "text-red-700"}`}>
                     {formatMoney(row.netRevenue)}
                   </td>
@@ -238,7 +238,7 @@ const CarWashStaffReport = () => {
                 <td className="px-2 py-1.5 text-right text-[11px] font-extrabold text-slate-900">{totals.jobs}</td>
                 <td className="px-2 py-1.5 text-right text-[11px] font-extrabold text-emerald-700">{totals.paidJobs}</td>
                 <td className="px-2 py-1.5 text-right text-[11px] font-extrabold text-slate-900">{formatMoney(totals.revenue)}</td>
-                <td className="px-2 py-1.5 text-right text-[11px] font-extrabold text-[#FF8C00]">{formatMoney(totals.commission)}</td>
+                <td className="px-2 py-1.5 text-right text-[11px] font-extrabold text-[#F85A00]">{formatMoney(totals.commission)}</td>
                 <td className={`px-2 py-1.5 text-right text-[11px] font-extrabold ${totals.netRevenue >= 0 ? "text-[#0B3B2E]" : "text-red-700"}`}>
                   {formatMoney(totals.netRevenue)}
                 </td>

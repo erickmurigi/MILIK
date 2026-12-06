@@ -35,23 +35,25 @@ function isValidName(value = "") {
 router.post("/", async (req, res) => {
   try {
     const payload = req.body || {};
-    const name = normalizeText(payload.name);
+    const name = normalizeText(payload.name).slice(0, 120);
     const email = normalizeEmail(payload.email);
-    const phone = normalizeText(payload.phone);
+    const phone = normalizeText(payload.phone).slice(0, 30);
     const company =
       normalizeText(payload.company) ||
       normalizeText(payload.companyName) ||
       normalizeText(payload.businessName);
+    const companyName = company.slice(0, 160);
     const role = ["property_manager", "landlord"].includes(normalizeText(payload.role))
       ? normalizeText(payload.role)
       : "property_manager";
-    const portfolioSize = normalizeText(payload.portfolioSize);
-    const city = normalizeText(payload.city);
-    const country = normalizeText(payload.country) || "Kenya";
-    const notes = normalizeText(payload.notes);
+    const portfolioSize = normalizeText(payload.portfolioSize).slice(0, 60);
+    const city = normalizeText(payload.city).slice(0, 80);
+    const country = normalizeText(payload.country).slice(0, 80) || "Kenya";
+    const notes = normalizeText(payload.notes).slice(0, 2000);
 
     const VALID_MODULES = new Set([
       "property_management", "car_wash", "human_resources", "inventory_pos", "property_sales",
+      "client_billing",
     ]);
     const selectedModules = Array.isArray(payload.modules)
       ? payload.modules.filter((m) => VALID_MODULES.has(String(m).trim()))
@@ -70,9 +72,15 @@ router.post("/", async (req, res) => {
     }
 
     const updateFields = {
-      name, phone, company, role,
+      name, phone, company: companyName, role,
       portfolioSize, city, country, notes,
-      rawPayload: payload,
+      // what was submitted, limited to the form's own fields — never the raw body of a public form
+      // (any keys, any size, including ones Mongo would read as operators)
+      rawPayload: Object.fromEntries(
+        Object.entries({ name, email, phone, company: companyName, role, portfolioSize, city, country, notes, modules: selectedModules.join(","), source: normalizeText(payload.source), page: normalizeText(payload.page) })
+          .filter(([, value]) => value)
+          .map(([key, value]) => [key, String(value).slice(0, 2000)])
+      ),
     };
     if (selectedModules.length > 0) updateFields.selectedModules = selectedModules;
 
@@ -92,15 +100,14 @@ router.post("/", async (req, res) => {
     // into Milik's Sales CRM as a lead (never delays or fails the visitor's submission)
     syncTrialRequestsToLeads({ trialIds: [trial._id], resubmitted: !isNew })
       .catch((err) => console.error("[trial] lead sync failed:", err?.message || err));
-    const emailNotification = await sendTrialRequestNotification(trial).catch(() => ({
-      attempted: false, sent: false, skipped: true, error: "Notification failed silently",
-    }));
+    // delivery diagnostics stay in the server log: they describe Milik's mail setup, not the visitor's request
+    const emailNotification = await sendTrialRequestNotification(trial).catch((err) => ({ sent: false, error: err?.message || String(err) }));
+    if (emailNotification?.error) console.error("[trial] notification email failed:", emailNotification.error);
 
     return res.status(isNew ? 201 : 200).json({
       success: true,
       message: "Your request has been received. Our team will reach out shortly.",
       trialRequestId: trial._id,
-      emailNotification,
     });
   } catch (error) {
     console.error("Trial request error:", error);

@@ -9,7 +9,8 @@
 //   active     nothing overdue
 //   grace      an invoice is past due, but within the grace days
 //   suspended  past the grace days, the contract ended, or the trial ran out
-import Company from "../models/Company.js";
+import Company, { COMPANY_CACHE_TOPIC } from "../models/Company.js";
+import { invalidate } from "../utils/cacheBus.js";
 import User from "../models/User.js";
 import ClientContract from "../modules/clients/models/ClientContract.js";
 import ClientInvoice, { CLIENT_INVOICE_OPEN_STATUSES } from "../modules/clients/models/ClientInvoice.js";
@@ -20,6 +21,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const ENDED_CONTRACT = new Set(["terminated", "cancelled", "expired"]);
 const NOT_YET_LIVE = new Set(["draft", "pending_approval"]);
 const fmt = (d) => new Date(d).toISOString().slice(0, 10);
+// Licence dates are calendar days in Kenya (UTC+3): a trial "ending 20 Dec" runs through the whole of
+// 20 Dec, to 23:59:59 Nairobi time — not until 03:00 that morning (UTC midnight).
+const KENYA_OFFSET_MS = 3 * 60 * 60 * 1000;
+const endOfKenyaDay = (value) => {
+  const d = new Date(value);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - KENYA_OFFSET_MS - 1);
+};
 
 export const getLicenceProvider = () =>
   Company.findOne({ isLicenceProvider: true }).select("_id companyName").lean();
@@ -40,13 +48,20 @@ export const computeLicenceStatus = ({ licence = {}, contract = null, overdue = 
   if (plan === "internal") return { ...base, status: "active", statusReason: "Internal company" };
 
   if (plan === "trial") {
-    const ends = licence.trialEndsAt ? new Date(licence.trialEndsAt) : null;
-    if (ends && now >= ends) return { ...base, status: "suspended", statusReason: `Trial ended on ${fmt(ends)}` };
-    return { ...base, status: "trial", statusReason: ends ? `Trial ends on ${fmt(ends)}` : "Trial with no end date", suspendsOn: ends };
+    const lastDay = licence.trialEndsAt ? new Date(licence.trialEndsAt) : null;
+    const ends = lastDay ? endOfKenyaDay(lastDay) : null;
+    if (ends && now > ends) return { ...base, status: "suspended", statusReason: `Trial ended on ${fmt(lastDay)}` };
+    return { ...base, status: "trial", statusReason: lastDay ? `Trial ends on ${fmt(lastDay)}` : "Trial with no end date", suspendsOn: ends };
   }
 
-  if (!contract) return { ...base, status: "setup", statusReason: "No contract linked" };
+  // A perpetual licence is owned outright: its contract only covers support, so an unpaid or ended
+  // support contract is a warning (grace, never suspended) — the client is never locked out.
+  const perpetual = plan === "perpetual";
+  if (!contract) return { ...base, status: perpetual ? "active" : "setup", statusReason: perpetual ? "Perpetual licence (no support contract)" : "No contract linked" };
   if (NOT_YET_LIVE.has(contract.status)) return { ...base, status: "setup", statusReason: `Contract ${contract.contractNumber || ""} is not active yet`.replace("  ", " ") };
+  if (perpetual && (ENDED_CONTRACT.has(contract.status) || contract.status === "suspended")) {
+    return { ...base, status: "active", statusReason: `Perpetual licence — support contract ${contract.contractNumber || ""} is ${contract.status}`.replace("  ", " ") };
+  }
   if (ENDED_CONTRACT.has(contract.status)) return { ...base, status: "suspended", statusReason: `Contract ${contract.contractNumber || ""} is ${contract.status}` };
   if (contract.status === "suspended") return { ...base, status: "suspended", statusReason: `Contract ${contract.contractNumber || ""} is suspended` };
 
@@ -56,6 +71,9 @@ export const computeLicenceStatus = ({ licence = {}, contract = null, overdue = 
   const suspendsOn = new Date(oldestDue.getTime() + Math.max(0, Number(licence.graceDays ?? 7)) * DAY_MS);
   const amount = Math.round(overdue.amount * 100) / 100;
   const detail = { overdueAmount: amount, oldestOverdueDue: oldestDue, suspendsOn };
+  if (perpetual) {
+    return { ...detail, suspendsOn: null, status: "grace", statusReason: `Support overdue ${amount.toLocaleString("en-KE")} since ${fmt(oldestDue)} — perpetual licence, not suspended` };
+  }
   if (now >= suspendsOn) {
     return { ...detail, status: "suspended", statusReason: `Overdue ${amount.toLocaleString("en-KE")} since ${fmt(oldestDue)}` };
   }
@@ -138,7 +156,12 @@ export const refreshLicences = async ({ companyIds = null, req = null, now = new
     ops.push({ updateOne: { filter: { _id: company._id }, update: { $set }, timestamps: false } });
     if (result.status !== licence.status || lock) events.push({ company, from: licence.status, result, lock });
   }
-  if (ops.length) await Company.bulkWrite(ops, { ordered: false });
+  if (ops.length) {
+    await Company.bulkWrite(ops, { ordered: false });
+    // bulkWrite skips the Company query hooks, so drop the cached copies here — otherwise a lock or
+    // unlock takes up to a minute to reach signed-in sessions (verifyToken's company cache)
+    ops.forEach((op) => invalidate(COMPANY_CACHE_TOPIC, String(op.updateOne.filter._id)));
+  }
 
   await Promise.all(events.map(({ company, from, result, lock }) => logAuditEvent({
     req,
@@ -157,18 +180,24 @@ export const refreshLicences = async ({ companyIds = null, req = null, now = new
 };
 
 // Licences tied to a provider client's contracts — after a payment, only those need rechecking.
-export const refreshLicencesForClient = async (clientId) => {
-  if (!clientId) return null;
-  const ids = await Company.find({ "licence.client": clientId }).distinct("_id");
-  return ids.length ? refreshLicences({ companyIds: ids }) : null;
-};
+// A user takes one seat, in their home (primary) company — not `company`, which follows them as they
+// switch between companies. Milik's own system/admin accounts never take a seat.
+export const seatFilter = (companyId) => ({
+  isActive: { $ne: false },
+  isSystemAuditUser: { $ne: true },
+  isSystemAdmin: { $ne: true },
+  superAdminAccess: { $ne: true },
+  $or: [{ primaryCompany: companyId }, { primaryCompany: null, company: companyId }],
+});
 
 // Seat limit: maxUsers 0 means unlimited.
-export const assertSeatAvailable = async (companyId, adding = 1) => {
+export const assertSeatAvailable = async (companyId, adding = 1, { excludeUserId = null } = {}) => {
   const company = await Company.findById(companyId).select("companyName licence.maxUsers").lean();
   const max = Number(company?.licence?.maxUsers || 0);
   if (!max) return;
-  const used = await User.countDocuments({ company: companyId, isActive: { $ne: false } });
+  const filter = seatFilter(company._id);
+  if (excludeUserId) filter._id = { $ne: excludeUserId };
+  const used = await User.countDocuments(filter);
   if (used + adding > max) {
     throw createError(409, `${company.companyName} is licensed for ${max} user${max === 1 ? "" : "s"} and already has ${used}. Ask Milik to add seats.`);
   }

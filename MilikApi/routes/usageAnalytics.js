@@ -52,13 +52,23 @@ export const healthScore = ({ activeDays30, activeUsers30, totalUsers, modulesUs
   return Math.round(habit * 40 + seats * 25 + adoption * 20 + work * 15);
 };
 
+// a failing collection shows as zero work rather than breaking the whole page, but it is logged
+const logWorkError = (collection) => (err) => {
+  console.error(`[usage-analytics] work count failed for ${collection}:`, err?.message || err);
+  return [];
+};
+
 const workDone = async (since) => {
   const out = new Map(); // business → { total, byType }
+  // An ObjectId starts with its creation second, so `_id >= sinceId` walks the _id index over just
+  // the last 30 days' records. createdAt alone has no index here (they all lead with business), so
+  // it used to read every record of every company in all these collections.
+  const sinceId = mongoose.Types.ObjectId.createFromTime(Math.floor(since.getTime() / 1000));
   await Promise.all(WORK.map(async ([collection, label, extra]) => {
     const rows = await mongoose.connection.db.collection(collection).aggregate([
-      { $match: { createdAt: { $gte: since }, ...extra } },
+      { $match: { _id: { $gte: sinceId }, createdAt: { $gte: since }, ...extra } },
       { $group: { _id: "$business", n: { $sum: 1 } } },
-    ]).toArray().catch(() => []);
+    ]).toArray().catch(logWorkError(collection));
     for (const r of rows) {
       if (!r._id) continue;
       const k = String(r._id);
@@ -72,10 +82,12 @@ const workDone = async (since) => {
   const sms = await mongoose.connection.db.collection("smslogs").aggregate([
     { $match: { sentAt: { $gte: since }, status: "sent", channel: "sms" } },
     { $group: { _id: "$business", n: { $sum: 1 } } },
-  ]).toArray().catch(() => []);
+  ]).toArray().catch(logWorkError("smslogs"));
   for (const r of sms) {
+    if (!r._id) continue;
     const k = String(r._id);
     const entry = out.get(k) || { total: 0, byType: {} };
+    entry.total += r.n;
     entry.byType["SMS sent"] = r.n;
     out.set(k, entry);
   }
@@ -114,9 +126,13 @@ const buildOverview = async (now = Date.now()) => {
     ]),
     Company.find({ isLicenceProvider: { $ne: true } })
       .select("companyName companyCode modules isActive accountStatus locked licence.plan licence.status licence.maxUsers licence.contract createdAt").lean(),
+    // same membership rule as the company detail below (home company OR accessibleCompanies),
+    // never the per-company system audit actor or Milik admins; a user counts once per company
     User.aggregate([
       { $match: { isActive: { $ne: false }, isSystemAuditUser: { $ne: true }, superAdminAccess: { $ne: true } } },
-      { $group: { _id: "$company", n: { $sum: 1 } } },
+      { $project: { companies: { $setUnion: [["$company"], { $ifNull: ["$accessibleCompanies", []] }] } } },
+      { $unwind: "$companies" },
+      { $group: { _id: "$companies", n: { $sum: 1 } } },
     ]),
     workDone(since30),
     UsageDaily.aggregate([

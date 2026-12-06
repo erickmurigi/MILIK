@@ -223,7 +223,7 @@ export default function LoginScreen() {
       return (
         <View style={styles.form}>
           <View style={styles.tfEyebrowRow}>
-            <Ionicons name="shield-checkmark-outline" size={14} color="#FF8C00" />
+            <Ionicons name="shield-checkmark-outline" size={14} color="#F85A00" />
             <Text style={styles.eyebrow}>Milik admin security</Text>
           </View>
           <Text style={styles.formTitle}>Save your recovery codes</Text>
@@ -262,7 +262,7 @@ export default function LoginScreen() {
     return (
       <View style={styles.form}>
         <View style={styles.tfEyebrowRow}>
-          <Ionicons name="shield-checkmark-outline" size={14} color="#FF8C00" />
+          <Ionicons name="shield-checkmark-outline" size={14} color="#F85A00" />
           <Text style={styles.eyebrow}>Milik admin security</Text>
         </View>
         <Text style={styles.formTitle}>{twoFactor.mode === 'setup' ? 'Set up two-factor sign-in' : 'Enter your code'}</Text>
@@ -565,7 +565,7 @@ const styles = StyleSheet.create({
   eyebrow: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#FF8C00',
+    color: '#F85A00',
     textTransform: 'uppercase',
     letterSpacing: 1.1,
   },

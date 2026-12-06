@@ -14,6 +14,7 @@ import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
 import { adminRequests } from "../../utils/requestMethods";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import useDebounce from "../../hooks/useDebounce";
 
 const STATUS_FILTERS = ["All", "Active", "Locked", "Inactive"];
 
@@ -59,19 +60,25 @@ export default function CompanyUsers() {
     currentUser?.adminAccess || currentUser?.isSystemAdmin || currentUser?.superAdminAccess
   );
 
-  // The page's own user list — the shared users slice is also loaded (for a different company scope)
-  // by System Setup, so the last reply to land used to decide what this list showed.
+  // Paging, search and status counts all come from the server, so they cover every user — not just
+  // the rows that happened to be loaded.
+  const debouncedSearch = useDebounce(search.trim(), 350);
   const userParams = useMemo(
-    () => ({ company: companyId, status: statusFilter === "All" ? "all" : statusFilter.toLowerCase() }),
-    [companyId, statusFilter]
+    () => ({ company: companyId, status: statusFilter === "All" ? "all" : statusFilter.toLowerCase(), search: debouncedSearch, page, limit: pageSize }),
+    [companyId, statusFilter, debouncedSearch, page, pageSize]
   );
-  const fetchUsers = useCallback(({ company, status }, { signal } = {}) => adminRequests.get("/users", { params: { status, companyId: company }, signal }).then((res) => {
-    const data = Array.isArray(res.data?.users) ? res.data.users : Array.isArray(res.data) ? res.data : [];
-    return { data, total: data.length, pages: 1 };
-  }), []);
+  const fetchUsers = useCallback(({ company, status, search: q, page: p, limit }, { signal } = {}) => adminRequests.get("/users", {
+    params: { status, companyId: company, search: q || undefined, page: p, limit },
+    signal,
+  }).then((res) => ({
+    data: Array.isArray(res.data?.users) ? res.data.users : [],
+    total: res.data?.total || 0,
+    pages: res.data?.totalPages || 1,
+    meta: res.data?.statusCounts || null,
+  })), []);
   const onUsersError = useCallback(() => toast.error("Failed to load users"), []);
-  const { rows: users, loading: isFetching, blank: usersBlank, reload: load } = usePagedList("/users", userParams, fetchUsers, { onError: onUsersError });
-  useChangeEffect(() => { setPage(1); }, [search, statusFilter, setPage]);
+  const { rows: users, total, pages: totalPages, meta: counts, loading: isFetching, blank: usersBlank, reload: load, prefetchPage } = usePagedList("/users", userParams, fetchUsers, { onError: onUsersError });
+  useChangeEffect(() => { setPage(1); }, [debouncedSearch, statusFilter, setPage]);
 
   useEffect(() => {
     const close = () => setActionMenuId(null);
@@ -79,28 +86,16 @@ export default function CompanyUsers() {
     return () => window.removeEventListener("click", close);
   }, []);
 
-  const filtered = useMemo(() => {
-    if (!search.trim()) return users;
-    const q = search.trim().toLowerCase();
-    return users.filter((u) => {
-      const name = `${u.surname || ""} ${u.otherNames || ""}`.toLowerCase();
-      return name.includes(q) || (u.email || "").toLowerCase().includes(q) || (u.phoneNumber || "").toLowerCase().includes(q);
-    });
-  }, [users, search]);
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const paginated  = filtered.slice((page - 1) * pageSize, page * pageSize);
-
-  const active   = users.filter((u) => !u.locked && u.isActive !== false).length;
-  const locked   = users.filter((u) =>  u.locked).length;
-  const inactive = users.filter((u) => !u.locked && u.isActive === false).length;
+  const active   = counts?.active ?? 0;
+  const locked   = counts?.locked ?? 0;
+  const inactive = counts?.inactive ?? 0;
 
   const handleToggleLock = useCallback(async (user) => {
     const action = user.locked ? "unlock" : "lock";
     setTogglingId(user._id);
     setActionMenuId(null);
     try {
-      await adminRequests.put(`/users/${user._id}`, { locked: !user.locked });
+      await adminRequests.patch(`/users/${user._id}/toggle-lock`);
       toast.success(`User ${action}ed`);
       load();
     } catch {
@@ -263,7 +258,7 @@ export default function CompanyUsers() {
               </ListToolbar.Button>
             ))}
             <ListToolbar.Divider />
-            <span className="shrink-0 text-[10px] font-semibold text-slate-400">{filtered.length} user{filtered.length !== 1 ? "s" : ""}</span>
+            <span className="shrink-0 text-[10px] font-semibold text-slate-400">{total} user{total !== 1 ? "s" : ""}</span>
             <ListToolbar.Button icon={FaPlus} onClick={() => navigate("/users/new", { state: { returnTo: "/users" } })} className="ml-auto">
               Add User
             </ListToolbar.Button>
@@ -280,7 +275,7 @@ export default function CompanyUsers() {
               { label: "Modules", className: "hidden lg:table-cell" },
               { label: "Status" },
             ]}
-            rows={paginated}
+            rows={users}
             rowKey="_id"
             loading={usersBlank}
             empty={search ? "No users match your search." : "No users found."}
@@ -291,9 +286,10 @@ export default function CompanyUsers() {
           <PaginationBar
             page={page}
             pages={totalPages}
-            total={filtered.length}
+            total={total}
             pageSize={pageSize}
             onPageChange={setPage}
+            onPrefetch={prefetchPage}
             onPageSizeChange={(n) => { setPageSize(n); setPage(1); }}
             loading={isFetching}
             label="users"

@@ -105,7 +105,7 @@ export default function HRDashboard() {
               <button onClick={() => navigate('/hr/setup')} className="inline-flex h-7 items-center gap-1.5 rounded border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50">
                 <FaCog size={10}/> Setup
               </button>
-              <button onClick={() => navigate('/hr/employees/new')} className="inline-flex h-7 items-center gap-1.5 rounded bg-[#FF8C00] px-3 text-xs font-black text-white hover:bg-[#e67e00]">
+              <button onClick={() => navigate('/hr/employees/new')} className="inline-flex h-7 items-center gap-1.5 rounded bg-[#F85A00] px-3 text-xs font-black text-white hover:bg-[#D94E00]">
                 <FaUserPlus size={10}/> Add Employee
               </button>
             </div>
@@ -153,7 +153,7 @@ export default function HRDashboard() {
                 {/* Payroll summary */}
                 <Card
                   title="Payroll Overview"
-                  right={<button onClick={() => navigate('/hr/payroll')} className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#FF8C00]">View →</button>}
+                  right={<button onClick={() => navigate('/hr/payroll')} className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#F85A00]">View →</button>}
                 >
                   <div className="p-3">
                     {stats?.payrollSummary ? (
@@ -323,7 +323,7 @@ export default function HRDashboard() {
                 {/* Recent Joiners */}
                 <Card
                   title="Recent Joiners"
-                  right={<button onClick={() => navigate('/hr/employees')} className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#FF8C00]">All →</button>}
+                  right={<button onClick={() => navigate('/hr/employees')} className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E] hover:text-[#F85A00]">All →</button>}
                 >
                   <div className="p-3">
                     {(stats?.recentJoiners || []).length === 0 ? (

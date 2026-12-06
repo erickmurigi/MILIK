@@ -1,8 +1,12 @@
 const routeNames = {
   '/dashboard': 'Dashboard',
   '/moduleDashboard': 'Choose Module',
-  '/system-setup': 'Companies',
+  // /system-setup redirects to the overview
+  '/system-setup': 'Overview',
+  '/system-setup/overview': 'Overview',
   '/system-setup/companies': 'Companies',
+  '/system-setup/setup': 'Setup',
+  '/system-setup/trials': 'Setup',
   '/system-setup/licences': 'Licences',
   '/system-setup/security': 'Security',
   '/system-setup/health': 'Health',
@@ -208,6 +212,7 @@ export const getPageTitle = (pathname) => {
   const parts = pathname.split('/').filter(Boolean);
 
   if (pathname.startsWith('/add-company/')) return 'Company Details';
+  if (pathname.startsWith('/add-user/')) return 'User Access';
   if (pathname.startsWith('/properties/edit/')) return 'Property Details';
   if (
     pathname === '/tenant/new' ||

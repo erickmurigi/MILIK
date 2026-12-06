@@ -520,10 +520,6 @@ export default function LandlordStatementAllocations() {
     return () => document.removeEventListener("click", close);
   }, [openActionRow]);
 
-  useEffect(() => {
-    if (activeTab === "history" && history.length === 0 && !histLoading) loadHistory(1);
-  }, [activeTab]); // eslint-disable-line
-
   // ── API calls ─────────────────────────────────────────────────────────────────
   const runSearch = useCallback(async () => {
     if (!bizId) return;
@@ -559,6 +555,10 @@ export default function LandlordStatementAllocations() {
     } catch { toast.error("Failed to load history"); }
     finally { setHistLoading(false); }
   }, [bizId]);
+
+  useEffect(() => {
+    if (activeTab === "history" && history.length === 0 && !histLoading) loadHistory(1);
+  }, [activeTab]); // eslint-disable-line
 
   // ── Date shift ─────────────────────────────────────────────────────────────────
   const openDatePanel = useCallback((tx) => {

@@ -158,7 +158,7 @@ const CarWashExpensesReport = () => {
           className="h-8 border border-slate-300 px-2 text-xs font-semibold text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
           value={to} onChange={(e) => setTo(e.target.value)} />
         <button type="submit"
-          className="inline-flex h-8 items-center gap-1.5 bg-[#FF8C00] px-4 text-xs font-bold text-white hover:bg-[#E67E00]">
+          className="inline-flex h-8 items-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00]">
           <FaSearch /> Run Report
         </button>
       </form>
@@ -222,12 +222,12 @@ const CarWashExpensesReport = () => {
                       {data.byCategory.map((row, i) => (
                         <tr key={i} className="border-b border-slate-100 hover:bg-slate-50">
                           <td className="px-2 py-1.5 font-semibold text-slate-800">{row.category}</td>
-                          <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#C8511A]">{formatMoney(row.amount)}</td>
+                          <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#F85A00]">{formatMoney(row.amount)}</td>
                           <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{row.count}</td>
                           <td className="px-2 py-1.5 text-right font-semibold text-slate-500">{pct(row.amount, data.total)}</td>
                           <td className="px-2 py-1.5">
                             <div className="h-2 w-full bg-slate-100">
-                              <div className="h-2 bg-[#C8511A]" style={{ width: `${pctWidth(row.amount, data.total)}%` }} />
+                              <div className="h-2 bg-[#F85A00]" style={{ width: `${pctWidth(row.amount, data.total)}%` }} />
                             </div>
                           </td>
                         </tr>
@@ -262,7 +262,7 @@ const CarWashExpensesReport = () => {
                       {data.byMethod.map((row, i) => (
                         <tr key={i} className="border-b border-slate-100 hover:bg-slate-50">
                           <td className="px-2 py-1.5 font-bold uppercase text-slate-800">{row.method}</td>
-                          <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#C8511A]">{formatMoney(row.amount)}</td>
+                          <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#F85A00]">{formatMoney(row.amount)}</td>
                           <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{row.count}</td>
                         </tr>
                       ))}
@@ -286,7 +286,7 @@ const CarWashExpensesReport = () => {
                       {data.byPayee.map((row, i) => (
                         <tr key={i} className="border-b border-slate-100 hover:bg-slate-50">
                           <td className="px-2 py-1.5 font-semibold text-slate-800">{row.payee}</td>
-                          <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#C8511A]">{formatMoney(row.amount)}</td>
+                          <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#F85A00]">{formatMoney(row.amount)}</td>
                           <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{row.count}</td>
                         </tr>
                       ))}
@@ -312,7 +312,7 @@ const CarWashExpensesReport = () => {
                     {data.byBranch.map((row, i) => (
                       <tr key={i} className="border-b border-slate-100 hover:bg-slate-50">
                         <td className="px-2 py-1.5 font-semibold text-slate-800">{row.branchName}</td>
-                        <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#C8511A]">{formatMoney(row.amount)}</td>
+                        <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#F85A00]">{formatMoney(row.amount)}</td>
                         <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{row.count}</td>
                       </tr>
                     ))}
@@ -344,7 +344,7 @@ const CarWashExpensesReport = () => {
                           <td className="px-2 py-1.5 text-slate-600 whitespace-nowrap">{fmtDate(e.expenseDate)}</td>
                           <td className="px-2 py-1.5 text-slate-700">{e.category}</td>
                           <td className="px-2 py-1.5 text-slate-700">{e.payee || e.description || "—"}</td>
-                          <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#C8511A]">{formatMoney(e.amount)}</td>
+                          <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#F85A00]">{formatMoney(e.amount)}</td>
                           <td className="px-2 py-1.5 uppercase text-slate-500">{e.method}</td>
                         </tr>
                       ))}
@@ -376,7 +376,7 @@ const CarWashExpensesReport = () => {
                             <td className="px-2 py-1.5 font-semibold text-slate-800">
                               {MONTH_NAMES[(row.month || 1) - 1]} {row.year}
                             </td>
-                            <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#C8511A]">
+                            <td className="px-2 py-1.5 text-right font-extrabold tabular-nums text-[#F85A00]">
                               {formatMoney(row.amount)}
                             </td>
                             <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{row.count}</td>

@@ -71,7 +71,8 @@ const LicenceEditor = ({ row, onClose, onSaved }) => {
     plan: lic.plan || "none",
     client: lic.client ? String(lic.client) : "",
     contract: lic.contract ? String(lic.contract) : "",
-    trialEndsAt: toDateInput(lic.trialEndsAt) || toDateInput(new Date(Date.now() + 14 * 864e5)),
+    // an existing open-ended trial stays open-ended; 14 days is only the suggestion for a new trial
+    trialEndsAt: toDateInput(lic.trialEndsAt) || (lic.plan === "trial" ? "" : toDateInput(new Date(Date.now() + 14 * 864e5))),
     graceDays: lic.graceDays ?? 7,
     maxUsers: lic.maxUsers ?? 0,
     autoSuspend: lic.autoSuspend !== false,
@@ -151,13 +152,18 @@ const LicenceEditor = ({ row, onClose, onSaved }) => {
 
   const save = async () => {
     if (paid && !form.client) return toast.error("Pick the client this company is billed to");
+    // a limit below today's head count blocks new users (existing ones keep working) — confirm first
+    const maxUsers = Number(form.maxUsers) || 0;
+    const usersNow = Number(row.usersCount) || 0;
+    if (maxUsers && maxUsers < usersNow && maxUsers !== Number(lic.maxUsers || 0)
+      && !window.confirm(`${row.companyName} already has ${usersNow} users, more than the new limit of ${maxUsers}. No more users can be added until some are removed. Save anyway?`)) return;
     setSaving(true);
     try {
       const res = await adminRequests.put(`/licences/${row._id}`, {
         ...form,
         client: paid ? form.client : null,
         contract: paid ? form.contract || null : null,
-        trialEndsAt: form.plan === "trial" ? form.trialEndsAt : null,
+        trialEndsAt: form.plan === "trial" ? form.trialEndsAt || null : null,
       });
       const status = res?.data?.licence?.status;
       toast.success(`Licence saved — ${STATUS_LABEL[status] || status}${res?.data?.locked ? " (company locked)" : ""}`);

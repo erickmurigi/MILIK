@@ -833,11 +833,11 @@ export default function CarWashCustomers() {
         <ListToolbar.Button
           icon={FaFilter}
           variant="outline"
-          className={hasAdvancedFilters ? "!border-[#FF8C00] !bg-orange-50 !text-[#FF8C00]" : ""}
+          className={hasAdvancedFilters ? "!border-[#F85A00] !bg-orange-50 !text-[#F85A00]" : ""}
           onClick={() => setFiltersOpen((v) => !v)}
         >
           Filters
-          {activeFilterCount > 0 && <span className="bg-[#FF8C00] text-white text-[8px] font-bold px-1 leading-none py-0.5">{activeFilterCount}</span>}
+          {activeFilterCount > 0 && <span className="bg-[#F85A00] text-white text-[8px] font-bold px-1 leading-none py-0.5">{activeFilterCount}</span>}
           {filtersOpen ? <FaChevronUp size={7} /> : <FaChevronDown size={7} />}
         </ListToolbar.Button>
         <ListToolbar.Divider />
@@ -905,7 +905,7 @@ export default function CarWashCustomers() {
 
       {/* ── Advanced filter panel ──────────────────────────────────────── */}
       {filtersOpen && (
-        <div className="mb-1 border border-[#FF8C00]/40 bg-orange-50/40 p-2.5">
+        <div className="mb-1 border border-[#F85A00]/40 bg-orange-50/40 p-2.5">
           <div className="flex flex-wrap gap-3">
             {/* Dormant */}
             <div className="min-w-[140px]">
@@ -949,13 +949,13 @@ export default function CarWashCustomers() {
               <div>
                 <label className="mb-1 block text-[9px] font-bold uppercase tracking-widest text-orange-600">Min spend</label>
                 <input type="number" value={minSpend} onChange={(e) => { setMinSpend(e.target.value); setPage(1); }} placeholder="0"
-                  className="h-7 w-24 border border-slate-300 bg-white px-2 text-xs focus:border-[#FF8C00] focus:outline-none" />
+                  className="h-7 w-24 border border-slate-300 bg-white px-2 text-xs focus:border-[#F85A00] focus:outline-none" />
               </div>
               <span className="pb-1 text-slate-400 text-xs">–</span>
               <div>
                 <label className="mb-1 block text-[9px] font-bold uppercase tracking-widest text-orange-600">Max spend</label>
                 <input type="number" value={maxSpend} onChange={(e) => { setMaxSpend(e.target.value); setPage(1); }} placeholder="∞"
-                  className="h-7 w-24 border border-slate-300 bg-white px-2 text-xs focus:border-[#FF8C00] focus:outline-none" />
+                  className="h-7 w-24 border border-slate-300 bg-white px-2 text-xs focus:border-[#F85A00] focus:outline-none" />
               </div>
             </div>
 

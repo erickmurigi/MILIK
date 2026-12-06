@@ -7,7 +7,7 @@ import React from "react";
 export default function StatTile({ label, value, big = false, accent = false, className = "" }) {
   return (
     <div
-      className={`border p-3 ${accent ? "border-[#FF8C00] bg-[#FF8C00] text-white" : "border-slate-200 bg-white text-slate-900"} ${className}`}
+      className={`border p-3 ${accent ? "border-[#F85A00] bg-[#F85A00] text-white" : "border-slate-200 bg-white text-slate-900"} ${className}`}
     >
       <p className={`text-[9px] font-bold uppercase tracking-[0.16em] ${accent ? "text-white/80" : "text-slate-500"}`}>{label}</p>
       <p className={`mt-1 font-extrabold ${big ? "text-2xl" : "text-lg"}`}>{value}</p>

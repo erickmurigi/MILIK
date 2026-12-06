@@ -177,7 +177,7 @@ export default function PayrollPeriods() {
               <button onClick={refetch} className="inline-flex h-7 items-center gap-1.5 rounded border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50">
                 <FaRedoAlt size={10} />
               </button>
-              <button onClick={() => setShowNew(true)} className="inline-flex h-7 items-center gap-1.5 rounded bg-[#FF8C00] px-3 text-xs font-black text-white hover:bg-[#e67e00]">
+              <button onClick={() => setShowNew(true)} className="inline-flex h-7 items-center gap-1.5 rounded bg-[#F85A00] px-3 text-xs font-black text-white hover:bg-[#D94E00]">
                 <FaPlus size={10} /> New Period
               </button>
             </div>

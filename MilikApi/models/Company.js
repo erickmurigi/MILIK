@@ -798,6 +798,13 @@ const companySchema = new mongoose.Schema(
     // contracts and invoices are what every other company's licence points at.
     isLicenceProvider: { type: Boolean, default: false },
 
+    // System Admin → Setup: parts of the setup checklist a Milik admin marked as not needed for this
+    // company (it doesn't collect through Milik / doesn't send messages), so they don't count against it.
+    setupNotNeeded: {
+      payments: { type: Boolean, default: false },
+      messaging: { type: Boolean, default: false },
+    },
+
     // Milik subscription for this company. Billing itself lives on the linked contract in the provider
     // company (monthly fee + one-off implementation fee); status is derived from that contract's unpaid
     // invoices by services/licenceService.js. plan "none" means not managed — never enforced.

@@ -5,7 +5,7 @@ import { apiError, todayISO } from './pmsFormat';
 
 export const CW  = '#1E3A8A';   // Car Wash navy
 export const CWL = '#EEF2FF';
-export const ACC = '#C8511A';
+export const ACC = '#F85A00';
 
 // ─── Jobs ──────────────────────────────────────────────────────────────────────
 
