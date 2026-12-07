@@ -7,16 +7,10 @@ import {
   FaMoon,
   FaSun,
 } from "react-icons/fa";
-import { useNavigate } from "react-router-dom";
-import { clearAuth } from "../../redux/authSlice";
-import { logoutUser } from "../../redux/apiCalls";
-import { clearCompanyState } from "../../redux/companiesRedux";
-import { clearClientSessionStorage } from "../../utils/sessionCleanup";
+import { signOut } from "../../redux/apiCalls";
 import { confirmLeave, dirtyPaths } from "../../utils/unsavedChanges";
 import { selectCurrentUser } from "../../redux/selectors";
 import CompanySwitcher from "../common/CompanySwitcher";
-
-const POST_LOGOUT_LANDING_KEY = "milik_post_logout_landing";
 
 const initialsFromName = (value = "") =>
   String(value)
@@ -55,7 +49,6 @@ const CompanyAvatar = ({ logo, name, darkMode, size = "h-11 w-11" }) => {
 
 const Navbar = React.memo(({ setSidebarOpen, darkMode, setDarkMode }) => {
   const dispatch = useDispatch();
-  const navigate = useNavigate();
   const currentUser = useSelector(selectCurrentUser);
 
   const userName = currentUser
@@ -63,21 +56,7 @@ const Navbar = React.memo(({ setSidebarOpen, darkMode, setDarkMode }) => {
     : "User";
   const handleLogout = async () => {
     if (!(await confirmLeave(dirtyPaths()))) return;
-    try {
-      await dispatch(logoutUser());
-    } catch {
-      clearClientSessionStorage();
-      dispatch(clearAuth());
-      dispatch(clearCompanyState());
-    }
-
-    try {
-      sessionStorage.setItem(POST_LOGOUT_LANDING_KEY, "dashboard");
-    } catch {
-      // Ignore storage write failures and continue redirect.
-    }
-
-    navigate("/login", { replace: true });
+    dispatch(signOut());
   };
 
   return (

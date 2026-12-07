@@ -7,10 +7,10 @@ import {
   FaUserTie, FaCity, FaChevronRight, FaTimes,
 } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { selectCurrentUser, selectCurrentCompany } from "../../redux/selectors";
 import { toast } from "react-toastify";
-import { clearClientSessionStorage } from "../../utils/sessionCleanup";
+import { signOut } from "../../redux/apiCalls";
 import { confirmLeave, dirtyPaths } from "../../utils/unsavedChanges";
 import { getCompanyOperatingModeLabel, isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { isModuleVisibleToUser } from "../../utils/moduleVisibility";
@@ -138,13 +138,13 @@ const StartMenu = ({ variant = "floating" }) => {
     return items;
   }, [isSystemAdmin]);
 
+  const dispatch = useDispatch();
   const go = useCallback((path) => { setOpen(false); navigate(path); }, [navigate]);
 
   const onSignOut = async () => {
     setOpen(false);
     if (!(await confirmLeave(dirtyPaths()))) return;
-    clearClientSessionStorage();
-    window.location.replace("/login");
+    dispatch(signOut());
   };
 
   const handleModuleClick = useCallback((item) => {

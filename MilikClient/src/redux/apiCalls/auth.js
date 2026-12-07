@@ -13,6 +13,7 @@ import {
   getCurrentUserStart,
   getCurrentUserSuccess,
   getCurrentUserFailure,
+  clearAuth,
 } from "../authSlice";
 
 import {
@@ -242,6 +243,25 @@ export const logoutUser = () => async (dispatch) => {
     dispatch(logoutFailure());
     throw err;
   }
+};
+
+const POST_LOGOUT_LANDING_KEY = "milik_post_logout_landing";
+
+/**
+ * Signing out, from any button: the server ends the session (both tokens), the browser forgets it,
+ * and the login page is a fresh page load — so the next sign-in always runs the latest deployed app
+ * and nothing of the last session stays in memory.
+ */
+export const signOut = () => async (dispatch) => {
+  try {
+    await dispatch(logoutUser());
+  } catch {
+    clearClientSessionStorage();
+    dispatch(clearAuth());
+    dispatch(clearCompanyState());
+  }
+  try { sessionStorage.setItem(POST_LOGOUT_LANDING_KEY, "dashboard"); } catch { /* storage blocked */ }
+  window.location.replace("/login");
 };
 
 export const getCurrentUser = () => async (dispatch) => {

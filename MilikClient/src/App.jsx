@@ -7,6 +7,7 @@ import { initializeAuth, tokenRefreshed, logoutSuccess } from "./redux/authSlice
 import { getAccessibleCompanies, refreshAccessToken } from "./redux/apiCalls";
 import { refreshCompanySettings } from "./redux/companySettingsRedux";
 import useInactivityLogout from "./hooks/useInactivityLogout";
+import useAppUpdate from "./hooks/useAppUpdate";
 import { clearClientSessionStorage } from "./utils/sessionCleanup";
 import { hasSessionTimedOut, getLastActivityAt, SIGNOUT_BROADCAST_KEY } from "./utils/sessionTimeout";
 import "./App.css";
@@ -554,6 +555,7 @@ const PUBLIC_TITLE_PATHS = new Set(["/", "/login", "/property-management", "/car
 
 function AppDocumentTitleGuard() {
   const location = useLocation();
+  useAppUpdate(); // a tab left open across a deploy moves to the new build at its next page change
 
   useEffect(() => {
     // Only reset to "MILIK" for authenticated app routes.

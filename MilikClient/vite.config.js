@@ -2,8 +2,23 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import tailwindcss from "@tailwindcss/vite";
 
+// One id per build. The app carries it, and version.json publishes the newest one, so a tab left
+// open across a deploy can tell it is out of date (hooks/useAppUpdate.js).
+const BUILD_ID = new Date().toISOString();
+const buildVersionFile = () => ({
+  name: "milik-build-version",
+  apply: "build",
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ build: BUILD_ID }) });
+  },
+});
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), buildVersionFile()],
+
+  define: {
+    "import.meta.env.VITE_APP_BUILD": JSON.stringify(BUILD_ID),
+  },
 
   server: {
     proxy: {
