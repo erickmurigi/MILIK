@@ -507,9 +507,11 @@ const getPreparedStatementColumnValue = (row = {}, key = '', phase = 'invoiced')
 const paidCellDisplay = (val, isVacant, isNoBill) => {
   if (isVacant || isNoBill) return { text: "—", cls: "text-slate-300" };
   const n = Number(val || 0);
-  return n > 0.005
-    ? { text: compactAmount(n), cls: "text-slate-800 font-medium" }
-    : { text: "—", cls: "text-slate-300" };
+  if (n > 0.005) return { text: compactAmount(n), cls: "text-slate-800 font-medium" };
+  // Negative = a receipt passed on in an earlier statement was reversed this period and taken back
+  // (net of any new receipts). Showing "—" hid it and made the row look unpaid.
+  if (n < -0.005) return { text: `−${compactAmount(Math.abs(n))}`, cls: "text-amber-700 font-semibold", title: "Net of a receipt reversed this period after an earlier statement passed it on" };
+  return { text: "—", cls: "text-slate-300" };
 };
 
 const _TODAY = new Date();
@@ -2059,18 +2061,18 @@ const Statements = () => {
                                 );
                               })}
                               {/* ── PAID block ── */}
-                              <td className={`border-l border-slate-100 px-2 py-0.5 text-right text-[11px] ${paidRentCell.cls}`}>{paidRentCell.text}</td>
+                              <td className={`border-l border-slate-100 px-2 py-0.5 text-right text-[11px] ${paidRentCell.cls}`} title={paidRentCell.title}>{paidRentCell.text}</td>
                               {hasInvoiceVatColumn && (
-                                <td className={`px-2 py-0.5 text-right text-[11px] ${paidTaxCell.cls}`}>{paidTaxCell.text}</td>
+                                <td className={`px-2 py-0.5 text-right text-[11px] ${paidTaxCell.cls}`} title={paidTaxCell.title}>{paidTaxCell.text}</td>
                               )}
                               {statementColumns.map((column) => {
                                 const padVal = paidCellDisplay(getPreparedStatementColumnValue(row, column.key, "paid"), isVacant, isNoBill);
                                 return (
-                                  <td key={`paid-${row.unitId || row.unitNumber || "row"}-${column.key}`} className={`px-2 py-0.5 text-right text-[11px] ${padVal.cls}`}>{padVal.text}</td>
+                                  <td key={`paid-${row.unitId || row.unitNumber || "row"}-${column.key}`} className={`px-2 py-0.5 text-right text-[11px] ${padVal.cls}`} title={padVal.title}>{padVal.text}</td>
                                 );
                               })}
                               {/* Total Paid */}
-                              <td className={`border-l border-slate-100 px-2 py-0.5 text-right text-[11px] font-semibold ${totalPaidCell.cls}`}>{totalPaidCell.text}</td>
+                              <td className={`border-l border-slate-100 px-2 py-0.5 text-right text-[11px] font-semibold ${totalPaidCell.cls}`} title={totalPaidCell.title}>{totalPaidCell.text}</td>
                               {/* Bal C/F — positive = arrears (red), negative = credit (green) */}
                               <td className={`px-2 py-0.5 text-right text-[11px] ${balCls}`}>
                                 {isVacant ? "—" : compactAmount(closingBal)}

@@ -3181,7 +3181,7 @@ export const getRentalAgedAnalysisReport = async (req, res, next) => {
     // on just those. The pipeline still computes the balance itself, so the result is exactly the same.
     const [paidRows, invoiceAmounts] = await Promise.all([
       RentPayment.aggregate([
-        { $match: { business: businessOid, isReversed: { $ne: true }, isCancelled: { $ne: true } } },
+        { $match: { business: businessOid, isReversed: { $ne: true }, isCancelled: { $ne: true }, reversalOf: null } },
         { $project: { allocations: { invoice: 1, appliedAmount: 1 } } },
         { $unwind: "$allocations" },
         { $group: { _id: "$allocations.invoice", paid: { $sum: { $ifNull: ["$allocations.appliedAmount", 0] } } } },
@@ -3225,6 +3225,8 @@ export const getRentalAgedAnalysisReport = async (req, res, next) => {
                       $and: [
                         { $ne: [{ $ifNull: ["$$this.isReversed", false] }, true] },
                         { $ne: [{ $ifNull: ["$$this.isCancelled", false] }, true] },
+                        // reversal entries repeat the reversed receipt's allocations — not payments
+                        { $eq: [{ $ifNull: ["$$this.reversalOf", null] }, null] },
                       ],
                     },
                   },

@@ -63,6 +63,7 @@ const buildSettlementPayload = async ({ tenant, unit, property }) => {
       isConfirmed: true,
       isCancelled: { $ne: true },
       isReversed: { $ne: true },
+      reversalOf: null,
     })
       .select("_id receiptNumber amount paymentDate description")
       .sort({ paymentDate: 1, createdAt: 1 })

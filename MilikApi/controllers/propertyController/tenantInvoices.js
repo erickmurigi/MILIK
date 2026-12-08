@@ -4971,13 +4971,20 @@ export const deleteTenantInvoice = async (req, res, next) => {
       "allocations.appliedAmount": { $gt: 0 },
       isCancelled: { $ne: true },
       isReversed: { $ne: true },
-    }).select("_id referenceNumber").lean();
+      // a reversal entry repeats the reversed receipt's allocations; it isn't money on the invoice
+      reversalOf: null,
+    }).select("_id referenceNumber receiptNumber isConfirmed tenant").populate("tenant", "name").lean();
 
     if (blockingAllocation) {
+      const label = blockingAllocation.receiptNumber || blockingAllocation.referenceNumber || blockingAllocation._id;
+      const who = blockingAllocation.tenant?.name ? ` (${blockingAllocation.tenant.name})` : "";
+      // a pending receipt isn't in the Receipts list's default Active view — say so, or nobody can find it
       return next(
         createError(
           400,
-          `Receipt ${blockingAllocation.referenceNumber || blockingAllocation._id} has allocated money to this invoice. Reallocate or reverse that receipt before deleting it.`
+          blockingAllocation.isConfirmed
+            ? `Receipt ${label}${who} has allocated money to this invoice. Reallocate or reverse that receipt before deleting it.`
+            : `Pending receipt ${label}${who} is allocated to this invoice. Find it under Receipts → Pending, then remove the allocation or delete the receipt before deleting this invoice.`
         )
       );
     }

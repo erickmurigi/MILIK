@@ -34,7 +34,9 @@ export const computeTenantDepositPositions = async (businessId, tenantIds = []) 
 
   const business = toObjectId(businessId);
   const tenant = { $in: ids.map(toObjectId) };
-  const confirmedReceipts = { business, tenant, isConfirmed: true, isCancelled: { $ne: true }, isReversed: { $ne: true } };
+  // reversalOf: null — a reversal entry copies the original receipt's allocations as positive figures, so
+  // counting it would add a reversed deposit back as "collected" instead of taking it away.
+  const confirmedReceipts = { business, tenant, isConfirmed: true, isCancelled: { $ne: true }, isReversed: { $ne: true }, reversalOf: null };
 
   const [collectedRows, appliedRows, legacyAppliedRows, refundedRows, tenantDocs] = await Promise.all([
     RentPayment.aggregate([
