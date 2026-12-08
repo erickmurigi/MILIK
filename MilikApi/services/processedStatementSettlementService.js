@@ -44,13 +44,24 @@ const buildPositiveStatementStatus = ({ statement, amountPaid }) => {
   return { status: "part_paid", balanceDue };
 };
 
+// Vouchers and statements name payment methods differently: a voucher says "mobile_money" where a
+// statement says "mpesa", and the statement only accepts its own list. Copying the voucher's word
+// straight across made every M-Pesa landlord payment fail validation on save, AFTER the voucher and
+// GL legs were posted, so the user saw an error and paid again.
+const STATEMENT_METHODS = new Set(["bank_transfer", "cash", "cheque", "mpesa", "paypal", "pesapal"]);
+export const toStatementPaymentMethod = (method) => {
+  const m = String(method || "").toLowerCase();
+  if (m === "mobile_money" || m === "m-pesa" || m === "m_pesa") return "mpesa";
+  return STATEMENT_METHODS.has(m) ? m : null;
+};
+
 const mapVoucherToHistoryRow = (voucher) => ({
   amount: round2(voucher?.amount || 0),
   paymentDate: normalizeDate(voucher?.paidDate || voucher?.paidAt || voucher?.approvedAt || voucher?.createdAt, new Date()),
   // The voucher's own paymentMethod/reference — not voucherNo, which is just this system's
   // internal sequential id and carries none of the real-world payment evidence (bank transfer
   // ref, M-Pesa code, cheque number) the user actually typed in when recording the payment.
-  paymentMethod: voucher?.paymentMethod || null,
+  paymentMethod: toStatementPaymentMethod(voucher?.paymentMethod),
   paymentReference: voucher?.reference || voucher?.voucherNo || null,
   notes: voucher?.narration || null,
   createdBy: voucher?.paidBy || voucher?.approvedBy || null,

@@ -684,16 +684,27 @@ export const payLandlord = withStatementLock(async (req, res, next) => {
       String(cashbookAccount._id),
     ]);
 
-    const syncResult = await syncProcessedStatementSettlementState({
-      statementDocument: statement,
-      statementId: statement._id,
-      businessId: statement.business,
-    });
-    const syncedStatement = syncResult?.statement || statement;
+    // The payment is posted at this point. If refreshing the statement's paid status fails, say so
+    // without reporting the payment itself as failed: an error here made users pay again, recording
+    // the same landlord payment two or three times.
+    let syncedStatement = statement;
+    let warning = null;
+    try {
+      const syncResult = await syncProcessedStatementSettlementState({
+        statementDocument: statement,
+        statementId: statement._id,
+        businessId: statement.business,
+      });
+      syncedStatement = syncResult?.statement || statement;
+    } catch (syncError) {
+      console.error(`[landlord-payment] ${voucherNo} posted, statement ${statement._id} status refresh failed:`, syncError?.message);
+      warning = `Payment ${voucherNo} was recorded, but the statement's paid status could not be refreshed. Do not pay again; refresh the page.`;
+    }
 
     res.status(200).json({
       success: true,
-      message: "Payment recorded successfully",
+      message: warning || "Payment recorded successfully",
+      warning,
       data: {
         statement: syncedStatement,
         voucher,
