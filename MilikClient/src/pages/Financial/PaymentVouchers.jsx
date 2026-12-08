@@ -194,11 +194,15 @@ const PaymentVouchers = () => {
       .map((c) => ({ ...c, label: isLandlordWorkspace ? c.landlordLabel : c.label })),
     [hasPMS, hasPropertySale, isLandlordWorkspace]
   );
-  const canCreateVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "create", "accounts");
-  const canUpdateVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "update", "accounts");
+  // Vouchers have one right for create / edit / delete: "process" ("Create / post payment vouchers"),
+  // exactly what the server checks (routes/propertyRoutes/paymentVouchers.js). Asking for create/update/
+  // delete — which don't exist for vouchers — hid these buttons from everyone but Full-access users.
+  const canProcessVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "process", "accounts");
+  const canCreateVoucher = canProcessVoucher;
+  const canUpdateVoucher = canProcessVoucher;
   const canApproveVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "approve", "accounts");
   const canReverseVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "reverse", "accounts");
-  const canDeleteVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "delete", "accounts");
+  const canDeleteVoucher = canProcessVoucher;
   const approvalBlock = useApprovalGuard();
 
   const voucherDraftKey = buildScopedDraftKey({
