@@ -80,7 +80,7 @@ const CarWashPayments = () => {
   const queryClient   = useQueryClient();
   const currentCompany = useSelector(selectCurrentCompany);
   const isConsolidated = !getActiveBranchId();
-  const canReconcile   = useCarWashPermission("carwash-payments", "reconcile");
+  const canReconcile   = useCarWashPermission("carwash-payments", "record") // server: PATCH /:id/reconciliation needs carwash-payments.record;
   const isDesktop       = useIsDesktop();
 
   const [filters,        setFilters]        = useTabState("/carwash/payments:filters", defaultFilters);

@@ -218,21 +218,21 @@ const MeterReadings = () => {
     currentUser || {},
     currentCompany,
     "meterReadings",
-    "update",
+    "create", // server uses meterReadings.create for create, edit, delete, void and bill
     "propertyManagement"
   );
   const canDeleteReading = hasCompanyPermission(
     currentUser || {},
     currentCompany,
     "meterReadings",
-    "delete",
+    "create", // server uses meterReadings.create for create, edit, delete, void and bill
     "propertyManagement"
   );
   const canProcessReading = hasCompanyPermission(
     currentUser || {},
     currentCompany,
     "meterReadings",
-    "process",
+    "create", // server uses meterReadings.create for create, edit, delete, void and bill
     "propertyManagement"
   );
 

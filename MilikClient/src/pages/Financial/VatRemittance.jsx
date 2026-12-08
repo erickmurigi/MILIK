@@ -126,8 +126,8 @@ export default function VatRemittance() {
   const company     = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
 
-  const canProcess = hasCompanyPermission(currentUser, company, "financialReports", "process", "accounts");
-  const canReverse = hasCompanyPermission(currentUser, company, "financialReports", "reverse", "accounts");
+  const canProcess = hasCompanyPermission(currentUser, company, "taxRemittance", "process", "accounts");
+  const canReverse = hasCompanyPermission(currentUser, company, "taxRemittance", "reverse", "accounts");
   const confirm = useConfirm();
 
   const now = new Date();

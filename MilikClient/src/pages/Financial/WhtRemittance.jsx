@@ -115,8 +115,8 @@ export default function WhtRemittance() {
   const currentUser = useSelector(selectCurrentUser);
   const confirm = useConfirm();
 
-  const canProcess = hasCompanyPermission(currentUser, company, "financialReports", "process", "accounts");
-  const canReverse = hasCompanyPermission(currentUser, company, "financialReports", "reverse", "accounts");
+  const canProcess = hasCompanyPermission(currentUser, company, "taxRemittance", "process", "accounts");
+  const canReverse = hasCompanyPermission(currentUser, company, "taxRemittance", "reverse", "accounts");
 
   const now = new Date();
   const [year,  setYear]  = useTabState("/accounts/wht-remittance:year",  now.getFullYear());

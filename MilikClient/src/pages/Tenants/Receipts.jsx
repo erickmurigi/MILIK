@@ -318,11 +318,13 @@ const Receipts = ({ viewMode = "tenant" }) => {
     canMoveReceiptToPrepayment,
   } = useMemo(() => ({
     canCreateReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "create", "propertyManagement"),
-    canProcessReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "process", "propertyManagement"),
+    // confirm / unconfirm and edit all need "receipts.create" on the server (routes/propertyRoutes/rentPayments.js);
+    // asking for process/update — which receipts don't have — hid these buttons from everyone but Full-access users
+    canProcessReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "create", "propertyManagement"),
     canReverseReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "reverse", "propertyManagement"),
     canDeleteReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "delete", "propertyManagement"),
     canExportReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "export", "propertyManagement"),
-    canUpdateReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "update", "propertyManagement"),
+    canUpdateReceipt: hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "create", "propertyManagement"),
     // Reallocating a receipt's invoice lines (and separately, moving it to unapplied/prepayment)
     // are admin-grade, money-moving actions — gated on their own granted rights, not just whoever
     // can view/record a receipt. System admins always pass, same as everywhere else in this page.
