@@ -6,7 +6,7 @@ import Unit from '../../models/Unit.js';
 import Tenant from '../../models/Tenant.js';
 import TenantInvoice from '../../models/TenantInvoice.js';
 import RentPayment from '../../models/RentPayment.js';
-import { getFieldOfficerPropertyIds } from '../../utils/fieldOfficerScope.js';
+import { getPropertyScope } from '../../utils/propertyScope.js';
 import { resolveBusinessId } from '../../utils/requestContext.js';
 import { createError } from '../../utils/error.js';
 
@@ -407,7 +407,7 @@ export const getZoneVacancyReport = async (req, res, next) => {
     const companyId = resolveBusinessId(req);
     if (!companyId) return next(createError(400, 'Company context required'));
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     const foSet = foPropertyIds !== null ? new Set(foPropertyIds.map(String)) : null;
 
     const [zones, properties, allUnits] = await Promise.all([

@@ -1,8 +1,15 @@
 import express from "express";
 import { listLandlordPayments, payLandlord, recordRecoveryFromLandlord, postCommission } from "../../controllers/propertyController/landlordPaymentController.js";
 import { requireCompanyPermission, verifyUser } from "../../controllers/verifyToken.js";
+import ProcessedStatement from "../../models/ProcessedStatement.js";
+import { scopeWrites, enforceBodyIdsScope } from "../../utils/propertyScope.js";
 
 const router = express.Router();
+
+// Property-level access: paying/recovering/commission against a statement of a property outside the
+// caller's scope is a 404.
+router.use(scopeWrites);
+router.use(enforceBodyIdsScope(ProcessedStatement, ["statementId"], "Statement"));
 
 const canProcessCommission = requireCompanyPermission("commissions", "process", "propertyManagement");
 const canViewPayments = requireCompanyPermission("landlordPayments", "view", "accounts");

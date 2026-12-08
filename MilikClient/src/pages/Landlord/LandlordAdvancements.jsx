@@ -39,6 +39,7 @@ import {
 } from "../../redux/apiCalls";
 import { getProperties } from "../../redux/propertyRedux";
 import { selectCurrentCompany, selectCurrentUser, selectAllLandlords } from "../../redux/selectors";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 import { hasCompanyPermission } from "../../utils/permissions";
 
 const money = (value) =>
@@ -114,6 +115,7 @@ const LandlordAdvancements = () => {
   const dispatch = useDispatch();
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
+  const approvalBlock = useApprovalGuard();
   const landlords = useSelector(selectAllLandlords);
   const { propertiesLoaded, landlordsLoaded } = useEntityCache(currentCompany?._id);
 
@@ -310,6 +312,9 @@ const LandlordAdvancements = () => {
 
   const buildRowActions = useCallback((row) => {
     const actions = [];
+    // maker-checker: the preparer can't approve, nor disburse one nobody has approved yet (that approves it on the way)
+    const selfBlock = approvalBlock([row.createdBy, row.submittedBy], "landlord advance");
+    const disburseBlock = row.approvedBy ? "" : selfBlock;
 
     if (["draft", "rejected"].includes(row.status)) {
       actions.push(
@@ -318,7 +323,7 @@ const LandlordAdvancements = () => {
         </button>
       );
       actions.push(
-        <button key="approve" onClick={() => handleStatus(row, "approved", "Landlord advance approved")} className={ACTION_BTN}>
+        <button key="approve" disabled={!!selfBlock} title={selfBlock || undefined} onClick={() => handleStatus(row, "approved", "Landlord advance approved")} className={`${ACTION_BTN} disabled:cursor-not-allowed disabled:opacity-40`}>
           <FaCheck size={10} /> Approve
         </button>
       );
@@ -326,7 +331,7 @@ const LandlordAdvancements = () => {
 
     if (["submitted", "approved", "draft"].includes(row.status)) {
       actions.push(
-        <button key="disburse" onClick={() => handleStatus(row, "disbursed", "Landlord advance disbursed")} className={ACTION_BTN}>
+        <button key="disburse" disabled={!!disburseBlock} title={disburseBlock || undefined} onClick={() => handleStatus(row, "disbursed", "Landlord advance disbursed")} className={`${ACTION_BTN} disabled:cursor-not-allowed disabled:opacity-40`}>
           <FaMoneyBillWave size={10} /> Disburse
         </button>
       );
@@ -395,7 +400,7 @@ const LandlordAdvancements = () => {
     );
 
     return actions;
-  }, [canWrite, handleStatus, openRecoveryModal, handleDelete, openEdit]);
+  }, [canWrite, handleStatus, openRecoveryModal, handleDelete, openEdit, approvalBlock]);
 
   const renderAdvancementRow = useCallback((row) => {
     const landlordLabel = row?.landlord?.landlordName || [row?.landlord?.firstName, row?.landlord?.lastName].filter(Boolean).join(" ") || row?.landlord?.email || "Landlord";

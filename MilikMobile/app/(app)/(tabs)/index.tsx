@@ -1,14 +1,14 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, StatusBar, Image,
+  Pressable, StatusBar, Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../../redux/store';
-import { Colors } from '../../../constants/colors';
+import { theme } from '../../../constants/theme';
 import api from '../../../services/api';
 
 type Module = {
@@ -16,7 +16,6 @@ type Module = {
   label:    string;
   subtitle: string;
   icon:     string;
-  color:    string;
   route:    string;
   // optional: which companyModules value enables this
   moduleKey?: string;
@@ -28,7 +27,6 @@ const ALL_MODULES: Module[] = [
     label:     'Property Management',
     subtitle:  'Tenants · Invoices · Maintenance',
     icon:      'business-outline',
-    color:     '#0B3B2E',
     route:     '/pms',
     moduleKey: 'propertyManagement',
   },
@@ -37,7 +35,6 @@ const ALL_MODULES: Module[] = [
     label:     'Car Wash',
     subtitle:  'Jobs · Payments · Queue',
     icon:      'car-outline',
-    color:     '#1E3A8A',
     route:     '/carwash',
     moduleKey: 'carwash',
   },
@@ -46,7 +43,6 @@ const ALL_MODULES: Module[] = [
     label:     'Accounting',
     subtitle:  'Journals · Vouchers · Reports',
     icon:      'calculator-outline',
-    color:     '#064E3B',
     route:     '/accounting',
     moduleKey: 'accounts',
   },
@@ -55,7 +51,6 @@ const ALL_MODULES: Module[] = [
     label:     'Property Sales',
     subtitle:  'Leads · Deals · Payments',
     icon:      'home-outline',
-    color:     '#7C2D12',
     route:     '/sales',
     moduleKey: 'propertySale',
   },
@@ -64,7 +59,6 @@ const ALL_MODULES: Module[] = [
     label:     'Human Resources',
     subtitle:  'Employees · Leave · Attendance',
     icon:      'people-circle-outline',
-    color:     '#4C1D95',
     route:     '/hr',
     moduleKey: 'hr',
   },
@@ -73,7 +67,6 @@ const ALL_MODULES: Module[] = [
     label:     'Inventory',
     subtitle:  'Products · Stock · POS',
     icon:      'cube-outline',
-    color:     '#92400E',
     route:     '/inventory',
     moduleKey: 'inventory',
   },
@@ -115,145 +108,92 @@ export default function ModulesHomeScreen() {
     return 'Good evening';
   };
 
+  const firstName = String(user?.otherNames || user?.surname || user?.name || '').trim().split(' ')[0];
+
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <StatusBar barStyle="dark-content" backgroundColor={Colors.background} />
+    <View style={styles.safe}>
+      <StatusBar barStyle="light-content" backgroundColor={theme.color.primary} />
 
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <Text style={styles.greeting}>{greeting()},</Text>
-            <Text style={styles.userName} numberOfLines={1}>
-              {user?.surname?.split(' ')[0] || user?.name?.split(' ')[0] || 'there'}
-            </Text>
-            <Text style={styles.companyName} numberOfLines={1}>
-              {company?.companyName || 'Milik'}
-            </Text>
+      {/* Brand band — the green bar carries identity, like the web navbar */}
+      <SafeAreaView edges={['top']} style={styles.band}>
+        <View style={styles.bandRow}>
+          <View style={styles.logoBox}>
+            {logoUrl
+              ? <Image source={{ uri: logoUrl }} style={styles.logo} resizeMode="contain" />
+              : <Text style={styles.logoInitial}>{String(company?.companyName || 'M').charAt(0).toUpperCase()}</Text>}
           </View>
-          <View style={styles.headerRight}>
-            {logoUrl && (
-              <Image source={{ uri: logoUrl }} style={styles.companyLogo} resizeMode="contain" />
-            )}
-            <TouchableOpacity style={styles.notifBtn} onPress={() => router.push('/notifications' as any)}>
-              <Ionicons name="notifications-outline" size={22} color={Colors.text} />
-              {unread > 0 ? <View style={styles.notifDot} /> : null}
-            </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.company} numberOfLines={1}>{company?.companyName || 'Milik'}</Text>
+            <Text style={styles.greeting} numberOfLines={1}>{greeting()}{firstName ? `, ${firstName}` : ''}</Text>
           </View>
+          <Pressable
+            style={({ pressed }) => [styles.bell, pressed && { backgroundColor: 'rgba(255,255,255,0.16)' }]}
+            onPress={() => router.push('/notifications' as any)}
+            accessibilityLabel={unread > 0 ? `Alerts, ${unread} unread` : 'Alerts'}
+          >
+            <Ionicons name="notifications-outline" size={21} color="#fff" />
+            {unread > 0 ? (
+              <View style={styles.badge}><Text style={styles.badgeTxt}>{unread > 99 ? '99+' : unread}</Text></View>
+            ) : null}
+          </Pressable>
         </View>
+      </SafeAreaView>
 
-        {/* Section label */}
-        <Text style={styles.sectionLabel}>YOUR MODULES</Text>
-
-        {/* Module grid */}
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <Text style={styles.sectionLabel}>Your modules</Text>
         <View style={styles.grid}>
           {visibleModules.map((mod) => (
-            <TouchableOpacity
+            <Pressable
               key={mod.key}
-              style={[styles.tile, { backgroundColor: mod.color }]}
+              style={({ pressed }) => [styles.tile, pressed && styles.tilePressed]}
               onPress={() => router.push(mod.route as any)}
-              activeOpacity={0.82}
+              accessibilityRole="button"
+              accessibilityLabel={mod.label}
             >
               <View style={styles.tileIcon}>
-                <Ionicons name={mod.icon as any} size={28} color="rgba(255,255,255,0.9)" />
+                <Ionicons name={mod.icon as any} size={21} color="#fff" />
               </View>
-              <Text style={styles.tileLabel}>{mod.label}</Text>
-              <Text style={styles.tileSub}>{mod.subtitle}</Text>
-              <View style={styles.tileArrow}>
-                <Ionicons name="arrow-forward" size={14} color="rgba(255,255,255,0.6)" />
+              <Text style={styles.tileLabel} numberOfLines={2}>{mod.label}</Text>
+              <Text style={styles.tileSub} numberOfLines={2}>{mod.subtitle}</Text>
+              <View style={styles.tileFoot}>
+                <Text style={styles.tileOpen}>Open</Text>
+                <Ionicons name="arrow-forward" size={13} color={theme.color.accent} />
               </View>
-            </TouchableOpacity>
+            </Pressable>
           ))}
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
+const { color, radius, space } = theme;
+
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 20, paddingBottom: 40 },
+  safe:   { flex: 1, backgroundColor: color.background },
+  band:   { backgroundColor: color.primary },
+  bandRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.lg },
+  logoBox: { width: 42, height: 42, borderRadius: radius.md, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  logo:    { width: 36, height: 36 },
+  logoInitial: { fontSize: 18, fontWeight: '800', color: color.primary },
+  company:  { fontSize: 17, fontWeight: '800', color: '#fff', letterSpacing: -0.2 },
+  greeting: { fontSize: 12.5, color: 'rgba(255,255,255,0.72)', marginTop: 1, fontWeight: '500' },
+  bell:     { width: 40, height: 40, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  badge:    { position: 'absolute', top: 3, right: 1, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: radius.sm, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: color.primary },
+  badgeTxt: { fontSize: 9.5, fontWeight: '800', color: '#fff' },
 
-  header: {
-    flexDirection:  'row',
-    alignItems:     'flex-start',
-    justifyContent: 'space-between',
-    marginBottom:   28,
-  },
-  headerLeft:  { flex: 1, marginRight: 12 },
-  greeting:    { fontSize: 13, color: Colors.textMuted, fontWeight: '500' },
-  userName:    { fontSize: 26, fontWeight: '900', color: Colors.text, marginTop: 2 },
-  companyName: { fontSize: 13, color: Colors.textSecondary, marginTop: 2, fontWeight: '500' },
-
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  companyLogo: { width: 40, height: 40, borderRadius: 10, backgroundColor: Colors.white },
-  notifBtn: {
-    width: 44, height: 44,
-    borderRadius: 22,
-    backgroundColor: Colors.white,
-    borderWidth: 1.5, borderColor: Colors.border,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  notifDot: {
-    position: 'absolute', top: 10, right: 10,
-    width: 8, height: 8,
-    borderRadius: 4,
-    backgroundColor: Colors.danger,
-    borderWidth: 1.5, borderColor: Colors.white,
-  },
-
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    color: Colors.textMuted,
-    marginBottom: 14,
-  },
-
-  grid: {
-    flexDirection: 'row',
-    flexWrap:      'wrap',
-    gap:           14,
-  },
-
+  scroll:       { padding: space.lg, paddingBottom: 40 },
+  sectionLabel: { ...theme.type.overline, marginBottom: space.md, marginTop: space.xs },
+  grid:         { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: space.md },
   tile: {
-    width:        '47%',
-    borderRadius: 20,
-    padding:      18,
-    minHeight:    160,
-    justifyContent: 'space-between',
-    // subtle shadow
-    shadowColor:   '#000',
-    shadowOffset:  { width: 0, height: 4 },
-    shadowOpacity: 0.18,
-    shadowRadius:  12,
-    elevation:     6,
+    width: '48%', minHeight: 150, padding: space.lg, gap: 4,
+    backgroundColor: color.surface, borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: color.border,
   },
-
-  tileIcon: {
-    width: 48, height: 48,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    alignItems: 'center', justifyContent: 'center',
-    marginBottom: 8,
-  },
-  tileLabel: {
-    fontSize:   15,
-    fontWeight: '800',
-    color:      '#FFFFFF',
-    lineHeight: 20,
-  },
-  tileSub: {
-    fontSize:   10,
-    color:      'rgba(255,255,255,0.6)',
-    marginTop:  4,
-    lineHeight: 14,
-  },
-  tileArrow: {
-    alignSelf:   'flex-end',
-    marginTop:   8,
-  },
+  tilePressed: { backgroundColor: color.pressed, borderColor: '#C9DDD3' },
+  tileIcon:  { width: 40, height: 40, borderRadius: radius.md, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', marginBottom: space.sm },
+  tileLabel: { fontSize: 15, fontWeight: '700', color: color.text, lineHeight: 20 },
+  tileSub:   { fontSize: 11.5, color: color.textMuted, lineHeight: 16 },
+  tileFoot:  { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 'auto', paddingTop: space.sm },
+  tileOpen:  { fontSize: 12, fontWeight: '700', color: color.accent },
 });

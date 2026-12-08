@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Children, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../../../services/api';
 import MilikLoader from '../../../../../../components/ui/MilikLoader';
-import { ErrorBanner, ErrorState } from '../../../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../../../components/ui/PmsStates';
+import { Screen, SummaryHeader, Section, ListRow, RowSeparator, ErrorState, theme } from '../../../../../../components/milik';
 import { fmtDate, fmtKES } from '../../../../../../utils/pmsFormat';
-import { SBG, SC, refName, saleError } from '../../../../../../utils/sales';
+import { refName, saleError } from '../../../../../../utils/sales';
 
 type Listing = { _id: string; title?: string; listingNumber?: string; askingPrice?: number; status?: string; createdAt?: string };
 type Offer = { _id: string; offerNumber?: string; offerAmount?: number; status?: string; listing?: { title?: string }; buyer?: { fullName?: string } };
@@ -47,107 +47,83 @@ export default function MonthlyDetailScreen() {
 
   useEffect(() => { load('initial'); }, [load]);
 
-  if (loading && !resp && !error) {
-    return <SafeAreaView style={styles.safe} edges={['bottom']}><MilikLoader fullscreen /></SafeAreaView>;
-  }
-  if (error && !resp) {
-    return <SafeAreaView style={styles.safe} edges={['bottom']}><ErrorState message={error} onRetry={() => load('initial')} /></SafeAreaView>;
-  }
+  if (loading && !resp && !error) return <MilikLoader fullscreen />;
+  if (error && !resp) return <Screen><ErrorState message={error} onRetry={() => load('initial')} /></Screen>;
   if (!resp) return null;
 
+  const go = (path: string) => () => router.push(path as any);
+
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <ScrollView contentContainerStyle={styles.scroll} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={SC} />}>
-        {error ? <ErrorBanner message={error} onRetry={() => load('initial')} /> : null}
+    <Screen>
+      <ScrollView contentContainerStyle={styles.scroll} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}>
+        {error ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load('initial')} /></View> : null}
 
-        <View style={styles.hero}>
-          <Text style={styles.heroTitle}>{resp.monthName} {resp.year}</Text>
-          <Text style={styles.heroVal}>{fmtKES(resp.summary.totalRevenue)}</Text>
-          <Text style={styles.heroSub}>{resp.summary.dealsClosed} closed · {resp.summary.payments} payments · {fmtKES(resp.summary.totalCommissions)} commissions</Text>
-        </View>
+        <SummaryHeader
+          overline="Monthly detail"
+          title={`${resp.monthName} ${resp.year}`}
+          amount={fmtKES(resp.summary.totalRevenue)}
+          amountCaption="revenue"
+          meta={[
+            { icon: 'checkmark-done-outline', text: `${resp.summary.dealsClosed} closed` },
+            { icon: 'cash-outline', text: `${resp.summary.payments} payments` },
+            { icon: 'ribbon-outline', text: `${fmtKES(resp.summary.totalCommissions)} commission` },
+          ]}
+        />
 
-        <Text style={styles.sectionLabel}>DEALS ({resp.deals.length})</Text>
-        <View style={styles.card}>
-          {resp.deals.length === 0 ? <Text style={styles.emptyTxt}>None this month.</Text> : resp.deals.map((d, i) => (
-            <TouchableOpacity key={d._id} style={[styles.row, i > 0 && styles.rowBorder]} onPress={() => router.push(`/sales/deals/${d._id}` as any)}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowLabel} numberOfLines={1}>{d.dealNumber} · {refName(d.buyer, 'fullName') || '—'}</Text>
-                <Text style={styles.rowSub} numberOfLines={1}>{d.listing?.title || '—'} · {d.status}</Text>
-              </View>
-              <Text style={styles.rowValue}>{fmtKES(d.agreedPrice)}</Text>
-            </TouchableOpacity>
+        <Group title="Deals" count={resp.deals.length}>
+          {resp.deals.map(d => (
+            <ListRow key={d._id} overline={d.dealNumber} title={refName(d.buyer, 'fullName') || '—'} subtitle={d.listing?.title || null}
+              amount={fmtKES(d.agreedPrice)} status={d.status} onPress={go(`/sales/deals/${d._id}`)} />
           ))}
-        </View>
+        </Group>
 
-        <Text style={styles.sectionLabel}>OFFERS ({resp.offers.length})</Text>
-        <View style={styles.card}>
-          {resp.offers.length === 0 ? <Text style={styles.emptyTxt}>None this month.</Text> : resp.offers.map((o, i) => (
-            <TouchableOpacity key={o._id} style={[styles.row, i > 0 && styles.rowBorder]} onPress={() => router.push(`/sales/offers/${o._id}` as any)}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowLabel} numberOfLines={1}>{o.offerNumber} · {refName(o.buyer, 'fullName') || '—'}</Text>
-                <Text style={styles.rowSub} numberOfLines={1}>{o.listing?.title || '—'} · {o.status}</Text>
-              </View>
-              <Text style={styles.rowValue}>{fmtKES(o.offerAmount)}</Text>
-            </TouchableOpacity>
+        <Group title="Offers" count={resp.offers.length}>
+          {resp.offers.map(o => (
+            <ListRow key={o._id} overline={o.offerNumber} title={refName(o.buyer, 'fullName') || '—'} subtitle={o.listing?.title || null}
+              amount={fmtKES(o.offerAmount)} status={o.status} onPress={go(`/sales/offers/${o._id}`)} />
           ))}
-        </View>
+        </Group>
 
-        <Text style={styles.sectionLabel}>LISTINGS ({resp.listings.length})</Text>
-        <View style={styles.card}>
-          {resp.listings.length === 0 ? <Text style={styles.emptyTxt}>None this month.</Text> : resp.listings.map((l, i) => (
-            <TouchableOpacity key={l._id} style={[styles.row, i > 0 && styles.rowBorder]} onPress={() => router.push(`/sales/listings/${l._id}` as any)}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowLabel} numberOfLines={1}>{l.title || l.listingNumber || '—'}</Text>
-                <Text style={styles.rowSub} numberOfLines={1}>{l.status}</Text>
-              </View>
-              <Text style={styles.rowValue}>{fmtKES(l.askingPrice)}</Text>
-            </TouchableOpacity>
+        <Group title="Listings" count={resp.listings.length}>
+          {resp.listings.map(l => (
+            <ListRow key={l._id} overline={l.title ? l.listingNumber : undefined} title={l.title || l.listingNumber || '—'}
+              amount={fmtKES(l.askingPrice)} status={l.status} onPress={go(`/sales/listings/${l._id}`)} />
           ))}
-        </View>
+        </Group>
 
-        <Text style={styles.sectionLabel}>PAYMENTS ({resp.payments.length})</Text>
-        <View style={styles.card}>
-          {resp.payments.length === 0 ? <Text style={styles.emptyTxt}>None this month.</Text> : resp.payments.map((p, i) => (
-            <View key={p._id} style={[styles.row, i > 0 && styles.rowBorder]}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowLabel} numberOfLines={1}>{p.deal?.dealNumber || '—'} · {refName(p.deal?.buyer, 'fullName') || '—'}</Text>
-                <Text style={styles.rowSub} numberOfLines={1}>{fmtDate(p.paymentDate)}</Text>
-              </View>
-              <Text style={styles.rowValue}>{fmtKES(p.amount)}</Text>
-            </View>
+        <Group title="Payments" count={resp.payments.length}>
+          {resp.payments.map(p => (
+            <ListRow key={p._id} overline={p.deal?.dealNumber} title={refName(p.deal?.buyer, 'fullName') || '—'}
+              meta={fmtDate(p.paymentDate)} amount={fmtKES(p.amount)} />
           ))}
-        </View>
+        </Group>
 
-        <Text style={styles.sectionLabel}>COMMISSIONS ({resp.commissions.length})</Text>
-        <View style={styles.card}>
-          {resp.commissions.length === 0 ? <Text style={styles.emptyTxt}>None this month.</Text> : resp.commissions.map((c, i) => (
-            <View key={c._id} style={[styles.row, i > 0 && styles.rowBorder]}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowLabel} numberOfLines={1}>{refName(c.agent, 'fullName') || '—'}</Text>
-                <Text style={styles.rowSub} numberOfLines={1}>{c.status}</Text>
-              </View>
-              <Text style={styles.rowValue}>{fmtKES(c.commissionAmount)}</Text>
-            </View>
+        <Group title="Commissions" count={resp.commissions.length}>
+          {resp.commissions.map(c => (
+            <ListRow key={c._id} overline={c.commissionNumber} title={refName(c.agent, 'fullName') || '—'}
+              amount={fmtKES(c.commissionAmount)} status={c.status} />
           ))}
-        </View>
+        </Group>
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+/** Section of rows separated by hairlines, with a count and an empty line. */
+function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  const rows = Children.toArray(children);
+  return (
+    <Section title={title} right={<Text style={styles.count}>{count}</Text>} padded={false}>
+      {rows.length === 0 ? <Text style={styles.empty}>None this month.</Text> : rows.map((r, i) => (
+        <View key={i}>{i > 0 ? <RowSeparator /> : null}{r}</View>
+      ))}
+    </Section>
+  );
+}
+
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 10, paddingBottom: 40 },
-  hero: { backgroundColor: SC, borderRadius: 16, padding: 18, gap: 4 },
-  heroTitle: { fontSize: 13, fontWeight: '700', color: 'rgba(255,255,255,0.7)' },
-  heroVal: { fontSize: 24, fontWeight: '900', color: '#fff' },
-  heroSub: { fontSize: 11, color: 'rgba(255,255,255,0.65)' },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8', marginTop: 4 },
-  card: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', overflow: 'hidden' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
-  rowBorder: { borderTopWidth: 1, borderTopColor: '#F1F5F9' },
-  rowLabel: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  rowSub: { fontSize: 11, color: '#94A3B8', marginTop: 2 },
-  rowValue: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
-  emptyTxt: { fontSize: 12, color: '#94A3B8', padding: 14, textAlign: 'center' },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  count:  { fontSize: 12, color: color.textMuted, fontVariant: ['tabular-nums'] },
+  empty:  { fontSize: 13, color: color.textMuted, textAlign: 'center', paddingVertical: space.lg },
 });

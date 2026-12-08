@@ -17,6 +17,7 @@ import { escapeRegex } from "../../utils/escapeRegex.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { claimPaymentReference, releasePaymentReference } from "../../services/paymentReferenceGuard.js";
 import { voucherReferenceKey } from "../../utils/voucherReference.js";
+import { applyPropertyScope } from "../../utils/propertyScope.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -338,7 +339,7 @@ export const getLandlordReceipts = async (req, res, next) => {
       return next(createError(400, "Business context is required to fetch landlord receipts."));
     }
 
-    const filter = buildListFilter(req, businessId);
+    const filter = await applyPropertyScope(req, buildListFilter(req, businessId));
     const { page: pageNum, limit: limitNum, skip } = parsePagination(req, { defaultLimit: 50, maxLimit: 200 });
 
     const [receipts, total] = await Promise.all([

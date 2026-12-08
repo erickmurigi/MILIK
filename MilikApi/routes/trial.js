@@ -54,6 +54,7 @@ router.post("/", async (req, res) => {
     const VALID_MODULES = new Set([
       "property_management", "car_wash", "human_resources", "inventory_pos", "property_sales",
       "client_billing",
+      "legal",
     ]);
     const selectedModules = Array.isArray(payload.modules)
       ? payload.modules.filter((m) => VALID_MODULES.has(String(m).trim()))

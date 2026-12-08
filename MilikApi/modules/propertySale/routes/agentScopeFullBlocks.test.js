@@ -29,14 +29,15 @@ const runGuard = (handle, req) =>
   new Promise((resolve) => Promise.resolve(handle(req, {}, (err) => resolve(err || null))).catch(resolve));
 
 describe("agent scope: full-block routes (Setup, Owners, Advocates, remittances)", () => {
-  it.each(ROUTE_FILES)("%s mounts attachAgentScope and ends its global chain with a scoped-agent block", async (path) => {
+  it.each(ROUTE_FILES)("%s mounts attachAgentScope and follows it with a scoped-agent block", async (path) => {
     const { default: router } = await import(path);
     const globalMiddleware = router.stack.filter((l) => !l.route).map((l) => l.handle);
 
     expect(globalMiddleware).toContain(attachAgentScope);
 
-    const guard = globalMiddleware[globalMiddleware.length - 1];
-    expect(guard).not.toBe(attachAgentScope);
+    // the scoped-agent block comes straight after attachAgentScope (later steps, e.g. a write check, may follow)
+    const guard = globalMiddleware[globalMiddleware.indexOf(attachAgentScope) + 1];
+    expect(guard).toBeTypeOf("function");
 
     const blocked = await runGuard(guard, { saleAgentId: "64b000000000000000000001" });
     expect(blocked?.status).toBe(403);

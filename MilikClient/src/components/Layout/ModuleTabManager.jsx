@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { FaHome, FaTimes, FaCog, FaBuilding, FaCar, FaHandshake, FaUsers, FaBook, FaBoxes, FaSms, FaFileContract } from 'react-icons/fa';
+import { FaHome, FaTimes, FaCog, FaBuilding, FaCar, FaHandshake, FaUsers, FaBook, FaBoxes, FaSms, FaFileContract, FaBalanceScale } from 'react-icons/fa';
 import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
 import { WORKSPACE_IDS, getWorkspaceFromRoute } from '../../utils/workspaceRoutes';
 import { clearTabCacheWhere } from '../../hooks/useTabState';
@@ -22,7 +22,7 @@ const MODULES = {
   },
   [WORKSPACE_IDS.ACCOUNTS]: {
     id: WORKSPACE_IDS.ACCOUNTS,
-    title: 'Financial Accounts',
+    title: 'Accounting',
     route: '/accounts/dashboard',
     icon: <FaBook className="w-4 h-4" />,
     closable: true,
@@ -36,14 +36,14 @@ const MODULES = {
   },
   [WORKSPACE_IDS.INVENTORY]: {
     id: WORKSPACE_IDS.INVENTORY,
-    title: 'Inventory & POS',
+    title: 'Inventory',
     route: '/inventory/dashboard',
     icon: <FaBoxes className="w-4 h-4" />,
     closable: true,
   },
   [WORKSPACE_IDS.CARWASH]: {
     id: WORKSPACE_IDS.CARWASH,
-    title: 'MILIK Car Wash',
+    title: 'Car Wash',
     route: '/carwash/dashboard',
     icon: <FaCar className="w-4 h-4" />,
     closable: true,
@@ -81,6 +81,13 @@ const MODULES = {
     title: 'Contract Management',
     route: '/clients/dashboard',
     icon: <FaFileContract className="w-4 h-4" />,
+    closable: true,
+  },
+  [WORKSPACE_IDS.LEGAL]: {
+    id: WORKSPACE_IDS.LEGAL,
+    title: 'Legal',
+    route: '/legal/dashboard',
+    icon: <FaBalanceScale className="w-4 h-4" />,
     closable: true,
   },
 };

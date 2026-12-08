@@ -3,13 +3,14 @@
 // from PaymentVoucher's (e.g. "check" not "cheque", no "other") — reusing that file's constant
 // verbatim would silently send an invalid value.
 
-export type StatusCfg = { bg: string; color: string; label: string };
+export type { StatusCfg } from './theme';
+import { statusCfg, type StatusCfg } from './theme';
 
 // Mirrors LandlordReceiptSchema.status.
 export const RECEIPT_STATUS_CFG: Record<string, StatusCfg> = {
-  draft:    { bg: '#F1F5F9', color: '#64748B', label: 'Draft'    },
-  posted:   { bg: '#D1FAE5', color: '#065F46', label: 'Posted'   },
-  reversed: { bg: '#FEE2E2', color: '#DC2626', label: 'Reversed' },
+  draft:    statusCfg('neutral', 'Draft'),
+  posted:   statusCfg('success', 'Posted'),
+  reversed: statusCfg('danger', 'Reversed'),
 };
 
 // Mirrors RECEIPT_CATEGORIES in LandlordReceipt.js.

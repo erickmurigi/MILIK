@@ -23,6 +23,7 @@ import { hasCompanyModule } from "../../utils/companyModules";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { useConfirm } from "../../context/ConfirmContext";
 import useScopedSessionDraft, { buildScopedDraftKey } from "../../hooks/useScopedSessionDraft";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 
 // Multi-line journal: any number of debit / credit lines that must balance, for any company and any purpose. Every line
 // can carry optional tags (cost centre for everyone; project, unit, deal, agent, property where the company has them) so reports can slice the ledger. Tags for a
@@ -131,6 +132,8 @@ const JournalEntryForm = () => {
     { enabled: isNew && !copyFrom }
   );
   const [saved, setSaved] = useState(null); // the journal as stored (edit / view)
+  const approvalBlock = useApprovalGuard();
+  const journalSelfBlock = approvalBlock(saved?.createdBy, "journal entry"); // maker-checker: preparer can't review/approve
   const [loading, setLoading] = useState(!isNew);
   const [busy, setBusy] = useState("");
   const [showErrors, setShowErrors] = useState(false);
@@ -443,9 +446,9 @@ const JournalEntryForm = () => {
                     ) : (
                       <>
                         {saved.approvalStatus === "pending_review" && (
-                          <button type="button" disabled={!!busy} onClick={() => approval("review")} className="inline-flex h-8 items-center border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Mark reviewed</button>
+                          <button type="button" disabled={!!busy || !!journalSelfBlock} title={journalSelfBlock ? "You prepared this journal entry, so a different person must review it." : undefined} onClick={() => approval("review")} className="inline-flex h-8 items-center border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">Mark reviewed</button>
                         )}
-                        {can.post && <button type="button" disabled={!!busy} onClick={() => approval("approve")} className="inline-flex h-8 items-center border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50">Approve</button>}
+                        {can.post && <button type="button" disabled={!!busy || !!journalSelfBlock} title={journalSelfBlock || undefined} onClick={() => approval("approve")} className="inline-flex h-8 items-center border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50">Approve</button>}
                         <button type="button" disabled={!!busy} onClick={() => setRejecting(true)} className="inline-flex h-8 items-center border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Send back</button>
                       </>
                     )

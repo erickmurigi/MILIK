@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTabState } from '../../hooks/useTabState';
 import { useNavigate } from 'react-router-dom';
+import { useClientsBase } from '../../hooks/useClientsBase';
 import { toast } from 'react-toastify';
 import { FaPlus, FaSearch, FaTimes, FaEye, FaEdit, FaPrint, FaFileExcel } from 'react-icons/fa';
 import ClientsShell from './ClientsShell';
@@ -51,19 +52,20 @@ const loadMetrics = async (businessId, force = false) => {
 
 const ClientsList = () => {
   const navigate = useNavigate();
+  const base = useClientsBase();
   const { businessId, canCreate, canEdit } = useClientsAccess();
   const { options: managerOptions } = useCompanyUsers(businessId);
   const debounceRef = useRef(null);
 
-  const [search, setSearch] = useTabState('/clients:search', '');
-  const [query, setQuery] = useTabState('/clients:query', '');
-  const [status, setStatus] = useTabState('/clients:status', '');
-  const [clientType, setClientType] = useTabState('/clients:clientType', '');
-  const [tag, setTag] = useTabState('/clients:tag', '');
-  const [manager, setManager] = useTabState('/clients:manager', '');
-  const [creditHold, setCreditHold] = useTabState('/clients:creditHold', '');
-  const [page, setPage] = useTabState('/clients:page', 1);
-  const [limit, setLimit] = useTabState('/clients:limit', PAGE_SIZE);
+  const [search, setSearch] = useTabState(`${base}:search`, '');
+  const [query, setQuery] = useTabState(`${base}:query`, '');
+  const [status, setStatus] = useTabState(`${base}:status`, '');
+  const [clientType, setClientType] = useTabState(`${base}:clientType`, '');
+  const [tag, setTag] = useTabState(`${base}:tag`, '');
+  const [manager, setManager] = useTabState(`${base}:manager`, '');
+  const [creditHold, setCreditHold] = useTabState(`${base}:creditHold`, '');
+  const [page, setPage] = useTabState(`${base}:page`, 1);
+  const [limit, setLimit] = useTabState(`${base}:limit`, PAGE_SIZE);
 
   const params = useMemo(() => {
     const p = { page, limit };
@@ -126,7 +128,7 @@ const ClientsList = () => {
   const pages = data.pagination?.pages || Math.max(Math.ceil(total / limit), 1);
   const isFiltered = Boolean(query || status || clientType || tag || manager || creditHold);
 
-  const openClient = useCallback((c) => navigate(`/clients/${c._id}`, { state: { tabTitle: c.name } }), [navigate]);
+  const openClient = useCallback((c) => navigate(`${base}/${c._id}`, { state: { tabTitle: c.name } }), [navigate, base]);
   const primaryContact = (c) => (c.contactPersons || []).find((p) => p.isPrimary) || (c.contactPersons || [])[0] || null;
 
   const exportColumns = useMemo(() => [
@@ -171,7 +173,7 @@ const ClientsList = () => {
         >Print</ListToolbar.Button>
         <ListToolbar.Button variant="outline" icon={FaFileExcel} onClick={() => exportExcel(exportColumns, rows, 'clients')}>Export</ListToolbar.Button>
         <ListToolbar.Divider />
-        {canCreate && <ListToolbar.Button icon={FaPlus} onClick={() => navigate('/clients/new')}>New Client</ListToolbar.Button>}
+        {canCreate && <ListToolbar.Button icon={FaPlus} onClick={() => navigate(`${base}/new`)}>New Client</ListToolbar.Button>}
       </ListToolbar>
 
       <MilikTable
@@ -220,7 +222,7 @@ const ClientsList = () => {
         renderActions={(c) => (
           <div className="flex justify-end gap-0.5">
             <button type="button" title="Open" className={iconBtn} onClick={() => openClient(c)}><FaEye size={12} /></button>
-            {canEdit && <button type="button" title="Edit" className={iconBtn} onClick={() => navigate(`/clients/${c._id}/edit`, { state: { tabTitle: `Edit ${c.name}` } })}><FaEdit size={12} /></button>}
+            {canEdit && <button type="button" title="Edit" className={iconBtn} onClick={() => navigate(`${base}/${c._id}/edit`, { state: { tabTitle: `Edit ${c.name}` } })}><FaEdit size={12} /></button>}
           </div>
         )}
       />

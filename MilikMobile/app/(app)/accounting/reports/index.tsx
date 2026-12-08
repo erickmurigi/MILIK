@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  RefreshControl, ActivityIndicator, Alert,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { DateField } from '../../../../components/ui/DateField';
+import {
+  Screen, Section as Panel, StatStrip, StatusPill, Notice, ListRow, RowSeparator, FieldRow, LoadingFooter, theme, tones,
+} from '../../../../components/milik';
 import { fmtKES } from '../../../../utils/pmsFormat';
-
-const AC  = '#064E3B';
 
 const fmt = fmtKES;
 
@@ -61,10 +58,10 @@ type LLGroup = { propertyName?: string; propertyCode?: string; monthLabel?: stri
 type LLResponse = { tab: string; accountName: string; total: number; groups: LLGroup[] };
 const LL_TABS: { key: string; label: string }[] = [
   { key: 'deposits',    label: 'Deposits' },
-  { key: 'landlord',    label: 'Landlord Payables' },
+  { key: 'landlord',    label: 'Landlord payables' },
   { key: 'unallocated', label: 'Unallocated' },
-  { key: 'tax',         label: 'Tax Payable' },
-  { key: 'wht',         label: 'WHT Payable' },
+  { key: 'tax',         label: 'Tax payable' },
+  { key: 'wht',         label: 'WHT payable' },
 ];
 
 type AccountingPeriodRow = { _id: string; name: string; status: 'open' | 'closed' | 'locked'; startYmd: string; endYmd: string };
@@ -140,9 +137,10 @@ export default function FinancialReportsScreen() {
       const res = apiData?.data ?? apiData;
       setData(prev => ({ ...prev, [report]: res }));
     } catch (e: any) {
-      Alert.alert('Error', e?.response?.data?.message ?? 'Failed to load report.');
+      Alert.alert('Not loaded', e?.response?.data?.message ?? 'Failed to load report.');
     }
-    finally { setLoading(false); setRefreshing(false); }
+    // llLoading is cleared here too: a failed subledger load used to leave its spinner running for good.
+    finally { setLoading(false); setRefreshing(false); setLlLoading(false); }
   }, [startDate, endDate, llTab]);
 
   const switchLlTab = (tab: string) => {
@@ -151,21 +149,21 @@ export default function FinancialReportsScreen() {
       setLlLoading(true);
       api.get('/financial-reports/liability-subledger', { params: { tab, asOf: endDate } })
         .then(({ data: apiData }) => setLlData(prev => ({ ...prev, [tab]: apiData })))
-        .catch((e: any) => Alert.alert('Error', e?.response?.data?.message ?? 'Failed to load liability subledger.'))
+        .catch((e: any) => Alert.alert('Not loaded', e?.response?.data?.message ?? 'Failed to load liability subledger.'))
         .finally(() => setLlLoading(false));
     }
   };
 
-  const REPORTS = [
-    { key: 'trialBalance'        as ActiveReport, label: 'Trial Balance',        icon: 'scale-outline',        color: '#1D4ED8' },
-    { key: 'incomeStatement'     as ActiveReport, label: 'Income Statement',     icon: 'trending-up-outline',  color: AC        },
-    { key: 'balanceSheet'        as ActiveReport, label: 'Balance Sheet',        icon: 'layers-outline',       color: '#7C3AED' },
-    { key: 'apAging'             as ActiveReport, label: 'AP Aging (Payables)',  icon: 'wallet-outline',       color: '#DC2626' },
-    { key: 'liabilitySubledger'  as ActiveReport, label: 'Liability Subledger',  icon: 'albums-outline',       color: '#B45309' },
+  const REPORTS: { key: ActiveReport; label: string; icon: string }[] = [
+    { key: 'trialBalance',       label: 'Trial balance',        icon: 'scale-outline'       },
+    { key: 'incomeStatement',    label: 'Income statement',     icon: 'trending-up-outline' },
+    { key: 'balanceSheet',       label: 'Balance sheet',        icon: 'layers-outline'      },
+    { key: 'apAging',            label: 'AP aging (payables)',  icon: 'wallet-outline'      },
+    { key: 'liabilitySubledger', label: 'Liability subledger',  icon: 'albums-outline'      },
   ];
 
   const AGING_BUCKET_LABEL: Record<AgingBucket, string> = {
-    current: 'Current', d1_30: '1-30 days', d31_60: '31-60 days', d61_90: '61-90 days', d90plus: '90+ days',
+    current: 'Current', d1_30: '1–30 days', d31_60: '31–60 days', d61_90: '61–90 days', d90plus: '90+ days',
   };
 
   /* ─── AP Aging ─── */
@@ -173,32 +171,18 @@ export default function FinancialReportsScreen() {
     const ap = data.apAging;
     if (!ap) return null;
     return (
-      <View style={styles.reportContent}>
-        <View style={styles.bsSummary}>
-          {(Object.keys(AGING_BUCKET_LABEL) as AgingBucket[]).map(b => (
-            <View key={b} style={styles.bsSumItem}>
-              <Text style={styles.bsSumLabel}>{AGING_BUCKET_LABEL[b]}</Text>
-              <Text style={[styles.bsSumValue, { fontSize: 11, color: '#DC2626' }]}>{fmtShort(ap.totals?.[b] ?? 0)}</Text>
-            </View>
-          ))}
-        </View>
-        <View style={styles.tbTotals}>
-          <Text style={[styles.tbTotalLabel, { flex: 1 }]}>TOTAL OUTSTANDING</Text>
-          <Text style={[styles.tbTotalDr, { width: 90, color: '#DC2626' }]}>{fmt(ap.totals?.total ?? 0)}</Text>
-        </View>
+      <View style={styles.report}>
+        <StatStrip items={(Object.keys(AGING_BUCKET_LABEL) as AgingBucket[]).map(b => ({ label: AGING_BUCKET_LABEL[b], value: fmtShort(ap.totals?.[b] ?? 0) }))} />
+        <TotalLine label="Total outstanding" value={fmt(ap.totals?.total ?? 0)} tone="danger" />
         {(ap.rows ?? []).length === 0 ? (
-          <Text style={styles.emptyTxt}>Nothing outstanding as of this date.</Text>
+          <Text style={styles.empty}>Nothing outstanding as of this date.</Text>
         ) : (ap.rows ?? []).map((r, i) => (
-          <View key={r.voucherId || i} style={styles.isRow}>
-            <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={styles.tbAcct} numberOfLines={1}>{r.vendorName || r.landlordName || r.reference}</Text>
-              <Text style={styles.llSub} numberOfLines={1}>{[r.propertyName, r.reference].filter(Boolean).join(' · ')}</Text>
-            </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text style={[styles.isAmt, { color: '#DC2626' }]}>{fmt(r.amount)}</Text>
-              <Text style={styles.llSub}>{AGING_BUCKET_LABEL[r.bucket]}</Text>
-            </View>
-          </View>
+          <Line
+            key={r.voucherId || i}
+            label={r.vendorName || r.landlordName || r.reference}
+            sub={[r.propertyName, r.reference, AGING_BUCKET_LABEL[r.bucket]].filter(Boolean).join(' · ')}
+            value={fmt(r.amount)}
+          />
         ))}
       </View>
     );
@@ -212,55 +196,28 @@ export default function FinancialReportsScreen() {
   const renderLiabilitySubledger = () => {
     const ll = llData[llTab];
     return (
-      <View style={styles.reportContent}>
-        <View style={styles.methodGrid}>
-          {LL_TABS.map(t => (
-            <TouchableOpacity key={t.key} style={[styles.llChip, llTab === t.key && styles.llChipActive]} onPress={() => switchLlTab(t.key)}>
-              <Text style={[styles.llChipTxt, llTab === t.key && { color: '#fff' }]}>{t.label}</Text>
-            </TouchableOpacity>
-          ))}
+      <View style={styles.report}>
+        <View style={styles.chipWrap}>
+          {LL_TABS.map(t => <Chip key={t.key} label={t.label} active={llTab === t.key} onPress={() => switchLlTab(t.key)} />)}
         </View>
         {llLoading ? (
-          <ActivityIndicator color="#B45309" style={{ marginVertical: 20 }} />
+          <LoadingFooter visible />
         ) : !ll ? null : (
           <>
-            <View style={styles.tbTotals}>
-              <Text style={[styles.tbTotalLabel, { flex: 1 }]}>{ll.accountName || 'TOTAL'}</Text>
-              <Text style={[styles.tbTotalDr, { width: 100, color: '#B45309' }]}>{fmt(ll.total ?? 0)}</Text>
-            </View>
+            <TotalLine label={ll.accountName || 'Total'} value={fmt(ll.total ?? 0)} />
             {(ll.groups ?? []).length === 0 ? (
-              <Text style={styles.emptyTxt}>No outstanding balance on this account.</Text>
+              <Text style={styles.empty}>No outstanding balance on this account.</Text>
             ) : !ll.groups[0]?.rows ? (
               // "landlord" tab: groups are flat leaf rows, no nested rows[]
-              ll.groups.map((g, i) => (
-                <View key={i} style={styles.isRow}>
-                  <View style={{ flex: 1, paddingRight: 8 }}>
-                    <Text style={styles.tbAcct} numberOfLines={1}>{g.propertyName}</Text>
-                    {g.landlordName ? <Text style={styles.llSub} numberOfLines={1}>{g.landlordName}</Text> : null}
-                  </View>
-                  <Text style={[styles.isAmt, { color: '#B45309' }]}>{fmt(g.balance ?? 0)}</Text>
-                </View>
-              ))
+              ll.groups.map((g, i) => <Line key={i} label={g.propertyName || '—'} sub={g.landlordName} value={fmt(g.balance ?? 0)} />)
             ) : (
               ll.groups.map((g, gi) => {
                 const key = `ll_${llTab}_${gi}`;
                 return (
                   <View key={key}>
-                    <TouchableOpacity style={styles.sectionHeader} onPress={() => toggleSection(key)}>
-                      <View style={styles.sectionHeaderLeft}>
-                        <Text style={styles.sectionHeaderTxt}>{(g.monthLabel || g.propertyName || '').toUpperCase()}</Text>
-                        <Text style={styles.sectionTotal}>{fmtShort(g.subtotal ?? 0)}</Text>
-                      </View>
-                      <Ionicons name={expanded.has(key) ? 'chevron-up' : 'chevron-down'} size={16} color="#94A3B8" />
-                    </TouchableOpacity>
+                    <GroupHeader label={g.monthLabel || g.propertyName || ''} total={fmtShort(g.subtotal ?? 0)} open={expanded.has(key)} onPress={() => toggleSection(key)} />
                     {expanded.has(key) && (g.rows ?? []).map((r, ri) => (
-                      <View key={ri} style={styles.isRow}>
-                        <View style={{ flex: 1, paddingRight: 8 }}>
-                          <Text style={styles.tbAcct} numberOfLines={1}>{llRowLabel(r)}</Text>
-                          <Text style={styles.llSub} numberOfLines={1}>{llRowSub(r)}</Text>
-                        </View>
-                        <Text style={[styles.isAmt, { color: '#B45309' }]}>{fmt(llRowAmount(r))}</Text>
-                      </View>
+                      <Line key={ri} label={llRowLabel(r)} sub={llRowSub(r)} value={fmt(llRowAmount(r))} indent />
                     ))}
                   </View>
                 );
@@ -279,52 +236,41 @@ export default function FinancialReportsScreen() {
     const balanced = tb.totals?.balanced ?? false;
     const rows     = tb.rows ?? [];
     return (
-      <View style={styles.reportContent}>
-        <View style={[styles.balanceIndicator, { backgroundColor: balanced ? '#D1FAE5' : '#FEE2E2' }]}>
-          <Ionicons name={balanced ? 'checkmark-circle' : 'alert-circle'} size={16} color={balanced ? '#065F46' : '#DC2626'} />
-          <Text style={[styles.balanceIndicatorTxt, { color: balanced ? '#065F46' : '#DC2626' }]}>
-            {balanced ? 'Balanced — Debits = Credits' : `Imbalance: ${fmt(Math.abs((tb.totals?.debit ?? 0) - (tb.totals?.credit ?? 0)))}`}
-          </Text>
-        </View>
-        <View style={styles.tbHeader}>
-          <Text style={[styles.tbCol, { flex: 2 }]}>ACCOUNT</Text>
-          <Text style={[styles.tbCol, { width: 90, textAlign: 'right' }]}>DEBIT</Text>
-          <Text style={[styles.tbCol, { width: 90, textAlign: 'right' }]}>CREDIT</Text>
+      <View style={styles.report}>
+        <Notice
+          tone={balanced ? 'success' : 'danger'}
+          text={balanced ? 'Balanced: debits equal credits.' : `Out of balance by ${fmt(Math.abs((tb.totals?.debit ?? 0) - (tb.totals?.credit ?? 0)))}.`}
+        />
+        <View style={styles.tbHead}>
+          <Text style={[theme.type.overline, { flex: 1 }]}>Account</Text>
+          <Text style={[theme.type.overline, styles.tbNum]}>Debit</Text>
+          <Text style={[theme.type.overline, styles.tbNum]}>Credit</Text>
         </View>
         {rows.map((r, i) => (
           <View key={i} style={styles.tbRow}>
-            <Text style={[styles.tbAcct, { flex: 2 }]} numberOfLines={1}>{r.code ? `${r.code} ${r.name}` : r.name}</Text>
-            <Text style={[styles.tbDr, { width: 90 }]}>{(r.debit  ?? 0) > 0 ? fmt(r.debit)  : ''}</Text>
-            <Text style={[styles.tbCr, { width: 90 }]}>{(r.credit ?? 0) > 0 ? fmt(r.credit) : ''}</Text>
+            <Text style={styles.tbAcct} numberOfLines={1}>{r.code ? `${r.code} ${r.name}` : r.name}</Text>
+            <Text style={[styles.tbVal, styles.tbNum]}>{(r.debit  ?? 0) > 0 ? fmt(r.debit)  : ''}</Text>
+            <Text style={[styles.tbVal, styles.tbNum]}>{(r.credit ?? 0) > 0 ? fmt(r.credit) : ''}</Text>
           </View>
         ))}
-        <View style={styles.tbTotals}>
-          <Text style={[styles.tbTotalLabel, { flex: 2 }]}>TOTAL</Text>
-          <Text style={[styles.tbTotalDr, { width: 90 }]}>{fmt(tb.totals?.debit ?? 0)}</Text>
-          <Text style={[styles.tbTotalCr, { width: 90 }]}>{fmt(tb.totals?.credit ?? 0)}</Text>
+        <View style={[styles.tbRow, styles.tbTotal]}>
+          <Text style={[styles.tbAcct, { fontWeight: '700' }]}>Total</Text>
+          <Text style={[styles.tbVal, styles.tbNum, styles.bold]}>{fmt(tb.totals?.debit ?? 0)}</Text>
+          <Text style={[styles.tbVal, styles.tbNum, styles.bold]}>{fmt(tb.totals?.credit ?? 0)}</Text>
         </View>
       </View>
     );
   };
 
   /* ─── Income Statement ─── */
-  const renderSections = (sections: Section[], colorFn: (a: number) => string, prefix: string) =>
+  const renderSections = (sections: Section[], prefix: string) =>
     sections.map((sec, si) => {
       const key = `${prefix}_${si}`;
       return (
         <View key={key}>
-          <TouchableOpacity style={styles.sectionHeader} onPress={() => toggleSection(key)}>
-            <View style={styles.sectionHeaderLeft}>
-              <Text style={styles.sectionHeaderTxt}>{sec.label.toUpperCase()}</Text>
-              <Text style={styles.sectionTotal}>{fmtShort(sec.total)}</Text>
-            </View>
-            <Ionicons name={expanded.has(key) ? 'chevron-up' : 'chevron-down'} size={16} color="#94A3B8" />
-          </TouchableOpacity>
+          <GroupHeader label={sec.label} total={fmtShort(sec.total)} open={expanded.has(key)} onPress={() => toggleSection(key)} indent />
           {expanded.has(key) && (sec.rows ?? []).map((r, ri) => (
-            <View key={ri} style={styles.isRow}>
-              <Text style={styles.isAcct} numberOfLines={1}>{r.code ? `${r.code} ${r.name}` : r.name}</Text>
-              <Text style={[styles.isAmt, { color: colorFn(r.amount) }]}>{fmt(r.amount)}</Text>
-            </View>
+            <Line key={ri} label={r.code ? `${r.code} ${r.name}` : r.name} value={fmt(r.amount)} indent />
           ))}
         </View>
       );
@@ -335,29 +281,15 @@ export default function FinancialReportsScreen() {
     if (!is) return null;
     const net = is.summary?.netProfit ?? 0;
     return (
-      <View style={styles.reportContent}>
-        <View style={[styles.netCard, { backgroundColor: net >= 0 ? '#D1FAE5' : '#FEE2E2' }]}>
-          <Text style={[styles.netLabel, { color: net >= 0 ? '#065F46' : '#DC2626' }]}>{is.summary?.resultLabel?.toUpperCase() ?? (net >= 0 ? 'NET PROFIT' : 'NET LOSS')}</Text>
-          <Text style={[styles.netValue, { color: net >= 0 ? '#065F46' : '#DC2626' }]}>{net >= 0 ? '+' : ''}{fmtShort(net)}</Text>
+      <View style={styles.report}>
+        <View style={styles.net}>
+          <Text style={theme.type.overline}>{is.summary?.resultLabel ?? (net >= 0 ? 'Net profit' : 'Net loss')}</Text>
+          <Text style={[theme.type.amount, { color: net >= 0 ? tones.success.fg : tones.danger.fg }]}>{net >= 0 ? '' : '−'}{fmtShort(Math.abs(net))}</Text>
         </View>
-
-        <TouchableOpacity style={styles.sectionHeader} onPress={() => toggleSection('is_income_header')}>
-          <View style={styles.sectionHeaderLeft}>
-            <Text style={styles.sectionHeaderTxt}>INCOME</Text>
-            <Text style={[styles.sectionTotal, { color: '#065F46' }]}>{fmtShort(is.income?.total ?? 0)}</Text>
-          </View>
-          <Ionicons name={expanded.has('is_income_header') ? 'chevron-up' : 'chevron-down'} size={16} color="#94A3B8" />
-        </TouchableOpacity>
-        {expanded.has('is_income_header') && renderSections(is.income?.sections ?? [], () => '#065F46', 'is_inc')}
-
-        <TouchableOpacity style={styles.sectionHeader} onPress={() => toggleSection('is_exp_header')}>
-          <View style={styles.sectionHeaderLeft}>
-            <Text style={styles.sectionHeaderTxt}>EXPENSES</Text>
-            <Text style={[styles.sectionTotal, { color: '#DC2626' }]}>{fmtShort(is.expenses?.total ?? 0)}</Text>
-          </View>
-          <Ionicons name={expanded.has('is_exp_header') ? 'chevron-up' : 'chevron-down'} size={16} color="#94A3B8" />
-        </TouchableOpacity>
-        {expanded.has('is_exp_header') && renderSections(is.expenses?.sections ?? [], () => '#DC2626', 'is_exp')}
+        <GroupHeader label="Income" total={fmtShort(is.income?.total ?? 0)} open={expanded.has('is_income_header')} onPress={() => toggleSection('is_income_header')} />
+        {expanded.has('is_income_header') && renderSections(is.income?.sections ?? [], 'is_inc')}
+        <GroupHeader label="Expenses" total={fmtShort(is.expenses?.total ?? 0)} open={expanded.has('is_exp_header')} onPress={() => toggleSection('is_exp_header')} />
+        {expanded.has('is_exp_header') && renderSections(is.expenses?.sections ?? [], 'is_exp')}
       </View>
     );
   };
@@ -367,183 +299,169 @@ export default function FinancialReportsScreen() {
     const bs = data.balanceSheet;
     if (!bs) return null;
     const balanced = bs.summary?.balanced ?? false;
-    const parts: { key: string; label: string; total: number; sections: Section[]; color: string }[] = [
-      { key: 'bs_assets',      label: 'ASSETS',      total: bs.summary?.totalAssets      ?? 0, sections: bs.assets?.sections      ?? [], color: AC       },
-      { key: 'bs_liabilities', label: 'LIABILITIES', total: bs.summary?.totalLiabilities ?? 0, sections: bs.liabilities?.sections ?? [], color: '#DC2626' },
-      { key: 'bs_equity',      label: 'EQUITY',      total: bs.summary?.totalEquity      ?? 0, sections: bs.equity?.sections      ?? [], color: '#1D4ED8' },
+    const parts: { key: string; label: string; total: number; sections: Section[] }[] = [
+      { key: 'bs_assets',      label: 'Assets',      total: bs.summary?.totalAssets      ?? 0, sections: bs.assets?.sections      ?? [] },
+      { key: 'bs_liabilities', label: 'Liabilities', total: bs.summary?.totalLiabilities ?? 0, sections: bs.liabilities?.sections ?? [] },
+      { key: 'bs_equity',      label: 'Equity',      total: bs.summary?.totalEquity      ?? 0, sections: bs.equity?.sections      ?? [] },
     ];
     return (
-      <View style={styles.reportContent}>
-        <View style={[styles.balanceIndicator, { backgroundColor: balanced ? '#D1FAE5' : '#FEE2E2' }]}>
-          <Ionicons name={balanced ? 'checkmark-circle' : 'alert-circle'} size={16} color={balanced ? '#065F46' : '#DC2626'} />
-          <Text style={[styles.balanceIndicatorTxt, { color: balanced ? '#065F46' : '#DC2626' }]}>
-            {balanced ? 'Assets = Liabilities + Equity' : 'Balance sheet does not balance'}
-          </Text>
-        </View>
-        <View style={styles.bsSummary}>
-          {parts.map(p => (
-            <View key={p.key} style={styles.bsSumItem}>
-              <Text style={styles.bsSumLabel}>{p.label}</Text>
-              <Text style={[styles.bsSumValue, { color: p.color }]}>{fmtShort(p.total)}</Text>
-            </View>
-          ))}
-        </View>
+      <View style={styles.report}>
+        <Notice tone={balanced ? 'success' : 'danger'} text={balanced ? 'Assets equal liabilities plus equity.' : 'The balance sheet does not balance.'} />
+        <StatStrip items={parts.map(p => ({ label: p.label, value: fmtShort(p.total) }))} />
         {parts.map(p => (
           <View key={p.key}>
-            <TouchableOpacity style={styles.sectionHeader} onPress={() => toggleSection(p.key + '_h')}>
-              <View style={styles.sectionHeaderLeft}>
-                <Text style={styles.sectionHeaderTxt}>{p.label}</Text>
-                <Text style={[styles.sectionTotal, { color: p.color }]}>{fmtShort(p.total)}</Text>
-              </View>
-              <Ionicons name={expanded.has(p.key + '_h') ? 'chevron-up' : 'chevron-down'} size={16} color="#94A3B8" />
-            </TouchableOpacity>
-            {expanded.has(p.key + '_h') && renderSections(p.sections, () => p.color, p.key)}
+            <GroupHeader label={p.label} total={fmtShort(p.total)} open={expanded.has(p.key + '_h')} onPress={() => toggleSection(p.key + '_h')} />
+            {expanded.has(p.key + '_h') && renderSections(p.sections, p.key)}
           </View>
         ))}
       </View>
     );
   };
 
+  const periodTone = currentPeriod?.status === 'open' ? 'success' : currentPeriod?.status === 'locked' ? 'danger' : 'warning';
+
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => active && loadReport(active, true)} tintColor={AC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => active && loadReport(active, true)} tintColor={theme.color.primary} />}
       >
         {/* Accounting period status — awareness only, no close/lock actions here */}
-        {currentPeriod ? (
-          <View style={[styles.periodStatusBanner, {
-            backgroundColor: currentPeriod.status === 'open' ? '#D1FAE5' : currentPeriod.status === 'locked' ? '#FEE2E2' : '#FEF3C7',
-          }]}>
-            <Ionicons
-              name={currentPeriod.status === 'open' ? 'lock-open-outline' : 'lock-closed-outline'}
-              size={14}
-              color={currentPeriod.status === 'open' ? '#065F46' : currentPeriod.status === 'locked' ? '#DC2626' : '#92400E'}
-            />
-            <Text style={[styles.periodStatusTxt, {
-              color: currentPeriod.status === 'open' ? '#065F46' : currentPeriod.status === 'locked' ? '#DC2626' : '#92400E',
-            }]}>
-              Current period: {currentPeriod.name} — {currentPeriod.status.toUpperCase()}
-            </Text>
+        <Panel
+          title="Report period"
+          right={currentPeriod ? <StatusPill label={`${currentPeriod.name} · ${currentPeriod.status}`} tone={periodTone} /> : undefined}
+        >
+          <View style={styles.body}>
+            <FieldRow>
+              <View style={{ flex: 1 }}><DateField label="From" value={startDate} onChange={setStartDate} required /></View>
+              <View style={{ flex: 1 }}><DateField label="To" value={endDate} onChange={setEndDate} required /></View>
+            </FieldRow>
+            <Text style={styles.hint}>Trial balance and balance sheet use the "To" date as the as-of date.</Text>
           </View>
-        ) : null}
+        </Panel>
+
+        <Panel title="Reports" padded={false}>
+          {REPORTS.map((r, i) => {
+            const isActive = active === r.key;
+            return (
+              <View key={r.key}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow
+                  leadingIcon={r.icon as any}
+                  title={r.label}
+                  right={loading && isActive
+                    ? <ActivityIndicator size="small" color={theme.color.primary} />
+                    : <Ionicons name={isActive ? 'chevron-up' : 'chevron-down'} size={16} color={theme.color.textFaint} />}
+                  onPress={() => loadReport(r.key)}
+                />
+                {isActive && !loading && (
+                  r.key === 'trialBalance'    ? renderTrialBalance()    :
+                  r.key === 'incomeStatement' ? renderIncomeStatement() :
+                  r.key === 'balanceSheet'    ? renderBalanceSheet()    :
+                  r.key === 'apAging'         ? renderApAging()         :
+                  renderLiabilitySubledger()
+                )}
+              </View>
+            );
+          })}
+        </Panel>
 
         {/* AR Aging lives on the PMS side (pms/delinquency) — same report, not duplicated here */}
-        <TouchableOpacity style={styles.arAgingLink} onPress={() => router.push('/pms/delinquency' as any)} activeOpacity={0.8}>
-          <Ionicons name="people-outline" size={18} color={AC} />
-          <Text style={styles.arAgingLinkTxt}>AR Aging (Tenant Receivables) — view in Delinquency</Text>
-          <Ionicons name="chevron-forward" size={16} color="#94A3B8" />
-        </TouchableOpacity>
-
-        {/* Period selector */}
-        <View style={styles.periodCard}>
-          <Text style={styles.periodLabel}>REPORT PERIOD</Text>
-          <View style={styles.periodRow}>
-            <View style={{ flex: 1 }}>
-              <DateField label="From" value={startDate} onChange={setStartDate} required />
-            </View>
-            <View style={{ flex: 1 }}>
-              <DateField label="To" value={endDate} onChange={setEndDate} required />
-            </View>
-          </View>
-          <Text style={styles.periodHint}>Trial Balance & Balance Sheet use the "To" date as the as-of date</Text>
-        </View>
-
-        {/* Report toggles */}
-        {REPORTS.map(r => (
-          <View key={r.key}>
-            <TouchableOpacity
-              style={[styles.reportCard, active === r.key && { borderColor: r.color, borderWidth: 2 }]}
-              onPress={() => loadReport(r.key)}
-              activeOpacity={0.75}
-            >
-              <View style={[styles.reportIcon, { backgroundColor: r.color + '15' }]}>
-                <Ionicons name={r.icon as any} size={22} color={r.color} />
-              </View>
-              <Text style={styles.reportLabel}>{r.label}</Text>
-              {loading && active === r.key
-                ? <ActivityIndicator size="small" color={r.color} />
-                : <Ionicons name={active === r.key ? 'chevron-up' : 'chevron-down'} size={18} color="#94A3B8" />
-              }
-            </TouchableOpacity>
-
-            {active === r.key && !loading && (
-              r.key === 'trialBalance'       ? renderTrialBalance()         :
-              r.key === 'incomeStatement'    ? renderIncomeStatement()      :
-              r.key === 'balanceSheet'       ? renderBalanceSheet()         :
-              r.key === 'apAging'            ? renderApAging()              :
-              renderLiabilitySubledger()
-            )}
-          </View>
-        ))}
+        <Panel title="Elsewhere" padded={false}>
+          <ListRow
+            leadingIcon="people-outline"
+            title="AR aging (tenant receivables)"
+            subtitle="View in Delinquency"
+            chevron
+            onPress={() => router.push('/pms/delinquency' as any)}
+          />
+        </Panel>
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+/** Tappable group header with its total and an expand chevron. */
+function GroupHeader({ label, total, open, onPress, indent }: { label: string; total: string; open: boolean; onPress: () => void; indent?: boolean }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ expanded: open }}
+      style={({ pressed }) => [styles.group, indent && styles.indent, pressed && { backgroundColor: theme.color.pressed }]}>
+      <Text style={[styles.groupLbl, indent && { fontWeight: '600' }]} numberOfLines={1}>{label}</Text>
+      <Text style={styles.groupTotal}>{total}</Text>
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color={theme.color.textFaint} />
+    </Pressable>
+  );
+}
+
+/** One report line: label, optional detail, right-aligned amount. */
+function Line({ label, sub, value, indent }: { label: string; sub?: string | null; value: string; indent?: boolean }) {
+  return (
+    <View style={[styles.line, indent && styles.indentDeep]}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.lineLbl} numberOfLines={1}>{label}</Text>
+        {sub ? <Text style={styles.lineSub} numberOfLines={1}>{sub}</Text> : null}
+      </View>
+      <Text style={styles.lineVal}>{value}</Text>
+    </View>
+  );
+}
+
+function TotalLine({ label, value, tone }: { label: string; value: string; tone?: 'danger' }) {
+  return (
+    <View style={styles.totalLine}>
+      <Text style={[styles.groupLbl, { flex: 1 }]} numberOfLines={1}>{label}</Text>
+      <Text style={[styles.groupTotal, tone && { color: tones[tone].fg }]}>{value}</Text>
+    </View>
+  );
+}
+
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#F0FDF4' },
-  scroll: { padding: 16, gap: 12, paddingBottom: 48 },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:   { paddingVertical: space.md, gap: space.sm },
+  hint:   { fontSize: 12, color: color.textMuted },
+  empty:  { fontSize: 13, color: color.textMuted, textAlign: 'center', paddingVertical: space.lg },
+  bold:   { fontWeight: '800', color: color.text },
 
-  periodCard:  { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14, gap: 10 },
-  periodLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1, color: '#94A3B8' },
-  periodRow:   { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  periodHint:  { fontSize: 10, color: '#94A3B8', fontStyle: 'italic' },
+  report: { backgroundColor: color.surfaceAlt, paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  net:    { alignItems: 'flex-start', gap: 2, paddingVertical: space.xs },
 
-  reportCard:  { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14 },
-  reportIcon:  { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  reportLabel: { flex: 1, fontSize: 15, fontWeight: '700', color: '#0F172A' },
+  tbHead:  { flexDirection: 'row', paddingBottom: space.xs, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
+  tbRow:   { flexDirection: 'row', alignItems: 'center', minHeight: 32, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider },
+  tbTotal: { borderBottomWidth: 0, borderTopWidth: 1, borderTopColor: color.border },
+  tbAcct:  { flex: 1, fontSize: 12.5, color: color.text, paddingRight: space.sm },
+  tbNum:   { width: 96, textAlign: 'right' },
+  tbVal:   { fontSize: 12, fontWeight: '600', color: color.textSecondary, fontVariant: ['tabular-nums'] },
 
-  reportContent: { backgroundColor: '#fff', borderBottomLeftRadius: 14, borderBottomRightRadius: 14, borderWidth: 1, borderTopWidth: 0, borderColor: '#E2E8F0', padding: 14, gap: 8, marginTop: -4 },
+  group:      { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  indent:     { paddingLeft: space.md },
+  indentDeep: { paddingLeft: space.xl },
+  groupLbl:   { flex: 1, fontSize: 13, fontWeight: '700', color: color.text },
+  groupTotal: { fontSize: 13, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
+  totalLine:  { flexDirection: 'row', alignItems: 'center', minHeight: 40, borderBottomWidth: 1, borderBottomColor: color.border },
+  line:       { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 36, paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider },
+  lineLbl:    { fontSize: 12.5, color: color.text },
+  lineSub:    { fontSize: 11, color: color.textMuted, marginTop: 1 },
+  lineVal:    { fontSize: 12.5, fontWeight: '600', color: color.text, fontVariant: ['tabular-nums'] },
 
-  balanceIndicator:    { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 10, padding: 10 },
-  balanceIndicatorTxt: { fontSize: 13, fontWeight: '700' },
-
-  tbHeader:  { flexDirection: 'row', paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
-  tbCol:     { fontSize: 9, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.6 },
-  tbRow:     { flexDirection: 'row', paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#F8FAFC' },
-  tbAcct:    { fontSize: 12, color: '#0F172A', fontWeight: '500' },
-  tbDr:      { fontSize: 11, fontWeight: '700', color: '#1D4ED8', textAlign: 'right' },
-  tbCr:      { fontSize: 11, fontWeight: '700', color: '#7C3AED', textAlign: 'right' },
-  tbTotals:  { flexDirection: 'row', paddingTop: 8, borderTopWidth: 1.5, borderTopColor: '#E2E8F0' },
-  tbTotalLabel: { fontSize: 11, fontWeight: '800', color: '#0F172A' },
-  tbTotalDr:    { fontSize: 12, fontWeight: '900', color: '#1D4ED8', textAlign: 'right' },
-  tbTotalCr:    { fontSize: 12, fontWeight: '900', color: '#7C3AED', textAlign: 'right' },
-
-  netCard:  { borderRadius: 12, padding: 14, alignItems: 'center', gap: 4 },
-  netLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  netValue: { fontSize: 28, fontWeight: '900' },
-
-  sectionHeader:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
-  sectionHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  sectionHeaderTxt:  { fontSize: 11, fontWeight: '800', letterSpacing: 0.6, color: '#475569' },
-  sectionTotal:      { fontSize: 13, fontWeight: '800', color: '#0F172A' },
-
-  isRow:  { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: '#F8FAFC' },
-  isAcct: { flex: 1, fontSize: 12, color: '#0F172A', fontWeight: '500', paddingRight: 8 },
-  isAmt:  { fontSize: 12, fontWeight: '700', color: '#0F172A' },
-
-  bsSummary:  { flexDirection: 'row', backgroundColor: '#F8FAFC', borderRadius: 12, padding: 12, marginBottom: 4, flexWrap: 'wrap' },
-  bsSumItem:  { flex: 1, alignItems: 'center', gap: 3, minWidth: 60 },
-  bsSumLabel: { fontSize: 9, fontWeight: '700', color: '#94A3B8', letterSpacing: 0.5 },
-  bsSumValue: { fontSize: 13, fontWeight: '900' },
-
-  emptyTxt: { fontSize: 13, color: '#94A3B8', textAlign: 'center', paddingVertical: 16 },
-  llSub:    { fontSize: 10, color: '#94A3B8' },
-
-  methodGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
-  llChip:       { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18, backgroundColor: '#F8FAFC', borderWidth: 1.5, borderColor: '#E2E8F0' },
-  llChipActive: { backgroundColor: '#B45309', borderColor: '#B45309' },
-  llChipTxt:    { fontSize: 11, fontWeight: '700', color: '#475569' },
-
-  periodStatusBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
-  periodStatusTxt:    { fontSize: 12, fontWeight: '700', flex: 1 },
-
-  arAgingLink: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0',
-    paddingHorizontal: 14, paddingVertical: 12,
-  },
-  arAgingLinkTxt: { flex: 1, fontSize: 12, fontWeight: '700', color: '#0F172A' },
+  chipWrap:      { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 });

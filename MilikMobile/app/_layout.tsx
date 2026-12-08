@@ -90,15 +90,15 @@ function BiometricGate({ children }: { children: React.ReactNode }) {
 const lockStyles = StyleSheet.create({
   wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.background, gap: 6 },
   iconCircle: {
-    width: 64, height: 64, borderRadius: 32, backgroundColor: Colors.primaryFaded,
+    width: 64, height: 64, borderRadius: 8, backgroundColor: Colors.primaryFaded,
     alignItems: 'center', justifyContent: 'center', marginBottom: 8,
   },
   title: { fontSize: 18, fontWeight: '800', color: Colors.text },
   sub:   { fontSize: 13, color: Colors.textMuted, marginBottom: 20 },
   btn: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.primary, paddingHorizontal: 24, paddingVertical: 12,
-    borderRadius: 14,
+    backgroundColor: Colors.primary, paddingHorizontal: 24, height: 46,
+    borderRadius: 4,
   },
   btnText: { color: Colors.white, fontSize: 15, fontWeight: '700' },
 });

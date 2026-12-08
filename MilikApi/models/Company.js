@@ -709,6 +709,10 @@ const companySchema = new mongoose.Schema(
         type: Boolean,
         default: companyModuleDefaults.clients ?? false,
       },
+      legal: {
+        type: Boolean,
+        default: companyModuleDefaults.legal ?? false,
+      },
     },
 
     // Fiscal Period Settings

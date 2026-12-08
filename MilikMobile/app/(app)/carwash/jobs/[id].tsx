@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, Alert, RefreshControl, TextInput, Linking, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, Pressable,
+  ActivityIndicator, Alert, RefreshControl, Linking, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SummaryHeader, Section, KeyValue, Button, IconButton, Notice, ErrorState, TextField, FieldLabel, theme, tones,
+} from '../../../../components/milik';
 import { cleanDecimal, fmtDate, fmtDateTime, fmtKES, todayISO } from '../../../../utils/pmsFormat';
 import {
-  CW, CWL, JOB_FLOW, JOB_STATUS_STYLE, PAY_METHODS, PAY_METHOD_ICON, PAY_METHOD_LABEL, PAY_STATUS_STYLE,
+  JOB_FLOW, JOB_STATUS_STYLE, PAY_METHODS, PAY_METHOD_ICON, PAY_METHOD_LABEL, PAY_STATUS_STYLE,
   cwError, jobNet, jobStatusLabel, listOf, preferredCashbook, round2, toMsisdn,
   type Cashbook, type PayMethod,
 } from '../../../../utils/carwash';
@@ -56,6 +58,21 @@ const STK_POLL_TRIES = 30;   // 90 seconds, like the web
 const pickCashbook = (list: Cashbook[], method: string, defs: Record<string, string>) =>
   preferredCashbook(list, method, defs) || (list.length === 1 ? list[0]._id : '');
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+/** Square selectable chip (payment method / cashbook). */
+function Chip({ label, icon, active, onPress }: { label: string; icon?: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && styles.pressed]}
+    >
+      {icon ? <Ionicons name={icon as any} size={13} color={active ? theme.color.textInverse : theme.color.textSecondary} /> : null}
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
 
 export default function JobDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -312,12 +329,12 @@ export default function JobDetailScreen() {
   if (!job) return (
     <>
       <Stack.Screen options={{ title: 'Job' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <ErrorState
           message={error?.message ?? 'Job not found.'}
           onRetry={error?.notFound ? undefined : () => load('initial')}
         />
-      </SafeAreaView>
+      </Screen>
     </>
   );
 
@@ -343,422 +360,287 @@ export default function JobDetailScreen() {
   const linesTotal = round2(lines.reduce((sum, s) => sum + s.price, 0));
   const stkBusy = stk.state === 'sending' || stk.state === 'waiting';
   const phoneDisplay = job.phone || (job.maskedMsisdn ? 'Number hidden by M-Pesa' : '');
+  const staff = (job.assignedStaff ?? []).map(s => s.name).filter(Boolean).join(', ');
 
   return (
     <>
       <Stack.Screen options={{ title }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
           contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={CW} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
           showsVerticalScrollIndicator={false}
         >
           {error ? <ErrorBanner message={error.message} onRetry={() => load('silent')} /> : null}
           {warning ? <ErrorBanner message={warning} onRetry={() => load('silent')} /> : null}
 
-          {/* ── Navy hero ── */}
-          <View style={styles.heroCard}>
-            <View style={styles.heroTopRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.plateTxt} numberOfLines={2}>{isCarpet ? (job.itemDescription || 'Carpet') : (job.plateNumber || '—')}</Text>
-                {job.vehicleType && !isCarpet ? <Text style={styles.vehicleTxt}>{job.vehicleType}</Text> : null}
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 6 }}>
-                <View style={[styles.statusPill, { backgroundColor: sc.bg }]}>
-                  <Text style={[styles.statusPillTxt, { color: sc.color }]}>{jobStatusLabel(job.status, job.jobType).toUpperCase()}</Text>
-                </View>
-                {!isCancelled ? (
-                  <View style={[styles.statusPill, { backgroundColor: ps.bg }]}>
-                    <Text style={[styles.statusPillTxt, { color: ps.color }]}>{ps.label.toUpperCase()}</Text>
-                  </View>
-                ) : null}
-                {job.jobNumber ? <Text style={styles.jobNumTxt}>Job #{job.jobNumber}</Text> : null}
-              </View>
-            </View>
+          <SummaryHeader
+            overline={job.jobNumber ? `Job #${job.jobNumber}` : undefined}
+            title={isCarpet ? (job.itemDescription || 'Carpet') : (job.plateNumber || '—')}
+            subtitle={[!isCarpet ? job.vehicleType : null, job.customerName].filter(Boolean).join(' · ') || undefined}
+            status={jobStatusLabel(job.status, job.jobType)}
+            statusTone={sc.tone}
+            amount={fmtKES(net)}
+            amountCaption={isCancelled ? undefined : balance > 0 ? `${ps.label} · balance ${fmtKES(balance)}` : 'Fully paid'}
+            meta={[
+              { icon: 'time-outline', text: fmtDateTime(job.createdAt) },
+              { icon: 'person-outline', text: staff || null },
+            ]}
+          />
 
-            {(job.customerName || phoneDisplay) ? <View style={styles.heroDivider} /> : null}
-            {job.customerName ? <Text style={styles.customerTxt}>{job.customerName}</Text> : null}
-            {phoneDisplay ? (
-              <TouchableOpacity
-                style={styles.phoneRow}
-                onPress={() => { if (job.phone) Linking.openURL(`tel:${job.phone}`).catch(() => {}); }}
-                disabled={!job.phone}
-                activeOpacity={0.75}
-              >
-                <Ionicons name="call-outline" size={13} color="rgba(255,255,255,0.65)" />
-                <Text style={styles.phoneTxt}>{phoneDisplay}</Text>
-              </TouchableOpacity>
-            ) : null}
+          {phoneDisplay || job.notes ? (
+            <Section title="Customer">
+              {phoneDisplay ? (
+                <KeyValue
+                  label="Phone"
+                  value={phoneDisplay}
+                  onPress={job.phone ? () => { Linking.openURL(`tel:${job.phone}`).catch(() => {}); } : undefined}
+                  last={!job.notes}
+                />
+              ) : null}
+              {job.notes ? <Text style={styles.notes}>{job.notes}</Text> : null}
+            </Section>
+          ) : null}
 
-            <View style={styles.heroFooterRow}>
-              {job.assignedStaff?.length ? (
-                <View style={styles.heroMeta}>
-                  <Ionicons name="person-outline" size={11} color="rgba(255,255,255,0.5)" />
-                  <Text style={styles.heroMetaTxt} numberOfLines={1}>
-                    {job.assignedStaff.map(s => s.name).filter(Boolean).join(', ')}
-                  </Text>
-                </View>
-              ) : <View />}
-              <Text style={styles.heroMetaTxt}>{fmtDateTime(job.createdAt)}</Text>
-            </View>
-
-            {job.notes ? (
-              <View style={styles.notesBox}>
-                <Ionicons name="document-text-outline" size={12} color="rgba(255,255,255,0.55)" />
-                <Text style={styles.notesTxt}>{job.notes}</Text>
-              </View>
-            ) : null}
-          </View>
-
-          {/* ── Status stepper ── */}
-          {!isCancelled && (
-            <View style={styles.stepperCard}>
+          {/* ── Progress ── */}
+          {!isCancelled ? (
+            <Section title="Progress">
               {updating ? (
-                <ActivityIndicator color={CW} style={{ paddingVertical: 8 }} />
+                <ActivityIndicator color={theme.color.primary} style={{ paddingVertical: space.lg }} />
               ) : (
-                <>
+                <View style={styles.stepWrap}>
                   <View style={styles.stepper}>
-                    {JOB_FLOW.map((s, i) => {
+                    {JOB_FLOW.map((st, i) => {
                       const isPast = i < currentIdx;
                       const isCurr = i === currentIdx;
-                      const cfg    = JOB_STATUS_STYLE[s];
                       return (
-                        <View key={s} style={styles.stepCol}>
-                          {i > 0 && <View style={[styles.stepLineL, { backgroundColor: (isPast || isCurr) ? CW : '#E2E8F0' }]} />}
-                          {i < JOB_FLOW.length - 1 && <View style={[styles.stepLineR, { backgroundColor: isPast ? CW : '#E2E8F0' }]} />}
-                          <TouchableOpacity
-                            style={[
-                              styles.stepCircle,
-                              isPast && { backgroundColor: CW, borderColor: CW },
-                              isCurr && { backgroundColor: cfg.color, borderColor: cfg.color },
-                              !isPast && !isCurr && { backgroundColor: '#fff', borderColor: '#CBD5E1' },
-                            ]}
-                            onPress={() => moveTo(s)}
+                        <View key={st} style={styles.stepCol}>
+                          {i > 0 ? <View style={[styles.stepLineL, (isPast || isCurr) && styles.stepLineOn]} /> : null}
+                          {i < JOB_FLOW.length - 1 ? <View style={[styles.stepLineR, isPast && styles.stepLineOn]} /> : null}
+                          <Pressable
+                            style={[styles.stepCircle, isPast && styles.stepPast, isCurr && styles.stepCurr]}
+                            onPress={() => moveTo(st)}
                             disabled={isCurr || isFinal}
-                            activeOpacity={0.7}
-                            accessibilityLabel={`Move to ${jobStatusLabel(s, job.jobType)}`}
+                            hitSlop={8}
+                            accessibilityLabel={`Move to ${jobStatusLabel(st, job.jobType)}`}
                           >
-                            {isPast && <Ionicons name="checkmark" size={14} color="#fff" />}
-                            {isCurr && <View style={[styles.stepDot, { backgroundColor: '#fff' }]} />}
-                          </TouchableOpacity>
-                          <Text style={[styles.stepLbl, isCurr && { color: cfg.color, fontWeight: '700' }]} numberOfLines={1}>
-                            {jobStatusLabel(s, job.jobType)}
+                            {isPast ? <Ionicons name="checkmark" size={14} color={theme.color.textInverse} /> : null}
+                            {isCurr ? <View style={styles.stepDot} /> : null}
+                          </Pressable>
+                          <Text style={[styles.stepLbl, isCurr && styles.stepLblCurr]} numberOfLines={1}>
+                            {jobStatusLabel(st, job.jobType)}
                           </Text>
                         </View>
                       );
                     })}
                   </View>
-                  <Text style={styles.stepHint}>
-                    {isFinal ? 'Done and fully paid — the status is final.' : 'Tap a step to move the job there.'}
+                  <Text style={styles.hint}>
+                    {isFinal ? 'Done and fully paid. The status is final.' : 'Tap a step to move the job there.'}
                   </Text>
-                </>
+                </View>
               )}
-            </View>
-          )}
+            </Section>
+          ) : null}
 
           {/* ── Financials ── */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>FINANCIALS</Text>
-            <View style={styles.finRow}>
-              <View style={styles.finStat}>
-                <Text style={styles.finLabel}>TOTAL</Text>
-                <Text style={styles.finValue}>{fmtKES(net)}</Text>
-              </View>
-              <View style={[styles.finStat, styles.finBorder]}>
-                <Text style={styles.finLabel}>PAID</Text>
-                <Text style={[styles.finValue, { color: paidTotal > 0 ? '#065F46' : '#94A3B8' }]}>{fmtKES(paidTotal)}</Text>
-              </View>
-              <View style={styles.finStat}>
-                <Text style={styles.finLabel}>BALANCE</Text>
-                <Text style={[styles.finValue, { color: isCancelled ? '#94A3B8' : balance > 0 ? '#DC2626' : '#065F46' }]}>
-                  {isCancelled ? '—' : balance > 0 ? fmtKES(balance) : 'Paid ✓'}
-                </Text>
-              </View>
-            </View>
-            {Number(job.discountAmount) > 0 ? (
-              <Text style={styles.finNote}>Price {fmtKES(job.price)} less discount {fmtKES(job.discountAmount)}</Text>
-            ) : null}
-            {Number(job.taxAmount) > 0 ? <Text style={styles.finNote}>Includes VAT of {fmtKES(job.taxAmount)}</Text> : null}
-          </View>
+          <Section title="Amounts">
+            {Number(job.discountAmount) > 0 ? <KeyValue label="Price" value={fmtKES(job.price)} /> : null}
+            {Number(job.discountAmount) > 0 ? <KeyValue label="Discount" value={`− ${fmtKES(job.discountAmount)}`} /> : null}
+            <KeyValue label="Total" value={fmtKES(net)} strong />
+            {Number(job.taxAmount) > 0 ? <KeyValue label="Includes VAT" value={fmtKES(job.taxAmount)} /> : null}
+            <KeyValue label="Paid" value={fmtKES(paidTotal)} tone={paidTotal > 0 ? 'success' : undefined} />
+            <KeyValue
+              label="Balance"
+              value={isCancelled ? '—' : balance > 0 ? fmtKES(balance) : 'Paid'}
+              tone={isCancelled ? undefined : balance > 0 ? 'danger' : 'success'}
+              strong
+              last
+            />
+          </Section>
 
           {/* ── Services ── */}
-          {lines.length > 0 && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>SERVICES ({lines.length})</Text>
-              {lines.map((s, i) => (
-                <View key={i} style={[styles.svcRow, i === lines.length - 1 && { borderBottomWidth: 0 }]}>
-                  <Text style={styles.svcName}>{s.name}{s.reward ? '  (loyalty reward)' : ''}</Text>
-                  <Text style={styles.svcPrice}>{fmtKES(s.price)}</Text>
-                </View>
+          {lines.length > 0 ? (
+            <Section title={`Services · ${lines.length}`}>
+              {lines.map((sv, i) => (
+                <KeyValue
+                  key={i}
+                  label={`${sv.name}${sv.reward ? ' (loyalty reward)' : ''}`}
+                  value={fmtKES(sv.price)}
+                  last={i === lines.length - 1 && lines.length === 1}
+                />
               ))}
-              {lines.length > 1 && (
-                <View style={styles.svcTotalRow}>
-                  <Text style={styles.svcTotalLabel}>Total</Text>
-                  <Text style={styles.svcTotalValue}>{fmtKES(linesTotal)}</Text>
-                </View>
-              )}
-            </View>
-          )}
+              {lines.length > 1 ? <KeyValue label="Total" value={fmtKES(linesTotal)} strong last /> : null}
+            </Section>
+          ) : null}
 
           {/* ── Payment history ── */}
-          {payments && payments.length > 0 && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>PAYMENT HISTORY ({payments.length})</Text>
+          {payments && payments.length > 0 ? (
+            <Section title={`Payments · ${payments.length}`}>
               {payments.map((p, i) => (
-                <View key={p._id} style={[styles.svcRow, i === payments.length - 1 && { borderBottomWidth: 0 }]}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.svcName}>{PAY_METHOD_LABEL[p.method] ?? p.method}</Text>
-                    {p.reference ? <Text style={styles.payHistoryRef}>{p.reference}</Text> : null}
-                    {Number(p.discountAmount) > 0 ? <Text style={styles.payHistoryDate}>+ write-off {fmtKES(p.discountAmount)}</Text> : null}
+                <View key={p._id} style={[styles.payRow, i < payments.length - 1 && styles.divider]}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.payMethod} numberOfLines={1}>
+                      {PAY_METHOD_LABEL[p.method] ?? p.method}{p.reference ? <Text style={styles.payRef}>{`  ·  ${p.reference}`}</Text> : null}
+                    </Text>
+                    <Text style={styles.payMeta} numberOfLines={1}>
+                      {fmtDate(p.paymentDate || p.createdAt)}{Number(p.discountAmount) > 0 ? ` · + write-off ${fmtKES(p.discountAmount)}` : ''}
+                    </Text>
                   </View>
-                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
-                    <Text style={styles.svcPrice}>{fmtKES(p.amount)}</Text>
-                    <Text style={styles.payHistoryDate}>{fmtDate(p.paymentDate || p.createdAt)}</Text>
-                  </View>
-                  <TouchableOpacity style={styles.reverseBtn} onPress={() => reversePayment(p)} accessibilityLabel="Reverse payment" hitSlop={8}>
-                    <Ionicons name="arrow-undo-outline" size={16} color="#DC2626" />
-                  </TouchableOpacity>
+                  <Text style={styles.payAmt}>{fmtKES(p.amount)}</Text>
+                  <IconButton icon="arrow-undo-outline" tone="danger" label="Reverse payment" onPress={() => reversePayment(p)} />
                 </View>
               ))}
-            </View>
-          )}
+            </Section>
+          ) : null}
 
           {/* ── Record payment ── */}
-          {!isPaid && !isCancelled && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>RECORD PAYMENT</Text>
-              <View style={styles.payForm}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingVertical: 2 }}>
+          {!isPaid && !isCancelled ? (
+            <Section title="Record payment">
+              <View style={styles.form}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
                   {PAY_METHODS.map(m => (
-                    <TouchableOpacity
-                      key={m}
-                      style={[styles.methodChip, payMethod === m && styles.methodChipActive]}
-                      onPress={() => chooseMethod(m)}
-                    >
-                      <Ionicons name={PAY_METHOD_ICON[m] as any} size={13} color={payMethod === m ? '#fff' : '#64748B'} />
-                      <Text style={[styles.methodChipText, payMethod === m && styles.methodChipTextActive]}>{PAY_METHOD_LABEL[m]}</Text>
-                    </TouchableOpacity>
+                    <Chip key={m} label={PAY_METHOD_LABEL[m]} icon={PAY_METHOD_ICON[m]} active={payMethod === m} onPress={() => chooseMethod(m)} />
                   ))}
                 </ScrollView>
 
-                <View style={styles.payAmountWrap}>
-                  <Text style={styles.payAmountPrefix}>KES</Text>
-                  <TextInput
-                    style={styles.payAmountInput}
+                <View style={styles.amountRow}>
+                  <TextField
+                    label="Amount"
+                    required
+                    prefix="KES"
                     placeholder="0.00"
-                    placeholderTextColor="#CBD5E1"
                     value={payAmount}
                     onChangeText={t => setPayAmount(cleanDecimal(t))}
                     keyboardType="decimal-pad"
                     selectTextOnFocus
+                    hint={`Balance ${fmtKES(balance)}`}
+                    style={styles.amountInput}
                   />
-                  {balance > 0 && (
-                    <TouchableOpacity style={styles.payFullBtn} onPress={() => setPayAmount(String(balance))}>
-                      <Text style={styles.payFullBtnTxt}>Full</Text>
-                    </TouchableOpacity>
-                  )}
+                  {balance > 0 ? (
+                    <Button title="Full" variant="outline" style={styles.fullBtn} onPress={() => setPayAmount(String(balance))} />
+                  ) : null}
                 </View>
-                <Text style={styles.hint}>Balance {fmtKES(balance)}</Text>
 
-                {/* Cashbook */}
-                <View>
-                  <Text style={styles.fieldLabel}>PAID INTO</Text>
+                <View style={{ gap: 6 }}>
+                  <FieldLabel label="Paid into" required />
                   {cashbooks.length > 0 ? (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
                       {cashbooks.map(c => (
-                        <TouchableOpacity
-                          key={c._id}
-                          style={[styles.methodChip, cashbookId === c._id && styles.methodChipActive]}
-                          onPress={() => setCashbookId(c._id)}
-                        >
-                          <Text style={[styles.methodChipText, cashbookId === c._id && styles.methodChipTextActive]}>
-                            {c.code ? `${c.code} · ` : ''}{c.name}
-                          </Text>
-                        </TouchableOpacity>
+                        <Chip key={c._id} label={`${c.code ? `${c.code} · ` : ''}${c.name}`} active={cashbookId === c._id} onPress={() => setCashbookId(c._id)} />
                       ))}
                     </ScrollView>
                   ) : cashbookErr ? (
-                    <TouchableOpacity onPress={loadCashbooks} activeOpacity={0.8}>
-                      <Text style={styles.cashbookErr}>{cashbookErr}  Tap to retry.</Text>
-                    </TouchableOpacity>
+                    <Pressable onPress={loadCashbooks} accessibilityRole="button">
+                      <Notice tone="danger" text={`${cashbookErr} Tap to retry.`} />
+                    </Pressable>
                   ) : (
-                    <ActivityIndicator size="small" color={CW} style={{ alignSelf: 'flex-start', marginTop: 6 }} />
+                    <ActivityIndicator size="small" color={theme.color.primary} style={{ alignSelf: 'flex-start' }} />
                   )}
                 </View>
 
-                {payMethod === 'mpesa' && (
+                {payMethod === 'mpesa' ? (
                   <>
-                    <TextInput
-                      style={styles.payInput}
-                      placeholder="M-Pesa transaction code (required)"
-                      placeholderTextColor="#94A3B8"
+                    <TextField
+                      label="M-Pesa code"
+                      required
+                      placeholder="e.g. QFT4ABC123"
                       value={payRef}
                       onChangeText={t => setPayRef(t.toUpperCase().replace(/\s/g, ''))}
                       autoCapitalize="characters"
                       autoCorrect={false}
                       maxLength={20}
                     />
-                    <TextInput
-                      style={styles.payInput}
-                      placeholder="Payer's phone 07XX... (for the receipt SMS and STK prompt)"
-                      placeholderTextColor="#94A3B8"
+                    <TextField
+                      label="Payer's phone"
+                      hint="For the receipt SMS and the M-Pesa prompt"
+                      placeholder="07XX XXX XXX"
                       value={payPhone}
                       onChangeText={setPayPhone}
                       keyboardType="phone-pad"
                     />
 
-                    {/* STK push */}
-                    <TouchableOpacity
-                      style={[styles.stkBtn, stkBusy && { opacity: 0.6 }]}
-                      onPress={sendStk}
+                    <Button
+                      title={stk.state === 'sending' ? 'Sending…' : stk.state === 'waiting' ? 'Waiting for the customer…' : 'Send M-Pesa prompt'}
+                      icon="phone-portrait-outline"
+                      variant="outline"
+                      loading={stk.state === 'sending'}
                       disabled={stkBusy}
-                      activeOpacity={0.8}
-                    >
-                      {stk.state === 'sending'
-                        ? <ActivityIndicator size="small" color="#F85A00" />
-                        : <Ionicons name="phone-portrait-outline" size={16} color="#F85A00" />}
-                      <Text style={styles.stkBtnText}>
-                        {stk.state === 'sending' ? 'Sending…' : stk.state === 'waiting' ? 'Waiting for the customer…' : 'Ask customer to pay by M-Pesa prompt'}
-                      </Text>
-                    </TouchableOpacity>
+                      onPress={sendStk}
+                    />
                     {stk.state === 'waiting' ? (
-                      <View style={[styles.stkNote, { borderColor: '#FED7AA', backgroundColor: '#FFF7ED' }]}>
-                        <ActivityIndicator size="small" color="#F85A00" />
-                        <Text style={[styles.stkNoteText, { color: '#9A3412' }]}>
-                          Prompt sent to {stk.phone}. Waiting for the customer to enter their PIN — this can take up to 90 seconds.
-                        </Text>
-                      </View>
+                      <Notice tone="accent" icon="hourglass-outline" text={`Prompt sent to ${stk.phone}. Waiting for the customer to enter their PIN. This can take up to 90 seconds.`} />
                     ) : null}
-                    {stk.state === 'paid' ? (
-                      <View style={[styles.stkNote, { borderColor: '#6EE7B7', backgroundColor: '#ECFDF5' }]}>
-                        <Ionicons name="checkmark-circle" size={16} color="#059669" />
-                        <Text style={[styles.stkNoteText, { color: '#065F46' }]}>{stk.message}</Text>
-                      </View>
-                    ) : null}
+                    {stk.state === 'paid' ? <Notice tone="success" icon="checkmark-circle-outline" text={stk.message} /> : null}
                     {stk.state === 'failed' || stk.state === 'timeout' || stk.state === 'untracked' ? (
-                      <View style={[styles.stkNote, { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]}>
-                        <Ionicons name="alert-circle" size={16} color="#DC2626" />
-                        <Text style={[styles.stkNoteText, { color: '#991B1B' }]}>{stk.message}</Text>
-                      </View>
+                      <Notice tone="danger" text={stk.message} />
                     ) : null}
                     <Text style={styles.hint}>
-                      The prompt is not a payment until the customer pays; then it is recorded automatically. Use the code above only for money already received.
+                      A prompt is not a payment until the customer pays; then it is recorded automatically. Use the code above only for money already received.
                     </Text>
                   </>
-                )}
+                ) : null}
 
-                <TouchableOpacity
-                  style={[styles.payBtn, (paying || !cashbookId) && { opacity: 0.6 }]}
-                  onPress={recordPayment}
+                <Button
+                  title={`Record ${amountNum > 0 ? fmtKES(amountNum) : 'payment'}`}
+                  icon="checkmark-circle-outline"
+                  loading={paying}
                   disabled={paying || !cashbookId}
-                >
-                  {paying ? <ActivityIndicator color="#fff" size="small" /> : (
-                    <>
-                      <Ionicons name="checkmark-circle-outline" size={18} color="#fff" />
-                      <Text style={styles.payBtnText}>Record {amountNum > 0 ? fmtKES(amountNum) : 'payment'}</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
+                  onPress={recordPayment}
+                />
               </View>
-            </View>
-          )}
+            </Section>
+          ) : null}
 
-          {/* ── Cancel job ── */}
-          {canCancel && (
-            <TouchableOpacity style={styles.dangerBtn} onPress={cancelJob} disabled={updating}>
-              <Ionicons name="close-circle-outline" size={16} color="#DC2626" />
-              <Text style={styles.dangerBtnTxt}>Cancel Job</Text>
-            </TouchableOpacity>
-          )}
+          {canCancel ? (
+            <Button title="Cancel job" icon="close-circle-outline" variant="danger" disabled={updating} onPress={cancelJob} />
+          ) : null}
         </ScrollView>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space, radius } = theme;
+const STEP = 26;
 const styles = StyleSheet.create({
-  safe:      { flex: 1, backgroundColor: '#F0F4FF' },
-  scroll:    { padding: 16, gap: 12, paddingBottom: 52 },
+  scroll:  { padding: space.lg, gap: space.md, paddingBottom: space.xxl + space.lg },
+  pressed: { backgroundColor: color.pressed },
+  divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider },
+  hint:    { fontSize: 12, color: color.textMuted, lineHeight: 17 },
+  notes:   { fontSize: 13.5, lineHeight: 20, color: color.textSecondary, paddingVertical: space.md },
 
-  /* Hero */
-  heroCard:    { backgroundColor: CW, borderRadius: 20, padding: 18, gap: 8 },
-  heroTopRow:  { flexDirection: 'row', alignItems: 'flex-start' },
-  plateTxt:    { fontSize: 30, fontWeight: '900', color: '#fff', letterSpacing: 1.5 },
-  vehicleTxt:  { fontSize: 11, color: 'rgba(255,255,255,0.55)', marginTop: 3, fontWeight: '500' },
-  statusPill:  { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
-  statusPillTxt: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-  jobNumTxt:   { fontSize: 11, color: 'rgba(255,255,255,0.45)', fontWeight: '600' },
-  heroDivider: { height: 1, backgroundColor: 'rgba(255,255,255,0.1)', marginVertical: 2 },
-  customerTxt: { fontSize: 17, fontWeight: '700', color: '#fff' },
-  phoneRow:    { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  phoneTxt:    { fontSize: 13, fontWeight: '600', color: 'rgba(255,255,255,0.7)' },
-  heroFooterRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, gap: 8 },
-  heroMeta:    { flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1 },
-  heroMetaTxt: { fontSize: 11, color: 'rgba(255,255,255,0.5)', fontWeight: '500' },
-  notesBox:    { flexDirection: 'row', alignItems: 'flex-start', gap: 6, backgroundColor: 'rgba(255,255,255,0.07)', borderRadius: 8, padding: 10, marginTop: 4 },
-  notesTxt:    { fontSize: 12, color: 'rgba(255,255,255,0.65)', flex: 1, lineHeight: 18 },
-
-  /* Stepper */
-  stepperCard: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 12, paddingVertical: 16, alignItems: 'center', gap: 0 },
+  /* Progress stepper */
+  stepWrap:    { paddingVertical: space.md, gap: space.md, alignItems: 'center' },
   stepper:     { flexDirection: 'row', width: '100%' },
-  stepCol:     { flex: 1, alignItems: 'center', position: 'relative' },
-  stepLineL:   { position: 'absolute', left: 0, right: '50%', top: 13, height: 2, zIndex: 0 },
-  stepLineR:   { position: 'absolute', left: '50%', right: 0, top: 13, height: 2, zIndex: 0 },
-  stepCircle:  { width: 26, height: 26, borderRadius: 13, zIndex: 1, alignItems: 'center', justifyContent: 'center', borderWidth: 2 },
-  stepDot:     { width: 8, height: 8, borderRadius: 4 },
-  stepLbl:     { fontSize: 10, fontWeight: '600', color: '#94A3B8', marginTop: 5, textAlign: 'center' },
-  stepHint:    { fontSize: 11, color: '#94A3B8', marginTop: 10 },
+  stepCol:     { flex: 1, alignItems: 'center' },
+  stepLineL:   { position: 'absolute', left: 0, right: '50%', top: STEP / 2 - 1, height: 2, backgroundColor: color.border },
+  stepLineR:   { position: 'absolute', left: '50%', right: 0, top: STEP / 2 - 1, height: 2, backgroundColor: color.border },
+  stepLineOn:  { backgroundColor: color.primary },
+  stepCircle:  { width: STEP, height: STEP, borderRadius: STEP / 2, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: tones.neutral.border, backgroundColor: color.surface },
+  stepPast:    { backgroundColor: color.primary, borderColor: color.primary },
+  stepCurr:    { backgroundColor: color.accent, borderColor: color.accent },
+  stepDot:     { width: 8, height: 8, borderRadius: 4, backgroundColor: color.textInverse },
+  stepLbl:     { fontSize: 10.5, fontWeight: '600', color: color.textMuted, marginTop: 6, textAlign: 'center' },
+  stepLblCurr: { color: color.text, fontWeight: '800' },
 
-  /* Cards */
-  card:      { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 16 },
-  cardTitle: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: '#94A3B8', marginBottom: 12 },
+  /* Payments */
+  payRow:    { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 10 },
+  payMethod: { fontSize: 14, fontWeight: '600', color: color.text },
+  payRef:    { fontSize: 12, fontWeight: '500', color: color.textMuted },
+  payMeta:   { fontSize: 11.5, color: color.textMuted, marginTop: 1 },
+  payAmt:    { fontSize: 14, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
 
-  finRow:    { flexDirection: 'row' },
-  finStat:   { flex: 1, alignItems: 'center', gap: 4 },
-  finBorder: { borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#E2E8F0' },
-  finLabel:  { fontSize: 9, fontWeight: '700', letterSpacing: 0.8, color: '#94A3B8' },
-  finValue:  { fontSize: 15, fontWeight: '900', color: '#0F172A' },
-  finNote:   { fontSize: 11, color: '#64748B', marginTop: 8, textAlign: 'center' },
-
-  svcRow:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
-  svcName:      { fontSize: 14, color: '#0F172A', fontWeight: '600', flex: 1 },
-  svcPrice:     { fontSize: 14, fontWeight: '800', color: CW },
-  svcTotalRow:  { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, marginTop: 2, borderTopWidth: 1.5, borderTopColor: '#E2E8F0' },
-  svcTotalLabel:    { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  svcTotalValue:    { fontSize: 15, fontWeight: '900', color: CW },
-  payHistoryRef:  { fontSize: 10, color: '#94A3B8', fontFamily: Platform.OS === 'ios' ? 'Courier New' : 'monospace', marginTop: 1 },
-  payHistoryDate: { fontSize: 10, color: '#94A3B8' },
-  reverseBtn:     { padding: 6, borderRadius: 8, backgroundColor: '#FEF2F2' },
-
-  /* Payment */
-  payForm:    { gap: 12, marginTop: 2 },
-  fieldLabel: { fontSize: 9, fontWeight: '800', letterSpacing: 1, color: '#94A3B8' },
-  hint:       { fontSize: 11, color: '#64748B', lineHeight: 16 },
-  methodChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0' },
-  methodChipActive:    { backgroundColor: CW, borderColor: CW },
-  methodChipText:      { fontSize: 12, fontWeight: '700', color: '#475569' },
-  methodChipTextActive:{ color: '#fff' },
-  cashbookErr: { fontSize: 12, color: '#B91C1C', lineHeight: 17, marginTop: 4 },
-
-  payAmountWrap: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F8FAFC', borderRadius: 14, borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 14, paddingVertical: 4 },
-  payAmountPrefix: { fontSize: 16, fontWeight: '700', color: '#94A3B8', marginRight: 6 },
-  payAmountInput: { flex: 1, fontSize: 24, fontWeight: '800', color: '#0F172A', paddingVertical: 10 },
-  payFullBtn: { backgroundColor: CWL, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
-  payFullBtnTxt: { fontSize: 12, fontWeight: '800', color: CW },
-
-  payInput: { backgroundColor: '#F8FAFC', borderRadius: 12, borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: '#0F172A' },
-  payBtn:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#065F46', borderRadius: 14, paddingVertical: 16 },
-  payBtnText: { fontSize: 15, fontWeight: '800', color: '#fff' },
-
-  stkBtn:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, paddingVertical: 12, borderWidth: 1.5, borderColor: '#FED7AA', backgroundColor: '#FFF7ED' },
-  stkBtnText: { fontSize: 13, fontWeight: '700', color: '#F85A00' },
-  stkNote:    { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 10, borderWidth: 1 },
-  stkNoteText:{ flex: 1, fontSize: 12, lineHeight: 17 },
-
-  dangerBtn:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 14, paddingVertical: 14, borderWidth: 1, borderColor: '#FCA5A5', backgroundColor: '#FFF5F5' },
-  dangerBtnTxt: { fontSize: 14, fontWeight: '700', color: '#DC2626' },
+  form:        { paddingVertical: space.md, gap: space.md },
+  chips:       { gap: space.sm, paddingVertical: 2 },
+  chip:        { flexDirection: 'row', alignItems: 'center', gap: 5, height: 34, paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  chipActive:  { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:     { fontSize: 12.5, fontWeight: '700', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse },
+  amountRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
+  amountInput: { fontSize: 20, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  fullBtn:     { marginTop: 23 },
 });

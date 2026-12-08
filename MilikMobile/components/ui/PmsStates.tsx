@@ -34,14 +34,14 @@ const styles = StyleSheet.create({
   text: { fontSize: 14, color: Colors.textSecondary, textAlign: 'center', lineHeight: 20 },
   btn: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: Colors.primary, borderRadius: 10,
+    backgroundColor: Colors.primary, borderRadius: 4,
     paddingHorizontal: 18, paddingVertical: 10,
   },
   btnText: { color: Colors.white, fontSize: 13, fontWeight: '700' },
   banner: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
     marginHorizontal: 16, marginBottom: 8, padding: 10,
-    backgroundColor: Colors.dangerLight, borderRadius: 10,
+    backgroundColor: Colors.dangerLight, borderRadius: 4,
     borderWidth: 1, borderColor: Colors.danger + '40',
   },
   bannerText: { flex: 1, fontSize: 12, color: Colors.danger },

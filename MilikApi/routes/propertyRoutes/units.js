@@ -18,15 +18,23 @@ import {
 } from "../../controllers/propertyController/units.js"
 import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
 import { imagesUpload } from "../../utils/cloudinaryUpload.js"
+import Unit from "../../models/Unit.js"
+import { scopeRecordParam, scopeWrites, requireUnrestrictedPropertyScope as unrestricted } from "../../utils/propertyScope.js"
 
 const router = express.Router()
 const can = (action) => requireCompanyPermission("units", action, "propertyManagement")
 
+// Property-level access: out-of-scope units/properties are 404; writes may only reference in-scope ones.
+router.param("id", scopeRecordParam(Unit, "Unit"))
+router.param("unitId", scopeRecordParam(Unit, "Unit"))
+router.param("propertyId", scopeRecordParam(null, "Property", { mode: "self" }))
+router.use(scopeWrites)
+
 // Create unit
 router.post("/", verifyUser, can("create"), createUnit)
 
-// Bulk import units
-router.post("/bulk-import", verifyUser, can("create"), bulkImportUnits)
+// Bulk import units (rows name properties by code, so it stays a company-wide action)
+router.post("/bulk-import", verifyUser, can("create"), unrestricted, bulkImportUnits)
 
 // Bulk-set rent tax settings on every unit under a property
 router.put("/by-property/:propertyId/rent-tax-settings", verifyUser, can("update"), bulkSetUnitRentTaxSettings)

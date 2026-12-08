@@ -1,41 +1,32 @@
 /**
  * StatementLedgerTab
  * ───────────────────
- * Shared running-balance statement ledger — hero balance banner, date-preset
- * filter bar, opening/closing balance rows, transaction table, footer summary.
- * Originally Tenants/TenantStatementTab.jsx; generalized here (moved to
- * components/common/) so any per-entity statement (tenant, client, …) renders
- * through the same component instead of a copy-adapted duplicate. All new
- * props are optional and default to reproducing the original tenant behavior
- * exactly, so TenantStatement.jsx's call site needed no changes.
+ * Shared running-balance statement ledger (tenant, client, …): one toolbar line (neutral figure
+ * chips → date range → presets → type filter), opening/closing balance rows, a thin-row
+ * transaction table and a one-line footer. Milik UI standard: no coloured banners, status colour
+ * only where it means something (the balance chip, the closing balance), square corners.
  *
  * Props:
  *  statementData       – { transactions, totalCharges, totalPayments,
  *                          operationalOutstanding, unappliedCredits, currentBalance }
- *  tenant, tenantLease – (tenant usage) drive the default 4th KPI ("Monthly Rent")
- *  extraKpi            – { label, value, color } — supply this to override the
- *                         4th KPI slot for a non-tenant caller (e.g. client
- *                         statements pass "Active Contracts" here instead)
- *  typeOptions         – [{ value, label }] for the type filter dropdown;
- *                         defaults to the tenant set (Invoice/Debit/Credit/Receipt)
- *  typeMeta            – { [type]: { label, cls } } for the row badge; defaults
- *                         to the tenant set matching typeOptions
- *  onOpenAllocationTrace – fn({ kind, id }) — the per-row "Trace" button only
- *                           renders when this is supplied
- *  onOpenReceiptWorkspace – fn(receiptId?) — the "Allocate Now" unapplied-credit
- *                           callout only renders when this is supplied
- *  allocationTracePanel  – JSX to render below the table (from parent)
- *  belowTable            – JSX shown directly under the closing balance, inside the scroll area
- *                           (tenant statements put the security deposit account here)
- *  from/to/typeFilter, onFromChange/onToChange/onTypeFilterChange – controlled
- *                         filter state; falls back to local state if omitted
- *  refreshing          – statementData is the previous range's while a new one loads:
- *                         rows render faded/inert under a progress bar (Milik loading standard)
+ *                        Each transaction may carry `shortDescription` (shown in the row instead
+ *                        of `description`, which stays the full text for print/export) and
+ *                        `details` ([{ label, ref, amount }]) shown when the row is expanded.
+ *  tenant, tenantLease – (tenant usage) drive the default "Monthly rent" chip
+ *  extraKpi            – { label, value } — replaces the "Monthly rent" chip for other callers
+ *  extraChips          – [{ label, value }] — more neutral chips after the totals (e.g. deposit held)
+ *  typeOptions/typeMeta – type filter options and row badge meta ({ [type]: { label, cls } })
+ *  onOpenAllocationTrace – fn({ kind, id }) — enables the per-row "Trace" button
+ *  onOpenReceiptWorkspace – fn(receiptId?) — enables "Allocate now" on the unapplied-credit notice
+ *  allocationTracePanel  – JSX from the parent (rendered as-is; the tenant page passes a drawer)
+ *  belowTable            – JSX under the closing balance, inside the scroll area
+ *  from/to/typeFilter, onFromChange/onToChange/onTypeFilterChange – controlled filter state
+ *  refreshing          – rows render faded under a progress bar while a new range loads
  */
 
 import React, { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import AppSelect from "./AppSelect";
-import { FaLink } from "react-icons/fa";
+import { FaLink, FaChevronRight, FaChevronDown } from "react-icons/fa";
 import { fmtDate } from "../../utils/dates";
 import { useTerm } from "../../hooks/useTerm";
 import { STALE_BODY_CLASS } from "../../hooks/useStaleRows";
@@ -49,19 +40,21 @@ const formatInputDate = (d) => {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 };
 
-const fmtMoney = (n) =>
-  `KES ${Math.abs(Number(n || 0)).toLocaleString("en-KE", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+const money = (n) =>
+  Math.abs(Number(n || 0)).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtMoney = (n) => `KES ${money(n)}`;
 
-const balSuffix = (n) => (n > 0.005 ? " Owing" : n < -0.005 ? " Credit" : "");
+// Plain words, not Dr/Cr: owed by the account holder, or credit in their favour.
+const drCr = (n) => (n > 0.005 ? " Owing" : n < -0.005 ? " Credit" : "");
 
+const ALL_TIME_FROM = "2000-01-01";
+
+// Neutral by default; colour only where the type means something (receipt in, notes adjust).
 const DEFAULT_TYPE_META = {
-  CHARGE:      { label: "Invoice",    cls: "text-red-700 bg-red-50 ring-1 ring-red-200"          },
-  DEBIT_NOTE:  { label: "Debit Note", cls: "text-rose-700 bg-rose-50 ring-1 ring-rose-200"       },
-  CREDIT_NOTE: { label: "Credit",     cls: "text-sky-700 bg-sky-50 ring-1 ring-sky-200"          },
-  PAYMENT:     { label: "Receipt",    cls: "text-emerald-700 bg-emerald-50 ring-1 ring-emerald-200" },
+  CHARGE:      { label: "Invoice",     cls: "border-slate-200 bg-slate-50 text-slate-600" },
+  DEBIT_NOTE:  { label: "Debit note",  cls: "border-amber-200 bg-amber-50 text-amber-700" },
+  CREDIT_NOTE: { label: "Credit note", cls: "border-sky-200 bg-sky-50 text-sky-700" },
+  PAYMENT:     { label: "Receipt",     cls: "border-emerald-200 bg-emerald-50 text-emerald-700" },
 };
 
 const DEFAULT_TYPE_OPTIONS = [
@@ -71,7 +64,7 @@ const DEFAULT_TYPE_OPTIONS = [
   { value: "PAYMENT",     label: "Receipts"     },
 ];
 
-const now     = () => new Date();
+const now        = () => new Date();
 const todayStr   = () => formatInputDate(now());
 const monthStart = () => {
   const d = now();
@@ -84,19 +77,28 @@ const ago3m    = () => {
   return formatInputDate(d);
 };
 
+const Chip = ({ label, value, tone = "" }) => (
+  <span className={`flex shrink-0 items-baseline gap-1.5 border px-1.5 py-0.5 ${tone || "border-slate-200 bg-white"}`}>
+    <span className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</span>
+    <span className={`text-[11px] font-black tabular-nums ${tone ? "" : "text-slate-800"}`}>{value}</span>
+  </span>
+);
+
+const Divider = () => <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-200" />;
+
 // ── Component ──────────────────────────────────────────────────────────────────
 export default function StatementLedgerTab({
   statementData,
   tenant,
   tenantLease,
   extraKpi,
+  extraChips = [],
   typeOptions = DEFAULT_TYPE_OPTIONS,
   typeMeta = DEFAULT_TYPE_META,
   onOpenAllocationTrace,
   onOpenReceiptWorkspace,
   allocationTracePanel,
   belowTable,
-  // Controlled filter state (lifted to the parent page)
   from: fromProp,
   to: toProp,
   typeFilter: typeFilterProp,
@@ -107,10 +109,11 @@ export default function StatementLedgerTab({
 }) {
   const termRent = useTerm("rent");
 
-  // Fall back to local state when not controlled (defensive — parent always passes these now)
-  const [localFrom,       setLocalFrom]       = useState("2000-01-01");
+  // Fall back to local state when not controlled
+  const [localFrom,       setLocalFrom]       = useState(ALL_TIME_FROM);
   const [localTo,         setLocalTo]         = useState(todayStr);
   const [localTypeFilter, setLocalTypeFilter] = useState("ALL");
+  const [expanded,        setExpanded]        = useState(() => new Set());
 
   const from       = fromProp       !== undefined ? fromProp       : localFrom;
   const to         = toProp         !== undefined ? toProp         : localTo;
@@ -118,6 +121,14 @@ export default function StatementLedgerTab({
   const setFrom       = useCallback((v) => onFromChange       ? onFromChange(v)       : setLocalFrom(v),       [onFromChange]);
   const setTo         = useCallback((v) => onToChange         ? onToChange(v)         : setLocalTo(v),         [onToChange]);
   const setTypeFilter = useCallback((v) => onTypeFilterChange ? onTypeFilterChange(v) : setLocalTypeFilter(v), [onTypeFilterChange]);
+
+  const toggleExpanded = useCallback((id) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
 
   // ── Derived ────────────────────────────────────────────────────────────────
   const allTx = useMemo(() => statementData?.transactions || [], [statementData?.transactions]);
@@ -148,11 +159,8 @@ export default function StatementLedgerTab({
     [allTx, fromBoundary, toBoundary, typeFilter, bbf]
   );
 
-  // On open, jump straight to the most recent activity + closing balance instead of
-  // the oldest transaction — ascending/running-balance order is kept (reversing it
-  // would make the running balance read backwards), only the initial scroll position
-  // changes. Fires once per mount, not on every later filter change, so a user who
-  // deliberately scrolls up to review older rows isn't yanked back down.
+  // Open on the latest activity + closing balance (ascending order kept so the running balance
+  // reads forwards). Once per mount, so deliberate scrolling isn't undone.
   const tableScrollRef = useRef(null);
   const hasAutoScrolledRef = useRef(false);
   useEffect(() => {
@@ -176,150 +184,104 @@ export default function StatementLedgerTab({
     periodCredits: visibleTx.reduce((s, t) => creditTypes.has(t.type) ? s + Math.abs(t.amount) : s, 0),
   }), [visibleTx, debitTypes, creditTypes]);
 
-  // Balance hero values (all-time, not period-filtered)
+  // All-time position (not period-filtered)
   const netBalance   = statementData?.currentBalance ?? 0;
   const unapplied    = statementData?.unappliedCredits ?? 0;
-  const outstanding  = statementData?.operationalOutstanding ?? 0;
   const isSettled    = Math.abs(netBalance) < 0.01;
   const isInCredit   = netBalance < -0.005;
   const hasUnapplied = unapplied > 0.005;
 
   const rent = tenantLease?.rentAmount || tenant?.rent || 0;
 
-  // Active preset detection
   const activePreset = useMemo(() => {
     const _today = todayStr();
     if (from === _today        && to === _today) return "Today";
     if (from === monthStart()  && to === _today) return "This Month";
     if (from === ago3m()       && to === _today) return "3 Months";
     if (from === ytdStart()    && to === _today) return "YTD";
-    if (from === "2000-01-01"  && to === _today) return "All Time";
+    if (from === ALL_TIME_FROM && to === _today) return "All Time";
     return null;
   }, [from, to]);
 
   const isFiltered = useMemo(() => {
     const _today = todayStr();
-    return from !== "2000-01-01" || to !== _today || typeFilter !== "ALL";
+    return from !== ALL_TIME_FROM || to !== _today || typeFilter !== "ALL";
   }, [from, to, typeFilter]);
 
   const presets = useMemo(() => {
     const _today = todayStr();
     return [
-      { label: "Today",      fn: () => { setFrom(_today);       setTo(_today); } },
-      { label: "This Month", fn: () => { setFrom(monthStart()); setTo(_today); } },
-      { label: "3 Months",   fn: () => { setFrom(ago3m());      setTo(_today); } },
-      { label: "YTD",        fn: () => { setFrom(ytdStart());   setTo(_today); } },
-      { label: "All Time",   fn: () => { setFrom("2000-01-01"); setTo(_today); } },
+      { label: "Today",      fn: () => { setFrom(_today);        setTo(_today); } },
+      { label: "This Month", fn: () => { setFrom(monthStart());  setTo(_today); } },
+      { label: "3 Months",   fn: () => { setFrom(ago3m());       setTo(_today); } },
+      { label: "YTD",        fn: () => { setFrom(ytdStart());    setTo(_today); } },
+      { label: "All Time",   fn: () => { setFrom(ALL_TIME_FROM); setTo(_today); } },
     ];
   }, [setFrom, setTo]);
 
-  const heroVariant = isSettled
-    ? { bg: "bg-emerald-700", label: "Account Settled", valueColor: "text-white", subColor: "text-emerald-200" }
+  // Balance is the one coloured chip: it carries the account's status.
+  const balanceChip = isSettled
+    ? { value: "Settled", tone: "border-emerald-200 bg-emerald-50 text-emerald-700" }
     : isInCredit
-    ? { bg: "bg-sky-700",     label: "In Credit",        valueColor: "text-white", subColor: "text-sky-200"   }
-    : { bg: "bg-[#0B3B2E]",   label: "Balance Due",      valueColor: "text-white", subColor: "text-emerald-300" };
+    ? { value: `${fmtMoney(netBalance)} Credit`, tone: "border-emerald-200 bg-emerald-50 text-emerald-700" }
+    : { value: `${fmtMoney(netBalance)} Owing`, tone: "border-red-200 bg-red-50 text-red-700" };
 
-  const kpis = [
-    extraKpi || { label: `Monthly ${termRent}`, value: fmtMoney(rent), color: "text-white" },
-    { label: "Total Invoiced", value: fmtMoney(statementData?.totalCharges || 0),  color: "text-white"       },
-    { label: "Total Received", value: fmtMoney(statementData?.totalPayments || 0), color: "text-emerald-300" },
-    ...(outstanding > 0.009 ? [{ label: "Outstanding", value: fmtMoney(outstanding), color: "text-amber-300" }] : []),
+  const chips = [
+    extraKpi ? { label: extraKpi.label, value: extraKpi.value } : { label: `Monthly ${termRent}`, value: fmtMoney(rent) },
+    { label: "Invoiced", value: fmtMoney(statementData?.totalCharges || 0) },
+    { label: "Received", value: fmtMoney(statementData?.totalPayments || 0) },
+    ...extraChips,
   ];
+
+  const balColorClosing = (n) => (n > 0.005 ? "text-red-700" : n < -0.005 ? "text-emerald-700" : "text-slate-500");
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden border border-slate-200 bg-white">
 
-      {/* ── Hero ───────────────────────────────────────────────────────────── */}
-      <div className={`flex-none ${heroVariant.bg} px-5 py-1`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {/* Balance */}
-          <div className="flex items-baseline gap-2.5">
-            <div>
-              <p className={`text-[8px] font-bold uppercase tracking-widest ${heroVariant.subColor}`}>
-                {heroVariant.label}
-              </p>
-              <p className={`text-[16px] font-black tabular-nums leading-tight ${heroVariant.valueColor}`}>
-                {isSettled ? "KES 0.00" : fmtMoney(netBalance)}
-              </p>
-            </div>
-            {!isSettled && (
-              <span className={`text-[10px] font-medium ${heroVariant.subColor} hidden sm:inline`}>
-                {isInCredit ? "Credit balance — overpaid" : "Amount owed as of today"}
-              </span>
-            )}
-          </div>
+      {/* ── Toolbar: figures → dates → presets → type ───────────────────────── */}
+      <div className="flex-none border-b border-slate-200 bg-white">
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden px-3 py-1.5">
+          <Chip label="Balance" value={balanceChip.value} tone={balanceChip.tone} />
+          {chips.map((c) => <Chip key={c.label} label={c.label} value={c.value} />)}
 
-          {/* KPI strip */}
-          <div className="flex items-center gap-3">
-            {kpis.map((kpi) => (
-              <div key={kpi.label} className="flex flex-col items-end border-l border-white/15 pl-3">
-                <p className="text-[8px] font-bold uppercase tracking-wider text-white/50">{kpi.label}</p>
-                <p className={`text-xs font-black tabular-nums ${kpi.color}`}>{kpi.value}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+          <Divider />
 
-      {/* ── Unapplied credit callout ────────────────────────────────────────── */}
-      {hasUnapplied && (
-        <div className="flex-none flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-5 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-400 text-white text-xs font-black">!</div>
-            <p className="text-[12px] font-semibold text-amber-900">
-              <strong>{fmtMoney(unapplied)}</strong> has been received but not yet allocated to any invoice.
-              This credit is reducing the balance but is not linked to a specific charge.
-            </p>
-          </div>
-          {onOpenReceiptWorkspace && (
-            <button
-              type="button"
-              onClick={() => onOpenReceiptWorkspace?.()}
-              className="shrink-0 rounded-md bg-amber-500 px-3 py-1.5 text-[11px] font-black text-white hover:bg-amber-600 transition-colors"
-            >
-              Allocate Now →
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* ── Filter bar ──────────────────────────────────────────────────────── */}
-      <div className="flex-none sticky top-0 z-20 border-b border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5">
-          {/* Date inputs */}
+          {/* "All time" has no real start date, so the from-box shows empty instead of 01/01/2000 */}
           <input
-            type="date" value={from} onChange={(e) => setFrom(e.target.value)}
-            className="h-7 w-28 shrink-0 border border-slate-200 px-2 text-xs text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
+            type="date"
+            value={from === ALL_TIME_FROM ? "" : from}
+            onChange={(e) => setFrom(e.target.value || ALL_TIME_FROM)}
+            aria-label="From date"
+            className="h-7 w-[118px] shrink-0 border border-slate-300 px-2 text-xs text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
           />
-          <span className="text-[10px] text-slate-400 font-bold">TO</span>
+          <span className="text-[10px] font-bold text-slate-400">to</span>
           <input
             type="date" value={to} onChange={(e) => setTo(e.target.value)}
-            className="h-7 w-28 shrink-0 border border-slate-200 px-2 text-xs text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
+            aria-label="To date"
+            className="h-7 w-[118px] shrink-0 border border-slate-300 px-2 text-xs text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
           />
 
-          <div className="mx-1 h-4 w-px shrink-0 bg-slate-200" />
+          <div className="flex shrink-0">
+            {presets.map(({ label, fn }, i) => (
+              <button key={label} type="button" onClick={fn}
+                className={`h-7 shrink-0 border px-2.5 text-[10px] font-bold transition-colors ${i > 0 ? "-ml-px" : ""} ${
+                  activePreset === label
+                    ? "relative z-10 border-[#0B3B2E] bg-[#0B3B2E] text-white"
+                    : "border-slate-300 bg-white text-slate-600 hover:text-[#0B3B2E]"
+                }`}
+              >{label}</button>
+            ))}
+          </div>
 
-          {/* Presets */}
-          {presets.map(({ label, fn }) => (
-            <button key={label} type="button" onClick={fn}
-              className={`h-7 shrink-0 border px-2.5 text-[10px] font-bold transition-colors ${
-                activePreset === label
-                  ? "border-[#0B3B2E] bg-[#0B3B2E] text-white"
-                  : "border-slate-200 bg-white text-slate-600 hover:border-[#0B3B2E] hover:text-[#0B3B2E]"
-              }`}
-            >{label}</button>
-          ))}
+          <Divider />
 
-          <div className="mx-1 h-4 w-px shrink-0 bg-slate-200" />
-
-          {/* Type filter */}
           <div className="w-36 shrink-0">
             <AppSelect
-              value={typeFilter}
+              value={typeFilter === "ALL" ? null : typeFilter}
               onChange={(v) => setTypeFilter(v ?? "ALL")}
               options={typeOptions}
-              placeholder="All Types"
+              placeholder="All types"
               clearable
               size="sm"
             />
@@ -328,42 +290,24 @@ export default function StatementLedgerTab({
           {isFiltered && (
             <button
               type="button"
-              onClick={() => { setFrom("2000-01-01"); setTo(todayStr()); setTypeFilter("ALL"); }}
-              className="h-7 shrink-0 border border-red-200 bg-red-50 px-2.5 text-[10px] font-bold text-red-600 hover:bg-red-100 transition-colors"
-            >↺ Reset</button>
+              onClick={() => { setFrom(ALL_TIME_FROM); setTo(todayStr()); setTypeFilter("ALL"); }}
+              className="h-7 shrink-0 border border-slate-300 bg-white px-2.5 text-[10px] font-bold text-slate-600 hover:bg-slate-50"
+            >Reset</button>
           )}
-
-          <span className="ml-auto shrink-0 bg-slate-100 px-2.5 py-0.5 text-[10px] font-black text-slate-500">
-            {visibleTx.length} rows
-          </span>
         </div>
 
-        {/* Period summary bar — only when filtered */}
-        {isFiltered && (periodDebits > 0 || periodCredits > 0 || hasBbf) && (
-          <div className="flex items-center divide-x divide-slate-100 border-t border-slate-100 bg-slate-50/70">
-            {hasBbf && (
-              <span className="shrink-0 flex flex-col items-start px-4 py-1.5">
-                <span className="text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">Opening Balance</span>
-                <span className={`text-[11px] font-black ${bbf > 0 ? "text-red-700" : bbf < 0 ? "text-emerald-700" : "text-slate-500"}`}>
-                  {fmtMoney(bbf)}{balSuffix(bbf)}
-                </span>
-              </span>
-            )}
-            <span className="shrink-0 flex flex-col items-start px-4 py-1.5">
-              <span className="text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">Period Charges</span>
-              <span className="text-[11px] font-black text-red-700">{fmtMoney(periodDebits)}</span>
-            </span>
-            <span className="shrink-0 flex flex-col items-start px-4 py-1.5">
-              <span className="text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">Period Payments</span>
-              <span className="text-[11px] font-black text-emerald-700">{fmtMoney(periodCredits)}</span>
-            </span>
-            {closingBalance !== null && (
-              <span className="shrink-0 flex flex-col items-start px-4 py-1.5">
-                <span className="text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">Closing Balance</span>
-                <span className={`text-[11px] font-black ${closingBalance > 0 ? "text-red-700" : closingBalance < 0 ? "text-emerald-700" : "text-slate-500"}`}>
-                  {fmtMoney(closingBalance)}{balSuffix(closingBalance)}
-                </span>
-              </span>
+        {/* Unapplied credit — a genuine "needs action" state, so it keeps its amber */}
+        {hasUnapplied && (
+          <div className="flex items-center justify-between gap-3 border-t border-amber-200 bg-amber-50 px-3 py-1.5">
+            <p className="text-[11px] font-semibold text-amber-900">
+              <strong>{fmtMoney(unapplied)}</strong> received but not yet allocated to any invoice. It reduces the balance but isn't linked to a charge.
+            </p>
+            {onOpenReceiptWorkspace && (
+              <button
+                type="button"
+                onClick={() => onOpenReceiptWorkspace?.()}
+                className="h-7 shrink-0 border border-amber-300 bg-white px-2.5 text-[10px] font-black text-amber-800 hover:bg-amber-100"
+              >Allocate now</button>
             )}
           </div>
         )}
@@ -371,74 +315,57 @@ export default function StatementLedgerTab({
 
       {/* ── Statement table ──────────────────────────────────────────────────── */}
       <div ref={tableScrollRef} className="min-h-0 flex-1 overflow-auto">
-        <table className="min-w-full text-[11.5px] border-collapse">
+        <table className="min-w-full border-collapse text-[11px]">
           <colgroup>
-            <col style={{ width: "9%" }} />
-            <col style={{ width: "31%" }} />
             <col style={{ width: "10%" }} />
-            <col style={{ width: "12%" }} />
-            <col style={{ width: "12%" }} />
+            <col style={{ width: "42%" }} />
+            <col style={{ width: "9%" }} />
+            <col style={{ width: "13%" }} />
             <col style={{ width: "13%" }} />
             <col style={{ width: "13%" }} />
           </colgroup>
           <thead className="sticky top-0 z-10">
             <tr className="bg-[#0B3B2E]">
               {[
-                { label: "Date",       align: "left"  },
-                { label: "Description",align: "left"  },
-                { label: "Type",       align: "left"  },
-                { label: "Reference",  align: "left"  },
-                { label: "Charges",    align: "right" },
-                { label: "Payments",   align: "right" },
-                { label: "Balance",    align: "right" },
+                { label: "Date",        align: "left"  },
+                { label: "Description", align: "left"  },
+                { label: "Type",        align: "left"  },
+                { label: "Charges",     align: "right" },
+                { label: "Payments",    align: "right" },
+                { label: "Balance",     align: "right" },
               ].map(({ label, align }) => (
-                <th key={label} className={`px-3 py-1.5 text-[9px] font-black uppercase tracking-[0.16em] text-white/80 text-${align} whitespace-nowrap`}>
+                <th key={label} className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white text-${align} whitespace-nowrap`}>
                   {label}
                 </th>
               ))}
             </tr>
-            {refreshing && <TableProgressBar colSpan={7} />}
+            {refreshing && <TableProgressBar colSpan={6} />}
           </thead>
           <tbody className={refreshing ? STALE_BODY_CLASS : undefined}>
 
-            {/* Opening balance row */}
             {hasBbf && (
-              <tr className="border-b border-[#0B3B2E]/15 bg-[#0B3B2E]/[0.04]">
-                <td className="px-3 py-1 text-[10px] font-black uppercase tracking-widest text-[#0B3B2E]/30">—</td>
-                <td className="px-3 py-1 text-[10px] font-black uppercase tracking-wide text-[#0B3B2E]" colSpan={3}>
-                  Opening Balance
+              <tr className="border-b border-slate-200 bg-slate-50">
+                <td className="px-3 py-1.5 text-slate-400">—</td>
+                <td className="px-3 py-1.5 font-bold text-slate-700" colSpan={4}>
+                  Opening balance <span className="ml-1.5 font-normal text-slate-500">· brought forward to {fmtDate(from)}</span>
                 </td>
-                <td className="px-3 py-1 text-right font-black text-red-700">
-                  {bbf > 0.005 ? fmtMoney(bbf) : <span className="text-slate-300">—</span>}
-                </td>
-                <td className="px-3 py-1 text-right font-black text-emerald-700">
-                  {bbf < -0.005 ? fmtMoney(bbf) : <span className="text-slate-300">—</span>}
-                </td>
-                <td className={`px-3 py-1 text-right font-black ${bbf > 0 ? "text-red-700" : bbf < 0 ? "text-emerald-700" : "text-slate-400"}`}>
-                  {fmtMoney(bbf)}{balSuffix(bbf)}
-                </td>
+                <td className="px-3 py-1.5 text-right font-bold tabular-nums text-slate-700">{fmtMoney(bbf)}{drCr(bbf)}</td>
               </tr>
             )}
 
-            {/* Transaction rows */}
             {visibleTx.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-5 py-16 text-center">
-                  <div className="mx-auto max-w-sm">
-                    <p className="text-[28px] leading-none">📄</p>
-                    <p className="mt-3 text-sm font-bold text-slate-500">
-                      {allTx.length === 0
-                        ? "No transactions recorded yet."
-                        : "No transactions match your filter."}
-                    </p>
-                    <p className="mt-1 text-[12px] text-slate-400">
-                      {typeFilter !== "ALL"
-                        ? `No ${typeMeta[typeFilter]?.label ?? typeFilter} entries in this period. Try switching to "All Types".`
-                        : allTx.length === 0
-                        ? "Invoices and receipts will appear here once they are created."
-                        : "Try widening the date range — click 'All Time' to see everything."}
-                    </p>
-                  </div>
+                <td colSpan={6} className="px-5 py-14 text-center">
+                  <p className="text-sm font-bold text-slate-600">
+                    {allTx.length === 0 ? "No transactions yet" : "No transactions match this filter"}
+                  </p>
+                  <p className="mt-1 text-[12px] text-slate-500">
+                    {typeFilter !== "ALL"
+                      ? `No ${typeMeta[typeFilter]?.label ?? typeFilter} entries in this period. Clear the type filter to see everything.`
+                      : allTx.length === 0
+                      ? "Invoices and receipts appear here once they are created."
+                      : "Widen the date range, or click All Time."}
+                  </p>
                 </td>
               </tr>
             )}
@@ -446,91 +373,91 @@ export default function StatementLedgerTab({
             {visibleTx.map((tx, idx) => {
               const isDebit  = debitTypes.has(tx.type);
               const isCredit = creditTypes.has(tx.type);
-              const meta     = typeMeta[tx.type] || { label: tx.type, cls: "bg-slate-100 text-slate-600" };
+              const meta     = typeMeta[tx.type] || { label: tx.type, cls: "border-slate-200 bg-slate-50 text-slate-600" };
               const canTrace = !!onOpenAllocationTrace && ["invoice", "receipt", "note"].includes(String(tx.sourceKind || ""));
-              const balColor = tx.balance > 0.005 ? "text-red-700" : tx.balance < -0.005 ? "text-emerald-700" : "text-slate-400";
+              const details  = Array.isArray(tx.details) ? tx.details : [];
+              const canExpand = details.length > 0;
+              const isOpen   = canExpand && expanded.has(tx.id);
+              const text     = tx.shortDescription || tx.description;
 
               return (
-                <tr
-                  key={tx.id}
-                  className={`group border-b transition-colors ${
-                    idx % 2 === 0 ? "border-slate-100 bg-white" : "border-slate-100 bg-slate-50/40"
-                  } hover:bg-[#EDF5F1]`}
-                >
-                  {/* Date */}
-                  <td className="px-3 py-1.5 text-[10px] font-semibold text-slate-600 whitespace-nowrap">
-                    {fmtDate(tx.date)}
-                  </td>
+                <React.Fragment key={tx.id}>
+                  <tr
+                    onClick={canExpand ? () => toggleExpanded(tx.id) : undefined}
+                    className={`group border-b border-slate-100 ${idx % 2 === 0 ? "bg-white" : "bg-slate-50/50"} hover:bg-[#EBF5EF] ${canExpand ? "cursor-pointer" : ""} ${isOpen ? "bg-[#EBF5EF]" : ""}`}
+                  >
+                    <td className="whitespace-nowrap px-3 py-1.5 text-slate-600">{fmtDate(tx.date)}</td>
 
-                  {/* Description */}
-                  <td className="px-3 py-1.5 text-[10px] text-slate-700 max-w-0 truncate" title={tx.description}>
-                    {tx.description}
-                  </td>
+                    <td className="max-w-0 px-3 py-1.5" title={tx.description}>
+                      <div className="flex items-center gap-1.5">
+                        {canExpand
+                          ? (isOpen ? <FaChevronDown size={8} className="shrink-0 text-slate-400" /> : <FaChevronRight size={8} className="shrink-0 text-slate-400" />)
+                          : null}
+                        <span className="truncate font-semibold text-slate-900">{text}</span>
+                        {tx.transactionCode && !String(text || "").includes(tx.transactionCode) && <span className="shrink-0 font-normal text-slate-500">· {tx.transactionCode}</span>}
+                        {canTrace && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenAllocationTrace?.({ kind: tx.sourceKind === "receipt" ? "receipt" : "invoice", id: tx.sourceId });
+                            }}
+                            title="Show how this was allocated"
+                            className="ml-auto inline-flex shrink-0 items-center gap-1 border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-bold text-slate-500 opacity-0 transition group-hover:opacity-100 hover:border-[#0B3B2E] hover:text-[#0B3B2E] focus:opacity-100"
+                          >
+                            <FaLink size={7} /> Trace
+                          </button>
+                        )}
+                      </div>
+                    </td>
 
-                  {/* Type badge */}
-                  <td className="px-3 py-1.5">
-                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[9px] font-black ${meta.cls}`}>
-                      {meta.label}
-                    </span>
-                  </td>
+                    <td className="px-3 py-1.5">
+                      <span className={`inline-flex items-center border px-1.5 py-px text-[9.5px] font-bold ${meta.cls}`}>
+                        {meta.label}
+                      </span>
+                    </td>
 
-                  {/* Reference + trace */}
-                  <td className="px-3 py-1.5 text-[10px] font-semibold text-slate-500 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5">
-                      <span>{tx.transactionCode}</span>
-                      {canTrace && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenAllocationTrace?.({
-                              kind: tx.sourceKind === "receipt" ? "receipt" : "invoice",
-                              id:   tx.sourceId,
-                            })
-                          }
-                          title="Trace this transaction's allocation"
-                          className="shrink-0 opacity-0 group-hover:opacity-100 inline-flex items-center gap-0.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-bold text-slate-500 hover:border-[#0B3B2E] hover:text-[#0B3B2E] transition"
-                        >
-                          <FaLink size={7} /> Trace
-                        </button>
-                      )}
-                    </div>
-                  </td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">
+                      {isDebit ? <span className="font-semibold text-slate-900">{money(tx.amount)}</span> : <span className="text-slate-300">—</span>}
+                    </td>
 
-                  {/* Debit */}
-                  <td className="px-3 py-1.5 text-right font-black tabular-nums whitespace-nowrap text-[10px]">
-                    {isDebit
-                      ? <span className="text-red-600">{fmtMoney(tx.amount)}</span>
-                      : <span className="text-slate-300 font-normal">—</span>
-                    }
-                  </td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">
+                      {isCredit ? <span className="font-semibold text-emerald-700">{money(tx.amount)}</span> : <span className="text-slate-300">—</span>}
+                    </td>
 
-                  {/* Credit */}
-                  <td className="px-3 py-1.5 text-right font-black tabular-nums whitespace-nowrap text-[10px]">
-                    {isCredit
-                      ? <span className="text-emerald-600">{fmtMoney(tx.amount)}</span>
-                      : <span className="text-slate-300 font-normal">—</span>
-                    }
-                  </td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right font-semibold tabular-nums text-slate-700">
+                      {money(tx.balance)}<span className="ml-1 text-[10px] font-semibold text-slate-500">{drCr(tx.balance).trim()}</span>
+                    </td>
+                  </tr>
 
-                  {/* Running balance */}
-                  <td className={`px-3 py-1.5 text-right font-black tabular-nums whitespace-nowrap text-[10px] ${balColor}`}>
-                    {fmtMoney(tx.balance)}{balSuffix(tx.balance)}
-                  </td>
-                </tr>
+                  {isOpen && (
+                    <tr className="border-b border-slate-100 bg-[#F6FAF8]">
+                      <td />
+                      <td colSpan={5} className="px-3 pb-2 pt-1">
+                        <table className="w-full max-w-xl text-[11px]">
+                          <tbody>
+                            {details.map((d, i) => (
+                              <tr key={`${tx.id}-d${i}`} className="border-b border-slate-100 last:border-0">
+                                <td className="py-1 pr-3 text-slate-700">{d.label}</td>
+                                <td className="py-1 pr-3 text-slate-500">{d.ref || ""}</td>
+                                <td className="py-1 text-right font-semibold tabular-nums text-slate-800">{money(d.amount)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
               );
             })}
 
-            {/* Closing balance row */}
             {closingBalance !== null && visibleTx.length > 0 && (
-              <tr className="border-t-2 border-[#0B3B2E]/20 bg-[#0B3B2E]/[0.04]">
-                <td className="px-3 py-1 text-[10px] font-black uppercase tracking-widest text-[#0B3B2E]/30">—</td>
-                <td className="px-3 py-1 text-[10px] font-black uppercase tracking-wide text-[#0B3B2E]" colSpan={5}>
-                  Closing Balance
-                </td>
-                <td className={`px-3 py-1 text-right font-black text-[11px] ${
-                  closingBalance > 0 ? "text-red-700" : closingBalance < 0 ? "text-emerald-700" : "text-slate-400"
-                }`}>
-                  {fmtMoney(closingBalance)}{balSuffix(closingBalance)}
+              <tr className="border-t-2 border-slate-300 bg-slate-50">
+                <td className="px-3 py-1.5 text-slate-400">—</td>
+                <td className="px-3 py-1.5 font-black uppercase tracking-wide text-slate-800" colSpan={4}>Closing balance</td>
+                <td className={`px-3 py-1.5 text-right text-[12px] font-black tabular-nums ${balColorClosing(closingBalance)}`}>
+                  {fmtMoney(closingBalance)}{drCr(closingBalance)}
                 </td>
               </tr>
             )}
@@ -539,25 +466,26 @@ export default function StatementLedgerTab({
         {belowTable}
       </div>
 
-      {/* ── Footer ──────────────────────────────────────────────────────────── */}
-      <div className="flex-none border-t border-slate-200 bg-slate-50 px-4 py-2">
-        <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-1 text-[11px] text-slate-500">
+      {/* ── Footer: count, plus period totals when filtered (all-time totals live in the chips) ── */}
+      <div className="flex-none border-t border-slate-200 bg-slate-50 px-3 py-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-[11px] text-slate-500">
           <span>
-            <strong className="text-slate-700">{visibleTx.length}</strong> transaction{visibleTx.length !== 1 ? "s" : ""} in view
-            {isFiltered && <span className="ml-1 text-[10px] text-slate-400">(filtered)</span>}
+            <strong className="text-slate-700">{visibleTx.length}</strong> transaction{visibleTx.length !== 1 ? "s" : ""}
+            {isFiltered && <span className="ml-1 text-slate-400">in this filter</span>}
           </span>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-0.5 font-semibold">
-            <span>Invoiced: <strong className="text-red-600">{fmtMoney(statementData?.totalCharges || 0)}</strong></span>
-            <span>Received: <strong className="text-emerald-700">{fmtMoney(statementData?.totalPayments || 0)}</strong></span>
-            {hasUnapplied && <span>Unapplied credit: <strong className="text-amber-600">{fmtMoney(unapplied)}</strong></span>}
-            <span className={`font-black ${isSettled ? "text-emerald-700" : isInCredit ? "text-sky-700" : "text-red-700"}`}>
-              Net balance: {isSettled ? "Settled" : `${fmtMoney(netBalance)}${balSuffix(netBalance)}`}
-            </span>
-          </div>
+          {isFiltered && (periodDebits > 0 || periodCredits > 0) && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-0.5 font-semibold">
+              {hasBbf && <span>Opening <strong className="text-slate-700 tabular-nums">{fmtMoney(bbf)}{drCr(bbf)}</strong></span>}
+              <span>Charges <strong className="text-slate-700 tabular-nums">{fmtMoney(periodDebits)}</strong></span>
+              <span>Payments <strong className="text-emerald-700 tabular-nums">{fmtMoney(periodCredits)}</strong></span>
+              {closingBalance !== null && (
+                <span>Closing <strong className={`tabular-nums ${balColorClosing(closingBalance)}`}>{fmtMoney(closingBalance)}{drCr(closingBalance)}</strong></span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* ── Allocation trace panel (rendered by parent) ──────────────────────── */}
       {allocationTracePanel}
     </div>
   );

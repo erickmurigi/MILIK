@@ -187,6 +187,9 @@ import clientCollectionRoutes from "./modules/clients/routes/collections.js";
 import clientReportRoutes   from "./modules/clients/routes/reports.js";
 import clientEtimsRoutes    from "./modules/clients/routes/etims.js";
 import clientPortalRoutes   from "./modules/clients/routes/portal.js";
+import legalSettingsRoutes  from "./modules/legal/routes/settings.js";
+import legalMatterRoutes    from "./modules/legal/routes/matters.js";
+import legalConflictRoutes  from "./modules/legal/routes/conflicts.js";
 import publicListingsRoute  from "./routes/publicListings.js";
 import rentalListingLeadsRoute from "./routes/rentalListingLeads.js";
 import cookieParser from "cookie-parser";
@@ -843,6 +846,11 @@ app.use("/api/clients/reports",           clientReportRoutes);
 app.use("/api/clients/etims",             clientEtimsRoutes);
 app.use("/api/clients/portal",            clientPortalRoutes);
 app.use("/api/clients",                   clientRoutes);
+
+// Milik Legal (advocates / law firms)
+app.use("/api/legal/settings",            licenceRecheckOnWrite, legalSettingsRoutes);
+app.use("/api/legal/matters",             licenceRecheckOnWrite, legalMatterRoutes);
+app.use("/api/legal/conflicts",           licenceRecheckOnWrite, legalConflictRoutes);
 
 app.get("/privacy-policy", (req, res) => {
   res.sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)), "public", "privacy-policy.html"));

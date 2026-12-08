@@ -11,7 +11,7 @@ const COMPANY_ID = "507f1f77bcf86cd799439011";
 // moduleAccess keys as stored on a user/assignment (MODULE_REGISTRY userAccessKey)
 const ACCESS_KEY = {
   propertyManagement: "propertyMgmt", accounts: "accounts", hr: "humanResource", inventory: "inventory",
-  propertySale: "propertySale", carwash: "carwash", clients: "clients",
+  propertySale: "propertySale", carwash: "carwash", clients: "clients", legal: "legal",
 };
 const ALL_MODULES_ON = Object.fromEntries(Object.keys(ACCESS_KEY).map((key) => [key, true]));
 
@@ -90,7 +90,8 @@ describe.each(["assignment", "user"])("decision rules — rights stored on the %
   it("module switched off for the company: denied — for a company admin and an explicit grant too", () => {
     expect(check(MODULE_PAIRS, (p) => ({
       user: makeUser({ moduleKey: p.moduleKey, level: "Full access", permissions: grant(p.resource, p.action, true), adminAccess: true, where }),
-      company: { _id: COMPANY_ID, modules: { ...ALL_MODULES_ON, [p.moduleKey]: false } },
+      // Legal can't be on without Contract Management (it switches clients on), so switching clients off means no Legal either.
+      company: { _id: COMPANY_ID, modules: { ...ALL_MODULES_ON, [p.moduleKey]: false, ...(p.moduleKey === 'clients' ? { legal: false } : {}) } },
       expected: false,
     }))).toEqual([]);
   });

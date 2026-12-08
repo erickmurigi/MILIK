@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { cleanPrefix } from "../../utils/sequenceService.js";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { UNPOSTED_RECEIPT_MATCH } from "../../services/pmsDashboardService.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope, unitScopeMatch } from "../../utils/propertyScope.js";
 import RentPayment from "../../models/RentPayment.js";
 import User from "../../models/User.js";
 import Tenant from "../../models/Tenant.js";
@@ -3378,7 +3378,7 @@ export const getPayments = async (req, res, next) => {
       filter.unit = { $in: matchedUnits.map((row) => row._id) };
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foUnits = foPropertyIds.length > 0
         ? await Unit.find({ property: { $in: foPropertyIds }, business }, { _id: 1 }).lean()
@@ -4503,6 +4503,7 @@ export const getPaymentSummary = async (req, res, next) => {
 
     if (month) matchStage.month = parseInt(month, 10);
     if (year) matchStage.year = parseInt(year, 10);
+    Object.assign(matchStage, await unitScopeMatch(req));
 
     const [summary] = await RentPayment.aggregate([
       { $match: matchStage },

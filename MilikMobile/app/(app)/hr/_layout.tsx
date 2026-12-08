@@ -1,16 +1,11 @@
 import { Stack } from 'expo-router';
+import { stackScreenOptions } from '../../../constants/theme';
 
-const HC = '#4C1D95';
 
 export default function HRLayout() {
   return (
     <Stack
-      screenOptions={{
-        headerStyle:      { backgroundColor: HC },
-        headerTintColor:  '#fff',
-        headerTitleStyle: { fontWeight: '800', fontSize: 16 },
-        headerBackTitle:  '',
-      }}
+      screenOptions={stackScreenOptions}
     >
       <Stack.Screen name="index"              options={{ title: 'Human Resources'   }} />
       <Stack.Screen name="employees/index"    options={{ title: 'Employees'         }} />

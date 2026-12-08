@@ -32,6 +32,7 @@ export const WORKSPACE_MODULE_KEY = {
   [WORKSPACE_IDS.CARWASH]: 'carwash',
   [WORKSPACE_IDS.HUMAN_RESOURCE]: 'hr',
   [WORKSPACE_IDS.CLIENTS]: 'clients',
+  [WORKSPACE_IDS.LEGAL]: 'legal',
 };
 
 export const isWorkspaceAllowed = (user, company, workspaceId) => {

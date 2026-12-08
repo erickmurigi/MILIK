@@ -2,6 +2,9 @@ import React, { useCallback, useState, useEffect, useMemo } from "react";
 import { fmtDate } from "../../utils/dates";
 import { useTerms } from "../../hooks/useTerm";
 import StatementLedgerTab from "../../components/common/StatementLedgerTab";
+import PortalMenu from "../../components/common/PortalMenu";
+import ReceiptAllocationWorkspace from "../../components/Receipts/ReceiptAllocationWorkspace";
+import { hasCompanyPermission } from "../../utils/permissions";
 import { useTabState } from "../../hooks/useTabState";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
@@ -18,6 +21,7 @@ import {
 import { safeId } from "../../utils/idUtils";
 import { isActiveReceipt } from "../../utils/receiptUtils";
 import {
+  selectCurrentUser,
   selectCurrentCompany,
   selectAllLeases,
   selectAllUnits,
@@ -281,6 +285,30 @@ const buildTenantStatementReceiptDescription = (payment = {}, invoiceMap = new M
   return cleanStatementPart(`Payment Received${allocationText}${referenceText}`) || "Payment Received";
 };
 
+// Thin-row text for a receipt; the full allocation list moves into the expandable row.
+const buildTenantStatementReceiptShort = (payment = {}) => {
+  const reference = cleanStatementPart(payment?.referenceNumber || "");
+  return reference ? `Payment received · Ref ${reference}` : "Payment received";
+};
+
+// What one receipt paid, line by line, for the expanded statement row.
+const buildTenantStatementReceiptDetails = (payment = {}, invoiceMap = new Map()) => {
+  const lines = getReceiptAllocationRows(payment).map((row) => {
+    const invoiceId = String(row?.invoice || row?.invoiceId || "");
+    const invoice = invoiceMap.get(invoiceId) || null;
+    const period = formatStatementLongPeriod(invoice?.invoiceDate || invoice?.createdAt || row?.invoiceDate);
+    const label = cleanStatementPart(getReceiptAllocationLabel(row)).replace(/\s*·\s*/g, " ");
+    return {
+      label: [label, period].filter(Boolean).join(" · "),
+      ref: row?.invoiceNumber || invoice?.invoiceNumber || invoice?.noteNumber || "",
+      amount: Math.abs(Number(row?.appliedAmount || 0)),
+    };
+  }).filter((line) => line.amount > 0.004);
+  const unapplied = Math.abs(Number(payment?.allocationSummary?.unapplied || 0));
+  if (unapplied > 0.004) lines.push({ label: "Not yet allocated (credit)", ref: "", amount: unapplied });
+  return lines;
+};
+
 const TenantStatement = () => {
   const { id: tenantId } = useParams();
   const location = useLocation();
@@ -346,6 +374,11 @@ const TenantStatement = () => {
   const companyTaxConfig = useSelector(selectCompanySettings);
 
   const currentCompany = useSelector(selectCurrentCompany);
+  const currentUser = useSelector(selectCurrentUser);
+  // the receipt open in the allocation workspace, right here on the statement (no navigation)
+  const [workspaceReceipt, setWorkspaceReceipt] = useState(null);
+  const canReallocateReceipt = Boolean(currentUser?.isSystemAdmin) || hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "reallocate", "propertyManagement");
+  const canMoveReceiptToPrepayment = Boolean(currentUser?.isSystemAdmin) || hasCompanyPermission(currentUser || {}, currentCompany, "receipts", "movePrepayment", "propertyManagement");
   const { tenant: termTenant, rent: termRent, landlord: termLandlord, unit: termUnit } = useTerms("tenant", "rent", "landlord", "unit");
   const { propertiesLoaded, unitsLoaded, utilitiesLoaded } = useEntityCache(currentCompany?._id);
   const [tenantData, setTenantData] = useState(null);
@@ -353,6 +386,7 @@ const TenantStatement = () => {
   const leasesFromStore = useSelector(selectAllLeases);
   const [tenantPayments, setTenantPayments] = useState([]);
   const unitsFromStore = useSelector(selectAllUnits);
+  const unitLookupForWorkspace = useMemo(() => new Map((unitsFromStore || []).map((u) => [String(u._id), u])), [unitsFromStore]);
   const propertiesFromStore = useSelector(selectAllProperties);
   const normalizedTaxConfig = useMemo(
     () => normalizeCompanyTaxConfig(companyTaxConfig),
@@ -661,6 +695,8 @@ const TenantStatement = () => {
         id: transactionId++,
         date: payment.paymentDate || payment.createdAt,
         description: buildTenantStatementReceiptDescription(payment, invoiceMap),
+        shortDescription: buildTenantStatementReceiptShort(payment),
+        details: buildTenantStatementReceiptDetails(payment, invoiceMap),
         type: "PAYMENT",
         amount: -(Number(payment.amount || 0)),
         transactionCode: payment.receiptNumber || payment.referenceNumber || `RCP-${transactionId}`,
@@ -731,6 +767,9 @@ const TenantStatement = () => {
         receiptNumber: receipt?.receiptNumber || receipt?.referenceNumber || "-",
         paymentDate: receipt?.paymentDate || receipt?.createdAt || null,
         paymentType: receipt?.paymentType || "rent",
+        paymentMethod: String(receipt?.paymentMethod || "").replaceAll("_", " "),
+        referenceNumber: receipt?.referenceNumber || "",
+        cashbookLabel: receipt?.paidDirectToLandlord ? "Direct to landlord" : receipt?.cashbook || "",
         amount: round2(Math.abs(Number(receipt?.amount || 0))),
         allocatedAmount,
         unappliedAmount,
@@ -798,241 +837,182 @@ const TenantStatement = () => {
     return null;
   }, [allocationTraceTarget, allocationTraceData]);
 
-  // useCallback: stable reference prevents re-computing allocationTracePanelJsx on every render
+  // Opens the allocation workspace over the statement. With no receipt given (e.g. "Allocate now"),
+  // it opens the oldest receipt that still has money not allocated; failing that, the Receipts page.
   const openReceiptAllocationWorkspace = useCallback((receiptId = "") => {
-    const query = receiptId ? `?receipt=${encodeURIComponent(receiptId)}&mode=allocate` : "";
-    const receipt = receiptId
-      ? activeTenantReceipts.find((item) => safeId(item) === String(receiptId)) ||
-        tenantPayments.find((item) => safeId(item) === String(receiptId)) ||
-        null
-      : null;
-    const receiptNumber = String(receipt?.receiptNumber || receipt?.referenceNumber || "").trim();
-    const tabTitle = receiptNumber ? `Allocate ${receiptNumber}` : "Receipts";
+    const find = (id) => activeTenantReceipts.find((item) => safeId(item) === String(id)) || tenantPayments.find((item) => safeId(item) === String(id)) || null;
+    let receipt = receiptId ? find(receiptId) : null;
+    if (!receipt && !receiptId) {
+      const firstUnapplied = allocationReceiptRows.find((row) => row.unappliedAmount > 0.004);
+      receipt = firstUnapplied ? find(firstUnapplied.receiptId) : null;
+    }
+    if (receipt) { setWorkspaceReceipt(receipt); return; }
+    navigate(`/receipts/${tenantId}`, { state: { ...(location.state || {}), tabTitle: "Receipts" } });
+  }, [activeTenantReceipts, tenantPayments, allocationReceiptRows, navigate, tenantId, location.state]);
 
-    navigate(`/receipts/${tenantId}${query}`, {
-      state: { ...(location.state || {}), tabTitle },
-    });
-  }, [activeTenantReceipts, tenantPayments, navigate, tenantId, location.state]);
+  // After an allocation is saved: refresh receipts, invoices, notes and deposit in place, so the
+  // statement, trace drawer and balance reflect the change straight away.
+  const refreshAfterAllocation = useCallback(async () => {
+    try {
+      const bundle = await getTenantStatementBundle(tenantId);
+      setTenantPayments(bundle.receipts?.items ?? []);
+      setTenantInvoices(Array.isArray(bundle.invoices) ? bundle.invoices : []);
+      setTenantInvoiceNotes(Array.isArray(bundle.invoiceNotes) ? bundle.invoiceNotes : []);
+      setDepositPosition(bundle.deposit || null);
+    } catch {
+      toast.warning("Saved. Refresh the page to see the updated statement.");
+    }
+  }, [tenantId]);
 
   // useMemo: this panel builds ~200 lines of JSX from already-memoized trace data.
   // Previously rebuilt on every render; now only recomputed when trace data or selection changes.
   const allocationTracePanelJsx = useMemo(() => {
-    const receiptCount = allocationTraceData.receiptCount || 0;
-    const unappliedCount = allocationTraceData.unappliedReceipts.length || 0;
-    const hasSelection = Boolean(selectedAllocationTrace && allocationTraceTarget?.kind);
+    if (!allocationTraceTarget?.kind) return null;
+    const trace = selectedAllocationTrace;
+    const isReceipt = allocationTraceTarget.kind === "receipt";
+    const kes = (n) => `KES ${Number(n || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const openInvoice = (id) => { if (id) navigate(`/invoices/rental/${id}`); };
+    const chip = (label, value, cls = "border-slate-200 bg-white text-slate-800") => (
+      <span key={label} className={`flex items-baseline gap-1.5 border px-1.5 py-0.5 ${cls}`}>
+        <span className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</span>
+        <span className="text-[11px] font-black tabular-nums">{value}</span>
+      </span>
+    );
+    const th = "px-3 py-1.5 text-[10px] font-black uppercase tracking-widest";
 
     return (
-      <div className="mt-1 grid max-h-[20vh] flex-shrink-0 gap-px overflow-auto border border-slate-200 bg-slate-200 xl:grid-cols-[0.95fr_1.35fr]">
-        <div className="bg-white">
-          <div className="flex items-center justify-between border-b border-slate-200 px-3 py-1.5">
-            <div>
-              <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400">Receipt Application Tracing</p>
-              <p className="text-[11px] font-bold text-slate-800">Operational settlement view</p>
+      <div className="fixed inset-0 z-[60] flex justify-end no-print" role="dialog" aria-modal="true" aria-label="Allocation trace">
+        <button type="button" aria-label="Close trace" onClick={() => setAllocationTraceTarget(null)} className="absolute inset-0 bg-slate-900/25" />
+        <div className="relative flex h-full w-full max-w-[560px] flex-col border-l border-slate-200 bg-white shadow-xl">
+          {/* header */}
+          <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-[9px] font-bold uppercase tracking-widest text-slate-500">{isReceipt ? "Receipt" : "Invoice"} · allocation</p>
+              <p className="truncate text-[14px] font-black text-slate-900">{trace ? (isReceipt ? trace.receiptNumber : trace.invoiceNumber) : "Not found"}</p>
             </div>
-          </div>
-          <div className="space-y-1.5 px-3 py-1.5">
-            <div className="grid grid-cols-2 gap-1.5">
-              <div className="border border-slate-200 bg-slate-50 px-2 py-1">
-                <p className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Receipts in trace</p>
-                <p className="text-xs font-black text-slate-900">{receiptCount}</p>
-              </div>
-              <div className="border border-amber-200 bg-amber-50 px-2 py-1">
-                <p className="text-[8px] font-bold uppercase tracking-wider text-amber-600">Unapplied balance</p>
-                <p className="text-xs font-black text-amber-700">{unappliedCount}</p>
-              </div>
-            </div>
-            <div>
-              <p className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Quick trace</p>
-              <div className="mt-1 space-y-1">
-                {(allocationTraceData.partiallyAllocatedReceipts.length > 0
-                  ? allocationTraceData.partiallyAllocatedReceipts
-                  : allocationTraceData.receipts)
-                  .slice(0, 6)
-                  .map((receipt) => (
-                    <button
-                      key={receipt.receiptId}
-                      type="button"
-                      onClick={() => setAllocationTraceTarget({ kind: "receipt", id: receipt.receiptId })}
-                      className={`flex w-full items-center justify-between border px-2 py-1 text-left transition ${
-                        allocationTraceTarget?.kind === "receipt" && allocationTraceTarget?.id === receipt.receiptId
-                          ? "border-orange-300 bg-orange-50"
-                          : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
-                      }`}
-                    >
-                      <div>
-                        <p className="text-[11px] font-bold text-slate-900">{receipt.receiptNumber}</p>
-                        <p className="text-[10px] text-slate-500">
-                          {receipt.paymentDate ? new Date(receipt.paymentDate).toLocaleDateString() : "-"} · {receipt.paymentType}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-[11px] font-black text-slate-900">Ksh {receipt.amount.toLocaleString()}</p>
-                        <p className="text-[10px] text-amber-700">Unapplied {receipt.unappliedAmount.toLocaleString()}</p>
-                      </div>
-                    </button>
-                  ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white">
-          <div className="flex items-center justify-between border-b border-slate-200 px-3 py-1.5">
-            <div>
-              <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400">Trace detail</p>
-              <p className="text-[11px] font-bold text-slate-800">
-                {allocationTraceTarget?.kind === "invoice"
-                  ? "Invoice settlement trace"
-                  : allocationTraceTarget?.kind === "receipt"
-                  ? "Receipt application trace"
-                  : "Choose a receipt or charge row"}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => openReceiptAllocationWorkspace(allocationTraceTarget?.kind === "receipt" ? allocationTraceTarget?.id : "")}
-              className="inline-flex items-center gap-1 bg-[#0B3B2E] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#0A3127]"
-            >
-              <FaLink size={10} />
-              {allocationTraceTarget?.kind === "receipt" ? "Manage this receipt" : "Open receipts workspace"}
+            {isReceipt && trace && canReallocateReceipt && (
+              <button
+                type="button"
+                onClick={() => setWorkspaceReceipt(activeTenantReceipts.find((r) => safeId(r) === trace.receiptId) || null)}
+                className="inline-flex h-7 items-center gap-1.5 bg-[#0B3B2E] px-3 text-[11px] font-black text-white hover:bg-[#0A3127]"
+              >
+                Reallocate
+              </button>
+            )}
+            <button type="button" onClick={() => setAllocationTraceTarget(null)} aria-label="Close" className="flex h-7 w-7 items-center justify-center border border-slate-300 bg-white text-slate-600 hover:bg-slate-100">
+              <FaTimes size={11} />
             </button>
           </div>
-          <div className="px-3 py-1.5">
-            {!hasSelection && (
-              <div className="border border-dashed border-slate-200 bg-slate-50 px-3 py-4 text-center">
-                <p className="text-[11px] font-semibold text-slate-600">Select a receipt from the trace list or click Trace in the transaction table.</p>
-                <p className="mt-1 text-[10px] text-slate-400">This page stays read-heavy. Allocation editing still happens safely from the Receipts page.</p>
-              </div>
+
+          <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+            {!trace && (
+              <p className="border border-dashed border-slate-200 bg-slate-50 px-3 py-4 text-center text-[11px] text-slate-600">
+                This record is no longer on the statement.
+              </p>
             )}
 
-            {hasSelection && allocationTraceTarget?.kind === "receipt" && selectedAllocationTrace && (
-              <div className="space-y-1.5">
-                <div className="grid gap-1.5 md:grid-cols-3">
-                  <div className="border border-slate-200 bg-slate-50 px-2 py-1">
-                    <p className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Receipt</p>
-                    <p className="text-[11px] font-black text-slate-900">{selectedAllocationTrace.receiptNumber}</p>
-                    <p className="text-[10px] text-slate-500">{selectedAllocationTrace.paymentDate ? new Date(selectedAllocationTrace.paymentDate).toLocaleDateString() : "-"}</p>
-                  </div>
-                  <div className="border border-slate-200 bg-slate-50 px-2 py-1">
-                    <p className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Allocated</p>
-                    <p className="text-[11px] font-black text-green-700">Ksh {selectedAllocationTrace.allocatedAmount.toLocaleString()}</p>
-                    <p className="text-[10px] text-slate-400">Operational application</p>
-                  </div>
-                  <div className="border border-slate-200 bg-slate-50 px-2 py-1">
-                    <p className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Unapplied</p>
-                    <p className="text-[11px] font-black text-amber-700">Ksh {selectedAllocationTrace.unappliedAmount.toLocaleString()}</p>
-                    <p className="text-[10px] text-slate-400">{selectedAllocationTrace.unappliedAmount > 0 ? "Locked if already posted" : "Fully applied"}</p>
-                  </div>
+            {isReceipt && trace && (
+              <>
+                <p className="text-[11px] text-slate-600">
+                  {[trace.paymentDate ? fmtDate(trace.paymentDate) : "", trace.paymentMethod, trace.referenceNumber ? `Ref ${trace.referenceNumber}` : "", trace.cashbookLabel].filter(Boolean).join(" · ")}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {chip("Amount", kes(trace.amount))}
+                  {chip("Applied to invoices", kes(trace.allocatedAmount))}
+                  {trace.unappliedAmount > 0.004
+                    ? chip("Not allocated", kes(trace.unappliedAmount), "border-amber-200 bg-amber-50 text-amber-800")
+                    : chip("Status", "Fully applied", "border-emerald-200 bg-emerald-50 text-emerald-700")}
                 </div>
-
-                {selectedAllocationTrace.allocations.length === 0 ? (
-                  <div className="border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-center text-[10px] text-slate-500">
-                    No invoice allocations recorded for this receipt yet.
-                  </div>
+                {trace.allocations.length === 0 ? (
+                  <p className="border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-center text-[11px] text-slate-500">This receipt isn't applied to any invoice yet.</p>
                 ) : (
-                  <div className="overflow-hidden border border-slate-200">
-                    <table className="w-full border-collapse text-[10px]">
-                      <thead className="bg-[#0B3B2E] text-white">
-                        <tr>
-                          <th className="border-r border-white/10 px-2 py-1 text-left font-bold">Invoice</th>
-                          <th className="border-r border-white/10 px-2 py-1 text-left font-bold">Charge</th>
-                          <th className="border-r border-white/10 px-2 py-1 text-right font-bold">Applied</th>
-                          <th className="px-2 py-1 text-right font-bold">Invoice Balance</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedAllocationTrace.allocations.map((row, i) => {
-                          const resolvedNum = row.invoiceNumber !== "-"
-                            ? row.invoiceNumber
-                            : (allocationTraceData.invoiceMap.get(row.invoiceId)?.invoiceNumber || null);
-                          const hasInvoice = Boolean(resolvedNum);
-                          return (
-                            <tr key={`${selectedAllocationTrace.receiptId}-${row.invoiceId}-${row.label}`} className={`border-b border-slate-100 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                              <td className="border-r border-slate-100 px-2 py-1 font-semibold text-slate-900">
-                                {hasInvoice ? resolvedNum : <span className="text-slate-300">—</span>}
-                              </td>
-                              <td className="border-r border-slate-100 px-2 py-1 text-slate-500">{row.label}</td>
-                              <td className="border-r border-slate-100 px-2 py-1 text-right font-bold text-green-700">Ksh {row.appliedAmount.toLocaleString()}</td>
-                              <td className="px-2 py-1 text-right text-slate-600">
-                                {hasInvoice ? `Ksh ${row.afterOutstanding.toLocaleString()}` : <span className="text-slate-300">—</span>}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <table className="w-full border border-slate-200 text-[11px]">
+                    <thead className="bg-[#0B3B2E] text-white">
+                      <tr>
+                        <th className={`${th} text-left`}>Invoice</th>
+                        <th className={`${th} text-right`}>Applied</th>
+                        <th className={`${th} text-right`}>Invoice balance</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {trace.allocations.map((row) => {
+                        const num = row.invoiceNumber !== "-" ? row.invoiceNumber : allocationTraceData.invoiceMap.get(row.invoiceId)?.invoiceNumber || "";
+                        return (
+                          <tr key={`${trace.receiptId}-${row.invoiceId}-${row.label}`} className="border-b border-slate-100 last:border-0">
+                            <td className="px-3 py-1.5">
+                              {num && row.invoiceId
+                                ? <button type="button" onClick={() => openInvoice(row.invoiceId)} className="font-bold text-[#0B3B2E] hover:underline">{num}</button>
+                                : <span className="font-bold text-slate-700">{num || "—"}</span>}
+                              <span className="text-slate-500"> · {row.label}</span>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-1.5 text-right font-semibold tabular-nums text-slate-900">{kes(row.appliedAmount)}</td>
+                            <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-slate-600">{num ? kes(row.afterOutstanding) : "—"}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 )}
-              </div>
+              </>
             )}
 
-            {hasSelection && allocationTraceTarget?.kind === "invoice" && selectedAllocationTrace && (
-              <div className="space-y-1.5">
-                <div className="grid gap-1.5 md:grid-cols-3">
-                  <div className="border border-slate-200 bg-slate-50 px-2 py-1">
-                    <p className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Invoice</p>
-                    <p className="text-[11px] font-black text-slate-900">{selectedAllocationTrace.invoiceNumber}</p>
-                    <p className="text-[10px] text-slate-500">{selectedAllocationTrace.categoryLabel}</p>
-                  </div>
-                  <div className="border border-slate-200 bg-slate-50 px-2 py-1">
-                    <p className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Applied by receipts</p>
-                    <p className="text-[11px] font-black text-green-700">Ksh {selectedAllocationTrace.appliedAmount.toLocaleString()}</p>
-                    <p className="text-[10px] text-slate-400">Operational settlement to date</p>
-                  </div>
-                  <div className="border border-slate-200 bg-slate-50 px-2 py-1">
-                    <p className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Outstanding</p>
-                    <p className="text-[11px] font-black text-red-700">Ksh {selectedAllocationTrace.outstandingAmount.toLocaleString()}</p>
-                    <p className="text-[10px] text-slate-400">Current invoice balance</p>
-                  </div>
+            {!isReceipt && trace && (
+              <>
+                <p className="text-[11px] text-slate-600">
+                  {[trace.categoryLabel, trace.invoiceDate ? fmtDate(trace.invoiceDate) : ""].filter(Boolean).join(" · ")}
+                  {" · "}
+                  <button type="button" onClick={() => openInvoice(trace.invoiceId)} className="font-bold text-[#0B3B2E] hover:underline">Open invoice</button>
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {chip("Invoice", kes(trace.amount))}
+                  {chip("Paid by receipts", kes(trace.appliedAmount))}
+                  {trace.outstandingAmount > 0.004
+                    ? chip("Still owed", kes(trace.outstandingAmount), "border-red-200 bg-red-50 text-red-700")
+                    : chip("Status", "Paid", "border-emerald-200 bg-emerald-50 text-emerald-700")}
                 </div>
-
-                {selectedAllocationTrace.receiptApplications.length === 0 ? (
-                  <div className="border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-center text-[10px] text-slate-500">
-                    No receipt has been applied to this invoice yet.
-                  </div>
+                {trace.receiptApplications.length === 0 ? (
+                  <p className="border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-center text-[11px] text-slate-500">No receipt has paid this invoice yet.</p>
                 ) : (
-                  <div className="overflow-hidden border border-slate-200">
-                    <table className="w-full border-collapse text-[10px]">
-                      <thead className="bg-[#0B3B2E] text-white">
-                        <tr>
-                          <th className="border-r border-white/10 px-2 py-1 text-left font-bold">Receipt</th>
-                          <th className="border-r border-white/10 px-2 py-1 text-left font-bold">Date</th>
-                          <th className="border-r border-white/10 px-2 py-1 text-left font-bold">Charge</th>
-                          <th className="border-r border-white/10 px-2 py-1 text-right font-bold">Applied</th>
-                          <th className="px-2 py-1 text-center font-bold">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedAllocationTrace.receiptApplications.map((row, i) => (
-                          <tr key={`${selectedAllocationTrace.invoiceId}-${row.receiptId}-${row.appliedAmount}`} className={`border-b border-slate-100 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                            <td className="border-r border-slate-100 px-2 py-1 font-semibold text-slate-900">{row.receiptNumber}</td>
-                            <td className="border-r border-slate-100 px-2 py-1 text-slate-500">{row.receiptDate ? new Date(row.receiptDate).toLocaleDateString() : "-"}</td>
-                            <td className="border-r border-slate-100 px-2 py-1 text-slate-500">{row.label}</td>
-                            <td className="border-r border-slate-100 px-2 py-1 text-right font-bold text-green-700">Ksh {row.appliedAmount.toLocaleString()}</td>
-                            <td className="px-2 py-1 text-center">
+                  <table className="w-full border border-slate-200 text-[11px]">
+                    <thead className="bg-[#0B3B2E] text-white">
+                      <tr>
+                        <th className={`${th} text-left`}>Paid by</th>
+                        <th className={`${th} text-right`}>Applied</th>
+                        <th className="w-24" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {trace.receiptApplications.map((row) => (
+                        <tr key={`${trace.invoiceId}-${row.receiptId}-${row.appliedAmount}`} className="border-b border-slate-100 last:border-0">
+                          <td className="px-3 py-1.5">
+                            <span className="font-bold text-slate-900">{row.receiptNumber}</span>
+                            <span className="text-slate-500"> · {row.receiptDate ? fmtDate(row.receiptDate) : "—"} · {row.label}</span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-1.5 text-right font-semibold tabular-nums text-slate-900">{kes(row.appliedAmount)}</td>
+                          <td className="px-2 py-1 text-right">
+                            {canReallocateReceipt && (
                               <button
                                 type="button"
                                 onClick={() => openReceiptAllocationWorkspace(row.receiptId)}
-                                className="inline-flex items-center gap-1 border border-slate-300 px-1.5 py-0.5 text-[9px] font-bold text-slate-700 hover:bg-slate-100"
+                                className="h-6 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
                               >
-                                <FaLink size={8} />
-                                Open
+                                Reallocate
                               </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 )}
-              </div>
+              </>
             )}
           </div>
         </div>
       </div>
     );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allocationTraceData, allocationTraceTarget, selectedAllocationTrace, openReceiptAllocationWorkspace, setAllocationTraceTarget]);
+  }, [allocationTraceData, allocationTraceTarget, selectedAllocationTrace, openReceiptAllocationWorkspace, canReallocateReceipt, activeTenantReceipts]);
 
   // Calendar day the tenancy ended (termination, or a terminated lease's end), as local midnight.
   // Read through local date parts so UTC-midnight and EAT-midnight stored values land on the same day.
@@ -1215,6 +1195,7 @@ const TenantStatement = () => {
         booked: hasCreatedInvoice ? "Yes" : "No",
         frozen: isFrozen ? "Yes" : "No",
         invoice: hasCreatedInvoice ? createdInvoiceNumber : "-",
+        invoiceLinks: periodInvoices.filter((item) => item?.invoiceNumber).map((item) => ({ id: safeId(item), number: item.invoiceNumber })),
         tenantName,
         propertyName,
         periodMonth: currentDate.getMonth(),
@@ -1263,6 +1244,7 @@ const TenantStatement = () => {
             utility: 0,
             utilityNames: [],
             invoiceParts: [],
+            invoiceLinks: [],
             bookedCount: 0,
             frozenCount: 0,
             unitCount: 0,
@@ -1279,6 +1261,9 @@ const TenantStatement = () => {
             if (!acc.invoiceParts.includes(num)) acc.invoiceParts.push(num);
           });
         }
+        (row.invoiceLinks || []).forEach((link) => {
+          if (!acc.invoiceLinks.some((l) => l.id === link.id)) acc.invoiceLinks.push(link);
+        });
         if (row.booked === "Yes") acc.bookedCount += 1;
         if (row.frozen === "Yes") acc.frozenCount += 1;
         acc.unitCount += 1;
@@ -1421,7 +1406,18 @@ const TenantStatement = () => {
   const depositAccount = useMemo(() => {
     const d = depositPosition;
     if (!d || d.collected <= 0.009) return null;
-    const lines = [{ key: "collected", label: "Deposit collected", amount: d.collected }];
+    // What was collected, by deposit invoice (e.g. Security deposit 11,000 + Water deposit 500), when
+    // the invoices add up to the collected figure; otherwise one "Deposit collected" line.
+    const depositInvoices = validTenantInvoices.filter((inv) => String(inv?.category || "").toUpperCase() === "DEPOSIT_CHARGE");
+    const invoicedDeposits = depositInvoices.reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+    const depositLabel = (inv) => {
+      const meta = inv?.metadata || {};
+      const fromDescription = String(inv?.description || "").split(/\s[–—-]\s/)[0].trim();
+      return String(meta.depositType || meta.billItemLabel || fromDescription || "Deposit").trim();
+    };
+    const lines = depositInvoices.length > 1 && Math.abs(invoicedDeposits - d.collected) < 0.01
+      ? depositInvoices.map((inv) => ({ key: `c${safeId(inv)}`, date: inv.invoiceDate, label: `${depositLabel(inv)} collected · ${inv.invoiceNumber || ""}`, amount: Number(inv.amount || 0) }))
+      : [{ key: "collected", label: "Deposit collected", amount: d.collected }];
     const applications = (tenantPayments || []).filter((p) => p?.paymentMethod === "deposit_applied" && !p?.isReversed && !p?.isCancelled);
     applications.forEach((p) => lines.push({ key: `a${p._id}`, date: p.paymentDate, label: `Applied to charges · ${p.receiptNumber || ""}`, amount: -Number(p.amount || 0) }));
     const appliedByReceipts = applications.reduce((sum, p) => sum + Number(p.amount || 0), 0);
@@ -1433,34 +1429,36 @@ const TenantStatement = () => {
       lines,
       held: d.available,
     };
-  }, [depositPosition, tenantPayments, tenantDepositHolder, termTenant]);
+  }, [depositPosition, tenantPayments, tenantDepositHolder, termTenant, validTenantInvoices]);
 
   const depositAccountJsx = depositAccount && (
-    <div className="border-t border-slate-200 bg-white px-3 py-2.5">
-      <p className="mb-1 text-[10px] font-black uppercase tracking-widest text-[#0B3B2E]">
-        Security Deposit <span className="font-semibold normal-case tracking-normal text-slate-500">· held by {depositAccount.holder}</span>
-      </p>
-      <table className="w-full max-w-2xl text-[11px]">
+    <div className="m-3 max-w-3xl border border-slate-200 bg-white">
+      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+        <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">
+          Security deposit <span className="ml-1 font-semibold normal-case tracking-normal text-slate-500">· held by {depositAccount.holder}</span>
+        </h3>
+        <span className="text-[10px] text-slate-500">Separate from the balance above</span>
+      </div>
+      <table className="w-full text-[11px]">
         <tbody>
           {depositAccount.lines.map((line) => (
             <tr key={line.key} className="border-b border-slate-100">
-              <td className="w-28 py-1 text-slate-500">{line.date ? fmtDate(line.date) : ""}</td>
-              <td className="py-1 text-slate-800">{line.label}</td>
-              <td className={`py-1 text-right tabular-nums font-semibold ${line.amount < 0 ? "text-slate-700" : "text-[#0B3B2E]"}`}>
-                {line.amount < 0 ? "−" : ""}KES {Math.abs(line.amount).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              <td className="w-28 px-3 py-1.5 text-slate-500">{line.date ? fmtDate(line.date) : ""}</td>
+              <td className="px-3 py-1.5 text-slate-800">{line.label}</td>
+              <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-slate-800">
+                {line.amount < 0 ? "−" : ""}{Math.abs(line.amount).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </td>
             </tr>
           ))}
-          <tr>
+          <tr className="bg-slate-50">
             <td />
-            <td className="py-1 font-black uppercase tracking-wide text-[#0B3B2E]">Still held</td>
-            <td className={`py-1 text-right tabular-nums font-black ${depositAccount.held > 0.009 ? "text-amber-700" : "text-emerald-700"}`}>
+            <td className="px-3 py-1.5 font-black text-slate-800">Still held</td>
+            <td className="px-3 py-1.5 text-right font-black tabular-nums text-slate-900">
               KES {depositAccount.held.toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </td>
           </tr>
         </tbody>
       </table>
-      <p className="mt-1 text-[10px] text-slate-500">The deposit is held separately — it is not part of the balance above.</p>
     </div>
   );
 
@@ -1506,7 +1504,7 @@ const TenantStatement = () => {
       ...(printBcfBalance !== null ? [{ id: 'BCF', type: 'BCF', description: 'Balance Carried Forward', amount: printBcfBalance, balance: printBcfBalance }] : []),
     ];
     const money = (v) => `Ksh ${formatPrintMoney(v, { decimals: 0 })}`;
-    const balLabel = (v) => `Ksh ${formatPrintMoney(Math.abs(v || 0), { decimals: 0 })}${v < 0 ? " CR" : v > 0 ? " DR" : ""}`;
+    const balLabel = (v) => `Ksh ${formatPrintMoney(Math.abs(v || 0), { decimals: 0 })}${v < -0.005 ? " Credit" : v > 0.005 ? " Owing" : ""}`;
     const isDebitRow = (t) => t.type === "CHARGE" || t.type === "DEBIT_NOTE";
     const rows = allPrintRows.map((t) => (t.type === "BBF" || t.type === "BCF"
       ? { __subtotal: ["—", t.description, "", "", "", balLabel(t.balance)] }
@@ -1521,7 +1519,7 @@ const TenantStatement = () => {
         ["Charges", money(printCharges)],
         ["Payments", money(printPayments)],
         ["Outstanding", money(printOutstanding)],
-        ["Balance", money(Math.abs(printBalance))],
+        ["Balance", balLabel(printBalance)],
       ],
       columns: [
         { label: "Date", value: (t) => formatPrintDate(t.date) },
@@ -1529,7 +1527,7 @@ const TenantStatement = () => {
         { label: "Type", value: (t) => t.type },
         { label: "Code", value: (t) => t.transactionCode || "—" },
         { label: "Amount", align: "right", bold: true, tone: (t) => (isDebitRow(t) ? "neg" : "pos"), value: (t) => `${isDebitRow(t) ? "+" : "-"}${money(Math.abs(t.amount || 0))}` },
-        { label: "Balance", align: "right", tone: (t) => (t.balance > 0 ? "neg" : t.balance < 0 ? "pos" : "muted"), value: (t) => money(t.balance || 0) },
+        { label: "Balance", align: "right", tone: (t) => (t.balance > 0 ? "neg" : t.balance < 0 ? "pos" : "muted"), value: (t) => balLabel(t.balance || 0) },
       ],
       rows,
       totalsRow: ["", `${txns.length} transaction${txns.length !== 1 ? "s" : ""}`, "", "", "", ""],
@@ -1544,7 +1542,7 @@ const TenantStatement = () => {
         totalsRow: ["", "Still held", money(depositAccount.held)],
       }] : [],
       notes: [
-        "Computer-generated statement. DR = amount owed by the tenant, CR = credit in the tenant's favour.",
+        "Computer-generated statement. Owing = amount the tenant owes; Credit = amount in the tenant's favour.",
         ...(depositAccount ? ["The security deposit is held separately and is not part of the statement balance."] : []),
       ],
     });
@@ -1670,6 +1668,7 @@ const TenantStatement = () => {
       onOpenReceiptWorkspace={(receiptId) => openReceiptAllocationWorkspace(receiptId ?? "")}
       allocationTracePanel={allocationTracePanelJsx}
       belowTable={depositAccountJsx}
+      extraChips={depositAccount ? [{ label: "Deposit held", value: `KES ${Number(depositAccount.held || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` }] : []}
       from={stmtFrom}
       to={stmtTo}
       typeFilter={stmtTypeFilter}
@@ -1958,149 +1957,136 @@ const TenantStatement = () => {
     };
 
     return (
-      <div className="flex h-full min-h-0 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
+      <div className="flex h-full min-h-0 flex-col overflow-hidden border border-slate-200 bg-white">
         <div className="sticky top-0 z-20 flex-shrink-0 border-b border-slate-200 bg-white">
-          {/* ── Deposit strip (single row) ── */}
-          <div className="flex items-center gap-4 divide-x divide-slate-100 border-b border-slate-200 px-3 py-1">
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Deposit</span>
-              <span className="text-[11px] font-black text-[#0B3B2E]">KES {tenantDepositAmount.toLocaleString()}</span>
-            </div>
-            <div className="flex items-center gap-2 pl-4 shrink-0">
-              <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Holder</span>
-              <span className="text-[11px] font-black text-slate-700">{String(tenantDepositHolder || "").toLowerCase() === "landlord" ? "Landlord" : "Manager"}</span>
-            </div>
-            {depositPosition && depositPosition.collected > 0 && (
-              <>
-                <div className="flex items-center gap-2 pl-4 shrink-0">
-                  <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Collected</span>
-                  <span className="text-[11px] font-black text-slate-700">KES {depositPosition.collected.toLocaleString()}</span>
-                </div>
-                {depositPosition.applied > 0 && (
-                  <div className="flex items-center gap-2 pl-4 shrink-0">
-                    <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Applied</span>
-                    <span className="text-[11px] font-black text-slate-700">KES {depositPosition.applied.toLocaleString()}</span>
-                  </div>
-                )}
-                {depositPosition.refunded + depositPosition.landlordRefunded > 0 && (
-                  <div className="flex items-center gap-2 pl-4 shrink-0" title={(depositPosition.refunds || []).map((r) => `${r.voucherNo} · ${fmtDate(r.paidDate)} · KES ${Number(r.amount).toLocaleString()}`).join(", ")}>
-                    <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Refunded</span>
-                    <span className="text-[11px] font-black text-slate-700">
-                      KES {(depositPosition.refunded + depositPosition.landlordRefunded).toLocaleString()}
-                      {depositPosition.refunds?.length ? <span className="ml-1 font-semibold text-slate-500">· {depositPosition.refunds.map((r) => r.voucherNo).join(", ")}</span> : null}
-                    </span>
-                  </div>
-                )}
-                <div className="flex items-center gap-2 pl-4 shrink-0">
-                  <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Still Held</span>
-                  <span className={`text-[11px] font-black ${depositPosition.available > 0.009 ? "text-amber-700" : "text-emerald-700"}`}>KES {depositPosition.available.toLocaleString()}</span>
-                </div>
-              </>
-            )}
-            <div className="flex items-center gap-2 pl-4 shrink-0">
-              <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">Invoice</span>
-              {hasActiveDepositInvoice ? (
-                <span className="text-[11px] font-black text-emerald-700">
-                  Billed{depositInvoiceSummary?.invoiceNumber ? ` · ${depositInvoiceSummary.invoiceNumber}` : ""}
-                </span>
-              ) : (
-                <span className="text-[11px] font-black text-amber-600">Not yet billed</span>
-              )}
-            </div>
-          </div>
-
-          {/* ── Filter + Actions (single row) ── */}
+          {/* ── Toolbar: deposit figures → filters → actions (one line) ── */}
           {(() => {
-            const dis = "inline-flex items-center gap-1 h-6 px-2 text-[10px] font-bold border border-slate-200 bg-slate-50 text-slate-300 cursor-not-allowed shrink-0";
-            const act = (color) => `inline-flex items-center gap-1 h-6 px-2 text-[10px] font-bold border ${color} text-white transition-colors shrink-0`;
             const hasSel = selectedSchedules.length > 0;
             const hasOneSel = selectedSchedules.length === 1;
-            // Combined-view rows can span several real leases with different invoice/freeze
-            // states — booking/editing/freezing only makes sense against one real lease, so
-            // these actions stay disabled until a specific unit is picked from the dropdown.
-            // Create Invoice already books every one of the tenant's units independently
-            // (SingleBookingModal loops its own unit contexts), and Cancel/Freeze/Delete now
-            // branch per-lease above — so these stay enabled in combined view. Only Edit
-            // (a single row's own From/To/Rent) has no coherent meaning across several
-            // merged leases, so it alone stays combined-view-disabled, just below.
-            const off = !hasSel || savingScheduleAction;
+            const busy = savingScheduleAction;
+            const chip = (label, value, cls = "border-slate-200 bg-white text-slate-800") => (
+              <span key={label} className={`flex shrink-0 items-baseline gap-1.5 border px-1.5 py-0.5 ${cls}`}>
+                <span className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</span>
+                <span className="text-[11px] font-black tabular-nums">{value}</span>
+              </span>
+            );
+            const holder = String(tenantDepositHolder || "").toLowerCase() === "landlord" ? "Landlord" : "Manager";
+            const refundedTotal = depositPosition ? depositPosition.refunded + depositPosition.landlordRefunded : 0;
+            // Actions only exist for a selection; Edit is one real row at a time (never the combined view).
+            const actions = [
+              { key: "create", label: "Create invoice", icon: <FaFileInvoiceDollar size={10} />, onClick: handleCreateInvoices, disabled: busy },
+              { key: "cancel", label: "Cancel invoice", icon: <FaBan size={10} />, onClick: handleCancelInvoices, disabled: busy, danger: true },
+              { key: "edit", label: "Edit period", icon: <FaCog size={10} />, onClick: handleEditSchedules, disabled: busy || !hasOneSel || isCombinedScheduleView, reason: isCombinedScheduleView ? "Pick one unit to edit" : !hasOneSel ? "Select one period" : "" },
+              { key: "freeze", label: allFrozen ? "Unfreeze" : "Freeze", icon: allFrozen ? <FaSun size={10} /> : <FaSnowflake size={10} />, onClick: handleFreezeSchedules, disabled: busy },
+              { key: "delete", label: "Delete period", icon: <FaTrash size={10} />, onClick: handleDeleteSchedules, disabled: busy, danger: true },
+            ];
             return (
-              <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-100 px-2 py-1">
-                {/* Filters */}
-                <AppSelect
-                  value={scheduleDefinedPeriod}
-                  onChange={(v) => {
-                    const value = v ?? "custom";
-                    setScheduleDefinedPeriod(value);
-                    const today = new Date();
-                    if (value === "this_year") {
-                      setScheduleFilterFrom(`${today.getFullYear()}-01-01`);
-                      setScheduleFilterTo(`${today.getFullYear()}-12-31`);
-                    } else if (value === "next_12_months") {
-                      const from = new Date(today.getFullYear(), today.getMonth(), 1);
-                      const to = new Date(today.getFullYear(), today.getMonth() + 12, 0);
-                      setScheduleFilterFrom(formatInputDate(from));
-                      setScheduleFilterTo(formatInputDate(to));
-                    }
-                  }}
-                  options={[
-                    { value: "this_year", label: "This Year" },
-                    { value: "next_12_months", label: "Next 12 Months" },
-                  ]}
-                  placeholder="Period"
-                  clearable
-                  size="sm"
-                />
-                <input type="date" value={scheduleFilterFrom}
-                  onChange={(e) => { setScheduleDefinedPeriod("custom"); setScheduleFilterFrom(e.target.value); }}
-                  className="h-6 w-28 shrink-0 border border-slate-200 bg-white px-1.5 text-[10px] focus:outline-none focus:border-[#0B3B2E]"
-                />
-                <span className="shrink-0 text-[10px] text-slate-400">–</span>
-                <input type="date" value={scheduleFilterTo}
-                  onChange={(e) => { setScheduleDefinedPeriod("custom"); setScheduleFilterTo(e.target.value); }}
-                  className="h-6 w-28 shrink-0 border border-slate-200 bg-white px-1.5 text-[10px] focus:outline-none focus:border-[#0B3B2E]"
-                />
-                <input type="text" value={scheduleSearchText}
-                  onChange={(e) => setScheduleSearchText(e.target.value)}
-                  placeholder="Search month, invoice no…"
-                  className="h-6 w-40 shrink-0 border border-slate-200 bg-white px-1.5 text-[10px] focus:outline-none focus:border-[#0B3B2E]"
-                />
-                <button onClick={() => { setScheduleDefinedPeriod("custom"); setScheduleFilterFrom(""); setScheduleFilterTo(""); setScheduleSearchText(""); setSelectedSchedules([]); }}
-                  className="h-6 shrink-0 border border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-600 hover:bg-slate-50 transition-colors">
-                  Reset
-                </button>
-                <button onClick={async () => {
-                    if (currentCompany?._id) {
-                      const bundle = await getTenantStatementBundle(tenantId);
-                      if (Array.isArray(bundle.leases)) dispatch(getLeasesSuccess(bundle.leases));
-                      if (Array.isArray(bundle.invoices)) setTenantInvoices(bundle.invoices);
-                      if (Array.isArray(bundle.invoiceNotes)) setTenantInvoiceNotes(bundle.invoiceNotes);
-                      setInvoiceRefresh((v) => v + 1); setSelectedSchedules([]);
-                      toast.success("Billing schedule refreshed.");
-                    }
-                  }}
-                  className="h-6 shrink-0 flex items-center gap-1 border border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-600 hover:bg-slate-50 transition-colors">
-                  <FaSync size={8} /> Refresh
-                </button>
+              <>
+                <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden px-3 py-1.5">
+                  {chip("Rent deposit", `KES ${Number(tenantDepositAmount || 0).toLocaleString()}`)}
+                  {depositPosition && depositPosition.collected > 0 && chip("Collected", `KES ${depositPosition.collected.toLocaleString()}`)}
+                  {depositPosition && depositPosition.applied > 0 && chip("Applied", `KES ${depositPosition.applied.toLocaleString()}`)}
+                  {refundedTotal > 0 && chip("Refunded", `KES ${refundedTotal.toLocaleString()}`)}
+                  {depositPosition && depositPosition.collected > 0 && chip(`Held by ${holder}`, `KES ${depositPosition.available.toLocaleString()}`)}
+                  {hasActiveDepositInvoice
+                    ? chip("Deposit invoice", depositInvoiceSummary?.invoiceNumber || "Billed")
+                    : chip("Deposit invoice", "Not billed", "border-amber-200 bg-amber-50 text-amber-700")}
 
-                {/* Divider */}
-                <span className="shrink-0 h-4 w-px bg-slate-200 mx-0.5" />
+                  <span className="mx-0.5 h-4 w-px shrink-0 bg-slate-200" />
 
-                {/* Actions */}
-                <button type="button" onClick={handleCreateInvoices} disabled={off} className={off ? dis : act("border-[#0B3B2E] bg-[#0B3B2E] hover:bg-[#0A3127]")}><FaFileInvoiceDollar size={9} /> Create Invoice</button>
-                <button type="button" onClick={handleCancelInvoices} disabled={off} className={off ? dis : act("border-red-600 bg-red-600 hover:bg-red-700")}><FaBan size={9} /> Cancel</button>
-                <button type="button" onClick={handleEditSchedules} disabled={!hasOneSel || savingScheduleAction || isCombinedScheduleView} className={!hasOneSel || savingScheduleAction || isCombinedScheduleView ? dis : act("border-amber-600 bg-amber-600 hover:bg-amber-700")}><FaCog size={9} /> Edit</button>
-                <button type="button" onClick={handleDeleteSchedules} disabled={off} className={off ? dis : act("border-slate-600 bg-slate-600 hover:bg-slate-700")}><FaTrash size={9} /> Delete</button>
-                <button type="button" onClick={handleFreezeSchedules} disabled={off} className={off ? dis : allFrozen ? act("border-sky-600 bg-sky-600 hover:bg-sky-700") : act("border-indigo-600 bg-indigo-600 hover:bg-indigo-700")}>
-                  {allFrozen ? <FaSun size={9} /> : <FaSnowflake size={9} />} {allFrozen ? "Unfreeze" : "Freeze"}
-                </button>
+                  <div className="w-36 shrink-0">
+                    <AppSelect
+                      value={scheduleDefinedPeriod === "custom" ? null : scheduleDefinedPeriod}
+                      onChange={(v) => {
+                        const value = v ?? "custom";
+                        setScheduleDefinedPeriod(value);
+                        const today = new Date();
+                        if (value === "this_year") {
+                          setScheduleFilterFrom(`${today.getFullYear()}-01-01`);
+                          setScheduleFilterTo(`${today.getFullYear()}-12-31`);
+                        } else if (value === "next_12_months") {
+                          const from = new Date(today.getFullYear(), today.getMonth(), 1);
+                          const to = new Date(today.getFullYear(), today.getMonth() + 12, 0);
+                          setScheduleFilterFrom(formatInputDate(from));
+                          setScheduleFilterTo(formatInputDate(to));
+                        }
+                      }}
+                      options={[
+                        { value: "this_year", label: "This year" },
+                        { value: "next_12_months", label: "Next 12 months" },
+                      ]}
+                      placeholder="Any period"
+                      clearable
+                      size="sm"
+                    />
+                  </div>
+                  <input type="date" value={scheduleFilterFrom} aria-label="From"
+                    onChange={(e) => { setScheduleDefinedPeriod("custom"); setScheduleFilterFrom(e.target.value); }}
+                    className="h-7 w-[118px] shrink-0 border border-slate-300 bg-white px-2 text-xs focus:border-[#0B3B2E] focus:outline-none"
+                  />
+                  <span className="shrink-0 text-[10px] font-bold text-slate-400">to</span>
+                  <input type="date" value={scheduleFilterTo} aria-label="To"
+                    onChange={(e) => { setScheduleDefinedPeriod("custom"); setScheduleFilterTo(e.target.value); }}
+                    className="h-7 w-[118px] shrink-0 border border-slate-300 bg-white px-2 text-xs focus:border-[#0B3B2E] focus:outline-none"
+                  />
+                  <input type="text" value={scheduleSearchText}
+                    onChange={(e) => setScheduleSearchText(e.target.value)}
+                    placeholder="Search month or invoice no."
+                    className="h-7 w-44 shrink-0 border border-slate-300 bg-white px-2 text-xs focus:border-[#0B3B2E] focus:outline-none"
+                  />
+                  {(scheduleSearchText || scheduleFilterFrom || scheduleFilterTo) && (
+                    <button onClick={() => { setScheduleDefinedPeriod("custom"); setScheduleFilterFrom(""); setScheduleFilterTo(""); setScheduleSearchText(""); setSelectedSchedules([]); }}
+                      className="h-7 shrink-0 border border-slate-300 bg-white px-2.5 text-[10px] font-bold text-slate-600 hover:bg-slate-50">
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    title="Refresh"
+                    aria-label="Refresh billing schedule"
+                    onClick={async () => {
+                      if (currentCompany?._id) {
+                        const bundle = await getTenantStatementBundle(tenantId);
+                        if (Array.isArray(bundle.leases)) dispatch(getLeasesSuccess(bundle.leases));
+                        if (Array.isArray(bundle.invoices)) setTenantInvoices(bundle.invoices);
+                        if (Array.isArray(bundle.invoiceNotes)) setTenantInvoiceNotes(bundle.invoiceNotes);
+                        setInvoiceRefresh((v) => v + 1); setSelectedSchedules([]);
+                        toast.success("Billing schedule refreshed.");
+                      }
+                    }}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                  >
+                    <FaSync size={10} />
+                  </button>
 
-                {selectedSchedules.length > 0 && (
-                  <span className="ml-auto shrink-0 border border-[#0B3B2E] bg-[#EDF5F1] px-2 py-0.5 text-[9px] font-black text-[#0B3B2E]">
-                    {selectedSchedules.length} selected
-                  </span>
-                )}
-              </div>
+                  {hasSel && (
+                    <>
+                      <span className="mx-0.5 h-4 w-px shrink-0 bg-slate-200" />
+                      <span className="shrink-0 border border-[#0B3B2E] bg-[#EDF5F1] px-1.5 py-0.5 text-[10px] font-black text-[#0B3B2E]">
+                        {selectedSchedules.length} selected
+                      </span>
+                      <PortalMenu
+                        width={208}
+                        items={actions}
+                        trigger={({ open, toggle, ref }) => (
+                          <button
+                            ref={ref}
+                            type="button"
+                            onClick={toggle}
+                            aria-haspopup="menu"
+                            aria-expanded={open}
+                            className="flex h-7 shrink-0 items-center gap-1 bg-[#0B3B2E] px-3 text-[11px] font-black text-white hover:bg-[#0A3127]"
+                          >
+                            Actions ▾
+                          </button>
+                        )}
+                      />
+                    </>
+                  )}
+                </div>
+                <p className="border-t border-slate-100 px-3 py-1 text-[10px] text-slate-500">
+                  Shows {termRent.toLowerCase()} and recurring charges only. Metered utilities (e.g. water) are billed from meter readings and appear on the statement.
+                </p>
+              </>
             );
           })()}
         </div>
@@ -2379,113 +2365,101 @@ const TenantStatement = () => {
 
 
         <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[1200px] text-[11px]">
-            <thead className="sticky top-0 z-10 shadow-sm">
+          <table className="w-full min-w-[980px] border-collapse text-[11px]">
+            <colgroup>
+              <col style={{ width: "4%" }} />
+              <col style={{ width: "28%" }} />
+              <col style={{ width: "12%" }} />
+              <col style={{ width: "17%" }} />
+              <col style={{ width: "12%" }} />
+              <col style={{ width: "11%" }} />
+              <col style={{ width: "16%" }} />
+            </colgroup>
+            <thead className="sticky top-0 z-10">
               <tr className="bg-[#0B3B2E] text-white">
-                <th className="px-2.5 py-1.5 text-center">
+                <th className="px-3 py-1.5 text-center">
                   <input
                     type="checkbox"
-                    checked={
-                      selectedSchedules.length === filteredBillingScheduleData.length && filteredBillingScheduleData.length > 0
-                    }
+                    aria-label="Select all periods"
+                    checked={selectedSchedules.length === filteredBillingScheduleData.length && filteredBillingScheduleData.length > 0}
                     onChange={handleSelectAll}
                     className="cursor-pointer"
                   />
                 </th>
-                <th className="px-2.5 py-1.5 text-left font-semibold">From</th>
-                <th className="px-2.5 py-1.5 text-left font-semibold">To</th>
-                <th className="px-2.5 py-1.5 text-left font-semibold">Description</th>
-                <th className="px-2.5 py-1.5 text-right font-semibold">{termRent} Amount</th>
-                <th className="px-2.5 py-1.5 text-right font-semibold">S. Charge/Util.</th>
-                <th className="px-2.5 py-1.5 text-right font-semibold">Total</th>
-                <th className="px-3 py-2 text-center font-semibold">Frozen</th>
-                <th className="px-3 py-2 text-center font-semibold">Booked</th>
-                <th className="px-2.5 py-1.5 text-left font-semibold">Invoice #</th>
+                {[["Period", "left"], [termRent, "right"], ["Recurring charges", "right"], ["Total", "right"], ["Status", "left"], ["Invoices", "left"]].map(([label, align]) => (
+                  <th key={label} className={`whitespace-nowrap px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-${align}`}>{label}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {filteredBillingScheduleData.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center text-[11px] text-slate-400">
-                    {scheduleSearchText || scheduleFilterFrom || scheduleFilterTo
-                      ? "No billing periods match the current filter."
-                      : "No billing schedule generated yet. Check lease dates and rent amount."}
+                  <td colSpan={7} className="px-4 py-12 text-center">
+                    <p className="text-sm font-bold text-slate-600">
+                      {scheduleSearchText || scheduleFilterFrom || scheduleFilterTo ? "No periods match this filter" : "No billing schedule yet"}
+                    </p>
+                    <p className="mt-1 text-[12px] text-slate-500">
+                      {scheduleSearchText || scheduleFilterFrom || scheduleFilterTo ? "Clear the filter to see every period." : "Check the lease dates and rent amount."}
+                    </p>
                   </td>
                 </tr>
               )}
               {filteredBillingScheduleData.map((row, index) => {
                 const total = row.rent + row.utility;
                 const isSelected = selectedSchedules.includes(row.periodKey);
+                const status = row.booked === "Yes"
+                  ? { label: "Booked", cls: "border-emerald-200 bg-emerald-50 text-emerald-700" }
+                  : row.booked === "Partial"
+                  ? { label: "Part booked", cls: "border-amber-200 bg-amber-50 text-amber-700", title: "Some units for this period are invoiced — pick a unit above to see which." }
+                  : row.frozen === "Yes"
+                  ? { label: "Frozen", cls: "border-sky-200 bg-sky-50 text-sky-700" }
+                  : row.frozen === "Partial"
+                  ? { label: "Part frozen", cls: "border-sky-200 bg-sky-50 text-sky-700", title: "Some units for this period are frozen — pick a unit above to see which." }
+                  : { label: "Upcoming", cls: "border-slate-200 bg-slate-50 text-slate-600" };
+                const links = Array.isArray(row.invoiceLinks) ? row.invoiceLinks : [];
 
                 return (
                   <tr
                     key={`${row.from}-${row.description}`}
-                    className={`${
-                      isSelected ? "bg-blue-50" : index % 2 === 0 ? "bg-white" : "bg-slate-50"
-                    } border-b border-slate-200 hover:bg-emerald-50/40 cursor-pointer`}
+                    className={`cursor-pointer border-b border-slate-100 ${isSelected ? "bg-[#C8E6D4] shadow-[inset_3px_0_0_#0B3B2E]" : index % 2 === 0 ? "bg-white" : "bg-slate-50/50"} hover:bg-[#EBF5EF]`}
                     onClick={() => handleSelectSchedule(row.periodKey)}
                   >
-                    <td className="px-2.5 py-1.5 text-center" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-3 py-1.5 text-center" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
+                        aria-label={`Select ${row.description}`}
                         checked={isSelected}
                         onChange={() => handleSelectSchedule(row.periodKey)}
                         className="cursor-pointer"
                       />
                     </td>
-                    <td className="px-2.5 py-1 text-slate-800">{row.from}</td>
-                    <td className="px-2.5 py-1 text-slate-800">{row.to}</td>
-                    <td className="px-2.5 py-1 font-medium text-slate-900">{row.description}</td>
-                    <td className="px-2.5 py-1 text-right text-slate-900">{row.rent.toLocaleString()}</td>
-                    <td className="px-2.5 py-1 text-right text-slate-900">
-                      <div>
-                        <div className="font-bold">{row.utility ? row.utility.toLocaleString() : "-"}</div>
-                        {row.utilityNames && row.utilityNames.length > 0 && (
-                          <div className="text-[9px] text-slate-500 font-medium mt-0.5">
-                            {row.utilityNames.join(", ")}
-                          </div>
-                        )}
-                      </div>
+                    <td className="whitespace-nowrap px-3 py-1.5">
+                      <span className="font-semibold text-slate-900">{row.description}</span>
+                      <span className="ml-1.5 text-slate-500">· {fmtDate(row.fromRaw)} – {fmtDate(row.toRaw)}</span>
                     </td>
-                    <td className="px-2.5 py-1 text-right font-semibold text-slate-900">
-                      {total.toLocaleString()}
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-slate-900">{row.rent.toLocaleString()}</td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-slate-900">
+                      {row.utility ? row.utility.toLocaleString() : <span className="text-slate-300">—</span>}
+                      {row.utility && row.utilityNames?.length ? <span className="ml-1 text-slate-500">· {row.utilityNames.join(", ")}</span> : null}
                     </td>
-                    <td className="px-2.5 py-1.5 text-center">
-                      {row.frozen === "Yes" ? (
-                        <span className="inline-flex items-center gap-1 border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-black text-indigo-700">
-                          <FaSnowflake size={8} /> Frozen
-                        </span>
-                      ) : row.frozen === "Partial" ? (
-                        <span className="inline-flex items-center gap-1 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-black text-amber-700" title="Some units for this period are frozen, others aren't — pick a unit above to see which.">
-                          <FaSnowflake size={8} /> Partial
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 border border-slate-100 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-400">
-                          —
-                        </span>
-                      )}
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right font-bold tabular-nums text-slate-900">{total.toLocaleString()}</td>
+                    <td className="px-3 py-1.5">
+                      <span title={status.title} className={`inline-flex items-center border px-1.5 py-px text-[9.5px] font-bold ${status.cls}`}>{status.label}</span>
                     </td>
-                    <td className="px-2.5 py-1.5 text-center">
-                      {row.booked === "Yes" ? (
-                        <span className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-black text-emerald-700">
-                          <FaCheck size={8} /> Booked
-                        </span>
-                      ) : row.booked === "Partial" ? (
-                        <span className="inline-flex items-center gap-1 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-black text-amber-700" title="Some units for this period are invoiced, others aren't — pick a unit above to see which.">
-                          <FaCheck size={8} /> Partial
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 border border-slate-100 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-400">
-                          —
-                        </span>
-                      )}
-                    </td>
-                    <td
-                      className={`px-3 py-2 ${
-                        row.booked === "Yes" ? "text-emerald-700 font-semibold" : "text-slate-500"
-                      }`}
-                    >
-                      {row.invoice}
+                    <td className="max-w-0 truncate px-3 py-1.5" onClick={(e) => e.stopPropagation()}>
+                      {links.length
+                        ? links.map((link, i) => (
+                            <React.Fragment key={link.id || link.number}>
+                              {i > 0 ? <span className="text-slate-400">, </span> : null}
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/invoices/rental/${link.id}`)}
+                                className="font-semibold text-[#0B3B2E] hover:underline"
+                                title={`Open ${link.number}`}
+                              >{link.number}</button>
+                            </React.Fragment>
+                          ))
+                        : <span className="text-slate-300">—</span>}
                     </td>
                   </tr>
                 );
@@ -2493,14 +2467,15 @@ const TenantStatement = () => {
             </tbody>
             {filteredBillingScheduleData.length > 0 && (
               <tfoot>
-                <tr className="border-t-2 border-[#0B3B2E] bg-[#EDF5F1]">
-                  <td colSpan={4} className="px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#0B3B2E]">
+                <tr className="border-t-2 border-slate-300 bg-slate-50">
+                  <td />
+                  <td className="px-3 py-1.5 font-bold text-slate-700">
                     {filteredBillingScheduleData.length} periods · {scheduleFooter.bookedCount} booked
                   </td>
-                  <td className="px-2.5 py-1.5 text-right text-[11px] font-black text-[#0B3B2E]">{scheduleFooter.totRent.toLocaleString()}</td>
-                  <td className="px-2.5 py-1.5 text-right text-[11px] font-black text-[#0B3B2E]">{scheduleFooter.totUtil > 0 ? scheduleFooter.totUtil.toLocaleString() : "—"}</td>
-                  <td className="px-2.5 py-1.5 text-right text-[11px] font-black text-[#0B3B2E]">{scheduleFooter.totTotal.toLocaleString()}</td>
-                  <td colSpan={3} />
+                  <td className="px-3 py-1.5 text-right font-black tabular-nums text-slate-900">{scheduleFooter.totRent.toLocaleString()}</td>
+                  <td className="px-3 py-1.5 text-right font-black tabular-nums text-slate-900">{scheduleFooter.totUtil > 0 ? scheduleFooter.totUtil.toLocaleString() : "—"}</td>
+                  <td className="px-3 py-1.5 text-right font-black tabular-nums text-slate-900">{scheduleFooter.totTotal.toLocaleString()}</td>
+                  <td colSpan={2} />
                 </tr>
               </tfoot>
             )}
@@ -2512,7 +2487,7 @@ const TenantStatement = () => {
             <button
               type="button"
               onClick={() => setScheduleExtensionMonths((m) => m + DEFAULT_SCHEDULE_MONTHS)}
-              className="flex items-center gap-1.5 border border-[#0B3B2E] px-3 py-1.5 text-xs font-bold text-[#0B3B2E] hover:bg-[#EDF5F1] transition-colors"
+              className="flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-3 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
             >
               <FaPlus size={9} />
               Extend {DEFAULT_SCHEDULE_MONTHS} months
@@ -2723,72 +2698,59 @@ const TenantStatement = () => {
     const isFormFixed = reviewForm.type === "fixed_rent";
     const previewRent = computeNewRent(currentEffectiveRent, reviewForm.type, reviewForm.value, reviewForm.direction || "increase");
 
-    return (
-      <div className="flex flex-col gap-3">
+    const openNewReview = () => { setEditingReviewId(null); resetReviewForm(); setReviewFormOpen(true); };
 
-        {/* ── KPI strip ───────────────────────────────────────────────── */}
+    return (
+      <div className="flex h-full min-h-0 flex-col overflow-hidden border border-slate-200 bg-white">
+
+        {/* ── Toolbar: figures → New review (one line) ─────────────────── */}
         {(() => {
           const overdueCount = pendingRecords.filter((r) => new Date(r.effectiveDate) < today).length;
-          const kpis = [
-            { label: "Base Rent",             value: fmtMoney(baseRent) },
-            { label: "Current Effective Rent", value: fmtMoney(currentEffectiveRent) },
-            {
-              label: overdueCount > 0 ? `Pending (${overdueCount} Overdue)` : "Pending Reviews",
-              value: pendingRecords.length,
-              text: overdueCount > 0 ? "text-red-700" : "text-slate-900", // overdue is a real status, not decoration
-            },
-            { label: "Projected Next Rent", value: fmtMoney(projectedRent) },
-          ];
+          const chip = (label, value, cls = "border-slate-200 bg-white text-slate-800") => (
+            <span key={label} className={`flex shrink-0 items-baseline gap-1.5 border px-1.5 py-0.5 ${cls}`}>
+              <span className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</span>
+              <span className="text-[11px] font-black tabular-nums">{value}</span>
+            </span>
+          );
           return (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {kpis.map(({ label, value, text }) => (
-                <div key={label} className="border border-slate-200 bg-white px-4 py-3">
-                  <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">{label}</div>
-                  <div className={`mt-0.5 text-sm font-extrabold ${text || "text-slate-900"}`}>{value}</div>
-                </div>
-              ))}
+            <div className="flex flex-none flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden border-b border-slate-200 px-3 py-1.5">
+              {chip(`Base ${termRent.toLowerCase()}`, fmtMoney(baseRent))}
+              {chip(`Current ${termRent.toLowerCase()}`, fmtMoney(currentEffectiveRent))}
+              {chip("Pending reviews", overdueCount > 0 ? `${pendingRecords.length} · ${overdueCount} overdue` : pendingRecords.length,
+                overdueCount > 0 ? "border-red-200 bg-red-50 text-red-700" : undefined)}
+              {chip(`Next ${termRent.toLowerCase()}`, fmtMoney(projectedRent))}
+              {!reviewFormOpen && (
+                <button
+                  onClick={openNewReview}
+                  className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 bg-[#0B3B2E] px-3 text-[11px] font-black text-white hover:bg-[#0A3127]"
+                >
+                  <FaPlus size={9} /> New review
+                </button>
+              )}
             </div>
           );
         })()}
 
-        {/* ── toolbar ─────────────────────────────────────────────────── */}
-        <div className="flex items-center justify-between border border-slate-200 bg-white px-3 py-2 shadow-sm" style={{ borderLeftWidth: 3, borderLeftColor: "#0B3B2E" }}>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-black uppercase tracking-widest text-[#0B3B2E]">Rent Reviews & Escalations</span>
-            <span className="hidden text-[10px] text-slate-400 sm:inline">— track and apply rent adjustments</span>
-          </div>
-          {!reviewFormOpen && (
-            <button
-              onClick={() => { setEditingReviewId(null); resetReviewForm(); setReviewFormOpen(true); }}
-              className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-3 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] transition-colors"
-            >
-              <FaPlus size={9} /> Add Review
-            </button>
-          )}
-        </div>
-
-        {/* ── post-save notice banner ──────────────────────────────────── */}
+        <div className="min-h-0 flex-1 overflow-auto">
+        {/* ── post-save notice (a real success state, so it keeps its green) ── */}
         {pendingNoticeReview && !reviewFormOpen && (
-          <div className="flex items-center justify-between gap-3 border border-emerald-300 bg-emerald-50 px-4 py-3 shadow-sm">
+          <div className="m-3 flex items-center justify-between gap-3 border border-emerald-200 bg-emerald-50 px-3 py-2">
             <div className="flex items-center gap-2.5">
-              <FaCheck size={12} className="shrink-0 text-emerald-600" />
-              <div>
-                <p className="text-xs font-black text-emerald-800">Review scheduled for {fmtDate(pendingNoticeReview.effectiveDate)}</p>
-                <p className="text-[10px] text-emerald-600">
-                  New rent: <span className="font-black">{fmtMoney(pendingNoticeReview.resultingRent)}</span>
-                  {pendingNoticeReview.frequency !== "once" && <span className="ml-2 italic">Next recurrence will be created on apply.</span>}
-                </p>
-              </div>
+              <FaCheck size={12} className="shrink-0 text-emerald-700" />
+              <p className="text-[11px] text-emerald-900">
+                <strong>Review scheduled for {fmtDate(pendingNoticeReview.effectiveDate)}</strong> · new {termRent.toLowerCase()} {fmtMoney(pendingNoticeReview.resultingRent)}
+                {pendingNoticeReview.frequency !== "once" && <span className="ml-1 text-emerald-700">· the next one is created when this is applied</span>}
+              </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 onClick={() => handleSendNotice(pendingNoticeReview)}
                 disabled={sendingNotice}
-                className="inline-flex items-center gap-1.5 bg-emerald-700 px-3 py-1.5 text-[10px] font-black text-white hover:bg-emerald-800 disabled:opacity-60 transition-colors"
+                className="inline-flex h-7 items-center gap-1.5 border border-emerald-300 bg-white px-2.5 text-[10px] font-black text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
               >
-                <FaSms size={9} /> {sendingNotice ? "Sending…" : "Notify Tenant via SMS"}
+                <FaSms size={9} /> {sendingNotice ? "Sending…" : "Notify tenant by SMS"}
               </button>
-              <button onClick={() => setPendingNoticeReview(null)} className="text-emerald-500 hover:text-emerald-700 transition-colors">
+              <button onClick={() => setPendingNoticeReview(null)} aria-label="Dismiss" className="p-1 text-emerald-700 hover:text-emerald-900">
                 <FaTimes size={11} />
               </button>
             </div>
@@ -2797,18 +2759,18 @@ const TenantStatement = () => {
 
         {/* ── form panel ──────────────────────────────────────────────── */}
         {reviewFormOpen && (
-            <div className="border border-slate-200 bg-white shadow-sm">
-              {/* Header */}
-              <div className="flex items-center justify-between border-b border-white/10 bg-[#0B3B2E] px-4 py-2.5">
-                <div className="flex items-center gap-2 text-white">
-                  {isEscalation ? <FaChartLine size={11} /> : <FaSearch size={11} />}
-                  <span className="text-xs font-black uppercase tracking-widest">
+            <div className="m-3 border border-slate-200 bg-white">
+              {/* Header — standard Section bar */}
+              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+                <div className="flex items-center gap-2 text-slate-800">
+                  {isEscalation ? <FaChartLine size={10} /> : <FaSearch size={10} />}
+                  <span className="text-[11px] font-black uppercase tracking-wide">
                     {editingReviewId
                       ? `Edit ${isEscalation ? "Escalation" : "Review"}`
                       : `New ${isEscalation ? "Escalation" : "Review"}`}
                   </span>
                 </div>
-                <button onClick={resetReviewForm} className="text-white/60 hover:text-white transition-colors">
+                <button onClick={resetReviewForm} aria-label="Close" className="p-1 text-slate-500 hover:text-slate-800">
                   <FaTimes size={11} />
                 </button>
               </div>
@@ -2962,132 +2924,106 @@ const TenantStatement = () => {
         )}
 
         {/* ── records table ────────────────────────────────────────────── */}
-        <div className="border border-slate-200 bg-white shadow-sm">
-          {computedRows.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-14 text-slate-400">
-              <FaChartLine size={26} className="opacity-30" />
-              <p className="text-xs font-semibold">No rent reviews or escalations recorded yet.</p>
-              {!reviewFormOpen && (
-                <button
-                  onClick={() => { setEditingReviewId(null); resetReviewForm(); setReviewFormOpen(true); }}
-                  className="mt-1 inline-flex items-center gap-1.5 border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-600 hover:border-[#0B3B2E] hover:text-[#0B3B2E] transition-colors"
-                >
-                  <FaPlus size={9} /> Add First Review
-                </button>
-              )}
+        {computedRows.length === 0 ? (
+          !reviewFormOpen && (
+            <div className="flex flex-col items-center gap-1.5 px-4 py-12 text-center">
+              <p className="text-sm font-bold text-slate-600">No {termRent.toLowerCase()} reviews yet</p>
+              <p className="text-[12px] text-slate-500">Schedule a lease escalation or a one-off review; it is applied to the billing schedule when due.</p>
+              <button
+                onClick={openNewReview}
+                className="mt-2 inline-flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-3 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+              >
+                <FaPlus size={9} /> Schedule first review
+              </button>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] border-collapse text-[11px]">
-                <thead>
-                  <tr className="bg-[#0B3B2E] text-white">
-                    {["Effective Date", "Category", "Type", "Direction", "Frequency", "Change", "Previous Rent", "New Rent", "Status", "Notes", "Actions"].map((h, i, arr) => (
-                      <th key={h} className={`px-3 py-1.5 text-left font-bold whitespace-nowrap ${i < arr.length - 1 ? "border-r border-white/10" : ""}`}>{h}</th>
-                    ))}
+          )
+        ) : (
+          <table className="w-full min-w-[900px] border-collapse text-[11px]">
+            <colgroup>
+              <col style={{ width: "13%" }} />
+              <col style={{ width: "24%" }} />
+              <col style={{ width: "10%" }} />
+              <col style={{ width: "20%" }} />
+              <col style={{ width: "10%" }} />
+              <col style={{ width: "15%" }} />
+              <col style={{ width: "8%" }} />
+            </colgroup>
+            <thead className="sticky top-0 z-10">
+              <tr className="bg-[#0B3B2E] text-white">
+                {[["Effective", "left"], ["Adjustment", "left"], ["Frequency", "left"], [termRent, "right"], ["Status", "left"], ["Notes", "left"], ["", "right"]].map(([h, align], i) => (
+                  <th key={h || `a${i}`} className={`whitespace-nowrap px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-${align}`}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {computedRows.map((record, idx) => {
+                const isApplied = record.status === "Applied";
+                const isDecrease = (record.direction || "increase") === "decrease";
+                const isFixedRent = record.type === "fixed_rent";
+                const isOverdue = !isApplied && new Date(record.effectiveDate) < today;
+                const isEscalationRecord = (record.reviewType || "escalation") === "escalation";
+                const change = isFixedRent
+                  ? `set to ${fmtMoney(record.value)}`
+                  : record.type === "percentage"
+                    ? `${isDecrease ? "−" : "+"}${Number(record.value)}%`
+                    : `${isDecrease ? "−" : "+"}${fmtMoney(record.value)}`;
+                const status = isApplied
+                  ? { label: "Applied", cls: "border-emerald-200 bg-emerald-50 text-emerald-700" }
+                  : isOverdue
+                  ? { label: "Overdue", cls: "border-red-200 bg-red-50 text-red-700" }
+                  : { label: "Scheduled", cls: "border-slate-200 bg-slate-50 text-slate-600" };
+                const iconBtn = "p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-30";
+                return (
+                  <tr key={record.id} className={`border-b border-slate-100 ${idx % 2 === 0 ? "bg-white" : "bg-slate-50/50"} hover:bg-[#EBF5EF]`}>
+                    <td className="whitespace-nowrap px-3 py-1.5 font-semibold text-slate-900">{fmtDate(record.effectiveDate)}</td>
+                    <td className="whitespace-nowrap px-3 py-1.5">
+                      <span className="font-semibold text-slate-900">{isEscalationRecord ? "Escalation" : "Review"}</span>
+                      <span className={`ml-1.5 font-semibold ${isDecrease && !isFixedRent ? "text-red-700" : "text-slate-600"}`}>· {change}</span>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-slate-600">{formatFrequency(record.frequency)}</td>
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">
+                      <span className="text-slate-500">{fmtMoney(record.previousRent)}</span>
+                      <span className="mx-1 text-slate-400">→</span>
+                      <span className="font-bold text-slate-900">{fmtMoney(record.resultingRent)}</span>
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <span className={`inline-flex border px-1.5 py-px text-[9.5px] font-bold ${status.cls}`}>{status.label}</span>
+                    </td>
+                    <td className="max-w-0 truncate px-3 py-1.5 text-slate-500" title={record.note || ""}>{record.note || "—"}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right">
+                      <div className="inline-flex items-center gap-0.5">
+                        {!isApplied && (
+                          <button onClick={() => handleApplyReview(record.id)} className={iconBtn} title="Apply to billing schedule" aria-label="Apply to billing schedule">
+                            <FaCheck size={12} />
+                          </button>
+                        )}
+                        {!isApplied && (
+                          <button onClick={() => handleEditReview(record)} className={iconBtn} title="Edit" aria-label="Edit">
+                            <FaEdit size={12} />
+                          </button>
+                        )}
+                        {isApplied && (
+                          <button onClick={() => handleSendNotice(record)} disabled={sendingNotice} className={iconBtn} title="Send rent notice to tenant" aria-label="Send rent notice">
+                            <FaSms size={12} />
+                          </button>
+                        )}
+                        <button
+                          onClick={() => handleDeleteReview(record.id)}
+                          disabled={isApplied}
+                          className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-30"
+                          title={isApplied ? "Applied reviews are locked" : "Delete"}
+                          aria-label="Delete"
+                        >
+                          <FaTrash size={12} />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {computedRows.map((record, idx) => {
-                    const isApplied = record.status === "Applied";
-                    const isDecrease = (record.direction || "increase") === "decrease";
-                    const isFixedRent = record.type === "fixed_rent";
-                    const isOverdue = !isApplied && new Date(record.effectiveDate) < today;
-                    const isEscalationRecord = (record.reviewType || "escalation") === "escalation";
-                    const rowBg = isApplied
-                      ? "bg-emerald-50/30"
-                      : isOverdue
-                        ? "bg-red-50/60 hover:bg-red-50"
-                        : idx % 2 === 0
-                          ? "bg-white hover:bg-blue-50/40"
-                          : "bg-slate-50/60 hover:bg-blue-50/40";
-                    return (
-                      <tr key={record.id} className={`border-b border-gray-100 transition-colors ${rowBg}`}>
-                        <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800 whitespace-nowrap">
-                          {fmtDate(record.effectiveDate)}
-                          {isOverdue && <span className="ml-1.5 text-[9px] font-black text-red-500 uppercase">overdue</span>}
-                        </td>
-                        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap">
-                          {isEscalationRecord
-                            ? <span className="inline-flex items-center gap-1 border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-black text-blue-700"><FaChartLine size={7} /> Escalation</span>
-                            : <span className="inline-flex items-center gap-1 border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-black text-amber-700"><FaSearch size={7} /> Review</span>}
-                        </td>
-                        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap">
-                          <span className={`inline-flex border px-2 py-0.5 text-[10px] font-black ${
-                            isFixedRent   ? "border-purple-200 bg-purple-50 text-purple-700" :
-                            record.type === "percentage" ? "border-blue-200 bg-blue-50 text-blue-700" :
-                                            "border-violet-200 bg-violet-50 text-violet-700"
-                          }`}>
-                            {isFixedRent ? "Fixed Rent" : record.type === "percentage" ? "%" : "Amount"}
-                          </span>
-                        </td>
-                        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap">
-                          {isFixedRent
-                            ? <span className="inline-flex items-center gap-1 text-[10px] font-black text-purple-600"><FaLock size={8} /> Set</span>
-                            : isDecrease
-                              ? <span className="inline-flex items-center gap-1 text-[10px] font-black text-red-600"><FaArrowDown size={8} /> Decrease</span>
-                              : <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-600"><FaArrowUp size={8} /> Increase</span>}
-                        </td>
-                        <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{formatFrequency(record.frequency)}</td>
-                        <td className={`px-3 py-1.5 border-r border-gray-100 font-black whitespace-nowrap ${isDecrease && !isFixedRent ? "text-red-600" : "text-orange-700"}`}>
-                          {isFixedRent
-                            ? fmtMoney(record.value)
-                            : isDecrease
-                              ? (record.type === "percentage" ? `−${Number(record.value)}%` : `−${fmtMoney(record.value)}`)
-                              : (record.type === "percentage" ? `+${Number(record.value)}%` : `+${fmtMoney(record.value)}`)}
-                        </td>
-                        <td className="px-3 py-1.5 border-r border-gray-100 font-mono text-slate-500 whitespace-nowrap">{fmtMoney(record.previousRent)}</td>
-                        <td className={`px-3 py-1.5 border-r border-gray-100 font-mono font-black whitespace-nowrap ${isDecrease && !isFixedRent ? "text-red-700" : "text-[#0B3B2E]"}`}>
-                          {fmtMoney(record.resultingRent)}
-                        </td>
-                        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap">
-                          <span className={`inline-flex border px-2 py-0.5 text-[10px] font-black ${
-                            isApplied  ? "border-emerald-200 bg-emerald-50 text-emerald-700" :
-                            isOverdue  ? "border-red-300 bg-red-50 text-red-700" :
-                                         "border-amber-200 bg-amber-50 text-amber-700"
-                          }`}>
-                            {isApplied ? "Applied" : isOverdue ? "Overdue" : "Scheduled"}
-                          </span>
-                        </td>
-                        <td className="px-3 py-1.5 border-r border-gray-100 max-w-[160px] truncate text-slate-500" title={record.note || ""}>{record.note || "—"}</td>
-                        <td className="px-3 py-1.5 whitespace-nowrap">
-                          <div className="flex items-center gap-1">
-                            {!isApplied && (
-                              <button onClick={() => handleApplyReview(record.id)}
-                                className={`inline-flex items-center gap-1 border px-2 py-1 text-[10px] font-black transition-colors ${isOverdue ? "border-red-300 bg-red-50 text-red-700 hover:bg-red-100" : "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"}`}
-                                title="Apply to billing schedule">
-                                <FaCheck size={8} /> Apply
-                              </button>
-                            )}
-                            {!isApplied && (
-                              <button onClick={() => handleEditReview(record)}
-                                className="border border-slate-200 bg-white px-2 py-1 text-[10px] font-black text-slate-600 hover:border-[#0B3B2E] hover:text-[#0B3B2E] transition-colors"
-                                title="Edit">
-                                <FaEdit size={9} />
-                              </button>
-                            )}
-                            {isApplied && (
-                              <button onClick={() => handleSendNotice(record)} disabled={sendingNotice}
-                                className="inline-flex items-center gap-1 border border-slate-200 bg-white px-2 py-1 text-[10px] font-black text-slate-500 hover:border-emerald-400 hover:text-emerald-700 disabled:opacity-50 transition-colors"
-                                title="Send rent notice to tenant">
-                                <FaSms size={8} />
-                              </button>
-                            )}
-                            <button
-                              onClick={() => handleDeleteReview(record.id)}
-                              disabled={isApplied}
-                              className={`border px-2 py-1 text-[10px] font-black transition-colors ${isApplied ? "cursor-not-allowed border-slate-100 bg-slate-50 text-slate-300" : "border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"}`}
-                              title={isApplied ? "Applied reviews are locked" : "Delete"}>
-                              <FaTrash size={9} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                );
+              })}
+            </tbody>
+          </table>
+        )}
         </div>
       </div>
     );
@@ -3256,113 +3192,102 @@ const TenantStatement = () => {
             </div>
           </div>
 
-          <div className="sticky top-0 z-30 flex-shrink-0 overflow-hidden border border-slate-200 bg-white shadow-sm no-print">
-            {/* ── Tenant meta bar ── */}
-            <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-100 px-2 py-1 bg-[#0B3B2E]/[0.03]">
-              <button onClick={() => navigate("/tenants")} className="h-6 shrink-0 flex items-center gap-1 border border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 transition-colors">
-                <FaArrowLeft size={9} /> Back
-              </button>
-              <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-200" />
-              {/* Tenant name */}
-              <span className="shrink-0 border border-orange-200 bg-orange-50 px-2 py-0.5 text-[10px] font-black text-orange-700">
-                {tenant?.tenantName || tenant?.name || "Loading…"}
-              </span>
-              {/* Lease status */}
-              {(() => {
-                const status = String(tenantLease?.status || "").toLowerCase();
-                const cfg = status === "active"
-                  ? { cls: "border-emerald-200 bg-emerald-50 text-emerald-700", label: "Active Lease" }
-                  : status === "terminated" || status === "cancelled"
-                  ? { cls: "border-red-200 bg-red-50 text-red-700", label: status === "terminated" ? "Terminated" : "Cancelled" }
-                  : status === "expired"
-                  ? { cls: "border-amber-200 bg-amber-50 text-amber-700", label: "Expired" }
-                  : status
-                  ? { cls: "border-slate-200 bg-slate-50 text-slate-600", label: status.charAt(0).toUpperCase() + status.slice(1) }
-                  : null;
-                return cfg ? <span className={`shrink-0 border px-2 py-0.5 text-[10px] font-black ${cfg.cls}`}>{cfg.label}</span> : null;
-              })()}
-              <span className="shrink-0 border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                {termUnit} {resolveTenantUnitNumber(tenant)}
-              </span>
-              <span className="shrink-0 border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                {resolveTenantPropertyName(tenant)}
-              </span>
-              {/* Lease/unit picker — only shown for multi-unit tenants. Billing Schedule,
-                  Rent Reviews/Escalations and the lease badge/dates above all operate on
-                  whichever lease is picked here; single-unit tenants never see this and
-                  nothing changes for them. */}
-              {tenantLeases.length > 1 && (
-                <div className="flex shrink-0 items-center gap-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Lease:</span>
-                  <AppSelect
-                    value={isCombinedScheduleView ? "ALL_UNITS" : (safeId(tenantLease?._id) || null)}
-                    onChange={(v) => setSelectedLeaseId(v || "")}
-                    options={[
-                      { value: "ALL_UNITS", label: `All ${termUnit}s (Combined)` },
-                      ...tenantLeases.map((lease) => ({
-                        value: safeId(lease?._id),
-                        label: `${termUnit} ${lease?.unit?.unitNumber || lease?.unit?.unitName || lease?.unit?.name || "—"}`,
-                      })),
-                    ]}
-                    compact
-                  />
-                </div>
-              )}
-              {tenant?.phone && (
-                <span className="shrink-0 border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                  {tenant.phone}
-                </span>
-              )}
-              {(tenantLease?.startDate || tenant?.moveInDate) && (
-                <span className="shrink-0 border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-                  Since {new Date(tenantLease?.startDate || tenant.moveInDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })}
-                </span>
-              )}
-              <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-200 ml-auto" />
-              {/* Always-visible actions */}
-              <button onClick={() => navigate(`/receipts/${tenantId}`)} className="h-6 shrink-0 flex items-center gap-1 border border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 transition-colors">
-                <FaMoneyBillWave size={9} /> Receipts
-              </button>
-              <button onClick={handlePrint} className="h-6 shrink-0 flex items-center gap-1 border border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 transition-colors">
-                <FaPrint size={9} /> Print
-              </button>
-              <button onClick={handleDownload} className="h-6 shrink-0 flex items-center gap-1 border border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 transition-colors">
-                <FaDownload size={9} /> PDF
-              </button>
-              <div className="mx-0.5 h-3.5 w-px shrink-0 bg-slate-200" />
-              <button
-                onClick={handleSendStatementSms}
-                disabled={sendingStatementSms || !tenant?.phone}
-                title={!tenant?.phone ? "No phone number on record" : "Send statement summary via SMS"}
-                className="h-6 shrink-0 flex items-center gap-1 border border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
-              >
-                <FaSms size={9} /> {sendingStatementSms ? "Sending…" : "SMS"}
-              </button>
-              <button
-                onClick={handleSendStatementEmail}
-                disabled={sendingStatementEmail || !tenant?.email}
-                title={!tenant?.email ? "No email address on record" : "Email statement to tenant"}
-                className="h-6 shrink-0 flex items-center gap-1 border border-slate-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
-              >
-                <FaEnvelope size={9} /> {sendingStatementEmail ? "Sending…" : "Email"}
-              </button>
-            </div>
-            {/* ── Tab bar ── */}
-            <div className="flex overflow-x-auto bg-slate-50 border-t border-slate-100">
-              {tabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 border-r border-slate-200 px-3 text-[10px] transition-colors ${
-                    activeTab === tab.id
-                      ? "border-b-[2px] border-b-[#0B3B2E] bg-white text-[#0B3B2E] font-black shadow-sm"
-                      : "border-b-[2px] border-b-transparent font-semibold text-slate-400 hover:bg-white hover:text-slate-700"
-                  }`}
-                >
-                  <span className={activeTab === tab.id ? "text-[#0B3B2E]" : "text-slate-400"}>{tab.icon}</span>
-                  <span>{tab.label}</span>
+          <div className="sticky top-0 z-30 flex-shrink-0 border border-slate-200 bg-white no-print">
+            {/* ── One header row: back · who · tabs · actions ── */}
+            <div className="flex items-stretch gap-1.5 overflow-x-auto overflow-y-hidden px-2">
+              <div className="flex shrink-0 items-center gap-1.5 py-1">
+                <button onClick={() => navigate("/tenants")} className="flex h-7 shrink-0 items-center gap-1 border border-slate-300 bg-white px-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50">
+                  <FaArrowLeft size={9} /> Back
                 </button>
-              ))}
+                <span className="ml-1 shrink-0 text-[13px] font-black text-slate-900">{tenant?.tenantName || tenant?.name || "Loading…"}</span>
+                {(() => {
+                  const status = String(tenantLease?.status || "").toLowerCase();
+                  const cfg = status === "active"
+                    ? { cls: "border-emerald-200 bg-emerald-50 text-emerald-700", label: "Active lease" }
+                    : status === "terminated" || status === "cancelled"
+                    ? { cls: "border-red-200 bg-red-50 text-red-700", label: status === "terminated" ? "Terminated" : "Cancelled" }
+                    : status === "expired"
+                    ? { cls: "border-amber-200 bg-amber-50 text-amber-700", label: "Expired" }
+                    : status
+                    ? { cls: "border-slate-200 bg-slate-50 text-slate-600", label: status.charAt(0).toUpperCase() + status.slice(1) }
+                    : null;
+                  return cfg ? <span className={`shrink-0 border px-1.5 py-0.5 text-[10px] font-bold ${cfg.cls}`}>{cfg.label}</span> : null;
+                })()}
+                <span className="shrink-0 whitespace-nowrap text-[11px] text-slate-500">
+                  {termUnit} {resolveTenantUnitNumber(tenant)} · {resolveTenantPropertyName(tenant)}
+                  {tenant?.phone ? ` · ${tenant.phone}` : ""}
+                  {(tenantLease?.startDate || tenant?.moveInDate)
+                    ? ` · since ${new Date(tenantLease?.startDate || tenant.moveInDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })}`
+                    : ""}
+                </span>
+                {/* Lease/unit picker — multi-unit tenants only; Billing Schedule and Rent Reviews follow it. */}
+                {tenantLeases.length > 1 && (
+                  <div className="w-40 shrink-0">
+                    <AppSelect
+                      value={isCombinedScheduleView ? "ALL_UNITS" : (safeId(tenantLease?._id) || null)}
+                      onChange={(v) => setSelectedLeaseId(v || "")}
+                      options={[
+                        { value: "ALL_UNITS", label: `All ${termUnit}s (combined)` },
+                        ...tenantLeases.map((lease) => ({
+                          value: safeId(lease?._id),
+                          label: `${termUnit} ${lease?.unit?.unitNumber || lease?.unit?.unitName || lease?.unit?.name || "—"}`,
+                        })),
+                      ]}
+                      compact
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="my-2 w-px shrink-0 bg-slate-200" />
+
+              {/* Tabs */}
+              <div className="flex shrink-0 items-stretch" role="tablist">
+                {tabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    role="tab"
+                    aria-selected={activeTab === tab.id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 text-[11px] transition-colors ${
+                      activeTab === tab.id
+                        ? "border-b-[#F85A00] font-black text-[#0B3B2E]"
+                        : "border-b-transparent font-semibold text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    <span className={activeTab === tab.id ? "text-[#0B3B2E]" : "text-slate-400"}>{tab.icon}</span>
+                    <span>{tab.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Actions */}
+              <div className="ml-auto flex shrink-0 items-center gap-1.5 py-1">
+                <button onClick={() => navigate(`/receipts/${tenantId}`)} className="flex h-7 shrink-0 items-center gap-1 border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50">
+                  <FaMoneyBillWave size={10} /> Receipts
+                </button>
+                <PortalMenu
+                  width={232}
+                  items={[
+                    { key: "print", icon: <FaPrint size={10} />, label: "Print statement", onClick: handlePrint },
+                    { key: "pdf", icon: <FaDownload size={10} />, label: "Download PDF", onClick: handleDownload },
+                    { key: "sms", icon: <FaSms size={10} />, label: sendingStatementSms ? "Sending SMS…" : "Send summary by SMS", onClick: handleSendStatementSms, disabled: sendingStatementSms || !tenant?.phone, reason: !tenant?.phone ? "No phone number on record" : "" },
+                    { key: "email", icon: <FaEnvelope size={10} />, label: sendingStatementEmail ? "Sending email…" : "Email statement", onClick: handleSendStatementEmail, disabled: sendingStatementEmail || !tenant?.email, reason: !tenant?.email ? "No email address on record" : "" },
+                  ]}
+                  trigger={({ open, toggle, ref }) => (
+                    <button
+                      ref={ref}
+                      type="button"
+                      onClick={toggle}
+                      aria-haspopup="menu"
+                      aria-expanded={open}
+                      className="flex h-7 shrink-0 items-center gap-1 border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      <FaPrint size={10} /> Share ▾
+                    </button>
+                  )}
+                />
+              </div>
             </div>
           </div>
           <div className="mt-2 min-h-0 flex-1 overflow-hidden">{renderContent()}</div>
@@ -3535,6 +3460,17 @@ const TenantStatement = () => {
           }
         }
       `}</style>
+
+      <ReceiptAllocationWorkspace
+        receipt={workspaceReceipt}
+        onClose={() => setWorkspaceReceipt(null)}
+        onSaved={refreshAfterAllocation}
+        tenantName={tenant?.tenantName || tenant?.name || ""}
+        locationLabel={`${termUnit} ${resolveTenantUnitNumber(tenant)} · ${resolveTenantPropertyName(tenant)}`}
+        unitLookup={unitLookupForWorkspace}
+        canReallocate={canReallocateReceipt}
+        canMoveToPrepayment={canMoveReceiptToPrepayment}
+      />
 
       <SingleBookingModal
         isOpen={showInvoiceModal}

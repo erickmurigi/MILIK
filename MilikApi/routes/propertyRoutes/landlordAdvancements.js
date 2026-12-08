@@ -10,8 +10,14 @@ import {
   updateLandlordAdvancement,
   updateLandlordAdvancementStatus,
 } from "../../controllers/propertyController/landlordAdvancements.js";
+import LandlordAdvancement from "../../models/LandlordAdvancement.js";
+import { scopeRecordParam, scopeWrites } from "../../utils/propertyScope.js";
 
 const router = express.Router();
+
+// Property-level access: records of properties outside the caller's scope are a 404.
+router.param("id", scopeRecordParam(LandlordAdvancement, "Landlord advancement"));
+router.use(scopeWrites);
 
 const can = (action) => requireCompanyPermission("landlordAdvancements", action, "accounts");
 

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import { Screen, Section, StatStrip, KeyValue, ErrorState, theme } from '../../../../components/milik';
 import { useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { fmtKES } from '../../../../utils/pmsFormat';
-import { SBG, SC, saleError } from '../../../../utils/sales';
+import { saleError } from '../../../../utils/sales';
 
 type Resp = {
   leads: { total: number };
@@ -42,81 +42,67 @@ export default function ConversionFunnelScreen() {
   useEffect(() => { load('initial'); }, [load]);
   useReloadOnFocus(useCallback(() => load('silent'), [load]));
 
-  if (loading && !resp && !error) {
-    return <SafeAreaView style={styles.safe} edges={['bottom']}><MilikLoader fullscreen /></SafeAreaView>;
-  }
-  if (error && !resp) {
-    return <SafeAreaView style={styles.safe} edges={['bottom']}><ErrorState message={error} onRetry={() => load('initial')} /></SafeAreaView>;
-  }
+  if (loading && !resp && !error) return <MilikLoader fullscreen />;
+  if (error && !resp) return <Screen><ErrorState message={error} onRetry={() => load('initial')} /></Screen>;
   if (!resp) return null;
 
   const stages = [
-    { label: 'Leads', value: resp.leads.total, color: '#1D4ED8' },
-    { label: 'Offers', value: resp.offers.total, color: '#D97706' },
-    { label: 'Deals', value: resp.deals.total, color: SC },
-    { label: 'Closed', value: resp.deals.closed, color: '#065F46' },
+    { label: 'Leads', value: resp.leads.total },
+    { label: 'Offers', value: resp.offers.total },
+    { label: 'Deals', value: resp.deals.total },
+    { label: 'Closed', value: resp.deals.closed },
   ];
   const max = Math.max(...stages.map(s => s.value), 1);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={SC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
-        {error ? <ErrorBanner message={error} onRetry={() => load('initial')} /> : null}
+        {error ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load('initial')} /></View> : null}
 
-        <View style={styles.card}>
-          {stages.map(s => (
-            <View key={s.label} style={styles.stageRow}>
-              <Text style={styles.stageLbl}>{s.label}</Text>
-              <View style={styles.stageTrack}>
-                <View style={[styles.stageFill, { width: `${Math.max((s.value / max) * 100, 4)}%`, backgroundColor: s.color }]} />
+        <Section title="Pipeline">
+          <View style={styles.body}>
+            {stages.map((s, i) => (
+              <View key={s.label} style={styles.stageRow}>
+                <Text style={styles.stageLbl}>{s.label}</Text>
+                <View style={styles.stageTrack}>
+                  <View style={[styles.stageFill, { width: `${Math.max((s.value / max) * 100, 4)}%` }, i === stages.length - 1 && { backgroundColor: theme.color.accent }]} />
+                </View>
+                <Text style={styles.stageVal}>{s.value}</Text>
               </View>
-              <Text style={styles.stageVal}>{s.value}</Text>
-            </View>
-          ))}
-        </View>
+            ))}
+          </View>
+        </Section>
 
-        <View style={styles.ratesRow}>
-          <View style={styles.rateCard}>
-            <Text style={styles.rateVal}>{resp.rates.leadsToOffers}%</Text>
-            <Text style={styles.rateLbl}>Leads → Offers</Text>
+        <Section title="Conversion">
+          <View style={styles.body}>
+            <StatStrip items={[
+              { label: 'Leads → offers', value: `${resp.rates.leadsToOffers}%` },
+              { label: 'Offers → deals', value: `${resp.rates.offersToDeals}%` },
+              { label: 'Deals → closed', value: `${resp.rates.dealsToClose}%` },
+            ]} />
           </View>
-          <View style={styles.rateCard}>
-            <Text style={styles.rateVal}>{resp.rates.offersToDeals}%</Text>
-            <Text style={styles.rateLbl}>Offers → Deals</Text>
-          </View>
-          <View style={styles.rateCard}>
-            <Text style={styles.rateVal}>{resp.rates.dealsToClose}%</Text>
-            <Text style={styles.rateLbl}>Deals → Closed</Text>
-          </View>
-        </View>
+        </Section>
 
-        <View style={styles.card}>
-          <View style={styles.rowLine}><Text style={styles.rowLbl}>Active deals value</Text><Text style={styles.rowVal}>{fmtKES(resp.deals.activeValue)}</Text></View>
-          <View style={styles.rowLine}><Text style={styles.rowLbl}>Closed deals value</Text><Text style={[styles.rowVal, { color: '#065F46' }]}>{fmtKES(resp.deals.closedValue)}</Text></View>
-          <View style={styles.rowLine}><Text style={styles.rowLbl}>Cancelled deals</Text><Text style={styles.rowVal}>{resp.deals.cancelled}</Text></View>
-        </View>
+        <Section title="Deal value">
+          <KeyValue label="Active deals" value={fmtKES(resp.deals.activeValue)} />
+          <KeyValue label="Closed deals" value={fmtKES(resp.deals.closedValue)} tone="success" />
+          <KeyValue label="Cancelled deals" value={String(resp.deals.cancelled)} last />
+        </Section>
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 12, paddingBottom: 40 },
-  card: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, gap: 14 },
-  stageRow: { gap: 4 },
-  stageLbl: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
-  stageTrack: { height: 10, borderRadius: 5, backgroundColor: '#F1F5F9', overflow: 'hidden' },
-  stageFill: { height: 10, borderRadius: 5 },
-  stageVal: { fontSize: 11, fontWeight: '700', color: '#64748B', alignSelf: 'flex-end' },
-  ratesRow: { flexDirection: 'row', gap: 10 },
-  rateCard: { flex: 1, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 12, alignItems: 'center', gap: 4 },
-  rateVal: { fontSize: 18, fontWeight: '900', color: SC },
-  rateLbl: { fontSize: 10, color: '#64748B', fontWeight: '600', textAlign: 'center' },
-  rowLine: { flexDirection: 'row', justifyContent: 'space-between' },
-  rowLbl: { fontSize: 12, color: '#64748B' },
-  rowVal: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  scroll:     { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:       { paddingVertical: space.md, gap: space.md },
+  stageRow:   { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  stageLbl:   { width: 56, fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  stageTrack: { flex: 1, height: 8, borderRadius: 4, backgroundColor: color.surfaceAlt, overflow: 'hidden' },
+  stageFill:  { height: 8, borderRadius: 4, backgroundColor: color.primary },
+  stageVal:   { width: 44, textAlign: 'right', fontSize: 13, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
 });

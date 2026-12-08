@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useClientsBase } from '../../hooks/useClientsBase';
 import { toast } from 'react-toastify';
 import { FaPlus, FaTrash, FaExclamationTriangle, FaExternalLinkAlt } from 'react-icons/fa';
 import ClientsShell from './ClientsShell';
@@ -25,7 +26,7 @@ const RECIPIENT_OPTIONS = [
 ];
 
 const EMPTY = {
-  clientType: 'company', name: '', tradingName: '', taxPin: '', companyRegistration: '', industry: '',
+  clientType: 'company', name: '', tradingName: '', taxPin: '', companyRegistration: '', idNumber: '', industry: '',
   status: 'active', accountManager: '', tags: '', email: '', phone: '',
   vatRegistered: false,
   taxBehaviour: { vatWithholdingAgent: false, incomeTaxWhtAgent: false, incomeTaxWhtRate: 5, taxExempt: false, exemptionCertificateNo: '', exemptionExpiry: '' },
@@ -48,6 +49,7 @@ const fromClient = (c) => ({
   tradingName: c.tradingName || '',
   taxPin: c.taxPin || '',
   companyRegistration: c.companyRegistration || '',
+  idNumber: c.idNumber || '',
   industry: c.industry || '',
   status: c.status || 'active',
   accountManager: c.accountManager?._id || c.accountManager || '',
@@ -91,6 +93,9 @@ const ClientForm = () => {
   const { id } = useParams();
   const isEdit = Boolean(id);
   const navigate = useNavigate();
+  const base = useClientsBase();
+  // Opened from another form (e.g. a new matter): go back there with the new client picked.
+  const returnTo = useLocation().state?.returnTo || null;
   const { businessId } = useClientsAccess();
   const { settings: billingSettings } = useBillingSettings();
   const { options: managerOptions } = useCompanyUsers(businessId);
@@ -147,6 +152,7 @@ const ClientForm = () => {
       tradingName: form.tradingName.trim(),
       taxPin: form.taxPin.trim().toUpperCase(),
       companyRegistration: form.companyRegistration.trim(),
+      idNumber: form.idNumber.replace(/s+/g, '').toUpperCase(),
       industry: form.industry.trim(),
       status: form.status,
       accountManager: form.accountManager || '',
@@ -196,7 +202,8 @@ const ClientForm = () => {
       (res.data?.warnings || []).forEach((w) => toast.warn(w));
       toast.success(res.data?.message || (isEdit ? 'Client updated' : 'Client created'));
       invalidateClientLookup(businessId);
-      navigate(`/clients/${saved?._id || id}`, { replace: true, state: { tabTitle: saved?.name || form.name } });
+      if (returnTo && saved?._id) navigate(returnTo, { replace: true, state: { newClientId: saved._id } });
+      else navigate(`${base}/${saved?._id || id}`, { replace: true, state: { tabTitle: saved?.name || form.name } });
     } catch (err) {
       toast.error(apiError(err, 'Failed to save client'));
     } finally {
@@ -204,7 +211,7 @@ const ClientForm = () => {
     }
   };
 
-  const handleCancel = () => navigate(isEdit ? `/clients/${id}` : '/clients');
+  const handleCancel = () => navigate(returnTo || (isEdit ? `${base}/${id}` : base));
   const handleReset = () => { setForm(EMPTY); setDuplicates([]); dupKeyRef.current = ''; };
 
   if (loading) {
@@ -241,10 +248,17 @@ const ClientForm = () => {
                   />
                   {(pin.error || pin.warning) && <p className={`mt-0.5 text-[10px] font-semibold ${pin.error ? 'text-red-600' : 'text-amber-700'}`}>{pin.error || pin.warning}</p>}
                 </div>
-                <div>
-                  <label className={labelClass}>Registration no.</label>
-                  <input className={inputClass} value={form.companyRegistration} onChange={(e) => set('companyRegistration', e.target.value)} placeholder="CPR/2024/000000" />
-                </div>
+                {form.clientType === 'individual' ? (
+                  <div>
+                    <label className={labelClass}>ID / passport no.</label>
+                    <input className={`${inputClass} uppercase`} value={form.idNumber} onChange={(e) => set('idNumber', e.target.value.toUpperCase())} placeholder="12345678" maxLength={30} />
+                  </div>
+                ) : (
+                  <div>
+                    <label className={labelClass}>Registration no.</label>
+                    <input className={inputClass} value={form.companyRegistration} onChange={(e) => set('companyRegistration', e.target.value)} placeholder="CPR/2024/000000" />
+                  </div>
+                )}
                 <div>
                   <label className={labelClass}>Industry</label>
                   <input className={inputClass} value={form.industry} onChange={(e) => set('industry', e.target.value)} placeholder="e.g. Banking" />
@@ -270,7 +284,7 @@ const ClientForm = () => {
                   <ul className="mt-1 space-y-0.5">
                     {duplicates.slice(0, 5).map((m) => (
                       <li key={m.client._id} className="flex flex-wrap items-center gap-1.5">
-                        <Link to={`/clients/${m.client._id}`} state={{ tabTitle: m.client.name }} className="inline-flex items-center gap-1 font-semibold text-[#0B3B2E] underline">
+                        <Link to={`${base}/${m.client._id}`} state={{ tabTitle: m.client.name }} className="inline-flex items-center gap-1 font-semibold text-[#0B3B2E] underline">
                           {m.client.name}{m.client.clientCode ? ` (${m.client.clientCode})` : ''} <FaExternalLinkAlt size={8} />
                         </Link>
                         <span className="text-amber-800">matches on {m.reasons.map((r) => (r === 'taxPin' ? 'KRA PIN' : r)).join(', ')}</span>

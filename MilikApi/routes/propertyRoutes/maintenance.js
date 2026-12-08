@@ -13,8 +13,14 @@ import {
 } from "../../controllers/propertyController/maintenance.js"
 import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
 import { imagesUpload } from "../../utils/cloudinaryUpload.js"
+import Maintenance from "../../models/Maintenance.js"
+import { scopeRecordParam, scopeWrites } from "../../utils/propertyScope.js"
 
 const router = express.Router()
+
+// Property-level access: requests on units outside the caller's properties are a 404.
+router.param("id", scopeRecordParam(Maintenance, "Maintenance request"))
+router.use(scopeWrites)
 const can = (action) => requireCompanyPermission("maintenances", action, "propertyManagement")
 const maintenanceStatusAction = (req) =>
   ["completed", "cancelled"].includes(String(req.body?.status || "").toLowerCase()) ? "close" : "update"

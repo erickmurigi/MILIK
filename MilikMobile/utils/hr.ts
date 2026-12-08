@@ -3,8 +3,9 @@
 
 import { apiError } from './pmsFormat';
 import { cwMessage } from './carwash';
+import type { Tone } from '../constants/theme';
 
-export const HC = '#4C1D95';   // HR purple
+export const HC = '#0B3B2E';   // Milik green (was a module-specific purple)
 
 /** Message for a failed HR call: the server's own message, with "Permission denied for hrLeave.update" made readable. */
 export const hrError = (err: unknown, fallback: string): string => cwMessage(apiError(err, fallback));
@@ -12,6 +13,14 @@ export const hrError = (err: unknown, fallback: string): string => cwMessage(api
 // ─── Employees ─────────────────────────────────────────────────────────────────
 
 export const EMPLOYEE_STATUSES = ['Active', 'Probation', 'Suspended', 'Terminated'] as const;
+
+/** Status pill tone per employee status (Terminated is the end of the road, so it goes quiet). */
+export const EMPLOYEE_STATUS_TONE: Record<string, Tone> = {
+  Active:     'success',
+  Probation:  'warning',
+  Suspended:  'danger',
+  Terminated: 'neutral',
+};
 export const EMPLOYMENT_TYPES  = ['Permanent', 'Contract', 'Casual', 'Intern'] as const;
 
 type Ref = { _id?: string; name?: string } | string | null | undefined;

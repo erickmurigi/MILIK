@@ -21,8 +21,23 @@ import {
 import TenantInvoice from "../../models/TenantInvoice.js";
 import { generateInvoicePdf } from "../../services/invoicePdfService.js";
 import { generateNotePdf } from "../../services/notePdfService.js";
+import TenantInvoiceNote from "../../models/TenantInvoiceNote.js";
+import {
+  scopeRecordParam,
+  scopeWrites,
+  enforceBodyIdsScope,
+  requireUnrestrictedPropertyScope as unrestricted,
+} from "../../utils/propertyScope.js";
 
 const router = express.Router();
+
+// Property-level access: an invoice or note on a property outside the caller's scope is a 404 (PDFs
+// included); writes may only reference in-scope properties/units/tenants.
+router.param("id", scopeRecordParam(
+  (req) => (String(req.path || "").startsWith("/notes/") ? TenantInvoiceNote : TenantInvoice),
+  "Invoice",
+));
+router.use(scopeWrites);
 
 const can = (action) => requireCompanyPermission("tenantInvoices", action, "propertyManagement");
 const canViewTakeOnBalances = requireCompanyPermission("takeOnBalances", "view", "propertyManagement");
@@ -38,9 +53,9 @@ router.get("/take-on-balances", verifyUser, canViewTakeOnBalances, getTakeOnBala
 
 router.post("/", verifyUser, can("create"), createTenantInvoice);
 router.post("/batch", verifyUser, can("create"), createTenantInvoicesBatch);
-router.post("/batch-delete", verifyUser, can("delete"), deleteTenantInvoicesBatch);
+router.post("/batch-delete", verifyUser, can("delete"), enforceBodyIdsScope(TenantInvoice, ["ids"], "Invoice"), deleteTenantInvoicesBatch);
 router.post("/notes", verifyUser, can("create"), createTenantInvoiceNote);
-router.post("/notes/bulk-import", verifyUser, can("create"), bulkImportInvoiceNotes);
+router.post("/notes/bulk-import", verifyUser, can("create"), unrestricted, bulkImportInvoiceNotes);
 router.get("/notes/:id/pdf", verifyUser, can("view"), async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
@@ -56,7 +71,7 @@ router.get("/notes/:id/pdf", verifyUser, can("view"), async (req, res, next) => 
     next(err);
   }
 });
-router.post("/take-on/bulk-import", verifyUser, canCreateTakeOnBalance, bulkImportTakeOnBalances);
+router.post("/take-on/bulk-import", verifyUser, canCreateTakeOnBalance, unrestricted, bulkImportTakeOnBalances);
 router.post("/notes/:id/reverse", verifyUser, can("reverse"), reverseTenantInvoiceNote);
 
 // Parameterised routes

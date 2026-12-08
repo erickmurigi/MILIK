@@ -121,7 +121,7 @@ const DEFINITIONS = [
   // "edit", which normalizes to "update") — undeclared until Dec 2026, so only Full access could do it.
   { resource: 'carwash-payments',    moduleKey: 'carwash',          actions: ['view', 'record', 'update'] },
   { resource: 'carwash-deposits',    moduleKey: 'carwash',          actions: ['view', 'create', 'update'] },
-  { resource: 'carwash-expenses',    moduleKey: 'carwash',          actions: ['view', 'create', 'update', 'delete'] },
+  { resource: 'carwash-expenses',    moduleKey: 'carwash',          actions: ['view', 'create', 'update', 'approve', 'delete'] },
   { resource: 'carwash-services',    moduleKey: 'carwash',          actions: ['view', 'manage'] },
   { resource: 'carwash-staff',       moduleKey: 'carwash',          actions: ['view', 'manage'] },
   { resource: 'carwash-reports',     moduleKey: 'carwash',          actions: ['view'] },
@@ -168,6 +168,20 @@ const DEFINITIONS = [
   { resource: 'clientReports',       moduleKey: 'clients', actions: ['view'] },
   { resource: 'clientInteractions',  moduleKey: 'clients', actions: ['view', 'create', 'delete'] },
   { resource: 'clientEtims',         moduleKey: 'clients', actions: ['view', 'manage', 'process'] },
+
+  // ─── Milik Legal ──────────────────────────────────────────────────────────
+  // Mirrored 1:1 by the "Milik Legal" section of MilikClient/src/utils/accessMatrix.js. Action names avoid
+  // the ACTION_ALIASES in permissionControl.js on purpose ("pay" would read as "process"), so a trust
+  // payout can never be granted by ticking an unrelated "process" box.
+  { resource: 'legalMatters',        moduleKey: 'legal', actions: ['view', 'create', 'update', 'close', 'delete'] },
+  { resource: 'legalConflicts',      moduleKey: 'legal', actions: ['view', 'run', 'override'] },
+  { resource: 'legalDiary',          moduleKey: 'legal', actions: ['view', 'create', 'update', 'close'] },
+  { resource: 'legalTime',           moduleKey: 'legal', actions: ['view', 'create', 'update', 'viewAll', 'writeOff'] },
+  { resource: 'legalDisbursements',  moduleKey: 'legal', actions: ['view', 'create', 'update', 'writeOff'] },
+  { resource: 'legalFeeNotes',       moduleKey: 'legal', actions: ['view', 'create', 'approve', 'post', 'reverse'] },
+  { resource: 'legalTrust',          moduleKey: 'legal', actions: ['view', 'receive', 'payout', 'approve', 'transfer', 'reverse', 'reconcile'] },
+  { resource: 'legalReports',        moduleKey: 'legal', actions: ['view'] },
+  { resource: 'legalSettings',       moduleKey: 'legal', actions: ['view', 'manage'] },
 ];
 
 const LEGACY_ALIASES = {
@@ -247,6 +261,7 @@ const LEGACY_ALIASES = {
     view: ['carwash.expenses.view'],
     create: ['carwash.expenses.create'],
     update: ['carwash.expenses.update'],
+    approve: ['carwash.expenses.approve'],
   },
   'carwash-services': {
     view: ['carwash.services.view', 'carwash.services.manage'],

@@ -1,17 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, Pressable, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { DateField } from '../../../../components/ui/DateField';
+import { Screen, Section, TextField, FieldRow, FormFooter, Button, formStyles, theme } from '../../../../components/milik';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { cleanDecimal, fmtKES, todayISO } from '../../../../utils/pmsFormat';
-import { SBG, SC, saleError } from '../../../../utils/sales';
+import { saleError } from '../../../../utils/sales';
 
 type AgentOpt = { _id: string; fullName: string };
 
@@ -99,128 +95,98 @@ export default function NewOfferScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>{T.saleModule.toUpperCase()}</Text>
-            <Dropdown
-              label={T.saleListing}
-              placeholder={`Choose the ${T.saleListing.toLowerCase()}...`}
-              selectedId={listingId}
-              selectedLabel={listingSel?.label}
-              items={listings}
-              loading={listingsLoading}
-              open={openPicker === 'listing'}
-              onToggle={() => setOpenPicker(openPicker === 'listing' ? null : 'listing')}
-              onSelect={(it) => { setListingId(it._id); setOpenPicker(null); }}
-              required
-              emptyText={`No available ${T.saleListings.toLowerCase()} found`}
-            />
-            <View style={{ height: 10 }} />
-            <Dropdown
-              label={T.saleBuyer}
-              placeholder={`Choose the ${T.saleBuyer.toLowerCase()}...`}
-              selectedId={buyerId}
-              selectedLabel={buyerSel?.label}
-              items={buyers}
-              loading={buyersLoading}
-              open={openPicker === 'buyer'}
-              onToggle={() => setOpenPicker(openPicker === 'buyer' ? null : 'buyer')}
-              onSelect={(it) => { setBuyerId(it._id); setOpenPicker(null); }}
-              required
-              emptyText={`No ${T.saleBuyers.toLowerCase()} found`}
-            />
-          </View>
+        <ScrollView contentContainerStyle={formStyles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Section title={T.saleModule}>
+            <View style={styles.body}>
+              <Dropdown
+                label={T.saleListing}
+                placeholder={`Choose the ${T.saleListing.toLowerCase()}`}
+                selectedId={listingId}
+                selectedLabel={listingSel?.label}
+                items={listings}
+                loading={listingsLoading}
+                open={openPicker === 'listing'}
+                onToggle={() => setOpenPicker(openPicker === 'listing' ? null : 'listing')}
+                onSelect={(it) => { setListingId(it._id); setOpenPicker(null); }}
+                required
+                emptyText={`No available ${T.saleListings.toLowerCase()} found`}
+              />
+              <Dropdown
+                label={T.saleBuyer}
+                placeholder={`Choose the ${T.saleBuyer.toLowerCase()}`}
+                selectedId={buyerId}
+                selectedLabel={buyerSel?.label}
+                items={buyers}
+                loading={buyersLoading}
+                open={openPicker === 'buyer'}
+                onToggle={() => setOpenPicker(openPicker === 'buyer' ? null : 'buyer')}
+                onSelect={(it) => { setBuyerId(it._id); setOpenPicker(null); }}
+                required
+                emptyText={`No ${T.saleBuyers.toLowerCase()} found`}
+              />
+            </View>
+          </Section>
 
           {agents.length > 0 ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>ASSIGNED {T.saleAgent.toUpperCase()}</Text>
-              <View style={styles.chipRow}>
-                <TouchableOpacity style={[styles.chip, !agentId && styles.chipActive]} onPress={() => setAgentId('')}>
-                  <Text style={[styles.chipTxt, !agentId && styles.chipTxtActive]}>Unassigned</Text>
-                </TouchableOpacity>
-                {agents.map(a => (
-                  <TouchableOpacity key={a._id} style={[styles.chip, agentId === a._id && styles.chipActive]} onPress={() => setAgentId(a._id)}>
-                    <Text style={[styles.chipTxt, agentId === a._id && styles.chipTxtActive]}>{a.fullName}</Text>
-                  </TouchableOpacity>
-                ))}
+            <Section title={`Assigned ${T.saleAgent.toLowerCase()}`}>
+              <View style={[styles.body, styles.chipWrap]}>
+                <Chip label="Unassigned" active={!agentId} onPress={() => setAgentId('')} />
+                {agents.map(a => <Chip key={a._id} label={a.fullName} active={agentId === a._id} onPress={() => setAgentId(a._id)} />)}
               </View>
-            </View>
+            </Section>
           ) : null}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>OFFER AMOUNT (KES) *</Text>
-            <TextInput style={styles.input} value={offerAmount} onChangeText={t => setOfferAmount(cleanDecimal(t))}
-              placeholder="0.00" placeholderTextColor="#94A3B8" keyboardType="decimal-pad" />
-          </View>
-
-          <View style={styles.section}>
-            <View style={styles.row2}>
-              <View style={{ flex: 1 }}>
-                <DateField label="OFFER DATE" value={offerDate} onChange={setOfferDate} required />
-              </View>
-              <View style={{ flex: 1 }}>
-                <DateField label="VALID UNTIL" value={validityDate} onChange={setValidityDate} optional />
-              </View>
+          <Section title={`${T.saleOffer} terms`}>
+            <View style={styles.body}>
+              <TextField label={`${T.saleOffer} amount`} required prefix="KES" value={offerAmount} onChangeText={t => setOfferAmount(cleanDecimal(t))}
+                placeholder="0.00" keyboardType="decimal-pad" />
+              <FieldRow>
+                <View style={{ flex: 1 }}><DateField label={`${T.saleOffer} date`} value={offerDate} onChange={setOfferDate} required /></View>
+                <View style={{ flex: 1 }}><DateField label="Valid until" value={validityDate} onChange={setValidityDate} optional /></View>
+              </FieldRow>
+              <TextField label="Special conditions" value={specialConditions} onChangeText={setSpecialConditions} placeholder="Optional" multiline />
             </View>
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>SPECIAL CONDITIONS</Text>
-            <TextInput
-              style={[styles.input, styles.textarea]}
-              value={specialConditions} onChangeText={setSpecialConditions}
-              placeholder="Optional..."
-              placeholderTextColor="#94A3B8"
-              multiline numberOfLines={3} textAlignVertical="top"
-            />
-          </View>
+          </Section>
         </ScrollView>
 
-        <View style={styles.footer}>
-          <TouchableOpacity style={[styles.submitBtn, saving && { opacity: 0.6 }]} onPress={handleSubmit} disabled={saving} activeOpacity={0.85}>
-            {saving ? <ActivityIndicator color="#fff" size="small" /> : (
-              <>
-                <Ionicons name="pricetag-outline" size={18} color="#fff" />
-                <Text style={styles.submitTxt}>Create {T.saleOffer}{offerAmount ? ` · ${fmtKES(parseFloat(offerAmount) || 0)}` : ''}</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
+        <FormFooter>
+          <Button title="Cancel" variant="outline" flex disabled={saving} onPress={() => router.back()} />
+          <Button
+            title={`Create ${T.saleOffer.toLowerCase()}${offerAmount ? ` · ${fmtKES(parseFloat(offerAmount) || 0)}` : ''}`}
+            icon="pricetag-outline"
+            flex
+            style={{ flex: 2 }}
+            loading={saving}
+            onPress={handleSubmit}
+          />
+        </FormFooter>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 20, paddingBottom: 16 },
-
-  section:      { gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  row2:         { flexDirection: 'row', gap: 10 },
-
-  input: {
-    backgroundColor: '#fff', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A',
-  },
-  textarea: { minHeight: 80, paddingTop: 11 },
-
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20,
-    backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0',
-  },
-  chipActive:   { backgroundColor: SC + '15', borderColor: SC },
-  chipTxt:      { fontSize: 12, fontWeight: '600', color: '#475569' },
-  chipTxtActive:{ color: SC, fontWeight: '700' },
-
-  footer: { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16 },
-  submitBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    backgroundColor: SC, borderRadius: 14, paddingVertical: 15,
-  },
-  submitTxt: { fontSize: 15, fontWeight: '800', color: '#fff' },
+  body: { paddingVertical: space.md, gap: space.md },
+  chipWrap:      { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, maxWidth: 240 },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 });

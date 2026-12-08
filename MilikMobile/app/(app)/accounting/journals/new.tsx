@@ -1,38 +1,38 @@
-import React, { useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useEffect, useState } from 'react';
+import { View, Text, ScrollView, Alert, KeyboardAvoidingView, Platform, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { DateField } from '../../../../components/ui/DateField';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
-
-const AC  = '#064E3B';
-const ACL = '#ECFDF5';
+import {
+  Screen, Section, TextField, FieldRow, FormFooter, Button, Notice, IconButton, theme, tones,
+} from '../../../../components/milik';
+import { useApprovals } from '../../../../hooks/useApprovals';
+import { apiError, fmtMoney } from '../../../../utils/pmsFormat';
 
 type Line = { id: string; accountId: string; accountName: string; description: string; debit: string; credit: string };
 
-const mkLine = (): Line => ({
-  id: String(Date.now() + Math.random()),
-  accountId: '', accountName: '', description: '', debit: '', credit: '',
-});
+const mkLine = (): Line => ({ id: String(Date.now() + Math.random()), accountId: '', accountName: '', description: '', debit: '', credit: '' });
+
+const todayStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 export default function NewJournalScreen() {
   const router = useRouter();
+  const { can, requireJournalApproval } = useApprovals();
 
-  const [date,       setDate]       = useState(todayStr());
-  const [reference,  setReference]  = useState('');
-  const [narration,  setNarration]  = useState('');
-  const [lines,      setLines]      = useState<Line[]>([mkLine(), mkLine()]);
-  const [submitting, setSubmitting] = useState(false);
+  const [date, setDate] = useState(todayStr());
+  const [reference, setReference] = useState('');
+  const [narration, setNarration] = useState('');
+  const [lines, setLines] = useState<Line[]>([mkLine(), mkLine()]);
+  const [submitting, setSubmitting] = useState<'draft' | 'second' | null>(null);
 
-  // Account picker
-  const [accounts,    setAccounts]    = useState<DropdownItem[]>([]);
+  const [accounts, setAccounts] = useState<DropdownItem[]>([]);
   const [acctLoading, setAcctLoading] = useState(false);
-  const [openLineId,  setOpenLineId]  = useState<string | null>(null);
+  const [openLineId, setOpenLineId] = useState<string | null>(null);
 
   useEffect(() => {
     setAcctLoading(true);
@@ -46,99 +46,94 @@ export default function NewJournalScreen() {
       .finally(() => setAcctLoading(false));
   }, []);
 
-  const updateLine = (id: string, patch: Partial<Line>) =>
-    setLines(prev => prev.map(l => l.id === id ? { ...l, ...patch } : l));
+  const updateLine = (id: string, patch: Partial<Line>) => setLines(prev => prev.map(l => (l.id === id ? { ...l, ...patch } : l)));
+  const removeLine = (id: string) => { if (lines.length > 2) setLines(prev => prev.filter(l => l.id !== id)); };
 
-  const removeLine = (id: string) => {
-    if (lines.length <= 2) return;
-    setLines(prev => prev.filter(l => l.id !== id));
-  };
-
-  const totalDebit  = lines.reduce((s, l) => s + (parseFloat(l.debit)  || 0), 0);
+  const totalDebit = lines.reduce((s, l) => s + (parseFloat(l.debit) || 0), 0);
   const totalCredit = lines.reduce((s, l) => s + (parseFloat(l.credit) || 0), 0);
-  const balanced    = Math.abs(totalDebit - totalCredit) < 0.01 && totalDebit > 0;
+  const balanced = Math.abs(totalDebit - totalCredit) < 0.01 && totalDebit > 0;
 
-  const handleSubmit = async (post = false) => {
-    if (!narration.trim()) { Alert.alert('Required', 'Enter a narration.'); return; }
-    if (!balanced)         { Alert.alert('Not Balanced', `Debits (${totalDebit.toFixed(2)}) ≠ Credits (${totalCredit.toFixed(2)})`); return; }
-    const hasEmptyAccount = lines.some(l => !l.accountId && (parseFloat(l.debit) > 0 || parseFloat(l.credit) > 0));
-    if (hasEmptyAccount) { Alert.alert('Required', 'Select an account for each line with an amount.'); return; }
+  // The second button posts straight away only when the company allows it and the user may post;
+  // otherwise it sends the journal for review — never a post the server will refuse.
+  const canPost = can('journals', 'process', 'accounts') && !requireJournalApproval;
+  const secondLabel = canPost ? 'Save & post' : 'Save & submit';
+
+  const handleSubmit = async (second: boolean) => {
+    if (!narration.trim()) { Alert.alert('Narration needed', 'Describe what this journal is for.'); return; }
+    if (lines.some(l => !l.accountId && (parseFloat(l.debit) > 0 || parseFloat(l.credit) > 0))) {
+      Alert.alert('Account needed', 'Choose an account for every line that has an amount.'); return;
+    }
+    if (!balanced) {
+      Alert.alert('Not balanced', `Debits ${fmtMoney(totalDebit)} and credits ${fmtMoney(totalCredit)} must be equal.`); return;
+    }
 
     const validLines = lines.filter(l => l.accountId && (parseFloat(l.debit) > 0 || parseFloat(l.credit) > 0));
-    setSubmitting(true);
+    setSubmitting(second ? 'second' : 'draft');
+    let createdId: string | null = null;
     try {
       const res = await api.post('/journals', {
-        date:      date,
+        date,
         reference: reference.trim() || undefined,
         narration: narration.trim(),
         lines: validLines.map(l => ({
-          account:     l.accountId,
+          account: l.accountId,
           description: l.description.trim() || undefined,
-          debit:       parseFloat(l.debit)  || 0,
-          credit:      parseFloat(l.credit) || 0,
+          debit: parseFloat(l.debit) || 0,
+          credit: parseFloat(l.credit) || 0,
         })),
       });
-      if (post) {
-        const id = res.data?.data?._id ?? res.data?._id;
-        if (id) await api.post(`/journals/${id}/post`);
-      }
+      createdId = res.data?.data?._id ?? res.data?._id ?? null;
+    } catch (err) {
+      setSubmitting(null);
+      Alert.alert('Not saved', apiError(err, 'Could not save this journal.'));
+      return;
+    }
+
+    if (!second || !createdId) { setSubmitting(null); router.back(); return; }
+
+    try {
+      await api.post(`/journals/${createdId}/${canPost ? 'post' : 'submit'}`);
+      setSubmitting(null);
       router.back();
-    } catch (err: any) {
-      Alert.alert('Error', err?.response?.data?.message ?? 'Failed to save journal.');
-    } finally { setSubmitting(false); }
+    } catch (err) {
+      // The journal is saved; open it instead of leaving the form up (a second tap would duplicate it).
+      setSubmitting(null);
+      Alert.alert(
+        'Saved as draft',
+        `${apiError(err, canPost ? 'It could not be posted.' : 'It could not be submitted.')}\n\nThe journal is saved as a draft.`,
+      );
+      router.replace(`/accounting/journals/${createdId}` as any);
+    }
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          {requireJournalApproval ? (
+            <Notice tone="info" text="Your company requires approval before journals are posted. This one will be sent for review." />
+          ) : null}
 
-            {/* Header fields */}
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>JOURNAL DETAILS</Text>
-              <View style={styles.row2}>
-                <View style={{ flex: 1 }}>
-                  <DateField label="DATE" value={date} onChange={setDate} />
-                </View>
-                <View style={{ flex: 1, gap: 6 }}>
-                  <Text style={styles.label}>REFERENCE</Text>
-                  <TextInput style={styles.input} value={reference} onChangeText={setReference} placeholder="JV-001" placeholderTextColor="#94A3B8" />
-                </View>
-              </View>
-              <View style={{ gap: 6 }}>
-                <Text style={styles.label}>Narration <Text style={{ color: '#DC2626' }}>*</Text></Text>
-                <TextInput
-                  style={[styles.input, styles.textarea]}
-                  value={narration} onChangeText={setNarration}
-                  placeholder="Brief description of transaction..."
-                  placeholderTextColor="#94A3B8"
-                  multiline numberOfLines={2} textAlignVertical="top"
-                />
-              </View>
+          <Section title="Journal details">
+            <View style={styles.body}>
+              <FieldRow>
+                <View style={{ flex: 1 }}><DateField label="Date" value={date} onChange={setDate} required /></View>
+                <TextField label="Reference" value={reference} onChangeText={setReference} placeholder="Optional" autoCapitalize="characters" />
+              </FieldRow>
+              <TextField label="Narration" required value={narration} onChangeText={setNarration} placeholder="What is this journal for?" multiline />
             </View>
+          </Section>
 
-            {/* Lines */}
-            <View style={styles.section}>
-              <View style={styles.linesHeader}>
-                <Text style={styles.sectionLabel}>JOURNAL LINES</Text>
-                <TouchableOpacity style={styles.addLineBtn} onPress={() => setLines(prev => [...prev, mkLine()])}>
-                  <Ionicons name="add" size={14} color={AC} />
-                  <Text style={styles.addLineTxt}>Add Line</Text>
-                </TouchableOpacity>
-              </View>
-
+          <Section title={`Lines · ${lines.length}`}>
+            <View style={styles.body}>
               {lines.map((line, i) => (
-                <View key={line.id} style={styles.lineCard}>
-                  <View style={styles.lineTop}>
-                    <Text style={styles.lineNum}>#{i + 1}</Text>
-                    {lines.length > 2 && (
-                      <TouchableOpacity onPress={() => removeLine(line.id)}>
-                        <Ionicons name="close-circle" size={18} color="#DC2626" />
-                      </TouchableOpacity>
-                    )}
+                <View key={line.id} style={[styles.line, i > 0 && styles.lineDivider]}>
+                  <View style={styles.lineHead}>
+                    <Text style={styles.lineNum}>Line {i + 1}</Text>
+                    {lines.length > 2 ? <IconButton icon="trash-outline" tone="danger" label={`Remove line ${i + 1}`} onPress={() => removeLine(line.id)} /> : null}
                   </View>
                   <Dropdown
-                    label="ACCOUNT"
+                    label="Account"
                     placeholder="Select account"
                     selectedId={line.accountId}
                     selectedLabel={line.accountName}
@@ -149,109 +144,52 @@ export default function NewJournalScreen() {
                     onSelect={(item) => { updateLine(line.id, { accountId: item._id, accountName: item.label }); setOpenLineId(null); }}
                     onClear={() => updateLine(line.id, { accountId: '', accountName: '' })}
                   />
-                  <TextInput
-                    style={[styles.input, { fontSize: 13 }]}
-                    value={line.description} onChangeText={v => updateLine(line.id, { description: v })}
-                    placeholder="Line description (optional)" placeholderTextColor="#94A3B8"
-                  />
-                  <View style={styles.drcrRow}>
-                    <View style={styles.drcrField}>
-                      <Text style={styles.drcrLabel}>DEBIT</Text>
-                      <TextInput
-                        style={styles.drcrInput}
-                        value={line.debit}
-                        onChangeText={v => updateLine(line.id, { debit: v, credit: v ? '' : line.credit })}
-                        keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor="#CBD5E1"
-                      />
-                    </View>
-                    <View style={styles.drcrSep} />
-                    <View style={styles.drcrField}>
-                      <Text style={styles.drcrLabel}>CREDIT</Text>
-                      <TextInput
-                        style={styles.drcrInput}
-                        value={line.credit}
-                        onChangeText={v => updateLine(line.id, { credit: v, debit: v ? '' : line.debit })}
-                        keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor="#CBD5E1"
-                      />
-                    </View>
-                  </View>
+                  <TextField value={line.description} onChangeText={v => updateLine(line.id, { description: v })} placeholder="Line description (optional)" />
+                  <FieldRow>
+                    <TextField label="Debit" value={line.debit} keyboardType="decimal-pad" placeholder="0.00"
+                      onChangeText={v => updateLine(line.id, { debit: v, credit: v ? '' : line.credit })} />
+                    <TextField label="Credit" value={line.credit} keyboardType="decimal-pad" placeholder="0.00"
+                      onChangeText={v => updateLine(line.id, { credit: v, debit: v ? '' : line.debit })} />
+                  </FieldRow>
                 </View>
               ))}
 
-              {/* Totals */}
-              <View style={[styles.totalsRow, balanced ? styles.totalsBalanced : styles.totalsUnbalanced]}>
-                <Ionicons name={balanced ? 'checkmark-circle' : 'alert-circle'} size={16} color={balanced ? AC : '#DC2626'} />
-                <Text style={[styles.totalsTxt, { color: balanced ? AC : '#DC2626' }]}>
-                  Dr {totalDebit.toFixed(2)}  ·  Cr {totalCredit.toFixed(2)}
-                  {!balanced ? '  ⚠ Not balanced' : '  ✓ Balanced'}
-                </Text>
-              </View>
+              <Pressable onPress={() => setLines(prev => [...prev, mkLine()])} style={({ pressed }) => [styles.addLine, pressed && { backgroundColor: theme.color.pressed }]}>
+                <Ionicons name="add" size={16} color={theme.color.primary} />
+                <Text style={styles.addLineTxt}>Add line</Text>
+              </Pressable>
             </View>
-          </ScrollView>
+          </Section>
 
-          {/* Footer */}
-          <View style={styles.footer}>
-            <TouchableOpacity
-              style={[styles.draftBtn, submitting && { opacity: 0.6 }]}
-              onPress={() => handleSubmit(false)} disabled={submitting}
-            >
-              <Text style={styles.draftBtnTxt}>Save Draft</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.postBtn, (!balanced || submitting) && { opacity: 0.5 }]}
-              onPress={() => handleSubmit(true)} disabled={!balanced || submitting}
-            >
-              {submitting ? <ActivityIndicator color="#fff" size="small" /> : (
-                <>
-                  <Ionicons name="send-outline" size={16} color="#fff" />
-                  <Text style={styles.postBtnTxt}>Save & Submit</Text>
-                </>
-              )}
-            </TouchableOpacity>
+          <View style={[styles.totals, { borderColor: balanced ? tones.success.border : tones.warning.border, backgroundColor: balanced ? tones.success.bg : tones.warning.bg }]}>
+            <Ionicons name={balanced ? 'checkmark-circle' : 'alert-circle'} size={17} color={balanced ? tones.success.fg : tones.warning.fg} />
+            <Text style={[styles.totalsTxt, { color: balanced ? tones.success.fg : tones.warning.fg }]}>
+              {balanced ? 'Balanced' : 'Not balanced'}
+            </Text>
+            <Text style={styles.totalsNums}>Dr {fmtMoney(totalDebit)}  ·  Cr {fmtMoney(totalCredit)}</Text>
           </View>
+        </ScrollView>
+
+        <FormFooter>
+          <Button title="Save draft" variant="outline" flex disabled={!!submitting} loading={submitting === 'draft'} onPress={() => handleSubmit(false)} />
+          <Button title={secondLabel} icon={canPost ? 'checkmark-done' : 'send-outline'} flex disabled={!balanced || !!submitting} loading={submitting === 'second'} onPress={() => handleSubmit(true)} />
+        </FormFooter>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
-function todayStr() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#F0FDF4' },
-  scroll: { padding: 16, gap: 20, paddingBottom: 16 },
-
-  section:      { gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  label:        { fontSize: 12, fontWeight: '700', color: '#475569' },
-  row2:         { flexDirection: 'row', gap: 10 },
-  input: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A' },
-  textarea: { minHeight: 72, paddingTop: 11 },
-
-  linesHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  addLineBtn:  { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: ACL, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-  addLineTxt:  { fontSize: 12, fontWeight: '700', color: AC },
-
-  lineCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 12, gap: 10 },
-  lineTop:  { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  lineNum:  { fontSize: 11, fontWeight: '700', color: '#94A3B8' },
-
-  drcrRow:   { flexDirection: 'row', gap: 0, backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0', overflow: 'hidden' },
-  drcrField: { flex: 1, padding: 10 },
-  drcrSep:   { width: 1, backgroundColor: '#E2E8F0' },
-  drcrLabel: { fontSize: 9, fontWeight: '800', letterSpacing: 0.8, color: '#94A3B8', marginBottom: 4 },
-  drcrInput: { fontSize: 16, fontWeight: '700', color: '#0F172A' },
-
-  totalsRow:       { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 10 },
-  totalsBalanced:  { backgroundColor: ACL },
-  totalsUnbalanced:{ backgroundColor: '#FEF2F2' },
-  totalsTxt:       { fontSize: 12, fontWeight: '700' },
-
-  footer: { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16, flexDirection: 'row', gap: 10 },
-  draftBtn: { flex: 1, borderRadius: 12, paddingVertical: 14, borderWidth: 1.5, borderColor: '#E2E8F0', alignItems: 'center' },
-  draftBtnTxt: { fontSize: 15, fontWeight: '700', color: '#475569' },
-  postBtn:  { flex: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: AC, borderRadius: 12, paddingVertical: 14 },
-  postBtnTxt: { fontSize: 15, fontWeight: '800', color: '#fff' },
+  scroll:      { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:        { paddingVertical: space.md, gap: space.md },
+  line:        { gap: space.sm },
+  lineDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.border, paddingTop: space.md },
+  lineHead:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 28 },
+  lineNum:     { ...theme.type.overline },
+  addLine:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 40, borderWidth: 1, borderStyle: 'dashed', borderColor: '#C9DDD3', borderRadius: theme.radius.sm },
+  addLineTxt:  { fontSize: 13, fontWeight: '700', color: color.primary },
+  totals:      { flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.md, borderRadius: theme.radius.sm, borderWidth: StyleSheet.hairlineWidth },
+  totalsTxt:   { fontSize: 13, fontWeight: '800' },
+  totalsNums:  { marginLeft: 'auto', fontSize: 12.5, fontWeight: '600', color: color.textSecondary, fontVariant: ['tabular-nums'] },
 });

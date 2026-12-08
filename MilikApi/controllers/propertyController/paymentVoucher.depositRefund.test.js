@@ -6,7 +6,7 @@
 // Before this, every refund debited Landlord Payable (2110), charging the landlord for manager-held money.
 import { describe, it, expect } from "vitest";
 import { callController } from "../../test/callController.js";
-import { createTestLease, createTestUser, createTestChartOfAccounts } from "../../test/factories.js";
+import { createTestLease, createTestUser, createTestChartOfAccounts, allowSelfApproval } from "../../test/factories.js";
 import { createTestTenantInvoice } from "../../test/factories.payments.js";
 import { createPayment } from "./rentPayment.js";
 import { createPaymentVoucher, updatePaymentVoucherStatus } from "./paymentVoucher.js";
@@ -25,6 +25,7 @@ const setup = async ({ holder = "Management Company", deposit = 15000 } = {}) =>
   const accounts = await createTestChartOfAccounts(company._id);
   const chartAccount = accounts.find((a) => a.code === "1200") || accounts[0];
   const invoiceAuthor = await createTestUser({ company });
+  await allowSelfApproval(company); // refunds are paid on the spot; maker-checker is covered in utils/approvalControls.test.js
 
   await createTestTenantInvoice({
     company, property, landlord, tenant, unit, chartAccount, createdBy: invoiceAuthor,

@@ -32,6 +32,7 @@ const STATUS_TABS = [
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 
 // ── Apply Leave Modal ─────────────────────────────────────────────────────────
 function ApplyLeaveModal({ employees = [], leaveTypes = [], onClose, onSaved }) {
@@ -134,6 +135,7 @@ function ApplyLeaveModal({ employees = [], leaveTypes = [], onClose, onSaved }) 
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function LeaveApplications() {
   const queryClient = useQueryClient();
+  const approvalBlock = useApprovalGuard(); // nobody approves their own leave (matched by email)
   const [page, setPage]         = useTabState('/hr/leave:page', 1);
   const [pageSize, setPageSize] = useTabState('/hr/leave:pageSize', 50);
   const [statusFilter, setStatusFilter] = useTabState('/hr/leave:statusFilter', '');
@@ -321,7 +323,12 @@ export default function LeaveApplications() {
             <div className="flex flex-wrap justify-end gap-1">
               {app.status === 'Pending' && (
                 <>
-                  <button onClick={() => handleApprove(app)} className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-black text-emerald-700 hover:bg-emerald-100">
+                  <button
+                    onClick={() => handleApprove(app)}
+                    disabled={!!approvalBlock(app.employee?.email)}
+                    title={approvalBlock(app.employee?.email) ? 'This is your own leave application, so a different person must approve it.' : undefined}
+                    className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-black text-emerald-700 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
                     <FaCheck size={8} /> Approve
                   </button>
                   <button onClick={() => handleReject(app)} className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-black text-rose-700 hover:bg-rose-100">

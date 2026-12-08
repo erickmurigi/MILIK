@@ -16,9 +16,11 @@ import { generateStatementPdf, isPdfCachedAnywhere, warmStatementPdf } from "../
 import { generateStatementExcel, statementDocumentInfo, contentDisposition } from "../../services/statementExcelService.js";
 import { emitToCompany } from "../../utils/socketManager.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
+import { enforceDifferentApprover } from "../../utils/approvalControls.js";
 import { createError } from "../../utils/error.js";
 import { COMPANY_PRINT_FIELDS } from "../../utils/printCompanyFields.js";
 import { parsePagination } from "../../utils/pagination.js";
+import { applyPropertyScope } from "../../utils/propertyScope.js";
 import { resolveBusinessId as resolveActiveBusinessId } from "../../utils/requestContext.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
@@ -317,7 +319,10 @@ export const approve = async (req, res, next) => {
   try {
     const { statementId } = req.params;
     const { approvalNotes } = req.body;
-    const statement = await findStatementForAccess(statementId, req, { lean: true });
+    const statement = await findStatementForAccess(statementId, req, {
+      lean: true,
+      fields: "_id status business property landlord periodStart periodEnd statementNumber supersedesStatementId metadata.generatedBy",
+    });
     const businessId = statement?.business ? String(statement.business) : await resolveBusinessId(req);
 
     if (!statementId) {
@@ -337,6 +342,18 @@ export const approve = async (req, res, next) => {
     if (statement.status === "revised") {
       return next(createError(400, "Revised statements cannot be approved. Use the superseding statement instead."));
     }
+
+    // The person who generated the draft can't approve it (refreshing a draft doesn't make someone its preparer).
+    const selfApproval = await enforceDifferentApprover({
+      req,
+      companyId: businessId,
+      approverId: userId,
+      preparerIds: [statement.metadata?.generatedBy],
+      documentLabel: "landlord statement",
+      targetType: "LandlordStatement",
+      targetId: statement._id,
+      targetName: statement.statementNumber || "",
+    });
 
     // Safeguard: Prevent approval of empty statements + check for duplicate approved period in parallel
     const [lineCount, existingApproved] = await Promise.all([
@@ -396,6 +413,7 @@ export const approve = async (req, res, next) => {
 
     // Approve statement (freezes statement and lines)
     const result = await approveStatement(statementId, userId, approvalNotes || "");
+    await selfApproval.record();
 
     emitToCompany(businessId, "statement:approved", {
       statementId: result.statement._id,
@@ -487,6 +505,7 @@ export const listStatementsForLandlord = async (req, res, next) => {
     if (landlordId) filter.landlord = landlordId;
 
     if (propertyId) filter.property = propertyId;
+    await applyPropertyScope(req, filter);
     if (status) filter.status = status;
 
     if (periodStart || periodEnd) {
@@ -867,6 +886,7 @@ export const getStatementSummary = async (req, res, next) => {
     if (landlordId) filter.landlord = landlordId;
 
     if (propertyId) filter.property = propertyId;
+    await applyPropertyScope(req, filter);
     if (year) {
       const yearInt = parseInt(year);
       filter.periodStart = {

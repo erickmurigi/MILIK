@@ -26,6 +26,7 @@ import {
   ensureSettingsBillingPeriods,
 } from "../../services/billingPeriodService.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
+import { isDifferentApproverEnforced } from "../../utils/approvalControls.js";
 import {
   clearReceiptPriorityRankCache,
   clearBillingPeriodsSettingsCache,
@@ -399,6 +400,9 @@ export const getCompanySettings = async (req, res, next) => {
       })
     );
     data.accountingDefaultsResolved = Object.fromEntries(resolvedEntries);
+    // Whether the maker-checker rule bites right now (setting ON and more than one active user) —
+    // the browser uses it to disable Approve on documents the current user prepared.
+    data.differentApproverEnforced = await isDifferentApproverEnforced(businessId, data.requireDifferentApprover);
     settingsCache.set(cacheKey, { data, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
     res.status(200).json(data);
   } catch (err) {
@@ -1392,12 +1396,68 @@ export const updateExpenseApprovalSettings = async (req, res, next) => {
       }
     }
 
+    const previousRequireDifferentApprover = settings.requireDifferentApprover !== false;
+    if (req.body?.requireDifferentApprover !== undefined) {
+      if (typeof req.body.requireDifferentApprover !== "boolean") {
+        return next(createError(400, "requireDifferentApprover must be true or false."));
+      }
+      settings.requireDifferentApprover = req.body.requireDifferentApprover;
+    }
+    const previousRequireJournalApproval = settings.requireJournalApproval === true;
+    if (req.body?.requireJournalApproval !== undefined) {
+      if (typeof req.body.requireJournalApproval !== "boolean") {
+        return next(createError(400, "requireJournalApproval must be true or false."));
+      }
+      settings.requireJournalApproval = req.body.requireJournalApproval;
+    }
+
     await settings.save();
     invalidateSettingsCache(String(businessId));
+
+    const requireDifferentApprover = settings.requireDifferentApprover !== false;
+    if (requireDifferentApprover !== previousRequireDifferentApprover) {
+      await logAuditEvent({
+        req,
+        company: businessId,
+        action: "settings.approvals.update",
+        category: "settings",
+        severity: "critical",
+        targetType: "CompanySettings",
+        targetId: settings._id,
+        targetName: "Approval controls",
+        message: requireDifferentApprover
+          ? "Turned ON: approver must be a different person from the preparer"
+          : "Turned OFF: approver must be a different person from the preparer",
+        changes: [{ field: "requireDifferentApprover", from: previousRequireDifferentApprover, to: requireDifferentApprover }],
+        metadata: { requireDifferentApprover },
+      });
+    }
+
+    const requireJournalApproval = settings.requireJournalApproval === true;
+    if (requireJournalApproval !== previousRequireJournalApproval) {
+      await logAuditEvent({
+        req,
+        company: businessId,
+        action: "settings.approvals.update",
+        category: "settings",
+        severity: "critical",
+        targetType: "CompanySettings",
+        targetId: settings._id,
+        targetName: "Approval controls",
+        message: requireJournalApproval
+          ? "Turned ON: journals must be approved before posting"
+          : "Turned OFF: journals must be approved before posting",
+        changes: [{ field: "requireJournalApproval", from: previousRequireJournalApproval, to: requireJournalApproval }],
+        metadata: { requireJournalApproval },
+      });
+    }
 
     res.status(200).json({
       message: "Expense approval settings updated successfully",
       expenseApprovalThreshold: settings.expenseApprovalThreshold,
+      requireJournalApproval,
+      requireDifferentApprover,
+      differentApproverEnforced: await isDifferentApproverEnforced(businessId, requireDifferentApprover),
     });
   } catch (err) {
     next(err);

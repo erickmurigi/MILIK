@@ -5,8 +5,9 @@ import TableProgressBar from "../../components/common/TableProgressBar";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { clearDraft, readDraft, writeDraft } from "../../hooks/useFormDraft";
 import { useSelector } from "react-redux";
-import { selectCurrentCompany } from "../../redux/selectors";
+import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
 import useCarWashPermission from "../../hooks/useCarWashPermission";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 import { FaChevronDown, FaChevronRight, FaCog, FaEdit, FaPlus, FaRedoAlt, FaSearch, FaTimes, FaTrashAlt, FaTv } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { carWashApi, formatMoney, getActiveBranchId, normalizeListPayload, todayISO } from "../../services/carWashApi";
@@ -61,8 +62,12 @@ const userName = (u) => u?.name || u?.username || u?.email || "—";
 
 
 // ── Expense form body (shared create / edit) ──────────────────────────────────
-const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches = [], isConsolidated = false }) => {
+const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches = [], isConsolidated = false, approvalBlocked = false }) => {
   const itemsTotal = form.items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+  // maker-checker: a new expense can't be saved straight as approved/paid when someone else must approve it
+  useEffect(() => {
+    if (approvalBlocked && !isEditing && form.status !== "draft") setForm((p) => ({ ...p, status: "draft" }));
+  }, [approvalBlocked, isEditing, form.status, setForm]);
 
   const addItem    = () => setForm((p) => ({ ...p, items: [...p.items, { ...emptyItem }] }));
   const removeItem = (idx) => setForm((p) => ({ ...p, items: p.items.filter((_, i) => i !== idx) }));
@@ -128,10 +133,11 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
               value={form.status}
               onChange={(v) => setForm((p) => ({ ...p, status: v ?? "" }))}
               options={[
-                { value: "paid", label: "Paid" },
-                { value: "approved", label: "Approved" },
+                { value: "paid", label: "Paid", disabled: approvalBlocked },
+                { value: "approved", label: "Approved", disabled: approvalBlocked },
                 { value: "draft", label: "Draft" },
               ]}
+              hint={approvalBlocked ? (typeof approvalBlocked === "string" ? `${approvalBlocked} It is saved as a draft.` : "A different person must approve this expense, so it is saved as a draft.") : ""}
               size="md"
             />
           </div>
@@ -242,6 +248,18 @@ const CarWashExpenses = () => {
   const canCreate = useCarWashPermission("carwash-expenses", "create");
   const canUpdate = useCarWashPermission("carwash-expenses", "update");
   const canDelete = useCarWashPermission("carwash-expenses", "delete");
+  const canApprove = useCarWashPermission("carwash-expenses", "approve");
+  const currentUser = useSelector(selectCurrentUser);
+  const approvalBlock = useApprovalGuard();
+  const noApproveRight = canApprove ? "" : "You don't have the right to approve Car Wash expenses.";
+  const createApprovalBlock = noApproveRight || approvalBlock(currentUser?._id || currentUser?.id, "expense");
+  // approving (or paying an unapproved expense) is blocked for its preparer — shown as disabled options with the reason
+  const rowStatusOptions = (row) => {
+    const block = row.approvedAt ? "" : (noApproveRight || approvalBlock(row.createdBy, "expense"));
+    return statusOptionsFor(row.status).map((s) => (block && s !== row.status && (s === "approved" || s === "paid")
+      ? { value: s, label: s.toUpperCase(), disabled: true, description: block }
+      : { value: s, label: s.toUpperCase() }));
+  };
 
   const [filters,      setFilters]      = useTabState("/carwash/expenses:filters", defaultFilters);
   const [applied,      setApplied]      = useTabState("/carwash/expenses:applied", defaultFilters);
@@ -554,7 +572,7 @@ const CarWashExpenses = () => {
                       <AppSelect
                         value={row.status}
                         onChange={(v) => updateStatus(row, v ?? "")}
-                        options={statusOptionsFor(row.status).map((s) => ({ value: s, label: s.toUpperCase() }))}
+                        options={rowStatusOptions(row)}
                         size="sm"
                       />
                     )}
@@ -639,7 +657,7 @@ const CarWashExpenses = () => {
                           <AppSelect
                             value={row.status}
                             onChange={(v) => updateStatus(row, v ?? "")}
-                            options={statusOptionsFor(row.status).map((s) => ({ value: s, label: s.toUpperCase() }))}
+                            options={rowStatusOptions(row)}
                             disabled={row.status === "cancelled"}
                             size="sm"
                           />
@@ -733,7 +751,7 @@ const CarWashExpenses = () => {
           }
           wide
         >
-          <ExpenseForm form={form} setForm={setForm} cashbooks={cashbooks} categories={categories} isEditing={!!editingRow} branches={branches} isConsolidated={isConsolidated} />
+          <ExpenseForm form={form} setForm={setForm} cashbooks={cashbooks} categories={categories} isEditing={!!editingRow} branches={branches} isConsolidated={isConsolidated} approvalBlocked={createApprovalBlock || false} />
         </Modal>
       )}
 

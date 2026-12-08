@@ -1,16 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Alert,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../services/api';
 import MilikLoader from '../../../components/ui/MilikLoader';
-
-const AC  = '#064E3B';
-const ACL = '#ECFDF5';
-const ACA = '#10B981';
+import { Screen, Section, StatStrip, StatusPill, ListRow, RowSeparator, theme, tones } from '../../../components/milik';
 
 const fmt = (n: number) =>
   `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -26,13 +19,13 @@ type Period  = { _id: string; name: string; status: string; startDate: string; e
 type Summary = { totalIncome?: number; totalExpenses?: number; netIncome?: number };
 
 const QUICK_ACTIONS = [
-  { label: 'Journals',       icon: 'document-text-outline',  route: '/accounting/journals',     color: '#1D4ED8' },
-  { label: 'Vouchers',       icon: 'receipt-outline',         route: '/accounting/vouchers',     color: '#7C3AED' },
-  { label: 'Requisitions',   icon: 'list-circle-outline',     route: '/accounting/requisitions', color: '#D97706' },
-  { label: 'Petty Cash',     icon: 'wallet-outline',          route: '/accounting/petty-cash',   color: '#DC2626' },
-  { label: 'Reports',        icon: 'bar-chart-outline',       route: '/accounting/reports',      color: AC       },
-  { label: 'Chart of Accounts', icon: 'layers-outline',       route: '/accounting/chart-of-accounts', color: '#0891B2' },
-  { label: 'Service Providers', icon: 'business-outline',     route: '/accounting/service-providers', color: '#0D9488' },
+  { label: 'Journals',          icon: 'document-text-outline', route: '/accounting/journals' },
+  { label: 'Vouchers',          icon: 'receipt-outline',       route: '/accounting/vouchers' },
+  { label: 'Requisitions',      icon: 'list-circle-outline',   route: '/accounting/requisitions' },
+  { label: 'Petty cash',        icon: 'wallet-outline',        route: '/accounting/petty-cash' },
+  { label: 'Reports',           icon: 'bar-chart-outline',     route: '/accounting/reports' },
+  { label: 'Chart of accounts', icon: 'layers-outline',        route: '/accounting/chart-of-accounts' },
+  { label: 'Service providers', icon: 'business-outline',      route: '/accounting/service-providers' },
 ] as const;
 
 export default function AccountingDashboard() {
@@ -77,7 +70,7 @@ export default function AccountingDashboard() {
         requisitions: extractCount(rRes),
       });
     } catch {
-      Alert.alert('Error', 'Failed to load dashboard data.');
+      Alert.alert('Not loaded', 'Could not load the dashboard.');
     }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
@@ -90,120 +83,59 @@ export default function AccountingDashboard() {
   const expenses = summary?.totalExpenses ?? 0;
   const net      = summary?.netIncome     ?? (income - expenses);
   const totalPending = pendingCounts.journals + pendingCounts.vouchers + pendingCounts.requisitions;
+  const pending = [
+    { key: 'journals', label: 'Journals to review', count: pendingCounts.journals, icon: 'document-text-outline', route: '/accounting/journals?status=pending_review' },
+    { key: 'vouchers', label: 'Draft vouchers', count: pendingCounts.vouchers, icon: 'receipt-outline', route: '/accounting/vouchers?status=draft' },
+    { key: 'requisitions', label: 'Submitted requisitions', count: pendingCounts.requisitions, icon: 'list-circle-outline', route: '/accounting/requisitions?status=submitted' },
+  ].filter(p => p.count > 0);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={AC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={theme.color.primary} />}
       >
-        {/* Period banner */}
-        {period && (
-          <View style={[styles.periodBanner, { borderLeftColor: period.status === 'open' ? ACA : '#D97706' }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.periodName}>{period.name}</Text>
-              <Text style={styles.periodDates}>
-                {fmtDate(period.startDate)} – {fmtDate(period.endDate)}
-              </Text>
-            </View>
-            <View style={[styles.periodBadge, { backgroundColor: period.status === 'open' ? '#D1FAE5' : '#FEF3C7' }]}>
-              <Text style={[styles.periodBadgeTxt, { color: period.status === 'open' ? '#065F46' : '#D97706' }]}>
-                {period.status.toUpperCase()}
-              </Text>
-            </View>
-          </View>
-        )}
-
-        {/* P&L hero card */}
-        <View style={styles.plCard}>
-          <Text style={styles.plLabel}>YEAR-TO-DATE P&L</Text>
-          <Text style={[styles.netIncome, { color: net >= 0 ? ACA : '#F87171' }]}>
-            {net >= 0 ? '+' : ''}{fmtShort(net)}
-          </Text>
-          <View style={styles.plRow}>
-            <View style={styles.plItem}>
-              <View style={[styles.plDot, { backgroundColor: '#4ADE80' }]} />
-              <Text style={styles.plItemLabel}>Income</Text>
-              <Text style={styles.plItemValue}>{fmtShort(income)}</Text>
-            </View>
-            <View style={[styles.plItem, styles.plItemBorder]}>
-              <View style={[styles.plDot, { backgroundColor: '#F87171' }]} />
-              <Text style={styles.plItemLabel}>Expenses</Text>
-              <Text style={styles.plItemValue}>{fmtShort(expenses)}</Text>
-            </View>
-            <View style={styles.plItem}>
-              <View style={[styles.plDot, { backgroundColor: net >= 0 ? '#4ADE80' : '#F87171' }]} />
-              <Text style={styles.plItemLabel}>Net</Text>
-              <Text style={[styles.plItemValue, { color: net >= 0 ? '#4ADE80' : '#F87171' }]}>
-                {fmtShort(net)}
-              </Text>
+        <Section
+          title="Year-to-date profit and loss"
+          right={period ? <StatusPill label={period.name} tone={period.status === 'open' ? 'success' : 'warning'} /> : undefined}
+        >
+          <View style={styles.body}>
+            <Text style={[theme.type.amount, net < 0 && { color: tones.danger.fg }]}>{net >= 0 ? '' : '−'}{fmt(Math.abs(net))}</Text>
+            <Text style={styles.caption}>
+              Net {net >= 0 ? 'profit' : 'loss'}{period ? ` · ${fmtDate(period.startDate)} – ${fmtDate(period.endDate)}` : ''}
+            </Text>
+            <View style={{ marginTop: space.md }}>
+              <StatStrip items={[
+                { label: 'Income', value: fmtShort(income), tone: 'success' },
+                { label: 'Expenses', value: fmtShort(expenses) },
+                { label: 'Net', value: fmtShort(net), tone: net >= 0 ? 'success' : 'danger' },
+              ]} />
             </View>
           </View>
-        </View>
+        </Section>
 
-        {/* Pending approvals */}
-        {totalPending > 0 && (
-          <View style={styles.pendingCard}>
-            <View style={styles.pendingHeader}>
-              <Ionicons name="time-outline" size={16} color="#D97706" />
-              <Text style={styles.pendingTitle}>Pending Approvals</Text>
-              <View style={styles.pendingBadge}>
-                <Text style={styles.pendingBadgeTxt}>{totalPending}</Text>
+        {totalPending > 0 ? (
+          <Section title="Waiting on you" right={<StatusPill label={String(totalPending)} tone="warning" />} padded={false}>
+            {pending.map((p, i) => (
+              <View key={p.key}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow leadingIcon={p.icon as any} title={p.label} amount={String(p.count)} amountTone="warning" chevron onPress={() => router.push(p.route as any)} />
               </View>
-            </View>
-            <View style={styles.pendingRow}>
-              {pendingCounts.journals > 0 && (
-                <TouchableOpacity
-                  style={styles.pendingItem}
-                  onPress={() => router.push('/accounting/journals?status=pending_review' as any)}
-                >
-                  <Text style={styles.pendingCount}>{pendingCounts.journals}</Text>
-                  <Text style={styles.pendingItemLabel}>Journals</Text>
-                </TouchableOpacity>
-              )}
-              {pendingCounts.vouchers > 0 && (
-                <TouchableOpacity
-                  style={styles.pendingItem}
-                  onPress={() => router.push('/accounting/vouchers?status=draft' as any)}
-                >
-                  <Text style={styles.pendingCount}>{pendingCounts.vouchers}</Text>
-                  <Text style={styles.pendingItemLabel}>Vouchers</Text>
-                </TouchableOpacity>
-              )}
-              {pendingCounts.requisitions > 0 && (
-                <TouchableOpacity
-                  style={styles.pendingItem}
-                  onPress={() => router.push('/accounting/requisitions?status=submitted' as any)}
-                >
-                  <Text style={styles.pendingCount}>{pendingCounts.requisitions}</Text>
-                  <Text style={styles.pendingItemLabel}>Requisitions</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          </View>
-        )}
+            ))}
+          </Section>
+        ) : null}
 
-        {/* Quick actions grid */}
-        <Text style={styles.sectionLabel}>ACCOUNTING MODULES</Text>
-        <View style={styles.actionsGrid}>
-          {QUICK_ACTIONS.map(a => (
-            <TouchableOpacity
-              key={a.label}
-              style={styles.actionCard}
-              onPress={() => router.push(a.route as any)}
-              activeOpacity={0.75}
-            >
-              <View style={[styles.actionIcon, { backgroundColor: a.color + '15' }]}>
-                <Ionicons name={a.icon as any} size={24} color={a.color} />
-              </View>
-              <Text style={styles.actionLabel}>{a.label}</Text>
-              <Ionicons name="chevron-forward" size={14} color="#CBD5E1" style={{ marginLeft: 'auto' }} />
-            </TouchableOpacity>
+        <Section title="Go to" padded={false}>
+          {QUICK_ACTIONS.map((a, i) => (
+            <View key={a.label}>
+              {i > 0 ? <RowSeparator /> : null}
+              <ListRow leadingIcon={a.icon as any} title={a.label} chevron onPress={() => router.push(a.route as any)} />
+            </View>
           ))}
-        </View>
+        </Section>
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -217,52 +149,9 @@ function fmtDate(d: string) {
   return new Date(d).toLocaleDateString('en-KE', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#F0FDF4' },
-  scroll: { padding: 16, gap: 14, paddingBottom: 48 },
-
-  periodBanner: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1, borderColor: '#E2E8F0', borderLeftWidth: 4,
-    padding: 14, gap: 10,
-  },
-  periodName:      { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-  periodDates:     { fontSize: 11, color: '#94A3B8', marginTop: 2 },
-  periodBadge:     { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
-  periodBadgeTxt:  { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-
-  plCard: { backgroundColor: AC, borderRadius: 20, padding: 20, gap: 6 },
-  plLabel:   { fontSize: 10, fontWeight: '700', letterSpacing: 1.2, color: 'rgba(255,255,255,0.6)' },
-  netIncome: { fontSize: 36, fontWeight: '900' },
-  plRow:     { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: 12, marginTop: 6 },
-  plItem:    { flex: 1, gap: 3 },
-  plItemBorder: { borderLeftWidth: 1, borderRightWidth: 1, borderColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 10 },
-  plDot:     { width: 6, height: 6, borderRadius: 3 },
-  plItemLabel: { fontSize: 10, color: 'rgba(255,255,255,0.55)', fontWeight: '600' },
-  plItemValue: { fontSize: 12, color: '#fff', fontWeight: '800' },
-
-  pendingCard: {
-    backgroundColor: '#FFFBEB', borderRadius: 14,
-    borderWidth: 1, borderColor: '#FDE68A', padding: 14, gap: 12,
-  },
-  pendingHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  pendingTitle:  { fontSize: 14, fontWeight: '700', color: '#92400E', flex: 1 },
-  pendingBadge:  { backgroundColor: '#D97706', borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 },
-  pendingBadgeTxt: { fontSize: 11, fontWeight: '800', color: '#fff' },
-  pendingRow:    { flexDirection: 'row', gap: 10 },
-  pendingItem:   { flex: 1, alignItems: 'center', backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: '#FDE68A', paddingVertical: 10 },
-  pendingCount:  { fontSize: 22, fontWeight: '900', color: '#D97706' },
-  pendingItemLabel: { fontSize: 10, fontWeight: '600', color: '#92400E' },
-
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-
-  actionsGrid: { gap: 8 },
-  actionCard: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1, borderColor: '#E2E8F0', padding: 14,
-  },
-  actionIcon:  { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  actionLabel: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
+  scroll:  { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:    { paddingVertical: space.md, gap: 2 },
+  caption: { fontSize: 12, color: color.textMuted },
 });

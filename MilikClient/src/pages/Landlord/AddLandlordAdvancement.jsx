@@ -18,6 +18,7 @@ import {
 import { getProperties } from "../../redux/propertyRedux";
 import { propertyBelongsToLandlord } from "./propertyUtils";
 import { selectCurrentCompany, selectCurrentUser, selectAllLandlords, selectAllProperties } from "../../redux/selectors";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { isCashbookAccount } from "../../utils/cashbookUtils";
 
@@ -246,6 +247,9 @@ const AddLandlordAdvancement = () => {
   const dispatch = useDispatch();
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
+  const approvalBlock = useApprovalGuard();
+  // saving a new advance straight as approved/disbursed would be the preparer approving it
+  const createApprovalBlock = id ? "" : approvalBlock(currentUser?._id || currentUser?.id, "landlord advance");
   const landlords = useSelector(selectAllLandlords);
   const { propertiesLoaded, landlordsLoaded } = useEntityCache(currentCompany?._id);
   const properties = useSelector(selectAllProperties);
@@ -466,7 +470,10 @@ const AddLandlordAdvancement = () => {
                       <AppSelect
                         value={form.status || null}
                         onChange={(v) => setForm((prev) => ({ ...prev, status: v ?? "draft" }))}
-                        options={INITIAL_STATUS_OPTIONS}
+                        options={createApprovalBlock
+                          ? INITIAL_STATUS_OPTIONS.map((o) => (["approved", "disbursed"].includes(o.value) ? { ...o, disabled: true } : o))
+                          : INITIAL_STATUS_OPTIONS}
+                        hint={createApprovalBlock ? "A different person must approve this advance, so save it as a draft or submit it." : ""}
                         size="md"
                       />
                     </div>

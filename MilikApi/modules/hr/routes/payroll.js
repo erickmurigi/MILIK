@@ -9,6 +9,7 @@ import HRStatutoryConfig from '../models/HRStatutoryConfig.js';
 import { postPayrollGLJournals, resolvePayrollAccounts, reversePayrollGLJournals } from '../services/hrPayrollGLService.js';
 import { isSystemAdminUser } from '../../../utils/permissionControl.js';
 import { logAuditEvent } from '../../../utils/auditLogger.js';
+import { enforceDifferentApprover } from '../../../utils/approvalControls.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
@@ -226,6 +227,18 @@ router.patch('/periods/:id/approve', verifyUser, can('approve'), async (req, res
     if (period.status !== 'Draft') return res.status(400).json({ message: `Period is ${period.status} — cannot approve` });
     if (period.employeeCount === 0) return res.status(400).json({ message: 'Run payroll first before approving' });
 
+    // Whoever opened or ran/adjusted this period prepared it, so someone else must approve it.
+    const selfApproval = await enforceDifferentApprover({
+      req,
+      companyId,
+      approverId: userId,
+      preparerIds: [period.createdBy, period.updatedBy],
+      documentLabel: 'payroll',
+      targetType: 'HRPayrollPeriod',
+      targetId: period._id,
+      targetName: period.label || '',
+    });
+
     // Pre-validate GL accounts before committing the approval — fail early with a clear message
     try {
       await resolvePayrollAccounts(companyId);
@@ -263,7 +276,7 @@ router.patch('/periods/:id/approve', verifyUser, can('approve'), async (req, res
         targetId: period._id,
         targetName: period.label || String(period._id),
         message: `Approved payroll period ${period.label || period._id} — KES ${Number(period.totalNet || 0).toLocaleString()} net pay`,
-        metadata: { employeeCount: period.employeeCount, totalNet: period.totalNet, totalGross: period.totalGross },
+        metadata: { employeeCount: period.employeeCount, totalNet: period.totalNet, totalGross: period.totalGross, selfApproved: selfApproval.selfApproved },
       });
 
       return res.json({ message: msg, period });
@@ -271,6 +284,7 @@ router.patch('/periods/:id/approve', verifyUser, can('approve'), async (req, res
       period.glPosted = false;
       period.glError  = glErr.message || 'GL posting failed';
       await period.save();
+      await selfApproval.record(); // the approval stands even though GL failed — keep the self-approval on record
       return res.status(500).json({
         message: `Payroll approved but GL posting failed: ${glErr.message}. Use the resync endpoint to retry.`,
         glError: period.glError,

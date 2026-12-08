@@ -115,13 +115,13 @@ export function DateField({ label, value, onChange, required, optional }: Props)
 
 const styles = StyleSheet.create({
   wrapper:    { gap: 6 },
-  fieldLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
+  fieldLabel: { fontSize: 12.5, fontWeight: '700', color: Colors.text },
 
   trigger: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, height: 50,
+    backgroundColor: Colors.white, borderRadius: 4,
+    borderWidth: 1, borderColor: '#CBD5E1',
+    paddingHorizontal: 12, height: 44,
   },
   clearBtn:   { position: 'absolute', right: 38, top: 0, bottom: 0, justifyContent: 'center' },
   triggerText:       { flex: 1, fontSize: 14, color: Colors.textMuted },
@@ -134,7 +134,7 @@ const styles = StyleSheet.create({
   sheet: {
     position: 'absolute', bottom: 0, left: 0, right: 0,
     backgroundColor: Colors.white,
-    borderTopLeftRadius: 24, borderTopRightRadius: 24,
+    borderTopLeftRadius: 12, borderTopRightRadius: 12,
     paddingBottom: 40,
   },
   monthRow: {
@@ -148,7 +148,7 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', padding: 12, gap: 4 },
   dayCell: {
     width: '13%', aspectRatio: 1,
-    alignItems: 'center', justifyContent: 'center', borderRadius: 8,
+    alignItems: 'center', justifyContent: 'center', borderRadius: 4,
   },
   dayCellActive: { backgroundColor: Colors.primary },
   dayText:       { fontSize: 14, fontWeight: '600', color: Colors.text },
@@ -156,8 +156,8 @@ const styles = StyleSheet.create({
 
   confirmBtn: {
     marginHorizontal: 20, marginTop: 8,
-    backgroundColor: Colors.primary, borderRadius: 14,
-    height: 52, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: Colors.primary, borderRadius: 4,
+    height: 46, alignItems: 'center', justifyContent: 'center',
   },
   confirmText: { color: Colors.white, fontSize: 15, fontWeight: '700' },
 });

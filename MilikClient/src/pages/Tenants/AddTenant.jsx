@@ -174,15 +174,6 @@ const normalizeUtilityEntry = (util = {}) => {
   };
 };
 
-const buildUtilitySignature = (item = {}) => {
-  return [
-    String(item.utility || "").trim().toLowerCase(),
-    String(item.utilityLabel || "").trim().toLowerCase(),
-    Number(item.unitCharge || 0).toFixed(2),
-    item.isIncluded ? "1" : "0",
-  ].join("|");
-};
-
 const mergeUtilityEntries = (utilities = []) => {
   const merged = new Map();
 
@@ -362,6 +353,9 @@ const AddTenant = () => {
   const submittingRef = useRef(false);
   const lastPropertyRef = useRef("");
   const skipNextUnitAutofillRef = useRef(false);
+  // Edit mode: the unit(s) the tenant had when loaded. The tenant's saved utilities are what they are
+  // billed, so the unit's utilities are only pulled in again when the tenant is moved to other units.
+  const loadedUnitsKeyRef = useRef("");
   const additionalUtilitiesSectionRef = useRef(null);
   const utilityActionAppliedRef = useRef(false);
   const takeOnPreselectionAppliedRef = useRef(false);
@@ -586,6 +580,10 @@ useEffect(() => {
       return;
     }
 
+    const unitsKey = [formData.unit, ...(Array.isArray(formData.additionalUnits) ? formData.additionalUnits : [])]
+      .map((unitId) => normalizeId(unitId)).filter(Boolean).sort().join(",");
+    const unitsUnchangedInEdit = isEditMode && unitsKey === loadedUnitsKeyRef.current;
+
     // The unit's "other" deposit types (Key Deposit, Utility Deposit, ...) — excludes the rent
     // deposit entry (handled above via the singular `deposit` field), same exclusion AddUnit.jsx
     // uses when pulling these from the property. Only seeds when the form has none yet, so it never
@@ -618,9 +616,20 @@ useEffect(() => {
           ? prev.depositAmount
           : String(selectedUnit.deposit || selectedUnit.rent || ""),
       otherDeposits: Array.isArray(prev.otherDeposits) && prev.otherDeposits.length > 0 ? prev.otherDeposits : unitOtherDeposits,
-      utilities: mappedUtilities,
+      // Same units as when the tenant was loaded: keep their own utilities exactly as saved.
+      utilities: unitsUnchangedInEdit ? prev.utilities : mappedUtilities,
     }));
-  }, [availableUnits, formData.additionalUnits, formData.unit]);
+
+    // Moved to other units while editing: the new units' utilities replace the tenant's rows with the
+    // same name, so nothing is billed twice. Rows for other utilities stay.
+    if (isEditMode && !unitsUnchangedInEdit && mappedUtilities.length > 0) {
+      const inheritedNames = new Set(mappedUtilities.map((u) => String(u.utilityLabel || u.utility || "").trim().toLowerCase()));
+      setAdditionalUtilities((prev) => {
+        const kept = prev.filter((u) => !inheritedNames.has(String(u.utilityLabel || u.utility || "").trim().toLowerCase()));
+        return kept.length === prev.length ? prev : kept;
+      });
+    }
+  }, [availableUnits, formData.additionalUnits, formData.unit, isEditMode]);
 
 
   const selectedUnitRecord = useMemo(() => {
@@ -835,32 +844,18 @@ useEffect(() => {
         const normalizedTenantUtilities = Array.isArray(tenant.utilities)
           ? tenant.utilities.map((item) => normalizeUtilityEntry(item))
           : [];
-        const normalizedAssignedUnitUtilities = mergeUtilityEntries(
-          [tenant.unit, ...(Array.isArray(tenant.additionalUnits) ? tenant.additionalUnits : [])].flatMap((unitRecord) =>
-            (Array.isArray(unitRecord?.utilities) ? unitRecord.utilities : []).map((item) => normalizeUtilityEntry(item))
-          )
-        );
-
-        const unitUtilityCounts = normalizedAssignedUnitUtilities.reduce((map, item) => {
-          const signature = buildUtilitySignature(item);
-          map.set(signature, (map.get(signature) || 0) + 1);
-          return map;
-        }, new Map());
-
-        const derivedAdditionalUtilities = [];
-        normalizedTenantUtilities.forEach((item) => {
-          const signature = buildUtilitySignature(item);
-          const currentCount = unitUtilityCounts.get(signature) || 0;
-          if (currentCount > 0) {
-            unitUtilityCounts.set(signature, currentCount - 1);
-          } else {
-            derivedAdditionalUtilities.push(item);
-          }
-        });
+        // The tenant's saved utilities are exactly what they are billed every cycle (autoRentInvoicing
+        // reads tenant.utilities), so they are shown as the editable rows — nothing from the unit is
+        // added on top. (Adding the unit's copy on top used to double every charge on save.)
+        const editableTenantUtilities = normalizedTenantUtilities
+          .filter((item) => String(item.utility || item.utilityLabel || "").trim())
+          .map((item) => ({ ...item, chargeMode: "recurring" }));
 
         if (!isMounted) return;
 
         skipNextUnitAutofillRef.current = true;
+        loadedUnitsKeyRef.current = [unitId, ...(Array.isArray(tenant.additionalUnits) ? tenant.additionalUnits : [])]
+          .map((item) => normalizeId(item?._id || item?.id || item)).filter(Boolean).sort().join(",");
         lastPropertyRef.current = propertyId || "";
         setCurrentEditUnit(tenant.unit || null);
         setCurrentEditAdditionalUnits(
@@ -901,11 +896,9 @@ useEffect(() => {
           emergencyContactPhone: tenant.emergencyContact?.phone || "",
           emergencyContactRelationship:
             tenant.emergencyContact?.relationship || "Family",
-          utilities: normalizedAssignedUnitUtilities.length
-            ? normalizedAssignedUnitUtilities
-            : normalizedTenantUtilities,
+          utilities: [],
         }));
-        setAdditionalUtilities(derivedAdditionalUtilities);
+        setAdditionalUtilities(editableTenantUtilities);
         setShowAdditionalUnits(
           Array.isArray(tenant.additionalUnits) && tenant.additionalUnits.length > 0
         );
@@ -2181,7 +2174,7 @@ useEffect(() => {
 
               {/* ── Additional Utilities ── */}
               <Section
-                title={`Additional ${termUtilities}`}
+                title={isEditMode ? `${termUtilities} billed every cycle` : `Additional ${termUtilities}`}
                 right={
                   <button
                     type="button"
@@ -2196,7 +2189,7 @@ useEffect(() => {
 
                   {additionalUtilities.length === 0 ? (
                     <div className="text-center py-6 text-xs text-slate-500">
-                      <p className="text-sm font-medium">No additional utilities added yet</p>
+                      <p className="text-sm font-medium">{isEditMode ? `No ${termUtilities.toLowerCase()} are billed to this ${termTenant.toLowerCase()}` : "No additional utilities added yet"}</p>
                     </div>
                   ) : (
                     <div className="space-y-3">

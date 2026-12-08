@@ -140,6 +140,8 @@ const PaymentVoucherSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Who prepared the voucher — the maker in maker-checker (they cannot approve it). Older vouchers have none.
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     approvedAt: { type: Date },
     paidBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },

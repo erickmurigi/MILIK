@@ -6,6 +6,7 @@ import { selectCurrentUser, selectCurrentCompany } from "../../redux/selectors";
 import {
   FaAddressBook,
   FaArrowRight,
+  FaBalanceScale,
   FaBuilding,
   FaCar,
   FaChartLine,
@@ -71,6 +72,14 @@ const moduleRegistry = [
     subtitle: "Clients, Contracts & Billing",
     route: "/clients/dashboard",
     icon: FaAddressBook,
+  },
+  {
+    id: "legal",
+    moduleKey: "legal",
+    title: "Legal",
+    subtitle: "Matters, Diary & Client Account",
+    route: "/legal/dashboard",
+    icon: FaBalanceScale,
   },
   {
     id: SHARED_MODULE_ID,

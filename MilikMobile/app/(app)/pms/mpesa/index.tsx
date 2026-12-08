@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Modal, Alert,
+  View, Text, TextInput, StyleSheet, FlatList, Pressable, ActivityIndicator, RefreshControl, Modal, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SearchBar, FilterTabs, Segmented, StatusPill, Button, IconButton, Notice, RowSeparator,
+  EmptyState, ErrorState, LoadingFooter, listStyles, theme, tones,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { useDebounced, usePmsList } from '../../../../hooks/usePmsList';
 import { apiError, fmtDateTime, fmtKES } from '../../../../utils/pmsFormat';
 import { Period, periodRange } from '../../../../utils/pmsBilling';
@@ -35,12 +38,12 @@ type TenantOption = {
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-const STATUS_META: Record<string, { label: string; bg: string; text: string; dot: string }> = {
-  unmatched:     { label: 'Unmatched',  bg: Colors.warningLight, text: Colors.warning, dot: Colors.warning },
-  matched_tenant:{ label: 'Unmatched',  bg: Colors.warningLight, text: Colors.warning, dot: Colors.warning },
-  captured:      { label: 'Captured',   bg: Colors.successLight, text: Colors.success, dot: Colors.success },
-  ignored:       { label: 'Ignored',    bg: Colors.borderLight,  text: Colors.textMuted, dot: Colors.border },
-  duplicate:     { label: 'Duplicate',  bg: Colors.dangerLight,  text: Colors.danger, dot: Colors.danger },
+const STATUS_META: Record<string, { label: string; tone: Tone }> = {
+  unmatched:      { label: 'Unmatched', tone: 'warning' },
+  matched_tenant: { label: 'Unmatched', tone: 'warning' },
+  captured:       { label: 'Captured',  tone: 'success' },
+  ignored:        { label: 'Ignored',   tone: 'neutral' },
+  duplicate:      { label: 'Duplicate', tone: 'danger'  },
 };
 
 const FILTER_TABS = [
@@ -53,10 +56,10 @@ const FILTER_TABS = [
 type FilterTab = typeof FILTER_TABS[number]['key'];
 
 const PERIOD_TABS: { key: Period; label: string }[] = [
-  { key: '1M',  label: '1 Mo'    },
-  { key: '3M',  label: '3 Mo'    },
-  { key: '6M',  label: '6 Mo'    },
-  { key: '1Y',  label: 'This Yr' },
+  { key: '1M',  label: '1 mo'    },
+  { key: '3M',  label: '3 mo'    },
+  { key: '6M',  label: '6 mo'    },
+  { key: '1Y',  label: 'This yr' },
   { key: 'All', label: 'All'     },
 ];
 
@@ -176,7 +179,7 @@ export default function MpesaNotificationsScreen() {
         );
       }
     } catch (err) {
-      Alert.alert('Could not assign', apiError(err, 'Failed to assign tenant.'));
+      Alert.alert('Not done', apiError(err, 'Failed to assign tenant.'));
     } finally {
       setAssigning(false);
       setBusyId(null);
@@ -223,7 +226,7 @@ export default function MpesaNotificationsScreen() {
             await api.post(`/mpesa-collections/${item._id}/ignore`, {});
             reload();
           } catch (err) {
-            Alert.alert('Could not ignore', apiError(err, 'Failed to ignore.'));
+            Alert.alert('Not done', apiError(err, 'Failed to ignore.'));
           } finally { setBusyId(null); }
         },
       },
@@ -237,11 +240,11 @@ export default function MpesaNotificationsScreen() {
       await api.post(`/mpesa-collections/${item._id}/unignore`, {});
       reload();
     } catch (err) {
-      Alert.alert('Could not restore', apiError(err, 'Failed to restore.'));
+      Alert.alert('Not done', apiError(err, 'Failed to restore.'));
     } finally { setBusyId(null); }
   };
 
-  // ── Render collection card ─────────────────────────────────────────────────
+  // ── Render collection row ──────────────────────────────────────────────────
   const renderItem = ({ item }: { item: Collection }) => {
     const sm = STATUS_META[item.matchingStatus] ?? STATUS_META.unmatched;
     const pending = isPending(item);
@@ -252,161 +255,87 @@ export default function MpesaNotificationsScreen() {
     const canIgnore = pending && !hasReceipt;
     const isIgnored = item.matchingStatus === 'ignored';
     const busy = busyId === item._id;
+    const hasActions = isIgnored || canIgnore || canAssign || canRecord;
 
     return (
-      <View style={styles.card}>
-        <View style={styles.cardTop}>
-          <View style={[styles.statusDot, { backgroundColor: sm.dot }]} />
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.txCode}>{item.transactionCode || item.billRefNumber || '—'}</Text>
-            <Text style={styles.payer} numberOfLines={1}>
-              {item.payerName || item.msisdn || 'Unknown payer'}
-            </Text>
-            {item.accountReference ? (
-              <Text style={styles.meta}>Ref: {item.accountReference}</Text>
-            ) : null}
+      <View style={styles.item}>
+        <View style={styles.row}>
+          <View style={styles.rowMain}>
+            <Text style={styles.overline} numberOfLines={1}>{item.transactionCode || item.billRefNumber || '—'}</Text>
+            <Text style={styles.title} numberOfLines={1}>{item.payerName || item.msisdn || 'Unknown payer'}</Text>
+            {item.accountReference ? <Text style={styles.sub} numberOfLines={1}>Ref {item.accountReference}</Text> : null}
           </View>
-          <View style={{ alignItems: 'flex-end', gap: 4 }}>
+          <View style={styles.rowRight}>
             <Text style={styles.amount}>{fmtKES(item.amount)}</Text>
-            <View style={[styles.badge, { backgroundColor: sm.bg }]}>
-              <Text style={[styles.badgeText, { color: sm.text }]}>{sm.label}</Text>
-            </View>
+            <StatusPill size="sm" label={sm.label} tone={sm.tone} />
           </View>
         </View>
 
         {item.tenant?.name ? (
-          <View style={styles.tenantRow}>
-            <Ionicons name="person-circle-outline" size={14} color={Colors.primary} />
-            <Text style={styles.tenantText}>{item.tenant.name}</Text>
-            {item.tenant.unit?.unitNumber ? (
-              <Text style={styles.meta}> · {item.tenant.unit.unitNumber}</Text>
-            ) : null}
+          <View style={styles.infoRow}>
+            <Ionicons name="person-outline" size={13} color={theme.color.primary} />
+            <Text style={styles.infoText} numberOfLines={1}>
+              {item.tenant.name}{item.tenant.unit?.unitNumber ? ` · ${item.tenant.unit.unitNumber}` : ''}
+            </Text>
           </View>
         ) : null}
         {item.matchedReceipt ? (
-          <View style={styles.tenantRow}>
-            <Ionicons name="receipt-outline" size={14} color={Colors.success} />
-            <Text style={[styles.tenantText, { color: Colors.success }]}>
+          <View style={styles.infoRow}>
+            <Ionicons name="receipt-outline" size={13} color={tones.success.fg} />
+            <Text style={[styles.infoText, { color: tones.success.fg }]} numberOfLines={1}>
               {item.matchedReceipt.receiptNumber || item.matchedReceipt.referenceNumber || 'Receipt linked'}
             </Text>
           </View>
         ) : null}
         {pending && item.metadata?.autoReceiptSkipReason ? (
-          <Text style={styles.skipReason}>⚠ {item.metadata.autoReceiptSkipReason}</Text>
+          <View style={styles.infoRow}>
+            <Ionicons name="warning-outline" size={13} color={tones.warning.fg} />
+            <Text style={[styles.infoText, { color: tones.warning.fg }]}>{item.metadata.autoReceiptSkipReason}</Text>
+          </View>
         ) : null}
 
-        <View style={styles.actions}>
-          <Text style={styles.date}>{fmtDateTime(item.transactionDate)}</Text>
-          <View style={styles.actionBtns}>
-            {busy ? (
-              <ActivityIndicator size="small" color={Colors.primary} />
-            ) : isIgnored ? (
-              <TouchableOpacity style={styles.actionBtn} onPress={() => doUnignore(item)}>
-                <Ionicons name="refresh-outline" size={14} color={Colors.primary} />
-                <Text style={[styles.actionBtnText, { color: Colors.primary }]}>Restore</Text>
-              </TouchableOpacity>
-            ) : (
-              <>
-                {canIgnore ? (
-                  <TouchableOpacity style={styles.actionBtn} onPress={() => doIgnore(item)} disabled={!!busyId}>
-                    <Ionicons name="ban-outline" size={14} color={Colors.danger} />
-                    <Text style={[styles.actionBtnText, { color: Colors.danger }]}>Ignore</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {canAssign ? (
-                  <TouchableOpacity
-                    style={[styles.actionBtn, styles.actionBtnPrimary]}
-                    onPress={() => openAssign(item)}
-                    disabled={!!busyId}
-                  >
-                    <Ionicons name="link-outline" size={14} color={Colors.white} />
-                    <Text style={[styles.actionBtnText, { color: Colors.white }]}>Assign</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {canRecord ? (
-                  <TouchableOpacity
-                    style={[styles.actionBtn, styles.actionBtnPrimary]}
-                    onPress={() => retryReceipt(item)}
-                    disabled={!!busyId}
-                  >
-                    <Ionicons name="receipt-outline" size={14} color={Colors.white} />
-                    <Text style={[styles.actionBtnText, { color: Colors.white }]}>Record</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </>
-            )}
-          </View>
+        <View style={styles.footer}>
+          <Text style={styles.meta}>{fmtDateTime(item.transactionDate)}</Text>
+          {busy ? (
+            <ActivityIndicator size="small" color={theme.color.primary} />
+          ) : hasActions ? (
+            <View style={styles.footerBtns}>
+              {isIgnored ? (
+                <Button title="Restore" variant="approve" icon="refresh-outline" compact onPress={() => doUnignore(item)} />
+              ) : (
+                <>
+                  {canIgnore ? (
+                    <Button title="Ignore" variant="danger" icon="ban-outline" compact disabled={!!busyId} onPress={() => doIgnore(item)} />
+                  ) : null}
+                  {canAssign ? (
+                    <Button title="Assign" icon="link-outline" compact disabled={!!busyId} onPress={() => openAssign(item)} />
+                  ) : null}
+                  {canRecord ? (
+                    <Button title="Record" icon="receipt-outline" compact disabled={!!busyId} onPress={() => retryReceipt(item)} />
+                  ) : null}
+                </>
+              )}
+            </View>
+          ) : null}
         </View>
       </View>
     );
   };
 
+  const statusItems = FILTER_TABS.map(f => ({
+    key: f.key,
+    label: f.label,
+    count: f.key === 'all' ? undefined
+      : f.key === 'unmatched' ? pendingCount
+      : sumMap[f.key]?.count ?? 0,
+  }));
+
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <View style={styles.summaryStrip}>
-        {[
-          { key: 'unmatched', label: 'PENDING',   count: pendingCount },
-          { key: 'captured',  label: 'CAPTURED',  count: sumMap.captured?.count ?? 0 },
-          { key: 'ignored',   label: 'IGNORED',   count: sumMap.ignored?.count ?? 0 },
-          { key: 'duplicate', label: 'DUPLICATE', count: sumMap.duplicate?.count ?? 0 },
-        ].map((s, i) => (
-          <TouchableOpacity
-            key={s.key}
-            style={[styles.summaryCell, i > 0 && styles.summaryCellBorder]}
-            onPress={() => setFilter(s.key as FilterTab)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.summaryCount}>{s.count}</Text>
-            <Text style={styles.summaryLabel}>{s.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <View style={styles.searchRow}>
-        <View style={styles.searchBox}>
-          <Ionicons name="search-outline" size={16} color={Colors.textMuted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Code, payer, phone, tenant or reference..."
-            placeholderTextColor={Colors.textMuted}
-            value={search}
-            onChangeText={setSearch}
-            returnKeyType="search"
-            autoCorrect={false}
-          />
-          {search ? (
-            <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-              <Ionicons name="close-circle" size={16} color={Colors.textMuted} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      </View>
-
-      <View style={styles.tabs}>
-        {FILTER_TABS.map(f => (
-          <TouchableOpacity
-            key={f.key}
-            style={[styles.tab, filter === f.key && styles.tabActive]}
-            onPress={() => setFilter(f.key)}
-          >
-            <Text style={[styles.tabText, filter === f.key && styles.tabTextActive]}>{f.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <View style={[styles.tabs, { paddingTop: 0 }]}>
-        <Ionicons name="calendar-outline" size={13} color={Colors.textMuted} style={{ marginRight: 2, alignSelf: 'center' }} />
-        {PERIOD_TABS.map(p => (
-          <TouchableOpacity
-            key={p.key}
-            style={[styles.tab, period === p.key && styles.tabActive]}
-            onPress={() => setPeriod(p.key)}
-          >
-            <Text style={[styles.tabText, period === p.key && styles.tabTextActive]}>{p.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+    <Screen>
+      <SearchBar value={search} onChangeText={setSearch} placeholder="Code, payer, phone, tenant or reference" />
+      <FilterTabs items={statusItems} value={filter} onChange={k => setFilter(k as FilterTab)} />
+      <Segmented items={PERIOD_TABS} value={period} onChange={setPeriod} icon="calendar-outline" />
 
       {list.loading ? (
         <MilikLoader fullscreen />
@@ -417,236 +346,165 @@ export default function MpesaNotificationsScreen() {
           data={items}
           keyExtractor={item => item._id}
           renderItem={renderItem}
-          contentContainerStyle={styles.list}
+          extraData={busyId}
+          ItemSeparatorComponent={RowSeparator}
+          contentContainerStyle={listStyles.contentNoFab}
+          keyboardShouldPersistTaps="handled"
           refreshControl={
-            <RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={Colors.primary} />
+            <RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />
           }
           onEndReached={list.loadMore}
           onEndReachedThreshold={0.3}
           ListHeaderComponent={list.error ? <ErrorBanner message={list.error} onRetry={list.reload} /> : null}
           ListEmptyComponent={
-            <View style={styles.centered}>
-              <Ionicons name="phone-portrait-outline" size={48} color={Colors.border} />
-              <Text style={styles.emptyText}>
-                {debouncedSearch
-                  ? 'No transactions match your search'
-                  : filter === 'unmatched' ? 'No pending transactions' : 'No transactions found'}
-              </Text>
-            </View>
+            <EmptyState
+              icon="phone-portrait-outline"
+              title={debouncedSearch
+                ? 'No matching transactions'
+                : filter === 'unmatched' ? 'No pending transactions' : 'No transactions found'}
+              message={debouncedSearch ? 'Nothing matches this search.' : 'M-Pesa payments received will appear here.'}
+            />
           }
-          ListFooterComponent={
-            list.loadingMore ? (
-              <View style={{ padding: 20, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color={Colors.primary} />
-              </View>
-            ) : null
-          }
+          ListFooterComponent={<LoadingFooter visible={list.loadingMore} />}
         />
       )}
 
-      {/* Assign Tenant Modal */}
+      {/* Assign tenant sheet */}
       <Modal
         visible={!!assignTarget}
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={closeAssign}
       >
-        <SafeAreaView style={{ flex: 1, backgroundColor: Colors.background }}>
+        <SafeAreaView style={styles.modal}>
           <View style={styles.modalHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.modalTitle}>Assign to Tenant</Text>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.modalTitle}>Assign to tenant</Text>
               {assignTarget ? (
                 <Text style={styles.modalSub}>
                   {fmtKES(assignTarget.amount)} · {assignTarget.transactionCode}
                 </Text>
               ) : null}
             </View>
-            <TouchableOpacity onPress={closeAssign} hitSlop={8} disabled={assigning}>
-              <Ionicons name="close" size={24} color={Colors.text} />
-            </TouchableOpacity>
+            {!assigning ? <IconButton icon="close" label="Close" onPress={closeAssign} /> : null}
           </View>
 
           {assignTarget && (assignTarget.accountReference || assignTarget.billRefNumber) ? (
-            <View style={styles.refNotice}>
-              <Ionicons name="alert-circle-outline" size={14} color={Colors.warning} />
-              <Text style={styles.refNoticeText}>
-                Payer typed “{assignTarget.accountReference || assignTarget.billRefNumber}” as the reference. Search to find the right tenant.
-              </Text>
+            <View style={styles.modalNotice}>
+              <Notice
+                tone="warning"
+                icon="alert-circle-outline"
+                text={`Payer typed “${assignTarget.accountReference || assignTarget.billRefNumber}” as the reference. Search to find the right tenant.`}
+              />
             </View>
           ) : null}
 
-          <View style={styles.modalSearch}>
-            <View style={styles.searchBox}>
-              <Ionicons name="search-outline" size={16} color={Colors.textMuted} />
+          <View style={styles.modalSearchRow}>
+            <View style={styles.modalSearch}>
+              <Ionicons name="search" size={16} color={theme.color.textFaint} />
               <TextInput
-                style={styles.searchInput}
+                style={styles.modalSearchInput}
                 placeholder="Tenant name, code, phone or ID"
-                placeholderTextColor={Colors.textMuted}
+                placeholderTextColor={theme.color.placeholder}
                 value={tenantSearch}
                 onChangeText={setTenantSearch}
                 autoCorrect={false}
                 autoFocus
               />
-              {tenantSearching && <ActivityIndicator size="small" color={Colors.primary} />}
+              {tenantSearching ? <ActivityIndicator size="small" color={theme.color.primary} /> : null}
             </View>
           </View>
 
           {assigning ? (
             <View style={styles.centered}>
               <MilikLoader size="small" />
-              <Text style={{ color: Colors.textMuted, marginTop: 12 }}>Assigning...</Text>
+              <Text style={styles.assigningText}>Assigning…</Text>
             </View>
           ) : (
             <FlatList
               data={tenantResults}
               keyExtractor={item => item._id}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ padding: 16, gap: 8 }}
+              ItemSeparatorComponent={RowSeparator}
+              contentContainerStyle={listStyles.contentNoFab}
               renderItem={({ item }: { item: TenantOption }) => {
                 const inactive = !!item.status && INACTIVE_TENANT.includes(item.status);
+                const sub = [tenantUnit(item), item.phone].filter(Boolean).join(' · ');
                 return (
-                  <TouchableOpacity style={styles.tenantOption} onPress={() => confirmAssign(item)} activeOpacity={0.75}>
-                    <View style={styles.tenantOptionAvatar}>
-                      <Text style={styles.tenantOptionAvatarText}>{(item.name || '?').charAt(0).toUpperCase()}</Text>
+                  <Pressable
+                    style={({ pressed }) => [styles.tenantRow, pressed && styles.tenantRowPressed]}
+                    onPress={() => confirmAssign(item)}
+                    accessibilityRole="button"
+                  >
+                    <View style={styles.avatar}>
+                      <Text style={styles.avatarText}>{(item.name || '?').charAt(0).toUpperCase()}</Text>
                     </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={styles.tenantOptionName} numberOfLines={1}>
+                    <View style={styles.rowMain}>
+                      <Text style={styles.title} numberOfLines={1}>
                         {item.name}{item.tenantCode ? `  ·  ${item.tenantCode}` : ''}
                       </Text>
-                      {tenantUnit(item) || item.phone ? (
-                        <Text style={styles.tenantOptionMeta} numberOfLines={1}>
-                          {[tenantUnit(item), item.phone].filter(Boolean).join(' · ')}
-                        </Text>
-                      ) : null}
-                      {inactive ? (
-                        <Text style={[styles.tenantOptionMeta, { color: Colors.danger, fontWeight: '700' }]}>
-                          {item.status?.replace('_', ' ').toUpperCase()}
-                        </Text>
-                      ) : null}
+                      {sub ? <Text style={styles.sub} numberOfLines={1}>{sub}</Text> : null}
                     </View>
-                    <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
-                  </TouchableOpacity>
+                    {inactive ? (
+                      <StatusPill size="sm" label={(item.status ?? '').replace('_', ' ').replace(/^\w/, ch => ch.toUpperCase())} tone="danger" />
+                    ) : null}
+                    <Ionicons name="chevron-forward" size={16} color={theme.color.textFaint} />
+                  </Pressable>
                 );
               }}
               ListEmptyComponent={
                 tenantSearching ? null : (
-                  <View style={{ padding: 32, alignItems: 'center', gap: 8 }}>
-                    <Ionicons name="people-outline" size={40} color={Colors.border} />
-                    <Text style={{ color: Colors.textMuted, textAlign: 'center' }}>
-                      {tenantError
-                        ? tenantError
-                        : tenantSearch.trim().length < 2
-                          ? 'Type at least 2 characters to search tenants'
-                          : 'No tenants found'}
-                    </Text>
-                  </View>
+                  <EmptyState
+                    icon="people-outline"
+                    title={tenantError ? 'Search failed' : tenantSearch.trim().length < 2 ? 'Search tenants' : 'No tenants found'}
+                    message={tenantError
+                      ? tenantError
+                      : tenantSearch.trim().length < 2
+                        ? 'Type at least 2 characters to search tenants.'
+                        : 'Try a different name, code or phone.'}
+                  />
                 )
               }
             />
           )}
         </SafeAreaView>
       </Modal>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 // ── Styles ────────────────────────────────────────────────────────────────────
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:      { flex: 1, backgroundColor: Colors.background },
-  centered:  { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyText: { fontSize: 15, color: Colors.textMuted },
-  list:      { paddingBottom: 40 },
+  item:     { backgroundColor: color.surface, paddingHorizontal: space.lg, paddingVertical: 11, gap: 6 },
+  row:      { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  rowMain:  { flex: 1, minWidth: 0, gap: 1 },
+  overline: { fontSize: 10.5, fontWeight: '700', color: color.textFaint, letterSpacing: 0.4 },
+  title:    { fontSize: 14.5, fontWeight: '600', color: color.text },
+  sub:      { fontSize: 12.5, color: color.textMuted },
+  rowRight: { alignItems: 'flex-end', gap: 5 },
+  amount:   { fontSize: 14.5, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
 
-  // Summary strip
-  summaryStrip: {
-    flexDirection: 'row', backgroundColor: Colors.primary,
-  },
-  summaryCell: {
-    flex: 1, alignItems: 'center', paddingVertical: 14,
-  },
-  summaryCellBorder: { borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.15)' },
-  summaryCount: { fontSize: 20, fontWeight: '900', color: Colors.white },
-  summaryLabel: { fontSize: 9, fontWeight: '700', letterSpacing: 0.8, color: 'rgba(255,255,255,0.65)', marginTop: 2 },
+  infoRow:  { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  infoText: { flex: 1, fontSize: 12.5, fontWeight: '600', color: color.text },
 
-  // Search + tabs
-  searchRow: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 },
-  searchBox: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border,
-    paddingHorizontal: 12, height: 42,
-  },
-  searchInput: { flex: 1, fontSize: 14, color: Colors.text },
-  tabs: { flexDirection: 'row', paddingHorizontal: 16, paddingBottom: 10, gap: 6 },
-  tab: {
-    paddingHorizontal: 12, paddingVertical: 6,
-    borderRadius: 20, backgroundColor: Colors.white,
-    borderWidth: 1, borderColor: Colors.border,
-  },
-  tabActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  tabText:       { fontSize: 11, fontWeight: '600', color: Colors.textSecondary },
-  tabTextActive: { color: Colors.white },
+  footer:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, minHeight: 36 },
+  meta:       { flex: 1, fontSize: 11.5, color: color.textFaint },
+  footerBtns: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
 
-  // Card
-  card: {
-    marginHorizontal: 16, marginBottom: 10,
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border,
-    padding: 14, gap: 8,
-  },
-  cardTop:   { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  statusDot: { width: 8, height: 8, borderRadius: 4, marginTop: 5 },
-  txCode:    { fontSize: 14, fontWeight: '800', color: Colors.text },
-  payer:     { fontSize: 13, fontWeight: '600', color: Colors.text },
-  meta:      { fontSize: 11, color: Colors.textMuted },
-  amount:    { fontSize: 16, fontWeight: '900', color: Colors.text },
+  modal:            { flex: 1, backgroundColor: color.background },
+  modalHeader:      { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md, backgroundColor: color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
+  modalTitle:       { fontSize: 17, fontWeight: '700', color: color.text },
+  modalSub:         { fontSize: 12.5, color: color.textMuted, fontVariant: ['tabular-nums'] },
+  modalNotice:      { paddingHorizontal: space.lg, paddingTop: space.md },
+  modalSearchRow:   { paddingHorizontal: space.lg, paddingVertical: space.md },
+  modalSearch:      { height: 40, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md, borderRadius: radius.sm, backgroundColor: color.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: color.border },
+  modalSearchInput: { flex: 1, fontSize: 14, color: color.text, paddingVertical: 0 },
+  centered:         { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.md, paddingTop: 60 },
+  assigningText:    { fontSize: 13, color: color.textMuted },
 
-  badge:     { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
-
-  tenantRow:  { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  tenantText: { fontSize: 12, fontWeight: '600', color: Colors.primary },
-  skipReason: { fontSize: 11, color: Colors.warning },
-
-  actions:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 },
-  date:       { fontSize: 11, color: Colors.textMuted },
-  actionBtns: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  actionBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 10, paddingVertical: 6,
-    borderRadius: 8, borderWidth: 1, borderColor: Colors.border,
-    backgroundColor: Colors.white,
-  },
-  actionBtnPrimary: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  actionBtnText: { fontSize: 12, fontWeight: '700' },
-
-  // Modal
-  modalHeader: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 20, paddingVertical: 14,
-    borderBottomWidth: 1, borderBottomColor: Colors.border,
-  },
-  modalTitle: { fontSize: 17, fontWeight: '800', color: Colors.text },
-  modalSub:   { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-  modalSearch:{ padding: 16 },
-  refNotice: {
-    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
-    paddingHorizontal: 20, paddingVertical: 10,
-    backgroundColor: Colors.warningLight,
-  },
-  refNoticeText: { flex: 1, fontSize: 12, color: Colors.warning, lineHeight: 17 },
-
-  tenantOption: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border, padding: 14,
-  },
-  tenantOptionAvatar: {
-    width: 40, height: 40, borderRadius: 20,
-    backgroundColor: Colors.primaryFaded,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  tenantOptionAvatarText: { fontSize: 18, fontWeight: '800', color: Colors.primary },
-  tenantOptionName:       { fontSize: 14, fontWeight: '700', color: Colors.text },
-  tenantOptionMeta:       { fontSize: 12, color: Colors.textMuted },
+  tenantRow:        { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 11, minHeight: 56, backgroundColor: color.surface },
+  tenantRowPressed: { backgroundColor: color.pressed },
+  avatar:           { width: 34, height: 34, borderRadius: radius.sm, backgroundColor: color.primaryTint, alignItems: 'center', justifyContent: 'center' },
+  avatarText:       { fontSize: 14, fontWeight: '800', color: color.primary },
 });

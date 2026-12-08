@@ -6,8 +6,12 @@ import {
   getPropertyLedgerBalanceSheet,
   getPropertyLedgerJournalEntries,
 } from "../../controllers/propertyController/propertyLedger.js";
+import { scopeRecordParam } from "../../utils/propertyScope.js";
 
 const router = express.Router();
+
+// Property-level access: a property's own ledger is a 404 outside the caller's scope.
+router.param("propertyId", scopeRecordParam(null, "Property", { mode: "self" }));
 
 router.get("/:propertyId/trial-balance",    verifyUser, requireCompanyModule(GL_ACCESS_MODULES), getPropertyLedgerTrialBalance);
 router.get("/:propertyId/income-statement", verifyUser, requireCompanyModule(GL_ACCESS_MODULES), getPropertyLedgerIncomeStatement);

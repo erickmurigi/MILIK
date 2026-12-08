@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import { Screen, Section, StatStrip, KeyValue, EmptyState, ErrorState, theme } from '../../../../components/milik';
 import { fmtKES } from '../../../../utils/pmsFormat';
-import { SBG, SC, saleError } from '../../../../utils/sales';
+import { saleError } from '../../../../utils/sales';
 
 type Month = { month: number; deals: number; commissionEarned: number; vat: number; received: number; wht: number; cleared: number; writtenOff: number };
 type Resp = { year: number; months: Month[]; totals: Record<string, number> };
@@ -40,68 +40,68 @@ export default function CommissionEarnedVsReceivedScreen() {
 
   useEffect(() => { load('initial'); }, [load]);
 
-  if (loading && !resp && !error) {
-    return <SafeAreaView style={styles.safe} edges={['bottom']}><MilikLoader fullscreen /></SafeAreaView>;
-  }
+  if (loading && !resp && !error) return <MilikLoader fullscreen />;
 
   const months = resp?.months ?? [];
   const totals = resp?.totals ?? {};
+  const active = months.filter(m => m.deals > 0 || m.commissionEarned || m.received || m.writtenOff);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <View style={styles.yearRow}>
-        <TouchableOpacity style={styles.yearBtn} onPress={() => setYear(y => y - 1)}><Ionicons name="chevron-back" size={18} color={SC} /></TouchableOpacity>
-        <Text style={styles.yearTxt}>{year}</Text>
-        <TouchableOpacity style={styles.yearBtn} onPress={() => setYear(y => y + 1)}><Ionicons name="chevron-forward" size={18} color={SC} /></TouchableOpacity>
-      </View>
+    <Screen>
+      <PeriodStepper label={String(year)} unit="year" onPrev={() => setYear(y => y - 1)} onNext={() => setYear(y => y + 1)} />
       <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={SC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
-        {error ? <ErrorBanner message={error} onRetry={() => load('initial')} /> : null}
+        {error && resp ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load('initial')} /></View> : null}
         {!resp && error ? <ErrorState message={error} onRetry={() => load('initial')} /> : (
           <>
-            <View style={styles.summary}>
-              <View style={styles.summaryRow}><Text style={styles.summaryLbl}>Earned</Text><Text style={styles.summaryVal}>{fmtKES(totals.commissionEarned)}</Text></View>
-              <View style={styles.summaryRow}><Text style={styles.summaryLbl}>Received</Text><Text style={[styles.summaryVal, { color: '#065F46' }]}>{fmtKES(totals.received)}</Text></View>
-              <View style={styles.summaryRow}><Text style={styles.summaryLbl}>Written off</Text><Text style={[styles.summaryVal, { color: '#DC2626' }]}>{fmtKES(totals.writtenOff)}</Text></View>
-            </View>
-            {months.filter(m => m.deals > 0 || m.commissionEarned || m.received || m.writtenOff).map(m => (
-              <View key={m.month} style={styles.card}>
-                <Text style={styles.monthName}>{MONTH_NAMES[m.month - 1]} · {m.deals} deal{m.deals === 1 ? '' : 's'}</Text>
-                <View style={styles.rowLine}><Text style={styles.rowLbl}>Earned</Text><Text style={styles.rowVal}>{fmtKES(m.commissionEarned)}</Text></View>
-                <View style={styles.rowLine}><Text style={styles.rowLbl}>Received (net)</Text><Text style={[styles.rowVal, { color: '#065F46' }]}>{fmtKES(m.cleared)}</Text></View>
-                {m.writtenOff > 0 ? <View style={styles.rowLine}><Text style={styles.rowLbl}>Written off</Text><Text style={[styles.rowVal, { color: '#DC2626' }]}>{fmtKES(m.writtenOff)}</Text></View> : null}
+            <Section title={`${year} totals`}>
+              <View style={styles.body}>
+                <StatStrip items={[
+                  { label: 'Earned', value: fmtKES(totals.commissionEarned) },
+                  { label: 'Received', value: fmtKES(totals.received), tone: 'success' },
+                  { label: 'Written off', value: fmtKES(totals.writtenOff), tone: totals.writtenOff ? 'danger' : undefined },
+                ]} />
               </View>
+            </Section>
+
+            {active.length === 0 ? (
+              <EmptyState icon="bar-chart-outline" title={`No activity in ${year}`} />
+            ) : active.map(m => (
+              <Section key={m.month} title={`${MONTH_NAMES[m.month - 1]} · ${m.deals} deal${m.deals === 1 ? '' : 's'}`}>
+                <KeyValue label="Earned" value={fmtKES(m.commissionEarned)} />
+                <KeyValue label="Received (net)" value={fmtKES(m.cleared)} tone="success" last={!(m.writtenOff > 0)} />
+                {m.writtenOff > 0 ? <KeyValue label="Written off" value={fmtKES(m.writtenOff)} tone="danger" last /> : null}
+              </Section>
             ))}
-            {months.every(m => !m.deals && !m.commissionEarned && !m.received && !m.writtenOff) ? (
-              <View style={styles.emptyWrap}>
-                <Ionicons name="bar-chart-outline" size={48} color="#CBD5E1" />
-                <Text style={styles.emptyTxt}>No activity in {year}</Text>
-              </View>
-            ) : null}
           </>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+/** Previous / next stepper for a year or month label. */
+function PeriodStepper({ label, onPrev, onNext, unit }: { label: string; onPrev: () => void; onNext: () => void; unit: string }) {
+  return (
+    <View style={styles.stepper}>
+      <Pressable hitSlop={8} style={styles.stepBtn} onPress={onPrev} accessibilityRole="button" accessibilityLabel={`Previous ${unit}`}>
+        <Ionicons name="chevron-back" size={18} color={theme.color.primary} />
+      </Pressable>
+      <Text style={styles.stepTxt}>{label}</Text>
+      <Pressable hitSlop={8} style={styles.stepBtn} onPress={onNext} accessibilityRole="button" accessibilityLabel={`Next ${unit}`}>
+        <Ionicons name="chevron-forward" size={18} color={theme.color.primary} />
+      </Pressable>
+    </View>
+  );
+}
+
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: SBG },
-  yearRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20, paddingVertical: 10, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
-  yearBtn: { padding: 6 },
-  yearTxt: { fontSize: 16, fontWeight: '800', color: '#0F172A', minWidth: 60, textAlign: 'center' },
-  scroll: { padding: 16, gap: 10, paddingBottom: 40 },
-  summary: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14, gap: 6 },
-  summaryRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  summaryLbl: { fontSize: 12, color: '#64748B', fontWeight: '600' },
-  summaryVal: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
-  card: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14, gap: 6 },
-  monthName: { fontSize: 13, fontWeight: '800', color: '#0F172A', marginBottom: 2 },
-  rowLine: { flexDirection: 'row', justifyContent: 'space-between' },
-  rowLbl: { fontSize: 12, color: '#64748B' },
-  rowVal: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
-  emptyWrap: { alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyTxt: { fontSize: 15, color: '#94A3B8', textAlign: 'center' },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:   { paddingVertical: space.md },
+  stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.md, height: 48, backgroundColor: color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
+  stepBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  stepTxt: { fontSize: 15, fontWeight: '700', color: color.text, minWidth: 96, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });

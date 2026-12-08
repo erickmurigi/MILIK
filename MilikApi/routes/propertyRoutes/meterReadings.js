@@ -11,8 +11,16 @@ import {
   billMeterReading,
   billMeterReadingsBatch,
 } from "../../controllers/propertyController/meterReadings.js";
+import MeterReading from "../../models/MeterReading.js";
+import { scopeRecordParam, scopeWrites, enforceBodyIdsScope } from "../../utils/propertyScope.js";
 
 const router = express.Router();
+
+// Property-level access: readings on properties outside the caller's scope are a 404; writes and
+// batch actions may only touch in-scope readings/units/tenants.
+router.param("id", scopeRecordParam(MeterReading, "Meter reading"));
+router.use(scopeWrites);
+router.use(enforceBodyIdsScope(MeterReading, ["readingIds"], "Meter reading"));
 const can = (action) => requireCompanyPermission("meterReadings", action, "propertyManagement");
 // Only view/create are real, separately-grantable rights for this resource (see accessMatrix.js) —
 // editing/deleting/voiding/billing a reading is treated as part of the same "record readings"

@@ -3,7 +3,7 @@ import Inspection from "../../models/Inspection.js";
 import SequenceCounter from "../../models/SequenceCounter.js";
 import { getPmsBillingSettings } from "../../utils/sequenceService.js";
 import { emitToCompany } from "../../utils/socketManager.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope, propertyScopeMatch } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { createError } from "../../utils/error.js";
 import { uploadBufferToCloudinary, destroyCloudinaryAsset, publicIdFromCloudinaryUrl } from "../../utils/cloudinaryUpload.js";
@@ -80,7 +80,7 @@ export const getInspections = async (req, res, next) => {
       ];
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       if (filter.property) {
         const foSet = new Set(foPropertyIds.map(String));
@@ -132,7 +132,7 @@ export const getInspection = async (req, res, next) => {
       return next(createError(404, "Inspection not found"));
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foSet = new Set(foPropertyIds.map(String));
       const propId = inspection.property?._id || inspection.property;
@@ -268,7 +268,7 @@ export const getInspectionStats = async (req, res, next) => {
     }
     const businessObjectId = new mongoose.Types.ObjectId(String(business));
     const [summary] = await Inspection.aggregate([
-      { $match: { business: businessObjectId } },
+      { $match: { business: businessObjectId, ...propertyScopeMatch(await getPropertyScope(req)) } },
       {
         $group: {
           _id: null,

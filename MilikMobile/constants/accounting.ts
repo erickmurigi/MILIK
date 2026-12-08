@@ -2,15 +2,16 @@
 // and detail screens for vouchers/requisitions can't drift into inconsistent status labels again
 // (they had before: see the Accounting Module Improvement Plan, Phase 1).
 
-export type StatusCfg = { bg: string; color: string; label: string };
+export type { StatusCfg } from './theme';
+import { statusCfg, type StatusCfg } from './theme';
 
 // --- Payment Vouchers -------------------------------------------------------------------------
 // Mirrors PaymentVoucherSchema.status in MilikApi/models/PaymentVoucher.js exactly.
 export const VOUCHER_STATUS_CFG: Record<string, StatusCfg> = {
-  draft:    { bg: '#F1F5F9', color: '#64748B', label: 'Draft'    },
-  approved: { bg: '#EDE9FE', color: '#7C3AED', label: 'Approved' },
-  paid:     { bg: '#D1FAE5', color: '#065F46', label: 'Paid'     },
-  reversed: { bg: '#FEE2E2', color: '#DC2626', label: 'Reversed' },
+  draft:    statusCfg('neutral', 'Draft'),
+  approved: statusCfg('brand', 'Approved'),
+  paid:     statusCfg('success', 'Paid'),
+  reversed: statusCfg('danger', 'Reversed'),
 };
 
 // Mirrors PAYMENT_METHODS in MilikApi/controllers/propertyController/paymentVoucher.js.
@@ -51,12 +52,12 @@ export const VOUCHER_CATEGORY_IS_CONTROL = new Set(['landlord_maintenance', 'lan
 // --- Expense Requisitions ----------------------------------------------------------------------
 // Mirrors VALID_STATUSES in MilikApi/controllers/propertyController/expenseRequisition.js.
 export const REQUISITION_STATUS_CFG: Record<string, StatusCfg> = {
-  draft:     { bg: '#F1F5F9', color: '#64748B', label: 'Draft'     },
-  submitted: { bg: '#FEF3C7', color: '#D97706', label: 'Submitted' },
-  approved:  { bg: '#D1FAE5', color: '#065F46', label: 'Approved'  },
-  rejected:  { bg: '#FEE2E2', color: '#DC2626', label: 'Rejected'  },
-  converted: { bg: '#EDE9FE', color: '#7C3AED', label: 'Converted' },
-  cancelled: { bg: '#F1F5F9', color: '#94A3B8', label: 'Cancelled' },
+  draft:     statusCfg('neutral', 'Draft'),
+  submitted: statusCfg('warning', 'Submitted'),
+  approved:  statusCfg('success', 'Approved'),
+  rejected:  statusCfg('danger', 'Rejected'),
+  converted: statusCfg('brand', 'Converted'),
+  cancelled: statusCfg('neutral', 'Cancelled'),
 };
 
 // Mirrors ExpenseRequisitionSchema.category (models/ExpenseRequisition.js).
@@ -73,8 +74,8 @@ export const REQUISITION_CATEGORY_OPTIONS = [
 
 // Mirrors ExpenseRequisitionSchema.priority.
 export const REQUISITION_PRIORITY_OPTIONS = [
-  { key: 'low',    label: 'Low',    color: '#64748B' },
-  { key: 'normal', label: 'Normal', color: '#0D9488' },
-  { key: 'high',   label: 'High',   color: '#D97706' },
-  { key: 'urgent', label: 'Urgent', color: '#DC2626' },
+  { key: 'low',    label: 'Low',    color: '#64748B', tone: 'neutral' },
+  { key: 'normal', label: 'Normal', color: '#1D4ED8', tone: 'info'    },
+  { key: 'high',   label: 'High',   color: '#B45309', tone: 'warning' },
+  { key: 'urgent', label: 'Urgent', color: '#B91C1C', tone: 'danger'  },
 ] as const;

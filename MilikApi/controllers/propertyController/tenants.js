@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { round2 } from "../../utils/math.js";
 import { getPmsBillingSettings } from "../../utils/sequenceService.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope } from "../../utils/propertyScope.js";
 import Tenant from "../../models/Tenant.js";
 import Unit from "../../models/Unit.js";
 import Property from "../../models/Property.js";
@@ -1222,7 +1222,7 @@ export const getTenants = async (req, res, next) => {
     const [unitDoc, propertyUnits, foPropertyIds, searchUnitIds] = await Promise.all([
       unit ? Unit.findOne({ _id: unit, business: businessId }).select("_id").lean() : null,
       byProperty ? Unit.find({ property: propertyId, business: businessId }).select("_id").limit(5000).lean() : null,
-      getFieldOfficerPropertyIds(req),
+      getPropertyScope(req),
       search ? matchUnitIds(businessId, search) : null,
     ]);
 
@@ -1439,7 +1439,7 @@ export const getTenant = async (req, res, next) => {
       return next(createError(404, "Tenant not found"));
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foSet = new Set(foPropertyIds.map(String));
       // unit.property is already populated in the query above — use it directly
@@ -2079,7 +2079,7 @@ export const getTenantPayments = async (req, res, next) => {
       return next(createError(access.status, access.message));
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foSet = new Set(foPropertyIds.map(String));
       const unitDoc = tenant.unit ? await Unit.findById(tenant.unit, { property: 1 }).lean() : null;
@@ -2129,7 +2129,7 @@ export const getTenantBalance = async (req, res, next) => {
       return next(createError(access.status, access.message));
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foSet = new Set(foPropertyIds.map(String));
       const unitDoc = tenant.unit ? await Unit.findById(tenant.unit, { property: 1 }).lean() : null;
@@ -2188,7 +2188,7 @@ export const getTenantStatementBundle = async (req, res, next) => {
     const tenantBase = await Tenant.findOne(filter).select("_id business unit").lean();
     if (!tenantBase) return next(createError(404, "Tenant not found"));
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foSet = new Set(foPropertyIds.map(String));
       const unitDoc = tenantBase.unit ? await Unit.findById(tenantBase.unit, { property: 1 }).lean() : null;

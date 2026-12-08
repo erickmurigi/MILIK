@@ -33,7 +33,7 @@ const WORK = [
 
 const MODULE_LABELS = {
   propertyManagement: "Property Mgmt", accounts: "Accounts", propertySale: "Property Sales", carwash: "Car Wash",
-  hr: "HR & Payroll", inventory: "Inventory", pos: "POS", clients: "Contract Mgmt", general: "General",
+  hr: "HR & Payroll", inventory: "Inventory", pos: "POS", clients: "Contract Mgmt", legal: "Legal", general: "General",
 };
 const TRACKED_MODULES = Object.keys(MODULE_LABELS).filter((k) => k !== "general");
 const PAYING_PLANS = new Set(["subscription", "perpetual"]);

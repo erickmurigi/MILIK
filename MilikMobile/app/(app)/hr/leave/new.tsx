@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Alert,
-  Modal, FlatList, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, Pressable, Alert, Modal, FlatList, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { DateField } from '../../../../components/ui/DateField';
+import {
+  Screen, Section, TextField, FieldRow, FieldLabel, FormFooter, Button, IconButton, Notice, SearchBar, ListRow, RowSeparator,
+  EmptyState, ErrorState, LoadingFooter, formStyles, listStyles, theme, tones,
+} from '../../../../components/milik';
 import { useDebounced, usePmsList } from '../../../../hooks/usePmsList';
 import { todayISO } from '../../../../utils/pmsFormat';
 import {
-  HC, employeesOf, hrError, initialsOf, leaveRequestBody, leaveTypesOf, personName, refLabel, workingDays,
+  employeesOf, hrError, leaveRequestBody, leaveTypesOf, personName, refLabel, workingDays,
   type HrEmployee, type LeaveType,
 } from '../../../../utils/hr';
 
@@ -75,9 +78,9 @@ export default function NewLeaveScreen() {
 
   const submit = async () => {
     if (submittingRef.current) return;
-    if (!employee)        { Alert.alert('Required', 'Select an employee.'); return; }
-    if (!leaveType)       { Alert.alert('Required', 'Select a leave type.'); return; }
-    if (!startDate || !endDate) { Alert.alert('Required', 'Choose the start and end dates.'); return; }
+    if (!employee)        { Alert.alert('Employee needed', 'Select an employee.'); return; }
+    if (!leaveType)       { Alert.alert('Leave type needed', 'Select a leave type.'); return; }
+    if (!startDate || !endDate) { Alert.alert('Dates needed', 'Choose the start and end dates.'); return; }
     if (days <= 0)        { Alert.alert('Invalid dates', 'The end date must be on or after the start date.'); return; }
 
     const send = async () => {
@@ -95,7 +98,7 @@ export default function NewLeaveScreen() {
           [{ text: 'OK', onPress: () => router.back() }],
         );
       } catch (err) {
-        Alert.alert('Could not submit', hrError(err, 'Failed to submit the leave application.'));
+        Alert.alert('Not saved', hrError(err, 'Failed to submit the leave application.'));
       } finally { submittingRef.current = false; setSubmitting(false); }
     };
 
@@ -112,98 +115,75 @@ export default function NewLeaveScreen() {
 
   return (
     <>
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>EMPLOYEE <Text style={{ color: '#DC2626' }}>*</Text></Text>
-              <TouchableOpacity style={styles.pickerBtn} onPress={() => setPickerMode('employee')}>
-                <Ionicons name="person-outline" size={15} color={employee ? HC : '#94A3B8'} />
-                <Text style={[styles.pickerBtnTxt, employee && { color: '#0F172A' }]} numberOfLines={1}>
-                  {employee ? `${personName(employee)}${employee.employeeNumber ? `  ·  ${employee.employeeNumber}` : ''}` : 'Select employee...'}
-                </Text>
-                <Ionicons name="chevron-down" size={15} color="#94A3B8" />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>LEAVE TYPE <Text style={{ color: '#DC2626' }}>*</Text></Text>
-              <TouchableOpacity style={styles.pickerBtn} onPress={() => setPickerMode('leaveType')}>
-                <Ionicons name="calendar-outline" size={15} color={leaveType ? HC : '#94A3B8'} />
-                <Text style={[styles.pickerBtnTxt, leaveType && { color: '#0F172A' }]} numberOfLines={1}>
-                  {leaveType ? leaveType.name : 'Select leave type...'}
-                </Text>
-                <Ionicons name="chevron-down" size={15} color="#94A3B8" />
-              </TouchableOpacity>
-              {balance ? (
-                <View style={[styles.balanceBox, overdrawn && styles.balanceBoxWarn]}>
-                  <Ionicons name="information-circle-outline" size={15} color={overdrawn ? '#B45309' : HC} />
-                  <Text style={[styles.balanceTxt, overdrawn && { color: '#B45309' }]}>
-                    {dayLabel(balance.remaining)} left of {dayLabel(balance.entitlement)} this year
-                    {balance.pending > 0 ? ` (${dayLabel(balance.pending)} pending)` : ''}
-                  </Text>
+          <ScrollView contentContainerStyle={formStyles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <Section title="Who and what">
+              <View style={styles.body}>
+                <View style={{ gap: space.xs }}>
+                  <FieldLabel label="Employee" required />
+                  <PickerButton
+                    icon="person-outline"
+                    filled={!!employee}
+                    text={employee ? `${personName(employee)}${employee.employeeNumber ? ` · ${employee.employeeNumber}` : ''}` : 'Select employee'}
+                    onPress={() => setPickerMode('employee')}
+                  />
                 </View>
-              ) : null}
-            </View>
-
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>DATES <Text style={{ color: '#DC2626' }}>*</Text></Text>
-              <DateField key={`s-${startDate}`} label="START DATE" value={startDate} onChange={onStart} required />
-              <DateField key={`e-${endDate}`} label="END DATE" value={endDate} onChange={setEndDate} required />
-              {days > 0 ? (
-                <View style={styles.daysBanner}>
-                  <Ionicons name="moon-outline" size={14} color={HC} />
-                  <Text style={styles.daysBannerTxt}>{dayLabel(days)} of leave (Mon–Fri)</Text>
+                <View style={{ gap: space.xs }}>
+                  <FieldLabel label="Leave type" required />
+                  <PickerButton
+                    icon="calendar-outline"
+                    filled={!!leaveType}
+                    text={leaveType ? leaveType.name : 'Select leave type'}
+                    onPress={() => setPickerMode('leaveType')}
+                  />
                 </View>
-              ) : (
-                <Text style={styles.invalid}>The end date must be on or after the start date.</Text>
-              )}
-            </View>
+                {balance ? (
+                  <Notice
+                    tone={overdrawn ? 'warning' : 'info'}
+                    icon="information-circle-outline"
+                    text={`${dayLabel(balance.remaining)} left of ${dayLabel(balance.entitlement)} this year${balance.pending > 0 ? ` (${dayLabel(balance.pending)} pending)` : ''}`}
+                  />
+                ) : null}
+              </View>
+            </Section>
 
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>REASON (OPTIONAL)</Text>
-              <TextInput
-                style={[styles.input, styles.textarea]}
-                value={reason}
-                onChangeText={setReason}
-                placeholder="Reason for leave..."
-                placeholderTextColor="#94A3B8"
-                multiline
-                numberOfLines={3}
-                textAlignVertical="top"
-                maxLength={500}
-              />
-            </View>
+            <Section title="Dates" right={days > 0 ? <Text style={styles.days}>{dayLabel(days)} · Mon–Fri</Text> : undefined}>
+              <View style={styles.body}>
+                <FieldRow>
+                  <View style={{ flex: 1 }}><DateField key={`s-${startDate}`} label="Start date" value={startDate} onChange={onStart} required /></View>
+                  <View style={{ flex: 1 }}><DateField key={`e-${endDate}`} label="End date" value={endDate} onChange={setEndDate} required /></View>
+                </FieldRow>
+                {days <= 0 ? <Text style={styles.invalid}>The end date must be on or after the start date.</Text> : null}
+              </View>
+            </Section>
+
+            <Section title="Reason">
+              <View style={styles.body}>
+                <TextField value={reason} onChangeText={setReason} placeholder="Reason for leave (optional)" multiline maxLength={500} />
+              </View>
+            </Section>
           </ScrollView>
 
-          <View style={styles.footer}>
-            <TouchableOpacity
-              style={[styles.submitBtn, (submitting || days <= 0) && { opacity: 0.6 }]}
+          <FormFooter>
+            <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+            <Button
+              title={days > 0 ? `Submit · ${dayLabel(days)}` : 'Submit'}
+              icon="send-outline"
+              flex
+              loading={submitting}
+              disabled={days <= 0}
               onPress={submit}
-              disabled={submitting || days <= 0}
-              activeOpacity={0.85}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <>
-                  <Ionicons name="send-outline" size={18} color="#fff" />
-                  <Text style={styles.submitTxt}>Submit Application</Text>
-                  {days > 0 ? <Text style={styles.submitSub}>· {dayLabel(days)}</Text> : null}
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
+            />
+          </FormFooter>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </Screen>
 
       <Modal visible={!!pickerMode} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setPickerMode(null)}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }} edges={['top', 'bottom']}>
+        <SafeAreaView style={styles.modal} edges={['top', 'bottom']}>
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>{pickerMode === 'employee' ? 'Select Employee' : 'Select Leave Type'}</Text>
-            <TouchableOpacity onPress={() => setPickerMode(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="close" size={24} color="#475569" />
-            </TouchableOpacity>
+            <Text style={[theme.type.title, { flex: 1 }]}>{pickerMode === 'employee' ? 'Select employee' : 'Select leave type'}</Text>
+            <IconButton icon="close" label="Close" onPress={() => setPickerMode(null)} />
           </View>
 
           {pickerMode === 'employee' ? (
@@ -212,35 +192,45 @@ export default function NewLeaveScreen() {
             <FlatList
               data={leaveTypes}
               keyExtractor={t => t._id}
-              contentContainerStyle={{ padding: 16, gap: 6 }}
+              ItemSeparatorComponent={RowSeparator}
+              contentContainerStyle={listStyles.contentNoFab}
               ListEmptyComponent={
-                typesLoading ? <View style={styles.centered}><ActivityIndicator color={HC} /></View> : (
-                  <View style={styles.centered}>
-                    <Ionicons name={typesError ? 'cloud-offline-outline' : 'calendar-outline'} size={32} color="#CBD5E1" />
-                    <Text style={styles.emptyPick}>{typesError ?? 'No active leave types. Add them on the web under HR > Leave Types.'}</Text>
-                    {typesError ? (
-                      <TouchableOpacity onPress={loadTypes}><Text style={styles.retry}>Try again</Text></TouchableOpacity>
-                    ) : null}
-                  </View>
+                typesLoading ? <LoadingFooter visible /> : typesError ? (
+                  <ErrorState message={typesError} onRetry={loadTypes} />
+                ) : (
+                  <EmptyState icon="calendar-outline" title="No leave types" message="Add them on the web under HR > Leave types." />
                 )
               }
               renderItem={({ item: lt }) => (
-                <TouchableOpacity style={styles.rowItem} onPress={() => { setLeaveType(lt); setPickerMode(null); }}>
-                  <Ionicons name="calendar-outline" size={16} color={HC} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.rowItemTxt}>{lt.name}</Text>
-                    <Text style={styles.rowItemSub}>
-                      {lt.daysPerYear ? `${lt.daysPerYear} days a year` : 'No yearly limit'}{lt.isPaid === false ? ' · Unpaid' : ''}
-                      {lt.requiresApproval === false ? ' · No approval needed' : ''}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
+                <ListRow
+                  leadingIcon="calendar-outline"
+                  title={lt.name}
+                  subtitle={[
+                    lt.daysPerYear ? `${lt.daysPerYear} days a year` : 'No yearly limit',
+                    lt.isPaid === false ? 'Unpaid' : null,
+                    lt.requiresApproval === false ? 'No approval needed' : null,
+                  ].filter(Boolean).join(' · ')}
+                  right={leaveType?._id === lt._id ? <Ionicons name="checkmark" size={16} color={theme.color.primary} /> : undefined}
+                  onPress={() => { setLeaveType(lt); setPickerMode(null); }}
+                />
               )}
             />
           ) : null}
         </SafeAreaView>
       </Modal>
     </>
+  );
+}
+
+/** Field-height button that opens a picker. */
+function PickerButton({ icon, text, filled, onPress }: { icon: string; text: string; filled: boolean; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button"
+      style={({ pressed }) => [styles.picker, pressed && { backgroundColor: theme.color.pressed }]}>
+      <Ionicons name={icon as any} size={16} color={filled ? theme.color.primary : theme.color.textFaint} />
+      <Text style={[styles.pickerTxt, filled && styles.pickerTxtFilled]} numberOfLines={1}>{text}</Text>
+      <Ionicons name="chevron-down" size={16} color={theme.color.textFaint} />
+    </Pressable>
   );
 }
 
@@ -254,88 +244,46 @@ function EmployeePicker({ onPick }: { onPick: (e: HrEmployee) => void }) {
 
   return (
     <>
-      <View style={styles.modalSearch}>
-        <Ionicons name="search-outline" size={16} color="#94A3B8" />
-        <TextInput
-          style={{ flex: 1, fontSize: 15, color: '#0F172A' }}
-          placeholder="Name, number, phone, department..."
-          placeholderTextColor="#94A3B8"
-          value={search}
-          onChangeText={setSearch}
-          autoCorrect={false}
-          autoFocus
-        />
-      </View>
+      <SearchBar value={search} onChangeText={setSearch} placeholder="Name, number, phone, department" />
       <FlatList
         data={rows}
         keyExtractor={e => e._id}
-        contentContainerStyle={{ padding: 16, gap: 6 }}
+        ItemSeparatorComponent={RowSeparator}
+        contentContainerStyle={listStyles.contentNoFab}
         keyboardShouldPersistTaps="handled"
         onEndReached={list.loadMore}
         onEndReachedThreshold={0.3}
         ListEmptyComponent={
-          list.loading ? <View style={styles.centered}><ActivityIndicator color={HC} /></View> : (
-            <View style={styles.centered}>
-              <Ionicons name={list.error ? 'cloud-offline-outline' : 'search-outline'} size={32} color="#CBD5E1" />
-              <Text style={styles.emptyPick}>{list.error ?? 'No employees found'}</Text>
-              {list.error ? <TouchableOpacity onPress={list.retry}><Text style={styles.retry}>Try again</Text></TouchableOpacity> : null}
-            </View>
+          list.loading ? <LoadingFooter visible /> : list.error ? (
+            <ErrorState message={list.error} onRetry={list.retry} />
+          ) : (
+            <EmptyState icon="search-outline" title="No employees found" />
           )
         }
-        ListFooterComponent={list.loadingMore ? <ActivityIndicator color={HC} style={{ padding: 16 }} /> : null}
+        ListFooterComponent={<LoadingFooter visible={list.loadingMore} />}
         renderItem={({ item: e }) => (
-          <TouchableOpacity style={styles.rowItem} onPress={() => onPick(e)}>
-            <View style={[styles.miniAvatar, { backgroundColor: HC + '15' }]}>
-              <Text style={{ fontSize: 11, fontWeight: '900', color: HC }}>{initialsOf(e)}</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.rowItemTxt}>{personName(e)}</Text>
-              {refLabel(e.department) ? <Text style={styles.rowItemSub}>{refLabel(e.department)}</Text> : null}
-            </View>
-            {e.employeeNumber ? <Text style={styles.rowItemCode}>{e.employeeNumber}</Text> : null}
-          </TouchableOpacity>
+          <ListRow
+            overline={e.employeeNumber}
+            title={personName(e)}
+            subtitle={refLabel(e.department) || null}
+            onPress={() => onPick(e)}
+          />
         )}
       />
     </>
   );
 }
 
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#F5F3FF' },
-  scroll: { padding: 16, gap: 20, paddingBottom: 16 },
+  body:    { paddingVertical: space.md, gap: space.md },
+  days:    { fontSize: 12, fontWeight: '700', color: color.primary, fontVariant: ['tabular-nums'] },
+  invalid: { fontSize: 12, fontWeight: '600', color: tones.danger.fg },
 
-  section:      { gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
+  picker:          { flexDirection: 'row', alignItems: 'center', gap: space.sm, height: theme.control.height, paddingHorizontal: space.md, borderWidth: 1, borderColor: color.border, borderRadius: radius.sm, backgroundColor: color.surface },
+  pickerTxt:       { flex: 1, fontSize: 14.5, color: color.placeholder },
+  pickerTxtFilled: { color: color.text, fontWeight: '500' },
 
-  input:    { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A' },
-  textarea: { minHeight: 90, paddingTop: 11 },
-
-  pickerBtn:    { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 12, paddingVertical: 13 },
-  pickerBtnTxt: { flex: 1, fontSize: 14, color: '#94A3B8', fontWeight: '500' },
-
-  balanceBox:     { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: HC + '0D', borderRadius: 10, padding: 10 },
-  balanceBoxWarn: { backgroundColor: '#FFFBEB' },
-  balanceTxt:     { flex: 1, fontSize: 12, fontWeight: '600', color: HC },
-
-  daysBanner:    { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: HC + '10', borderRadius: 10, padding: 12, borderWidth: 1, borderColor: HC + '30' },
-  daysBannerTxt: { fontSize: 14, fontWeight: '700', color: HC },
-  invalid:       { fontSize: 12, fontWeight: '600', color: '#DC2626' },
-
-  footer:    { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16 },
-  submitBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: HC, borderRadius: 14, paddingVertical: 15 },
-  submitTxt: { fontSize: 16, fontWeight: '800', color: '#fff' },
-  submitSub: { fontSize: 12, fontWeight: '600', color: 'rgba(255,255,255,0.65)' },
-
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
-  modalTitle:  { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-  modalSearch: { flexDirection: 'row', alignItems: 'center', gap: 10, margin: 16, marginTop: 12, backgroundColor: '#F8FAFC', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 12, height: 46 },
-
-  centered:   { alignItems: 'center', justifyContent: 'center', gap: 8, paddingTop: 40, paddingHorizontal: 24 },
-  emptyPick:  { color: '#94A3B8', fontSize: 14, textAlign: 'center' },
-  retry:      { color: HC, fontSize: 14, fontWeight: '800' },
-  rowItem:    { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, backgroundColor: '#fff', borderRadius: 10, borderWidth: 1, borderColor: '#F1F5F9' },
-  rowItemCode:{ fontSize: 11, fontWeight: '700', color: '#94A3B8' },
-  rowItemTxt: { fontSize: 14, fontWeight: '600', color: '#0F172A' },
-  rowItemSub: { fontSize: 12, color: '#94A3B8', marginTop: 1 },
-  miniAvatar: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  modal:       { flex: 1, backgroundColor: color.background },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg, paddingRight: space.sm, minHeight: 52, backgroundColor: color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
 });

@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Linking } from 'react-native';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import {
+  Screen, SummaryHeader, Section, StatStrip, KeyValue, ListRow, RowSeparator, ErrorState, theme,
+} from '../../../../components/milik';
 import { fmtKES, fmtDate, apiError } from '../../../../utils/pmsFormat';
-
-const AC = '#064E3B';
 
 type Provider = {
   _id:           string;
@@ -56,140 +54,93 @@ export default function ServiceProviderStatementScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <Stack.Screen options={{ title: 'Creditor Statement' }} />
+      <Screen>
+        <Stack.Screen options={{ title: 'Creditor statement' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (!statement) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <Stack.Screen options={{ title: 'Creditor Statement' }} />
-        <ListErrorState message={error ?? 'Service provider not found'} onRetry={() => load()} />
-      </SafeAreaView>
+      <Screen>
+        <Stack.Screen options={{ title: 'Creditor statement' }} />
+        <ErrorState message={error ?? 'Service provider not found.'} onRetry={() => load()} />
+      </Screen>
     );
   }
 
   const { provider, lines, summary } = statement;
+  const owed = summary.outstanding > 0.009;
+  const dial = (url: string) => Linking.openURL(url).catch(() => {});
 
   return (
-    <>
+    <Screen>
       <Stack.Screen options={{ title: provider.name }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={AC} />}
-        >
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={styles.name}>{provider.name}</Text>
-                <Text style={styles.meta}>
-                  {[provider.providerCode, provider.category].filter(Boolean).join(' · ')}
-                </Text>
-              </View>
-              {!provider.isActive ? (
-                <View style={styles.inactiveBadge}><Text style={styles.inactiveBadgeTxt}>INACTIVE</Text></View>
-              ) : null}
-            </View>
-            {(provider.contactPerson || provider.phone || provider.email) ? (
-              <View style={styles.contactRow}>
-                {provider.contactPerson ? <Text style={styles.contactTxt}>{provider.contactPerson}</Text> : null}
-                {provider.phone ? <Text style={styles.contactTxt}>{provider.phone}</Text> : null}
-                {provider.email ? <Text style={styles.contactTxt}>{provider.email}</Text> : null}
-              </View>
-            ) : null}
-          </View>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
+      >
+        <SummaryHeader
+          overline={provider.providerCode}
+          title={provider.name}
+          subtitle={provider.category || undefined}
+          status={provider.isActive ? undefined : 'Inactive'}
+          statusTone="neutral"
+          amount={fmtKES(summary.outstanding)}
+          amountCaption={owed ? 'outstanding' : 'nothing owed'}
+        />
 
-          <View style={styles.summaryCard}>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Invoiced</Text>
-              <Text style={styles.summaryValue}>{fmtKES(summary.totalInvoiced)}</Text>
-            </View>
-            <View style={[styles.summaryItem, styles.summaryItemBorder]}>
-              <Text style={styles.summaryLabel}>Paid</Text>
-              <Text style={[styles.summaryValue, { color: '#16A34A' }]}>{fmtKES(summary.totalPaid)}</Text>
-            </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Outstanding</Text>
-              <Text style={[styles.summaryValue, { color: summary.outstanding > 0.009 ? '#DC2626' : '#16A34A' }]}>
-                {fmtKES(summary.outstanding)}
-              </Text>
-            </View>
+        <Section title="Account">
+          <View style={styles.body}>
+            <StatStrip items={[
+              { label: 'Invoiced', value: fmtKES(summary.totalInvoiced) },
+              { label: 'Paid', value: fmtKES(summary.totalPaid), tone: 'success' },
+              { label: 'Outstanding', value: fmtKES(summary.outstanding), tone: owed ? 'danger' : 'success' },
+            ]} />
           </View>
+        </Section>
 
-          <Text style={styles.sectionLabel}>TRANSACTIONS</Text>
+        {(provider.contactPerson || provider.phone || provider.email) ? (
+          <Section title="Contact">
+            <KeyValue label="Contact person" value={provider.contactPerson} />
+            <KeyValue label="Phone" value={provider.phone} onPress={provider.phone ? () => dial(`tel:${provider.phone!.replace(/[^\d+]/g, '')}`) : undefined} />
+            <KeyValue label="Email" value={provider.email} onPress={provider.email ? () => dial(`mailto:${provider.email}`) : undefined} last />
+          </Section>
+        ) : null}
+
+        <Section title="Transactions" right={<Text style={styles.count}>{lines.length}</Text>} padded={false}>
           {lines.length === 0 ? (
-            <View style={styles.emptyWrap}>
-              <Ionicons name="receipt-outline" size={40} color="#CBD5E1" />
-              <Text style={styles.emptyTxt}>No invoices or payments recorded yet</Text>
-            </View>
-          ) : (
-            lines.map((l, i) => (
-              <View key={`${l.ref}-${i}`} style={styles.lineCard}>
-                <View style={styles.lineTop}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={styles.lineRef}>{l.ref || '—'}</Text>
-                    {l.description ? <Text style={styles.lineDesc} numberOfLines={2}>{l.description}</Text> : null}
-                  </View>
-                  <Text style={[styles.lineAmount, { color: l.type === 'invoice' ? '#DC2626' : '#16A34A' }]}>
-                    {l.type === 'invoice' ? '+' : '−'} {fmtKES(l.type === 'invoice' ? l.invoiced : l.paid)}
-                  </Text>
-                </View>
-                <View style={styles.lineBottom}>
-                  <Text style={styles.lineDate}>{fmtDate(l.date)}</Text>
-                  <Text style={styles.lineBalance}>Balance: {fmtKES(l.balance)}</Text>
-                </View>
+            <Text style={styles.empty}>No invoices or payments recorded yet.</Text>
+          ) : lines.map((l, i) => {
+            const isInv = l.type === 'invoice';
+            return (
+              <View key={`${l.ref}-${i}`}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow
+                  overline={fmtDate(l.date)}
+                  title={l.ref || '—'}
+                  subtitle={l.description || null}
+                  meta={`Balance ${fmtKES(l.balance)}`}
+                  amount={`${isInv ? '+' : '−'} ${fmtKES(isInv ? l.invoiced : l.paid)}`}
+                  amountTone={isInv ? undefined : 'success'}
+                  status={l.type}
+                  statusLabel={isInv ? 'Invoice' : 'Payment'}
+                  statusTone={isInv ? 'neutral' : 'success'}
+                />
               </View>
-            ))
-          )}
-        </ScrollView>
-      </SafeAreaView>
-    </>
+            );
+          })}
+        </Section>
+      </ScrollView>
+    </Screen>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#F0FDF4' },
-  scroll: { padding: 16, gap: 12, paddingBottom: 40 },
-
-  heroCard: {
-    backgroundColor: '#fff', borderRadius: 18,
-    borderWidth: 1, borderColor: '#E2E8F0', padding: 16, gap: 10,
-  },
-  heroTop: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  name:    { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-  meta:    { fontSize: 12, color: '#94A3B8' },
-  inactiveBadge:    { backgroundColor: '#F1F5F9', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
-  inactiveBadgeTxt: { fontSize: 9, fontWeight: '800', color: '#64748B' },
-  contactRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9', paddingTop: 10 },
-  contactTxt: { fontSize: 12, color: '#475569' },
-
-  summaryCard: {
-    flexDirection: 'row', backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1, borderColor: '#E2E8F0', padding: 14,
-  },
-  summaryItem:       { flex: 1, alignItems: 'center', gap: 4 },
-  summaryItemBorder: { borderLeftWidth: 1, borderRightWidth: 1, borderColor: '#F1F5F9' },
-  summaryLabel: { fontSize: 11, color: '#94A3B8', fontWeight: '600' },
-  summaryValue: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
-
-  sectionLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: '#94A3B8', marginTop: 4 },
-
-  emptyWrap: { alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 40 },
-  emptyTxt:  { fontSize: 13, color: '#94A3B8', textAlign: 'center' },
-
-  lineCard: {
-    backgroundColor: '#fff', borderRadius: 12,
-    borderWidth: 1, borderColor: '#E2E8F0', padding: 12, gap: 8,
-  },
-  lineTop:    { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  lineRef:    { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  lineDesc:   { fontSize: 12, color: '#64748B' },
-  lineAmount: { fontSize: 13, fontWeight: '800' },
-  lineBottom: { flexDirection: 'row', justifyContent: 'space-between' },
-  lineDate:    { fontSize: 11, color: '#94A3B8' },
-  lineBalance: { fontSize: 11, color: '#94A3B8', fontWeight: '600' },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:   { paddingVertical: space.md },
+  count:  { fontSize: 12, color: color.textMuted, fontVariant: ['tabular-nums'] },
+  empty:  { fontSize: 13, color: color.textMuted, textAlign: 'center', paddingVertical: space.xl },
 });

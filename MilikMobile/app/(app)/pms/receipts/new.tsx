@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, TextInput, TouchableOpacity,
+  View, Text, StyleSheet, Pressable,
   ScrollView, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
+import {
+  Screen, Section, KeyValue, TextField, FieldLabel, FormFooter, Button, Notice, ListRow, RowSeparator, theme, tones,
+} from '../../../../components/milik';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { DateField } from '../../../../components/ui/DateField';
 import { useDebounced } from '../../../../hooks/usePagedList';
@@ -44,6 +45,57 @@ const PAYMENT_METHODS = [
   { value: 'check',         label: 'Cheque',        refLabel: 'Cheque number',           refHint: 'Cheque number' },
   { value: 'credit_card',   label: 'Card',          refLabel: 'Card auth. reference',    refHint: 'Authorisation code' },
 ] as const;
+
+/** Single-choice chips (local; candidate for the shared kit). */
+function ChoiceChips<K extends string>({ label, required, options, value, onChange }: {
+  label?: string; required?: boolean; options: readonly { value: K; label: string }[]; value: K; onChange: (v: K) => void;
+}) {
+  return (
+    <View style={chip.field}>
+      {label ? <FieldLabel label={label} required={required} /> : null}
+      <View style={chip.row}>
+        {options.map(o => {
+          const active = o.value === value;
+          return (
+            <Pressable
+              key={o.value}
+              onPress={() => onChange(o.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={({ pressed }) => [chip.chip, active && chip.active, pressed && !active && chip.pressed]}
+            >
+              <Text style={[chip.txt, active && chip.txtActive]} numberOfLines={1}>{o.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const chip = StyleSheet.create({
+  field:     { gap: 6 },
+  row:       { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
+  chip:      { minHeight: 36, paddingHorizontal: 14, justifyContent: 'center', borderRadius: theme.radius.sm, borderWidth: 1, borderColor: theme.color.border, backgroundColor: theme.color.surface },
+  active:    { backgroundColor: theme.color.primary, borderColor: theme.color.primary },
+  pressed:   { backgroundColor: theme.color.pressed },
+  txt:       { fontSize: 13, fontWeight: '600', color: theme.color.textSecondary },
+  txtActive: { color: '#fff' },
+});
+
+/** Square tick box (local; candidate for the shared kit). */
+function Tick({ on, size = 18 }: { on: boolean; size?: number }) {
+  return (
+    <View style={[tick.box, { width: size, height: size }, on && tick.on]}>
+      {on ? <Ionicons name="checkmark" size={size - 6} color="#fff" /> : null}
+    </View>
+  );
+}
+
+const tick = StyleSheet.create({
+  box: { borderRadius: theme.radius.xs, borderWidth: 1.5, borderColor: '#CBD5E1', backgroundColor: theme.color.surface, alignItems: 'center', justifyContent: 'center' },
+  on:  { backgroundColor: theme.color.primary, borderColor: theme.color.primary },
+});
 
 // Same test the web uses to decide which asset accounts are cashbooks.
 const CASHBOOK_RE = /cash|bank|m-?pesa|mobile money|wallet|petty|till|collection/i;
@@ -334,7 +386,7 @@ export default function NewReceiptScreen() {
           ],
         );
       } catch (err) {
-        Alert.alert('Could not record receipt', apiError(err, 'Failed to record receipt.'));
+        Alert.alert('Not saved', apiError(err, 'Failed to record receipt.'));
       } finally {
         submittingRef.current = false;
         setSubmitting(false);
@@ -355,425 +407,292 @@ export default function NewReceiptScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'Record Payment' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Property filter */}
-          {!prefilledTenantId && (
-            <Dropdown
-              label="PROPERTY"
-              placeholder="All properties"
-              selectedId={selectedPropId}
-              selectedLabel={selectedPropLabel}
-              items={properties}
-              onSelect={(item) => {
-                setSelectedPropId(item._id);
-                setSelectedPropLabel(item.label);
-                setTenantSearch('');
-                setTenantResults([]);
-                setPropOpen(false);
-              }}
-              onClear={() => {
-                setSelectedPropId('');
-                setSelectedPropLabel('');
-                setTenantSearch('');
-                setTenantResults([]);
-              }}
-              loading={propsLoading}
-              open={propOpen}
-              onToggle={() => setPropOpen(o => !o)}
-            />
-          )}
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Section title="Tenant">
+              <View style={styles.body}>
+                {/* Property filter */}
+                {!prefilledTenantId && !selectedTenant && (
+                  <Dropdown
+                    label="Property"
+                    placeholder="All properties"
+                    selectedId={selectedPropId}
+                    selectedLabel={selectedPropLabel}
+                    items={properties}
+                    onSelect={(item) => {
+                      setSelectedPropId(item._id);
+                      setSelectedPropLabel(item.label);
+                      setTenantSearch('');
+                      setTenantResults([]);
+                      setPropOpen(false);
+                    }}
+                    onClear={() => {
+                      setSelectedPropId('');
+                      setSelectedPropLabel('');
+                      setTenantSearch('');
+                      setTenantResults([]);
+                    }}
+                    loading={propsLoading}
+                    open={propOpen}
+                    onToggle={() => setPropOpen(o => !o)}
+                  />
+                )}
 
-          {/* Tenant selection */}
-          <View style={styles.field}>
-            <Text style={styles.label}>TENANT <Text style={{ color: Colors.danger }}>*</Text></Text>
+                {selectedTenant ? (
+                  <View style={{ gap: 6 }}>
+                    <FieldLabel label="Tenant" required />
+                    <View style={styles.tenantChip}>
+                      <Ionicons name="person-outline" size={16} color={theme.color.primary} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.tenantChipName} numberOfLines={1}>{selectedTenant.name}</Text>
+                        {(selectedTenant.unitNum || selectedTenant.propName) ? (
+                          <Text style={styles.tenantChipSub} numberOfLines={1}>
+                            {[selectedTenant.unitNum && `Unit ${selectedTenant.unitNum}`, selectedTenant.propName].filter(Boolean).join(' · ')}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {!prefilledTenantId && (
+                        <Pressable onPress={clearTenant} hitSlop={10} accessibilityLabel="Change tenant">
+                          <Ionicons name="close-circle" size={19} color={theme.color.textFaint} />
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                ) : (
+                  <>
+                    <TextField
+                      label="Tenant"
+                      required
+                      placeholder="Search name, phone or unit"
+                      value={tenantSearch}
+                      onChangeText={setTenantSearch}
+                      autoCorrect={false}
+                    />
+                    {tenantSearching ? <ActivityIndicator size="small" color={theme.color.primary} /> : null}
 
-            {selectedTenant ? (
-              <View style={styles.tenantChip}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.tenantChipName}>{selectedTenant.name}</Text>
-                  {(selectedTenant.unitNum || selectedTenant.propName) ? (
-                    <Text style={styles.tenantChipSub}>
-                      {[
-                        selectedTenant.unitNum && `Unit ${selectedTenant.unitNum}`,
-                        selectedTenant.propName,
-                      ].filter(Boolean).join(' · ')}
-                    </Text>
-                  ) : null}
-                </View>
-                {!prefilledTenantId && (
-                  <TouchableOpacity onPress={clearTenant} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                    <Ionicons name="close-circle" size={20} color={Colors.textMuted} />
-                  </TouchableOpacity>
+                    <Pressable style={styles.inlineToggle} onPress={() => setIncludePast(v => !v)} accessibilityRole="checkbox" accessibilityState={{ checked: includePast }}>
+                      <Tick on={includePast} />
+                      <Text style={styles.inlineToggleText}>Include past tenants (balances stay collectible)</Text>
+                    </Pressable>
+
+                    {tenantResults.length > 0 && (
+                      <View style={styles.results}>
+                        {tenantResults.map((t, i) => (
+                          <View key={t._id}>
+                            {i > 0 ? <RowSeparator /> : null}
+                            <ListRow
+                              title={t.name}
+                              subtitle={[t.unitNum && `Unit ${t.unitNum}`, t.propName].filter(Boolean).join(' · ') || null}
+                              chevron
+                              onPress={() => selectTenant(t)}
+                            />
+                          </View>
+                        ))}
+                      </View>
+                    )}
+
+                    {(debouncedSearch.length >= 2 || selectedPropId) && !tenantSearching && tenantResults.length === 0 && (
+                      <Text style={styles.noResults}>
+                        {debouncedSearch ? `No tenants found for "${debouncedSearch}"` : 'No tenants found'}
+                      </Text>
+                    )}
+                  </>
                 )}
               </View>
-            ) : (
-              <>
-                <View style={styles.inputBox}>
-                  <Ionicons name="search-outline" size={17} color={Colors.textMuted} />
-                  <TextInput
-                    style={[styles.inputText, { flex: 1 }]}
-                    placeholder="Search tenant name, phone or unit…"
-                    placeholderTextColor={Colors.textMuted}
-                    value={tenantSearch}
-                    onChangeText={setTenantSearch}
-                    autoCorrect={false}
-                  />
-                  {tenantSearching && <ActivityIndicator size="small" color={Colors.primary} />}
-                </View>
+            </Section>
 
-                <TouchableOpacity style={styles.inlineToggle} onPress={() => setIncludePast(v => !v)} activeOpacity={0.7}>
-                  <View style={[styles.toggleBoxSm, includePast && styles.toggleBoxActive]}>
-                    {includePast && <Ionicons name="checkmark" size={11} color={Colors.white} />}
-                  </View>
-                  <Text style={styles.inlineToggleText}>Include past tenants (balances stay collectible)</Text>
-                </TouchableOpacity>
-
-                {tenantResults.length > 0 && (
-                  <View style={styles.searchResults}>
-                    {tenantResults.map(t => (
-                      <TouchableOpacity
-                        key={t._id}
-                        style={styles.searchResultRow}
-                        onPress={() => selectTenant(t)}
-                      >
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.searchResultName}>{t.name}</Text>
-                          {(t.unitNum || t.propName) ? (
-                            <Text style={styles.searchResultSub}>
-                              {[t.unitNum && `Unit ${t.unitNum}`, t.propName].filter(Boolean).join(' · ')}
-                            </Text>
-                          ) : null}
-                        </View>
-                        <Ionicons name="chevron-forward" size={14} color={Colors.border} />
-                      </TouchableOpacity>
-                    ))}
-                  </View>
+            {/* Tenant balance (when selected) */}
+            {selectedTenant && (
+              <Section title="Tenant balance">
+                {balanceLoading ? (
+                  <ActivityIndicator size="small" color={theme.color.primary} style={{ marginVertical: theme.space.md }} />
+                ) : balance ? (
+                  <>
+                    <KeyValue
+                      label={balance.currentBalance < -0.009 ? 'Credit' : 'Outstanding'}
+                      value={`KES ${fmtMoney(Math.abs(balance.currentBalance))}`}
+                      tone={balance.currentBalance > 0.009 ? 'danger' : 'success'}
+                      strong
+                    />
+                    <KeyValue label="Total paid" value={`KES ${fmtMoney(balance.totalPaid)}`} last />
+                  </>
+                ) : (
+                  <Text style={[styles.noResults, { paddingVertical: theme.space.md }]}>Balance unavailable</Text>
                 )}
-
-                {(debouncedSearch.length >= 2 || selectedPropId) && !tenantSearching && tenantResults.length === 0 && (
-                  <Text style={styles.noResults}>
-                    {debouncedSearch ? `No tenants found for "${debouncedSearch}"` : 'No tenants found'}
-                  </Text>
-                )}
-              </>
+              </Section>
             )}
-          </View>
 
-          {/* Tenant balance (when selected) */}
-          {selectedTenant && (
-            <View style={styles.balanceCard}>
-              <Text style={styles.cardTitle}>TENANT BALANCE</Text>
-              {balanceLoading ? (
-                <ActivityIndicator size="small" color={Colors.primary} style={{ marginVertical: 8 }} />
-              ) : balance ? (
-                <View style={styles.balanceRow}>
-                  <View style={styles.balanceStat}>
-                    <Text style={styles.balanceStatLabel}>{balance.currentBalance < -0.009 ? 'Credit' : 'Outstanding'}</Text>
-                    <Text style={[styles.balanceStatValue, {
-                      color: balance.currentBalance > 0.009 ? Colors.danger : Colors.success,
-                    }]}>
-                      KES {fmtMoney(Math.abs(balance.currentBalance))}
+            {/* Open invoices — tick to apply the payment to specific invoices */}
+            {selectedTenant && (invLoading || openInvoices.length > 0) && (
+              <Section title={`Open invoices${openInvoices.length ? ` · ${openInvoices.length}` : ''}`} padded={false}>
+                {invLoading ? (
+                  <ActivityIndicator size="small" color={theme.color.primary} style={{ marginVertical: theme.space.md }} />
+                ) : (
+                  <>
+                    {openInvoices.map((inv, i) => {
+                      const on = selectedInv.includes(inv._id);
+                      return (
+                        <Pressable
+                          key={inv._id}
+                          style={({ pressed }) => [styles.openInvRow, i > 0 && styles.openInvDivider, (on || pressed) && styles.openInvOn]}
+                          onPress={() => toggleInvoice(inv._id)}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: on }}
+                        >
+                          <Tick on={on} />
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={styles.openInvNum} numberOfLines={1}>{inv.invoiceNumber || 'Invoice'}</Text>
+                            <Text style={styles.openInvCat} numberOfLines={1}>
+                              {INVOICE_CATEGORY_LABEL[inv.category] ?? inv.category}
+                              {inv.dueDate ? ` · Due ${fmtDate(inv.dueDate)}` : ''}
+                            </Text>
+                          </View>
+                          <Text style={styles.openInvAmt}>KES {fmtMoney(inv.outstanding)}</Text>
+                        </Pressable>
+                      );
+                    })}
+                    <Text style={styles.invHelp}>
+                      {selectedInv.length
+                        ? `Payment goes to the ${selectedInv.length} selected invoice${selectedInv.length > 1 ? 's' : ''}, oldest first.`
+                        : 'Nothing ticked: the payment settles the oldest open invoices first.'}
                     </Text>
-                  </View>
-                  <View style={styles.balanceDivider} />
-                  <View style={styles.balanceStat}>
-                    <Text style={styles.balanceStatLabel}>Total Paid</Text>
-                    <Text style={[styles.balanceStatValue, { color: Colors.success }]}>
-                      KES {fmtMoney(balance.totalPaid)}
-                    </Text>
-                  </View>
+                  </>
+                )}
+              </Section>
+            )}
+
+            <Section title="Payment">
+              <View style={styles.body}>
+                <ChoiceChips label="Payment method" required options={PAYMENT_METHODS} value={paymentMethod} onChange={setPaymentMethod} />
+
+                <View style={{ gap: 6 }}>
+                  <TextField
+                    label="Amount"
+                    required
+                    prefix="KES"
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    value={amount}
+                    onChangeText={t => setAmount(cleanDecimal(t))}
+                  />
+                  {selectedTenant && preview.scopeTotal > 0.009 ? (
+                    <Pressable onPress={() => setAmount(String(preview.scopeTotal))} hitSlop={8} accessibilityRole="button">
+                      <Text style={styles.fillLink}>
+                        Use {preview.chosen.length ? 'selected' : 'total open'}: {fmtMoney(preview.scopeTotal)}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                 </View>
-              ) : (
-                <Text style={styles.noResults}>Balance unavailable</Text>
-              )}
-            </View>
-          )}
+                {preview.excess > 0.009 ? (
+                  <Notice
+                    tone="warning"
+                    text={`KES ${fmtMoney(preview.excess)} is more than the ${preview.chosen.length ? 'selected' : 'open'} invoices and will be kept as a rent prepayment.`}
+                  />
+                ) : null}
 
-          {/* Open invoices — tick to apply the payment to specific invoices */}
-          {selectedTenant && (invLoading || openInvoices.length > 0) && (
-            <View style={styles.invoicesCard}>
-              <Text style={styles.cardTitle}>OPEN INVOICES</Text>
-              {invLoading ? (
-                <ActivityIndicator size="small" color={Colors.primary} style={{ marginVertical: 8 }} />
-              ) : (
-                <>
-                  {openInvoices.map(inv => {
-                    const on = selectedInv.includes(inv._id);
-                    return (
-                      <TouchableOpacity
-                        key={inv._id}
-                        style={[styles.openInvRow, on && styles.openInvRowHighlighted]}
-                        onPress={() => toggleInvoice(inv._id)}
-                        activeOpacity={0.7}
-                      >
-                        <View style={[styles.toggleBoxSm, on && styles.toggleBoxActive, { marginRight: 10 }]}>
-                          {on && <Ionicons name="checkmark" size={11} color={Colors.white} />}
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.openInvNum}>{inv.invoiceNumber || 'Invoice'}</Text>
-                          <Text style={styles.openInvCat}>
-                            {INVOICE_CATEGORY_LABEL[inv.category] ?? inv.category}
-                            {inv.dueDate ? ` · Due ${fmtDate(inv.dueDate)}` : ''}
-                          </Text>
-                        </View>
-                        <Text style={styles.openInvAmt}>KES {fmtMoney(inv.outstanding)}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                  <Text style={styles.helperText}>
-                    {selectedInv.length
-                      ? `Payment goes to the ${selectedInv.length} selected invoice${selectedInv.length > 1 ? 's' : ''}, oldest first.`
-                      : 'Nothing ticked: the payment settles the oldest open invoices first.'}
-                  </Text>
-                </>
-              )}
-            </View>
-          )}
+                <TextField
+                  label={method.refLabel.charAt(0).toUpperCase() + method.refLabel.slice(1)}
+                  required
+                  placeholder={method.refHint}
+                  value={refNumber}
+                  onChangeText={setRefNumber}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  hint="Must be unique in your company; a duplicate is rejected."
+                />
 
-          {/* Payment method */}
-          <View style={styles.field}>
-            <Text style={styles.label}>PAYMENT METHOD <Text style={{ color: Colors.danger }}>*</Text></Text>
-            <View style={styles.pillRow}>
-              {PAYMENT_METHODS.map(pm => (
-                <TouchableOpacity
-                  key={pm.value}
-                  style={[styles.pill, paymentMethod === pm.value && styles.pillActive]}
-                  onPress={() => setPaymentMethod(pm.value)}
+                <DateField label="Payment date" value={paymentDate} onChange={setPaymentDate} required />
+
+                <TextField
+                  label="Notes"
+                  placeholder="Optional notes"
+                  value={description}
+                  onChangeText={setDescription}
+                  multiline
+                />
+              </View>
+            </Section>
+
+            <Section title="Received into">
+              <View style={styles.body}>
+                {!directToLandlord && (
+                  <Dropdown
+                    label="Cashbook"
+                    placeholder="Select cashbook"
+                    selectedId={cashbookId}
+                    selectedLabel={cashbookLabel}
+                    items={cashbooks}
+                    onSelect={(item) => { setCashbookId(item._id); setCashbookLabel(item.label); setCashbookOpen(false); }}
+                    loading={cashbooksLoading}
+                    open={cashbookOpen}
+                    onToggle={() => setCashbookOpen(o => !o)}
+                    required
+                    emptyText="No cashbooks found"
+                  />
+                )}
+
+                <Pressable
+                  style={styles.toggle}
+                  onPress={() => setDirectToLandlord(v => !v)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: directToLandlord }}
                 >
-                  <Text style={[styles.pillText, paymentMethod === pm.value && styles.pillTextActive]}>
-                    {pm.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
+                  <Tick on={directToLandlord} size={20} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.toggleLabel}>Paid directly to landlord</Text>
+                    <Text style={styles.toggleHint}>No cashbook required</Text>
+                  </View>
+                </Pressable>
+              </View>
+            </Section>
+          </ScrollView>
 
-          {/* Amount */}
-          <View style={styles.field}>
-            <View style={styles.labelRow}>
-              <Text style={styles.label}>AMOUNT (KES) <Text style={{ color: Colors.danger }}>*</Text></Text>
-              {selectedTenant && preview.scopeTotal > 0.009 ? (
-                <TouchableOpacity onPress={() => setAmount(String(preview.scopeTotal))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Text style={styles.fillLink}>
-                    Use {preview.chosen.length ? 'selected' : 'total open'}: {fmtMoney(preview.scopeTotal)}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-            <View style={styles.inputBox}>
-              <Text style={styles.prefix}>KES</Text>
-              <TextInput
-                style={[styles.inputText, { flex: 1 }]}
-                keyboardType="decimal-pad"
-                placeholder="0.00"
-                placeholderTextColor={Colors.textMuted}
-                value={amount}
-                onChangeText={t => setAmount(cleanDecimal(t))}
-              />
-            </View>
-            {preview.excess > 0.009 ? (
-              <Text style={styles.warnText}>
-                KES {fmtMoney(preview.excess)} is more than the {preview.chosen.length ? 'selected' : 'open'} invoices and will be kept as a rent prepayment.
-              </Text>
-            ) : null}
-          </View>
-
-          {/* Reference number */}
-          <View style={styles.field}>
-            <Text style={styles.label}>{method.refLabel.toUpperCase()} <Text style={{ color: Colors.danger }}>*</Text></Text>
-            <View style={styles.inputBox}>
-              <TextInput
-                style={[styles.inputText, { flex: 1 }]}
-                placeholder={method.refHint}
-                placeholderTextColor={Colors.textMuted}
-                value={refNumber}
-                onChangeText={setRefNumber}
-                autoCapitalize="characters"
-                autoCorrect={false}
-              />
-            </View>
-            <Text style={styles.helperText}>Must be unique in your company; a duplicate is rejected.</Text>
-          </View>
-
-          {/* Payment date */}
-          <DateField label="PAYMENT DATE" value={paymentDate} onChange={setPaymentDate} required />
-
-          {/* Notes */}
-          <View style={styles.field}>
-            <Text style={styles.label}>NOTES / DESCRIPTION</Text>
-            <View style={styles.descriptionBox}>
-              <TextInput
-                style={styles.descriptionInput}
-                placeholder="Optional notes…"
-                placeholderTextColor={Colors.textMuted}
-                value={description}
-                onChangeText={setDescription}
-                multiline
-                textAlignVertical="top"
-              />
-            </View>
-          </View>
-
-          {/* Cashbook */}
-          {!directToLandlord && (
-            <Dropdown
-              label="CASHBOOK"
-              placeholder="Select cashbook…"
-              selectedId={cashbookId}
-              selectedLabel={cashbookLabel}
-              items={cashbooks}
-              onSelect={(item) => { setCashbookId(item._id); setCashbookLabel(item.label); setCashbookOpen(false); }}
-              loading={cashbooksLoading}
-              open={cashbookOpen}
-              onToggle={() => setCashbookOpen(o => !o)}
-              required
-              emptyText="No cashbooks found"
-            />
-          )}
-
-          {/* Direct to landlord */}
-          <TouchableOpacity style={styles.toggle} onPress={() => setDirectToLandlord(v => !v)}>
-            <View style={[styles.toggleBox, directToLandlord && styles.toggleBoxActive]}>
-              {directToLandlord && <Ionicons name="checkmark" size={14} color={Colors.white} />}
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.toggleLabel}>Paid directly to landlord</Text>
-              <Text style={styles.helperText}>No cashbook required</Text>
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
-            onPress={submit}
-            disabled={submitting}
-          >
-            {submitting
-              ? <ActivityIndicator size="small" color={Colors.white} />
-              : <Text style={styles.submitText}>Record Payment</Text>}
-          </TouchableOpacity>
-        </ScrollView>
+          <FormFooter>
+            <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+            <Button title="Record payment" icon="checkmark" flex loading={submitting} onPress={submit} />
+          </FormFooter>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, radius, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 20, gap: 18, paddingBottom: 60 },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:   { paddingVertical: space.md, gap: space.md },
 
-  field: { gap: 6 },
-  label: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
-  labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  fillLink: { fontSize: 11, fontWeight: '700', color: Colors.primary },
-  warnText: { fontSize: 12, color: Colors.warning, fontWeight: '600', lineHeight: 17 },
+  fillLink: { fontSize: 12, fontWeight: '700', color: color.primary },
 
   tenantChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: Colors.primaryFaded,
-    borderRadius: 12, borderWidth: 1.5, borderColor: Colors.primary,
-    paddingHorizontal: 14, paddingVertical: 12,
+    flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44,
+    backgroundColor: color.primaryTint, borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: tones.brand.border,
+    paddingHorizontal: space.md, paddingVertical: space.sm,
   },
-  tenantChipName: { fontSize: 14, fontWeight: '700', color: Colors.primary },
-  tenantChipSub:  { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
+  tenantChipName: { fontSize: 14, fontWeight: '700', color: color.primary },
+  tenantChipSub:  { fontSize: 12, color: color.textMuted, marginTop: 1 },
 
-  inlineToggle:     { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 2 },
-  inlineToggleText: { fontSize: 12, color: Colors.textSecondary },
+  inlineToggle:     { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 32 },
+  inlineToggleText: { flex: 1, fontSize: 12.5, color: color.textSecondary },
 
-  searchResults: {
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border, overflow: 'hidden', marginTop: 4,
-  },
-  searchResultRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    paddingHorizontal: 14, paddingVertical: 12,
-    borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  searchResultName: { fontSize: 14, fontWeight: '600', color: Colors.text },
-  searchResultSub:  { fontSize: 12, color: Colors.textMuted, marginTop: 1 },
-  noResults:        { fontSize: 13, color: Colors.textMuted, textAlign: 'center', marginTop: 4 },
+  results:   { borderWidth: StyleSheet.hairlineWidth, borderColor: color.border, borderRadius: radius.sm, overflow: 'hidden' },
+  noResults: { fontSize: 13, color: color.textMuted, textAlign: 'center' },
 
-  balanceCard: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, padding: 16, gap: 12,
-  },
-  cardTitle: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
-  balanceRow: { flexDirection: 'row', alignItems: 'center' },
-  balanceStat: { flex: 1, alignItems: 'center', gap: 4 },
-  balanceStatLabel: { fontSize: 11, color: Colors.textMuted },
-  balanceStatValue: { fontSize: 17, fontWeight: '800' },
-  balanceDivider: { width: 1, height: 36, backgroundColor: Colors.borderLight, marginHorizontal: 8 },
+  openInvRow:     { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 11, minHeight: 52 },
+  openInvDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  openInvOn:      { backgroundColor: color.pressed },
+  openInvNum:     { fontSize: 13.5, fontWeight: '700', color: color.text },
+  openInvCat:     { fontSize: 12, color: color.textMuted, marginTop: 1 },
+  openInvAmt:     { fontSize: 13.5, fontWeight: '800', color: tones.danger.fg, fontVariant: ['tabular-nums'] },
+  invHelp:        { fontSize: 12, color: color.textMuted, paddingHorizontal: space.lg, paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
 
-  invoicesCard: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, padding: 16, gap: 4,
-  },
-  openInvRow: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  openInvRowHighlighted: {
-    borderLeftWidth: 3, borderLeftColor: Colors.primary, paddingLeft: 8,
-  },
-  openInvNum: { fontSize: 13, fontWeight: '700', color: Colors.text },
-  openInvCat: { fontSize: 11, color: Colors.textMuted, marginTop: 1 },
-  openInvAmt: { fontSize: 14, fontWeight: '800', color: Colors.danger },
-
-  inputBox: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, height: 50,
-  },
-  inputText: { fontSize: 14, color: Colors.text },
-  prefix:    { fontSize: 13, fontWeight: '700', color: Colors.textMuted },
-
-  descriptionBox: {
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, paddingVertical: 12,
-  },
-  descriptionInput: { fontSize: 14, color: Colors.text, minHeight: 72, textAlignVertical: 'top' },
-
-  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pill: {
-    paddingHorizontal: 14, paddingVertical: 9,
-    borderRadius: 20, borderWidth: 1.5, borderColor: Colors.border,
-    backgroundColor: Colors.white,
-  },
-  pillActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  pillText:       { fontSize: 13, fontWeight: '600', color: Colors.textSecondary },
-  pillTextActive: { color: Colors.white },
-
-  toggle: {
-    flexDirection: 'row', alignItems: 'flex-start', gap: 12,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border, padding: 14,
-  },
-  toggleBox: {
-    width: 22, height: 22, borderRadius: 6,
-    borderWidth: 2, borderColor: Colors.border,
-    alignItems: 'center', justifyContent: 'center', marginTop: 1,
-  },
-  toggleBoxSm: {
-    width: 18, height: 18, borderRadius: 5,
-    borderWidth: 2, borderColor: Colors.border,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  toggleBoxActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  toggleLabel:     { fontSize: 14, fontWeight: '600', color: Colors.text },
-  helperText:      { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-
-  submitBtn: {
-    backgroundColor: Colors.primary, borderRadius: 14,
-    height: 54, alignItems: 'center', justifyContent: 'center', marginTop: 8,
-  },
-  submitText: { color: Colors.white, fontSize: 16, fontWeight: '800' },
+  toggle:      { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44 },
+  toggleLabel: { fontSize: 14, fontWeight: '600', color: color.text },
+  toggleHint:  { fontSize: 12, color: color.textMuted, marginTop: 1 },
 });

@@ -1,17 +1,13 @@
 import { useCallback, useState } from 'react';
-import {
-  View, Text, StyleSheet, TextInput, FlatList,
-  TouchableOpacity, ActivityIndicator, RefreshControl, ScrollView,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { FlatList, RefreshControl } from 'react-native';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../../../../redux/store';
-import { Colors } from '../../../../../constants/colors';
 import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../../components/ui/ListErrorState';
+import {
+  Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+} from '../../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../../hooks/usePagedList';
 import { fmtKES, fmtDate } from '../../../../../utils/pmsFormat';
 import { STATEMENT_STATUS_CFG, STATEMENT_TABS } from '../../../../../constants/processedStatement';
@@ -69,68 +65,25 @@ export default function ProcessedStatementsListScreen() {
       : Number(item.balanceDue ?? 0);
 
     return (
-      <TouchableOpacity
-        style={styles.card}
-        activeOpacity={0.75}
+      <ListRow
+        title={item.landlord?.landlordName || 'Unknown landlord'}
+        subtitle={[propName, item.periodStart ? `${fmtDate(item.periodStart)} – ${fmtDate(item.periodEnd)}` : null].filter(Boolean).join(' · ') || null}
+        meta={isNegative ? 'Landlord owes' : amount > 0.009 ? 'Balance due' : null}
+        amount={fmtKES(amount < 0 ? 0 : amount)}
+        amountTone={isNegative || amount > 0.009 ? 'danger' : 'success'}
+        statusLabel={sc.label}
+        statusTone={sc.tone}
         onPress={() => router.push(`/pms/landlords/statements/${item._id}` as any)}
-      >
-        <View style={styles.cardBody}>
-          <View style={styles.cardTop}>
-            <Text style={styles.landlordName} numberOfLines={1}>{item.landlord?.landlordName || 'Unknown Landlord'}</Text>
-            <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-              <Text style={[styles.badgeText, { color: sc.color }]}>{sc.label.toUpperCase()}</Text>
-            </View>
-          </View>
-          <Text style={styles.meta} numberOfLines={1}>
-            {propName}{item.periodStart ? ` · ${fmtDate(item.periodStart)} – ${fmtDate(item.periodEnd)}` : ''}
-          </Text>
-          <Text style={[styles.amount, { color: isNegative ? Colors.danger : amount > 0.009 ? Colors.danger : Colors.success }]}>
-            {isNegative ? 'Landlord owes: ' : amount > 0.009 ? 'Balance due: ' : ''}{fmtKES(amount < 0 ? 0 : amount)}
-          </Text>
-        </View>
-        <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-      </TouchableOpacity>
+      />
     );
   };
 
   return (
     <>
       <Stack.Screen options={{ title: landlordName ? `Statements · ${landlordName}` : 'Landlord Statements' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <View style={styles.searchWrap}>
-          <Ionicons name="search-outline" size={18} color={Colors.textMuted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Landlord, property, invoice no..."
-            placeholderTextColor={Colors.textMuted}
-            value={query}
-            onChangeText={setQuery}
-            returnKeyType="search"
-            autoCorrect={false}
-          />
-          {query ? (
-            <TouchableOpacity onPress={() => setQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0 }}
-          contentContainerStyle={styles.tabsRow}
-        >
-          {STATEMENT_TABS.map(t => (
-            <TouchableOpacity
-              key={t.key}
-              style={[styles.tab, tab === t.key && styles.tabActive]}
-              onPress={() => setTab(t.key)}
-            >
-              <Text style={[styles.tabText, tab === t.key && styles.tabTextActive]}>{t.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
+      <Screen>
+        <SearchBar value={query} onChangeText={setQuery} placeholder="Landlord, property, invoice no." />
+        <FilterTabs items={STATEMENT_TABS} value={tab} onChange={k => setTab(k as TabKey)} />
 
         {loading ? (
           <MilikLoader fullscreen />
@@ -139,70 +92,21 @@ export default function ProcessedStatementsListScreen() {
             data={results}
             keyExtractor={s => s._id}
             renderItem={renderItem}
-            contentContainerStyle={styles.list}
-            ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.primary} />}
+            ItemSeparatorComponent={RowSeparator}
+            contentContainerStyle={listStyles.contentNoFab}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={
-              error ? (
-                <ListErrorState message={error} onRetry={retry} />
-              ) : (
-                <View style={styles.centered}>
-                  <Ionicons name="document-text-outline" size={48} color={Colors.border} />
-                  <Text style={styles.emptyText}>No statements found</Text>
-                </View>
-              )
+              error
+                ? <ErrorState message={error} onRetry={retry} />
+                : <EmptyState icon="document-text-outline" title="No statements found" message={q || tab !== 'all' ? 'Nothing matches this search or filter.' : 'Processed landlord statements will appear here.'} />
             }
-            ListFooterComponent={loadingMore ? (
-              <View style={{ padding: 20, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color={Colors.primary} />
-              </View>
-            ) : null}
+            ListFooterComponent={<LoadingFooter visible={loadingMore} />}
           />
         )}
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
-
-const styles = StyleSheet.create({
-  safe:      { flex: 1, backgroundColor: Colors.background },
-  centered:  { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyText: { fontSize: 15, color: Colors.textMuted },
-
-  searchWrap: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    margin: 16, marginBottom: 10,
-    backgroundColor: Colors.white,
-    borderRadius: 14, borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, height: 50,
-  },
-  searchInput: { flex: 1, fontSize: 15, color: Colors.text },
-
-  tabsRow: { flexDirection: 'row', paddingHorizontal: 16, gap: 8, marginBottom: 10 },
-  tab: {
-    paddingHorizontal: 14, paddingVertical: 7,
-    borderRadius: 20, backgroundColor: Colors.white,
-    borderWidth: 1, borderColor: Colors.border,
-  },
-  tabActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  tabText:       { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
-  tabTextActive: { color: Colors.white },
-
-  list: { paddingHorizontal: 16, paddingBottom: 32 },
-
-  card: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: Colors.white,
-    borderRadius: 14, borderWidth: 1, borderColor: Colors.border,
-    padding: 14,
-  },
-  cardBody: { flex: 1, gap: 4 },
-  cardTop:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  landlordName: { fontSize: 15, fontWeight: '700', color: Colors.text, flex: 1 },
-  badge:     { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  badgeText: { fontSize: 9, fontWeight: '800', letterSpacing: 0.3 },
-  meta:      { fontSize: 12, color: Colors.textMuted },
-  amount:    { fontSize: 13, fontWeight: '800' },
-});

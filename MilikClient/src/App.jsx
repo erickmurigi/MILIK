@@ -88,6 +88,7 @@ const SystemSetupPage   = lazy(() => import("./pages/SystemSetup/SystemSetup"));
 const AddCompanyWizard  = lazy(() => import("./pages/SystemSetup/AddCompanyWizard"));
 const AddUserPage       = lazy(() => import("./pages/SystemSetup/AddUsers"));
 const CompanyUsers      = lazy(() => import("./pages/Users/CompanyUsers"));
+const AccessReport      = lazy(() => import("./pages/Users/AccessReport"));
 const CompanySettings   = lazy(() => import("./pages/SystemSetup/CompanySettings"));
 
 // Landlords
@@ -315,6 +316,13 @@ const SaleTemplates              = lazy(() => import("./pages/PropertySale/SaleT
 
 // Client Management module
 const ClientsDashboard  = lazy(() => import("./pages/Clients/ClientsDashboard"));
+const LegalDashboard    = lazy(() => import("./pages/Legal/LegalDashboard"));
+const LegalSettings     = lazy(() => import("./pages/Legal/LegalSettings"));
+const LegalMatters      = lazy(() => import("./pages/Legal/LegalMatters"));
+const MatterForm        = lazy(() => import("./pages/Legal/MatterForm"));
+const MatterDetail      = lazy(() => import("./pages/Legal/MatterDetail"));
+const LegalConflicts    = lazy(() => import("./pages/Legal/LegalConflicts"));
+const ConflictCheckRun  = lazy(() => import("./pages/Legal/ConflictCheckRun"));
 const ClientsList       = lazy(() => import("./pages/Clients/ClientsList"));
 const ClientDetail      = lazy(() => import("./pages/Clients/ClientDetail"));
 const ClientsContracts  = lazy(() => import("./pages/Clients/ClientsContracts"));
@@ -452,10 +460,19 @@ function Guard({
     return <Navigate to="/first-time-password" replace />;
   }
 
-  // Super/sys admins bypass all module and permission checks
-  if (resolvedUser?.isSystemAdmin || resolvedUser?.superAdminAccess) return children;
-
   const activeCompany = currentCompany || resolvedUser?.company || null;
+
+  // Super/sys admins bypass user permissions, but not the company's own setup: a module the company
+  // doesn't have stays closed (switch it on in System Administration first). Mirrored in utils/pageAccess.js.
+  if (resolvedUser?.isSystemAdmin || resolvedUser?.superAdminAccess) {
+    if (moduleKey) {
+      const enabled = Array.isArray(moduleKey)
+        ? hasAnyCompanyModule(activeCompany, moduleKey)
+        : hasCompanyModule(activeCompany, moduleKey);
+      if (!enabled) return <Navigate to={fallback} replace />;
+    }
+    return children;
+  }
 
   // 3. Company operating-mode gate (replaces CompanyModeRoute)
   if (companyMode) {
@@ -1065,6 +1082,22 @@ function App() {
               {/* Keep last: /clients/:id would otherwise swallow the static paths above. */}
               <Route path="/clients/:id"               element={<Guard resource="clientRecords" moduleKey="clients"><ClientDetail /></Guard>} />
 
+              {/* ── Milik Legal ───────────────────────────────────────────── */}
+              <Route path="/legal" element={<Navigate to="/legal/dashboard" replace />} />
+              <Route path="/legal/dashboard" element={<Guard resource="legalReports" moduleKey="legal"><LegalDashboard /></Guard>} />
+              <Route path="/legal/settings"  element={<Guard resource="legalSettings" moduleKey="legal"><LegalSettings /></Guard>} />
+              <Route path="/legal/matters" element={<Guard resource="legalMatters" moduleKey="legal"><LegalMatters /></Guard>} />
+              <Route path="/legal/matters/new" element={<Guard resource="legalMatters" moduleKey="legal" action="create"><MatterForm /></Guard>} />
+              <Route path="/legal/matters/:id/edit" element={<Guard resource="legalMatters" moduleKey="legal" action="update"><MatterForm /></Guard>} />
+              <Route path="/legal/matters/:id" element={<Guard resource="legalMatters" moduleKey="legal"><MatterDetail /></Guard>} />
+              <Route path="/legal/conflicts" element={<Guard resource="legalConflicts" moduleKey="legal"><LegalConflicts /></Guard>} />
+              <Route path="/legal/conflicts/new" element={<Guard resource="legalConflicts" moduleKey="legal" action="run"><ConflictCheckRun /></Guard>} />
+              <Route path="/legal/conflicts/:id" element={<Guard resource="legalConflicts" moduleKey="legal"><ConflictCheckRun /></Guard>} />
+              <Route path="/legal/clients" element={<Guard resource="clientRecords" moduleKey="clients"><ClientsList /></Guard>} />
+              <Route path="/legal/clients/new" element={<Guard resource="clientRecords" moduleKey="clients" action="create"><ClientForm /></Guard>} />
+              <Route path="/legal/clients/:id/edit" element={<Guard resource="clientRecords" moduleKey="clients" action="edit"><ClientForm /></Guard>} />
+              <Route path="/legal/clients/:id" element={<Guard resource="clientRecords" moduleKey="clients"><ClientDetail /></Guard>} />
+
               {/* ── System setup ──────────────────────────────────────────── */}
               <Route path="/system-setup"          element={<SuperAdminRoute><Navigate to="/system-setup/overview" replace /></SuperAdminRoute>} />
               <Route path="/system-setup/overview" element={<SuperAdminRoute><SystemSetupPage /></SuperAdminRoute>} />
@@ -1087,6 +1120,7 @@ function App() {
 
               {/* ── Company Users (Tools > Users) ─────────────────────── */}
               <Route path="/users"          element={<Guard resource="users"><CompanyUsers /></Guard>} />
+              <Route path="/users/access-report" element={<Guard resource="users"><AccessReport /></Guard>} />
               <Route path="/users/new"      element={<Guard resource="users" action="create"><AddUserPage /></Guard>} />
               <Route path="/users/:id/edit" element={<Guard resource="users" action="update"><AddUserPage /></Guard>} />
 

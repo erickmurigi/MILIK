@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "eslint -c eslint.ubd.config.js src --quiet",
+    "prebuild": "node scripts/buildPageIndex.mjs && eslint -c eslint.ubd.config.js src --quiet",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"

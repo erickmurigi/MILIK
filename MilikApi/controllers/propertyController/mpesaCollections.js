@@ -13,6 +13,7 @@ import { autoMatchClientMpesaCollection } from "../../modules/clients/services/c
 import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
+import { tenantScopeMatch } from "../../utils/propertyScope.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
@@ -728,10 +729,14 @@ export const listMpesaCollections = async (req, res, next) => {
       ];
     }
 
+    // Property-level access: a limited user sees only payments matched to tenants on their properties.
+    const tenantScope = await tenantScopeMatch(req);
+    Object.assign(filters, tenantScope);
+
     const [total, summaryRows, rows] = await Promise.all([
       MpesaCollection.countDocuments(filters),
       MpesaCollection.aggregate([
-        { $match: { business: new mongoose.Types.ObjectId(String(businessId)) } },
+        { $match: { business: new mongoose.Types.ObjectId(String(businessId)), ...tenantScope } },
         { $group: { _id: "$matchingStatus", count: { $sum: 1 }, totalAmount: { $sum: "$amount" } } },
       ]),
       populateCollectionQuery(

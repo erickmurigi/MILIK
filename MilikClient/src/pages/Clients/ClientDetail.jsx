@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTabState } from '../../hooks/useTabState';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useClientsBase } from '../../hooks/useClientsBase';
 import { toast } from 'react-toastify';
 import {
   FaReceipt, FaPrint, FaSms, FaEnvelope, FaEdit, FaLock, FaLockOpen, FaSyncAlt, FaExternalLinkAlt,
@@ -210,6 +211,7 @@ const OverviewTab = ({ client, summary }) => {
           <KV label="Type">{humanize(client.clientType)}</KV>
           <KV label="Trading name">{client.tradingName}</KV>
           <KV label="Registration no.">{client.companyRegistration}</KV>
+          <KV label="ID / passport no.">{client.idNumber}</KV>
           <KV label="Industry">{client.industry}</KV>
           <KV label="Address">{addr(client.address)}</KV>
           <KV label="Billing address">{client.billingAddress ? addr(client.billingAddress) : 'Same as physical'}</KV>
@@ -288,6 +290,7 @@ const fetchDetail = async (id) => {
 const ClientDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const base = useClientsBase();
   const { canEdit, can } = useClientsAccess();
   const canReceipt = can('create', 'clientReceipts');
   const canHold = can('manage', 'clientCollections');
@@ -295,7 +298,7 @@ const ClientDetail = () => {
   const [client, setClient] = useState(cached?.client || null);
   const [summary, setSummary] = useState(cached?.summary || null);
   const [error, setError] = useState(null);
-  const [tab, setTab] = useTabState(`/clients/${id}:tab`, 'overview');
+  const [tab, setTab] = useTabState(`${base}/${id}:tab`, 'overview');
   const [contracts, setContracts] = useState(null);
   const [modal, setModal] = useState(null);
   const [receiptsReload, setReceiptsReload] = useState(0);
@@ -345,7 +348,7 @@ const ClientDetail = () => {
   const s = summary || {};
   const level = s.creditStatus?.level || 'ok';
   const usedPct = s.creditUsedPercent;
-  const goEdit = () => navigate(`/clients/${id}/edit`, { state: { tabTitle: `Edit ${client.name}` } });
+  const goEdit = () => navigate(`${base}/${id}/edit`, { state: { tabTitle: `Edit ${client.name}` } });
   const primaryEmail = client.email || (client.contactPersons || []).find((p) => p.receivesInvoices === 'to')?.email || '';
 
   const toggleHold = async (reason) => {

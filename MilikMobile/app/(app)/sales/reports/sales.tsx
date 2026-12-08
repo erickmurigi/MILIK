@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Alert } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, Section, StatStrip, ListRow, RowSeparator, Button, ErrorState, theme,
+} from '../../../../components/milik';
 import { fmtKES, apiError } from '../../../../utils/pmsFormat';
-import { SBG, SC, saleError } from '../../../../utils/sales';
+import { saleError } from '../../../../utils/sales';
 import { sharePdf, printPdf } from '../../../../utils/pdfActions';
 
 type Month = { month: number; monthName: string; listings: number; offers: number; dealsActive: number; dealsClosed: number; revenue: number; commissionsApproved: number };
@@ -58,83 +60,82 @@ export default function SalesRegisterReportScreen() {
     finally { setPdfBusy(null); }
   }, [pdfBusy, year]);
 
-  if (loading && !resp && !error) {
-    return <SafeAreaView style={styles.safe} edges={['bottom']}><MilikLoader fullscreen /></SafeAreaView>;
-  }
+  if (loading && !resp && !error) return <MilikLoader fullscreen />;
 
   const months = resp?.months ?? [];
   const totals = resp?.totals ?? {};
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <View style={styles.yearRow}>
-        <TouchableOpacity style={styles.yearBtn} onPress={() => setYear(y => y - 1)}><Ionicons name="chevron-back" size={18} color={SC} /></TouchableOpacity>
-        <Text style={styles.yearTxt}>{year}</Text>
-        <TouchableOpacity style={styles.yearBtn} onPress={() => setYear(y => y + 1)}><Ionicons name="chevron-forward" size={18} color={SC} /></TouchableOpacity>
-      </View>
-
-      <View style={styles.pdfRow}>
-        <TouchableOpacity style={styles.pdfBtn} onPress={onShare} disabled={!!pdfBusy}>
-          <Ionicons name="share-outline" size={16} color={SC} />
-          <Text style={styles.pdfBtnTxt}>{pdfBusy === 'share' ? 'Preparing…' : 'Share Register PDF'}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.pdfBtn} onPress={onPrint} disabled={!!pdfBusy}>
-          <Ionicons name="print-outline" size={16} color={SC} />
-          <Text style={styles.pdfBtnTxt}>{pdfBusy === 'print' ? 'Preparing…' : 'Print'}</Text>
-        </TouchableOpacity>
-      </View>
+    <Screen>
+      <PeriodStepper label={String(year)} unit="year" onPrev={() => setYear(y => y - 1)} onNext={() => setYear(y => y + 1)} />
 
       <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={SC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
-        {error ? <ErrorBanner message={error} onRetry={() => load('initial')} /> : null}
+        {error && resp ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load('initial')} /></View> : null}
         {!resp && error ? <ErrorState message={error} onRetry={() => load('initial')} /> : (
           <>
-            <View style={styles.summary}>
-              <View style={styles.summaryRow}><Text style={styles.summaryLbl}>Revenue</Text><Text style={styles.summaryVal}>{fmtKES(totals.revenue)}</Text></View>
-              <View style={styles.summaryRow}><Text style={styles.summaryLbl}>Deals closed</Text><Text style={styles.summaryVal}>{totals.dealsClosed ?? 0}</Text></View>
-              <View style={styles.summaryRow}><Text style={styles.summaryLbl}>Commissions approved</Text><Text style={styles.summaryVal}>{fmtKES(totals.commissionsApproved)}</Text></View>
-            </View>
-            {months.map(m => (
-              <TouchableOpacity
-                key={m.month}
-                style={styles.card}
-                activeOpacity={0.75}
-                onPress={() => router.push(`/sales/reports/monthly/${year}/${m.month}` as any)}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.monthName}>{m.monthName}</Text>
-                  <Text style={styles.sub}>{m.listings} listing{m.listings === 1 ? '' : 's'} · {m.offers} offer{m.offers === 1 ? '' : 's'} · {m.dealsClosed} closed</Text>
+            <Section
+              title={`${year} totals`}
+              right={
+                <View style={styles.pdfRow}>
+                  <Button title={pdfBusy === 'share' ? 'Preparing…' : 'Share'} icon="share-outline" variant="outline" compact disabled={!!pdfBusy} onPress={onShare} />
+                  <Button title={pdfBusy === 'print' ? 'Preparing…' : 'Print'} icon="print-outline" variant="outline" compact disabled={!!pdfBusy} onPress={onPrint} />
                 </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.amount}>{fmtKES(m.revenue)}</Text>
-                  <Ionicons name="chevron-forward" size={14} color="#CBD5E1" />
+              }
+            >
+              <View style={styles.body}>
+                <StatStrip items={[
+                  { label: 'Revenue', value: fmtKES(totals.revenue) },
+                  { label: 'Deals closed', value: String(totals.dealsClosed ?? 0) },
+                  { label: 'Commission approved', value: fmtKES(totals.commissionsApproved) },
+                ]} />
+              </View>
+            </Section>
+
+            <Section title="By month" padded={false}>
+              {months.map((m, i) => (
+                <View key={m.month}>
+                  {i > 0 ? <RowSeparator /> : null}
+                  <ListRow
+                    title={m.monthName}
+                    subtitle={`${m.listings} listing${m.listings === 1 ? '' : 's'} · ${m.offers} offer${m.offers === 1 ? '' : 's'} · ${m.dealsClosed} closed`}
+                    amount={fmtKES(m.revenue)}
+                    chevron
+                    onPress={() => router.push(`/sales/reports/monthly/${year}/${m.month}` as any)}
+                  />
                 </View>
-              </TouchableOpacity>
-            ))}
+              ))}
+            </Section>
           </>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+/** Previous / next stepper for a year or month label. */
+function PeriodStepper({ label, onPrev, onNext, unit }: { label: string; onPrev: () => void; onNext: () => void; unit: string }) {
+  return (
+    <View style={styles.stepper}>
+      <Pressable hitSlop={8} style={styles.stepBtn} onPress={onPrev} accessibilityRole="button" accessibilityLabel={`Previous ${unit}`}>
+        <Ionicons name="chevron-back" size={18} color={theme.color.primary} />
+      </Pressable>
+      <Text style={styles.stepTxt}>{label}</Text>
+      <Pressable hitSlop={8} style={styles.stepBtn} onPress={onNext} accessibilityRole="button" accessibilityLabel={`Next ${unit}`}>
+        <Ionicons name="chevron-forward" size={18} color={theme.color.primary} />
+      </Pressable>
+    </View>
+  );
+}
+
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: SBG },
-  yearRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20, paddingVertical: 10, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
-  yearBtn: { padding: 6 },
-  yearTxt: { fontSize: 16, fontWeight: '800', color: '#0F172A', minWidth: 60, textAlign: 'center' },
-  pdfRow: { flexDirection: 'row', gap: 8, padding: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
-  pdfBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, paddingVertical: 8 },
-  pdfBtnTxt: { fontSize: 12, fontWeight: '700', color: SC },
-  scroll: { padding: 16, gap: 10, paddingBottom: 40 },
-  summary: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14, gap: 6 },
-  summaryRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  summaryLbl: { fontSize: 12, color: '#64748B', fontWeight: '600' },
-  summaryVal: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
-  card: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14 },
-  monthName: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-  sub: { fontSize: 11, color: '#94A3B8', marginTop: 2 },
-  amount: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:   { paddingVertical: space.md },
+  pdfRow: { flexDirection: 'row', gap: space.xs },
+  stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.md, height: 48, backgroundColor: color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
+  stepBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  stepTxt: { fontSize: 15, fontWeight: '700', color: color.text, minWidth: 96, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });

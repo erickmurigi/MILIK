@@ -96,6 +96,8 @@ const clientSchema = new mongoose.Schema(
     clientType:          { type: String, enum: CLIENT_TYPES, default: "company" },
     industry:            { type: String, trim: true, default: "" },
     companyRegistration: { type: String, trim: true, default: "" },
+    // National ID or passport for individuals: KYC and the Milik Legal conflict check match on it.
+    idNumber:            { type: String, trim: true, uppercase: true, default: "" },
     taxPin: {
       type: String,
       trim: true,
@@ -162,5 +164,9 @@ clientSchema.index(
   { partialFilterExpression: { phone: { $type: "string", $gt: "" } } }
 );
 clientSchema.index({ business: 1, accountManager: 1 });
+clientSchema.index(
+  { business: 1, idNumber: 1 },
+  { partialFilterExpression: { idNumber: { $type: "string", $gt: "" } } }
+);
 
 export default mongoose.model("Client", clientSchema);

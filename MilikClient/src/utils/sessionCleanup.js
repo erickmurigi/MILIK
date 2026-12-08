@@ -16,6 +16,7 @@ const SESSION_KEYS = [
   // a support "view as" session set aside — signing out ends it too (logout revokes both tokens)
   "milik_view_as_return",
   "milik_view_as",
+  "recentModules", // the module dashboard's order of recently opened modules
 ];
 
 export const clearClientSessionStorage = () => {
@@ -36,10 +37,10 @@ export const clearClientSessionStorage = () => {
     console.warn("Failed to clear localStorage session keys", error);
   }
 
-  // the company switcher's "recent companies" (one list per user)
+  // the company switcher's "recent companies" and the menu's recent pages (per user)
   try {
     Object.keys(localStorage)
-      .filter((key) => key.startsWith("milik-recent-companies:"))
+      .filter((key) => key.startsWith("milik-recent-companies:") || key.startsWith("milik-recent-pages:"))
       .forEach((key) => localStorage.removeItem(key));
   } catch { /* storage blocked */ }
 

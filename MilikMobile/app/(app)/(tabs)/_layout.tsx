@@ -1,23 +1,22 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../../constants/colors';
+import { StyleSheet } from 'react-native';
+import { theme } from '../../../constants/theme';
 
 export default function HomeTabsLayout() {
   return (
     <Tabs
       screenOptions={{
         headerShown:             false,
-        tabBarActiveTintColor:   Colors.primary,
-        tabBarInactiveTintColor: Colors.textMuted,
+        tabBarActiveTintColor:   theme.color.primary,
+        tabBarInactiveTintColor: theme.color.textFaint,
         tabBarStyle: {
-          backgroundColor: Colors.white,
-          borderTopColor:  Colors.border,
-          borderTopWidth:  1,
-          paddingBottom:   8,
-          paddingTop:      6,
-          height:          64,
+          backgroundColor: theme.color.surface,
+          borderTopColor:  theme.color.border,
+          borderTopWidth:  StyleSheet.hairlineWidth,
+          // no fixed height: the navigator adds the device's bottom inset itself
         },
-        tabBarLabelStyle: { fontSize: 10, fontWeight: '700', marginTop: 2 },
+        tabBarLabelStyle: { fontSize: 10.5, fontWeight: '700', marginTop: 1 },
       }}
     >
       <Tabs.Screen

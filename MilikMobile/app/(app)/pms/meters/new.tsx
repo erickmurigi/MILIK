@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, TextInput, TouchableOpacity,
-  ScrollView, ActivityIndicator, Alert, Switch, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, Pressable, ScrollView, Alert, Switch, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
+import {
+  Screen, Section, KeyValue, TextField, FieldRow, FieldLabel, FormFooter, Button, Notice, theme, tones,
+} from '../../../../components/milik';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { DateField } from '../../../../components/ui/DateField';
 import { apiError, cleanDecimal, fmtKES, fmtNumber, todayISO } from '../../../../utils/pmsFormat';
@@ -211,7 +211,7 @@ export default function NewMeterReadingScreen() {
         });
         savedId = data?._id;
       } catch (err) {
-        Alert.alert('Could not save reading', apiError(err, 'Failed to save reading.'));
+        Alert.alert('Not saved', apiError(err, 'Failed to save reading.'));
         submittingRef.current = false;
         setSubmitting(false);
         return;
@@ -247,280 +247,209 @@ export default function NewMeterReadingScreen() {
     }
   };
 
+  const switchTrack = { false: theme.color.border, true: theme.color.primary };
+
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
           contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Property */}
-          <Dropdown
-            label="PROPERTY"
-            placeholder="Select property…"
-            selectedId={property?._id}
-            selectedLabel={property?.label}
-            items={properties}
-            onSelect={(item) => { setProperty(item as PropertyOption); setPropOpen(false); setRateTouched(false); }}
-            onClear={() => { setProperty(null); }}
-            loading={propsLoading}
-            open={propOpen}
-            onToggle={() => { setPropOpen(o => !o); setUnitOpen(false); }}
-            required
-          />
-
-          {/* Unit */}
-          <Dropdown
-            label="UNIT"
-            placeholder={property ? 'Select unit…' : 'Select a property first'}
-            selectedId={unit?._id}
-            selectedLabel={unit?.label}
-            items={units}
-            onSelect={(item) => { setUnit(item as UnitOption); setUnitOpen(false); setRateTouched(false); setPrevReading(''); }}
-            onClear={() => setUnit(null)}
-            loading={unitsLoading}
-            open={unitOpen}
-            onToggle={() => { if (property) { setUnitOpen(o => !o); setPropOpen(false); } }}
-            required
-            emptyText="No units in this property"
-          />
-
-          {unit ? (
-            <View style={[styles.notice, noTenant && styles.noticeWarn]}>
-              <Ionicons name={noTenant ? 'warning-outline' : 'person-outline'} size={15} color={noTenant ? Colors.warning : Colors.primary} />
-              <Text style={[styles.noticeText, noTenant && { color: Colors.warning }]}>
-                {noTenant
-                  ? 'This unit has no active tenant. You can record the reading, but it cannot be billed until a tenant is assigned.'
-                  : `Billed to ${unit.tenantName}`}
-              </Text>
-            </View>
-          ) : null}
-
-          {/* Utility type */}
-          <View style={styles.field}>
-            <Text style={styles.label}>UTILITY TYPE <Text style={{ color: Colors.danger }}>*</Text></Text>
-            <View style={styles.pillRow}>
-              {utilityOptions.map(name => {
-                const on = eq(name, utilityType);
-                return (
-                  <TouchableOpacity
-                    key={name}
-                    style={[styles.pill, on && styles.pillActive]}
-                    onPress={() => { setUtilityType(name); setRateTouched(false); setPrevReading(''); }}
-                  >
-                    <Ionicons name={(UTILITY_ICONS[name.toLowerCase()] ?? 'speedometer-outline') as any} size={16} color={on ? Colors.white : Colors.textSecondary} />
-                    <Text style={[styles.pillText, on && styles.pillTextActive]}>{name}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Billing period */}
-          <View style={styles.field}>
-            <Text style={styles.label}>BILLING PERIOD <Text style={{ color: Colors.danger }}>*</Text></Text>
-            <View style={styles.pickerRow}>
-              <TouchableOpacity style={styles.pickerArrow} onPress={prevPeriod}>
-                <Ionicons name="chevron-back" size={20} color={Colors.primary} />
-              </TouchableOpacity>
-              <View style={styles.pickerCenter}>
-                <Text style={styles.pickerValue}>{MONTHS_FULL[bpMonth - 1]} {bpYear}</Text>
-                <Text style={styles.pickerSub}>{billingPeriod}</Text>
-              </View>
-              <TouchableOpacity style={styles.pickerArrow} onPress={nextPeriod}>
-                <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
-              </TouchableOpacity>
-            </View>
-            {duplicate ? (
-              <Text style={styles.errorText}>A {utilityType} reading already exists for this unit and period.</Text>
-            ) : null}
-          </View>
-
-          {/* Reading date */}
-          <DateField label="READING DATE" value={readingDate} onChange={setReadingDate} required />
-
-          {/* Readings */}
-          <View style={styles.readingsRow}>
-            <View style={[styles.field, { flex: 1 }]}>
-              <Text style={styles.label}>PREVIOUS</Text>
-              <View style={styles.inputBox}>
-                <TextInput
-                  style={styles.inputText}
-                  keyboardType="decimal-pad"
-                  placeholder={unit ? fmtNumber(inferredPrevious) : '0'}
-                  placeholderTextColor={Colors.textMuted}
-                  value={prevReading}
-                  onChangeText={t => setPrevReading(cleanDecimal(t))}
-                />
-              </View>
-              {unit && prevReading === '' ? <Text style={styles.hint}>Auto: last recorded reading</Text> : null}
-            </View>
-            <View style={[styles.field, { flex: 1 }]}>
-              <Text style={styles.label}>CURRENT <Text style={{ color: Colors.danger }}>*</Text></Text>
-              <View style={[styles.inputBox, { borderColor: lowerThanPrev ? Colors.danger : Colors.primary }]}>
-                <TextInput
-                  style={styles.inputText}
-                  keyboardType="decimal-pad"
-                  placeholder="0"
-                  placeholderTextColor={Colors.textMuted}
-                  value={currReading}
-                  onChangeText={t => setCurrReading(cleanDecimal(t))}
-                />
-              </View>
-            </View>
-          </View>
-          {lowerThanPrev ? (
-            <Text style={styles.errorText}>Current reading is lower than the previous reading ({fmtNumber(effectivePrev)}).</Text>
-          ) : null}
-
-          {/* Meter reset */}
-          <View style={styles.toggleRow}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={styles.toggleLabel}>Meter reset / replaced</Text>
-              <Text style={styles.toggleSub}>Usage will equal the current reading</Text>
-            </View>
-            <Switch
-              value={meterReset}
-              onValueChange={setMeterReset}
-              trackColor={{ false: Colors.border, true: Colors.primary }}
-              thumbColor={Colors.white}
-            />
-          </View>
-
-          {/* Rate */}
-          <View style={styles.field}>
-            <Text style={styles.label}>RATE PER UNIT (KES) <Text style={{ color: Colors.danger }}>*</Text></Text>
-            <View style={styles.inputBox}>
-              <Text style={styles.prefix}>KES</Text>
-              <TextInput
-                style={[styles.inputText, { flex: 1 }]}
-                keyboardType="decimal-pad"
-                placeholder="0.00"
-                placeholderTextColor={Colors.textMuted}
-                value={rate}
-                onChangeText={t => { setRateTouched(true); setRate(cleanDecimal(t)); }}
+          <Section title="Location">
+            <View style={styles.body}>
+              <Dropdown
+                label="Property"
+                placeholder="Select property"
+                selectedId={property?._id}
+                selectedLabel={property?.label}
+                items={properties}
+                onSelect={(item) => { setProperty(item as PropertyOption); setPropOpen(false); setRateTouched(false); }}
+                onClear={() => { setProperty(null); }}
+                loading={propsLoading}
+                open={propOpen}
+                onToggle={() => { setPropOpen(o => !o); setUnitOpen(false); }}
+                required
               />
-            </View>
-            {unit && defaultRate <= 0 && !rateTouched ? (
-              <Text style={styles.hint}>No rate is set up for {utilityType} on this unit/property. Enter one.</Text>
-            ) : null}
-          </View>
-
-          {/* Summary card */}
-          {currReading !== '' ? (
-            <View style={styles.summary}>
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Consumption</Text>
-                <Text style={styles.summaryValue}>{fmtNumber(consumption)} units</Text>
-              </View>
-              {rateNum > 0 ? (
-                <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Estimated Bill</Text>
-                  <Text style={[styles.summaryValue, { color: Colors.primary }]}>{fmtKES(estimatedAmount)}</Text>
-                </View>
+              <Dropdown
+                label="Unit"
+                placeholder={property ? 'Select unit' : 'Select a property first'}
+                selectedId={unit?._id}
+                selectedLabel={unit?.label}
+                items={units}
+                onSelect={(item) => { setUnit(item as UnitOption); setUnitOpen(false); setRateTouched(false); setPrevReading(''); }}
+                onClear={() => setUnit(null)}
+                loading={unitsLoading}
+                open={unitOpen}
+                onToggle={() => { if (property) { setUnitOpen(o => !o); setPropOpen(false); } }}
+                required
+                emptyText="No units in this property"
+              />
+              {unit ? (
+                <Notice
+                  tone={noTenant ? 'warning' : 'brand'}
+                  icon={noTenant ? 'warning-outline' : 'person-outline'}
+                  text={noTenant
+                    ? 'This unit has no active tenant. You can record the reading, but it cannot be billed until a tenant is assigned.'
+                    : `Billed to ${unit.tenantName}`}
+                />
               ) : null}
             </View>
+          </Section>
+
+          <Section title="Reading">
+            <View style={styles.body}>
+              {/* Utility type */}
+              <View style={styles.field}>
+                <FieldLabel label="Utility type" required />
+                <View style={styles.pillRow}>
+                  {utilityOptions.map(name => {
+                    const on = eq(name, utilityType);
+                    return (
+                      <Pressable
+                        key={name}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: on }}
+                        style={({ pressed }) => [styles.pill, on && styles.pillActive, pressed && !on && styles.pillPressed]}
+                        onPress={() => { setUtilityType(name); setRateTouched(false); setPrevReading(''); }}
+                      >
+                        <Ionicons name={(UTILITY_ICONS[name.toLowerCase()] ?? 'speedometer-outline') as any} size={15} color={on ? '#fff' : theme.color.textSecondary} />
+                        <Text style={[styles.pillText, on && styles.pillTextActive]}>{name}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Billing period */}
+              <View style={styles.field}>
+                <FieldLabel label="Billing period" required />
+                <View style={styles.pickerRow}>
+                  <Pressable style={({ pressed }) => [styles.pickerArrow, pressed && styles.pillPressed]} onPress={prevPeriod} accessibilityLabel="Previous month">
+                    <Ionicons name="chevron-back" size={18} color={theme.color.primary} />
+                  </Pressable>
+                  <View style={styles.pickerCenter}>
+                    <Text style={styles.pickerValue}>{MONTHS_FULL[bpMonth - 1]} {bpYear}</Text>
+                    <Text style={styles.pickerSub}>{billingPeriod}</Text>
+                  </View>
+                  <Pressable style={({ pressed }) => [styles.pickerArrow, styles.pickerArrowRight, pressed && styles.pillPressed]} onPress={nextPeriod} accessibilityLabel="Next month">
+                    <Ionicons name="chevron-forward" size={18} color={theme.color.primary} />
+                  </Pressable>
+                </View>
+                {duplicate ? (
+                  <Text style={styles.errorText}>A {utilityType} reading already exists for this unit and period.</Text>
+                ) : null}
+              </View>
+
+              <DateField label="Reading date" value={readingDate} onChange={setReadingDate} required />
+
+              <FieldRow>
+                <TextField
+                  label="Previous"
+                  keyboardType="decimal-pad"
+                  placeholder={unit ? fmtNumber(inferredPrevious) : '0'}
+                  value={prevReading}
+                  onChangeText={t => setPrevReading(cleanDecimal(t))}
+                  hint={unit && prevReading === '' ? 'Auto: last recorded reading' : undefined}
+                />
+                <TextField
+                  label="Current"
+                  required
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                  value={currReading}
+                  onChangeText={t => setCurrReading(cleanDecimal(t))}
+                  error={lowerThanPrev ? `Lower than the previous reading (${fmtNumber(effectivePrev)}).` : undefined}
+                />
+              </FieldRow>
+
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.switchLabel}>Meter reset / replaced</Text>
+                  <Text style={styles.switchSub}>Usage will equal the current reading</Text>
+                </View>
+                <Switch value={meterReset} onValueChange={setMeterReset} trackColor={switchTrack} thumbColor="#fff" accessibilityLabel="Meter reset or replaced" />
+              </View>
+
+              <TextField
+                label="Rate per unit"
+                required
+                prefix="KES"
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+                value={rate}
+                onChangeText={t => { setRateTouched(true); setRate(cleanDecimal(t)); }}
+                hint={unit && defaultRate <= 0 && !rateTouched ? `No rate is set up for ${utilityType} on this unit/property. Enter one.` : undefined}
+              />
+            </View>
+          </Section>
+
+          {currReading !== '' ? (
+            <Section title="Summary">
+              <KeyValue label="Consumption" value={`${fmtNumber(consumption)} units`} last={!(rateNum > 0)} />
+              {rateNum > 0 ? <KeyValue label="Estimated bill" value={fmtKES(estimatedAmount)} strong last /> : null}
+            </Section>
           ) : null}
 
-          {/* Generate Invoice toggle */}
-          <View style={[styles.toggleRow, noTenant && { opacity: 0.5 }]}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={styles.toggleLabel}>Generate Invoice</Text>
-              <Text style={styles.toggleSub}>Create the tenant's utility invoice right after saving</Text>
+          <Section title="Billing">
+            <View style={[styles.switchRow, styles.switchPad, noTenant && { opacity: 0.5 }]}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.switchLabel}>Generate invoice</Text>
+                <Text style={styles.switchSub}>Create the tenant's utility invoice right after saving</Text>
+              </View>
+              <Switch
+                value={generateInvoice}
+                onValueChange={setGenerateInvoice}
+                disabled={noTenant}
+                trackColor={switchTrack}
+                thumbColor="#fff"
+                accessibilityLabel="Generate invoice"
+              />
             </View>
-            <Switch
-              value={generateInvoice}
-              onValueChange={setGenerateInvoice}
-              disabled={noTenant}
-              trackColor={{ false: Colors.border, true: Colors.primary }}
-              thumbColor={Colors.white}
-            />
-          </View>
-
-          <TouchableOpacity
-            style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
-            onPress={save}
-            disabled={submitting}
-          >
-            {submitting
-              ? <ActivityIndicator size="small" color={Colors.white} />
-              : <Text style={styles.submitText}>{generateInvoice ? 'Save & Generate Invoice' : 'Save Reading'}</Text>}
-          </TouchableOpacity>
+          </Section>
         </ScrollView>
+
+        <FormFooter>
+          <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+          <Button title={generateInvoice ? 'Save and bill' : 'Save reading'} icon="checkmark" flex loading={submitting} onPress={save} />
+        </FormFooter>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 20, gap: 18, paddingBottom: 60 },
-
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:   { paddingVertical: space.md, gap: space.md },
   field:  { gap: 6 },
-  label:  { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
-  hint:   { fontSize: 11, color: Colors.textMuted },
-  errorText: { fontSize: 12, color: Colors.danger, fontWeight: '600' },
+  errorText: { fontSize: 11.5, color: tones.danger.fg, fontWeight: '600' },
 
-  notice: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.primaryFaded, borderRadius: 10, padding: 10,
-  },
-  noticeWarn: { backgroundColor: Colors.warningLight },
-  noticeText: { flex: 1, fontSize: 12, color: Colors.primary, lineHeight: 17 },
-
-  pillRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  pillRow: { flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' },
   pill: {
     flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    paddingVertical: 13, paddingHorizontal: 12, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border, backgroundColor: Colors.white,
+    minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.sm,
+    borderWidth: 1, borderColor: color.border, backgroundColor: color.surface,
   },
-  pillActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  pillText:       { fontSize: 13, fontWeight: '600', color: Colors.textSecondary },
-  pillTextActive: { color: Colors.white },
+  pillActive:     { backgroundColor: color.primary, borderColor: color.primary },
+  pillPressed:    { backgroundColor: color.pressed },
+  pillText:       { fontSize: 13, fontWeight: '600', color: color.textSecondary },
+  pillTextActive: { color: '#fff' },
 
   pickerRow: {
     flexDirection: 'row', alignItems: 'center',
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border, overflow: 'hidden',
+    backgroundColor: color.surface, borderRadius: radius.sm,
+    borderWidth: 1, borderColor: color.border, overflow: 'hidden',
   },
-  pickerArrow:  { width: 48, height: 52, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primaryFaded },
-  pickerCenter: { flex: 1, alignItems: 'center', gap: 2 },
-  pickerValue:  { fontSize: 15, fontWeight: '800', color: Colors.text },
-  pickerSub:    { fontSize: 11, color: Colors.textMuted },
+  pickerArrow:      { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: color.border },
+  pickerArrowRight: { borderRightWidth: 0, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: color.border },
+  pickerCenter:     { flex: 1, alignItems: 'center', gap: 1 },
+  pickerValue:      { fontSize: 15, fontWeight: '700', color: color.text },
+  pickerSub:        { fontSize: 11, color: color.textMuted, fontVariant: ['tabular-nums'] },
 
-  readingsRow: { flexDirection: 'row', gap: 12 },
-
-  inputBox: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, height: 50,
-  },
-  inputText: { flex: 1, fontSize: 15, color: Colors.text },
-  prefix:    { fontSize: 13, fontWeight: '700', color: Colors.textMuted },
-
-  summary: {
-    backgroundColor: Colors.primaryFaded, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.primary + '30',
-    padding: 16, gap: 10,
-  },
-  summaryRow:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  summaryLabel: { fontSize: 13, color: Colors.textSecondary, fontWeight: '600' },
-  summaryValue: { fontSize: 15, fontWeight: '800', color: Colors.text },
-
-  toggleRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border,
-    paddingHorizontal: 16, paddingVertical: 14,
-  },
-  toggleLabel: { fontSize: 14, fontWeight: '700', color: Colors.text },
-  toggleSub:   { fontSize: 11, color: Colors.textMuted },
-
-  submitBtn: {
-    backgroundColor: Colors.primary, borderRadius: 14,
-    height: 54, alignItems: 'center', justifyContent: 'center',
-  },
-  submitText: { color: Colors.white, fontSize: 16, fontWeight: '800' },
+  switchRow:   { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44 },
+  switchPad:   { paddingVertical: space.md },
+  switchLabel: { fontSize: 13, fontWeight: '700', color: color.text },
+  switchSub:   { fontSize: 12, color: color.textMuted },
 });

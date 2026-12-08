@@ -11,6 +11,7 @@ import { resolveLandlordRemittancePayableAccount, resolvePropertyAccountingConte
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { parsePagination } from "../../utils/pagination.js";
+import { applyPropertyScope } from "../../utils/propertyScope.js";
 import { createError } from "../../utils/error.js";
 import {
   addFrequency,
@@ -419,6 +420,7 @@ export const getLandlordStandingOrders = async (req, res, next) => {
     if (req.query?.status && req.query.status !== "all") filter.status = req.query.status;
     if (req.query?.landlord && isValidObjectId(req.query.landlord)) filter.landlord = req.query.landlord;
     if (req.query?.property && isValidObjectId(req.query.property)) filter.property = req.query.property;
+    await applyPropertyScope(req, filter);
     if (req.query?.search) {
       const term = String(req.query.search).trim();
       filter.$or = [

@@ -65,6 +65,10 @@ const userSchema = new mongoose.Schema({
     permissions: { type: mongoose.Schema.Types.Mixed, default: {} },
     rights: [{ type: String }],
     carwashBranch: { type: mongoose.Schema.Types.ObjectId, ref: 'CarWashBranch', default: null },
+    // Property Management property-level access: the properties this user may see in this company.
+    // Empty = all properties. Ignored for company admins (adminAccess) and Milik admins. Never put in
+    // the JWT — utils/propertyScope.js reads it per request through a short cache.
+    properties: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Property' }], default: [] },
   }],
 
   // Authentication

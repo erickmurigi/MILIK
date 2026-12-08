@@ -19,6 +19,7 @@ import { emitToCompany } from "../../utils/socketManager.js";
 import { postEntry, postReversal } from "../../services/ledgerPostingService.js";
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
+import { enforceDifferentApprover } from "../../utils/approvalControls.js";
 import { ensureSystemChartOfAccounts } from "../../services/chartOfAccountsService.js";
 import { resolveConfiguredAccountingDefaultAccount } from "../../services/companyAccountingDefaultsService.js";
 import {
@@ -1648,6 +1649,24 @@ export const createPaymentVoucher = async (req, res, next) => {
 
     await assertVoucherReferenceUnused({ business: businessId, reference: payload.reference });
 
+    const actorUserId = await resolveActorUserId(req, businessId);
+    payload.createdBy = actorUserId;
+    // Saving straight as approved/paid is the preparer approving their own voucher. A voucher raised
+    // from an already-approved requisition is exempt: that requisition was the approval step. So is a
+    // deposit refund (system-only category, created mid-way through the multi-step Settle Deposit
+    // flow, which can't stop half-done) — TODO: give deposit settlement its own approval step.
+    const selfApproval = (status === "approved" || status === "paid") && !sourceRequisition && voucherCategory !== "deposit_refund"
+      ? await enforceDifferentApprover({
+        req,
+        companyId: businessId,
+        approverId: actorUserId,
+        preparerIds: [actorUserId],
+        documentLabel: "payment voucher",
+        message: "You are preparing this payment voucher, so a different person must approve it. Save it as a draft for someone else to approve.",
+        targetType: "PaymentVoucher",
+      })
+      : null;
+
     // two people saving at once can be handed the same next number: the unique index refuses the second, which simply asks for another
     let voucher = null;
     for (let attempt = 0; attempt < 5 && !voucher; attempt += 1) {
@@ -1663,7 +1682,6 @@ export const createPaymentVoucher = async (req, res, next) => {
       }
     }
     if (!voucher) throw createError(503, "Could not allocate a voucher number. Please try again.");
-    const actorUserId = await resolveActorUserId(req, businessId);
 
     if (sourceRequisition) {
       await syncRequisitionAfterVoucherLink({
@@ -1715,6 +1733,7 @@ export const createPaymentVoucher = async (req, res, next) => {
     }
 
     if (voucher.tenant) await syncTenantDepositRefundState(voucher.tenant, businessId);
+    await selfApproval?.record({ targetId: voucher._id, targetName: voucher.voucherNo });
 
     emitToCompany(businessId, "voucher:new", { voucherId: voucher._id });
     const populated = await populateVoucherQuery(PaymentVoucher.findById(voucher._id)).lean();
@@ -2035,6 +2054,29 @@ const updatePaymentVoucherStatusHandler = async (req, res, next) => {
 
     const actorUserId = await resolveActorUserId(req, business);
 
+    // Paying a draft approves it on the way, so it needs the "approve" grant as well as "process".
+    if (status === "paid" && voucher.status === "draft") {
+      const company = req.companyContext || await Company.findById(business).select("modules").lean();
+      if (!hasCompanyActionPermission({ user: req.user, company, moduleKey: "accounts", resource: "paymentVouchers", action: "approve" })) {
+        return next(createError(403, "Paying a draft voucher approves it. You need the right to approve payment vouchers."));
+      }
+    }
+
+    // Approving (or paying a draft, which approves it on the way) — the preparer can't be the approver.
+    // A voucher raised from an already-approved requisition is exempt: that requisition was the approval step.
+    const selfApproval = ["approved", "paid"].includes(status) && voucher.status === "draft" && !voucher.sourceRequisition
+      ? await enforceDifferentApprover({
+        req,
+        companyId: business,
+        approverId: actorUserId,
+        preparerIds: [voucher.createdBy],
+        documentLabel: "payment voucher",
+        targetType: "PaymentVoucher",
+        targetId: voucher._id,
+        targetName: voucher.voucherNo,
+      })
+      : null;
+
     if (status === "draft") {
       if (voucher.status !== "draft") {
         return next(createError(400, "Approved, paid, or reversed vouchers cannot be moved back to draft."));
@@ -2048,6 +2090,10 @@ const updatePaymentVoucherStatusHandler = async (req, res, next) => {
       }
       if (voucher.status === "paid") {
         return next(createError(400, "Paid vouchers are already fully processed."));
+      }
+      // approving again must never replace the original approver (maker-checker audit trail)
+      if (voucher.status === "approved") {
+        return next(createError(400, "This voucher is already approved."));
       }
 
       const approvalDate = new Date();
@@ -2125,6 +2171,7 @@ const updatePaymentVoucherStatusHandler = async (req, res, next) => {
     }
 
     await voucher.save();
+    await selfApproval?.record();
     await syncLinkedProcessedStatementForVoucher({ voucher, businessId: business });
     if (voucher.tenant) await syncTenantDepositRefundState(voucher.tenant, business);
 

@@ -1,17 +1,11 @@
 import { Stack } from 'expo-router';
+import { stackScreenOptions } from '../../../constants/theme';
 
-const CW_GREEN = '#1E3A8A'; // carwash brand colour (navy blue used in home tile)
 
 export default function CarWashLayout() {
   return (
     <Stack
-      screenOptions={{
-        headerShown:      true,
-        headerStyle:      { backgroundColor: CW_GREEN },
-        headerTintColor:  '#FFFFFF',
-        headerTitleStyle: { fontWeight: '700', fontSize: 17 },
-        headerBackTitle:  'Back',
-      }}
+      screenOptions={stackScreenOptions}
     >
       <Stack.Screen name="index"        options={{ title: 'Car Wash' }} />
       <Stack.Screen name="jobs/index"   options={{ title: 'Jobs Queue' }} />

@@ -7,7 +7,7 @@ import PaymentVoucher from "../../models/PaymentVoucher.js";
 import { createError } from "../../utils/error.js";
 import { round2 } from "../../utils/math.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope } from "../../utils/propertyScope.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
 import {
@@ -40,9 +40,9 @@ const loadScopedTenant = async (req) => {
   }
 
   const unit = tenant.unit ? await Unit.findById(tenant.unit).select("_id unitNumber property").lean() : null;
-  const foPropertyIds = await getFieldOfficerPropertyIds(req);
+  const foPropertyIds = await getPropertyScope(req);
   if (foPropertyIds !== null && !foPropertyIds.map(String).includes(String(unit?.property || ""))) {
-    throw createError(403, "Not authorized to access this tenant");
+    throw createError(404, "Tenant not found");
   }
 
   const property = unit?.property

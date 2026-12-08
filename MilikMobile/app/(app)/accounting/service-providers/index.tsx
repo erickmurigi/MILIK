@@ -1,18 +1,13 @@
 import { useCallback, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  ActivityIndicator, RefreshControl,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { FlatList, RefreshControl } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import {
+  Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+} from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtKES } from '../../../../utils/pmsFormat';
-
-const AC  = '#064E3B';
 
 type Provider = {
   _id:           string;
@@ -51,119 +46,48 @@ export default function ServiceProvidersScreen() {
   const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
     usePagedList<Provider>(fetchPage, `${activeFilter}|${q}`);
 
-  const renderItem = ({ item }: { item: Provider }) => (
-    <TouchableOpacity
-      style={styles.card}
-      onPress={() => router.push(`/accounting/service-providers/${item._id}` as any)}
-      activeOpacity={0.75}
-    >
-      <View style={styles.cardTop}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
-          <Text style={styles.meta}>
-            {[item.providerCode, item.category].filter(Boolean).join(' · ')}
-          </Text>
-        </View>
-        {!item.isActive ? (
-          <View style={styles.inactiveBadge}>
-            <Text style={styles.inactiveBadgeTxt}>INACTIVE</Text>
-          </View>
-        ) : null}
-      </View>
-      <View style={styles.cardBottom}>
-        <Text style={styles.phone}>{item.phone || item.email || '—'}</Text>
-        <Text style={[styles.outstanding, item.outstanding > 0.009 && { color: '#DC2626' }]}>
-          {item.outstanding > 0.009 ? `Owed ${fmtKES(item.outstanding)}` : 'No balance'}
-        </Text>
-      </View>
-    </TouchableOpacity>
-  );
+  const renderItem = useCallback(({ item }: { item: Provider }) => {
+    const owed = item.outstanding > 0.009;
+    const contact = item.phone || item.email;
+    return (
+      <ListRow
+        overline={item.providerCode}
+        title={contact ? `${item.name} · ${contact}` : item.name}
+        subtitle={item.category || null}
+        amount={owed ? fmtKES(item.outstanding) : 'No balance'}
+        amountTone={owed ? 'danger' : 'neutral'}
+        status={!item.isActive ? 'inactive' : undefined}
+        statusLabel={!item.isActive ? 'Inactive' : undefined}
+        statusTone="neutral"
+        onPress={() => router.push(`/accounting/service-providers/${item._id}` as any)}
+      />
+    );
+  }, [router]);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <View style={styles.searchWrap}>
-        <Ionicons name="search-outline" size={18} color="#94A3B8" />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Name, code, phone..."
-          placeholderTextColor="#94A3B8"
-          value={search}
-          onChangeText={setSearch}
-        />
-        {search ? <TouchableOpacity onPress={() => setSearch('')}><Ionicons name="close-circle" size={18} color="#94A3B8" /></TouchableOpacity> : null}
-      </View>
-
-      <View style={styles.tabsRow}>
-        {TABS.map(t => (
-          <TouchableOpacity
-            key={t.key}
-            style={[styles.tab, activeFilter === t.key && styles.tabActive]}
-            onPress={() => setActiveFilter(t.key)}
-          >
-            <Text style={[styles.tabTxt, activeFilter === t.key && styles.tabTxtActive]}>{t.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+    <Screen>
+      <SearchBar value={search} onChangeText={setSearch} placeholder="Name, code, phone" />
+      <FilterTabs items={TABS} value={activeFilter} onChange={setActiveFilter} />
 
       {loading ? <MilikLoader fullscreen /> : (
         <FlatList
           data={items}
           keyExtractor={p => p._id}
           renderItem={renderItem}
-          contentContainerStyle={styles.list}
-          ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={AC} />}
+          ItemSeparatorComponent={RowSeparator}
+          contentContainerStyle={listStyles.contentNoFab}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={
-            error ? (
-              <ListErrorState message={error} onRetry={retry} />
-            ) : (
-              <View style={styles.emptyWrap}>
-                <Ionicons name="business-outline" size={48} color="#CBD5E1" />
-                <Text style={styles.emptyTxt}>No service providers found</Text>
-              </View>
+            error ? <ErrorState message={error} onRetry={retry} /> : (
+              <EmptyState icon="business-outline" title="No service providers" message={q || activeFilter !== 'true' ? 'No providers match your filters.' : undefined} />
             )
           }
-          ListFooterComponent={loadingMore ? <ActivityIndicator color={AC} style={{ padding: 20 }} /> : null}
+          ListFooterComponent={<LoadingFooter visible={loadingMore} />}
         />
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F0FDF4' },
-
-  searchWrap: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    margin: 16, marginBottom: 10,
-    backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 14, height: 50,
-  },
-  searchInput: { flex: 1, fontSize: 15, color: '#0F172A' },
-
-  tabsRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 10 },
-  tab:      { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E2E8F0' },
-  tabActive:    { backgroundColor: AC, borderColor: AC },
-  tabTxt:       { fontSize: 12, fontWeight: '600', color: '#475569' },
-  tabTxtActive: { color: '#fff' },
-
-  list:      { paddingHorizontal: 16, paddingBottom: 40 },
-  emptyWrap: { alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyTxt:  { fontSize: 15, color: '#94A3B8' },
-
-  card: {
-    backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1, borderColor: '#E2E8F0',
-    padding: 14, gap: 8,
-  },
-  cardTop:    { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  name:       { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-  meta:       { fontSize: 11, color: '#94A3B8' },
-  inactiveBadge:    { backgroundColor: '#F1F5F9', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
-  inactiveBadgeTxt: { fontSize: 9, fontWeight: '800', color: '#64748B' },
-  cardBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  phone:      { fontSize: 12, color: '#64748B' },
-  outstanding:{ fontSize: 12, fontWeight: '700', color: '#64748B' },
-});

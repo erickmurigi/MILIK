@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import Unit from "../../models/Unit.js";
 import SequenceCounter from "../../models/SequenceCounter.js";
 import { getPmsBillingSettings } from "../../utils/sequenceService.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope, narrowToScope } from "../../utils/propertyScope.js";
 import { slugifyWithSuffix } from "../../utils/slugify.js";
 import Tenant from "../../models/Tenant.js";
 import Property from "../../models/Property.js";
@@ -644,7 +644,7 @@ export const getUnits = async (req, res, next) => {
             .select("unit additionalUnits")
             .lean()
         : null,
-      getFieldOfficerPropertyIds(req),
+      getPropertyScope(req),
     ]);
 
     if (property) {
@@ -843,7 +843,7 @@ export const getUnit = async (req, res, next) => {
       }
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foSet = new Set(foPropertyIds.map(String));
       const propId = unit.property?._id || unit.property;
@@ -910,13 +910,36 @@ export const updateUnit = async (req, res, next) => {
       return next(createError(400, statusValidation.message));
     }
 
-    const protectedFields = ["business", "_id", "createdAt", "updatedAt"];
+    const protectedFields = ["business", "_id", "createdAt", "updatedAt", "unitCode"];
+    const previousUnitCode = typeof unit.unitCode === "string" ? unit.unitCode.trim() : "";
 
     Object.keys(req.body).forEach((key) => {
       if (!protectedFields.includes(key) && req.body[key] !== undefined) {
         unit[key] = req.body[key];
       }
     });
+
+    // A blank unit code never gets saved as "": every "" in a property counts as the same code under
+    // the unique index, so the second unit edited with an empty box used to fail with a misleading
+    // "unit number already exists". Blank keeps the existing code, or generates one like create does.
+    if (req.body.unitCode !== undefined) {
+      const requestedCode = typeof req.body.unitCode === "string" ? req.body.unitCode.trim() : "";
+      if (requestedCode) {
+        unit.unitCode = requestedCode;
+      } else if (previousUnitCode && !propertyChangeRequested) {
+        unit.unitCode = previousUnitCode;
+      } else {
+        const targetPropertyId = propertyChangeRequested ? resolvedProperty._id : previousPropertyId;
+        let generated = "";
+        // the per-property counter can lag behind codes typed by hand, so skip any already taken
+        for (let attempt = 0; attempt < 25; attempt += 1) {
+          generated = await generateNextUnitCode(businessId, targetPropertyId);
+          const taken = await Unit.exists({ business: unit.business || businessId, property: targetPropertyId, unitCode: generated, _id: { $ne: unit._id } });
+          if (!taken) break;
+        }
+        unit.unitCode = generated;
+      }
+    }
 
     if (typeof req.body.unitNumber === "string") {
       unit.unitNumber = req.body.unitNumber.trim();
@@ -1019,7 +1042,13 @@ export const updateUnit = async (req, res, next) => {
         .map((e) => e.message)
         .join("; ");
     } else if (err.code === 11000) {
-      errorMessage = "A unit with this number already exists for this property";
+      // say which value clashed instead of always blaming the unit number
+      const clash = Object.keys(err.keyPattern || err.keyValue || {});
+      errorMessage = clash.includes("unitCode")
+        ? `Unit code "${err.keyValue?.unitCode ?? ""}" is already used by another unit in this property`
+        : clash.includes("slug")
+          ? "Another unit already uses this listing link. Change the unit number slightly and try again."
+          : "A unit with this number already exists for this property";
     } else if (err.statusCode) {
       statusCode = err.statusCode;
     }
@@ -1174,6 +1203,8 @@ export const getAvailableUnits = async (req, res, next) => {
 
       filter.property = property;
     }
+    const scopedProperty = narrowToScope(await getPropertyScope(req), filter.property);
+    if (scopedProperty !== undefined) filter.property = scopedProperty;
 
     const limit = Math.min(500, Math.max(1, parseInt(req.query.limit) || 200));
 

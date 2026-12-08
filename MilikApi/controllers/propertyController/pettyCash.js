@@ -6,6 +6,7 @@ import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import SequenceCounter from "../../models/SequenceCounter.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
+import { enforceDifferentApprover } from "../../utils/approvalControls.js";
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
 import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
@@ -560,11 +561,22 @@ export const approveReplenishment = async (req, res, next) => {
     if (replenishment.status !== "pending") return next(createError(400, `Cannot approve a replenishment with status: ${replenishment.status}`));
 
     const userId = await resolveAuditActorUserId({ req, businessId });
+    const selfApproval = await enforceDifferentApprover({
+      req,
+      companyId: businessId,
+      approverId: userId,
+      preparerIds: [replenishment.requestedBy],
+      documentLabel: "petty cash top-up",
+      targetType: "PettyCashReplenishment",
+      targetId: replenishment._id,
+      targetName: replenishment.replenishmentNumber,
+    });
 
     replenishment.status = "approved";
     replenishment.approvedBy = userId;
     replenishment.approvedAt = new Date();
     await replenishment.save();
+    await selfApproval.record();
 
     return res.status(200).json({ success: true, data: replenishment });
   } catch (err) {
@@ -587,6 +599,19 @@ export const postReplenishment = async (req, res, next) => {
     if (!account) return next(createError(404, "Petty cash account not found"));
 
     const userId = await resolveAuditActorUserId({ req, businessId });
+    // Posting a still-pending top-up approves it on the way, so the requester can't do it themselves.
+    const selfApproval = replenishment.status === "pending"
+      ? await enforceDifferentApprover({
+        req,
+        companyId: businessId,
+        approverId: userId,
+        preparerIds: [replenishment.requestedBy],
+        documentLabel: "petty cash top-up",
+        targetType: "PettyCashReplenishment",
+        targetId: replenishment._id,
+        targetName: replenishment.replenishmentNumber,
+      })
+      : null;
 
     // Claimed first, so a double click can't move the money twice
     const claimed = await PettyCashReplenishment.updateOne({ _id: replenishment._id, status: replenishment.status }, { $set: { status: "posted" } });
@@ -611,6 +636,7 @@ export const postReplenishment = async (req, res, next) => {
       replenishment.approvedAt = new Date();
     }
     await replenishment.save();
+    await selfApproval?.record();
 
     return res.status(200).json({ success: true, data: replenishment, account: { currentBalance: await getPettyCashBalance(account) } });
   } catch (err) {

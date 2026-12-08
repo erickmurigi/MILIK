@@ -1,5 +1,6 @@
 import { createError } from "../../../utils/error.js";
 import { logAuditEvent, diffFields } from "../../../utils/auditLogger.js";
+import { enforceDifferentApprover } from "../../../utils/approvalControls.js";
 import SaleOffer from "../models/SaleOffer.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleDeal from "../models/SaleDeal.js";
@@ -438,6 +439,17 @@ export const approveOfferDiscount = async (req, res, next) => {
     if (!["pending", "negotiating"].includes(offer.status)) {
       return next(createError(400, `Cannot approve a discount on an offer that is already ${offer.status}`));
     }
+    const selfApproval = await enforceDifferentApprover({
+      req,
+      companyId: business,
+      approverId: userId,
+      preparerIds: [offer.createdBy],
+      documentLabel: "offer",
+      message: "You prepared this offer, so a different person must approve its discount.",
+      targetType: "SaleOffer",
+      targetId: offer._id,
+      targetName: offer.offerNumber,
+    });
 
     const before = { discountApprovedAt: offer.discountApprovedAt };
     offer.discountApprovedBy = userId;
@@ -456,7 +468,7 @@ export const approveOfferDiscount = async (req, res, next) => {
       targetName: offer.offerNumber,
       message: `Approved discounted price on offer ${offer.offerNumber}`,
       changes: diffFields(before, { discountApprovedAt: offer.discountApprovedAt }, ["discountApprovedAt"]),
-      metadata: { reason: offer.discountApprovedReason },
+      metadata: { reason: offer.discountApprovedReason, selfApproved: selfApproval.selfApproved },
     });
 
     const populated = await populateOffer(SaleOffer.findById(offer._id)).lean();

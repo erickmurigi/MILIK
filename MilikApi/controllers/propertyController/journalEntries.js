@@ -9,6 +9,8 @@ import PaymentVoucher from "../../models/PaymentVoucher.js";
 import { postEntry, postReversal } from "../../services/ledgerPostingService.js";
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
+import { enforceDifferentApprover } from "../../utils/approvalControls.js";
+import CompanySettings from "../../models/CompanySettings.js";
 import { emitToCompany } from "../../utils/socketManager.js";
 import { JOURNAL_MODULES, LINE_JOURNAL_TYPES, postLinesJournalToLedger, validateJournalLines } from "../../services/journalLinesService.js";
 import { createError } from "../../utils/error.js";
@@ -743,6 +745,32 @@ export const getJournalEntry = async (req, res, next) => {
   }
 };
 
+// ─── Approval gate ────────────────────────────────────────────────────────────
+// A journal in the approval workflow can't be posted until it is approved; with the company setting
+// requireJournalApproval ON, every journal must be approved first. Returns the reason, or null.
+const journalPostBlockedReason = async (journal, businessId) => {
+  const state = journal.approvalStatus || "not_required";
+  if (state === "approved") return null;
+  if (state === "pending_review" || state === "reviewed") return "This journal is waiting for approval and can't be posted until it is approved.";
+  if (state === "rejected") return "This journal was rejected. Correct it and submit it for review again before posting.";
+  const settings = await CompanySettings.findOne({ company: businessId }).select("requireJournalApproval").lean();
+  return settings?.requireJournalApproval === true
+    ? "Journals must be approved before posting. Submit it for review first."
+    : null;
+};
+
+// Editing a journal that was submitted, reviewed, approved or rejected voids that decision: the
+// edited journal goes back to an ordinary draft and has to be reviewed again.
+const clearJournalApproval = (journal) => {
+  if (!journal.approvalStatus || journal.approvalStatus === "not_required") return false;
+  journal.approvalStatus = "not_required";
+  journal.reviewedBy = null;
+  journal.reviewedAt = null;
+  journal.approvedByUser = null;
+  journal.approvedByUserAt = null;
+  return true;
+};
+
 export const updateJournalEntry = async (req, res, next) => {
   try {
     const businessId = await resolveBusinessId(req);
@@ -762,6 +790,7 @@ export const updateJournalEntry = async (req, res, next) => {
     if (existing.status !== "draft") {
       return next(createError(400, "Only draft journals can be edited"));
     }
+    clearJournalApproval(existing); // saved with the edit below
 
     if (Array.isArray(req.body?.lines) || existing.lines?.length) {
       const body = { ...(req.body || {}), lines: Array.isArray(req.body?.lines) ? req.body.lines : existing.toObject().lines };
@@ -857,6 +886,8 @@ export const postJournalEntry = async (req, res, next) => {
     if (journal.status !== "draft") {
       return next(createError(400, "Only draft journals can be posted"));
     }
+    const blockedReason = await journalPostBlockedReason(journal, businessId);
+    if (blockedReason) return next(createError(400, blockedReason));
 
     const actorUserId = await resolveActorUserId(req, businessId);
 
@@ -1124,11 +1155,23 @@ export const reviewJournalEntry = async (req, res, next) => {
     if (!journal) return next(createError(404, "Journal not found"));
     if (journal.approvalStatus !== "pending_review")
       return next(createError(400, "Journal is not pending review"));
+    const selfApproval = await enforceDifferentApprover({
+      req,
+      companyId: businessId,
+      approverId: actorUserId,
+      preparerIds: [journal.createdBy],
+      documentLabel: "journal entry",
+      message: "You prepared this journal entry, so a different person must review it.",
+      targetType: "JournalEntry",
+      targetId: journal._id,
+      targetName: journal.journalNo || "",
+    });
 
     journal.approvalStatus = "reviewed";
     journal.reviewedBy = actorUserId;
     journal.reviewedAt = new Date();
     await journal.save();
+    await selfApproval.record();
 
     emitToCompany(businessId, "journal:reviewed", { journalId: journal._id });
     const populated = await populateJournalQuery(JournalEntry.findById(journal._id)).lean();
@@ -1149,11 +1192,22 @@ export const approveJournalEntry = async (req, res, next) => {
       return next(createError(400, "Journal must be pending review or reviewed before approval"));
     if (journal.status !== "draft")
       return next(createError(400, "Only draft journals can be approved"));
+    const selfApproval = await enforceDifferentApprover({
+      req,
+      companyId: businessId,
+      approverId: actorUserId,
+      preparerIds: [journal.createdBy],
+      documentLabel: "journal entry",
+      targetType: "JournalEntry",
+      targetId: journal._id,
+      targetName: journal.journalNo || "",
+    });
 
     journal.approvalStatus = "approved";
     journal.approvedByUser = actorUserId;
     journal.approvedByUserAt = new Date();
     await journal.save();
+    await selfApproval.record();
 
     emitToCompany(businessId, "journal:approved", { journalId: journal._id });
     const populated = await populateJournalQuery(JournalEntry.findById(journal._id)).lean();

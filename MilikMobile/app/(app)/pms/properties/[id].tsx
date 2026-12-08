@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import {
+  Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ActionBar, Button, ErrorState, theme, tones,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { fmtMoney, apiError } from '../../../../utils/pmsFormat';
 
 type LandlordRef = {
@@ -45,20 +43,20 @@ type Unit = {
 
 type Summary = { invoiced: number; collected: number; arrears: number; tenantCount: number };
 
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  active:      { bg: Colors.successLight, text: Colors.success },
-  maintenance: { bg: Colors.warningLight, text: Colors.warning },
-  closed:      { bg: Colors.dangerLight,  text: Colors.danger },
-  archived:    { bg: Colors.borderLight,  text: Colors.textMuted },
+const STATUS_TONE: Record<string, Tone> = {
+  active:      'success',
+  maintenance: 'warning',
+  closed:      'danger',
+  archived:    'neutral',
 };
 
-const UNIT_STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  vacant:         { bg: Colors.warningLight, text: Colors.warning },
-  occupied:       { bg: Colors.successLight, text: Colors.success },
-  owner_occupied: { bg: Colors.primaryFaded, text: Colors.primary },
-  maintenance:    { bg: Colors.dangerLight,  text: Colors.danger },
-  reserved:       { bg: Colors.borderLight,  text: Colors.textMuted },
-  archived:       { bg: Colors.borderLight,  text: Colors.textMuted },
+const UNIT_STATUS_TONE: Record<string, Tone> = {
+  vacant:         'warning',
+  occupied:       'success',
+  owner_occupied: 'brand',
+  maintenance:    'danger',
+  reserved:       'neutral',
+  archived:       'neutral',
 };
 
 const landlordLine = (list?: LandlordRef[]) => {
@@ -114,23 +112,22 @@ export default function PropertyDetailScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Property' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (!property) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Property' }} />
-        <ListErrorState message={error ?? 'Property not found'} onRetry={() => { setLoading(true); load(); }} />
-      </SafeAreaView>
+        <ErrorState message={error ?? 'Property not found'} onRetry={() => { setLoading(true); load(); }} />
+      </Screen>
     );
   }
 
-  const sc       = STATUS_COLORS[property.status ?? 'active'] ?? STATUS_COLORS.active;
   const owner    = landlordLine(property.landlords);
   const loc      = [property.address, property.townCityState].filter(Boolean).join(', ');
   const total    = property.totalUnits ?? unitsTotal;
@@ -138,10 +135,10 @@ export default function PropertyDetailScreen() {
   const vacant   = property.vacantUnits ?? Math.max(0, total - occupied);
 
   const detailRows = [
-    { label: 'LR Number',     value: property.lrNumber || '—' },
+    { label: 'LR number',     value: property.lrNumber || '—' },
     { label: 'Type',          value: property.propertyType || '—' },
     { label: 'Specification', value: property.specification || '—' },
-    { label: 'Zone / Region', value: property.zoneRegion || '—' },
+    { label: 'Zone / region', value: property.zoneRegion || '—' },
     { label: 'Floors',        value: property.numberOfFloors ? String(property.numberOfFloors) : '—' },
     { label: 'Landlord(s)',   value: owner || '—' },
   ];
@@ -149,213 +146,101 @@ export default function PropertyDetailScreen() {
   return (
     <>
       <Stack.Screen options={{ title: property.propertyName }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={Colors.primary} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={theme.color.primary} />}
         >
-          {/* Hero */}
-          <View style={styles.heroCard}>
-            <View style={styles.heroIconWrap}>
-              <Ionicons name="business" size={28} color={Colors.white} />
-            </View>
-            <Text style={styles.heroName}>{property.propertyName}</Text>
-            {property.propertyCode ? <Text style={styles.heroCode}>{property.propertyCode}</Text> : null}
-            {loc ? (
-              <View style={styles.heroLocRow}>
-                <Ionicons name="location-outline" size={13} color="rgba(255,255,255,0.7)" />
-                <Text style={styles.heroLoc} numberOfLines={1}>{loc}</Text>
-              </View>
-            ) : null}
-            <View style={[styles.badge, { backgroundColor: 'rgba(255,255,255,0.15)' }]}>
-              <Text style={[styles.badgeText, { color: Colors.white }]}>
-                {(property.status ?? 'active').toUpperCase()}
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              style={styles.tenantsBtn}
-              onPress={() => router.push({ pathname: '/pms/tenants' as any, params: { property: property._id, propertyName: property.propertyName } })}
-            >
-              <Ionicons name="people-outline" size={15} color="rgba(255,255,255,0.85)" />
-              <Text style={styles.tenantsBtnLabel}>View Tenants</Text>
-              <Ionicons name="chevron-forward" size={13} color="rgba(255,255,255,0.5)" />
-            </TouchableOpacity>
-          </View>
+          <SummaryHeader
+            overline={property.propertyCode}
+            title={property.propertyName}
+            subtitle={loc || undefined}
+            status={property.status ?? 'active'}
+            statusTone={STATUS_TONE[property.status ?? 'active'] ?? 'success'}
+            meta={[
+              { icon: 'business-outline', text: property.propertyType },
+              { icon: 'person-outline', text: owner },
+            ]}
+          />
 
           {/* Unit occupancy */}
           {total > 0 ? (
-            <View style={styles.statsCard}>
-              <View style={styles.stat}>
-                <Text style={styles.statValue}>{total}</Text>
-                <Text style={styles.statLabel}>Units</Text>
+            <Section title="Occupancy">
+              <View style={styles.statsGrid}>
+                {[
+                  { label: 'Units', value: total, color: theme.color.text },
+                  { label: 'Occupied', value: occupied, color: theme.color.text },
+                  { label: 'Vacant', value: vacant, color: vacant > 0 ? tones.warning.fg : theme.color.textMuted },
+                ].map((st, i) => (
+                  <View key={st.label} style={[styles.statCell, i > 0 && styles.statCellBorder]}>
+                    <Text style={[styles.statValue, { color: st.color }]}>{st.value}</Text>
+                    <Text style={styles.statLabel}>{st.label}</Text>
+                  </View>
+                ))}
               </View>
-              <View style={[styles.stat, styles.statBorder]}>
-                <Text style={[styles.statValue, { color: Colors.success }]}>{occupied}</Text>
-                <Text style={styles.statLabel}>Occupied</Text>
-              </View>
-              <View style={styles.stat}>
-                <Text style={[styles.statValue, { color: vacant > 0 ? Colors.warning : Colors.textMuted }]}>{vacant}</Text>
-                <Text style={styles.statLabel}>Vacant</Text>
-              </View>
-            </View>
+            </Section>
           ) : null}
 
           {/* Collection summary (this month) */}
           {summary ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>THIS MONTH</Text>
-              <View style={styles.summaryCard}>
-                <View style={styles.summaryItem}>
-                  <Text style={styles.summaryItemLabel}>INVOICED</Text>
-                  <Text style={[styles.summaryItemValue, { color: Colors.text }]}>{fmtMoney(summary.invoiced)}</Text>
-                </View>
-                <View style={[styles.summaryItem, styles.summaryBorder]}>
-                  <Text style={styles.summaryItemLabel}>COLLECTED</Text>
-                  <Text style={[styles.summaryItemValue, { color: Colors.success }]}>{fmtMoney(summary.collected)}</Text>
-                </View>
-                <View style={styles.summaryItem}>
-                  <Text style={styles.summaryItemLabel}>ARREARS</Text>
-                  <Text style={[styles.summaryItemValue, { color: summary.arrears > 0.009 ? Colors.danger : Colors.textMuted }]}>
-                    {fmtMoney(summary.arrears)}
-                  </Text>
-                </View>
-              </View>
-            </View>
+            <Section title="This month">
+              <KeyValue label="Invoiced" value={`KES ${fmtMoney(summary.invoiced)}`} />
+              <KeyValue label="Collected" value={`KES ${fmtMoney(summary.collected)}`} tone="success" />
+              <KeyValue label="Arrears" value={`KES ${fmtMoney(summary.arrears)}`} tone={summary.arrears > 0.009 ? 'danger' : undefined} strong last />
+            </Section>
           ) : null}
 
-          {/* Details */}
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>DETAILS</Text>
-            <View style={styles.detailCard}>
-              {detailRows.map((row, i, arr) => (
-                <View key={row.label} style={[styles.detailRow, i === arr.length - 1 && styles.detailRowLast]}>
-                  <Text style={styles.detailLabel}>{row.label}</Text>
-                  <Text style={styles.detailValue} numberOfLines={2}>{row.value}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
+          <Section title="Details">
+            {detailRows.map((row, i, arr) => (
+              <KeyValue key={row.label} label={row.label} value={row.value} last={i === arr.length - 1} />
+            ))}
+          </Section>
 
-          {/* Units */}
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionLabel}>UNITS{unitsTotal ? ` (${unitsTotal})` : ''}</Text>
-            </View>
+          <Section title={`Units${unitsTotal ? ` · ${unitsTotal}` : ''}`} padded={false}>
             {units.length === 0 ? (
               <Text style={styles.emptyText}>No units recorded for this property</Text>
-            ) : (
-              <View style={styles.listCard}>
-                {units.map((u, i, arr) => {
-                  const usc = UNIT_STATUS_COLORS[u.status ?? 'vacant'] ?? UNIT_STATUS_COLORS.vacant;
-                  return (
-                    <View key={u._id} style={[styles.unitRow, i === arr.length - 1 && styles.unitRowLast]}>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={styles.unitNumber}>Unit {u.unitNumber}</Text>
-                        {u.unitType ? <Text style={styles.unitType}>{u.unitType}</Text> : null}
-                      </View>
-                      <Text style={styles.unitRent}>KES {fmtMoney(u.rent)}</Text>
-                      <View style={[styles.unitBadge, { backgroundColor: usc.bg }]}>
-                        <Text style={[styles.unitBadgeText, { color: usc.text }]}>
-                          {(u.status ?? 'vacant').replace('_', ' ').toUpperCase()}
-                        </Text>
-                      </View>
-                    </View>
-                  );
-                })}
+            ) : units.map((u, i) => (
+              <View key={u._id}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow
+                  title={`Unit ${u.unitNumber}`}
+                  subtitle={u.unitType || null}
+                  amount={`KES ${fmtMoney(u.rent)}`}
+                  status={u.status ?? 'vacant'}
+                  statusTone={UNIT_STATUS_TONE[u.status ?? 'vacant'] ?? 'warning'}
+                />
               </View>
-            )}
+            ))}
             {unitsTotal > units.length ? (
               <Text style={styles.moreUnitsText}>+{unitsTotal - units.length} more units</Text>
             ) : null}
-          </View>
+          </Section>
         </ScrollView>
-      </SafeAreaView>
+
+        <ActionBar>
+          <Button
+            title="View tenants"
+            icon="people-outline"
+            flex
+            onPress={() => router.push({ pathname: '/pms/tenants' as any, params: { property: property._id, propertyName: property.propertyName } })}
+          />
+        </ActionBar>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, paddingBottom: 48, gap: 16 },
+  scroll: { padding: space.lg, paddingBottom: space.xxl, gap: space.md },
 
-  heroCard: {
-    backgroundColor: Colors.primary, borderRadius: 20,
-    padding: 24, alignItems: 'center', gap: 6,
-  },
-  heroIconWrap: {
-    width: 56, height: 56, borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    alignItems: 'center', justifyContent: 'center', marginBottom: 6,
-  },
-  heroName: { fontSize: 19, fontWeight: '800', color: Colors.white, textAlign: 'center' },
-  heroCode: { fontSize: 12, color: 'rgba(255,255,255,0.6)' },
-  heroLocRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
-  heroLoc:    { fontSize: 13, color: 'rgba(255,255,255,0.75)' },
+  statsGrid:      { flexDirection: 'row', paddingVertical: space.md },
+  statCell:       { flex: 1, alignItems: 'center', gap: 2 },
+  statCellBorder: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: color.border },
+  statValue:      { fontSize: 18, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  statLabel:      { fontSize: 11.5, color: color.textMuted },
 
-  badge:     { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, marginTop: 8 },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
-
-  tenantsBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    marginTop: 14, paddingVertical: 10, paddingHorizontal: 16,
-    backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 10,
-    alignSelf: 'stretch', justifyContent: 'center',
-  },
-  tenantsBtnLabel: { fontSize: 13, fontWeight: '600', color: 'rgba(255,255,255,0.9)' },
-
-  statsCard: {
-    flexDirection: 'row', backgroundColor: Colors.white,
-    borderRadius: 16, borderWidth: 1, borderColor: Colors.border, padding: 16,
-  },
-  stat:       { flex: 1, alignItems: 'center', gap: 2 },
-  statBorder: { borderLeftWidth: 1, borderRightWidth: 1, borderColor: Colors.border },
-  statValue:  { fontSize: 18, fontWeight: '900', color: Colors.text },
-  statLabel:  { fontSize: 10, color: Colors.textMuted, fontWeight: '600' },
-
-  section:       { gap: 8 },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sectionLabel:  { fontSize: 11, fontWeight: '700', letterSpacing: 1.1, color: Colors.textMuted },
-  emptyText:     { fontSize: 13, color: Colors.textMuted, textAlign: 'center', paddingVertical: 12 },
-
-  summaryCard: {
-    flexDirection: 'row', backgroundColor: Colors.white,
-    borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 16,
-  },
-  summaryItem:      { flex: 1, alignItems: 'center', gap: 4 },
-  summaryBorder:    { borderLeftWidth: 1, borderRightWidth: 1, borderColor: Colors.border },
-  summaryItemLabel: { fontSize: 9, fontWeight: '700', letterSpacing: 0.8, color: Colors.textMuted },
-  summaryItemValue: { fontSize: 13, fontWeight: '800' },
-
-  detailCard: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, overflow: 'hidden',
-  },
-  detailRow: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start',
-    paddingHorizontal: 16, paddingVertical: 13,
-    borderBottomWidth: 1, borderBottomColor: Colors.border, gap: 12,
-  },
-  detailRowLast: { borderBottomWidth: 0 },
-  detailLabel:   { fontSize: 13, color: Colors.textMuted, fontWeight: '500' },
-  detailValue:   { flex: 1, fontSize: 13, color: Colors.text, fontWeight: '600', textAlign: 'right' },
-
-  listCard: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, overflow: 'hidden',
-  },
-  unitRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingHorizontal: 16, paddingVertical: 13,
-    borderBottomWidth: 1, borderBottomColor: Colors.border,
-  },
-  unitRowLast:  { borderBottomWidth: 0 },
-  unitNumber:   { fontSize: 13, fontWeight: '700', color: Colors.text },
-  unitType:     { fontSize: 11, color: Colors.textMuted },
-  unitRent:     { fontSize: 13, fontWeight: '700', color: Colors.text },
-  unitBadge:    { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  unitBadgeText:{ fontSize: 9, fontWeight: '800', letterSpacing: 0.3 },
-
-  moreUnitsText: { fontSize: 12, color: Colors.textMuted, textAlign: 'center', paddingTop: 8 },
+  emptyText:     { fontSize: 13, color: color.textMuted, textAlign: 'center', paddingVertical: space.xl },
+  moreUnitsText: { fontSize: 12, color: color.textMuted, textAlign: 'center', paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
 });

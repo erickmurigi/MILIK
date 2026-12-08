@@ -24,6 +24,7 @@ import DealFormModal from "./SaleDealFormModal";
 import { blankScheduleGeneratorFields } from "./SaleScheduleGenerator";
 import ChargesEditor from "./ChargesEditor";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -237,6 +238,7 @@ function CreateOfferModal({ saving, listingFormOptions, buyerFormOptions, active
 
 function OfferStatusModal({ offer, saving, saleSettings, onClose, onSubmit, onApproveDiscount }) {
   const T = useTerms("saleOffer", "saleBuyer", "saleDeal");
+  const discountSelfBlock = useApprovalGuard()(offer.createdBy, "offer"); // maker-checker
   const statusUpdateOptions = useMemo(() => offerStatusUpdateOptions(T), [T]);
   const [statusForm, setStatusForm] = useState(() => ({
     ...EMPTY_STATUS,
@@ -332,9 +334,10 @@ function OfferStatusModal({ offer, saving, saleSettings, onClose, onSubmit, onAp
                       />
                       <button
                         type="button"
-                        disabled={saving || !discountReason.trim()}
+                        disabled={saving || !discountReason.trim() || !!discountSelfBlock}
+                        title={discountSelfBlock ? "You prepared this offer, so a different person must approve its discount." : undefined}
                         onClick={() => onApproveDiscount(offer, discountReason.trim())}
-                        className="h-7 shrink-0 bg-amber-600 px-3 text-[10px] font-black uppercase text-white hover:bg-amber-700 disabled:opacity-50"
+                        className="h-7 shrink-0 bg-amber-600 px-3 text-[10px] font-black uppercase text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Approve Discount
                       </button>

@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Linking, Alert,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Linking, Alert } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import {
+  Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ActionBar, Button, ErrorState, theme,
+} from '../../../../components/milik';
 import { apiError } from '../../../../utils/pmsFormat';
 
 type Landlord = {
@@ -38,19 +35,11 @@ type Stats = {
   occupancyRate:      number;
 };
 
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  Active:   { bg: Colors.successLight, text: Colors.success  },
-  Archived: { bg: Colors.borderLight,  text: Colors.textMuted },
-};
-
-const Row = ({ icon, label, value }: { icon: keyof typeof Ionicons.glyphMap; label: string; value?: string | null }) =>
-  value ? (
-    <View style={styles.infoRow}>
-      <Ionicons name={icon} size={16} color={Colors.textMuted} />
-      <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={styles.infoValue} numberOfLines={1}>{value}</Text>
-    </View>
-  ) : null;
+/** Key/value rows with empty values dropped, so the last visible row has no divider. */
+function KVList({ rows }: { rows: { label: string; value?: string | null }[] }) {
+  const shown = rows.filter(r => r.value);
+  return <>{shown.map((r, i) => <KeyValue key={r.label} label={r.label} value={r.value} last={i === shown.length - 1} />)}</>;
+}
 
 export default function LandlordDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -80,200 +69,130 @@ export default function LandlordDetailScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Landlord' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (!landlord) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Landlord' }} />
-        <ListErrorState message={error ?? 'Landlord not found'} onRetry={() => load()} />
-      </SafeAreaView>
+        <ErrorState message={error ?? 'Landlord not found'} onRetry={() => load()} />
+      </Screen>
     );
   }
 
-  const sc = STATUS_COLORS[landlord.status || ''] ?? STATUS_COLORS.Active;
   const hasBankDetails = !!(landlord.bankName || landlord.accountName || landlord.accountNumber);
+  const nameParam = encodeURIComponent(landlord.landlordName || '');
+  const links = [
+    { icon: 'cash-outline',          title: 'Receipts',        route: `/pms/landlords/receipts?landlord=${id}&landlordName=${nameParam}` },
+    { icon: 'document-text-outline', title: 'Statements',      route: `/pms/landlords/statements?landlordId=${id}&landlordName=${nameParam}` },
+    // Read-only visibility only — see the Landlord Module plan's Phase 5 note on why
+    // create/disburse/run/recover/reverse stay web-only for these two features.
+    { icon: 'trending-up-outline',   title: 'Advancements',    route: `/pms/landlords/advancements?landlord=${id}` },
+    { icon: 'repeat-outline',        title: 'Standing orders', route: `/pms/landlords/standing-orders?landlord=${id}` },
+  ] as const;
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: landlord.landlordName || 'Landlord',
-          headerRight: () => (
-            <TouchableOpacity
-              onPress={() => router.push(`/pms/landlords/new?editId=${id}` as any)}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Ionicons name="create-outline" size={22} color={Colors.white} />
-            </TouchableOpacity>
-          ),
-        }}
-      />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ScrollView contentContainerStyle={styles.scroll}>
-
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={styles.name}>{landlord.landlordName}</Text>
-                <Text style={styles.code}>{landlord.landlordCode} · {landlord.landlordType || 'Individual'}</Text>
-              </View>
-              <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-                <Text style={[styles.badgeText, { color: sc.text }]}>{(landlord.status || 'Active').toUpperCase()}</Text>
-              </View>
-            </View>
-
-            {landlord.phoneNumber ? (
-              <TouchableOpacity
-                style={styles.callBtn}
-                onPress={() => Linking.openURL(`tel:${landlord.phoneNumber}`).catch(() => Alert.alert('Cannot call', 'This device cannot place calls.'))}
-              >
-                <Ionicons name="call-outline" size={14} color={Colors.primary} />
-                <Text style={styles.callBtnText}>{landlord.phoneNumber}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
+      <Stack.Screen options={{ title: landlord.landlordName || 'Landlord' }} />
+      <Screen>
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
+        >
+          <SummaryHeader
+            overline={landlord.landlordCode}
+            title={landlord.landlordName}
+            subtitle={landlord.landlordType || 'Individual'}
+            status={landlord.status || 'Active'}
+            statusTone={landlord.status === 'Archived' ? 'neutral' : 'success'}
+            meta={[
+              { icon: 'call-outline', text: landlord.phoneNumber },
+              { icon: 'location-outline', text: landlord.location },
+            ]}
+          />
 
           {stats ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>PORTFOLIO</Text>
+            <Section title="Portfolio">
               <View style={styles.statsGrid}>
-                <View style={styles.statCell}>
-                  <Text style={styles.statValue}>{stats.activeProperties}</Text>
-                  <Text style={styles.statLabel}>Active Properties</Text>
-                </View>
-                <View style={[styles.statCell, styles.statCellBorder]}>
-                  <Text style={styles.statValue}>{stats.totalUnits}</Text>
-                  <Text style={styles.statLabel}>Units</Text>
-                </View>
-                <View style={styles.statCell}>
-                  <Text style={styles.statValue}>{stats.occupancyRate}%</Text>
-                  <Text style={styles.statLabel}>Occupancy</Text>
-                </View>
+                {[
+                  { label: 'Active properties', value: String(stats.activeProperties) },
+                  { label: 'Units', value: String(stats.totalUnits) },
+                  { label: 'Occupancy', value: `${stats.occupancyRate}%` },
+                ].map((st, i) => (
+                  <View key={st.label} style={[styles.statCell, i > 0 && styles.statCellBorder]}>
+                    <Text style={styles.statValue}>{st.value}</Text>
+                    <Text style={styles.statLabel}>{st.label}</Text>
+                  </View>
+                ))}
               </View>
               {stats.archivedProperties > 0 ? (
                 <Text style={styles.statFooter}>{stats.archivedProperties} archived propert{stats.archivedProperties === 1 ? 'y' : 'ies'}</Text>
               ) : null}
-            </View>
+            </Section>
           ) : null}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>CONTACT</Text>
-            <Row icon="mail-outline" label="Email" value={landlord.email && landlord.email !== '-' ? landlord.email : null} />
-            <Row icon="call-outline" label="Phone" value={landlord.phoneNumber} />
-            <Row icon="phone-portrait-outline" label="M-Pesa" value={landlord.mobileNumber} />
-            <Row icon="location-outline" label="Location" value={landlord.location} />
-            <Row icon="mail-open-outline" label="Postal" value={landlord.postalAddress} />
-          </View>
+          <Section title="Contact">
+            <KVList rows={[
+              { label: 'Email', value: landlord.email && landlord.email !== '-' ? landlord.email : null },
+              { label: 'Phone', value: landlord.phoneNumber },
+              { label: 'M-Pesa', value: landlord.mobileNumber },
+              { label: 'Location', value: landlord.location },
+              { label: 'Postal address', value: landlord.postalAddress },
+            ]} />
+          </Section>
 
           {hasBankDetails ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>BANK DETAILS</Text>
-              <Row icon="business-outline" label="Bank" value={landlord.bankName} />
-              <Row icon="git-branch-outline" label="Branch" value={landlord.branchName} />
-              <Row icon="person-outline" label="Account Name" value={landlord.accountName} />
-              <Row icon="card-outline" label="Account No." value={landlord.accountNumber} />
-            </View>
+            <Section title="Bank details">
+              <KVList rows={[
+                { label: 'Bank', value: landlord.bankName },
+                { label: 'Branch', value: landlord.branchName },
+                { label: 'Account name', value: landlord.accountName },
+                { label: 'Account no.', value: landlord.accountNumber },
+              ]} />
+            </Section>
           ) : null}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>FINANCIALS</Text>
-            <TouchableOpacity
-              style={styles.linkRow}
-              activeOpacity={0.7}
-              onPress={() => router.push(`/pms/landlords/receipts?landlord=${id}&landlordName=${encodeURIComponent(landlord.landlordName || '')}` as any)}
-            >
-              <Ionicons name="cash-outline" size={16} color={Colors.primary} />
-              <Text style={styles.linkRowText}>Receipts</Text>
-              <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.linkRow}
-              activeOpacity={0.7}
-              onPress={() => router.push(`/pms/landlords/statements?landlordId=${id}&landlordName=${encodeURIComponent(landlord.landlordName || '')}` as any)}
-            >
-              <Ionicons name="document-text-outline" size={16} color={Colors.primary} />
-              <Text style={styles.linkRowText}>Statements</Text>
-              <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Read-only visibility only — see the Landlord Module plan's Phase 5 note on why
-              create/disburse/run/recover/reverse stay web-only for these two features. */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>ADVANCES &amp; STANDING ORDERS</Text>
-            <TouchableOpacity
-              style={styles.linkRow}
-              activeOpacity={0.7}
-              onPress={() => router.push(`/pms/landlords/advancements?landlord=${id}` as any)}
-            >
-              <Ionicons name="trending-up-outline" size={16} color={Colors.primary} />
-              <Text style={styles.linkRowText}>Advancements</Text>
-              <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.linkRow}
-              activeOpacity={0.7}
-              onPress={() => router.push(`/pms/landlords/standing-orders?landlord=${id}` as any)}
-            >
-              <Ionicons name="repeat-outline" size={16} color={Colors.primary} />
-              <Text style={styles.linkRowText}>Standing Orders</Text>
-              <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-            </TouchableOpacity>
-          </View>
+          <Section title="Financials" padded={false}>
+            {links.map((l, i) => (
+              <View key={l.title}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow leadingIcon={l.icon} title={l.title} chevron onPress={() => router.push(l.route as any)} />
+              </View>
+            ))}
+          </Section>
         </ScrollView>
-      </SafeAreaView>
+
+        <ActionBar>
+          {landlord.phoneNumber ? (
+            <Button
+              title="Call"
+              icon="call-outline"
+              variant="outline"
+              flex
+              onPress={() => Linking.openURL(`tel:${landlord.phoneNumber}`).catch(() => Alert.alert('Cannot call', 'This device cannot place calls.'))}
+            />
+          ) : null}
+          <Button title="Edit landlord" icon="create-outline" flex onPress={() => router.push(`/pms/landlords/new?editId=${id}` as any)} />
+        </ActionBar>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, gap: 16, paddingBottom: 40 },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
 
-  heroCard: {
-    backgroundColor: Colors.white, borderRadius: 18,
-    borderWidth: 1, borderColor: Colors.border,
-    padding: 16, gap: 10,
-  },
-  heroTop: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
-  name:    { fontSize: 17, fontWeight: '800', color: Colors.text },
-  code:    { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-  badge:   { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
-
-  callBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
-    paddingHorizontal: 10, paddingVertical: 6,
-    borderRadius: 8, borderWidth: 1, borderColor: Colors.primary,
-  },
-  callBtnText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
-
-  section: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, padding: 16, gap: 10,
-  },
-  sectionTitle: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
-
-  statsGrid: { flexDirection: 'row' },
-  statCell:  { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 4 },
-  statCellBorder: { borderLeftWidth: 1, borderRightWidth: 1, borderColor: Colors.borderLight },
-  statValue: { fontSize: 18, fontWeight: '900', color: Colors.text },
-  statLabel: { fontSize: 11, color: Colors.textMuted, textAlign: 'center' },
-  statFooter: { fontSize: 11, color: Colors.textMuted, textAlign: 'center' },
-
-  infoRow:   { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  infoLabel: { fontSize: 13, color: Colors.textSecondary, width: 90 },
-  infoValue: { fontSize: 13, fontWeight: '600', color: Colors.text, flex: 1 },
-
-  linkRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  linkRowText: { flex: 1, fontSize: 13, fontWeight: '600', color: Colors.text },
+  statsGrid:      { flexDirection: 'row', paddingVertical: space.md },
+  statCell:       { flex: 1, alignItems: 'center', gap: 2 },
+  statCellBorder: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: color.border },
+  statValue:      { fontSize: 18, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
+  statLabel:      { fontSize: 11.5, color: color.textMuted, textAlign: 'center' },
+  statFooter:     { fontSize: 11.5, color: color.textMuted, textAlign: 'center', paddingBottom: space.md },
 });

@@ -533,6 +533,7 @@ const CompaniesPanel = ({ companies, companyReadiness, companyUserCounts, pendin
 
 // ─── Users ────────────────────────────────────────────────────────────────────
 const UsersPanel = ({ companies, companyMap, selectedCompanyId, onSelectedCompanyIdChange, onRefresh, onAddUser, onEditUser, onToggleUserLock, onDeleteUser, onResetPassword, onViewAs }) => {
+  const navigate = useNavigate();
   const [search, setSearch] = useTabState("/system-setup/users:search", "");
   const [statusFilter, setStatusFilter] = useTabState("/system-setup/users:statusFilter", "all");
   const [page, setPage] = useTabState("/system-setup/users:page", 1);
@@ -638,6 +639,15 @@ const UsersPanel = ({ companies, companyMap, selectedCompanyId, onSelectedCompan
         />
         <ListToolbar.Divider />
         <RefreshButton onRefresh={handleRefresh} busy={loading} />
+        <ListToolbar.Button
+          icon={FaShieldAlt}
+          variant="outline"
+          disabled={!selectedCompanyId}
+          onClick={() => navigate(`/users/access-report?company=${selectedCompanyId}`)}
+          title={selectedCompanyId ? "Who can do what in this company" : "Choose a company first"}
+        >
+          Access report
+        </ListToolbar.Button>
         <ListToolbar.Divider />
         <ListToolbar.Button icon={FaUserPlus} onClick={onAddUser}>Add User</ListToolbar.Button>
       </ListToolbar>
@@ -768,7 +778,7 @@ const SetupPanel = ({ companies, companyReadiness, companyUserCounts, isFetching
 };
 
 // ─── Audit log (the real, recorded log across every company) ─────────────────
-const AUDIT_CATEGORIES = ["auth", "users", "company", "settings", "finance", "property", "propertySale", "carwash", "hr", "inventory", "clients", "system"];
+const AUDIT_CATEGORIES = ["auth", "users", "company", "settings", "finance", "property", "propertySale", "carwash", "hr", "inventory", "clients", "legal", "system"];
 const saveBlob = (blob, filename) => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -776,6 +786,47 @@ const saveBlob = (blob, filename) => {
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+};
+
+// One access change from the audit log, in full: every right given or taken away, before → after.
+const STATE_TONE = { allowed: "text-emerald-700", granted: "text-emerald-700", yes: "text-emerald-700", denied: "text-red-700", none: "text-red-700", no: "text-red-700" };
+const AccessChangeDialog = ({ log, onClose }) => {
+  const changes = log.metadata?.accessChanges || [];
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/45 px-4 backdrop-blur-[2px]" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="flex max-h-[80vh] w-full max-w-2xl flex-col border border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between gap-3 bg-[#0B3B2E] px-4 py-2.5 text-white">
+          <h3 className="min-w-0 truncate text-sm font-black uppercase tracking-wide">Access changes — {log.targetName || "user"}</h3>
+          <button type="button" onClick={onClose} className="text-white/70 hover:text-white"><FaTimes size={13} /></button>
+        </div>
+        <div className="border-b border-slate-200 px-4 py-2 text-[11px] text-slate-600">
+          {fmtDateTime(log.createdAt)} · by <b className="text-slate-800">{log.actorName || "System"}</b>{log.actorEmail ? ` (${log.actorEmail})` : ""} · {changes.length} change{changes.length === 1 ? "" : "s"}
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <table className="w-full table-fixed text-[11px]">
+            <thead className="sticky top-0 bg-slate-100 text-left text-[10px] font-black uppercase tracking-wide text-slate-500">
+              <tr><th className="w-[28%] px-3 py-1.5">Company</th><th className="px-3 py-1.5">Change</th><th className="w-[14%] px-3 py-1.5">Before</th><th className="w-[14%] px-3 py-1.5">After</th></tr>
+            </thead>
+            <tbody>
+              {changes.map((c, i) => (
+                <tr key={`${c.company}-${c.item}-${i}`} className="h-[26px] border-t border-slate-100">
+                  <td className="truncate px-3 text-slate-600">{c.companyName || (c.company ? "—" : "All companies")}</td>
+                  <td className="truncate px-3 font-semibold text-slate-800">{c.item}</td>
+                  <td className={`truncate px-3 ${STATE_TONE[c.from] || "text-slate-600"}`}>{c.from}</td>
+                  <td className={`truncate px-3 font-semibold ${STATE_TONE[c.to] || "text-slate-800"}`}>{c.to}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
 };
 
 const AuditPanel = ({ companies, companyMap }) => {
@@ -794,6 +845,7 @@ const AuditPanel = ({ companies, companyMap }) => {
   const logs = result.logs;
   const loading = result.key !== requestKey;
   const [exporting, setExporting] = useState(false);
+  const [openLog, setOpenLog] = useState(null);
   const filterParams = useMemo(() => ({
     companyId: companyId || "all",
     category: category || "all",
@@ -851,6 +903,7 @@ const AuditPanel = ({ companies, companyMap }) => {
       <td className={`${CELL} truncate`} title={log.message}>
         <span className="text-slate-900">{log.message}</span>
         {log.targetName && <span className="ml-1.5 text-slate-500">· {log.targetName}</span>}
+        {log.metadata?.accessChanges?.length > 0 && <span className="ml-1.5 font-semibold text-[#F85A00]">· details</span>}
       </td>
       <td className={`${CELL} truncate text-slate-600`}>{log.category === "propertySale" ? "Property Sales" : log.category}</td>
       <td className={`${LAST_CELL} text-center`}><Status status={log.severity === "critical" ? "Critical" : log.severity === "important" ? "Important" : "Info"} /></td>
@@ -889,9 +942,11 @@ const AuditPanel = ({ companies, companyMap }) => {
         empty="No recorded activity matches these filters."
         tableFixed
         renderRow={renderAuditRow}
+        onRowClick={(log) => { if (log.metadata?.accessChanges?.length) setOpenLog(log); }}
       />
 
       <PaginationBar page={page} pages={result.totalPages} total={result.total} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} loading={loading} label="events" />
+      {openLog && <AccessChangeDialog log={openLog} onClose={() => setOpenLog(null)} />}
     </div>
   );
 };

@@ -1,15 +1,13 @@
-import { useState, useCallback, useEffect } from 'react';
-import {
-  View, Text, StyleSheet, TextInput, FlatList,
-  TouchableOpacity, ActivityIndicator, RefreshControl, ScrollView,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { useState, useCallback, useEffect, useMemo } from 'react';
+import { View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl } from 'react-native';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import DropdownFilter from '../../../../components/ui/DropdownFilter';
+import {
+  Screen, SearchBar, FilterTabs, StatStrip, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtMoney, fmtKES } from '../../../../utils/pmsFormat';
 
@@ -28,11 +26,11 @@ type Property = { _id: string; propertyName: string };
 type CollectionSummary = { invoiced: number; collected: number; arrears: number };
 
 // Server tenant status is computed: active | inactive | evicted | terminated.
-const STATUS_COLOR: Record<string, string> = {
-  active:     Colors.success,
-  inactive:   Colors.warning,
-  evicted:    Colors.danger,
-  terminated: Colors.textMuted,
+const STATUS_TONE: Record<string, Tone> = {
+  active:     'success',
+  inactive:   'warning',
+  evicted:    'danger',
+  terminated: 'neutral',
 };
 
 // "with_balance" = active tenants with an outstanding (positive) balance. The server has no
@@ -40,7 +38,7 @@ const STATUS_COLOR: Record<string, string> = {
 const FILTER_TABS = [
   { key: 'all',          label: 'All'          },
   { key: 'active',       label: 'Active'       },
-  { key: 'with_balance', label: 'With Balance' },
+  { key: 'with_balance', label: 'With balance' },
   { key: 'terminated',   label: 'Past'         },
 ] as const;
 type FilterKey = typeof FILTER_TABS[number]['key'];
@@ -60,7 +58,7 @@ export default function TenantSearchScreen() {
   const [summaryLoading, setSummaryLoading] = useState(false);
   const q = useDebounced(query.trim(), 400);
 
-  // Load properties once for the filter chips
+  // Load properties once for the property filter
   useEffect(() => {
     api.get('/properties', { params: { limit: 200, status: 'active' } })
       .then(({ data }) => setProperties(Array.isArray(data?.data) ? data.data : []))
@@ -95,165 +93,66 @@ export default function TenantSearchScreen() {
   const { items: results, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
     usePagedList<Tenant>(fetchPage, `${q}|${statusFilter}|${propertyFilter}`);
 
-  const selectedPropertyName =
-    properties.find(p => p._id === propertyFilter)?.propertyName ||
-    (propertyFilter && propertyFilter === propertyParam ? propertyNameParam : '');
+  // Property options; a property passed in from another screen stays selectable even if it
+  // is not in the active list.
+  const propertyOptions = useMemo(() => {
+    const opts = [{ key: '', label: 'All properties' }, ...properties.map(p => ({ key: p._id, label: p.propertyName }))];
+    if (propertyParam && propertyNameParam && !properties.some(p => p._id === propertyParam)) {
+      opts.push({ key: propertyParam, label: propertyNameParam });
+    }
+    return opts;
+  }, [properties, propertyParam, propertyNameParam]);
 
   const renderItem = ({ item }: { item: Tenant }) => {
-    const unit        = item.unit?.unitNumber || '—';
-    const property    = item.unit?.property?.propertyName || '';
-    const bal         = Number(item.balance || 0);
-    const owes        = bal > 0.009;
-    const credit      = bal < -0.009;
-    const statusColor = STATUS_COLOR[item.status || ''] || Colors.textMuted;
-    const name        = item.name || 'Unnamed tenant';
+    const unit     = item.unit?.unitNumber || '—';
+    const property = item.unit?.property?.propertyName || '';
+    const bal      = Number(item.balance || 0);
+    const owes     = bal > 0.009;
+    const credit   = bal < -0.009;
+    const status   = item.status || '';
 
     return (
-      <TouchableOpacity
-        style={styles.card}
+      <ListRow
+        title={item.name || 'Unnamed tenant'}
+        subtitle={[unit, property, item.phone].filter(Boolean).join(' · ')}
+        amount={owes ? fmtKES(bal) : credit ? `CR ${fmtMoney(-bal)}` : 'Settled'}
+        amountTone={owes ? 'danger' : 'success'}
+        status={status && status !== 'active' ? status : null}
+        statusTone={STATUS_TONE[status]}
         onPress={() => router.push(`/pms/tenants/${item._id}` as any)}
-        activeOpacity={0.75}
-      >
-        <View style={[styles.avatar, { backgroundColor: owes ? Colors.dangerLight : Colors.primaryFaded }]}>
-          <Text style={[styles.avatarText, { color: owes ? Colors.danger : Colors.primary }]}>
-            {name.charAt(0).toUpperCase()}
-          </Text>
-        </View>
-
-        <View style={styles.cardBody}>
-          <View style={styles.cardTop}>
-            <Text style={styles.tenantName} numberOfLines={1}>{name}</Text>
-            <Text style={[styles.balance, { color: owes ? Colors.danger : Colors.success }]}>
-              {owes ? `KES ${fmtMoney(bal)}` : credit ? `CR ${fmtMoney(-bal)}` : 'Settled'}
-            </Text>
-          </View>
-          <View style={styles.cardMeta}>
-            <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-            <Text style={styles.metaText} numberOfLines={1}>
-              {unit}{property ? ` · ${property}` : ''}
-            </Text>
-          </View>
-          {item.phone ? <Text style={styles.phone}>{item.phone}</Text> : null}
-        </View>
-
-        <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-      </TouchableOpacity>
+      />
     );
   };
+
+  const filtered = !!(q || statusFilter !== 'all' || propertyFilter);
 
   return (
     <>
       <Stack.Screen options={{ title: 'Tenants' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-
-        {/* Search bar */}
-        <View style={styles.searchWrap}>
-          <Ionicons name="search-outline" size={18} color={Colors.textMuted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Name, phone, unit, code or ID no..."
-            placeholderTextColor={Colors.textMuted}
-            value={query}
-            onChangeText={setQuery}
-            returnKeyType="search"
-            autoCorrect={false}
-          />
-          {query ? (
-            <TouchableOpacity onPress={() => setQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
-            </TouchableOpacity>
+      <Screen>
+        <SearchBar
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Name, phone, unit, code or ID no."
+          right={propertyOptions.length > 1 ? (
+            <DropdownFilter title="Property" value={propertyFilter} options={propertyOptions} onChange={setPropertyFilter} style={styles.propFilter} />
           ) : null}
-        </View>
-
-        {/* Status filter tabs */}
-        <View style={styles.tabsRow}>
-          {FILTER_TABS.map(f => (
-            <TouchableOpacity
-              key={f.key}
-              style={[styles.tab, statusFilter === f.key && styles.tabActive]}
-              onPress={() => setStatusFilter(f.key)}
-            >
-              <Text style={[styles.tabText, statusFilter === f.key && styles.tabTextActive]}>
-                {f.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Property filter chips */}
-        {properties.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.propChipsScroll}
-            contentContainerStyle={styles.propChips}
-            keyboardShouldPersistTaps="handled"
-          >
-            <TouchableOpacity
-              style={[styles.propChip, !propertyFilter && styles.propChipActive]}
-              onPress={() => setPropertyFilter('')}
-            >
-              <Ionicons
-                name="business-outline"
-                size={12}
-                color={!propertyFilter ? Colors.white : Colors.textSecondary}
-              />
-              <Text style={[styles.propChipText, !propertyFilter && styles.propChipTextActive]}>
-                All Properties
-              </Text>
-            </TouchableOpacity>
-
-            {properties.map(p => (
-              <TouchableOpacity
-                key={p._id}
-                style={[styles.propChip, propertyFilter === p._id && styles.propChipActive]}
-                onPress={() => setPropertyFilter(p._id)}
-              >
-                <Text style={[styles.propChipText, propertyFilter === p._id && styles.propChipTextActive]}>
-                  {p.propertyName}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        )}
-
-        {/* Active property label */}
-        {propertyFilter && selectedPropertyName ? (
-          <View style={styles.activePropBar}>
-            <Ionicons name="business" size={13} color={Colors.primary} />
-            <Text style={styles.activePropText} numberOfLines={1}>{selectedPropertyName}</Text>
-            <TouchableOpacity onPress={() => setPropertyFilter('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="close-circle" size={15} color={Colors.textMuted} />
-            </TouchableOpacity>
-          </View>
-        ) : null}
+        />
+        <FilterTabs items={FILTER_TABS} value={statusFilter} onChange={k => setStatusFilter(k as FilterKey)} />
 
         {/* Per-property collection summary — this month's invoiced vs collected, plus total arrears */}
         {propertyFilter ? (
-          <View style={styles.summaryBar}>
-            {summaryLoading ? (
-              <ActivityIndicator size="small" color={Colors.primary} />
-            ) : propSummary ? (
-              <>
-                <View style={styles.summaryStat}>
-                  <Text style={styles.summaryLabel}>INVOICED (MTD)</Text>
-                  <Text style={[styles.summaryValue, { color: Colors.text }]}>{fmtKES(propSummary.invoiced)}</Text>
-                </View>
-                <View style={[styles.summaryStat, styles.summaryStatBorder]}>
-                  <Text style={styles.summaryLabel}>COLLECTED (MTD)</Text>
-                  <Text style={[styles.summaryValue, { color: Colors.success }]}>{fmtKES(propSummary.collected)}</Text>
-                </View>
-                <View style={styles.summaryStat}>
-                  <Text style={styles.summaryLabel}>ARREARS</Text>
-                  <Text style={[styles.summaryValue, { color: propSummary.arrears > 0.009 ? Colors.danger : Colors.success }]}>
-                    {fmtKES(propSummary.arrears)}
-                  </Text>
-                </View>
-              </>
-            ) : (
-              <Text style={styles.summaryError}>Could not load collection summary</Text>
-            )}
-          </View>
+          summaryLoading ? (
+            <View style={styles.summaryNote}><ActivityIndicator size="small" color={theme.color.primary} /></View>
+          ) : propSummary ? (
+            <StatStrip items={[
+              { label: 'Invoiced MTD',  value: fmtKES(propSummary.invoiced) },
+              { label: 'Collected MTD', value: fmtKES(propSummary.collected), tone: 'success' },
+              { label: 'Arrears',       value: fmtKES(propSummary.arrears), tone: propSummary.arrears > 0.009 ? 'danger' : 'success' },
+            ]} />
+          ) : (
+            <View style={styles.summaryNote}><Text style={styles.summaryError}>Could not load the collection summary</Text></View>
+          )
         ) : null}
 
         {loading ? (
@@ -263,127 +162,27 @@ export default function TenantSearchScreen() {
             data={results}
             keyExtractor={t => t._id}
             renderItem={renderItem}
-            contentContainerStyle={styles.list}
+            contentContainerStyle={listStyles.contentNoFab}
             keyboardShouldPersistTaps="handled"
-            ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.primary} />
-            }
+            ItemSeparatorComponent={RowSeparator}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={
-              error ? (
-                <ListErrorState message={error} onRetry={retry} />
-              ) : (
-                <View style={styles.centered}>
-                  <Ionicons name="people-outline" size={48} color={Colors.border} />
-                  <Text style={styles.emptyText}>No tenants found</Text>
-                </View>
-              )
+              error
+                ? <ErrorState message={error} onRetry={retry} />
+                : <EmptyState icon="people-outline" title="No tenants found" message={filtered ? 'Nothing matches this search or filter.' : 'Tenants you add on the web will appear here.'} />
             }
-            ListFooterComponent={
-              loadingMore ? (
-                <View style={{ padding: 20, alignItems: 'center' }}>
-                  <ActivityIndicator size="small" color={Colors.primary} />
-                </View>
-              ) : null
-            }
+            ListFooterComponent={<LoadingFooter visible={loadingMore} />}
           />
         )}
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  safe:      { flex: 1, backgroundColor: Colors.background },
-  centered:  { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyText: { fontSize: 15, color: Colors.textMuted },
-
-  searchWrap: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    margin: 16, marginBottom: 10,
-    backgroundColor: Colors.white,
-    borderRadius: 14, borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, height: 50,
-  },
-  searchInput: { flex: 1, fontSize: 15, color: Colors.text },
-
-  tabsRow: { flexDirection: 'row', flexGrow: 0, paddingHorizontal: 16, gap: 8, marginBottom: 10 },
-  tab: {
-    paddingHorizontal: 14, paddingVertical: 7,
-    borderRadius: 20, backgroundColor: Colors.white,
-    borderWidth: 1, borderColor: Colors.border,
-  },
-  tabActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  tabText:       { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
-  tabTextActive: { color: Colors.white },
-
-  // Property chips
-  propChipsScroll: { flexGrow: 0, flexShrink: 0 },
-  propChips: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 16, paddingBottom: 10, gap: 8,
-  },
-  propChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    paddingHorizontal: 12, height: 32,
-    borderRadius: 16, backgroundColor: Colors.white,
-    borderWidth: 1, borderColor: Colors.border,
-    alignSelf: 'center',
-  },
-  propChipActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  propChipText:       { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
-  propChipTextActive: { color: Colors.white },
-
-  // Active property indicator
-  activePropBar: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    marginHorizontal: 16, marginBottom: 8,
-    backgroundColor: Colors.primaryFaded,
-    borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6,
-    borderWidth: 1, borderColor: Colors.primary + '30',
-  },
-  activePropText: { flex: 1, fontSize: 12, fontWeight: '600', color: Colors.primary },
-
-  // Per-property collection summary
-  summaryBar: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    marginHorizontal: 16, marginBottom: 10, minHeight: 44,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border,
-    paddingVertical: 8,
-  },
-  summaryStat:       { flex: 1, alignItems: 'center', gap: 2 },
-  summaryStatBorder: { borderLeftWidth: 1, borderRightWidth: 1, borderColor: Colors.border },
-  summaryLabel:      { fontSize: 8, fontWeight: '700', letterSpacing: 0.6, color: Colors.textMuted },
-  summaryValue:      { fontSize: 12, fontWeight: '800' },
-  summaryError:      { fontSize: 11, color: Colors.textMuted, paddingVertical: 4 },
-
-  list: { paddingHorizontal: 16, paddingBottom: 32 },
-
-  card: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: Colors.white,
-    borderRadius: 14, borderWidth: 1, borderColor: Colors.border,
-    padding: 14,
-  },
-  avatar: {
-    width: 44, height: 44, borderRadius: 22,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  avatarText: { fontSize: 18, fontWeight: '800' },
-
-  cardBody: { flex: 1 },
-  cardTop: {
-    flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'space-between', marginBottom: 3,
-  },
-  tenantName: { fontSize: 15, fontWeight: '700', color: Colors.text, flex: 1, marginRight: 8 },
-  balance:    { fontSize: 13, fontWeight: '800' },
-
-  cardMeta:  { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  statusDot: { width: 7, height: 7, borderRadius: 4, flexShrink: 0 },
-  metaText:  { fontSize: 12, color: Colors.textMuted, flex: 1 },
-  phone:     { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
+  propFilter:   { maxWidth: 140, height: 40 },
+  summaryNote:  { minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.color.border },
+  summaryError: { fontSize: 12, color: theme.color.textMuted },
 });

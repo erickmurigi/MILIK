@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, ActivityIndicator,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import api from '../../../services/api';
-import { ErrorBanner, ErrorState } from '../../../components/ui/PmsStates';
+import MilikLoader from '../../../components/ui/MilikLoader';
+import { ErrorBanner } from '../../../components/ui/PmsStates';
+import { Screen, Section, StatStrip, ListRow, RowSeparator, ErrorState, theme } from '../../../components/milik';
+import type { Tone } from '../../../components/milik';
 import { useReloadOnFocus } from '../../../hooks/usePmsList';
 import { fmtDate } from '../../../utils/pmsFormat';
-import { HC, hrError, personName, refLabel, type HrStats } from '../../../utils/hr';
+import { hrError, personName, refLabel, type HrStats } from '../../../utils/hr';
 
-const QUICK_ACTIONS = [
-  { label: 'Employees',  icon: 'people-outline',   route: '/hr/employees',  color: HC       },
-  { label: 'Leave',      icon: 'calendar-outline', route: '/hr/leave',      color: '#0369A1' },
-  { label: 'Attendance', icon: 'time-outline',     route: '/hr/attendance', color: '#065F46' },
-] as const;
+type Icon = React.ComponentProps<typeof Ionicons>['name'];
+
+const QUICK_ACTIONS: { label: string; icon: Icon; route: string; count?: (s: HrStats, pending: number) => number }[] = [
+  { label: 'Employees',  icon: 'people-outline',   route: '/hr/employees',  count: s => s.total ?? 0 },
+  { label: 'Leave',      icon: 'calendar-outline', route: '/hr/leave',      count: (_s, pending) => pending },
+  { label: 'Attendance', icon: 'time-outline',     route: '/hr/attendance' },
+];
 
 const daysUntil = (d?: string | null) =>
   d ? Math.max(0, Math.ceil((new Date(d).getTime() - Date.now()) / 86400000)) : null;
@@ -59,242 +61,142 @@ export default function HRDashboardScreen() {
   const female = s.byGender?.Female ?? 0;
   const pending = s.pendingLeave ?? 0;
 
-  const kpis = [
-    { label: 'Total Staff',    value: s.total        ?? 0, icon: 'people-outline',           color: HC,        route: '/hr/employees' },
-    { label: 'Active',         value: s.active       ?? 0, icon: 'checkmark-circle-outline', color: '#065F46', route: '/hr/employees?status=Active' },
-    { label: 'On Probation',   value: s.probation    ?? 0, icon: 'hourglass-outline',        color: '#D97706', route: '/hr/employees?status=Probation' },
-    { label: 'Pending Leaves', value: pending,               icon: 'calendar-outline',         color: '#DC2626', route: '/hr/leave' },
-    { label: 'On Leave Today', value: s.onLeaveToday ?? 0, icon: 'airplane-outline',         color: '#7C3AED', route: '/hr/leave' },
-    { label: 'Departments',    value: departments,           icon: 'business-outline',         color: '#0369A1', route: '' },
-  ];
-
-  const alerts: { key: string; text: string; route: string; color: string }[] = [];
-  if (pending > 0) alerts.push({ key: 'leave', text: `${pending} leave application${pending > 1 ? 's' : ''} awaiting approval`, route: '/hr/leave', color: '#D97706' });
-  if ((s.suspended ?? 0) > 0) alerts.push({ key: 'susp', text: `${s.suspended} employee${(s.suspended ?? 0) > 1 ? 's' : ''} currently suspended`, route: '/hr/employees?status=Suspended', color: '#F85A00' });
+  const alerts: { key: string; text: string; route: string; icon: Icon; tag: string; tone: Tone }[] = [];
+  if (pending > 0) alerts.push({ key: 'leave', text: `${pending} leave application${pending > 1 ? 's' : ''} to approve`, route: '/hr/leave', icon: 'calendar-outline', tag: 'Pending', tone: 'warning' });
+  if ((s.suspended ?? 0) > 0) alerts.push({ key: 'susp', text: `${s.suspended} employee${(s.suspended ?? 0) > 1 ? 's' : ''} suspended`, route: '/hr/employees?status=Suspended', icon: 'pause-circle-outline', tag: 'Suspended', tone: 'danger' });
   const probEnding = s.probationEndingSoon ?? [];
-  if (probEnding.length > 0) alerts.push({ key: 'prob', text: `${probEnding.length} employee${probEnding.length > 1 ? 's' : ''} ending probation within 30 days`, route: '/hr/employees?status=Probation', color: '#1D4ED8' });
+  if (probEnding.length > 0) alerts.push({ key: 'prob', text: `${probEnding.length} probation${probEnding.length > 1 ? 's' : ''} ending within 30 days`, route: '/hr/employees?status=Probation', icon: 'hourglass-outline', tag: 'Probation', tone: 'info' });
 
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <View style={styles.center}><ActivityIndicator color={HC} size="large" /></View>
-      </SafeAreaView>
-    );
-  }
+  if (loading) return <MilikLoader fullscreen />;
   if (!stats) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ErrorState message={error ?? 'Could not load the HR summary.'} onRetry={() => load()} />
-      </SafeAreaView>
-    );
+    return <Screen><ErrorState message={error ?? 'Could not load the HR summary.'} onRetry={() => load()} /></Screen>;
   }
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={HC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
-        {error ? <ErrorBanner message={error} onRetry={() => load()} /> : null}
+        {error ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load()} /></View> : null}
 
-        {/* Hero */}
-        <View style={styles.hero}>
-          <Text style={styles.heroEyebrow}>MILIK HR</Text>
-          <Text style={styles.heroTitle}>People &amp; Workforce</Text>
-          <View style={styles.heroRow}>
-            <View style={styles.heroStat}>
-              <Text style={styles.heroVal}>{s.total ?? 0}</Text>
-              <Text style={styles.heroLbl}>Total Staff</Text>
-            </View>
-            <View style={styles.heroDivider} />
-            <View style={styles.heroStat}>
-              <Text style={styles.heroVal}>{male} / {female}</Text>
-              <Text style={styles.heroLbl}>Male / Female</Text>
-            </View>
-            <View style={styles.heroDivider} />
-            <View style={styles.heroStat}>
-              <Text style={[styles.heroVal, pending > 0 && { color: '#FCA5A5' }]}>{pending}</Text>
-              <Text style={styles.heroLbl}>Pending Leaves</Text>
+        <Section title="Workforce">
+          <View style={styles.body}>
+            <Text style={theme.type.amount}>{s.total ?? 0}</Text>
+            <Text style={styles.caption}>Total staff · {male} male / {female} female</Text>
+            <View style={{ marginTop: space.md }}>
+              <StatStrip items={[
+                { label: 'Active', value: String(s.active ?? 0), tone: 'success' },
+                { label: 'On probation', value: String(s.probation ?? 0) },
+                { label: 'On leave today', value: String(s.onLeaveToday ?? 0) },
+                { label: 'Departments', value: String(departments) },
+              ]} />
             </View>
           </View>
-        </View>
+        </Section>
 
-        {/* Alerts */}
-        {alerts.map(a => (
-          <TouchableOpacity key={a.key} style={[styles.alertCard, { borderColor: a.color + '55' }]} onPress={() => router.push(a.route as any)} activeOpacity={0.8}>
-            <Ionicons name="alert-circle-outline" size={20} color={a.color} />
-            <Text style={[styles.alertTxt, { color: a.color }]}>{a.text}</Text>
-            <Ionicons name="chevron-forward" size={14} color={a.color} />
-          </TouchableOpacity>
-        ))}
-
-        {/* KPI grid */}
-        <View style={styles.kpiGrid}>
-          {kpis.map(k => (
-            <TouchableOpacity
-              key={k.label}
-              style={styles.kpiCard}
-              activeOpacity={k.route ? 0.75 : 1}
-              disabled={!k.route}
-              onPress={() => router.push(k.route as any)}
-            >
-              <View style={[styles.kpiIcon, { backgroundColor: k.color + '15' }]}>
-                <Ionicons name={k.icon as any} size={20} color={k.color} />
-              </View>
-              <Text style={styles.kpiVal}>{k.value}</Text>
-              <Text style={styles.kpiLbl}>{k.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Quick access */}
-        <Text style={styles.sectionLabel}>QUICK ACCESS</Text>
-        <View style={styles.actionsGrid}>
-          {QUICK_ACTIONS.map(a => (
-            <TouchableOpacity key={a.label} style={styles.actionCard} onPress={() => router.push(a.route as any)} activeOpacity={0.75}>
-              <View style={[styles.actionIcon, { backgroundColor: a.color + '12' }]}>
-                <Ionicons name={a.icon as any} size={24} color={a.color} />
-              </View>
-              <Text style={styles.actionLabel}>{a.label}</Text>
-              <Ionicons name="chevron-forward" size={14} color="#CBD5E1" />
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Headcount by department */}
-        {(s.byDepartment ?? []).length > 0 ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>HEADCOUNT BY DEPARTMENT</Text>
-            {(s.byDepartment ?? []).map((d, i) => (
-              <View key={`${d.name}-${i}`} style={styles.barRow}>
-                <Text style={styles.barLabel} numberOfLines={1}>{d.name}</Text>
-                <View style={styles.barTrack}>
-                  <View style={[styles.barFill, { width: `${Math.max(4, (d.count / maxDept) * 100)}%` }]} />
-                </View>
-                <Text style={styles.barVal}>{d.count}</Text>
+        {alerts.length > 0 ? (
+          <Section title="Needs attention" padded={false}>
+            {alerts.map((a, i) => (
+              <View key={a.key}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow leadingIcon={a.icon} title={a.text} status={a.key} statusLabel={a.tag} statusTone={a.tone} chevron onPress={() => router.push(a.route as any)} />
               </View>
             ))}
-          </View>
+          </Section>
         ) : null}
 
-        {/* By employment type */}
-        {Object.values(s.byType ?? {}).some(n => n > 0) ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>EMPLOYMENT TYPE</Text>
-            <View style={styles.typeRow}>
-              {(['Permanent', 'Contract', 'Casual', 'Intern'] as const).filter(t => (s.byType?.[t] ?? 0) > 0).map(t => (
-                <View key={t} style={styles.typeChip}>
-                  <Text style={styles.typeVal}>{s.byType?.[t]}</Text>
-                  <Text style={styles.typeLbl}>{t}</Text>
+        <Section title="Go to" padded={false}>
+          {QUICK_ACTIONS.map((a, i) => (
+            <View key={a.label}>
+              {i > 0 ? <RowSeparator /> : null}
+              <ListRow
+                leadingIcon={a.icon}
+                title={a.label}
+                amount={a.count != null ? String(a.count(s, pending)) : undefined}
+                chevron
+                onPress={() => router.push(a.route as any)}
+              />
+            </View>
+          ))}
+        </Section>
+
+        {(s.byDepartment ?? []).length > 0 ? (
+          <Section title="Headcount by department">
+            <View style={styles.body}>
+              {(s.byDepartment ?? []).map((d, i) => (
+                <View key={`${d.name}-${i}`} style={styles.barRow}>
+                  <Text style={styles.barLabel} numberOfLines={1}>{d.name}</Text>
+                  <View style={styles.barTrack}>
+                    <View style={[styles.barFill, { width: `${Math.max(4, (d.count / maxDept) * 100)}%` }]} />
+                  </View>
+                  <Text style={styles.barVal}>{d.count}</Text>
                 </View>
               ))}
             </View>
-          </View>
+          </Section>
         ) : null}
 
-        {/* Probation ending soon */}
+        {Object.values(s.byType ?? {}).some(n => n > 0) ? (
+          <Section title="Employment type">
+            <View style={styles.body}>
+              <StatStrip items={(['Permanent', 'Contract', 'Casual', 'Intern'] as const)
+                .filter(t => (s.byType?.[t] ?? 0) > 0)
+                .map(t => ({ label: t, value: String(s.byType?.[t] ?? 0) }))} />
+            </View>
+          </Section>
+        ) : null}
+
         {probEnding.length > 0 ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>ENDING PROBATION (30 DAYS)</Text>
-            {probEnding.map(e => {
+          <Section title="Ending probation in 30 days" padded={false}>
+            {probEnding.map((e, i) => {
               const left = daysUntil(e.probationEndDate);
               return (
-                <TouchableOpacity key={e._id} style={styles.listRow} onPress={() => router.push(`/hr/employees/${e._id}` as any)}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.listName} numberOfLines={1}>{personName(e)}</Text>
-                    <Text style={styles.listSub}>{refLabel(e.department) || 'No department'} · ends {fmtDate(e.probationEndDate)}</Text>
-                  </View>
-                  {left != null ? <Text style={styles.listTag}>{left === 0 ? 'Today' : `${left}d`}</Text> : null}
-                </TouchableOpacity>
+                <View key={e._id}>
+                  {i > 0 ? <RowSeparator /> : null}
+                  <ListRow
+                    title={personName(e)}
+                    subtitle={`${refLabel(e.department) || 'No department'} · ends ${fmtDate(e.probationEndDate)}`}
+                    status={left != null ? 'probation' : undefined}
+                    statusLabel={left != null ? (left === 0 ? 'Today' : `${left}d`) : undefined}
+                    statusTone={left != null && left <= 7 ? 'warning' : 'info'}
+                    onPress={() => router.push(`/hr/employees/${e._id}` as any)}
+                  />
+                </View>
               );
             })}
-          </View>
+          </Section>
         ) : null}
 
-        {/* Recent joiners */}
         {(s.recentJoiners ?? []).length > 0 ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>RECENT JOINERS</Text>
-            {(s.recentJoiners ?? []).map(e => (
-              <TouchableOpacity key={e._id} style={styles.listRow} onPress={() => router.push(`/hr/employees/${e._id}` as any)}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.listName} numberOfLines={1}>{personName(e)}</Text>
-                  <Text style={styles.listSub} numberOfLines={1}>
-                    {[refLabel(e.designation), refLabel(e.department)].filter(Boolean).join(' · ') || 'No designation'}
-                  </Text>
-                </View>
-                <Text style={styles.listSub}>{fmtDate(e.dateJoined)}</Text>
-              </TouchableOpacity>
+          <Section title="Recent joiners" padded={false}>
+            {(s.recentJoiners ?? []).map((e, i) => (
+              <View key={e._id}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow
+                  title={personName(e)}
+                  subtitle={[refLabel(e.designation), refLabel(e.department)].filter(Boolean).join(' · ') || 'No designation'}
+                  meta={fmtDate(e.dateJoined)}
+                  onPress={() => router.push(`/hr/employees/${e._id}` as any)}
+                />
+              </View>
             ))}
-          </View>
+          </Section>
         ) : null}
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#F5F3FF' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  scroll: { padding: 16, gap: 16, paddingBottom: 40 },
-
-  hero: {
-    backgroundColor: HC, borderRadius: 20, padding: 20,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2, shadowRadius: 10, elevation: 6,
-  },
-  heroEyebrow: { fontSize: 9, fontWeight: '800', letterSpacing: 1.5, color: 'rgba(255,255,255,0.55)' },
-  heroTitle:   { fontSize: 22, fontWeight: '900', color: '#fff', marginTop: 4 },
-  heroRow:     { flexDirection: 'row', alignItems: 'center', marginTop: 16 },
-  heroDivider: { width: 1, height: 32, backgroundColor: 'rgba(255,255,255,0.2)', marginHorizontal: 14 },
-  heroStat:    { flex: 1 },
-  heroVal:     { fontSize: 18, fontWeight: '900', color: '#fff' },
-  heroLbl:     { fontSize: 9, color: 'rgba(255,255,255,0.6)', marginTop: 2, fontWeight: '500' },
-
-  alertCard: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, padding: 14,
-  },
-  alertTxt: { flex: 1, fontSize: 13, fontWeight: '600' },
-
-  kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  kpiCard: {
-    width: '30.5%', backgroundColor: '#fff',
-    borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0',
-    padding: 12, gap: 6, alignItems: 'flex-start',
-  },
-  kpiIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  kpiVal:  { fontSize: 20, fontWeight: '900', color: '#0F172A' },
-  kpiLbl:  { fontSize: 10, color: '#94A3B8', fontWeight: '500' },
-
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-
-  actionsGrid: { gap: 8 },
-  actionCard: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1, borderColor: '#E2E8F0', padding: 14,
-  },
-  actionIcon:  { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  actionLabel: { flex: 1, fontSize: 15, fontWeight: '700', color: '#0F172A' },
-
-  card: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, gap: 10 },
-  cardTitle: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-
-  barRow:   { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  barLabel: { width: 96, fontSize: 12, color: '#475569', fontWeight: '600' },
-  barTrack: { flex: 1, height: 8, borderRadius: 4, backgroundColor: '#F1F5F9', overflow: 'hidden' },
-  barFill:  { height: 8, borderRadius: 4, backgroundColor: HC },
-  barVal:   { width: 28, textAlign: 'right', fontSize: 12, fontWeight: '800', color: '#0F172A' },
-
-  typeRow:  { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  typeChip: { backgroundColor: HC + '10', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, alignItems: 'center', minWidth: 76 },
-  typeVal:  { fontSize: 16, fontWeight: '900', color: HC },
-  typeLbl:  { fontSize: 10, color: '#64748B', fontWeight: '600', marginTop: 1 },
-
-  listRow:  { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 },
-  listName: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  listSub:  { fontSize: 11, color: '#94A3B8', marginTop: 1 },
-  listTag:  { fontSize: 11, fontWeight: '800', color: '#1D4ED8' },
+  scroll:   { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:     { paddingVertical: space.md, gap: space.sm },
+  caption:  { fontSize: 12, color: color.textMuted, marginTop: -space.xs },
+  barRow:   { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  barLabel: { width: 96, fontSize: 12.5, color: color.textSecondary, fontWeight: '600' },
+  barTrack: { flex: 1, height: 8, borderRadius: radius.sm, backgroundColor: color.surfaceAlt, overflow: 'hidden' },
+  barFill:  { height: 8, borderRadius: radius.sm, backgroundColor: color.primary },
+  barVal:   { width: 32, textAlign: 'right', fontSize: 13, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
 });

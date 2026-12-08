@@ -13,63 +13,10 @@ import {
 import { confirmLeave, dirtyPaths as listDirtyPaths, isDirty, subscribe as subscribeDirty } from '../../utils/unsavedChanges';
 import TabContextMenu from './TabContextMenu';
 import TabOverflowMenu from './TabOverflowMenu';
-import { getPageTitle } from '../../utils/tabRouteNames';
+import { getPageTitle, resolveRouteTitle } from '../../utils/tabRouteNames';
 import { clearTabCache } from '../../hooks/useTabState';
-import { getTerm } from '../../hooks/useTerm';
 import { preloadRoute, preloadRoutesWhenIdle } from '../../utils/routePreloader';
 
-const resolveRouteTitle = (route, terminology) => {
-  if (!route || !terminology) return null;
-  const t = (key) => getTerm(terminology, key);
-  const overrides = {
-    '/tenants':                       t('tenants'),
-    '/tenants/deposits':              `${t('tenant')} Deposits`,
-    '/tenants/terminated':            `Terminated ${t('tenants')}`,
-    '/tenants/take-on-balances':      'Take-On Balances',
-    '/agreements':                    `${t('tenant')} Agreements`,
-    '/properties':                    t('properties'),
-    '/properties/new':                `New ${t('property')}`,
-    '/landlords':                     t('landlords'),
-    '/landlords/new':                 `New ${t('landlord')}`,
-    '/landlord-payments':             `${t('landlord')} Payments`,
-    '/landlord/statements':           `${t('landlord')} Statements`,
-    '/landlord/processed-statements': 'Processed Statements',
-    '/financial/landlord-statement':  `${t('landlord')} Statement`,
-    '/units':                         t('units'),
-    '/units/new':                     `New ${t('unit')}`,
-    '/units/space-types':             `${t('unit')} Types`,
-    '/vacants':                       `${t('unit')} Availability`,
-    '/invoices/rental':               `Rental ${t('invoices')}`,
-    '/receipts':                      t('receipts'),
-    '/receipts/landlord':             `${t('landlord')} ${t('receipts')}`,
-    '/meter-readings':                `${t('meter')} Readings`,
-    // Sales module
-    '/sale/listings':                 t('saleListings'),
-    '/sale/projects':                 t('saleProjects'),
-    '/sale/units':                    t('saleUnits'),
-    '/sale/buyers':                   t('saleBuyers'),
-    '/sale/agents':                   t('saleAgents'),
-    '/sale/agents/performance':       `${t('saleAgent')} Performance`,
-    '/sale/offers':                   t('saleOffers'),
-    '/sale/deals':                    t('saleDeals'),
-    '/sale/crm/leads':                t('saleLeads'),
-  };
-  if (overrides[route] != null) return overrides[route];
-
-  if (route.startsWith('/properties/edit/')) return `${t('property')} Details`;
-  if (route.startsWith('/sale/projects/')) return `${t('saleProject')} Details`;
-  if (
-    route === '/tenant/new' ||
-    (route.startsWith('/tenant/') && route.endsWith('/edit'))
-  ) return `${t('tenant')} Details`;
-  if (
-    route.startsWith('/units/') &&
-    route !== '/units/new' &&
-    route.split('/').filter(Boolean).length === 2
-  ) return `${t('unit')} Details`;
-
-  return null;
-};
 
 const NO_TERMS = {};
 const NO_TABS = [];

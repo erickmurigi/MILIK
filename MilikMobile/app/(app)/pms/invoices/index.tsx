@@ -1,15 +1,13 @@
 import { useCallback, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  ActivityIndicator, RefreshControl,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import {
+  Screen, SearchBar, FilterTabs, Segmented, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtMoney, fmtDate } from '../../../../utils/pmsFormat';
 import {
@@ -42,12 +40,12 @@ type Invoice = {
 // paid / reversed = stored status. (Status values are lowercase on the server.)
 type StatusFilter = 'ACTIVE' | 'Issued' | 'paid' | 'reversed';
 
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  pending:        { bg: Colors.dangerLight,  text: Colors.danger   },
-  partially_paid: { bg: Colors.warningLight, text: Colors.warning  },
-  paid:           { bg: Colors.successLight, text: Colors.success  },
-  cancelled:      { bg: Colors.borderLight,  text: Colors.textMuted },
-  reversed:       { bg: '#F1F5F9',           text: '#64748B'       },
+const STATUS_TONE: Record<string, Tone> = {
+  pending:        'danger',
+  partially_paid: 'warning',
+  paid:           'success',
+  cancelled:      'neutral',
+  reversed:       'neutral',
 };
 
 const STATUS_TABS: { key: StatusFilter; label: string }[] = [
@@ -58,11 +56,11 @@ const STATUS_TABS: { key: StatusFilter; label: string }[] = [
 ];
 
 const PERIOD_TABS: { key: Period; label: string }[] = [
-  { key: '1M',  label: '1 Mo'   },
-  { key: '3M',  label: '3 Mo'   },
-  { key: '6M',  label: '6 Mo'   },
-  { key: '1Y',  label: 'This Yr'},
-  { key: 'All', label: 'All'    },
+  { key: '1M',  label: '1 mo'      },
+  { key: '3M',  label: '3 mo'      },
+  { key: '6M',  label: '6 mo'      },
+  { key: '1Y',  label: 'This year' },
+  { key: 'All', label: 'All'       },
 ];
 
 const LIMIT = 30;
@@ -104,10 +102,9 @@ export default function InvoicesScreen() {
 
   const renderItem = ({ item }: { item: Invoice }) => {
     const st        = invoiceStatusOf(item);
-    const sc        = STATUS_COLORS[st] ?? STATUS_COLORS.pending;
     const catLabel  = INVOICE_CATEGORY_LABEL[item.category ?? ''] ?? item.category ?? 'Invoice';
     const tenantObj = item.tenant && typeof item.tenant === 'object' ? item.tenant : null;
-    const tenantName = tenantObj?.name || 'Unknown Tenant';
+    const tenantName = tenantObj?.name || 'Unknown tenant';
     const propName  = item.property?.propertyName ?? item.property?.name ?? '';
     const isVoided  = st === 'reversed' || st === 'cancelled';
     const total     = Number(item.adjustedAmount ?? item.amount ?? 0);
@@ -134,117 +131,39 @@ export default function InvoicesScreen() {
     });
 
     return (
-      <TouchableOpacity
-        style={[styles.card, isVoided && styles.cardReversed]}
+      <ListRow
+        overline={item.invoiceNumber || '—'}
+        title={tenantName}
+        subtitle={[item.unit?.unitNumber, propName, catLabel].filter(Boolean).join(' · ')}
+        meta={[fmtDate(docDate), !isVoided && due > 0.009 ? `Balance ${fmtMoney(due)}` : null, item.description].filter(Boolean).join(' · ')}
+        amount={`KES ${fmtMoney(total)}`}
+        amountTone={isVoided ? 'neutral' : undefined}
+        statusLabel={INVOICE_STATUS_LABEL[st] ?? st}
+        statusTone={STATUS_TONE[st] ?? 'danger'}
         onPress={openDetail}
-        activeOpacity={0.75}
-      >
-        <View style={styles.cardTop}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[styles.invoiceNum, isVoided && styles.textMuted]}>{item.invoiceNumber || '—'}</Text>
-            <Text style={[styles.tenantName, isVoided && styles.textMuted]} numberOfLines={1}>
-              {tenantName}
-            </Text>
-            <Text style={styles.meta} numberOfLines={1}>
-              {[item.unit?.unitNumber, propName].filter(Boolean).join(' · ')}
-            </Text>
-          </View>
-          <View style={{ alignItems: 'flex-end', gap: 4 }}>
-            <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-              <Text style={[styles.badgeText, { color: sc.text }]}>
-                {(INVOICE_STATUS_LABEL[st] ?? st).toUpperCase()}
-              </Text>
-            </View>
-            <Text style={[styles.amount, isVoided && styles.textMuted]}>KES {fmtMoney(total)}</Text>
-          </View>
-        </View>
-        <View style={styles.cardBottom}>
-          <Text style={styles.meta}>{catLabel}</Text>
-          <Text style={styles.meta}>{fmtDate(docDate)}</Text>
-          {!isVoided && due > 0.009 && (
-            <Text style={[styles.meta, { color: Colors.danger, fontWeight: '700' }]}>
-              Due: {fmtMoney(due)}
-            </Text>
-          )}
-        </View>
-        {item.description ? (
-          <Text style={styles.description} numberOfLines={2}>{item.description}</Text>
-        ) : null}
-      </TouchableOpacity>
+      />
     );
   };
 
+  const filtered = !!(q || filter !== 'ACTIVE' || period !== 'All' || tenantId);
+
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      {/* Search */}
-      <View style={styles.searchRow}>
-        <View style={styles.searchBox}>
-          <Ionicons name="search-outline" size={16} color={Colors.textMuted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Invoice no., tenant, unit or property..."
-            placeholderTextColor={Colors.textMuted}
-            value={search}
-            onChangeText={setSearch}
-            returnKeyType="search"
-            autoCorrect={false}
-          />
-          {search ? (
-            <TouchableOpacity onPress={() => setSearch('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="close-circle" size={16} color={Colors.textMuted} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      </View>
+    <Screen>
+      <SearchBar value={search} onChangeText={setSearch} placeholder="Invoice no., tenant, unit or property" />
 
       {/* Single-tenant scope (coming from a tenant profile) */}
       {tenantId ? (
         <View style={styles.scopeBar}>
-          <Ionicons name="person" size={13} color={Colors.primary} />
+          <Ionicons name="person-outline" size={14} color={theme.color.primary} />
           <Text style={styles.scopeText} numberOfLines={1}>{tenantNameParam || 'Selected tenant'}</Text>
-          <TouchableOpacity onPress={() => setTenantId('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Ionicons name="close-circle" size={15} color={Colors.textMuted} />
-          </TouchableOpacity>
+          <Pressable onPress={() => setTenantId('')} hitSlop={10} accessibilityLabel="Show all tenants">
+            <Ionicons name="close-circle" size={17} color={theme.color.textFaint} />
+          </Pressable>
         </View>
       ) : null}
 
-      {/* Status filter tabs */}
-      <FlatList
-        horizontal
-        data={STATUS_TABS}
-        keyExtractor={t => t.key}
-        showsHorizontalScrollIndicator={false}
-        style={{ flexGrow: 0 }}
-        contentContainerStyle={styles.tabsRow}
-        renderItem={({ item: t }) => (
-          <TouchableOpacity
-            style={[styles.tab, filter === t.key && styles.tabActive,
-              t.key === 'reversed' && filter !== 'reversed' && styles.tabReversed]}
-            onPress={() => setFilter(t.key)}
-          >
-            <Text style={[styles.tabText, filter === t.key && styles.tabTextActive,
-              t.key === 'reversed' && filter !== 'reversed' && styles.tabReversedText]}>
-              {t.label}
-            </Text>
-          </TouchableOpacity>
-        )}
-      />
-
-      {/* Period filter */}
-      <View style={styles.periodRow}>
-        <Ionicons name="calendar-outline" size={13} color={Colors.textMuted} style={{ marginRight: 2 }} />
-        {PERIOD_TABS.map(p => (
-          <TouchableOpacity
-            key={p.key}
-            style={[styles.periodChip, period === p.key && styles.periodChipActive]}
-            onPress={() => setPeriod(p.key)}
-          >
-            <Text style={[styles.periodText, period === p.key && styles.periodTextActive]}>
-              {p.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <FilterTabs items={STATUS_TABS} value={filter} onChange={k => setFilter(k as StatusFilter)} />
+      <Segmented items={PERIOD_TABS} value={period} onChange={setPeriod} icon="calendar-outline" />
 
       {loading ? (
         <MilikLoader fullscreen />
@@ -253,118 +172,34 @@ export default function InvoicesScreen() {
           data={invoices}
           keyExtractor={item => item._id}
           renderItem={renderItem}
-          contentContainerStyle={styles.list}
+          ItemSeparatorComponent={RowSeparator}
+          contentContainerStyle={listStyles.content}
           keyboardShouldPersistTaps="handled"
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.primary} />
-          }
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={
-            error ? (
-              <ListErrorState message={error} onRetry={retry} />
-            ) : (
-              <View style={styles.centered}>
-                <Ionicons name="receipt-outline" size={48} color={Colors.border} />
-                <Text style={styles.emptyText}>No invoices found</Text>
-              </View>
-            )
+            error
+              ? <ErrorState message={error} onRetry={retry} />
+              : <EmptyState icon="receipt-outline" title="No invoices found" message={filtered ? 'Nothing matches this search or filter.' : 'Invoices you book will appear here.'} />
           }
-          ListFooterComponent={
-            loadingMore ? (
-              <View style={{ padding: 20, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color={Colors.primary} />
-              </View>
-            ) : null
-          }
+          ListFooterComponent={<LoadingFooter visible={loadingMore} />}
         />
       )}
 
-      <TouchableOpacity
-        style={styles.fab}
+      <Fab
+        label="Book invoice"
         onPress={() => router.push((tenantId ? `/pms/invoices/new?tenant=${tenantId}` : '/pms/invoices/new') as any)}
-        activeOpacity={0.85}
-      >
-        <Ionicons name="add" size={28} color={Colors.white} />
-      </TouchableOpacity>
-    </SafeAreaView>
+      />
+    </Screen>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:     { flex: 1, backgroundColor: Colors.background },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyText:{ fontSize: 15, color: Colors.textMuted },
-  list:     { paddingBottom: 100 },
-  fab: {
-    position: 'absolute', bottom: 28, right: 20,
-    width: 56, height: 56, borderRadius: 28,
-    backgroundColor: Colors.primary,
-    alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25, shadowRadius: 8, elevation: 8,
-  },
-
-  searchRow: { paddingHorizontal: 16, paddingVertical: 10 },
-  searchBox: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border,
-    paddingHorizontal: 12, height: 42,
-  },
-  searchInput: { flex: 1, fontSize: 14, color: Colors.text },
-
   scopeBar: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    marginHorizontal: 16, marginBottom: 8,
-    backgroundColor: Colors.primaryFaded,
-    borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6,
-    borderWidth: 1, borderColor: Colors.primary + '30',
+    flexDirection: 'row', alignItems: 'center', gap: space.sm,
+    paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: color.surface,
   },
-  scopeText: { flex: 1, fontSize: 12, fontWeight: '600', color: Colors.primary },
-
-  tabsRow: { paddingHorizontal: 16, paddingBottom: 8, gap: 7 },
-  tab: {
-    paddingHorizontal: 13, paddingVertical: 6,
-    borderRadius: 20, backgroundColor: Colors.white,
-    borderWidth: 1, borderColor: Colors.border,
-  },
-  tabActive:       { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  tabReversed:     { borderColor: '#CBD5E1', backgroundColor: '#F8FAFC' },
-  tabText:         { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
-  tabTextActive:   { color: Colors.white },
-  tabReversedText: { color: '#94A3B8' },
-
-  periodRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    paddingHorizontal: 16, paddingBottom: 10,
-  },
-  periodChip: {
-    paddingHorizontal: 10, paddingVertical: 4,
-    borderRadius: 12, backgroundColor: Colors.white,
-    borderWidth: 1, borderColor: Colors.border,
-  },
-  periodChipActive: { backgroundColor: Colors.primaryFaded, borderColor: Colors.primary },
-  periodText:       { fontSize: 11, fontWeight: '600', color: Colors.textMuted },
-  periodTextActive: { color: Colors.primary, fontWeight: '700' },
-
-  card: {
-    marginHorizontal: 16, marginBottom: 10,
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border,
-    padding: 14,
-  },
-  cardReversed: { opacity: 0.65, borderStyle: 'dashed' },
-  cardTop:      { flexDirection: 'row', gap: 10, marginBottom: 8 },
-  cardBottom:   { flexDirection: 'row', gap: 12, flexWrap: 'wrap' },
-
-  invoiceNum:  { fontSize: 14, fontWeight: '800', color: Colors.text },
-  tenantName:  { fontSize: 13, fontWeight: '600', color: Colors.text },
-  textMuted:   { color: Colors.textMuted },
-  meta:        { fontSize: 11, color: Colors.textMuted },
-  amount:      { fontSize: 14, fontWeight: '800', color: Colors.text },
-  description: { fontSize: 12, color: Colors.textSecondary, marginTop: 6, fontStyle: 'italic' },
-
-  badge:     { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
+  scopeText: { flex: 1, fontSize: 13, fontWeight: '600', color: color.primary },
 });

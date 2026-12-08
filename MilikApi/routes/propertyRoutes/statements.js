@@ -15,6 +15,8 @@ import {
   updateStatementNotes,
 } from "../../controllers/propertyController/statementController.js";
 import { verifyToken, verifyCompanyScope, verifyAdmin, requireCompanyPermission } from "../../controllers/verifyToken.js";
+import LandlordStatement from "../../models/LandlordStatement.js";
+import { scopeRecordParam, scopeWrites } from "../../utils/propertyScope.js";
 
 const router = express.Router();
 const can = (action) => requireCompanyPermission("statements", action, "propertyManagement");
@@ -22,6 +24,11 @@ const can = (action) => requireCompanyPermission("statements", action, "property
 // All routes require authentication and company verification
 router.use(verifyToken);
 router.use(verifyCompanyScope);
+
+// Property-level access: statements of properties outside the caller's scope are a 404 (PDF/Excel
+// included), and a draft can only be created for an in-scope property.
+router.param("statementId", scopeRecordParam(LandlordStatement, "Statement"));
+router.use(scopeWrites);
 
 /**
  * POST /api/statements/draft

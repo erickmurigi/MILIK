@@ -1,14 +1,27 @@
-import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Switch, Alert, ActivityIndicator } from 'react-native';
+import { ReactNode, useEffect, useState } from 'react';
+import { View, Text, StyleSheet, Switch, Alert, ActivityIndicator, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../../constants/colors';
+import { theme } from '../../../components/milik';
 import {
   isBiometricHardwareReady,
   isBiometricLockEnabled,
   setBiometricLockEnabled,
   authenticateWithBiometrics,
 } from '../../../utils/biometricLock';
+
+/** Green identity band used as the header of a top-level tab (local; candidate for the shared kit). */
+function TabHeader({ title, right }: { title: string; right?: ReactNode }) {
+  return (
+    <SafeAreaView edges={['top']} style={styles.band}>
+      <StatusBar barStyle="light-content" backgroundColor={theme.color.primary} />
+      <View style={styles.bandRow}>
+        <Text style={styles.bandTitle} numberOfLines={1}>{title}</Text>
+        {right}
+      </View>
+    </SafeAreaView>
+  );
+}
 
 export default function SettingsScreen() {
   const [checking,         setChecking]         = useState(true);
@@ -47,64 +60,59 @@ export default function SettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Settings</Text>
-      </View>
+    <View style={styles.safe}>
+      <TabHeader title="Settings" />
 
-      <Text style={styles.sectionLabel}>SECURITY</Text>
-      <View style={styles.card}>
-        <View style={styles.row}>
-          <View style={styles.rowIcon}>
-            <Ionicons name="finger-print-outline" size={20} color={Colors.primary} />
+      <View style={styles.body}>
+        <Text style={styles.overline}>Security</Text>
+        <View style={styles.card}>
+          <View style={styles.row}>
+            <View style={styles.rowIcon}>
+              <Ionicons name="finger-print-outline" size={17} color={theme.color.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>Unlock with Face ID / fingerprint</Text>
+              <Text style={styles.rowSub}>
+                {checking
+                  ? 'Checking device support…'
+                  : hardwareReady
+                  ? 'Require biometric verification when opening the app'
+                  : 'No biometrics set up on this device'}
+              </Text>
+            </View>
+            {checking || toggling ? (
+              <ActivityIndicator color={theme.color.primary} />
+            ) : (
+              <Switch
+                value={lockEnabled}
+                onValueChange={handleToggle}
+                disabled={!hardwareReady}
+                trackColor={{ false: theme.color.border, true: theme.color.primary }}
+                thumbColor="#fff"
+                accessibilityLabel="Unlock with Face ID or fingerprint"
+              />
+            )}
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.rowLabel}>Unlock with Face ID / Fingerprint</Text>
-            <Text style={styles.rowSub}>
-              {checking
-                ? 'Checking device support…'
-                : hardwareReady
-                ? 'Require biometric verification when opening the app'
-                : 'No biometrics set up on this device'}
-            </Text>
-          </View>
-          {checking || toggling ? (
-            <ActivityIndicator color={Colors.primary} />
-          ) : (
-            <Switch
-              value={lockEnabled}
-              onValueChange={handleToggle}
-              disabled={!hardwareReady}
-              trackColor={{ false: Colors.border, true: Colors.primary }}
-              thumbColor={Colors.white}
-            />
-          )}
         </View>
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
+const { color, radius, space } = theme;
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
-  header: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8 },
-  title: { fontSize: 22, fontWeight: '800', color: Colors.text },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8', marginHorizontal: 20, marginBottom: 10, marginTop: 12 },
+  safe: { flex: 1, backgroundColor: color.background },
+  band:      { backgroundColor: color.primary },
+  bandRow:   { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.lg, minHeight: 56 },
+  bandTitle: { flex: 1, fontSize: 20, fontWeight: '800', color: '#fff', letterSpacing: -0.2 },
+  body:     { padding: space.lg, gap: space.sm },
+  overline: { ...theme.type.overline },
   card: {
-    marginHorizontal: 20,
-    backgroundColor: Colors.white,
-    borderRadius: 18, borderWidth: 1, borderColor: Colors.border,
-    overflow: 'hidden',
+    backgroundColor: color.surface, borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: color.border, overflow: 'hidden',
   },
-  row: {
-    flexDirection: 'row', alignItems: 'center', gap: 14,
-    paddingHorizontal: 18, paddingVertical: 16,
-  },
-  rowIcon: {
-    width: 36, height: 36, borderRadius: 10,
-    backgroundColor: Colors.primaryFaded,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  rowLabel: { fontSize: 15, fontWeight: '600', color: Colors.text },
-  rowSub:   { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
+  row:      { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md, minHeight: 56 },
+  rowIcon:  { width: 32, height: 32, borderRadius: radius.sm, backgroundColor: color.primaryTint, alignItems: 'center', justifyContent: 'center' },
+  rowLabel: { fontSize: 15, fontWeight: '600', color: color.text },
+  rowSub:   { fontSize: 12, color: color.textMuted, marginTop: 2 },
 });

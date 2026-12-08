@@ -167,6 +167,15 @@ const MODULE_REGISTRY = {
     defaultEnabled: false,
     userAccessKey: 'clients',
   },
+  // Milik Legal (advocates / law firms). Clients, fee notes, receipts and eTIMS come from Contract
+  // Management, so switching Legal on always switches that on too (normalizeCompanyModules).
+  legal: {
+    key: 'legal',
+    label: 'Legal',
+    category: 'expansion',
+    defaultEnabled: false,
+    userAccessKey: 'legal',
+  },
 };
 
 const ACCESS_VALUES = ['Not allowed', 'View only', 'Full access'];
@@ -1554,6 +1563,8 @@ export const normalizeCompanyModules = (modules = {}) => {
       normalized[key] = rawValue.enabled;
     }
   });
+
+  if (normalized.legal) normalized.clients = true;
 
   return normalized;
 };

@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Modal,
-  Alert, RefreshControl, KeyboardAvoidingView, Platform, ActivityIndicator,
+  View, Text, StyleSheet, ScrollView, Pressable, Modal, Alert, RefreshControl, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorState } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SummaryHeader, Section, KeyValue, StatStrip, Notice, ActionBar, Button, IconButton, Segmented, TextField, FieldLabel,
+  ErrorState, theme, tones,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
+import { useApprovals } from '../../../../hooks/useApprovals';
 import { cleanDecimal, fmtKES } from '../../../../utils/pmsFormat';
 import {
-  INV, INVBG, MANUAL_TYPES, MANUAL_TYPE_HELP, fmtQty, invError, isLowStock, marginPct, nameOf, priceInclVat,
+  MANUAL_TYPES, MANUAL_TYPE_HELP, fmtQty, invError, isLowStock, marginPct, nameOf, priceInclVat,
   stockEntryBody, toNum, type ManualType, type Product,
 } from '../../../../utils/inventory';
 
@@ -19,6 +21,7 @@ const TYPE_LABEL: Record<ManualType, string> = { adjustment: 'Adjustment', write
 
 export default function ProductDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { can } = useApprovals();
 
   const [product,    setProduct]    = useState<Product | null>(null);
   const [loading,    setLoading]    = useState(true);
@@ -56,13 +59,7 @@ export default function ProductDetailScreen() {
   useEffect(() => { load('initial'); }, [load]);
 
   if (loading) return <MilikLoader fullscreen />;
-  if (!product) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ErrorState message={error ?? 'Product not found.'} onRetry={() => load('initial')} />
-      </SafeAreaView>
-    );
-  }
+  if (!product) return <Screen><ErrorState message={error ?? 'Product not found.'} onRetry={() => load('initial')} /></Screen>;
 
   const locations = product.stockByLocation ?? [];
   const totalStock = Number(product.stockBalance ?? 0);
@@ -78,9 +75,13 @@ export default function ProductDetailScreen() {
   const delta = type === 'writeoff' || direction === 'out' ? -qty : qty;
   const newBalance = Math.round((balance + delta) * 1000) / 1000;
 
+  // The server needs inv-stock.adjust for adjustments and the separate inv-stock.writeoff right for write-offs.
+  const allowedTypes = MANUAL_TYPES.filter(t => can('inv-stock', t === 'writeoff' ? 'writeoff' : 'adjust', 'inventory'));
+  const canOpenAdjust = !!product.trackStock && product.active !== false && locations.length > 0 && allowedTypes.length > 0;
+
   const openAdjust = () => {
     setLocId(locations[0]?.location ?? '');
-    setType('adjustment'); setDirection('in'); setQtyText(''); setReason('');
+    setType(allowedTypes[0] ?? 'adjustment'); setDirection('in'); setQtyText(''); setReason('');
     setAdjOpen(true);
   };
 
@@ -112,7 +113,7 @@ export default function ProductDetailScreen() {
               setAdjOpen(false);
               await load('silent');
             } catch (e) {
-              Alert.alert('Could not post', invError(e, 'The stock entry was not saved.'));
+              Alert.alert('Not saved', invError(e, 'The stock entry was not saved.'));
             } finally { savingRef.current = false; setSaving(false); }
           },
         },
@@ -121,247 +122,186 @@ export default function ProductDetailScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={INV} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
-        {/* Hero */}
-        <View style={styles.hero}>
-          <View style={styles.heroIconWrap}>
-            <Ionicons name="cube-outline" size={32} color={INV} />
+        <SummaryHeader
+          overline={product.sku ? `SKU ${product.sku}` : undefined}
+          title={product.name}
+          subtitle={[cat, product.barcode ? `Barcode ${product.barcode}` : null].filter(Boolean).join(' · ') || undefined}
+          status={product.active === false ? 'Inactive' : low ? (totalStock <= 0 ? 'Out of stock' : 'Low stock') : 'Active'}
+          statusTone={product.active === false ? 'neutral' : low ? (totalStock <= 0 ? 'danger' : 'warning') : 'success'}
+          amount={fmtKES(product.sellingPrice)}
+          amountCaption="selling price"
+        />
+
+        {low ? (
+          <Notice
+            tone={totalStock <= 0 ? 'danger' : 'warning'}
+            text={`${totalStock <= 0 ? 'Out of stock' : `Only ${fmtQty(totalStock)} ${uom} left`} (reorder level ${fmtQty(product.reorderLevel)})`}
+          />
+        ) : null}
+
+        <Section title="Pricing">
+          <View style={styles.body}>
+            <StatStrip items={[
+              { label: 'Selling', value: fmtKES(product.sellingPrice) },
+              { label: 'Cost', value: fmtKES(product.costPrice) },
+              ...(margin !== null ? [{ label: 'Margin', value: `${margin.toFixed(1)}%`, tone: (margin >= 0 ? 'success' : 'danger') as Tone }] : []),
+            ]} />
           </View>
-          <Text style={styles.heroName}>{product.name}</Text>
-          {product.sku ? <Text style={styles.heroSku}>SKU: {product.sku}</Text> : null}
-          {product.barcode ? <Text style={styles.heroSku}>Barcode: {product.barcode}</Text> : null}
-          {product.active === false ? <View style={styles.inactive}><Text style={styles.inactiveTxt}>INACTIVE</Text></View> : null}
+        </Section>
 
-          <View style={styles.pricingRow}>
-            <View style={styles.pricingItem}>
-              <Text style={styles.pricingLbl}>SELLING</Text>
-              <Text style={styles.pricingVal}>{fmtKES(product.sellingPrice)}</Text>
-            </View>
-            <View style={styles.pricingDivider} />
-            <View style={styles.pricingItem}>
-              <Text style={styles.pricingLbl}>COST</Text>
-              <Text style={styles.pricingVal}>{fmtKES(product.costPrice)}</Text>
-            </View>
-            {margin !== null ? (
-              <>
-                <View style={styles.pricingDivider} />
-                <View style={styles.pricingItem}>
-                  <Text style={styles.pricingLbl}>MARGIN</Text>
-                  <Text style={[styles.pricingVal, { color: margin >= 0 ? '#065F46' : '#DC2626' }]}>{margin.toFixed(1)}%</Text>
-                </View>
-              </>
-            ) : null}
-          </View>
+        <Section title="Product details">
+          <KeyValue label="Category" value={cat} />
+          <KeyValue label="Unit of measure" value={uom} />
+          <KeyValue label="VAT" value={vat > 0 ? `${vat}%` : 'No VAT (0%)'} />
+          {vat > 0 ? <KeyValue label="Price incl. VAT" value={fmtKES(priceInclVat(product))} /> : null}
+          <KeyValue label="Stock tracking" value={product.trackStock ? `Tracked · reorder at ${fmtQty(product.reorderLevel)}` : 'Not tracked'} />
+          <KeyValue label="Serialized" value={product.serialized ? 'Yes' : 'No'} last={!product.description} />
+          {product.description ? <Text style={styles.note}><Text style={styles.noteLabel}>Description  </Text>{product.description}</Text> : null}
+        </Section>
 
-          {low ? (
-            <View style={styles.lowAlert}>
-              <Ionicons name="warning-outline" size={14} color="#D97706" />
-              <Text style={styles.lowAlertTxt}>
-                {totalStock <= 0 ? 'Out of stock' : `Only ${fmtQty(totalStock)} ${uom} left`} (reorder level {fmtQty(product.reorderLevel)})
-              </Text>
-            </View>
-          ) : null}
-        </View>
-
-        {/* Details */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>PRODUCT DETAILS</Text>
-          <FieldRow label="Category" value={cat} />
-          <FieldRow label="Unit of measure" value={uom} />
-          <FieldRow label="VAT" value={vat > 0 ? `${vat}%` : 'No VAT (0%)'} />
-          {vat > 0 ? <FieldRow label="Price incl. VAT" value={fmtKES(priceInclVat(product))} /> : null}
-          <FieldRow label="Stock tracking" value={product.trackStock ? `Tracked · reorder at ${fmtQty(product.reorderLevel)}` : 'Not tracked'} />
-          <FieldRow label="Serialized" value={product.serialized ? 'Yes' : 'No'} />
-          <FieldRow label="Status" value={product.active === false ? 'Inactive' : 'Active'} />
-          <FieldRow label="Description" value={product.description} />
-        </View>
-
-        {/* Stock */}
         {product.trackStock ? (
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.cardTitle}>STOCK ON HAND</Text>
-              <Text style={[styles.totalStock, low && { color: '#D97706' }]}>{fmtQty(totalStock)} {uom} total</Text>
-            </View>
+          <Section
+            title="Stock on hand"
+            right={<Text style={[styles.total, low && { color: tones.warning.fg }]}>{fmtQty(totalStock)} {uom}</Text>}
+          >
             {locations.length === 0 ? (
               <Text style={styles.muted}>No active locations set up.</Text>
-            ) : locations.map(loc => (
-              <View key={loc.location} style={styles.locRow}>
-                <Ionicons name="location-outline" size={14} color="#94A3B8" />
-                <Text style={styles.locName} numberOfLines={1}>{loc.locationName}</Text>
-                <Text style={[styles.locBalance, loc.balance <= 0 && { color: '#DC2626' }]}>{fmtQty(loc.balance)} {uom}</Text>
-              </View>
+            ) : locations.map((loc, i) => (
+              <KeyValue
+                key={loc.location}
+                label={loc.locationName}
+                value={`${fmtQty(loc.balance)} ${uom}`}
+                tone={loc.balance <= 0 ? 'danger' : undefined}
+                last={i === locations.length - 1}
+              />
             ))}
-            {product.active !== false && locations.length > 0 ? (
-              <TouchableOpacity style={styles.adjustBtn} onPress={openAdjust} activeOpacity={0.8}>
-                <Ionicons name="create-outline" size={16} color="#fff" />
-                <Text style={styles.adjustTxt}>Adjust stock</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
+          </Section>
         ) : null}
       </ScrollView>
 
+      {canOpenAdjust ? (
+        <ActionBar>
+          <Button title="Adjust stock" icon="create-outline" flex onPress={openAdjust} />
+        </ActionBar>
+      ) : null}
+
       {/* Stock adjustment */}
-      <Modal visible={adjOpen} animationType="slide" transparent onRequestClose={() => !saving && setAdjOpen(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.overlay}>
+      <Modal visible={adjOpen} animationType="slide" transparent onRequestClose={() => !saving && setAdjOpen(false)} statusBarTranslucent>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+          <Pressable style={styles.backdrop} onPress={() => !saving && setAdjOpen(false)} accessibilityLabel="Close" />
           <View style={styles.sheet}>
+            <View style={styles.grip} />
             <View style={styles.sheetHead}>
-              <Text style={styles.sheetTitle}>Adjust stock</Text>
-              <TouchableOpacity onPress={() => !saving && setAdjOpen(false)} hitSlop={8}>
-                <Ionicons name="close" size={22} color="#64748B" />
-              </TouchableOpacity>
+              <Text style={[theme.type.title, { flex: 1 }]}>Adjust stock</Text>
+              <IconButton icon="close" label="Close" onPress={() => !saving && setAdjOpen(false)} />
             </View>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12 }}>
-              <Text style={styles.label}>LOCATION</Text>
-              <View style={styles.chipsWrap}>
-                {locations.map(l => (
-                  <TouchableOpacity key={l.location} style={[styles.chip, locId === l.location && styles.chipOn]} onPress={() => setLocId(l.location)}>
-                    <Text style={[styles.chipTxt, locId === l.location && { color: '#fff' }]}>{l.locationName} · {fmtQty(l.balance)}</Text>
-                  </TouchableOpacity>
-                ))}
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetBody}>
+              <View style={styles.group}>
+                <FieldLabel label="Location" required />
+                <View style={styles.chipWrap}>
+                  {locations.map(l => (
+                    <Chip key={l.location} label={`${l.locationName} · ${fmtQty(l.balance)}`} active={locId === l.location} onPress={() => setLocId(l.location)} />
+                  ))}
+                </View>
               </View>
 
-              <Text style={styles.label}>TYPE</Text>
-              <View style={styles.chipsWrap}>
-                {MANUAL_TYPES.map(t => (
-                  <TouchableOpacity key={t} style={[styles.chip, type === t && styles.chipOn]} onPress={() => setType(t)}>
-                    <Text style={[styles.chipTxt, type === t && { color: '#fff' }]}>{TYPE_LABEL[t]}</Text>
-                  </TouchableOpacity>
-                ))}
+              <View style={styles.group}>
+                <FieldLabel label="Type" required />
+                <View style={styles.chipWrap}>
+                  {allowedTypes.map(t => <Chip key={t} label={TYPE_LABEL[t]} active={type === t} onPress={() => setType(t)} />)}
+                </View>
+                <Text style={styles.help}>{MANUAL_TYPE_HELP[type]}</Text>
               </View>
-              <Text style={styles.help}>{MANUAL_TYPE_HELP[type]}</Text>
 
               {type === 'adjustment' ? (
-                <View style={styles.chipsWrap}>
-                  <TouchableOpacity style={[styles.chip, direction === 'in' && styles.chipIn]} onPress={() => setDirection('in')}>
-                    <Ionicons name="add-circle-outline" size={14} color={direction === 'in' ? '#fff' : '#065F46'} />
-                    <Text style={[styles.chipTxt, direction === 'in' ? { color: '#fff' } : { color: '#065F46' }]}>Add stock</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={[styles.chip, direction === 'out' && styles.chipOut]} onPress={() => setDirection('out')}>
-                    <Ionicons name="remove-circle-outline" size={14} color={direction === 'out' ? '#fff' : '#DC2626'} />
-                    <Text style={[styles.chipTxt, direction === 'out' ? { color: '#fff' } : { color: '#DC2626' }]}>Remove stock</Text>
-                  </TouchableOpacity>
-                </View>
+                <Segmented
+                  items={[{ key: 'in', label: 'Add stock' }, { key: 'out', label: 'Remove stock' }] as const}
+                  value={direction}
+                  onChange={setDirection}
+                />
               ) : null}
 
-              <Text style={styles.label}>QUANTITY ({uom})</Text>
-              <TextInput
-                style={styles.input}
+              <TextField
+                label={`Quantity (${uom})`}
+                required
                 value={qtyText}
                 onChangeText={t => setQtyText(cleanDecimal(t))}
                 placeholder="0"
-                placeholderTextColor="#94A3B8"
                 keyboardType="decimal-pad"
+                hint={qty > 0 && selectedLoc ? `Balance ${fmtQty(balance)} → ${fmtQty(newBalance)} ${uom}` : undefined}
+                error={qty > 0 && selectedLoc && newBalance < 0 ? `Only ${fmtQty(balance)} ${uom} at this location.` : undefined}
               />
-              {qty > 0 && selectedLoc ? (
-                <Text style={[styles.preview, newBalance < 0 && { color: '#DC2626' }]}>
-                  Balance {fmtQty(balance)} → {fmtQty(newBalance)} {uom}
-                </Text>
-              ) : null}
 
-              <Text style={styles.label}>REASON (required)</Text>
-              <TextInput
-                style={[styles.input, { height: 76, textAlignVertical: 'top', paddingTop: 10 }]}
+              <TextField
+                label="Reason"
+                required
                 value={reason}
                 onChangeText={setReason}
                 placeholder="e.g. Stock count 25 Sep: 3 short, damaged in transit"
-                placeholderTextColor="#94A3B8"
                 multiline
                 maxLength={300}
               />
-            </ScrollView>
 
-            <TouchableOpacity
-              style={[styles.submit, (saving || !(qty > 0) || !reason.trim()) && { opacity: 0.5 }]}
-              onPress={submit}
-              disabled={saving}
-              activeOpacity={0.85}
-            >
-              {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitTxt}>Review and post</Text>}
-            </TouchableOpacity>
+              <View style={styles.sheetActions}>
+                <Button title="Back" variant="outline" flex disabled={saving} onPress={() => setAdjOpen(false)} />
+                <Button
+                  title="Review and post"
+                  variant={type === 'writeoff' ? 'danger' : 'primary'}
+                  flex
+                  loading={saving}
+                  disabled={!(qty > 0) || !reason.trim()}
+                  onPress={submit}
+                />
+              </View>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
-function FieldRow({ label, value }: { label: string; value?: string | null }) {
-  if (!value) return null;
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
-    <View style={styles.fieldRow}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <Text style={styles.fieldValue}>{value}</Text>
-    </View>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
   );
 }
 
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: INVBG },
-  scroll: { padding: 16, gap: 14, paddingBottom: 40 },
+  scroll:    { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:      { paddingVertical: space.md },
+  note:      { fontSize: 13.5, lineHeight: 20, color: color.textSecondary, paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  noteLabel: { fontSize: 13, color: color.textMuted },
+  muted:     { fontSize: 13, color: color.textMuted, paddingVertical: space.md },
+  total:     { fontSize: 12.5, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
 
-  hero: {
-    backgroundColor: '#fff', borderRadius: 20,
-    borderWidth: 1, borderColor: '#E2E8F0',
-    padding: 20, alignItems: 'center', gap: 6,
-  },
-  heroIconWrap: {
-    width: 64, height: 64, borderRadius: 18,
-    backgroundColor: INV + '12',
-    alignItems: 'center', justifyContent: 'center',
-    marginBottom: 4,
-  },
-  heroName: { fontSize: 20, fontWeight: '900', color: '#0F172A', textAlign: 'center' },
-  heroSku:  { fontSize: 12, color: '#94A3B8', fontWeight: '500', fontVariant: ['tabular-nums'] },
-  inactive:    { backgroundColor: '#F1F5F9', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
-  inactiveTxt: { fontSize: 10, fontWeight: '800', color: '#64748B', letterSpacing: 0.8 },
+  backdrop:     { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
+  sheet:        { backgroundColor: color.surface, borderTopLeftRadius: radius.lg + 4, borderTopRightRadius: radius.lg + 4, maxHeight: '92%' },
+  grip:         { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: space.sm },
+  sheetHead:    { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg, paddingRight: space.sm },
+  sheetBody:    { paddingHorizontal: space.lg, paddingBottom: space.xxl + 8, gap: space.md },
+  sheetActions: { flexDirection: 'row', gap: space.sm },
+  group:        { gap: space.sm },
+  help:         { fontSize: 12.5, lineHeight: 18, color: color.textMuted },
 
-  pricingRow:     { flexDirection: 'row', alignItems: 'center', marginTop: 12, alignSelf: 'stretch' },
-  pricingItem:    { flex: 1, alignItems: 'center', gap: 3 },
-  pricingDivider: { width: 1, height: 32, backgroundColor: '#E2E8F0', marginHorizontal: 8 },
-  pricingLbl:     { fontSize: 9, fontWeight: '700', color: '#94A3B8', letterSpacing: 0.5 },
-  pricingVal:     { fontSize: 14, fontWeight: '900', color: '#0F172A' },
-
-  lowAlert:    { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF3C7', borderRadius: 8, padding: 8, marginTop: 4 },
-  lowAlertTxt: { fontSize: 12, fontWeight: '600', color: '#D97706', flexShrink: 1 },
-
-  card:       { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, gap: 10 },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  cardTitle:  { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  totalStock: { fontSize: 13, fontWeight: '800', color: '#065F46' },
-  muted:      { fontSize: 12, color: '#94A3B8' },
-
-  fieldRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  fieldLabel: { fontSize: 12, color: '#94A3B8', width: 110 },
-  fieldValue: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0F172A' },
-
-  locRow:     { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  locName:    { flex: 1, fontSize: 13, color: '#475569', fontWeight: '500' },
-  locBalance: { fontSize: 13, fontWeight: '700', color: '#0F172A', fontVariant: ['tabular-nums'] },
-
-  adjustBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: INV, borderRadius: 12, height: 44, marginTop: 4 },
-  adjustTxt: { color: '#fff', fontSize: 14, fontWeight: '800' },
-
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
-  sheet:   { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 30, maxHeight: '92%', gap: 12 },
-  sheetHead:  { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sheetTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-  label:   { fontSize: 10, fontWeight: '800', letterSpacing: 1, color: '#94A3B8' },
-  help:    { fontSize: 12, color: '#64748B' },
-  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip:    { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#F8FAFC', borderRadius: 20, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 12, paddingVertical: 7 },
-  chipOn:  { backgroundColor: INV, borderColor: INV },
-  chipIn:  { backgroundColor: '#16A34A', borderColor: '#16A34A' },
-  chipOut: { backgroundColor: '#DC2626', borderColor: '#DC2626' },
-  chipTxt: { fontSize: 12, fontWeight: '700', color: '#475569' },
-  input:   { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 14, height: 48, fontSize: 15, color: '#0F172A' },
-  preview: { fontSize: 13, fontWeight: '700', color: '#065F46' },
-  submit:  { backgroundColor: INV, borderRadius: 14, height: 50, alignItems: 'center', justifyContent: 'center' },
-  submitTxt: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  chipWrap:      { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 });

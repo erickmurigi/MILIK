@@ -1,27 +1,31 @@
+// Legacy colour names, now pointing at the Milik theme (constants/theme.ts). New code should use
+// `theme` / `tones` from there; these stay so older screens pick up the same palette.
+import { palette, theme, tones } from './theme';
+
 export const Colors = {
-  primary:       '#0B3B2E',
-  primaryLight:  '#0E4C3D',
-  primaryFaded:  '#EDF5F1',
-  accent:        '#F85A00',
-  accentLight:   '#FEF3EB',
+  primary:       palette.green,
+  primaryLight:  palette.greenMid,
+  primaryFaded:  palette.greenTint,
+  accent:        palette.orange,
+  accentLight:   palette.orangeTint,
 
-  success:       '#16A34A',
-  successLight:  '#F0FDF4',
-  warning:       '#D97706',
-  warningLight:  '#FFFBEB',
-  danger:        '#DC2626',
-  dangerLight:   '#FEF2F2',
+  success:       tones.success.fg,
+  successLight:  tones.success.bg,
+  warning:       tones.warning.fg,
+  warningLight:  tones.warning.bg,
+  danger:        tones.danger.fg,
+  dangerLight:   tones.danger.bg,
 
-  white:         '#FFFFFF',
-  background:    '#F8FAF9',
-  card:          '#FFFFFF',
-  border:        '#E2E8F0',
-  borderLight:   '#F1F5F9',
+  white:         palette.white,
+  background:    theme.color.background,
+  card:          palette.white,
+  border:        palette.slate200,
+  borderLight:   palette.slate100,
 
-  text:          '#0F172A',
-  textSecondary: '#475569',
-  textMuted:     '#94A3B8',
-  textInverse:   '#FFFFFF',
+  text:          palette.slate900,
+  textSecondary: palette.slate600,
+  textMuted:     palette.slate400,
+  textInverse:   palette.white,
 
   // Dark mode
   dark: {

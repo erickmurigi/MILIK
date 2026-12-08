@@ -51,7 +51,8 @@ const _userStampCache = new Map();
 const USER_STAMP_CACHE_TTL_MS = 60_000;
 const USER_STAMP_CACHE_MAX    = 2000;
 
-const getCachedPermissionsChangedAt = async (userId) => {
+// Exported for utils/propertyScope.js, whose cached property list is only trusted while this stamp holds.
+export const getCachedPermissionsChangedAt = async (userId) => {
   const hit = _userStampCache.get(userId);
   if (hit && Date.now() - hit.cachedAt < USER_STAMP_CACHE_TTL_MS) return hit.changedAt;
   const doc = await User.findById(userId).select("permissionsChangedAt").lean();

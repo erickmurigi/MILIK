@@ -13,12 +13,18 @@ import {
   getStatementStats,
   getManagementFeeInvoicePdf,
 } from "../../controllers/propertyController/processedStatements.js";
+import ProcessedStatement from "../../models/ProcessedStatement.js";
+import { scopeRecordParam, scopeWrites } from "../../utils/propertyScope.js";
 
 const router = express.Router();
 const can = (action) => requireCompanyPermission("processedStatements", action, "accounts");
 
 // Protect all routes with auth
 router.use(verifyToken);
+
+// Property-level access: processed statements of properties outside the caller's scope are a 404.
+router.param("statementId", scopeRecordParam(ProcessedStatement, "Statement"));
+router.use(scopeWrites);
 
 // Create/close a new statement — requires admin access (irreversible financial action)
 router.post("/", verifyAdmin, closeStatement);

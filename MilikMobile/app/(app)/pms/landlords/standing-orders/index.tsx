@@ -1,14 +1,12 @@
 import { useCallback, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, Stack } from 'expo-router';
-import { Colors } from '../../../../../constants/colors';
 import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../../components/ui/ListErrorState';
+import {
+  Screen, FilterTabs, StatusPill, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme, tones,
+} from '../../../../../components/milik';
 import { usePagedList, Page } from '../../../../../hooks/usePagedList';
 import { fmtKES, fmtDate } from '../../../../../utils/pmsFormat';
 import { STANDING_ORDER_STATUS_CFG } from '../../../../../constants/landlordAdvancement';
@@ -73,56 +71,63 @@ export default function LandlordStandingOrdersScreen() {
     const history = (item.processedPeriods ?? []).filter(p => !p.isCancelled);
 
     return (
-      <View style={styles.card}>
-        <TouchableOpacity activeOpacity={0.75} onPress={() => setExpandedId(expanded ? null : item._id)}>
-          <View style={styles.cardTop}>
+      <View style={styles.item}>
+        <Pressable
+          onPress={() => setExpandedId(expanded ? null : item._id)}
+          style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+        >
+          <View style={styles.rowMain}>
+            <Text style={styles.overline} numberOfLines={1}>{item.standingOrderNo || item.referenceNo}</Text>
             <Text style={styles.title} numberOfLines={1}>{item.title}</Text>
-            <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-              <Text style={[styles.badgeText, { color: sc.color }]}>{sc.label.toUpperCase()}</Text>
-            </View>
+            <Text style={styles.sub} numberOfLines={1}>
+              {[
+                FREQUENCY_LABEL[item.frequency] ?? item.frequency,
+                !landlordParam ? item.landlord?.landlordName : null,
+                propName,
+              ].filter(Boolean).join(' · ')}
+            </Text>
+            {item.nextRunDate ? <Text style={styles.meta}>Next run {fmtDate(item.nextRunDate)}</Text> : null}
           </View>
-          <Text style={styles.meta} numberOfLines={1}>
-            {item.standingOrderNo || item.referenceNo} · {FREQUENCY_LABEL[item.frequency] ?? item.frequency}
-            {!landlordParam && item.landlord?.landlordName ? ` · ${item.landlord.landlordName}` : ''}
-            {propName ? ` · ${propName}` : ''}
-          </Text>
-          <View style={styles.cardBottom}>
+          <View style={styles.rowRight}>
             <Text style={styles.amount}>{fmtKES(item.amount)}</Text>
-            {item.nextRunDate ? <Text style={styles.nextRun}>Next: {fmtDate(item.nextRunDate)}</Text> : null}
-            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.textMuted} />
+            <StatusPill label={sc.label} tone={sc.tone} size="sm" />
           </View>
-        </TouchableOpacity>
+          <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color={theme.color.textFaint} />
+        </Pressable>
 
         {expanded ? (
-          <View style={styles.expandedWrap}>
+          <View style={styles.expanded}>
             {history.length > 0 ? (
               <>
-                <Text style={styles.expandedTitle}>RUN HISTORY</Text>
+                <Text style={styles.expandedTitle}>Run history</Text>
                 {history.map((run, i) => (
-                  <View key={run.id || i} style={styles.scheduleRow}>
-                    <Text style={styles.scheduleLabel}>{run.periodLabel || run.periodKey}</Text>
-                    <Text style={styles.scheduleAmount}>{fmtKES(run.amount)}</Text>
+                  <View key={run.id || i} style={styles.lineRow}>
+                    <Text style={styles.lineLabel}>{run.periodLabel || run.periodKey}</Text>
+                    <Text style={styles.lineAmount}>{fmtKES(run.amount)}</Text>
                   </View>
                 ))}
               </>
             ) : null}
             {schedule.length > 0 ? (
               <>
-                <Text style={[styles.expandedTitle, { marginTop: history.length > 0 ? 10 : 0 }]}>SCHEDULE</Text>
+                <Text style={[styles.expandedTitle, history.length > 0 && { marginTop: theme.space.md }]}>Schedule</Text>
                 {schedule.map((p) => (
-                  <View key={p.periodKey} style={styles.scheduleRow}>
-                    <Text style={styles.scheduleLabel}>{p.periodLabel || p.periodKey}{p.dueDate ? ` · ${fmtDate(p.dueDate)}` : ''}</Text>
+                  <View key={p.periodKey} style={styles.lineRow}>
+                    <Text style={styles.lineLabel}>{p.periodLabel || p.periodKey}{p.dueDate ? ` · ${fmtDate(p.dueDate)}` : ''}</Text>
                     <Ionicons
                       name={p.processed ? 'checkmark-circle' : 'ellipse-outline'}
                       size={15}
-                      color={p.processed ? Colors.success : Colors.border}
+                      color={p.processed ? tones.success.fg : theme.color.textFaint}
+                      accessibilityLabel={p.processed ? 'Run' : 'Not yet run'}
                     />
                   </View>
                 ))}
               </>
             ) : null}
             {schedule.length === 0 && history.length === 0 ? (
-              <Text style={styles.noDataText}>No schedule data available</Text>
+              <Text style={styles.noData}>No schedule data available</Text>
             ) : null}
           </View>
         ) : null}
@@ -133,18 +138,8 @@ export default function LandlordStandingOrdersScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'Standing Orders' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <View style={styles.tabsRow}>
-          {STATUS_TABS.map(t => (
-            <TouchableOpacity
-              key={t.key}
-              style={[styles.tab, status === t.key && styles.tabActive]}
-              onPress={() => setStatus(t.key)}
-            >
-              <Text style={[styles.tabText, status === t.key && styles.tabTextActive]}>{t.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+      <Screen>
+        <FilterTabs items={STATUS_TABS} value={status} onChange={k => setStatus(k as typeof STATUS_TABS[number]['key'])} />
 
         {loading ? (
           <MilikLoader fullscreen />
@@ -153,72 +148,42 @@ export default function LandlordStandingOrdersScreen() {
             data={items}
             keyExtractor={o => o._id}
             renderItem={renderItem}
-            contentContainerStyle={styles.list}
-            ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.primary} />}
+            extraData={expandedId}
+            ItemSeparatorComponent={RowSeparator}
+            contentContainerStyle={listStyles.contentNoFab}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={
-              error ? (
-                <ListErrorState message={error} onRetry={retry} />
-              ) : (
-                <View style={styles.centered}>
-                  <Ionicons name="repeat-outline" size={48} color={Colors.border} />
-                  <Text style={styles.emptyText}>No standing orders found</Text>
-                </View>
-              )
+              error
+                ? <ErrorState message={error} onRetry={retry} />
+                : <EmptyState icon="repeat-outline" title="No standing orders" message={status !== 'all' ? 'Nothing with this status.' : 'Standing orders are set up on the web app and show here.'} />
             }
-            ListFooterComponent={
-              loadingMore ? (
-                <View style={{ padding: 20, alignItems: 'center' }}>
-                  <ActivityIndicator size="small" color={Colors.primary} />
-                </View>
-              ) : null
-            }
+            ListFooterComponent={<LoadingFooter visible={loadingMore} />}
           />
         )}
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:      { flex: 1, backgroundColor: Colors.background },
-  centered:  { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyText: { fontSize: 15, color: Colors.textMuted },
-  list:      { padding: 16, paddingBottom: 32 },
+  item:       { backgroundColor: color.surface },
+  row:        { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 11, minHeight: 56 },
+  rowPressed: { backgroundColor: color.pressed },
+  rowMain:    { flex: 1, minWidth: 0, gap: 1 },
+  overline:   { fontSize: 10.5, fontWeight: '700', color: color.textFaint, letterSpacing: 0.4 },
+  title:      { fontSize: 14.5, fontWeight: '600', color: color.text },
+  sub:        { fontSize: 12.5, color: color.textMuted },
+  meta:       { fontSize: 11.5, color: color.textFaint, marginTop: 1 },
+  rowRight:   { alignItems: 'flex-end', gap: 5 },
+  amount:     { fontSize: 14.5, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
 
-  tabsRow: { flexDirection: 'row', flexGrow: 0, paddingHorizontal: 16, paddingTop: 12, gap: 8 },
-  tab: {
-    paddingHorizontal: 12, paddingVertical: 7,
-    borderRadius: 20, backgroundColor: Colors.white,
-    borderWidth: 1, borderColor: Colors.border,
-  },
-  tabActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  tabText:       { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
-  tabTextActive: { color: Colors.white },
-
-  card: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, padding: 14,
-  },
-  cardTop:  { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  title:    { fontSize: 14, fontWeight: '700', color: Colors.text, flex: 1 },
-  badge:    { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7 },
-  badgeText:{ fontSize: 9, fontWeight: '800', letterSpacing: 0.3 },
-  meta:     { fontSize: 12, color: Colors.textMuted, marginTop: 4 },
-
-  cardBottom: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 },
-  amount:     { fontSize: 15, fontWeight: '800', color: Colors.text, flex: 1 },
-  nextRun:    { fontSize: 12, color: Colors.textMuted },
-
-  expandedWrap: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.borderLight },
-  expandedTitle:{ fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted, marginBottom: 6 },
-  scheduleRow: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  scheduleLabel: { fontSize: 12, color: Colors.text, flex: 1 },
-  scheduleAmount:{ fontSize: 12, fontWeight: '700', color: Colors.text },
-  noDataText:    { fontSize: 12, color: Colors.textMuted },
+  expanded:      { marginHorizontal: space.lg, marginBottom: space.md, padding: space.md, backgroundColor: color.surfaceAlt, borderRadius: theme.radius.sm, borderWidth: StyleSheet.hairlineWidth, borderColor: color.border },
+  expandedTitle: { ...theme.type.overline, marginBottom: 4 },
+  lineRow:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.sm, paddingVertical: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider },
+  lineLabel:     { fontSize: 12.5, color: color.text, flex: 1 },
+  lineAmount:    { fontSize: 12.5, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
+  noData:        { fontSize: 12.5, color: color.textMuted },
 });

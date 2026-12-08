@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, ActivityIndicator,
-  RefreshControl, TouchableOpacity, Alert,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Alert } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import {
+  Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ActionBar, Button, Notice, ErrorState, theme,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
 import { INVOICE_CATEGORY_LABEL, PAYMENT_METHOD_LABEL } from '../../../../utils/pmsBilling';
 import { sharePdf, printPdf } from '../../../../utils/pdfActions';
@@ -54,13 +51,6 @@ const TYPE_LABEL: Record<string, string> = {
   rent: 'Rent', deposit: 'Deposit', utility: 'Utility', late_fee: 'Late Penalty', other: 'Other',
 };
 
-const Row = ({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) => (
-  <View style={styles.row}>
-    <Text style={styles.rowLabel}>{label}</Text>
-    <Text style={[styles.rowValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
-  </View>
-);
-
 export default function ReceiptDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -102,7 +92,7 @@ export default function ReceiptDetailScreen() {
       setReceipt(updated);
       Alert.alert('Confirmed', 'Receipt has been confirmed and posted to the ledger.');
     } catch (err) {
-      Alert.alert('Could not confirm receipt', apiError(err, 'Failed to confirm receipt.'));
+      Alert.alert('Not done', apiError(err, 'Failed to confirm receipt.'));
       // A failed posting is recorded on the receipt; reload so the reason is visible.
       fetchReceipt().then(setReceipt).catch(() => {});
     } finally { setConfirming(false); }
@@ -144,33 +134,30 @@ export default function ReceiptDetailScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Receipt' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (!receipt) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Receipt' }} />
-        <ListErrorState message={error ?? 'Receipt not found'} onRetry={loadInitial} />
-      </SafeAreaView>
+        <ErrorState message={error ?? 'Receipt not found'} onRetry={loadInitial} />
+      </Screen>
     );
   }
 
   const isVoided    = !!(receipt.isReversed || receipt.isCancelled);
   const isFailed    = !isVoided && !receipt.isConfirmed && receipt.postingStatus === 'failed';
-  const statusLabel = isVoided ? 'REVERSED'
-    : isFailed ? 'FAILED'
-    : receipt.isConfirmed ? 'CONFIRMED' : 'PENDING';
-  const statusColor = isVoided ? Colors.textMuted
-    : isFailed ? Colors.danger
-    : receipt.isConfirmed ? Colors.success : Colors.warning;
-  const statusBg    = isVoided ? Colors.borderLight
-    : isFailed ? Colors.dangerLight
-    : receipt.isConfirmed ? Colors.successLight : Colors.warningLight;
+  const statusLabel = isVoided ? 'Reversed'
+    : isFailed ? 'Failed'
+    : receipt.isConfirmed ? 'Confirmed' : 'Pending';
+  const statusTone: Tone = isVoided ? 'neutral'
+    : isFailed ? 'danger'
+    : receipt.isConfirmed ? 'success' : 'warning';
 
   const s              = receipt.allocationSummary ?? {};
   const unapplied      = Number(s.unapplied ?? 0);
@@ -179,278 +166,119 @@ export default function ReceiptDetailScreen() {
   const allocations    = receipt.allocations ?? [];
   const method         = PAYMENT_METHOD_LABEL[receipt.paymentMethod ?? ''] ?? receipt.paymentMethod ?? '—';
 
+  const canConfirm     = !receipt.isConfirmed && !isVoided;
+
   return (
     <>
       <Stack.Screen options={{ title: receipt.receiptNumber ?? 'Receipt' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={Colors.primary} />
-          }
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
         >
-          {receipt.isConfirmed && !isVoided && (
-            <View style={styles.confirmedBanner}>
-              <Ionicons name="checkmark-circle" size={16} color={Colors.success} />
-              <Text style={styles.confirmedText}>
-                Receipt confirmed{receipt.confirmedAt ? ` on ${fmtDate(receipt.confirmedAt)}` : ''}
-              </Text>
-            </View>
-          )}
+          {receipt.isConfirmed && !isVoided ? (
+            <Notice tone="success" icon="checkmark-circle-outline" text={`Receipt confirmed${receipt.confirmedAt ? ` on ${fmtDate(receipt.confirmedAt)}` : ''}.`} />
+          ) : null}
+          {isVoided ? (
+            <Notice
+              tone="neutral"
+              icon="ban-outline"
+              text={`This receipt has been ${receipt.isReversed ? 'reversed' : 'cancelled'}${receipt.reversalReason ? `: ${receipt.reversalReason}` : '.'}`}
+            />
+          ) : null}
+          {isFailed ? (
+            <Notice tone="danger" text={`Ledger posting failed${receipt.postingError ? `: ${receipt.postingError}` : '.'} You can try confirming again.`} />
+          ) : null}
 
-          {isVoided && (
-            <View style={styles.voidedBanner}>
-              <Ionicons name="ban-outline" size={15} color={Colors.textMuted} />
-              <Text style={styles.voidedText}>
-                This receipt has been {receipt.isReversed ? 'reversed' : 'cancelled'}
-                {receipt.reversalReason ? `: ${receipt.reversalReason}` : ''}
-              </Text>
-            </View>
-          )}
-
-          {isFailed && (
-            <View style={styles.failedBanner}>
-              <Ionicons name="alert-circle-outline" size={16} color={Colors.danger} />
-              <Text style={styles.failedText}>
-                Ledger posting failed{receipt.postingError ? `: ${receipt.postingError}` : '.'} You can try confirming again.
-              </Text>
-            </View>
-          )}
-
-          {/* Hero */}
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={styles.receiptNum}>
-                  {receipt.receiptNumber || receipt.referenceNumber || '—'}
-                </Text>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  disabled={!receipt.tenant?._id}
-                  onPress={() => receipt.tenant?._id && router.push(`/pms/tenants/${receipt.tenant._id}` as never)}
-                >
-                  <Text style={[styles.tenantName, receipt.tenant?._id ? { color: Colors.primary } : null]}>
-                    {receipt.tenant?.name ?? 'Unknown Tenant'}
-                  </Text>
-                </TouchableOpacity>
-                {(receipt.unit?.unitNumber || propName) ? (
-                  <Text style={styles.meta}>
-                    {[
-                      receipt.unit?.unitNumber && `Unit ${receipt.unit.unitNumber}`,
-                      propName,
-                    ].filter(Boolean).join(' · ')}
-                  </Text>
-                ) : null}
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 6 }}>
-                <View style={[styles.badge, { backgroundColor: statusBg }]}>
-                  <Text style={[styles.badgeText, { color: statusColor }]}>{statusLabel}</Text>
-                </View>
-                <Text style={styles.amount}>KES {fmtMoney(receipt.amount)}</Text>
-              </View>
-            </View>
-          </View>
+          <SummaryHeader
+            overline={receipt.receiptNumber || receipt.referenceNumber || undefined}
+            title={receipt.tenant?.name ?? 'Unknown tenant'}
+            subtitle={[receipt.unit?.unitNumber && `Unit ${receipt.unit.unitNumber}`, propName].filter(Boolean).join(' · ') || undefined}
+            status={statusLabel}
+            statusTone={statusTone}
+            amount={`KES ${fmtMoney(receipt.amount)}`}
+            amountCaption={unapplied > 0.009 ? `Unallocated KES ${fmtMoney(unapplied)}` : undefined}
+            meta={[
+              { icon: 'calendar-outline', text: fmtDate(receipt.paymentDate) },
+              { icon: 'wallet-outline', text: method },
+            ]}
+          />
 
           <View style={styles.pdfRow}>
-            <TouchableOpacity
-              style={[styles.pdfBtn, pdfBusy === 'share' && { opacity: 0.6 }]}
-              onPress={onShare}
-              disabled={!!pdfBusy}
-              activeOpacity={0.85}
-            >
-              {pdfBusy === 'share'
-                ? <ActivityIndicator size="small" color={Colors.primary} />
-                : <Ionicons name="share-outline" size={16} color={Colors.primary} />}
-              <Text style={styles.pdfBtnText}>Share</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.pdfBtn, pdfBusy === 'print' && { opacity: 0.6 }]}
-              onPress={onPrint}
-              disabled={!!pdfBusy}
-              activeOpacity={0.85}
-            >
-              {pdfBusy === 'print'
-                ? <ActivityIndicator size="small" color={Colors.primary} />
-                : <Ionicons name="print-outline" size={16} color={Colors.primary} />}
-              <Text style={styles.pdfBtnText}>Print</Text>
-            </TouchableOpacity>
+            <Button title="Share" icon="share-outline" variant="outline" compact flex loading={pdfBusy === 'share'} disabled={!!pdfBusy} onPress={onShare} />
+            <Button title="Print" icon="print-outline" variant="outline" compact flex loading={pdfBusy === 'print'} disabled={!!pdfBusy} onPress={onPrint} />
           </View>
 
-          {/* Payment details */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>RECEIPT DETAILS</Text>
-            <Row label="Reference No."  value={receipt.referenceNumber || '—'} />
-            <Row label="Payment Method" value={method} />
-            {receipt.paymentType ? <Row label="Applies To" value={TYPE_LABEL[receipt.paymentType] ?? receipt.paymentType} /> : null}
-            <Row label="Payment Date"   value={fmtDate(receipt.paymentDate)} />
+          <Section title="Receipt details">
+            <KeyValue
+              label="Tenant"
+              value={receipt.tenant?.name ?? 'Unknown tenant'}
+              onPress={receipt.tenant?._id ? () => router.push(`/pms/tenants/${receipt.tenant!._id}` as never) : undefined}
+            />
+            <KeyValue label="Reference no." value={receipt.referenceNumber || '—'} />
+            <KeyValue label="Payment method" value={method} />
+            {receipt.paymentType ? <KeyValue label="Applies to" value={TYPE_LABEL[receipt.paymentType] ?? receipt.paymentType} /> : null}
+            <KeyValue label="Payment date" value={fmtDate(receipt.paymentDate)} />
             {receipt.paidDirectToLandlord
-              ? <Row label="Received By" value="Paid directly to landlord" />
-              : receipt.cashbook ? <Row label="Cashbook" value={receipt.cashbook} /> : null}
-            {receipt.description ? <Row label="Description" value={receipt.description} /> : null}
-            <View style={styles.divider} />
-            <Row label="Total Amount"  value={`KES ${fmtMoney(receipt.amount)}`} />
-            <Row label="Allocated"     value={`KES ${fmtMoney(allocated)}`} valueColor={Colors.success} />
-            {unapplied > 0.009 ? (
-              <Row label="Unallocated" value={`KES ${fmtMoney(unapplied)}`} valueColor={Colors.warning} />
-            ) : null}
-          </View>
+              ? <KeyValue label="Received by" value="Paid directly to landlord" />
+              : receipt.cashbook ? <KeyValue label="Cashbook" value={receipt.cashbook} /> : null}
+            <KeyValue label="Description" value={receipt.description} last />
+          </Section>
 
-          {/* Applied invoices */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>APPLIED TO INVOICES</Text>
+          <Section title="Amounts">
+            <KeyValue label="Total amount" value={`KES ${fmtMoney(receipt.amount)}`} strong />
+            <KeyValue label="Allocated" value={`KES ${fmtMoney(allocated)}`} tone="success" last={unapplied <= 0.009} />
+            {unapplied > 0.009 ? <KeyValue label="Unallocated" value={`KES ${fmtMoney(unapplied)}`} tone="warning" last /> : null}
+          </Section>
+
+          <Section title="Applied to invoices" padded={false}>
             {allocations.length === 0 ? (
-              <View style={styles.emptySection}>
-                <Ionicons name="link-outline" size={32} color={Colors.border} />
-                <Text style={styles.emptySectionText}>
-                  {unapplied > 0.009
-                    ? 'Not yet allocated to any invoice'
-                    : receipt.isConfirmed ? 'No allocation details available' : 'Allocation is worked out when the receipt is confirmed'}
-                </Text>
+              <Text style={styles.emptyText}>
+                {unapplied > 0.009
+                  ? 'Not yet allocated to any invoice'
+                  : receipt.isConfirmed ? 'No allocation details available' : 'Allocation is worked out when the receipt is confirmed'}
+              </Text>
+            ) : allocations.map((alloc, i) => {
+              const catLabel = alloc.category ? (INVOICE_CATEGORY_LABEL[alloc.category] ?? alloc.category) : '';
+              const title = alloc.isPrepayment
+                ? (alloc.prepaymentLabel || 'Prepayment')
+                : [alloc.invoiceNumber, catLabel].filter(Boolean).join(' · ') || alloc.description || 'Invoice';
+              return (
+                <View key={`${alloc.invoiceNumber ?? 'a'}-${i}`}>
+                  {i > 0 ? <RowSeparator /> : null}
+                  <ListRow
+                    leadingIcon={alloc.isPrepayment ? 'time-outline' : 'receipt-outline'}
+                    title={title}
+                    subtitle={alloc.isPrepayment ? 'Held for future invoices' : null}
+                    amount={`KES ${fmtMoney(alloc.appliedAmount)}`}
+                    amountTone="success"
+                  />
+                </View>
+              );
+            })}
+            {unapplied > 0.009 ? (
+              <View style={styles.unapplied}>
+                <Notice tone="warning" text={`KES ${fmtMoney(unapplied)} is not applied to an invoice. It is kept as a prepayment on the tenant account.`} />
               </View>
-            ) : (
-              allocations.map((alloc, i) => {
-                const catLabel = alloc.category ? (INVOICE_CATEGORY_LABEL[alloc.category] ?? alloc.category) : '';
-                const title = alloc.isPrepayment
-                  ? (alloc.prepaymentLabel || 'Prepayment')
-                  : [alloc.invoiceNumber, catLabel].filter(Boolean).join(' · ') || alloc.description || 'Invoice';
-                return (
-                  <View key={`${alloc.invoiceNumber ?? 'a'}-${i}`} style={styles.allocRow}>
-                    <View style={styles.allocIcon}>
-                      <Ionicons name={alloc.isPrepayment ? 'time-outline' : 'receipt-outline'} size={14} color={Colors.primary} />
-                    </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={styles.allocInv}>{title}</Text>
-                      {alloc.isPrepayment ? <Text style={styles.allocSub}>Held for future invoices</Text> : null}
-                    </View>
-                    <Text style={styles.allocAmt}>KES {fmtMoney(alloc.appliedAmount)}</Text>
-                  </View>
-                );
-              })
-            )}
-            {unapplied > 0.009 && (
-              <View style={styles.unappliedRow}>
-                <Ionicons name="warning-outline" size={14} color={Colors.warning} />
-                <Text style={styles.unappliedText}>
-                  KES {fmtMoney(unapplied)} is not applied to an invoice — kept as a prepayment on the tenant account
-                </Text>
-              </View>
-            )}
-          </View>
-
-          {!receipt.isConfirmed && !isVoided && (
-            <TouchableOpacity
-              style={[styles.confirmBtn, confirming && { opacity: 0.6 }]}
-              onPress={confirm}
-              disabled={confirming}
-              activeOpacity={0.85}
-            >
-              {confirming ? (
-                <ActivityIndicator size="small" color={Colors.white} />
-              ) : (
-                <>
-                  <Ionicons name="checkmark-circle-outline" size={18} color={Colors.white} />
-                  <Text style={styles.confirmBtnText}>Confirm Receipt</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          )}
+            ) : null}
+          </Section>
         </ScrollView>
-      </SafeAreaView>
+
+        {canConfirm ? (
+          <ActionBar>
+            <Button title="Confirm receipt" icon="checkmark-circle-outline" flex loading={confirming} onPress={confirm} />
+          </ActionBar>
+        ) : null}
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:      { flex: 1, backgroundColor: Colors.background },
-  scroll:    { padding: 16, gap: 12, paddingBottom: 40 },
-
-  confirmedBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.successLight,
-    borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10,
-  },
-  confirmedText: { fontSize: 13, color: Colors.success, fontWeight: '600' },
-
-  voidedBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.borderLight,
-    borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10,
-  },
-  voidedText: { flex: 1, fontSize: 13, color: Colors.textMuted, fontWeight: '600' },
-
-  failedBanner: {
-    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
-    backgroundColor: Colors.dangerLight,
-    borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10,
-  },
-  failedText: { flex: 1, fontSize: 12, color: Colors.danger, fontWeight: '600', lineHeight: 18 },
-
-  heroCard: {
-    backgroundColor: Colors.white, borderRadius: 18,
-    borderWidth: 1, borderColor: Colors.border, padding: 16,
-  },
-  heroTop:    { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
-  receiptNum: { fontSize: 16, fontWeight: '900', color: Colors.text },
-  tenantName: { fontSize: 14, fontWeight: '600', color: Colors.text },
-  meta:       { fontSize: 12, color: Colors.textMuted },
-  amount:     { fontSize: 18, fontWeight: '900', color: Colors.success },
-  badge:      { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  badgeText:  { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
-
-  card: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, padding: 16,
-  },
-  cardTitle: {
-    fontSize: 10, fontWeight: '700', letterSpacing: 1,
-    color: Colors.textMuted, marginBottom: 12,
-  },
-
-  row:      {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12,
-    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  rowLabel: { fontSize: 13, color: Colors.textSecondary },
-  rowValue: { fontSize: 13, fontWeight: '700', color: Colors.text, flexShrink: 1, textAlign: 'right' },
-  divider:  { height: 1, backgroundColor: Colors.border, marginVertical: 4 },
-
-  emptySection:     { alignItems: 'center', paddingVertical: 24, gap: 8 },
-  emptySectionText: { fontSize: 13, color: Colors.textMuted, textAlign: 'center' },
-
-  allocRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingVertical: 10,
-    borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  allocIcon: {
-    width: 28, height: 28, borderRadius: 7,
-    backgroundColor: Colors.primaryFaded,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  allocInv: { fontSize: 13, fontWeight: '600', color: Colors.text },
-  allocSub: { fontSize: 11, color: Colors.textMuted },
-  allocAmt: { fontSize: 14, fontWeight: '800', color: Colors.success },
-
-  unappliedRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.warningLight, borderRadius: 8,
-    padding: 10, marginTop: 4,
-  },
-  unappliedText: { flex: 1, fontSize: 13, color: Colors.warning, fontWeight: '600' },
-
-  pdfRow: { flexDirection: 'row', gap: 10 },
-  pdfBtn: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border,
-    paddingVertical: 11,
-  },
-  pdfBtnText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
-
-  confirmBtn: {
-    backgroundColor: Colors.primary, borderRadius: 14,
-    height: 54, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 8, marginTop: 4,
-  },
-  confirmBtnText: { color: Colors.white, fontSize: 16, fontWeight: '800' },
+  scroll:    { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  pdfRow:    { flexDirection: 'row', gap: space.sm },
+  emptyText: { fontSize: 13, color: color.textMuted, textAlign: 'center', paddingVertical: space.xl, paddingHorizontal: space.lg },
+  unapplied: { padding: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
 });

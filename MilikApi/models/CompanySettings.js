@@ -413,6 +413,11 @@ const CompanySettingsSchema = new mongoose.Schema(
     // the base `expenses.approve` one. null/0 = tiering disabled — anyone who can approve, approves
     // any amount (today's behavior), which keeps this fully backward-compatible by default.
     expenseApprovalThreshold: { type: Number, default: null, min: 0 },
+    // Maker-checker: the person who prepared a money document (voucher, requisition, journal,
+    // payroll, statement…) cannot also approve it. ON by default; see utils/approvalControls.js.
+    requireDifferentApprover: { type: Boolean, default: true },
+    // Journals must be approved (review → approve) before they can be posted. Off by default.
+    requireJournalApproval: { type: Boolean, default: false },
     // Contract Management billing options. Every threshold is null/off by default so existing
     // companies keep today's behaviour (no approval step, invoices posted straight away).
     clientBilling: {

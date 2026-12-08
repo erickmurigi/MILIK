@@ -9,8 +9,15 @@ import {
   getPropertyExpenses,
 } from "../../controllers/propertyController/expenseProperty.js";
 import { requireCompanyPermission, verifyUser } from "../../controllers/verifyToken.js";
+import ExpenseProperty from "../../models/ExpenseProperty.js";
+import { scopeRecordParam, scopeWrites } from "../../utils/propertyScope.js";
 
 const router = express.Router();
+
+// Property-level access: expenses of properties outside the caller's scope are a 404.
+router.param("id", scopeRecordParam(ExpenseProperty, "Expense"));
+router.param("propertyId", scopeRecordParam(null, "Property", { mode: "self" }));
+router.use(scopeWrites);
 
 const can = (action) => requireCompanyPermission("propertyExpenses", action, "propertyManagement");
 

@@ -9,6 +9,7 @@ import {
   FaCalculator,
   FaCar,
   FaHandshake,
+  FaBalanceScale,
   FaImage,
   FaShieldAlt,
   FaStore,
@@ -63,6 +64,7 @@ const MODULE_OPTIONS = [
   { key: "pos",          label: "POS",                 description: "Point-of-sale sales and retail outlet management.",                          icon: FaStore },
   { key: "carwash",      label: "MILIK Car Wash",      description: "Wash jobs, services, payments, staff and daily car wash operations.",         icon: FaCar },
   { key: "clients",      label: "Contract Management", description: "Client management, contracts, invoices and billing.",                        icon: FaHandshake },
+  { key: "legal",        label: "Legal",               description: "Law firms: matters, court diary, time, fee notes and client account. Includes Contract Management.", icon: FaBalanceScale },
 ];
 
 const COMPANY_MODE_OPTIONS = [
@@ -88,7 +90,7 @@ const ALL_MODULE_KEYS = [
   "telcoDealership", "procurement", "hr", "facilityManagement",
   "hotelManagement", "propertySale", "frontOffice", "dms",
   "academics", "projectManagement", "assetValuation", "pos",
-  "carwash", "clients",
+  "carwash", "clients", "legal",
 ];
 
 const buildInitialModules = () =>

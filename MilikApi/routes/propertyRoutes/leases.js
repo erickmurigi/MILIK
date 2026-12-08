@@ -14,8 +14,14 @@ import {
   generateLeaseDocument,
 } from "../../controllers/propertyController/lease.js"
 import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
+import Lease from "../../models/Lease.js"
+import { scopeRecordParam, scopeWrites } from "../../utils/propertyScope.js"
 
 const router = express.Router()
+
+// Property-level access: a lease on a unit outside the caller's properties is a 404.
+router.param("id", scopeRecordParam(Lease, "Lease"))
+router.use(scopeWrites)
 const can = (action) => requireCompanyPermission("leases", action, "propertyManagement")
 // PUT /:id is a generic status-aware update; a transition to "terminated" needs the stronger,
 // separately-grantable "Terminate leases" right — any other field edit only needs "update".

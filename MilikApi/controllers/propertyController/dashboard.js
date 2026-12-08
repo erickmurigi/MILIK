@@ -4,7 +4,7 @@ import express from "express";
 import { verifyUser, attachResolvedCompany } from "../verifyToken.js";
 import { hasCompanyActionPermission } from "../../utils/permissionControl.js";
 import { resolveBusinessIdOrThrow } from "../../utils/requestContext.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope } from "../../utils/propertyScope.js";
 import { createSharedResultCache } from "../../utils/sharedResultCache.js";
 import { buildPmsDashboard } from "../../services/pmsDashboardService.js";
 
@@ -45,7 +45,7 @@ const visibleTo = (data, can) => {
 router.get("/summary", verifyUser, async (req, res, next) => {
   try {
     const businessId = resolveBusinessIdOrThrow(req, "the dashboard");
-    const [company, propertyIds] = await Promise.all([attachResolvedCompany(req), getFieldOfficerPropertyIds(req)]);
+    const [company, propertyIds] = await Promise.all([attachResolvedCompany(req), getPropertyScope(req)]);
     const year = Number.parseInt(req.query?.year, 10) || null;
 
     const cacheKey = [businessId, year || "", propertyIds ? propertyIds.map(String).sort().join() : "all"].join(":");

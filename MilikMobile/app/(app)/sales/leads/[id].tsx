@@ -1,20 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
-  ActivityIndicator, Alert, TextInput, Modal, Linking,
+  View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert, Modal, Linking,
   KeyboardAvoidingView, Platform, useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { DateField } from '../../../../components/ui/DateField';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, StatusPill, Notice, ListRow, RowSeparator,
+  ErrorState, TextField, FieldLabel, theme, tones,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { fmtDate, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
 import {
-  ACTIVITY_OUTCOMES, ACTIVITY_TYPES, SBG, SC, activityDate, followUpOverdue, humanize, leadStatusStyle, refName, saleError,
+  ACTIVITY_OUTCOMES, ACTIVITY_TYPES, activityDate, followUpOverdue, humanize, leadStatusStyle, refName, saleError,
 } from '../../../../utils/sales';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
@@ -55,8 +58,8 @@ const ACT_ICONS: Record<string, Icon> = {
   site_visit: 'home-outline', whatsapp: 'chatbubble-outline',
   note: 'document-text-outline', follow_up: 'notifications-outline',
 };
-const OUTCOME_COLOR: Record<string, string> = {
-  positive: '#065F46', neutral: '#64748B', negative: '#DC2626', no_answer: '#D97706', not_applicable: '#94A3B8',
+const OUTCOME_TONE: Record<string, Tone> = {
+  positive: 'success', neutral: 'neutral', negative: 'danger', no_answer: 'warning', not_applicable: 'neutral',
 };
 
 const budgetText = (min?: number, max?: number) => {
@@ -226,11 +229,7 @@ export default function LeadDetailScreen() {
 
   if (loading && !lead) return <MilikLoader fullscreen />;
   if (!lead) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ErrorState message={error || `Could not load this ${T.saleLead.toLowerCase()}.`} onRetry={() => load('initial')} />
-      </SafeAreaView>
-    );
+    return <Screen><ErrorState message={error || `Could not load this ${T.saleLead.toLowerCase()}.`} onRetry={() => load('initial')} /></Screen>;
   }
 
   const sc        = leadStatusStyle(lead.status);
@@ -240,376 +239,239 @@ export default function LeadDetailScreen() {
   const agent     = refName(lead.assignedAgent, 'fullName');
   const phone     = lead.phone;
   const statusChoices = stages.filter(s => s.value !== 'converted');
+  const interested = lead.interestedListings ?? [];
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={SC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
         {/* a refresh that failed keeps the old data on screen, so say so */}
-        {error ? <View style={{ marginHorizontal: -16 }}><ErrorBanner message={error} onRetry={() => load('refresh')} /></View> : null}
+        {error ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load('refresh')} /></View> : null}
 
-        {/* Hero */}
-        <View style={styles.hero}>
-          <View style={styles.heroTop}>
-            <View style={{ flex: 1 }}>
-              {lead.leadNumber ? <Text style={styles.heroNum}>{lead.leadNumber}</Text> : null}
-              <Text style={styles.heroName}>{lead.fullName}</Text>
-            </View>
-            <View style={[styles.badge, { backgroundColor: '#fff' }]}>
-              <Text style={[styles.badgeTxt, { color: sc.color }]}>{statusLabel(lead.status)}</Text>
-            </View>
-          </View>
-          <View style={styles.heroContacts}>
-            {phone ? (
-              <TouchableOpacity style={styles.heroContactRow} onPress={() => Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`).catch(() => {})} activeOpacity={0.7}>
-                <Ionicons name="call-outline" size={13} color="rgba(255,255,255,0.7)" />
-                <Text style={styles.heroContactTxt}>{phone}</Text>
-              </TouchableOpacity>
-            ) : null}
-            {lead.email ? (
-              <TouchableOpacity style={styles.heroContactRow} onPress={() => Linking.openURL(`mailto:${lead.email}`).catch(() => {})} activeOpacity={0.7}>
-                <Ionicons name="mail-outline" size={13} color="rgba(255,255,255,0.7)" />
-                <Text style={styles.heroContactTxt}>{lead.email}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        </View>
+        <SummaryHeader
+          overline={lead.leadNumber}
+          title={lead.fullName}
+          status={statusLabel(lead.status)}
+          statusTone={sc.tone}
+          meta={[
+            { icon: 'megaphone-outline', text: lead.source ? sourceLabel(lead.source) : null },
+            { icon: 'person-outline', text: agent || null },
+          ]}
+        />
 
-        {/* Converted banner */}
         {converted ? (
-          <View style={styles.convertedBox}>
-            <Ionicons name="checkmark-circle-outline" size={18} color="#065F46" />
-            <Text style={styles.convertedTxt}>
-              Converted to {T.saleBuyer.toLowerCase()}
-              {lead.convertedBuyer ? `: ${[lead.convertedBuyer.buyerNumber, lead.convertedBuyer.fullName].filter(Boolean).join(' · ')}` : ''}
-              {lead.convertedAt ? ` on ${fmtDate(lead.convertedAt)}` : ''}
-            </Text>
-          </View>
+          <Notice
+            tone="success"
+            icon="checkmark-circle-outline"
+            text={`Converted to ${T.saleBuyer.toLowerCase()}${lead.convertedBuyer ? `: ${[lead.convertedBuyer.buyerNumber, lead.convertedBuyer.fullName].filter(Boolean).join(' · ')}` : ''}${lead.convertedAt ? ` on ${fmtDate(lead.convertedAt)}` : ''}`}
+          />
         ) : null}
 
-        {/* Info card */}
-        <View style={styles.card}>
-          <Text style={styles.sectionLabel}>DETAILS</Text>
-          <InfoRow icon="megaphone-outline" label="Source" value={sourceLabel(lead.source)} />
-          {budget ? <InfoRow icon="wallet-outline" label="Budget" value={budget} /> : null}
-          {agent ? <InfoRow icon="person-outline" label={T.saleAgent} value={agent} /> : null}
-          {lead.nextFollowUpDate ? (
-            <InfoRow icon="calendar-outline" label="Next follow-up" value={`${fmtDate(lead.nextFollowUpDate)}${overdue ? ' · overdue' : ''}`} danger={overdue} />
-          ) : null}
-          {lead.lastContactDate ? <InfoRow icon="time-outline" label="Last contact" value={fmtDate(lead.lastContactDate)} /> : null}
-          {lead.status === 'lost' && lead.lostReason ? <InfoRow icon="close-circle-outline" label="Lost because" value={lead.lostReason} /> : null}
-          {lead.notes ? <InfoRow icon="document-text-outline" label="Notes" value={lead.notes} /> : null}
-          {(lead.interestedListings ?? []).length > 0 ? (
-            <View style={{ gap: 6, marginTop: 2 }}>
-              <Text style={styles.subLabel}>INTERESTED IN</Text>
-              {(lead.interestedListings ?? []).map(l => (
-                <TouchableOpacity key={l._id} style={styles.listingRow} onPress={() => router.push(`/sales/listings/${l._id}` as any)} activeOpacity={0.7}>
-                  <Ionicons name="home-outline" size={14} color={SC} />
-                  <Text style={styles.listingTxt} numberOfLines={1}>{[l.listingNumber, l.title].filter(Boolean).join(' · ')}</Text>
-                  <Ionicons name="chevron-forward" size={14} color="#CBD5E1" />
-                </TouchableOpacity>
-              ))}
-            </View>
-          ) : null}
-        </View>
+        {overdue ? <Notice tone="danger" icon="alarm-outline" text={`Follow-up was due ${fmtDate(lead.nextFollowUpDate)}.`} /> : null}
 
-        {/* Activities */}
-        <View style={styles.card}>
-          <View style={styles.actHeader}>
-            <Text style={styles.sectionLabel}>ACTIVITIES ({activities.length})</Text>
-            <TouchableOpacity style={styles.logBtn} onPress={openActivity}>
-              <Ionicons name="add" size={14} color={SC} />
-              <Text style={styles.logBtnTxt}>Log</Text>
-            </TouchableOpacity>
-          </View>
+        <Section title="Contact">
+          <KeyValue label="Phone" value={phone} onPress={phone ? () => Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`).catch(() => {}) : undefined} />
+          <KeyValue label="Email" value={lead.email} onPress={lead.email ? () => Linking.openURL(`mailto:${lead.email}`).catch(() => {}) : undefined} last />
+          {!phone && !lead.email ? <Text style={styles.empty}>No contact details.</Text> : null}
+        </Section>
 
-          {actsErr ? <Text style={styles.errTxt}>{actsErr}</Text>
-          : activities.length === 0 ? <Text style={styles.emptyTxt}>No activities logged yet.</Text>
-          : activities.map(act => {
-              const oc = OUTCOME_COLOR[act.outcome ?? ''] ?? '#94A3B8';
-              return (
-                <View key={act._id} style={styles.actRow}>
-                  <View style={styles.actIconWrap}>
-                    <Ionicons name={ACT_ICONS[act.type] ?? 'ellipse-outline'} size={14} color={SC} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.actTop}>
-                      <Text style={styles.actType}>{humanize(act.type)}</Text>
-                      {act.date ? <Text style={styles.actDate}>{fmtDate(act.date)}</Text> : null}
-                    </View>
-                    {act.subject ? <Text style={styles.actSubject}>{act.subject}</Text> : null}
-                    {act.notes ? <Text style={styles.actNotes}>{act.notes}</Text> : null}
-                    {act.outcome && act.outcome !== 'not_applicable' ? (
-                      <Text style={[styles.actOutcome, { color: oc }]}>{humanize(act.outcome)}</Text>
-                    ) : null}
-                    {act.nextAction || act.nextActionDate ? (
-                      <Text style={styles.actNext}>
-                        Next: {act.nextAction || 'follow up'}{act.nextActionDate ? ` · ${fmtDate(act.nextActionDate)}` : ''}
-                      </Text>
-                    ) : null}
-                  </View>
+        <Section title="Details">
+          <KeyValue label="Source" value={sourceLabel(lead.source)} />
+          <KeyValue label="Budget" value={budget ?? ''} />
+          <KeyValue label={T.saleAgent} value={agent} />
+          <KeyValue label="Next follow-up" value={lead.nextFollowUpDate ? fmtDate(lead.nextFollowUpDate) : ''} tone={overdue ? 'danger' : undefined} />
+          <KeyValue label="Last contact" value={lead.lastContactDate ? fmtDate(lead.lastContactDate) : ''} />
+          <KeyValue label="Lost because" value={lead.status === 'lost' ? lead.lostReason : ''} last={!lead.notes} />
+          {lead.notes ? <Text style={styles.notes}>{lead.notes}</Text> : null}
+        </Section>
+
+        {interested.length > 0 ? (
+          <Section title="Interested in" padded={false}>
+            {interested.map((l, i) => (
+              <View key={l._id}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow leadingIcon="home-outline" title={[l.listingNumber, l.title].filter(Boolean).join(' · ') || '—'} chevron onPress={() => router.push(`/sales/listings/${l._id}` as any)} />
+              </View>
+            ))}
+          </Section>
+        ) : null}
+
+        <Section
+          title={`Activities · ${activities.length}`}
+          right={
+            <Pressable hitSlop={10} onPress={openActivity} style={styles.headLink} accessibilityRole="button" accessibilityLabel="Log activity">
+              <Ionicons name="add" size={15} color={theme.color.primary} />
+              <Text style={styles.headLinkTxt}>Log</Text>
+            </Pressable>
+          }
+        >
+          {actsErr ? <Text style={styles.err}>{actsErr}</Text>
+          : activities.length === 0 ? <Text style={styles.empty}>No activities logged yet.</Text>
+          : activities.map((act, i) => (
+              <View key={act._id} style={[styles.act, i > 0 && styles.actTopBorder]}>
+                <View style={styles.actIcon}>
+                  <Ionicons name={ACT_ICONS[act.type] ?? 'ellipse-outline'} size={14} color={theme.color.primary} />
                 </View>
-              );
-            })}
-        </View>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <View style={styles.actHead}>
+                    <Text style={styles.actType}>{humanize(act.type)}</Text>
+                    {act.date ? <Text style={styles.actDate}>{fmtDate(act.date)}</Text> : null}
+                  </View>
+                  {act.subject ? <Text style={styles.actSubject}>{act.subject}</Text> : null}
+                  {act.notes ? <Text style={styles.actNotes}>{act.notes}</Text> : null}
+                  {act.outcome && act.outcome !== 'not_applicable' ? (
+                    <View style={{ marginTop: 2 }}><StatusPill label={humanize(act.outcome)} tone={OUTCOME_TONE[act.outcome] ?? 'neutral'} size="sm" /></View>
+                  ) : null}
+                  {act.nextAction || act.nextActionDate ? (
+                    <Text style={styles.actNext}>Next: {act.nextAction || 'follow up'}{act.nextActionDate ? ` · ${fmtDate(act.nextActionDate)}` : ''}</Text>
+                  ) : null}
+                </View>
+              </View>
+            ))}
+        </Section>
       </ScrollView>
 
-      {/* Action bar */}
-      <View style={styles.actionsWrap}>
-        {!converted ? (
-          <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#fff', borderWidth: 1.5, borderColor: SC }]} onPress={openStatus} activeOpacity={0.85}>
-            <Ionicons name="swap-horizontal-outline" size={16} color={SC} />
-            <Text style={[styles.actionTxt, { color: SC }]}>Change status</Text>
-          </TouchableOpacity>
-        ) : null}
-        <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#fff', borderWidth: 1.5, borderColor: SC }]} onPress={openOfferModal} activeOpacity={0.85}>
-          <Ionicons name="pricetag-outline" size={16} color={SC} />
-          <Text style={[styles.actionTxt, { color: SC }]}>{T.saleOffer}</Text>
-        </TouchableOpacity>
-        {!converted ? (
-          <TouchableOpacity style={[styles.actionBtn, { backgroundColor: SC }]} onPress={() => setConvertModal(true)} activeOpacity={0.85}>
-            <Ionicons name="person-add-outline" size={16} color="#fff" />
-            <Text style={styles.actionTxt}>Convert to {T.saleBuyer}</Text>
-          </TouchableOpacity>
-        ) : null}
-      </View>
+      <ActionBar>
+        {!converted ? <Button title="Status" icon="swap-horizontal-outline" variant="outline" flex onPress={openStatus} /> : null}
+        <Button title={T.saleOffer} icon="pricetag-outline" variant="outline" flex onPress={openOfferModal} />
+        {!converted ? <Button title={`To ${T.saleBuyer.toLowerCase()}`} icon="person-add-outline" flex onPress={() => setConvertModal(true)} /> : null}
+      </ActionBar>
 
       {/* Status sheet */}
-      <Modal visible={statusModal} animationType="slide" transparent onRequestClose={() => !savingStatus && setStatusModal(false)}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => !savingStatus && setStatusModal(false)} />
-          <View style={[styles.sheet, { maxHeight: height * 0.85 }]}>
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.sheetTitle}>Change status</Text>
-              <View style={styles.chipWrap}>
-                {statusChoices.map(s => (
-                  <TouchableOpacity key={s.value} style={[styles.chip, newStatus === s.value && styles.chipActive]} onPress={() => setNewStatus(s.value)}>
-                    <Text style={[styles.chipTxt, newStatus === s.value && styles.chipTxtActive]}>{s.label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              {newStatus === 'lost' ? (
-                <>
-                  <Text style={styles.label}>Why was it lost?</Text>
-                  <TextInput style={[styles.input, { marginBottom: 14 }]} value={lostReason} onChangeText={setLostReason}
-                    placeholder="e.g. Bought elsewhere" placeholderTextColor="#94A3B8" />
-                </>
-              ) : null}
-              <TouchableOpacity style={[styles.submitBtn, savingStatus && { opacity: 0.6 }]} onPress={saveStatus} disabled={savingStatus} activeOpacity={0.85}>
-                {savingStatus ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Save status</Text>}
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <Sheet visible={statusModal} busy={savingStatus} maxHeight={height * 0.85} title="Change status" onClose={() => setStatusModal(false)}
+        actions={<><Button title="Back" variant="outline" flex disabled={savingStatus} onPress={() => setStatusModal(false)} /><Button title="Save status" flex loading={savingStatus} onPress={saveStatus} /></>}>
+        <View style={styles.chipWrap}>
+          {statusChoices.map(st => <Chip key={st.value} label={st.label} active={newStatus === st.value} onPress={() => setNewStatus(st.value)} />)}
+        </View>
+        {newStatus === 'lost' ? (
+          <TextField label="Why was it lost?" value={lostReason} onChangeText={setLostReason} placeholder="e.g. Bought elsewhere" />
+        ) : null}
+      </Sheet>
 
       {/* Convert sheet */}
-      <Modal visible={convertModal} animationType="slide" transparent onRequestClose={() => !converting && setConvertModal(false)}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => !converting && setConvertModal(false)} />
-          <View style={styles.sheet}>
-            <Text style={styles.sheetTitle}>Convert to {T.saleBuyer}</Text>
-            <Text style={styles.sheetText}>
-              {lead.fullName} becomes a registered {T.saleBuyer.toLowerCase()} and this {T.saleLead.toLowerCase()} is marked converted.
-              You cannot change its status afterwards.
-            </Text>
-            <Text style={styles.label}>ID / Passport number</Text>
-            <TextInput style={[styles.input, { marginBottom: 14 }]} value={idNumber} onChangeText={setIdNumber}
-              placeholder="Optional" placeholderTextColor="#94A3B8" autoCapitalize="characters" />
-            <TouchableOpacity style={[styles.submitBtn, converting && { opacity: 0.6 }]} onPress={convert} disabled={converting} activeOpacity={0.85}>
-              {converting ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Convert to {T.saleBuyer}</Text>}
-            </TouchableOpacity>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <Sheet visible={convertModal} busy={converting} title={`Convert to ${T.saleBuyer.toLowerCase()}`} onClose={() => setConvertModal(false)}
+        message={`${lead.fullName} becomes a registered ${T.saleBuyer.toLowerCase()} and this ${T.saleLead.toLowerCase()} is marked converted. You cannot change its status afterwards.`}
+        actions={<><Button title="Back" variant="outline" flex disabled={converting} onPress={() => setConvertModal(false)} /><Button title="Convert" icon="person-add-outline" flex loading={converting} onPress={convert} /></>}>
+        <TextField label="ID / passport number" value={idNumber} onChangeText={setIdNumber} placeholder="Optional" autoCapitalize="characters" />
+      </Sheet>
 
       {/* Convert-to-offer sheet */}
-      <Modal visible={offerModal} animationType="slide" transparent onRequestClose={() => !convertingOffer && setOfferModal(false)}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => !convertingOffer && setOfferModal(false)} />
-          <View style={[styles.sheet, { maxHeight: height * 0.85 }]}>
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.sheetTitle}>Make an {T.saleOffer.toLowerCase()}</Text>
-              <Text style={styles.sheetText}>
-                Creates an {T.saleOffer.toLowerCase()} for {lead.fullName}
-                {!converted ? ` — this also converts the ${T.saleLead.toLowerCase()} to a ${T.saleBuyer.toLowerCase()}.` : '.'}
-              </Text>
-
-              <Text style={styles.label}>{T.saleListing}</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 12, flexGrow: 0 }}>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {offerListings.length === 0 ? (
-                    <Text style={styles.emptyTxt}>Loading available {T.saleListings.toLowerCase()}…</Text>
-                  ) : offerListings.map(l => (
-                    <TouchableOpacity key={l._id} style={[styles.chip, offerListingId === l._id && styles.chipActive]} onPress={() => setOfferListingId(l._id)}>
-                      <Text style={[styles.chipTxt, offerListingId === l._id && styles.chipTxtActive]} numberOfLines={1}>
-                        {l.listingNumber || l.title}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </ScrollView>
-
-              <Text style={styles.label}>Offer amount (KES)</Text>
-              <TextInput style={[styles.input, { marginBottom: 10 }]} value={offerAmount} onChangeText={setOfferAmount}
-                keyboardType="numeric" placeholder="0" placeholderTextColor="#94A3B8" />
-
-              <View style={{ marginBottom: 16 }}>
-                <DateField label="VALID UNTIL" value={offerValidity} onChange={setOfferValidity} optional />
-              </View>
-
-              <TouchableOpacity
-                style={[styles.submitBtn, (convertingOffer || !offerListingId || !offerAmount.trim()) && { opacity: 0.6 }]}
-                onPress={convertToOffer} disabled={convertingOffer || !offerListingId || !offerAmount.trim()} activeOpacity={0.85}
-              >
-                {convertingOffer ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Create {T.saleOffer.toLowerCase()}</Text>}
-              </TouchableOpacity>
+      <Sheet visible={offerModal} busy={convertingOffer} maxHeight={height * 0.85} title={`Make an ${T.saleOffer.toLowerCase()}`} onClose={() => setOfferModal(false)}
+        message={`Creates an ${T.saleOffer.toLowerCase()} for ${lead.fullName}${!converted ? `. This also converts the ${T.saleLead.toLowerCase()} to a ${T.saleBuyer.toLowerCase()}.` : '.'}`}
+        actions={<><Button title="Back" variant="outline" flex disabled={convertingOffer} onPress={() => setOfferModal(false)} /><Button title={`Create ${T.saleOffer.toLowerCase()}`} flex loading={convertingOffer} disabled={!offerListingId || !offerAmount.trim()} onPress={convertToOffer} /></>}>
+        <View style={styles.group}>
+          <FieldLabel label={T.saleListing} required />
+          {offerListings.length === 0 ? (
+            <Text style={styles.hint}>Loading available {T.saleListings.toLowerCase()}…</Text>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chipRow}>
+              {offerListings.map(l => <Chip key={l._id} label={l.listingNumber || l.title} active={offerListingId === l._id} onPress={() => setOfferListingId(l._id)} />)}
             </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+          )}
+        </View>
+        <TextField label="Offer amount" required prefix="KES" value={offerAmount} onChangeText={setOfferAmount} keyboardType="decimal-pad" placeholder="0" />
+        <DateField label="Valid until" value={offerValidity} onChange={setOfferValidity} optional />
+      </Sheet>
 
-      {/* Log Activity sheet */}
-      <Modal visible={actModal} animationType="slide" transparent onRequestClose={() => !savingAct && setActModal(false)}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => !savingAct && setActModal(false)} />
-          <View style={[styles.sheet, { maxHeight: height * 0.9 }]}>
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.sheetTitle}>Log activity</Text>
-
-              <Text style={styles.label}>Type</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 12, flexGrow: 0 }}>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {ACTIVITY_TYPES.map(t => (
-                    <TouchableOpacity key={t} style={[styles.chip, actType === t && styles.chipActive]} onPress={() => setActType(t)}>
-                      <Text style={[styles.chipTxt, actType === t && styles.chipTxtActive]}>{humanize(t)}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </ScrollView>
-
-              <View style={{ marginBottom: 12 }}>
-                <DateField label="DATE" value={actDate} onChange={setActDate} required />
-              </View>
-
-              <Text style={styles.label}>Subject</Text>
-              <TextInput style={[styles.input, { marginBottom: 10 }]} value={actSubject} onChangeText={setActSubject}
-                placeholder="Brief subject..." placeholderTextColor="#94A3B8" />
-
-              <Text style={styles.label}>Notes</Text>
-              <TextInput style={[styles.input, styles.textarea, { marginBottom: 10 }]} value={actNotes} onChangeText={setActNotes}
-                placeholder="Details..." placeholderTextColor="#94A3B8" multiline numberOfLines={3} textAlignVertical="top" />
-
-              <Text style={styles.label}>Outcome</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 12, flexGrow: 0 }}>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {ACTIVITY_OUTCOMES.map(o => (
-                    <TouchableOpacity key={o} style={[styles.chip, actOutcome === o && styles.chipActive]} onPress={() => setActOutcome(o)}>
-                      <Text style={[styles.chipTxt, actOutcome === o && styles.chipTxtActive]}>{humanize(o)}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </ScrollView>
-
-              <Text style={styles.label}>Next action</Text>
-              <TextInput style={[styles.input, { marginBottom: 12 }]} value={nextAction} onChangeText={setNextAction}
-                placeholder="e.g. Send site plan" placeholderTextColor="#94A3B8" />
-              <View style={{ marginBottom: 16 }}>
-                <DateField label="NEXT FOLLOW-UP" value={nextDate} onChange={setNextDate} optional />
-              </View>
-
-              <TouchableOpacity style={[styles.submitBtn, savingAct && { opacity: 0.6 }]} onPress={logActivity} disabled={savingAct} activeOpacity={0.85}>
-                {savingAct ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Save activity</Text>}
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+      {/* Log activity sheet */}
+      <Sheet visible={actModal} busy={savingAct} maxHeight={height * 0.9} title="Log activity" onClose={() => setActModal(false)}
+        actions={<><Button title="Back" variant="outline" flex disabled={savingAct} onPress={() => setActModal(false)} /><Button title="Save activity" flex loading={savingAct} onPress={logActivity} /></>}>
+        <View style={styles.group}>
+          <FieldLabel label="Type" />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chipRow}>
+            {ACTIVITY_TYPES.map(t => <Chip key={t} label={humanize(t)} active={actType === t} onPress={() => setActType(t)} />)}
+          </ScrollView>
+        </View>
+        <DateField label="Date" value={actDate} onChange={setActDate} required />
+        <TextField label="Subject" value={actSubject} onChangeText={setActSubject} placeholder="Brief subject" />
+        <TextField label="Notes" value={actNotes} onChangeText={setActNotes} placeholder="Details" multiline />
+        <View style={styles.group}>
+          <FieldLabel label="Outcome" />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chipRow}>
+            {ACTIVITY_OUTCOMES.map(o => <Chip key={o} label={humanize(o)} active={actOutcome === o} onPress={() => setActOutcome(o)} />)}
+          </ScrollView>
+        </View>
+        <TextField label="Next action" value={nextAction} onChangeText={setNextAction} placeholder="e.g. Send site plan" />
+        <DateField label="Next follow-up" value={nextDate} onChange={setNextDate} optional />
+      </Sheet>
+    </Screen>
   );
 }
 
-function InfoRow({ icon, label, value, danger }: { icon: Icon; label: string; value: string; danger?: boolean }) {
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
-    <View style={styles.infoRow}>
-      <Ionicons name={icon} size={14} color={danger ? '#DC2626' : '#94A3B8'} style={{ marginTop: 1 }} />
-      <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={[styles.infoValue, danger && { color: '#DC2626' }]}>{value}</Text>
-    </View>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
   );
 }
 
+/** Bottom sheet with a title, optional message, scrolling body and a button row. */
+function Sheet({ visible, busy, title, message, maxHeight, onClose, actions, children }: {
+  visible: boolean; busy?: boolean; title: string; message?: string; maxHeight?: number;
+  onClose: () => void; actions: ReactNode; children: ReactNode;
+}) {
+  const close = () => { if (!busy) onClose(); };
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={close} statusBarTranslucent>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="Close" />
+        <View style={[styles.sheet, maxHeight ? { maxHeight } : null]}>
+          <View style={styles.grip} />
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetBody}>
+            <Text style={theme.type.title}>{title}</Text>
+            {message ? <Text style={styles.sheetMsg}>{message}</Text> : null}
+            {children}
+            <View style={styles.sheetActions}>{actions}</View>
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 14, paddingBottom: 16 },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  notes:  { fontSize: 13.5, lineHeight: 20, color: color.textSecondary, paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  empty:  { fontSize: 13, color: color.textMuted, paddingVertical: space.md },
+  err:    { fontSize: 13, color: tones.danger.fg, paddingVertical: space.md, lineHeight: 18 },
+  hint:   { fontSize: 12.5, color: color.textMuted },
 
-  hero: {
-    backgroundColor: SC, borderRadius: 18, padding: 20, gap: 12,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2, shadowRadius: 8, elevation: 6,
-  },
-  heroTop:        { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  heroNum:        { fontSize: 10, fontWeight: '800', color: 'rgba(255,255,255,0.5)', letterSpacing: 0.8, marginBottom: 2 },
-  heroName:       { fontSize: 22, fontWeight: '900', color: '#fff' },
-  badge:          { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, alignSelf: 'flex-start', maxWidth: 140 },
-  badgeTxt:       { fontSize: 11, fontWeight: '800' },
-  heroContacts:   { gap: 8 },
-  heroContactRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  heroContactTxt: { fontSize: 13, color: 'rgba(255,255,255,0.85)', fontWeight: '500' },
+  headLink:    { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  headLinkTxt: { fontSize: 12, fontWeight: '700', color: color.primary },
 
-  convertedBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#ECFDF5', borderRadius: 12, borderWidth: 1, borderColor: '#A7F3D0', padding: 12 },
-  convertedTxt: { flex: 1, fontSize: 12, fontWeight: '600', color: '#065F46', lineHeight: 17 },
+  act:          { flexDirection: 'row', gap: space.md, paddingVertical: space.md },
+  actTopBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  actIcon:      { width: 28, height: 28, borderRadius: radius.sm, backgroundColor: color.primaryTint, alignItems: 'center', justifyContent: 'center' },
+  actHead:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.sm },
+  actType:      { fontSize: 13, fontWeight: '700', color: color.text },
+  actDate:      { fontSize: 11.5, color: color.textMuted },
+  actSubject:   { fontSize: 13.5, fontWeight: '600', color: color.text },
+  actNotes:     { fontSize: 12.5, color: color.textSecondary, lineHeight: 18 },
+  actNext:      { fontSize: 12, color: color.textMuted, marginTop: 2 },
 
-  card: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  subLabel:     { fontSize: 10, fontWeight: '800', letterSpacing: 1, color: '#94A3B8' },
+  group:    { gap: 6 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chipRow:  { flexDirection: 'row', gap: space.sm },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, maxWidth: 220 },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 
-  infoRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  infoLabel: { fontSize: 12, color: '#94A3B8', width: 96 },
-  infoValue: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0F172A' },
-
-  listingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF7ED', borderRadius: 10, padding: 10 },
-  listingTxt: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0F172A' },
-
-  actHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  logBtn:    { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: SC + '15', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-  logBtnTxt: { fontSize: 12, fontWeight: '700', color: SC },
-  emptyTxt:  { fontSize: 13, color: '#94A3B8', textAlign: 'center', paddingVertical: 8 },
-  errTxt:    { fontSize: 13, color: '#B91C1C', textAlign: 'center', paddingVertical: 8, lineHeight: 18 },
-
-  actRow:     { flexDirection: 'row', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
-  actIconWrap:{ width: 28, height: 28, borderRadius: 8, backgroundColor: SC + '12', alignItems: 'center', justifyContent: 'center', marginTop: 2 },
-  actTop:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 },
-  actType:    { fontSize: 12, fontWeight: '800', color: '#0F172A' },
-  actDate:    { fontSize: 11, color: '#94A3B8' },
-  actSubject: { fontSize: 13, fontWeight: '600', color: '#0F172A' },
-  actNotes:   { fontSize: 12, color: '#475569', lineHeight: 18 },
-  actOutcome: { fontSize: 11, fontWeight: '700', marginTop: 2 },
-  actNext:    { fontSize: 11, color: '#64748B', marginTop: 2 },
-
-  actionsWrap: { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16, flexDirection: 'row', gap: 8 },
-  actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 12, paddingVertical: 13 },
-  actionTxt: { fontSize: 13, fontWeight: '800', color: '#fff' },
-
-  // Sheets
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 28 },
-  sheetTitle: { fontSize: 18, fontWeight: '900', color: '#0F172A', marginBottom: 14 },
-  sheetText:  { fontSize: 13, color: '#64748B', lineHeight: 19, marginBottom: 14 },
-  label: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 6 },
-  input: {
-    backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A',
-  },
-  textarea: { minHeight: 72, paddingTop: 11 },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0' },
-  chipActive:    { backgroundColor: SC + '15', borderColor: SC },
-  chipTxt:       { fontSize: 12, fontWeight: '600', color: '#475569' },
-  chipTxtActive: { color: SC, fontWeight: '700' },
-  submitBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: SC, borderRadius: 14, paddingVertical: 14 },
-  submitTxt: { fontSize: 15, fontWeight: '800', color: '#fff' },
+  backdrop:     { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
+  sheet:        { backgroundColor: color.surface, borderTopLeftRadius: radius.lg + 4, borderTopRightRadius: radius.lg + 4 },
+  sheetBody:    { padding: space.lg, paddingBottom: space.xxl + 8, gap: space.md },
+  grip:         { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: space.sm },
+  sheetMsg:     { fontSize: 13, lineHeight: 19, color: color.textMuted, marginTop: -space.xs },
+  sheetActions: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
 });

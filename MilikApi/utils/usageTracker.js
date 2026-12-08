@@ -22,6 +22,7 @@ const MODULE_BY_SEGMENT = {
   inventory: "inventory",
   pos: "pos",
   clients: "clients",
+  legal: "legal",
   // Accounts
   "chart-of-accounts": "accounts", journals: "accounts", "financial-reports": "accounts", "payment-vouchers": "accounts",
   "expense-requisitions": "accounts", "landlord-standing-orders": "accounts", "landlord-advancements": "accounts",

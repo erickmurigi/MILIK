@@ -1,18 +1,55 @@
 import { useEffect, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, Pressable, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../../services/api';
 import { DateField } from '../../../../../components/ui/DateField';
 import { Dropdown, DropdownItem } from '../../../../../components/ui/Dropdown';
-import { apiError, cleanDecimal, fmtKES, todayISO } from '../../../../../utils/pmsFormat';
+import MilikLoader from '../../../../../components/ui/MilikLoader';
+import {
+  Screen, Section, TextField, FieldRow, FieldLabel, FormFooter, Button, Notice, theme,
+} from '../../../../../components/milik';
+import { apiError, cleanDecimal, todayISO } from '../../../../../utils/pmsFormat';
 import { RECEIPT_CATEGORY_OPTIONS, RECEIPT_PAYMENT_METHOD_OPTIONS } from '../../../../../constants/landlordReceipt';
 
-const AC = '#064E3B';
+
+/** Single-choice chips (local; candidate for the shared kit). */
+function ChoiceChips<K extends string>({ label, required, options, value, onChange }: {
+  label?: string; required?: boolean; options: readonly { value: K; label: string }[]; value: K; onChange: (v: K) => void;
+}) {
+  return (
+    <View style={chip.field}>
+      {label ? <FieldLabel label={label} required={required} /> : null}
+      <View style={chip.row}>
+        {options.map(o => {
+          const active = o.value === value;
+          return (
+            <Pressable
+              key={o.value}
+              onPress={() => onChange(o.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={({ pressed }) => [chip.chip, active && chip.active, pressed && !active && chip.pressed]}
+            >
+              <Text style={[chip.txt, active && chip.txtActive]} numberOfLines={1}>{o.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const chip = StyleSheet.create({
+  field:     { gap: 6 },
+  row:       { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
+  chip:      { minHeight: 36, paddingHorizontal: 14, justifyContent: 'center', borderRadius: theme.radius.sm, borderWidth: 1, borderColor: theme.color.border, backgroundColor: theme.color.surface },
+  active:    { backgroundColor: theme.color.primary, borderColor: theme.color.primary },
+  pressed:   { backgroundColor: theme.color.pressed },
+  txt:       { fontSize: 13, fontWeight: '600', color: theme.color.textSecondary },
+  txtActive: { color: '#fff' },
+});
 
 type PropertyOption = DropdownItem & { landlordId?: string; landlordName?: string };
 type OpenPicker = 'property' | 'category' | null;
@@ -68,7 +105,7 @@ export default function NewLandlordReceiptScreen() {
           }
         }
       })
-      .catch((err) => Alert.alert('Could not load properties', apiError(err, 'Failed to load properties.')))
+      .catch((err) => Alert.alert('Not loaded', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropertiesLoading(false));
   }, []);
 
@@ -91,7 +128,7 @@ export default function NewLandlordReceiptScreen() {
         setReceiptDate(r.receiptDate ? String(r.receiptDate).slice(0, 10) : todayISO());
         setNarration(r.narration ?? '');
       })
-      .catch((err) => { Alert.alert('Error', apiError(err, 'Could not load this receipt.')); router.back(); })
+      .catch((err) => { Alert.alert('Not loaded', apiError(err, 'Could not load this receipt.')); router.back(); })
       .finally(() => setLoadingExisting(false));
   }, [editId]);
 
@@ -121,167 +158,126 @@ export default function NewLandlordReceiptScreen() {
       else await api.post('/landlord-receipts', payload);
       router.back();
     } catch (err: unknown) {
-      Alert.alert('Error', apiError(err, `Failed to ${editId ? 'update' : 'create'} landlord receipt.`));
+      Alert.alert('Not saved', apiError(err, `Failed to ${editId ? 'update' : 'create'} landlord receipt.`));
     } finally { setSubmitting(false); }
   };
 
   if (loadingExisting) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Edit Landlord Receipt' }} />
-        <View style={styles.centered}><ActivityIndicator color={AC} /></View>
-      </SafeAreaView>
+        <MilikLoader fullscreen />
+      </Screen>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <Stack.Screen options={{ title: editId ? 'Edit Landlord Receipt' : 'New Landlord Receipt' }} />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-
-          <View style={styles.section}>
-            <Dropdown
-              label="PROPERTY"
-              placeholder="Select property"
-              selectedId={propertyId}
-              selectedLabel={propertyLabel}
-              items={properties}
-              loading={propertiesLoading}
-              open={openPicker === 'property'}
-              required
-              onToggle={() => setOpenPicker(openPicker === 'property' ? null : 'property')}
-              onSelect={(item) => {
-                setPropertyId(item._id);
-                setPropertyLabel(item.label);
-                setResolvedLandlord((item as PropertyOption).landlordName ?? '');
-                setOpenPicker(null);
-              }}
-              onClear={() => { setPropertyId(''); setPropertyLabel(''); setResolvedLandlord(''); }}
-            />
-            {propertyId ? (
-              <View style={styles.landlordNote}>
-                <Ionicons name="person-outline" size={14} color="#64748B" />
-                <Text style={styles.landlordNoteText}>
-                  {resolvedLandlord ? `Landlord: ${resolvedLandlord}` : 'No landlord linked to this property yet'}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          <View style={styles.section}>
-            <Dropdown
-              label="CATEGORY"
-              placeholder="Select category"
-              selectedId={category}
-              selectedLabel={categoryLabel}
-              items={RECEIPT_CATEGORY_OPTIONS.map(c => ({ _id: c.key, label: c.label }))}
-              open={openPicker === 'category'}
-              required
-              onToggle={() => setOpenPicker(openPicker === 'category' ? null : 'category')}
-              onSelect={(item) => { setCategory(item._id); setCategoryLabel(item.label); setOpenPicker(null); }}
-            />
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>AMOUNT &amp; DATE</Text>
-            <View style={styles.row2}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Amount (KES) <Text style={styles.required}>*</Text></Text>
-                <TextInput
-                  style={styles.input} value={amount}
-                  onChangeText={v => setAmount(cleanDecimal(v))}
-                  keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor="#94A3B8"
+          <Section title="Receipt">
+            <View style={styles.body}>
+              <Dropdown
+                label="Property"
+                placeholder="Select property"
+                selectedId={propertyId}
+                selectedLabel={propertyLabel}
+                items={properties}
+                loading={propertiesLoading}
+                open={openPicker === 'property'}
+                required
+                onToggle={() => setOpenPicker(openPicker === 'property' ? null : 'property')}
+                onSelect={(item) => {
+                  setPropertyId(item._id);
+                  setPropertyLabel(item.label);
+                  setResolvedLandlord((item as PropertyOption).landlordName ?? '');
+                  setOpenPicker(null);
+                }}
+                onClear={() => { setPropertyId(''); setPropertyLabel(''); setResolvedLandlord(''); }}
+              />
+              {propertyId ? (
+                <Notice
+                  tone={resolvedLandlord ? 'neutral' : 'warning'}
+                  icon="person-outline"
+                  text={resolvedLandlord ? `Landlord: ${resolvedLandlord}` : 'No landlord linked to this property yet'}
                 />
-              </View>
-              <View style={{ flex: 1 }}>
-                <DateField label="RECEIPT DATE" value={receiptDate} onChange={setReceiptDate} required />
-              </View>
-            </View>
-          </View>
+              ) : null}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>PAYMENT METHOD</Text>
-            <View style={styles.methodGrid}>
-              {RECEIPT_PAYMENT_METHOD_OPTIONS.map(m => (
-                <TouchableOpacity
-                  key={m.key}
-                  style={[styles.methodChip, paymentMethod === m.key && styles.methodChipActive]}
-                  onPress={() => setPaymentMethod(m.key)}
-                >
-                  <Text style={[styles.methodChipTxt, paymentMethod === m.key && { color: '#fff' }]}>{m.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>DETAILS</Text>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Cashbook <Text style={styles.required}>*</Text></Text>
-              <TextInput
-                style={styles.input} value={cashbook} onChangeText={setCashbook}
-                placeholder="e.g. Main Cashbook, Equity Bank..." placeholderTextColor="#94A3B8"
+              <Dropdown
+                label="Category"
+                placeholder="Select category"
+                selectedId={category}
+                selectedLabel={categoryLabel}
+                items={RECEIPT_CATEGORY_OPTIONS.map(c => ({ _id: c.key, label: c.label }))}
+                open={openPicker === 'category'}
+                required
+                onToggle={() => setOpenPicker(openPicker === 'category' ? null : 'category')}
+                onSelect={(item) => { setCategory(item._id); setCategoryLabel(item.label); setOpenPicker(null); }}
               />
             </View>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Reference Number <Text style={styles.required}>*</Text></Text>
-              <TextInput
-                style={styles.input} value={referenceNumber} onChangeText={setReferenceNumber}
-                placeholder="e.g. M-Pesa code, deposit slip no..." placeholderTextColor="#94A3B8"
-              />
-            </View>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Narration</Text>
-              <TextInput
-                style={[styles.input, styles.textarea]} value={narration} onChangeText={setNarration}
-                placeholder="Optional notes..." placeholderTextColor="#94A3B8"
-                multiline numberOfLines={2} textAlignVertical="top"
-              />
-            </View>
-          </View>
+          </Section>
 
+          <Section title="Payment">
+            <View style={styles.body}>
+              <FieldRow>
+                <TextField
+                  label="Amount"
+                  required
+                  prefix="KES"
+                  value={amount}
+                  onChangeText={v => setAmount(cleanDecimal(v))}
+                  keyboardType="decimal-pad"
+                  placeholder="0.00"
+                />
+                <View style={{ flex: 1 }}>
+                  <DateField label="Receipt date" value={receiptDate} onChange={setReceiptDate} required />
+                </View>
+              </FieldRow>
+
+              <ChoiceChips
+                label="Payment method"
+                required
+                options={RECEIPT_PAYMENT_METHOD_OPTIONS.map(m => ({ value: m.key as string, label: m.label as string }))}
+                value={paymentMethod}
+                onChange={setPaymentMethod}
+              />
+
+              <TextField
+                label="Cashbook"
+                required
+                value={cashbook}
+                onChangeText={setCashbook}
+                placeholder="e.g. Main Cashbook, Equity Bank"
+              />
+              <TextField
+                label="Reference number"
+                required
+                value={referenceNumber}
+                onChangeText={setReferenceNumber}
+                placeholder="e.g. M-Pesa code, deposit slip no."
+              />
+              <TextField
+                label="Narration"
+                value={narration}
+                onChangeText={setNarration}
+                placeholder="Optional notes"
+                multiline
+              />
+            </View>
+          </Section>
         </ScrollView>
 
-        <View style={styles.footer}>
-          <TouchableOpacity style={[styles.submitBtn, submitting && { opacity: 0.6 }]} onPress={handleSubmit} disabled={submitting}>
-            {submitting ? <ActivityIndicator color="#fff" size="small" /> : (
-              <>
-                <Ionicons name="receipt-outline" size={18} color="#fff" />
-                <Text style={styles.submitTxt}>{editId ? 'Save Changes' : 'Create Receipt'}</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
+        <FormFooter>
+          <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+          <Button title={editId ? 'Save changes' : 'Create receipt'} icon="checkmark" flex loading={submitting} onPress={handleSubmit} />
+        </FormFooter>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe:     { flex: 1, backgroundColor: '#F0FDF4' },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  scroll:   { padding: 16, gap: 20, paddingBottom: 16 },
-  section:      { gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  label:        { fontSize: 12, fontWeight: '700', color: '#475569' },
-  required:     { color: '#DC2626' },
-  row2:         { flexDirection: 'row', gap: 10 },
-  input: {
-    backgroundColor: '#fff', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A',
-  },
-  textarea: { minHeight: 72, paddingTop: 11 },
-
-  landlordNote: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 2 },
-  landlordNoteText: { fontSize: 12, color: '#64748B', fontWeight: '600' },
-
-  methodGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  methodChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0' },
-  methodChipActive: { backgroundColor: AC, borderColor: AC },
-  methodChipTxt: { fontSize: 13, fontWeight: '700', color: '#475569' },
-
-  footer:     { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16 },
-  submitBtn:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: AC, borderRadius: 14, paddingVertical: 15 },
-  submitTxt:  { fontSize: 16, fontWeight: '800', color: '#fff' },
+  scroll: { padding: theme.space.lg, gap: theme.space.md, paddingBottom: theme.space.xxl },
+  body:   { paddingVertical: theme.space.md, gap: theme.space.md },
 });

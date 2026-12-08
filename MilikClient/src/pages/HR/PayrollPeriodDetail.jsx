@@ -10,6 +10,7 @@ import DashboardLayout from '../../components/Layout/DashboardLayout';
 import PrintLetterhead from '../../components/HR/PrintLetterhead';
 import MilikConfirmDialog from '../../components/Modals/MilikConfirmDialog';
 import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
+import useApprovalGuard from '../../hooks/useApprovalGuard';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
 import { printTabularList } from '../../utils/printKit';
@@ -255,6 +256,9 @@ export default function PayrollPeriodDetail() {
   const company     = useSelector(selectCurrentCompany) || {};
   const currentUser = useSelector(selectCurrentUser);
   const canManagePayroll = Boolean(currentUser?.adminAccess || currentUser?.isSystemAdmin || currentUser?.superAdminAccess);
+  const approvalBlock = useApprovalGuard();
+  // maker-checker: whoever opened or last ran/adjusted the period can't approve it
+  const payrollSelfBlock = approvalBlock([period?.createdBy, period?.updatedBy], 'payroll');
 
   const handlePrint = useCallback(() => {
     if (!payslips.length || !period) return;
@@ -319,7 +323,7 @@ export default function PayrollPeriodDetail() {
                   </button>
                 )}
                 {canManagePayroll && period.status === 'Draft' && period.employeeCount > 0 && (
-                  <button onClick={approve} className="print-hide inline-flex h-7 items-center gap-1.5 rounded bg-blue-600 px-3 text-xs font-black text-white hover:bg-blue-700">
+                  <button onClick={approve} disabled={!!payrollSelfBlock} title={payrollSelfBlock || undefined} className="print-hide inline-flex h-7 items-center gap-1.5 rounded bg-blue-600 px-3 text-xs font-black text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
                     <FaCheck size={9} /> Approve
                   </button>
                 )}

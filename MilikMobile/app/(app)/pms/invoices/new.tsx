@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, TextInput, TouchableOpacity,
-  ScrollView, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, Pressable, ScrollView, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
+import {
+  Screen, Section, TextField, FieldRow, FieldLabel, FormFooter, Button, theme,
+} from '../../../../components/milik';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { DateField } from '../../../../components/ui/DateField';
 import { apiError, cleanDecimal, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
@@ -17,7 +17,45 @@ const CATEGORIES = [
   { value: 'RENT_CHARGE',    label: 'Rent'    },
   { value: 'UTILITY_CHARGE', label: 'Utility' },
   { value: 'DEPOSIT_CHARGE', label: 'Deposit' },
-];
+] as const;
+
+/** Single-choice chips (local; candidate for the shared kit). */
+function ChoiceChips<K extends string>({ label, required, options, value, onChange }: {
+  label?: string; required?: boolean; options: readonly { value: K; label: string }[]; value: K; onChange: (v: K) => void;
+}) {
+  return (
+    <View style={chip.field}>
+      {label ? <FieldLabel label={label} required={required} /> : null}
+      <View style={chip.row}>
+        {options.map(o => {
+          const active = o.value === value;
+          return (
+            <Pressable
+              key={o.value}
+              onPress={() => onChange(o.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={({ pressed }) => [chip.chip, active && chip.active, pressed && !active && chip.pressed]}
+            >
+              <Text style={[chip.txt, active && chip.txtActive]} numberOfLines={1}>{o.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const chip = StyleSheet.create({
+  field:     { gap: 6 },
+  row:       { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
+  chip:      { minHeight: 36, paddingHorizontal: 14, justifyContent: 'center', borderRadius: theme.radius.sm, borderWidth: 1, borderColor: theme.color.border, backgroundColor: theme.color.surface },
+  active:    { backgroundColor: theme.color.primary, borderColor: theme.color.primary },
+  pressed:   { backgroundColor: theme.color.pressed },
+  txt:       { fontSize: 13, fontWeight: '600', color: theme.color.textSecondary },
+  txtActive: { color: '#fff' },
+});
+
 
 type UnitOption = { _id: string; unitNumber?: string; propertyId?: string; propertyName?: string };
 
@@ -67,7 +105,7 @@ export default function NewInvoiceScreen() {
   const [tenantOpen,     setTenantOpen]     = useState(false);
 
   // ── Form ─────────────────────────────────────────────────────────────────
-  const [category,    setCategory]    = useState('RENT_CHARGE');
+  const [category,    setCategory]    = useState<string>('RENT_CHARGE');
   const [amount,      setAmount]      = useState('');
   const [description, setDescription] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(todayISO());
@@ -164,13 +202,13 @@ export default function NewInvoiceScreen() {
       const credit = Number(data?.availableCredits ?? 0);
       const number = data?.invoiceNumber ? ` ${data.invoiceNumber}` : '';
       Alert.alert(
-        'Invoice Created',
+        'Invoice booked',
         `Invoice${number} has been booked successfully.` +
           (credit > 0.009 ? `\n\nThis tenant has KES ${fmtMoney(credit)} of unallocated credit on account.` : ''),
         [{ text: 'OK', onPress: () => router.back() }],
       );
     } catch (err) {
-      Alert.alert('Could not create invoice', apiError(err, 'Failed to create invoice.'));
+      Alert.alert('Not saved', apiError(err, 'Failed to create invoice.'));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -180,166 +218,101 @@ export default function NewInvoiceScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'New Invoice' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Property */}
-        <Dropdown
-          label="PROPERTY"
-          placeholder="All properties"
-          selectedId={selectedPropId}
-          selectedLabel={selectedPropLabel}
-          items={properties}
-          onSelect={selectProperty}
-          onClear={() => { setSelectedPropId(''); setSelectedPropLabel(''); clearTenant(); }}
-          loading={propsLoading}
-          open={propOpen}
-          onToggle={() => { setPropOpen(o => !o); setTenantOpen(false); }}
-        />
+      <Screen>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Section title="Tenant">
+              <View style={styles.body}>
+                <Dropdown
+                  label="Property"
+                  placeholder="All properties"
+                  selectedId={selectedPropId}
+                  selectedLabel={selectedPropLabel}
+                  items={properties}
+                  onSelect={selectProperty}
+                  onClear={() => { setSelectedPropId(''); setSelectedPropLabel(''); clearTenant(); }}
+                  loading={propsLoading}
+                  open={propOpen}
+                  onToggle={() => { setPropOpen(o => !o); setTenantOpen(false); }}
+                />
 
-        {/* Tenant */}
-        <Dropdown
-          label="TENANT"
-          placeholder="Select tenant…"
-          selectedId={tenantId}
-          selectedLabel={tenantLabel}
-          items={tenants}
-          onSelect={(item) => applyTenant(item as TenantItem)}
-          onClear={clearTenant}
-          loading={tenantsLoading}
-          open={tenantOpen}
-          onToggle={() => { setTenantOpen(o => !o); setPropOpen(false); }}
-          required
-          emptyText="No active tenants found"
-        />
+                <Dropdown
+                  label="Tenant"
+                  placeholder="Select tenant"
+                  selectedId={tenantId}
+                  selectedLabel={tenantLabel}
+                  items={tenants}
+                  onSelect={(item) => applyTenant(item as TenantItem)}
+                  onClear={clearTenant}
+                  loading={tenantsLoading}
+                  open={tenantOpen}
+                  onToggle={() => { setTenantOpen(o => !o); setPropOpen(false); }}
+                  required
+                  emptyText="No active tenants found"
+                />
 
-        {/* Unit — only when the tenant holds more than one */}
-        {tenantUnits.length > 1 ? (
-          <View style={styles.field}>
-            <Text style={styles.label}>UNIT <Text style={{ color: Colors.danger }}>*</Text></Text>
-            <View style={styles.pillRow}>
-              {tenantUnits.map(u => (
-                <TouchableOpacity
-                  key={u._id}
-                  style={[styles.pill, unitId === u._id && styles.pillActive]}
-                  onPress={() => setUnitId(u._id)}
-                >
-                  <Text style={[styles.pillText, unitId === u._id && styles.pillTextActive]}>
-                    {u.unitNumber ? `Unit ${u.unitNumber}` : 'Unit'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        ) : null}
+                {/* Unit — only when the tenant holds more than one */}
+                {tenantUnits.length > 1 ? (
+                  <ChoiceChips
+                    label="Unit"
+                    required
+                    options={tenantUnits.map(u => ({ value: u._id, label: u.unitNumber ? `Unit ${u.unitNumber}` : 'Unit' }))}
+                    value={unitId}
+                    onChange={setUnitId}
+                  />
+                ) : null}
+              </View>
+            </Section>
 
-        {/* Charge type */}
-        <View style={styles.field}>
-          <Text style={styles.label}>CHARGE TYPE <Text style={{ color: Colors.danger }}>*</Text></Text>
-          <View style={styles.pillRow}>
-            {CATEGORIES.map(c => (
-              <TouchableOpacity
-                key={c.value}
-                style={[styles.pill, category === c.value && styles.pillActive]}
-                onPress={() => setCategory(c.value)}
-              >
-                <Text style={[styles.pillText, category === c.value && styles.pillTextActive]}>
-                  {c.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
+            <Section title="Charge">
+              <View style={styles.body}>
+                <ChoiceChips label="Charge type" required options={CATEGORIES} value={category} onChange={setCategory} />
+                <TextField
+                  label="Amount"
+                  required
+                  prefix="KES"
+                  keyboardType="decimal-pad"
+                  placeholder="0.00"
+                  value={amount}
+                  onChangeText={t => setAmount(cleanDecimal(t))}
+                />
+                <TextField
+                  label="Description"
+                  placeholder="Optional notes"
+                  value={description}
+                  onChangeText={setDescription}
+                  multiline
+                />
+              </View>
+            </Section>
 
-        {/* Amount */}
-        <View style={styles.field}>
-          <Text style={styles.label}>AMOUNT (KES) <Text style={{ color: Colors.danger }}>*</Text></Text>
-          <View style={styles.inputBox}>
-            <Text style={styles.prefix}>KES</Text>
-            <TextInput
-              style={[styles.inputText, { flex: 1 }]}
-              keyboardType="decimal-pad"
-              placeholder="0.00"
-              placeholderTextColor={Colors.textMuted}
-              value={amount}
-              onChangeText={t => setAmount(cleanDecimal(t))}
-            />
-          </View>
-        </View>
+            <Section title="Dates">
+              <View style={styles.body}>
+                <FieldRow>
+                  <View style={{ flex: 1 }}><DateField label="Invoice date" value={invoiceDate} onChange={setInvoiceDate} required /></View>
+                  <View style={{ flex: 1 }}><DateField label="Due date" value={dueDate} onChange={setDueDate} optional /></View>
+                </FieldRow>
+                <Text style={styles.helper}>If no due date is chosen, the invoice date is used.</Text>
+              </View>
+            </Section>
+          </ScrollView>
 
-        {/* Description */}
-        <View style={styles.field}>
-          <Text style={styles.label}>DESCRIPTION</Text>
-          <View style={[styles.inputBox, { height: 'auto' as any, paddingVertical: 12, alignItems: 'flex-start' }]}>
-            <TextInput
-              style={[styles.inputText, { flex: 1, minHeight: 56 }]}
-              placeholder="Optional notes…"
-              placeholderTextColor={Colors.textMuted}
-              value={description}
-              onChangeText={setDescription}
-              multiline
-              textAlignVertical="top"
-            />
-          </View>
-        </View>
-
-        {/* Invoice date */}
-        <DateField label="INVOICE DATE" value={invoiceDate} onChange={setInvoiceDate} required />
-
-        {/* Due date */}
-        <DateField label="DUE DATE" value={dueDate} onChange={setDueDate} optional />
-        <Text style={styles.helper}>If no due date is chosen, the invoice date is used.</Text>
-
-        <TouchableOpacity
-          style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
-          onPress={submit}
-          disabled={submitting}
-        >
-          {submitting
-            ? <ActivityIndicator size="small" color={Colors.white} />
-            : <Text style={styles.submitText}>Book Invoice</Text>}
-        </TouchableOpacity>
-      </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+          <FormFooter>
+            <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+            <Button title="Book invoice" icon="checkmark" flex loading={submitting} onPress={submit} />
+          </FormFooter>
+        </KeyboardAvoidingView>
+      </Screen>
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 20, gap: 18, paddingBottom: 60 },
-
-  field:  { gap: 6 },
-  label:  { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
-  helper: { fontSize: 12, color: Colors.textMuted, marginTop: -10 },
-
-  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pill: {
-    paddingHorizontal: 14, paddingVertical: 9,
-    borderRadius: 20, borderWidth: 1.5, borderColor: Colors.border,
-    backgroundColor: Colors.white,
-  },
-  pillActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  pillText:       { fontSize: 13, fontWeight: '600', color: Colors.textSecondary },
-  pillTextActive: { color: Colors.white },
-
-  inputBox: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, height: 50,
-  },
-  inputText: { fontSize: 14, color: Colors.text },
-  prefix:    { fontSize: 13, fontWeight: '700', color: Colors.textMuted },
-
-  submitBtn: {
-    backgroundColor: Colors.primary, borderRadius: 14,
-    height: 54, alignItems: 'center', justifyContent: 'center', marginTop: 8,
-  },
-  submitText: { color: Colors.white, fontSize: 16, fontWeight: '800' },
+  scroll: { padding: theme.space.lg, gap: theme.space.md, paddingBottom: theme.space.xxl },
+  body:   { paddingVertical: theme.space.md, gap: theme.space.md },
+  helper: { fontSize: 11.5, color: theme.color.textMuted },
 });

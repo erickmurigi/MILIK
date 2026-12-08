@@ -1,15 +1,14 @@
 import { useEffect, useState, useCallback } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, Stack } from 'expo-router';
-import { Colors } from '../../../constants/colors';
 import api from '../../../services/api';
 import MilikLoader from '../../../components/ui/MilikLoader';
-import { ErrorState } from '../../../components/ui/PmsStates';
-import { apiError, fmtMoney } from '../../../utils/pmsFormat';
+import {
+  Screen, Section, ListRow, RowSeparator, ErrorState, theme, tones,
+} from '../../../components/milik';
+import type { Tone } from '../../../components/milik';
+import { apiError, fmtKES } from '../../../utils/pmsFormat';
 
 type QuickAction = {
   icon:      string;
@@ -27,8 +26,8 @@ const QUICK_ACTIONS: QuickAction[] = [
   { icon: 'phone-portrait-outline', label: 'M-Pesa',         route: '/pms/mpesa',        badgeKey: 'mpesa' },
   { icon: 'construct-outline',      label: 'Maintenance',    route: '/pms/maintenance',  badgeKey: 'maint' },
   { icon: 'clipboard-outline',      label: 'Inspections',    route: '/pms/inspections',  badgeKey: 'inspect' },
-  { icon: 'speedometer-outline',    label: 'Meter Readings', route: '/pms/meters'      },
-  { icon: 'alert-circle-outline',   label: 'Delinquency',   route: '/pms/delinquency' },
+  { icon: 'speedometer-outline',    label: 'Meter readings', route: '/pms/meters'      },
+  { icon: 'alert-circle-outline',   label: 'Delinquency',    route: '/pms/delinquency' },
   { icon: 'warning-outline',        label: 'Penalties',      route: '/pms/penalties'   },
   { icon: 'map-outline',            label: 'Zones',          route: '/pms/zones'       },
 ];
@@ -57,6 +56,22 @@ type OverdueInvoice = {
   dueDate?:       string;
   createdAt?:     string;
 };
+
+/** Pressable alert line (pending maintenance, unmatched M-Pesa). */
+function AlertLink({ icon, text, tone, onPress }: { icon: string; text: string; tone: Tone; onPress: () => void }) {
+  const t = tones[tone];
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={({ pressed }) => [styles.alert, { backgroundColor: t.bg, borderColor: t.border }, pressed && { opacity: 0.8 }]}
+    >
+      <Ionicons name={icon as any} size={16} color={t.fg} />
+      <Text style={[styles.alertText, { color: t.fg }]}>{text}</Text>
+      <Ionicons name="chevron-forward" size={14} color={t.fg} />
+    </Pressable>
+  );
+}
 
 export default function PMSDashboard() {
   const router = useRouter();
@@ -128,233 +143,170 @@ export default function PMSDashboard() {
 
   const onRefresh = () => { setRefreshing(true); load(); };
 
+  const title = <Stack.Screen options={{ title: 'Property Management' }} />;
+
   if (!loading && loadError && !kpi) {
     return (
       <>
-        <Stack.Screen options={{ title: 'Property Management' }} />
-        <SafeAreaView style={styles.safe} edges={['bottom']}>
-          <ErrorState message={loadError} onRetry={() => { setLoading(true); load(); }} />
-        </SafeAreaView>
+        {title}
+        <Screen><ErrorState message={loadError} onRetry={() => { setLoading(true); load(); }} /></Screen>
       </>
     );
   }
 
   if (loading) {
-    return (
-      <>
-        <Stack.Screen options={{ title: 'Property Management' }} />
-        <SafeAreaView style={styles.safe} edges={['bottom']}>
-          <MilikLoader fullscreen />
-        </SafeAreaView>
-      </>
-    );
+    return <>{title}<Screen><MilikLoader fullscreen /></Screen></>;
   }
 
   const badges: Record<string, number> = { maint: maintPending, mpesa: mpesaUnmatched, inspect: inspectScheduled };
   const kpiItems = [
     { label: 'Occupancy', value: kpi?.occupancy ?? '—' },
-    { label: 'Collected', value: kpi?.collected ?? '—' },
-    { label: 'Arrears',   value: kpi?.arrears   ?? '—' },
+    { label: 'Collected', value: kpi?.collected ?? '—', caption: 'this month' },
+    { label: 'Arrears',   value: kpi?.arrears   ?? '—', caption: 'outstanding' },
   ];
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Property Management' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      {title}
+      <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.color.primary} />}
         >
-          {/* KPI strip */}
-          <View style={styles.kpiRow}>
+          {/* KPI strip — white card with a thin green top rule, like SummaryHeader */}
+          <View style={styles.kpiCard}>
             {kpiItems.map((k, i) => (
-              <View key={k.label} style={[styles.kpi, i < kpiItems.length - 1 && styles.kpiBorder]}>
-                <Text style={styles.kpiValue}>{k.value}</Text>
-                <Text style={styles.kpiLabel}>{k.label}</Text>
+              <View key={k.label} style={[styles.kpi, i > 0 && styles.kpiDivider]}>
+                <Text style={theme.type.overline} numberOfLines={1}>{k.label}</Text>
+                <Text style={styles.kpiValue} numberOfLines={1} adjustsFontSizeToFit>{k.value}</Text>
+                {k.caption ? <Text style={styles.kpiCaption} numberOfLines={1}>{k.caption}</Text> : null}
               </View>
             ))}
           </View>
 
-          {/* Alert badges */}
-          {(maintPending > 0 || mpesaUnmatched > 0) && (
-            <View style={styles.alertRow}>
-              {maintPending > 0 && (
-                <TouchableOpacity
-                  style={[styles.alertBadge, styles.alertDanger]}
+          {maintPending > 0 || mpesaUnmatched > 0 ? (
+            <View style={styles.alerts}>
+              {maintPending > 0 ? (
+                <AlertLink
+                  icon="construct-outline"
+                  tone="danger"
+                  text={`${maintPending} maintenance request${maintPending === 1 ? '' : 's'} pending`}
                   onPress={() => router.push('/pms/maintenance' as any)}
-                  activeOpacity={0.75}
-                >
-                  <Ionicons name="construct-outline" size={16} color={Colors.danger} />
-                  <Text style={[styles.alertText, { color: Colors.danger }]}>
-                    {maintPending} Maintenance Pending
-                  </Text>
-                  <Ionicons name="chevron-forward" size={14} color={Colors.danger} />
-                </TouchableOpacity>
-              )}
-              {mpesaUnmatched > 0 && (
-                <TouchableOpacity
-                  style={[styles.alertBadge, styles.alertWarning]}
+                />
+              ) : null}
+              {mpesaUnmatched > 0 ? (
+                <AlertLink
+                  icon="phone-portrait-outline"
+                  tone="warning"
+                  text={`${mpesaUnmatched} M-Pesa payment${mpesaUnmatched === 1 ? '' : 's'} not matched`}
                   onPress={() => router.push('/pms/mpesa' as any)}
-                  activeOpacity={0.75}
-                >
-                  <Ionicons name="phone-portrait-outline" size={16} color={Colors.warning} />
-                  <Text style={[styles.alertText, { color: Colors.warning }]}>
-                    {mpesaUnmatched} M-Pesa Unmatched
-                  </Text>
-                  <Ionicons name="chevron-forward" size={14} color={Colors.warning} />
-                </TouchableOpacity>
-              )}
+                />
+              ) : null}
             </View>
-          )}
+          ) : null}
 
-          {/* Overdue invoices */}
-          {overdueInvoices.length > 0 && (
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionLabel}>OVERDUE INVOICES{overdueCount > 0 ? ` (${overdueCount})` : ''}</Text>
-                <TouchableOpacity onPress={() => router.push('/pms/invoices?status=Issued' as any)}>
+          {overdueInvoices.length > 0 ? (
+            <Section
+              title={`Overdue invoices${overdueCount > 0 ? ` · ${overdueCount}` : ''}`}
+              padded={false}
+              right={
+                <Pressable hitSlop={10} onPress={() => router.push('/pms/invoices?status=Issued' as any)} accessibilityRole="button">
                   <Text style={styles.seeAll}>See all</Text>
-                </TouchableOpacity>
-              </View>
-              <View style={styles.listCard}>
-                {overdueInvoices.map((inv, i, arr) => {
-                  const tenantName =
-                    inv.tenant && typeof inv.tenant === 'object'
-                      ? (inv.tenant.name ?? 'Tenant')
-                      : (inv.tenantName ?? 'Tenant');
-                  const age = ageInDays(inv.dueDate || inv.createdAt);
-                  return (
-                    <TouchableOpacity
-                      key={inv._id}
-                      style={[styles.invoiceRow, i === arr.length - 1 && styles.invoiceRowLast]}
-                      onPress={() => router.push(`/pms/invoices/${inv._id}` as any)}
-                      activeOpacity={0.75}
-                    >
-                      <View style={styles.invoiceStripe} />
-                      <View style={styles.invoiceBody}>
-                        <Text style={styles.invoiceTenant} numberOfLines={1}>{tenantName}</Text>
-                        {age !== null && age > 0 && (
-                          <Text style={styles.invoiceAge}>{age}d overdue</Text>
-                        )}
-                      </View>
-                      <Text style={styles.invoiceAmt}>
-                        KES {fmtMoney(Math.abs(inv.outstanding ?? inv.adjustedAmount ?? inv.amount ?? 0))}
-                      </Text>
-                      <Ionicons name="chevron-forward" size={14} color={Colors.textMuted} style={styles.invoiceChevron} />
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-          )}
-
-          {/* Quick access grid */}
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>QUICK ACCESS</Text>
-            <View style={styles.grid}>
-              {QUICK_ACTIONS.map((action) => {
-                const count = action.badgeKey ? (badges[action.badgeKey] ?? 0) : 0;
+                </Pressable>
+              }
+            >
+              {overdueInvoices.map((inv, i) => {
+                const tenantName =
+                  inv.tenant && typeof inv.tenant === 'object'
+                    ? (inv.tenant.name ?? 'Tenant')
+                    : (inv.tenantName ?? 'Tenant');
+                const age = ageInDays(inv.dueDate || inv.createdAt);
                 return (
-                  <TouchableOpacity
-                    key={action.label}
-                    style={styles.actionTile}
-                    onPress={() => router.push(action.route as any)}
-                    activeOpacity={0.75}
-                  >
-                    <View style={styles.iconWrap}>
-                      <View style={styles.actionIcon}>
-                        <Ionicons name={action.icon as any} size={24} color={Colors.primary} />
-                      </View>
-                      {count > 0 && (
-                        <View style={styles.tileBadge}>
-                          <Text style={styles.tileBadgeText}>{count > 99 ? '99+' : count}</Text>
-                        </View>
-                      )}
-                    </View>
-                    <Text style={styles.actionLabel}>{action.label}</Text>
-                  </TouchableOpacity>
+                  <View key={inv._id}>
+                    {i > 0 ? <RowSeparator /> : null}
+                    <ListRow
+                      title={tenantName}
+                      subtitle={age !== null && age > 0 ? `${age} day${age === 1 ? '' : 's'} overdue` : null}
+                      amount={fmtKES(Math.abs(inv.outstanding ?? inv.adjustedAmount ?? inv.amount ?? 0))}
+                      amountTone="danger"
+                      chevron
+                      onPress={() => router.push(`/pms/invoices/${inv._id}` as any)}
+                    />
+                  </View>
                 );
               })}
-            </View>
+            </Section>
+          ) : null}
+
+          <Text style={styles.sectionLabel}>Quick access</Text>
+          <View style={styles.grid}>
+            {QUICK_ACTIONS.map((action, i) => {
+              const count = action.badgeKey ? (badges[action.badgeKey] ?? 0) : 0;
+              return (
+                <Pressable
+                  key={action.label}
+                  style={({ pressed }) => [styles.tile, i % 3 !== 2 && { marginRight: '2%' }, pressed && styles.tilePressed]}
+                  onPress={() => router.push(action.route as any)}
+                  accessibilityRole="button"
+                  accessibilityLabel={count > 0 ? `${action.label}, ${count} waiting` : action.label}
+                >
+                  <View>
+                    <View style={styles.tileIcon}>
+                      <Ionicons name={action.icon as any} size={21} color={theme.color.primary} />
+                    </View>
+                    {count > 0 ? (
+                      <View style={styles.badge}>
+                        <Text style={styles.badgeText}>{count > 99 ? '99+' : count}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.tileLabel} numberOfLines={2}>{action.label}</Text>
+                </Pressable>
+              );
+            })}
           </View>
         </ScrollView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, radius, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 20, paddingBottom: 40, gap: 20 },
+  scroll: { padding: space.lg, paddingBottom: 40, gap: space.md },
 
-  kpiRow: {
-    flexDirection: 'row',
-    backgroundColor: Colors.primary,
-    borderRadius: 18,
-    padding: 20,
+  kpiCard: {
+    flexDirection: 'row', backgroundColor: color.surface, paddingVertical: space.lg,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: color.border, borderRadius: radius.md,
+    borderTopWidth: 3, borderTopColor: color.primary,
   },
-  kpi:       { flex: 1, alignItems: 'center' },
-  kpiBorder: { borderRightWidth: 1, borderRightColor: 'rgba(255,255,255,0.15)' },
-  kpiValue:  { fontSize: 22, fontWeight: '900', color: Colors.white },
-  kpiLabel:  { fontSize: 11, color: 'rgba(255,255,255,0.6)', marginTop: 4, fontWeight: '600' },
+  kpi:        { flex: 1, paddingHorizontal: space.md, gap: 3 },
+  kpiDivider: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: color.border },
+  kpiValue:   { fontSize: 20, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'], letterSpacing: -0.3 },
+  kpiCaption: { fontSize: 11, color: color.textFaint },
 
-  alertRow:    { gap: 8 },
-  alertBadge:  {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    borderRadius: 12, borderWidth: 1.5,
-    paddingHorizontal: 14, paddingVertical: 11,
-  },
-  alertDanger:  { backgroundColor: Colors.dangerLight,  borderColor: Colors.danger  },
-  alertWarning: { backgroundColor: Colors.warningLight, borderColor: Colors.warning },
-  alertText:    { flex: 1, fontSize: 13, fontWeight: '700' },
+  alerts:    { gap: space.sm },
+  alert:     { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth },
+  alertText: { flex: 1, fontSize: 13, fontWeight: '700' },
 
-  section:       { gap: 8 },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sectionLabel:  { fontSize: 11, fontWeight: '700', letterSpacing: 1.2, color: Colors.textMuted },
-  seeAll:        { fontSize: 12, fontWeight: '700', color: Colors.primary },
+  seeAll:       { fontSize: 12, fontWeight: '700', color: color.primary },
+  sectionLabel: { ...theme.type.overline, marginTop: space.sm },
 
-  listCard: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, overflow: 'hidden',
+  grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.sm },
+  tile: {
+    width: '32%', alignItems: 'center', gap: space.sm,
+    paddingVertical: space.lg, paddingHorizontal: space.xs,
+    backgroundColor: color.surface, borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: color.border,
   },
-  invoiceRow: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: Colors.dangerLight,
-    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  tilePressed: { backgroundColor: color.pressed, borderColor: '#C9DDD3' },
+  tileIcon:    { width: 42, height: 42, borderRadius: radius.md, backgroundColor: color.primaryTint, alignItems: 'center', justifyContent: 'center' },
+  tileLabel:   { fontSize: 12.5, fontWeight: '600', color: color.text, textAlign: 'center' },
+  badge: {
+    position: 'absolute', top: -6, right: -8, minWidth: 18, height: 18, paddingHorizontal: 4,
+    borderRadius: radius.sm, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1.5, borderColor: color.surface,
   },
-  invoiceRowLast: { borderBottomWidth: 0 },
-  invoiceStripe:  { width: 4, alignSelf: 'stretch', backgroundColor: Colors.danger },
-  invoiceBody:    { flex: 1, paddingVertical: 13, paddingLeft: 12, gap: 2 },
-  invoiceTenant:  { fontSize: 13, fontWeight: '700', color: Colors.text },
-  invoiceAge:     { fontSize: 11, color: Colors.danger, fontWeight: '600' },
-  invoiceAmt:     { fontSize: 13, fontWeight: '800', color: Colors.danger, marginRight: 4 },
-  invoiceChevron: { marginRight: 12 },
-
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  actionTile: {
-    width: '30%', flexGrow: 1,
-    backgroundColor: Colors.white,
-    borderRadius: 16,
-    borderWidth: 1.5, borderColor: Colors.border,
-    alignItems: 'center',
-    paddingVertical: 18, paddingHorizontal: 8,
-    gap: 10,
-  },
-  iconWrap:    { position: 'relative' },
-  actionIcon: {
-    width: 48, height: 48, borderRadius: 14,
-    backgroundColor: Colors.primaryFaded,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  tileBadge: {
-    position: 'absolute', top: -6, right: -6,
-    backgroundColor: Colors.danger,
-    borderRadius: 10, minWidth: 20, height: 20,
-    alignItems: 'center', justifyContent: 'center',
-    paddingHorizontal: 4,
-    borderWidth: 1.5, borderColor: Colors.white,
-  },
-  tileBadgeText: { fontSize: 10, fontWeight: '800', color: Colors.white },
-  actionLabel:   { fontSize: 12, fontWeight: '700', color: Colors.text, textAlign: 'center' },
+  badgeText: { fontSize: 9.5, fontWeight: '800', color: '#fff' },
 });

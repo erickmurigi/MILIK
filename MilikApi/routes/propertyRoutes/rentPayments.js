@@ -18,8 +18,15 @@ import {
 import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
 import { resolveBusinessId } from "../../utils/requestContext.js"
 import { generateReceiptPdf } from "../../services/receiptPdfService.js"
+import RentPayment from "../../models/RentPayment.js"
+import { scopeRecordParam, scopeWrites } from "../../utils/propertyScope.js"
 
 const router = express.Router()
+
+// Property-level access: a receipt on a unit outside the caller's properties is a 404 (PDF included);
+// writes may only reference in-scope units/tenants/invoices.
+router.param("id", scopeRecordParam(RentPayment, "Receipt"))
+router.use(scopeWrites)
 const can = (action) => requireCompanyPermission("receipts", action, "propertyManagement")
 
 // Batch create receipts (must be before /:id routes)

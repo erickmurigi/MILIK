@@ -1,3 +1,5 @@
+import { getTerm } from '../hooks/useTerm';
+
 const routeNames = {
   '/dashboard': 'Dashboard',
   '/moduleDashboard': 'Choose Module',
@@ -106,6 +108,14 @@ const routeNames = {
   '/settings': 'Operational Settings',
   '/communications/sms': 'SMS Manager',
   '/communications/email': 'Email Manager',
+  '/legal/dashboard': 'Dashboard',
+  '/legal/settings': 'Legal Settings',
+  '/legal/matters': 'Matters',
+  '/legal/matters/new': 'New Matter',
+  '/legal/conflicts': 'Conflict Checks',
+  '/legal/conflicts/new': 'Run Conflict Check',
+  '/legal/clients': 'Clients',
+  '/legal/clients/new': 'New Client',
   '/clients': 'Clients',
   '/clients/dashboard': 'Dashboard',
   '/clients/new': 'New Client',
@@ -199,6 +209,75 @@ const routeNames = {
   '/sale/reports/sales': 'Monthly Sales',
   '/sale/financials': 'GL & Accounts',
   '/sale/chart-of-accounts': 'Chart of Accounts',
+  // pages offered by the menu search (named here so neither shows a guessed name)
+  '/my-account': 'My Account',
+  '/accounts/cost-centres': 'Cost Centres',
+  '/accounts/journals/new': 'New Journal',
+  '/accounts/liability-subledger': 'Liability Subledger',
+  '/accounts/gl-integrity': 'GL Integrity',
+  '/accounts/vat-remittance': 'VAT Remittance',
+  '/accounts/wht-remittance': 'WHT Remittance',
+  '/accounts/accounting-periods': 'Accounting Periods',
+  '/accounts/year-end-close': 'Year-End Close',
+  '/accounts/financial-ratios': 'Financial Ratios',
+  '/carwash/washboard': 'Washboard',
+  '/carwash/customers': 'Customers',
+  '/carwash/customers/opening-balances': 'Customer Opening Balances',
+  '/carwash/customers/credit-balances': 'Customer Credit Balances',
+  '/carwash/reports/expenses': 'Expenses Report',
+  '/carwash/commissions/damages': 'Staff Damages',
+  '/carwash/mpesa-notifications': 'M-Pesa Notifications',
+  '/inventory/low-stock': 'Low Stock',
+  '/inventory/setup/tax-groups': 'Tax Groups',
+  '/inventory/setup/units': 'Units of Measure',
+  '/inventory/setup/payment-methods': 'Payment Methods',
+  '/hr/payroll/register': 'Payroll Register',
+  '/hr/reports/attendance': 'Attendance Report',
+  '/hr/reports/remittance': 'Statutory Remittance Report',
+  '/hr/attendance': 'Attendance',
+  '/hr/financials': 'GL & Accounts',
+  '/hr/chart-of-accounts': 'Chart of Accounts',
+  '/sale/availability': 'Availability',
+  '/sale/owners': 'Owners',
+  '/sale/owner-statements': 'Owner Statements',
+  '/sale/owner-statements/approved': 'Approved Owner Statements',
+  '/sale/owner-payouts': 'Owner Payouts',
+  '/sale/advocates': 'Advocates',
+  '/sale/advocate-remittances': 'Advocate Remittances',
+  '/sale/advocate-remittances/history': 'Advocate Remittance History',
+  '/sale/agency-commissions': 'Agency Commissions',
+  '/sale/commission-payouts': 'Commission Payouts',
+  '/sale/commission-receipts': 'Commission Receipts',
+  '/sale/reports/commission-receivable': 'Commission Receivable',
+  '/sale/reports/deposits-pending': 'Deposits Pending',
+  '/sale/reports/commission-earned-vs-received': 'Commission Earned vs Received',
+  '/sale/reports/cash-flow': 'Sales Cash Flow',
+  '/sale/reports/funnel': 'Sales Funnel',
+  '/sale/crm/activities': 'CRM Activities',
+  '/sale/schedule': 'Payment Schedule',
+  '/sale/invoices': 'Sale Invoices',
+  '/sale/templates': 'Message Templates',
+  '/users': 'Users',
+  '/users/new': 'New User',
+  '/users/access-report': 'Access Report',
+  '/landlord-payment-history': 'Landlord Payment History',
+  '/financial/property-performance-statement': 'Property Performance Statement',
+  '/landlord/management-fee-invoices': 'Management Fee Invoices',
+  '/landlord/statement-allocations': 'Statement Allocations',
+  '/properties/zones': 'Zones',
+  '/property-expenses': 'Property Expenses',
+  '/invoices/lease-fee': 'Lease Fees',
+  '/invoices/utility-bills': 'Utility Bills',
+  '/invoices/vat': 'VAT Invoices',
+  '/receipts/batch': 'Batch Receipts',
+  '/financial/petty-cash': 'Petty Cash',
+  '/expenses/payment-vouchers': 'Payment Vouchers',
+  '/financial/journals/new': 'New Journal',
+  '/reports/export': 'Report Export',
+  '/reports/rental-aged-analysis': 'Rental Aged Analysis',
+  '/help/documentation': 'Documentation',
+  '/help/support': 'Support',
+  '/help/about': 'About Milik',
 };
 
 export const getPageTitle = (pathname) => {
@@ -208,6 +287,11 @@ export const getPageTitle = (pathname) => {
   if (/^\/hr\/employees\/[^/]+$/.test(pathname)) return 'Employee Profile';
   if (/^\/hr\/payroll\/[^/]+\/payslip\/[^/]+$/.test(pathname)) return 'Payslip';
   if (/^\/hr\/payroll\/[^/]+$/.test(pathname)) return 'Payroll Period';
+  if (/^\/legal\/matters\/[^/]+\/edit$/.test(pathname)) return 'Edit Matter';
+  if (/^\/legal\/matters\/[^/]+$/.test(pathname)) return 'Matter';
+  if (/^\/legal\/conflicts\/[^/]+$/.test(pathname)) return 'Conflict Check';
+  if (/^\/legal\/clients\/[^/]+\/edit$/.test(pathname)) return 'Edit Client';
+  if (/^\/legal\/clients\/[^/]+$/.test(pathname)) return 'Client';
 
   const parts = pathname.split('/').filter(Boolean);
 
@@ -246,4 +330,58 @@ export const getPageTitle = (pathname) => {
   }
 
   return 'New Tab';
+};
+
+// A page's name in the company's own words (e.g. "Residents" for tenants); null when it has no such name.
+export const resolveRouteTitle = (route, terminology) => {
+  if (!route || !terminology) return null;
+  const t = (key) => getTerm(terminology, key);
+  const overrides = {
+    '/tenants':                       t('tenants'),
+    '/tenants/deposits':              `${t('tenant')} Deposits`,
+    '/tenants/terminated':            `Terminated ${t('tenants')}`,
+    '/tenants/take-on-balances':      'Take-On Balances',
+    '/agreements':                    `${t('tenant')} Agreements`,
+    '/properties':                    t('properties'),
+    '/properties/new':                `New ${t('property')}`,
+    '/landlords':                     t('landlords'),
+    '/landlords/new':                 `New ${t('landlord')}`,
+    '/landlord-payments':             `${t('landlord')} Payments`,
+    '/landlord/statements':           `${t('landlord')} Statements`,
+    '/landlord/processed-statements': 'Processed Statements',
+    '/financial/landlord-statement':  `${t('landlord')} Statement`,
+    '/units':                         t('units'),
+    '/units/new':                     `New ${t('unit')}`,
+    '/units/space-types':             `${t('unit')} Types`,
+    '/vacants':                       `${t('unit')} Availability`,
+    '/invoices/rental':               `Rental ${t('invoices')}`,
+    '/receipts':                      t('receipts'),
+    '/receipts/landlord':             `${t('landlord')} ${t('receipts')}`,
+    '/meter-readings':                `${t('meter')} Readings`,
+    // Sales module
+    '/sale/listings':                 t('saleListings'),
+    '/sale/projects':                 t('saleProjects'),
+    '/sale/units':                    t('saleUnits'),
+    '/sale/buyers':                   t('saleBuyers'),
+    '/sale/agents':                   t('saleAgents'),
+    '/sale/agents/performance':       `${t('saleAgent')} Performance`,
+    '/sale/offers':                   t('saleOffers'),
+    '/sale/deals':                    t('saleDeals'),
+    '/sale/crm/leads':                t('saleLeads'),
+  };
+  if (overrides[route] != null) return overrides[route];
+
+  if (route.startsWith('/properties/edit/')) return `${t('property')} Details`;
+  if (route.startsWith('/sale/projects/')) return `${t('saleProject')} Details`;
+  if (
+    route === '/tenant/new' ||
+    (route.startsWith('/tenant/') && route.endsWith('/edit'))
+  ) return `${t('tenant')} Details`;
+  if (
+    route.startsWith('/units/') &&
+    route !== '/units/new' &&
+    route.split('/').filter(Boolean).length === 2
+  ) return `${t('unit')} Details`;
+
+  return null;
 };

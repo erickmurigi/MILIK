@@ -1,65 +1,44 @@
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { ReactNode, useState } from 'react';
+import { View, Text, StyleSheet, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../../constants/colors';
+import { FilterTabs, EmptyState, theme } from '../../../components/milik';
 
-export default function InvoicesScreen() {
+/** Green identity band used as the header of a top-level tab (local; candidate for the shared kit). */
+function TabHeader({ title, right }: { title: string; right?: ReactNode }) {
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.topBar}>
-        <Text style={styles.title}>Invoices</Text>
-        <TouchableOpacity style={styles.iconBtn}>
-          <Ionicons name="add-circle-outline" size={26} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
-
-      {/* Filter chips */}
-      <View style={styles.chips}>
-        {['All', 'Unpaid', 'Overdue', 'Paid'].map((chip, i) => (
-          <TouchableOpacity
-            key={chip}
-            style={[styles.chip, i === 0 && styles.chipActive]}
-          >
-            <Text style={[styles.chipText, i === 0 && styles.chipTextActive]}>{chip}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <View style={styles.empty}>
-        <Ionicons name="receipt-outline" size={56} color={Colors.border} />
-        <Text style={styles.emptyTitle}>No invoices</Text>
-        <Text style={styles.emptySub}>Invoices will appear here once loaded</Text>
+    <SafeAreaView edges={['top']} style={styles.band}>
+      <StatusBar barStyle="light-content" backgroundColor={theme.color.primary} />
+      <View style={styles.bandRow}>
+        <Text style={styles.bandTitle} numberOfLines={1}>{title}</Text>
+        {right}
       </View>
     </SafeAreaView>
   );
 }
 
+const TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'unpaid', label: 'Unpaid' },
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'paid', label: 'Paid' },
+];
+
+export default function InvoicesScreen() {
+  const [tab, setTab] = useState('all');
+
+  return (
+    <View style={styles.safe}>
+      <TabHeader title="Invoices" />
+      <FilterTabs items={TABS} value={tab} onChange={setTab} />
+      <EmptyState icon="receipt-outline" title="No invoices" message="Invoices will appear here once loaded." />
+    </View>
+  );
+}
+
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:    { flex: 1, backgroundColor: Colors.background },
-  topBar: {
-    flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8,
-  },
-  title:   { fontSize: 24, fontWeight: '800', color: Colors.text },
-  iconBtn: { padding: 4 },
-  chips: {
-    flexDirection: 'row', gap: 8,
-    paddingHorizontal: 20, marginBottom: 16,
-  },
-  chip: {
-    paddingHorizontal: 14, paddingVertical: 8,
-    borderRadius: 20, backgroundColor: Colors.white,
-    borderWidth: 1.5, borderColor: Colors.border,
-  },
-  chipActive: {
-    backgroundColor: Colors.primary, borderColor: Colors.primary,
-  },
-  chipText:       { fontSize: 13, fontWeight: '600', color: Colors.textMuted },
-  chipTextActive: { color: Colors.white },
-  empty: {
-    flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 40,
-  },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: Colors.text, textAlign: 'center' },
-  emptySub:   { fontSize: 13, color: Colors.textMuted, textAlign: 'center', lineHeight: 20 },
+  safe: { flex: 1, backgroundColor: color.background },
+  band:      { backgroundColor: color.primary },
+  bandRow:   { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.lg, minHeight: 56 },
+  bandTitle: { flex: 1, fontSize: 20, fontWeight: '800', color: '#fff', letterSpacing: -0.2 },
 });

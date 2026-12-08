@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput,
+  View, Text, StyleSheet, FlatList, Pressable, TextInput,
   ActivityIndicator, RefreshControl, Modal, Alert, Platform, KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,11 +9,16 @@ import { Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import DropdownFilter from '../../../../components/ui/DropdownFilter';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  SearchBar, FilterTabs, StatStrip, StatusPill, Button, IconButton, EmptyState, ErrorState, LoadingFooter,
+  RowSeparator, Screen, listStyles, theme, tones,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { cleanDecimal, fmtDateTime, fmtKES } from '../../../../utils/pmsFormat';
 import {
-  ACC, CW, CWL, RANGE_CHIPS, cwError, cwMessage, listOf, normalizePlate, paginationOf, rangeParams, round2, type Range,
+  RANGE_CHIPS, cwError, cwMessage, listOf, normalizePlate, paginationOf, rangeParams, round2, type Range,
 } from '../../../../utils/carwash';
 
 type Notification = {
@@ -49,13 +54,13 @@ const TABS = [
 ] as const;
 type Tab = typeof TABS[number]['key'];
 
-const STATUS_META: Record<string, { label: string; bg: string; color: string; icon: string }> = {
-  matched:     { label: 'Matched',     bg: '#D1FAE5', color: '#059669', icon: 'checkmark-circle'  },
-  unmatched:   { label: 'Unmatched',   bg: '#FEF3C7', color: '#D97706', icon: 'time-outline'      },
-  duplicate:   { label: 'Duplicate',   bg: '#DBEAFE', color: '#1D4ED8', icon: 'copy-outline'      },
-  rejected:    { label: 'Rejected',    bg: '#FEE2E2', color: '#DC2626', icon: 'close-circle'      },
-  error:       { label: 'Error',       bg: '#F1F5F9', color: '#64748B', icon: 'alert-circle'      },
-  stk_pending: { label: 'STK pending', bg: '#FFEDD5', color: '#C2410C', icon: 'hourglass-outline' },
+const STATUS_META: Record<string, { label: string; tone: Tone }> = {
+  matched:     { label: 'Matched',     tone: 'success' },
+  unmatched:   { label: 'Unmatched',   tone: 'warning' },
+  duplicate:   { label: 'Duplicate',   tone: 'info'    },
+  rejected:    { label: 'Rejected',    tone: 'danger'  },
+  error:       { label: 'Error',       tone: 'neutral' },
+  stk_pending: { label: 'STK pending', tone: 'accent'  },
 };
 
 const parse = (data: any) => {
@@ -197,36 +202,23 @@ function AllocateModal({ notif, mode, onClose, onDone }: {
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.modalHeader}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.modalTitle}>{mode === 'assign' ? 'Assign to a job' : 'Allocate payment'}</Text>
-              <Text style={styles.modalSub}>
+              <Text style={theme.type.title}>{mode === 'assign' ? 'Assign to a job' : 'Allocate payment'}</Text>
+              <Text style={styles.modalSub} numberOfLines={1}>
                 {fmtKES(notif.amount)} · {notif.senderName || 'Unknown'} · {notif.transactionCode || '—'}
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} disabled={saving} hitSlop={10} accessibilityLabel="Close">
-              <Ionicons name="close" size={24} color="#475569" />
-            </TouchableOpacity>
+            <IconButton icon="close" label="Close" onPress={saving ? () => {} : onClose} />
           </View>
 
-          {mode === 'allocate' && (
-            <View style={styles.amountStrip}>
-              <View style={styles.stripItem}><Text style={styles.stripLabel}>AVAILABLE</Text><Text style={[styles.stripVal, { color: '#047857' }]}>{fmtKES(available)}</Text></View>
-              <View style={styles.stripItem}><Text style={styles.stripLabel}>ALLOCATING</Text><Text style={[styles.stripVal, isOver && { color: '#DC2626' }]}>{fmtKES(total)}</Text></View>
-              <View style={styles.stripItem}><Text style={styles.stripLabel}>LEFT OVER</Text><Text style={[styles.stripVal, leftover < 0 && { color: '#DC2626' }]}>{fmtKES(Math.abs(leftover))}</Text></View>
-            </View>
-          )}
+          {mode === 'allocate' ? (
+            <StatStrip items={[
+              { label: 'Available',  value: fmtKES(available), tone: 'success' },
+              { label: 'Allocating', value: fmtKES(total), tone: isOver ? 'danger' : undefined },
+              { label: 'Left over',  value: fmtKES(Math.abs(leftover)), tone: leftover < 0 ? 'danger' : undefined },
+            ]} />
+          ) : null}
 
-          <View style={styles.modalSearch}>
-            <Ionicons name="search-outline" size={16} color="#94A3B8" />
-            <TextInput
-              style={styles.modalSearchInput}
-              placeholder="Plate, job # or customer"
-              placeholderTextColor="#94A3B8"
-              value={search}
-              onChangeText={setSearch}
-              autoCapitalize="characters"
-              autoCorrect={false}
-            />
-          </View>
+          <SearchBar value={search} onChangeText={setSearch} placeholder="Plate, job # or customer" />
 
           {loading ? (
             <View style={styles.centered}><MilikLoader size="small" /></View>
@@ -239,35 +231,34 @@ function AllocateModal({ notif, mode, onClose, onDone }: {
               extraData={amounts}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
-              contentContainerStyle={{ padding: 16, gap: 8 }}
+              ItemSeparatorComponent={RowSeparator}
+              contentContainerStyle={listStyles.contentNoFab}
               ListEmptyComponent={
-                <View style={styles.centered}>
-                  <Text style={styles.emptyText}>{search ? 'No unpaid job matches' : 'No unpaid jobs found'}</Text>
-                </View>
+                <EmptyState icon="car-outline" title={search ? 'No matching jobs' : 'No unpaid jobs'} message={search ? 'No unpaid job matches your search.' : 'Every job is paid up.'} />
               }
               renderItem={({ item: job }) => {
                 const match = !!normalizePlate(notif.plate || notif.billRefNumber || '') &&
                   normalizePlate(job.plateNumber || '') === normalizePlate(notif.plate || notif.billRefNumber || '');
                 const body = (
-                  <>
-                    <View style={[styles.platePill, { backgroundColor: match ? '#D1FAE5' : CWL }]}>
-                      <Text style={{ fontSize: 13, fontWeight: '900', color: match ? '#065F46' : CW }}>{job.plateNumber || '—'}</Text>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.jobTitle} numberOfLines={1}>
+                      {job.plateNumber || '—'}<Text style={styles.jobTitleSub}>{`  ·  ${job.customerName || 'Walk-in'}`}</Text>
+                    </Text>
+                    <Text style={styles.jobSub} numberOfLines={1}>
+                      {[job.jobNumber ? `#${job.jobNumber}` : '', job.serviceName].filter(Boolean).join(' · ')}
+                    </Text>
+                    <View style={styles.jobOwesRow}>
+                      <Text style={styles.jobOwes}>Owes {fmtKES(job.outstanding)}</Text>
+                      {match ? <StatusPill label="Plate match" tone="success" size="sm" /> : null}
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.jobRowName} numberOfLines={1}>{job.customerName || 'Walk-in'}</Text>
-                      <Text style={styles.jobRowSub} numberOfLines={1}>
-                        {job.jobNumber ? `#${job.jobNumber}` : ''}{job.serviceName ? ` · ${job.serviceName}` : ''}
-                      </Text>
-                      <Text style={styles.jobRowOwes}>Owes {fmtKES(job.outstanding)}</Text>
-                    </View>
-                  </>
+                  </View>
                 );
                 if (mode === 'assign') {
                   return (
-                    <TouchableOpacity style={styles.jobRow} onPress={() => assignTo(job)} disabled={saving} activeOpacity={0.8}>
+                    <Pressable style={({ pressed }) => [styles.jobRow, pressed && styles.pressed]} onPress={() => assignTo(job)} disabled={saving}>
                       {body}
-                      <Ionicons name="chevron-forward" size={16} color="#94A3B8" />
-                    </TouchableOpacity>
+                      <Ionicons name="chevron-forward" size={15} color={theme.color.textFaint} />
+                    </Pressable>
                   );
                 }
                 return (
@@ -277,12 +268,15 @@ function AllocateModal({ notif, mode, onClose, onDone }: {
                       <TextInput
                         style={styles.amtInput}
                         placeholder="0"
-                        placeholderTextColor="#CBD5E1"
+                        placeholderTextColor={theme.color.placeholder}
                         value={amounts[job._id] ?? ''}
                         onChangeText={t => setAmounts(prev => ({ ...prev, [job._id]: cleanDecimal(t) }))}
                         keyboardType="decimal-pad"
+                        accessibilityLabel={`Amount for ${job.plateNumber || 'job'}`}
                       />
-                      <TouchableOpacity onPress={() => fill(job)}><Text style={styles.fillTxt}>Fill</Text></TouchableOpacity>
+                      <Pressable onPress={() => fill(job)} hitSlop={10} accessibilityLabel={`Fill amount for ${job.plateNumber || 'job'}`}>
+                        <Text style={styles.fillTxt}>Fill</Text>
+                      </Pressable>
                     </View>
                   </View>
                 );
@@ -290,19 +284,19 @@ function AllocateModal({ notif, mode, onClose, onDone }: {
             />
           )}
 
-          {mode === 'allocate' && !loading && !error && (
+          {mode === 'allocate' && !loading && !error ? (
             <View style={styles.modalFooter}>
-              <TouchableOpacity
-                style={[styles.confirmBtn, (saving || total <= 0 || isOver) && { opacity: 0.5 }]}
-                onPress={submitAllocations}
+              <Button
+                title={`Allocate ${total > 0 ? fmtKES(total) : ''}`.trim()}
+                icon="git-branch-outline"
+                loading={saving}
                 disabled={saving || total <= 0 || isOver}
-              >
-                {saving ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.confirmTxt}>Allocate {total > 0 ? fmtKES(total) : ''}</Text>}
-              </TouchableOpacity>
+                onPress={submitAllocations}
+              />
             </View>
-          )}
+          ) : null}
           {mode === 'assign' && saving ? (
-            <View style={styles.savingBar}><ActivityIndicator color={CW} size="small" /><Text style={styles.savingTxt}>Assigning…</Text></View>
+            <View style={styles.savingBar}><ActivityIndicator color={theme.color.primary} size="small" /><Text style={styles.savingTxt}>Assigning…</Text></View>
           ) : null}
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -337,33 +331,29 @@ export default function CarWashMpesaScreen() {
     const partial   = Number(item.allocatedAmount) > 0 && left > 0.009 && item.status !== 'matched';
     const multi     = !item.matchedJob && /multi-allocation/i.test(item.notes || '');
     const plateText = item.plate || item.billRefNumber;
+    const allocText = item.matchedJob
+      ? `${item.matchedJob.plateNumber || item.matchedJob.customerName}${item.matchedJob.jobNumber ? `  ·  #${item.matchedJob.jobNumber}` : ''}`
+      : multi ? (/Allocated to (\d+) job/i.exec(item.notes || '')?.[0] ?? 'Allocated to several jobs') : '';
+    const showAllocate = canAllocate(item);
+    const showAssign = canAssign(item);
     return (
-      <View style={[styles.card, { borderLeftColor: item.isReversed ? '#DC2626' : meta.color }]}>
-        <View style={styles.cardHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.amount}>{fmtKES(item.amount)}</Text>
-            <Text style={styles.payerName} numberOfLines={1}>{item.senderName || 'Unknown payer'}</Text>
+      <View style={styles.row}>
+        <View style={styles.rowTop}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.rowOverline} numberOfLines={1}>{item.transactionCode || '—'}</Text>
+            <Text style={styles.rowTitle} numberOfLines={1}>{item.senderName || 'Unknown payer'}</Text>
           </View>
-          <View style={{ alignItems: 'flex-end', gap: 4 }}>
-            <View style={[styles.badge, { backgroundColor: meta.bg }]}>
-              <Text style={[styles.badgeText, { color: meta.color }]}>{meta.label.toUpperCase()}</Text>
+          <View style={{ alignItems: 'flex-end', gap: 5 }}>
+            <Text style={styles.rowAmount}>{fmtKES(item.amount)}</Text>
+            <View style={{ flexDirection: 'row', gap: 4 }}>
+              {item.isReversed ? <StatusPill label="Reversed" tone="danger" size="sm" /> : null}
+              <StatusPill label={meta.label} tone={meta.tone} size="sm" />
             </View>
-            {item.isReversed ? (
-              <View style={[styles.badge, { backgroundColor: '#FEE2E2' }]}>
-                <Text style={[styles.badgeText, { color: '#DC2626' }]}>REVERSED</Text>
-              </View>
-            ) : null}
           </View>
         </View>
-
-        <View style={styles.cardRow}>
-          <Text style={styles.txCode}>{item.transactionCode || '—'}</Text>
-          <Text style={styles.txDate}>{fmtDateTime(item.transactionDate || item.createdAt)}</Text>
-        </View>
-        <View style={styles.cardRow}>
-          <Text style={styles.meta}>{maskPhone(item)}</Text>
-          {plateText ? <Text style={styles.billRef}>Ref: {plateText}</Text> : null}
-        </View>
+        <Text style={styles.rowMeta} numberOfLines={1}>
+          {[fmtDateTime(item.transactionDate || item.createdAt), maskPhone(item), plateText ? `Ref ${plateText}` : ''].filter(Boolean).join('  ·  ')}
+        </Text>
 
         {partial ? (
           <Text style={styles.partial}>{fmtKES(item.allocatedAmount)} allocated · {fmtKES(left)} still to allocate</Text>
@@ -371,34 +361,20 @@ export default function CarWashMpesaScreen() {
         {item.status !== 'matched' && item.status !== 'unmatched' && item.resultDesc ? (
           <Text style={styles.resultDesc} numberOfLines={2}>{item.resultDesc}</Text>
         ) : null}
-
-        {item.matchedJob ? (
-          <View style={styles.allocatedBadge}>
-            <Ionicons name="car-outline" size={11} color="#059669" />
-            <Text style={styles.allocatedText} numberOfLines={1}>
-              {item.matchedJob.plateNumber || item.matchedJob.customerName}{item.matchedJob.jobNumber ? `  ·  #${item.matchedJob.jobNumber}` : ''}
-            </Text>
-          </View>
-        ) : multi ? (
-          <View style={styles.allocatedBadge}>
-            <Ionicons name="git-branch-outline" size={11} color="#059669" />
-            <Text style={styles.allocatedText}>{/Allocated to (\d+) job/i.exec(item.notes || '')?.[0] ?? 'Allocated to several jobs'}</Text>
+        {allocText ? (
+          <View style={styles.allocated}>
+            <Ionicons name={item.matchedJob ? 'car-outline' : 'git-branch-outline'} size={12} color={tones.success.fg} />
+            <Text style={styles.allocatedTxt} numberOfLines={1}>{allocText}</Text>
           </View>
         ) : null}
 
-        {(canAllocate(item) || canAssign(item)) ? (
+        {showAllocate || showAssign ? (
           <View style={styles.actions}>
-            {canAllocate(item) ? (
-              <TouchableOpacity style={styles.allocateBtn} onPress={() => setTarget({ notif: item, mode: 'allocate' })}>
-                <Ionicons name="git-branch-outline" size={13} color="#6D28D9" />
-                <Text style={[styles.allocateBtnText, { color: '#6D28D9' }]}>Allocate</Text>
-              </TouchableOpacity>
+            {showAllocate ? (
+              <Button compact flex title="Allocate" icon="git-branch-outline" variant="approve" onPress={() => setTarget({ notif: item, mode: 'allocate' })} />
             ) : null}
-            {canAssign(item) ? (
-              <TouchableOpacity style={[styles.allocateBtn, { backgroundColor: '#FFF7ED', borderColor: '#FED7AA' }]} onPress={() => setTarget({ notif: item, mode: 'assign' })}>
-                <Ionicons name="link-outline" size={13} color={ACC} />
-                <Text style={[styles.allocateBtnText, { color: ACC }]}>Assign to job</Text>
-              </TouchableOpacity>
+            {showAssign ? (
+              <Button compact flex title="Assign to job" icon="link-outline" variant="outline" onPress={() => setTarget({ notif: item, mode: 'assign' })} />
             ) : null}
           </View>
         ) : null}
@@ -411,50 +387,26 @@ export default function CarWashMpesaScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'M-Pesa Notifications' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <View style={styles.searchWrap}>
-          <Ionicons name="search-outline" size={18} color="#94A3B8" />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Code, name, plate or phone"
-            placeholderTextColor="#94A3B8"
-            value={search}
-            onChangeText={setSearch}
-            returnKeyType="search"
-            autoCorrect={false}
-            autoCapitalize="characters"
-          />
-          {list.loading && !list.refreshing
-            ? <ActivityIndicator size="small" color={CW} />
-            : search ? <TouchableOpacity onPress={() => setSearch('')} accessibilityLabel="Clear search"><Ionicons name="close-circle" size={18} color="#94A3B8" /></TouchableOpacity>
-            : null}
-        </View>
-
-        <View style={styles.tabsRow}>
-          {TABS.map(t => (
-            <TouchableOpacity key={t.key} style={[styles.tab, tab === t.key && styles.tabActive]} onPress={() => setTab(t.key)}>
-              <Text style={[styles.tabText, tab === t.key && styles.tabTextActive]}>{t.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+      <Stack.Screen options={{ title: 'M-Pesa payments' }} />
+      <Screen>
+        <SearchBar
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Code, name, plate or phone"
+          right={list.loading && !list.refreshing ? <ActivityIndicator size="small" color={theme.color.primary} /> : undefined}
+        />
         <View style={styles.rangeRow}>
           <DropdownFilter title="Date range" value={range} options={RANGE_CHIPS} onChange={k => setRange(k as Range)} style={{ alignSelf: 'flex-start', minWidth: 150 }} />
         </View>
-
-        {(unmatched || matched) ? (
-          <View style={styles.summaryStrip}>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryValue}>{unmatched?.count ?? 0}</Text>
-              <Text style={styles.summaryLabel}>Unallocated</Text>
-            </View>
-            <View style={styles.summaryDivider} />
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryValue}>{matched?.count ?? 0}</Text>
-              <Text style={styles.summaryLabel}>Allocated</Text>
-            </View>
-          </View>
-        ) : null}
+        <FilterTabs
+          items={TABS.map(t => ({
+            key: t.key,
+            label: t.label,
+            count: t.key === 'unallocated' ? unmatched?.count : t.key === 'allocated' ? matched?.count : undefined,
+          }))}
+          value={tab}
+          onChange={k => setTab(k as Tab)}
+        />
 
         {list.loading ? (
           <MilikLoader fullscreen />
@@ -465,27 +417,22 @@ export default function CarWashMpesaScreen() {
             data={list.items}
             keyExtractor={n => n._id}
             renderItem={renderItem}
-            contentContainerStyle={styles.list}
+            ItemSeparatorComponent={RowSeparator}
+            contentContainerStyle={listStyles.contentNoFab}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-            refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={CW} />}
+            refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
             onEndReached={list.loadMore}
             onEndReachedThreshold={0.3}
             ListHeaderComponent={list.error ? <ErrorBanner message={cwMessage(list.error)} onRetry={list.refresh} /> : null}
             ListEmptyComponent={
-              <View style={styles.emptyWrap}>
-                <Ionicons name="phone-portrait-outline" size={48} color="#CBD5E1" />
-                <Text style={styles.emptyText}>
-                  {debounced ? 'No notification matches your search' : tab === 'all' ? 'No M-Pesa notifications' : `No ${tab} payments`}
-                </Text>
-              </View>
+              <EmptyState
+                icon="phone-portrait-outline"
+                title={debounced ? 'No matches' : tab === 'all' ? 'No M-Pesa payments' : `No ${tab} payments`}
+                message={debounced ? 'No payment matches your search.' : 'Payments received on your till or paybill appear here.'}
+              />
             }
-            ListFooterComponent={list.loadingMore ? (
-              <View style={{ padding: 20, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color={CW} />
-              </View>
-            ) : null}
+            ListFooterComponent={<LoadingFooter visible={list.loadingMore} />}
           />
         )}
 
@@ -501,121 +448,44 @@ export default function CarWashMpesaScreen() {
             }}
           />
         ) : null}
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:  { flex: 1, backgroundColor: '#F8FAFC' },
-  modal: { flex: 1, backgroundColor: '#fff' },
+  modal:    { flex: 1, backgroundColor: color.background },
   centered: { alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 40 },
+  pressed:  { backgroundColor: color.pressed },
 
-  searchWrap: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    margin: 16, marginBottom: 8,
-    backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 14, height: 48,
-  },
-  searchInput: { flex: 1, fontSize: 15, color: '#0F172A' },
+  rangeRow: { paddingHorizontal: space.lg, paddingBottom: space.sm, backgroundColor: color.surface },
 
-  tabsRow: { flexDirection: 'row', flexGrow: 0, paddingHorizontal: 16, paddingBottom: 8, gap: 8 },
-  tab: {
-    flex: 1, alignItems: 'center', paddingVertical: 8,
-    borderRadius: 10, backgroundColor: '#fff',
-    borderWidth: 1, borderColor: '#E2E8F0',
-  },
-  tabActive:     { backgroundColor: CW, borderColor: CW },
-  tabText:       { fontSize: 12, fontWeight: '600', color: '#475569' },
-  tabTextActive: { color: '#fff' },
+  row:         { backgroundColor: color.surface, paddingHorizontal: space.lg, paddingVertical: space.md, gap: 5 },
+  rowTop:      { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
+  rowOverline: { fontSize: 10.5, fontWeight: '700', color: color.textFaint, letterSpacing: 0.6, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  rowTitle:    { fontSize: 14.5, fontWeight: '600', color: color.text },
+  rowAmount:   { fontSize: 15, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
+  rowMeta:     { fontSize: 11.5, color: color.textMuted },
+  partial:     { fontSize: 12, fontWeight: '700', color: tones.warning.fg },
+  resultDesc:  { fontSize: 12, color: color.textMuted, fontStyle: 'italic' },
+  allocated:   { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  allocatedTxt:{ flex: 1, fontSize: 12, fontWeight: '600', color: tones.success.fg },
+  actions:     { flexDirection: 'row', gap: space.sm, marginTop: 4 },
 
-  rangeRow: { paddingHorizontal: 16, paddingBottom: 8 },
+  modalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, padding: space.lg, backgroundColor: color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
+  modalSub:    { fontSize: 13, color: color.textMuted, marginTop: 2 },
 
-  summaryStrip: {
-    flexDirection: 'row', marginHorizontal: 16, marginBottom: 8,
-    backgroundColor: '#EEF2FF', borderRadius: 12,
-    borderWidth: 1, borderColor: '#C7D2FE', padding: 10,
-  },
-  summaryItem:   { flex: 1, alignItems: 'center', gap: 2 },
-  summaryDivider:{ width: 1, backgroundColor: '#C7D2FE', marginVertical: 4 },
-  summaryValue:  { fontSize: 15, fontWeight: '900', color: CW },
-  summaryLabel:  { fontSize: 10, color: '#6366F1', fontWeight: '600' },
+  jobRow:      { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 11, backgroundColor: color.surface },
+  jobTitle:    { fontSize: 14.5, fontWeight: '700', color: color.text },
+  jobTitleSub: { fontWeight: '500', color: color.textSecondary },
+  jobSub:      { fontSize: 12, color: color.textMuted, marginTop: 1 },
+  jobOwesRow:  { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: 3 },
+  jobOwes:     { fontSize: 12, fontWeight: '700', color: tones.danger.fg, fontVariant: ['tabular-nums'] },
+  amtInput:    { minWidth: 92, height: 36, textAlign: 'right', backgroundColor: color.surface, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, paddingHorizontal: space.sm, paddingVertical: 0, fontSize: 14, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
+  fillTxt:     { fontSize: 12, fontWeight: '800', color: color.primary },
 
-  list:      { paddingHorizontal: 16, paddingBottom: 40 },
-  emptyWrap: { alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyText: { fontSize: 15, color: '#94A3B8', textAlign: 'center' },
-
-  card: {
-    backgroundColor: '#fff', borderRadius: 14, gap: 6,
-    borderWidth: 1, borderColor: '#E2E8F0',
-    borderLeftWidth: 3, padding: 14,
-  },
-  cardHeader:  { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  badge:       { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  badgeText:   { fontSize: 9, fontWeight: '800', letterSpacing: 0.4 },
-  cardRow:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  txCode:      { fontSize: 12, fontWeight: '800', color: '#475569', letterSpacing: 0.8, fontFamily: Platform.OS === 'ios' ? 'Courier New' : 'monospace' },
-  txDate:      { fontSize: 11, color: '#94A3B8' },
-  amount:      { fontSize: 22, fontWeight: '900', color: '#0F172A' },
-  payerName:   { fontSize: 13, fontWeight: '600', color: '#475569', marginTop: 1 },
-  meta:        { fontSize: 11, color: '#94A3B8', flex: 1 },
-  billRef:     { fontSize: 10, color: '#64748B', fontWeight: '700' },
-  partial:     { fontSize: 11, fontWeight: '700', color: '#B45309' },
-  resultDesc:  { fontSize: 11, color: '#94A3B8', fontStyle: 'italic' },
-
-  allocatedBadge: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    alignSelf: 'flex-start', marginTop: 4,
-    backgroundColor: '#D1FAE5', borderRadius: 6,
-    paddingHorizontal: 8, paddingVertical: 3,
-  },
-  allocatedText: { fontSize: 11, fontWeight: '700', color: '#065F46' },
-
-  actions: { flexDirection: 'row', gap: 8, marginTop: 6 },
-  allocateBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    backgroundColor: '#F5F3FF',
-    paddingHorizontal: 10, paddingVertical: 6,
-    borderRadius: 8, borderWidth: 1, borderColor: '#DDD6FE',
-  },
-  allocateBtnText: { fontSize: 12, fontWeight: '700' },
-
-  modalHeader: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12,
-    padding: 16, borderBottomWidth: 1, borderBottomColor: '#F1F5F9',
-  },
-  modalTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-  modalSub:   { fontSize: 13, color: '#64748B', marginTop: 2 },
-
-  amountStrip: { flexDirection: 'row', backgroundColor: '#F8FAFC', borderBottomWidth: 1, borderBottomColor: '#E2E8F0', paddingVertical: 10, paddingHorizontal: 16 },
-  stripItem:   { flex: 1, gap: 2 },
-  stripLabel:  { fontSize: 9, fontWeight: '800', letterSpacing: 0.8, color: '#94A3B8' },
-  stripVal:    { fontSize: 14, fontWeight: '900', color: '#0F172A' },
-
-  modalSearch: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    marginHorizontal: 16, marginTop: 12,
-    backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, height: 40,
-  },
-  modalSearchInput: { flex: 1, fontSize: 14, color: '#0F172A' },
-
-  jobRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: '#fff', borderRadius: 12,
-    borderWidth: 1, borderColor: '#E2E8F0', padding: 12,
-  },
-  platePill:  { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-  jobRowName: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-  jobRowSub:  { fontSize: 11, color: '#94A3B8' },
-  jobRowOwes: { fontSize: 11, fontWeight: '700', color: '#DC2626', marginTop: 1 },
-  amtInput:   { minWidth: 84, textAlign: 'right', backgroundColor: '#F8FAFC', borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 8, paddingVertical: 6, fontSize: 14, fontWeight: '700', color: '#0F172A' },
-  fillTxt:    { fontSize: 11, fontWeight: '800', color: CW },
-
-  modalFooter: { padding: 16, borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff' },
-  confirmBtn:  { backgroundColor: '#065F46', borderRadius: 14, paddingVertical: 15, alignItems: 'center' },
-  confirmTxt:  { fontSize: 15, fontWeight: '800', color: '#fff' },
-  savingBar:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 14, borderTopWidth: 1, borderTopColor: '#E2E8F0' },
-  savingTxt:   { fontSize: 13, color: '#64748B' },
+  modalFooter: { padding: space.lg, backgroundColor: color.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.border, ...theme.shadow.bar },
+  savingBar:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, padding: space.md, backgroundColor: color.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.border },
+  savingTxt:   { fontSize: 13, color: color.textMuted },
 });

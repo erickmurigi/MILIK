@@ -152,6 +152,7 @@ export const MODULE_LABELS = {
   securityServices:    'Security Services',
   carwash:             'MILIK Car Wash',
   clients:             'Contract Management',
+  legal:               'Legal',
   crm:                 'CRM',
   sacco:               'SACCO / Cooperative',
   revenueRecognition:  'Revenue Recognition',
@@ -172,6 +173,7 @@ export const LIVE_MODULE_KEYS = [
   'carwash',
   'hr',
   'clients',
+  'legal',
 ];
 
 export const normalizeCompanyModules = (companyOrModules = {}) => {
@@ -207,6 +209,9 @@ export const normalizeCompanyModules = (companyOrModules = {}) => {
   enabledList.forEach((key) => {
     if (key in normalized) normalized[key] = true;
   });
+
+  // Same rule as the server: Milik Legal runs on Contract Management's clients, fee notes and receipts.
+  if (normalized.legal) normalized.clients = true;
 
   return normalized;
 };

@@ -7,7 +7,7 @@
 // payable would be understated by the recovery amount a second time.
 import { describe, it, expect } from "vitest";
 import { callController } from "../../test/callController.js";
-import { createTestLease, createTestUser, createTestChartOfAccounts } from "../../test/factories.js";
+import { createTestLease, createTestUser, createTestChartOfAccounts, allowSelfApproval } from "../../test/factories.js";
 import { createTestInvoice, createTestReceipt } from "../../test/factories.landlord.js";
 import { createLandlordAdvancement, processLandlordAdvancementRecovery } from "./landlordAdvancements.js";
 import { generateLandlordStatement } from "../../services/landlordStatementService.js";
@@ -19,6 +19,7 @@ describe("landlord advance recovery vs statement netAmountDue — double-count c
     const leaseBundle = await createTestLease({ rentAmount: 100000 });
     const { property, landlord, company } = leaseBundle;
     await createTestChartOfAccounts(company._id);
+    await allowSelfApproval(company);
     const user = await createTestUser({ company });
 
     const now = new Date();

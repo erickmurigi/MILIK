@@ -1,15 +1,11 @@
 import { useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, Switch, KeyboardAvoidingView, Platform,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, Pressable, Alert, Switch, KeyboardAvoidingView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { Screen, Section, TextField, FieldRow, FormFooter, Button, formStyles, theme } from '../../../../components/milik';
 import { cleanDecimal } from '../../../../utils/pmsFormat';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
-import { SBG, SC, saleError } from '../../../../utils/sales';
+import { saleError } from '../../../../utils/sales';
 
 // A new listing may only start as available/withdrawn — reserved/under_contract/sold are
 // driven server-side by the offers + deals workflow (listingsController.js's CREATE_STATUSES).
@@ -83,172 +79,104 @@ export default function NewListingScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={formStyles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Section title="Details">
+            <View style={styles.body}>
+              <TextField label="Title" required value={title} onChangeText={setTitle} placeholder="e.g. 3-bed apartment, Kilimani" />
+              <FieldRow>
+                <TextField label="Property type" value={propertyType} onChangeText={setPropertyType} placeholder="plot" autoCapitalize="none" />
+                <TextField label="Asking price" required prefix="KES" value={askingPrice} onChangeText={t => setAskingPrice(cleanDecimal(t))} placeholder="0" keyboardType="decimal-pad" />
+              </FieldRow>
+              <SwitchRow label="Price is negotiable" value={negotiable} onChange={setNegotiable} />
+            </View>
+          </Section>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>DETAILS</Text>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Title <Text style={styles.req}>*</Text></Text>
-              <TextInput style={styles.input} value={title} onChangeText={setTitle}
-                placeholder="e.g. 3-bed apartment, Kilimani" placeholderTextColor="#94A3B8" />
+          <Section title="Status">
+            <View style={[styles.body, styles.chipWrap]}>
+              {STATUS_OPTIONS.map(o => <Chip key={o.value} label={o.label} active={status === o.value} onPress={() => setStatus(o.value)} />)}
             </View>
-            <View style={styles.row2}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Property Type</Text>
-                <TextInput style={styles.input} value={propertyType} onChangeText={setPropertyType}
-                  placeholder="plot" placeholderTextColor="#94A3B8" autoCapitalize="none" />
-              </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Asking Price (KES) <Text style={styles.req}>*</Text></Text>
-                <TextInput style={styles.input} value={askingPrice} onChangeText={t => setAskingPrice(cleanDecimal(t))}
-                  placeholder="0" placeholderTextColor="#94A3B8" keyboardType="decimal-pad" />
-              </View>
-            </View>
-            <View style={styles.labelRow}>
-              <Text style={styles.label}>Negotiable</Text>
-              <Switch value={negotiable} onValueChange={setNegotiable}
-                trackColor={{ false: '#E2E8F0', true: SC }} thumbColor="#fff" />
-            </View>
-          </View>
+          </Section>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>STATUS</Text>
-            <View style={styles.chipRow}>
-              {STATUS_OPTIONS.map(o => (
-                <TouchableOpacity key={o.value} style={[styles.chip, status === o.value && styles.chipActive]} onPress={() => setStatus(o.value)}>
-                  <Text style={[styles.chipTxt, status === o.value && styles.chipTxtActive]}>{o.label}</Text>
-                </TouchableOpacity>
-              ))}
+          <Section title="Location">
+            <View style={styles.body}>
+              <TextField label="Location" value={location} onChangeText={setLocation} placeholder="e.g. Kilimani" />
+              <FieldRow>
+                <TextField label="Town" value={town} onChangeText={setTown} />
+                <TextField label="County" value={county} onChangeText={setCounty} />
+              </FieldRow>
             </View>
-          </View>
+          </Section>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>LOCATION</Text>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Location</Text>
-              <TextInput style={styles.input} value={location} onChangeText={setLocation}
-                placeholder="e.g. Kilimani" placeholderTextColor="#94A3B8" />
-            </View>
-            <View style={styles.row2}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Town</Text>
-                <TextInput style={styles.input} value={town} onChangeText={setTown} placeholderTextColor="#94A3B8" />
-              </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>County</Text>
-                <TextInput style={styles.input} value={county} onChangeText={setCounty} placeholderTextColor="#94A3B8" />
+          <Section title="Size">
+            <View style={styles.body}>
+              <TextField label="Size" value={size} onChangeText={t => setSize(cleanDecimal(t))} placeholder="Optional" keyboardType="decimal-pad" />
+              <View style={styles.chipWrap}>
+                {SIZE_UNITS.map(u => <Chip key={u.value} label={u.label} active={sizeUnit === u.value} onPress={() => setSizeUnit(u.value)} />)}
               </View>
             </View>
-          </View>
+          </Section>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>SIZE</Text>
-            <View style={styles.row2}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Size</Text>
-                <TextInput style={styles.input} value={size} onChangeText={t => setSize(cleanDecimal(t))}
-                  placeholder="Optional" placeholderTextColor="#94A3B8" keyboardType="decimal-pad" />
-              </View>
-              <View style={{ flex: 1.4, gap: 6 }}>
-                <Text style={styles.label}>Unit</Text>
-                <View style={styles.chipRow}>
-                  {SIZE_UNITS.map(u => (
-                    <TouchableOpacity key={u.value} style={[styles.chipSm, sizeUnit === u.value && styles.chipActive]} onPress={() => setSizeUnit(u.value)}>
-                      <Text style={[styles.chipTxt, sizeUnit === u.value && styles.chipTxtActive]}>{u.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
+          <Section title="Title deed">
+            <View style={styles.body}>
+              <SwitchRow label="Title deed available" value={titleDeedAvailable} onChange={setTitleDeedAvailable} />
+              {titleDeedAvailable ? (
+                <TextField label="Title deed number" value={titleDeedNumber} onChangeText={setTitleDeedNumber} placeholder="Optional" />
+              ) : null}
             </View>
-          </View>
+          </Section>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>TITLE DEED</Text>
-            <View style={styles.labelRow}>
-              <Text style={styles.label}>Title deed available</Text>
-              <Switch value={titleDeedAvailable} onValueChange={setTitleDeedAvailable}
-                trackColor={{ false: '#E2E8F0', true: SC }} thumbColor="#fff" />
+          <Section title="Other">
+            <View style={styles.body}>
+              <TextField label="Monthly service charge" prefix="KES" value={monthlyServiceCharge} onChangeText={t => setMonthlyServiceCharge(cleanDecimal(t))} placeholder="Optional" keyboardType="decimal-pad" />
+              <TextField label="Description" value={description} onChangeText={setDescription} placeholder={`Anything else about this ${T.saleListing.toLowerCase()}`} multiline />
             </View>
-            {titleDeedAvailable ? (
-              <View style={{ gap: 6 }}>
-                <Text style={styles.label}>Title Deed Number</Text>
-                <TextInput style={styles.input} value={titleDeedNumber} onChangeText={setTitleDeedNumber}
-                  placeholder="Optional" placeholderTextColor="#94A3B8" />
-              </View>
-            ) : null}
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>OTHER</Text>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Monthly Service Charge (KES)</Text>
-              <TextInput style={styles.input} value={monthlyServiceCharge} onChangeText={t => setMonthlyServiceCharge(cleanDecimal(t))}
-                placeholder="Optional" placeholderTextColor="#94A3B8" keyboardType="decimal-pad" />
-            </View>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Description</Text>
-              <TextInput
-                style={[styles.input, styles.textarea]}
-                value={description} onChangeText={setDescription}
-                placeholder={`Any additional information about this ${T.saleListing.toLowerCase()}...`}
-                placeholderTextColor="#94A3B8"
-                multiline numberOfLines={3} textAlignVertical="top"
-              />
-            </View>
-          </View>
+          </Section>
         </ScrollView>
 
-        <View style={styles.footer}>
-          <TouchableOpacity style={[styles.submitBtn, saving && { opacity: 0.6 }]} onPress={handleSubmit} disabled={saving} activeOpacity={0.85}>
-            {saving ? <ActivityIndicator color="#fff" size="small" /> : (
-              <>
-                <Ionicons name="home-outline" size={18} color="#fff" />
-                <Text style={styles.submitTxt}>Create {T.saleListing}</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
+        <FormFooter>
+          <Button title="Cancel" variant="outline" flex disabled={saving} onPress={() => router.back()} />
+          <Button title={`Create ${T.saleListing.toLowerCase()}`} icon="home-outline" flex loading={saving} onPress={handleSubmit} />
+        </FormFooter>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+/** Label + switch on one 44pt row. */
+function SwitchRow({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <View style={styles.switchRow}>
+      <Text style={styles.switchTxt}>{label}</Text>
+      <Switch value={value} onValueChange={onChange} accessibilityLabel={label}
+        trackColor={{ false: theme.color.border, true: theme.color.primary }} thumbColor={theme.color.surface} />
+    </View>
+  );
+}
+
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 20, paddingBottom: 16 },
-
-  section:      { gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  label:        { fontSize: 12, fontWeight: '700', color: '#475569' },
-  req:          { color: '#DC2626' },
-  row2:         { flexDirection: 'row', gap: 10 },
-  labelRow:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-
-  input: {
-    backgroundColor: '#fff', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A',
-  },
-  textarea: { minHeight: 80, paddingTop: 11 },
-
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20,
-    backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0',
-  },
-  chipSm: {
-    paddingHorizontal: 10, paddingVertical: 7, borderRadius: 16,
-    backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0',
-  },
-  chipActive:   { backgroundColor: SC + '15', borderColor: SC },
-  chipTxt:      { fontSize: 12, fontWeight: '600', color: '#475569' },
-  chipTxtActive:{ color: SC, fontWeight: '700' },
-
-  footer: { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16 },
-  submitBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    backgroundColor: SC, borderRadius: 14, paddingVertical: 15,
-  },
-  submitTxt: { fontSize: 16, fontWeight: '800', color: '#fff' },
+  body:          { paddingVertical: space.md, gap: space.md },
+  switchRow:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
+  switchTxt:     { flex: 1, fontSize: 13.5, color: color.text },
+  chipWrap:      { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 });

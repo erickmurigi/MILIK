@@ -55,22 +55,22 @@ const styles = StyleSheet.create({
   btn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6,
     paddingHorizontal: 12, height: 40,
-    borderRadius: 10, backgroundColor: '#fff',
+    borderRadius: 4, backgroundColor: '#fff',
     borderWidth: 1, borderColor: '#E2E8F0',
   },
   btnText: { fontSize: 12, fontWeight: '700', color: '#475569', flexShrink: 1 },
 
   backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.4)', justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18,
+    backgroundColor: '#fff', borderTopLeftRadius: 12, borderTopRightRadius: 12,
     paddingTop: 14, paddingBottom: 24, maxHeight: '60%',
   },
   sheetTitle: {
-    fontSize: 11, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.8,
+    fontSize: 10.5, fontWeight: '800', color: '#64748B', letterSpacing: 0.9,
     paddingHorizontal: 18, marginBottom: 6, textTransform: 'uppercase',
   },
   optRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingVertical: 14 },
   optText: { fontSize: 15, color: '#0F172A' },
   optTextActive: { fontWeight: '800', color: '#0B3B2E' },
-  sep: { height: 1, backgroundColor: '#F1F5F9', marginHorizontal: 18 },
+  sep: { height: StyleSheet.hairlineWidth, backgroundColor: '#E2E8F0', marginHorizontal: 18 },
 });

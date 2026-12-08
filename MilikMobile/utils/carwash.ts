@@ -2,10 +2,25 @@
 // Money / date formatting lives in ./pmsFormat.
 
 import { apiError, todayISO } from './pmsFormat';
+import type { Tone } from '../constants/theme';
 
-export const CW  = '#1E3A8A';   // Car Wash navy
-export const CWL = '#EEF2FF';
+export const CW  = '#0B3B2E';   // Milik green (was a module-specific navy)
+export const CWL = '#EAF2EE';
 export const ACC = '#F85A00';
+
+// Status colours as tones (same values as constants/theme `tones`). Kept free of react-native imports:
+// these utils are also loaded by the API contract tests under plain Node.
+const TONE_HEX: Record<Tone, { bg: string; color: string }> = {
+  neutral: { bg: '#F1F5F9', color: '#475569' },
+  success: { bg: '#ECFDF5', color: '#047857' },
+  warning: { bg: '#FFFBEB', color: '#B45309' },
+  danger:  { bg: '#FEF2F2', color: '#B91C1C' },
+  info:    { bg: '#EFF6FF', color: '#1D4ED8' },
+  brand:   { bg: '#EAF2EE', color: '#0B3B2E' },
+  accent:  { bg: '#FFF1E8', color: '#D94E00' },
+};
+export type ToneCfg = { tone: Tone; label: string; bg: string; color: string };
+export const toneCfg = (tone: Tone, label = ''): ToneCfg => ({ tone, label, ...TONE_HEX[tone] });
 
 // ─── Jobs ──────────────────────────────────────────────────────────────────────
 
@@ -14,14 +29,14 @@ export type JobStatus = 'waiting' | 'washing' | 'drying' | 'ready' | 'done' | 'p
 /** Workflow the crew moves a job through. "paid" is not a step: it follows the payment (see server updateJobStatus). */
 export const JOB_FLOW: JobStatus[] = ['waiting', 'washing', 'drying', 'ready', 'done'];
 
-export const JOB_STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
-  waiting:   { bg: '#FEF3C7', color: '#D97706', label: 'Waiting'   },
-  washing:   { bg: '#DBEAFE', color: '#1D4ED8', label: 'Washing'   },
-  drying:    { bg: '#EDE9FE', color: '#7C3AED', label: 'Drying'    },
-  ready:     { bg: '#CCFBF1', color: '#0F766E', label: 'Ready'     },
-  done:      { bg: '#E0E7FF', color: '#4338CA', label: 'Done'      },
-  paid:      { bg: '#D1FAE5', color: '#065F46', label: 'Paid'      },
-  cancelled: { bg: '#F1F5F9', color: '#64748B', label: 'Cancelled' },
+export const JOB_STATUS_STYLE: Record<string, ToneCfg> = {
+  waiting:   toneCfg('warning', 'Waiting'),
+  washing:   toneCfg('info',    'Washing'),
+  drying:    toneCfg('info',    'Drying'),
+  ready:     toneCfg('brand',   'Ready'),
+  done:      toneCfg('neutral', 'Done'),
+  paid:      toneCfg('success', 'Paid'),
+  cancelled: toneCfg('neutral', 'Cancelled'),
 };
 
 /** Same wording as the web: carpets are "processing" / "collected". */
@@ -33,10 +48,10 @@ export const jobStatusLabel = (status: string, jobType?: string): string => {
   return JOB_STATUS_STYLE[status]?.label ?? status;
 };
 
-export const PAY_STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
-  unpaid:  { bg: '#FEF3C7', color: '#B45309', label: 'Unpaid'  },
-  partial: { bg: '#FFEDD5', color: '#C2410C', label: 'Partial' },
-  paid:    { bg: '#D1FAE5', color: '#065F46', label: 'Paid'    },
+export const PAY_STATUS_STYLE: Record<string, ToneCfg> = {
+  unpaid:  toneCfg('warning', 'Unpaid'),
+  partial: toneCfg('info',    'Partial'),
+  paid:    toneCfg('success', 'Paid'),
 };
 
 export const PAY_METHODS = ['cash', 'mpesa', 'bank', 'card', 'other'] as const;

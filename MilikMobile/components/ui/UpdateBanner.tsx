@@ -29,13 +29,13 @@ const styles = StyleSheet.create({
   },
   card: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.primary, borderRadius: 14,
+    backgroundColor: Colors.primary, borderRadius: 6,
     paddingVertical: 10, paddingHorizontal: 12,
     shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 4 },
     elevation: 6,
   },
   text: { flex: 1, color: Colors.white, fontSize: 13, fontWeight: '600' },
-  updateBtn: { backgroundColor: Colors.white, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 12 },
-  updateBtnText: { color: Colors.primary, fontSize: 13, fontWeight: '800' },
+  updateBtn: { backgroundColor: Colors.accent, borderRadius: 4, paddingVertical: 6, paddingHorizontal: 12 },
+  updateBtnText: { color: Colors.white, fontSize: 13, fontWeight: '800' },
   dismissBtn: { padding: 4 },
 });

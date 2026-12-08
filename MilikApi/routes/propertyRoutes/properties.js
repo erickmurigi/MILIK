@@ -18,18 +18,22 @@ import {
 } from "../../controllers/propertyController/property.js"
 import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
 import { imagesUpload } from "../../utils/cloudinaryUpload.js"
+import { scopeRecordParam, requireUnrestrictedPropertyScope as unrestricted } from "../../utils/propertyScope.js"
 
 const router = express.Router()
 const can = (action) => requireCompanyPermission("properties", action, "propertyManagement")
 
-// Create property
-router.post("/", verifyUser, can("create"), validateRequest(createPropertySchema), createProperty)
+// Property-level access: every :id here is a property id; one outside the caller's scope is a 404.
+router.param("id", scopeRecordParam(null, "Property", { mode: "self" }))
+
+// Create property (users limited to selected properties can't add new ones: it would fall outside their scope)
+router.post("/", verifyUser, can("create"), unrestricted, validateRequest(createPropertySchema), createProperty)
 
 // Bulk import properties
-router.post("/bulk-import", verifyUser, can("create"), bulkImportProperties)
+router.post("/bulk-import", verifyUser, can("create"), unrestricted, bulkImportProperties)
 
 // Backfill GL sub-accounts for all existing In-GL properties (idempotent migration)
-router.post("/backfill-accounts", verifyUser, can("update"), backfillPropertyAccounts)
+router.post("/backfill-accounts", verifyUser, can("update"), unrestricted, backfillPropertyAccounts)
 
 // Get all properties
 router.get("/", verifyUser, can("view"), getProperties)

@@ -24,6 +24,7 @@ import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
+import { applyPropertyScope, getPropertyScope, propertyScopeMatch } from "../../utils/propertyScope.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 const toObjectId = (value) => (isValidObjectId(value) ? new mongoose.Types.ObjectId(String(value)) : null);
@@ -1145,6 +1146,7 @@ export const getStatementsByBusiness = async (req, res, next) => {
     }
     if (landlord) query.landlord = landlord;
     if (property) query.property = property;
+    await applyPropertyScope(req, query);
     if (month) {
       const [year, monthNum] = String(month).split("-");
       query.periodEnd = {
@@ -1588,7 +1590,7 @@ export const getStatementStats = async (req, res, next) => {
     const { businessId } = req.params;
     const scopedBusinessId = resolveScopedBusinessId(req, businessId);
     const stats = await ProcessedStatement.aggregate([
-      { $match: { business: toObjectId(scopedBusinessId) } },
+      { $match: { business: toObjectId(scopedBusinessId), ...propertyScopeMatch(await getPropertyScope(req)) } },
       {
         $group: {
           _id: "$status",

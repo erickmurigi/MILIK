@@ -49,6 +49,7 @@ export async function sendTrialRequestNotification(trialRequest) {
     property_sales: "Property Sales",
     accounting: "Accounting",
     client_billing: "Client Billing",
+    legal: "Milik Legal",
     listings: "Listings",
   };
   const selectedModulesText = Array.isArray(trialRequest?.selectedModules) && trialRequest.selectedModules.length > 0

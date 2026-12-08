@@ -21,6 +21,7 @@ import { adminRequests } from "../../utils/requestMethods";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import useScopedSessionDraft, { buildScopedDraftKey } from "../../hooks/useScopedSessionDraft";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 import ListToolbar from "../../components/common/ListToolbar";
 import AppSelect from "../../components/common/AppSelect";
 
@@ -565,6 +566,9 @@ const Statements = () => {
   const setPeriodEndIsCustom = (value) => setStatementDraft((prev) => ({ ...prev, periodEndIsCustom: Boolean(value) }));
   const draftStatement = statementDraft.draftStatement || null;
   const setDraftStatement = (value) => setStatementDraft((prev) => ({ ...prev, draftStatement: typeof value === "function" ? value(prev.draftStatement || null) : value }));
+  const approvalBlock = useApprovalGuard();
+  // maker-checker: whoever first generated this draft can't approve it
+  const statementSelfBlock = approvalBlock(draftStatement?.metadata?.generatedBy, "landlord statement");
   const [loadingDraft, setLoadingDraft] = useState(false);
   const [processing, setProcessing] = useState(false);
   const activeTab = statementDraft.activeTab || "workspace";
@@ -1590,7 +1594,8 @@ const Statements = () => {
                 icon={FaCheckCircle}
                 variant="outlineOk"
                 onClick={handleApprove}
-                disabled={!canApproveStatement || !draftStatement?._id || draftStatement?.status === "approved"}
+                disabled={!canApproveStatement || !draftStatement?._id || draftStatement?.status === "approved" || !!statementSelfBlock}
+                title={draftStatement?.status !== "approved" && statementSelfBlock ? statementSelfBlock : undefined}
               >
                 {draftStatement?.status === "approved" ? "Approved ✓" : "Approve"}
               </ListToolbar.Button>

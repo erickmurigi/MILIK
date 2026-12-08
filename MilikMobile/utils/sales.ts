@@ -2,11 +2,11 @@
 // Money / date formatting lives in ./pmsFormat; the list hooks in ../hooks/usePmsList.
 
 import { apiError, todayISO } from './pmsFormat';
-import { cwMessage } from './carwash';
+import { cwMessage, toneCfg, type ToneCfg } from './carwash';
 
-export const SC  = '#7C2D12';   // Sales brown
-export const SCL = '#FEF3C7';
-export const SBG = '#FFF7ED';
+export const SC  = '#0B3B2E';   // Milik green (was a module-specific brown)
+export const SCL = '#EAF2EE';
+export const SBG = '#F4F6F5';
 
 /** Message for a failed Sales call: the server's own message, with "Permission denied for sale-deals.view" made readable. */
 export const saleError = (err: unknown, fallback: string): string => cwMessage(apiError(err, fallback));
@@ -81,18 +81,18 @@ export const DEFAULT_LEAD_STAGES = [
 ];
 export const DEFAULT_LEAD_SOURCES = ['walk_in', 'referral', 'online', 'social_media', 'agent', 'cold_call', 'other'];
 
-const LEAD_STATUS_STYLE: Record<string, { bg: string; color: string }> = {
-  new:           { bg: '#DBEAFE', color: '#1D4ED8' },
-  contacted:     { bg: '#E0F2FE', color: '#0369A1' },
-  qualified:     { bg: '#EDE9FE', color: '#7C3AED' },
-  site_visited:  { bg: '#E0E7FF', color: '#4338CA' },
-  proposal_sent: { bg: '#FEF3C7', color: '#D97706' },
-  negotiating:   { bg: '#FFEDD5', color: '#F85A00' },
-  converted:     { bg: '#D1FAE5', color: '#065F46' },
-  lost:          { bg: '#FEE2E2', color: '#DC2626' },
+const LEAD_STATUS_STYLE: Record<string, ToneCfg> = {
+  new:           toneCfg('info'),
+  contacted:     toneCfg('info'),
+  qualified:     toneCfg('brand'),
+  site_visited:  toneCfg('brand'),
+  proposal_sent: toneCfg('warning'),
+  negotiating:   toneCfg('accent'),
+  converted:     toneCfg('success'),
+  lost:          toneCfg('danger'),
 };
 /** Custom pipeline stages have no fixed colour. */
-export const leadStatusStyle = (status: string) => LEAD_STATUS_STYLE[status] ?? { bg: '#F1F5F9', color: '#475569' };
+export const leadStatusStyle = (status: string): ToneCfg => LEAD_STATUS_STYLE[status] ?? toneCfg('neutral');
 
 export const ACTIVITY_TYPES = ['call', 'email', 'meeting', 'site_visit', 'whatsapp', 'note', 'follow_up'] as const;
 export const ACTIVITY_OUTCOMES = ['positive', 'neutral', 'negative', 'no_answer', 'not_applicable'] as const;
@@ -107,10 +107,10 @@ export const followUpOverdue = (date?: string | null, status?: string): boolean 
 
 // ─── Deals ─────────────────────────────────────────────────────────────────────
 
-export const DEAL_STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
-  active:    { bg: '#FEF3C7', color: '#92400E', label: 'Active'    },
-  closed:    { bg: '#D1FAE5', color: '#065F46', label: 'Closed'    },
-  cancelled: { bg: '#F1F5F9', color: '#64748B', label: 'Cancelled' },
+export const DEAL_STATUS_STYLE: Record<string, ToneCfg> = {
+  active:    toneCfg('info',    'Active'),
+  closed:    toneCfg('success', 'Closed'),
+  cancelled: toneCfg('neutral', 'Cancelled'),
 };
 
 export const PAYMENT_TYPES   = ['deposit', 'installment', 'final_payment', 'other'] as const;
@@ -141,12 +141,12 @@ export const dealPct = (d: { agreedPrice?: number; totalPaid?: number } | null |
 
 // ─── Listings ──────────────────────────────────────────────────────────────────
 
-export const LISTING_STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
-  available:      { bg: '#D1FAE5', color: '#065F46', label: 'Available'      },
-  reserved:       { bg: '#FEF3C7', color: '#D97706', label: 'Reserved'       },
-  under_contract: { bg: '#DBEAFE', color: '#1D4ED8', label: 'Under Contract' },
-  sold:           { bg: '#F1F5F9', color: '#64748B', label: 'Sold'           },
-  withdrawn:      { bg: '#FEE2E2', color: '#DC2626', label: 'Withdrawn'      },
+export const LISTING_STATUS_STYLE: Record<string, ToneCfg> = {
+  available:      toneCfg('success', 'Available'),
+  reserved:       toneCfg('warning', 'Reserved'),
+  under_contract: toneCfg('info',    'Under contract'),
+  sold:           toneCfg('neutral', 'Sold'),
+  withdrawn:      toneCfg('danger',  'Withdrawn'),
 };
 
 // ─── Offers ────────────────────────────────────────────────────────────────────
@@ -154,13 +154,13 @@ export const LISTING_STATUS_STYLE: Record<string, { bg: string; color: string; l
 /** SaleOffer.status. */
 export const OFFER_STATUSES = ['pending', 'negotiating', 'accepted', 'rejected', 'expired', 'withdrawn'] as const;
 
-export const OFFER_STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
-  pending:     { bg: '#FEF3C7', color: '#D97706', label: 'Pending'     },
-  negotiating: { bg: '#FFEDD5', color: '#F85A00', label: 'Negotiating' },
-  accepted:    { bg: '#D1FAE5', color: '#065F46', label: 'Accepted'    },
-  rejected:    { bg: '#FEE2E2', color: '#DC2626', label: 'Rejected'    },
-  expired:     { bg: '#F1F5F9', color: '#64748B', label: 'Expired'     },
-  withdrawn:   { bg: '#F1F5F9', color: '#64748B', label: 'Withdrawn'   },
+export const OFFER_STATUS_STYLE: Record<string, ToneCfg> = {
+  pending:     toneCfg('warning', 'Pending'),
+  negotiating: toneCfg('accent',  'Negotiating'),
+  accepted:    toneCfg('success', 'Accepted'),
+  rejected:    toneCfg('danger',  'Rejected'),
+  expired:     toneCfg('neutral', 'Expired'),
+  withdrawn:   toneCfg('neutral', 'Withdrawn'),
 };
 
 /**
@@ -181,8 +181,8 @@ export const OFFER_TRANSITIONS: Record<string, string[]> = {
 /** SaleBuyer.kycStatus — changed through the same generic PUT /sale/buyers/:id as every other field. */
 export const KYC_STATUSES = ['pending', 'verified', 'rejected'] as const;
 
-export const KYC_STATUS_STYLE: Record<string, { bg: string; color: string; label: string }> = {
-  pending:  { bg: '#FEF3C7', color: '#D97706', label: 'Pending'  },
-  verified: { bg: '#D1FAE5', color: '#065F46', label: 'Verified' },
-  rejected: { bg: '#FEE2E2', color: '#DC2626', label: 'Rejected' },
+export const KYC_STATUS_STYLE: Record<string, ToneCfg> = {
+  pending:  toneCfg('warning', 'Pending'),
+  verified: toneCfg('success', 'Verified'),
+  rejected: toneCfg('danger',  'Rejected'),
 };

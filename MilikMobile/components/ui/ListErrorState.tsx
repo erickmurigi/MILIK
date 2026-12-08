@@ -23,6 +23,6 @@ export default function ListErrorState({ message, onRetry }: Props) {
 const styles = StyleSheet.create({
   wrap:    { alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 70, paddingHorizontal: 32 },
   text:    { fontSize: 14, color: Colors.textSecondary, textAlign: 'center', lineHeight: 20 },
-  btn:     { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Colors.primary, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10 },
+  btn:     { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Colors.primary, borderRadius: 4, paddingHorizontal: 16, paddingVertical: 10 },
   btnText: { color: Colors.white, fontSize: 13, fontWeight: '700' },
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet,
+  View, Text, TextInput, Pressable, StyleSheet,
   KeyboardAvoidingView, Platform, ActivityIndicator, Image, Alert, ScrollView, Share,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,7 +10,7 @@ import { useDispatch } from 'react-redux';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setCredentials } from '../../redux/slices/authSlice';
 import { setLandlordPortalCredentials } from '../../redux/slices/landlordPortalAuthSlice';
-import { Colors } from '../../constants/colors';
+import { Button, theme } from '../../components/milik';
 import { STORAGE_KEYS } from '../../constants';
 import api from '../../services/api';
 import landlordPortalApi from '../../services/landlordPortalApi';
@@ -139,7 +139,7 @@ export default function LoginScreen() {
         : status
           ? `Server error ${status}`
           : 'Network error. Check your connection and try again.';
-      Alert.alert('Login Failed', msg);
+      Alert.alert('Sign-in failed', msg);
     } finally {
       setLoading(false);
     }
@@ -173,7 +173,7 @@ export default function LoginScreen() {
       }
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'That code did not work.';
-      Alert.alert('Incorrect Code', msg);
+      Alert.alert('Incorrect code', msg);
       setTfCode('');
     } finally {
       setTfBusy(false);
@@ -210,7 +210,7 @@ export default function LoginScreen() {
       router.replace('/(landlord-portal)' as Href);
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'Login failed. Please check your credentials.';
-      Alert.alert('Login Failed', msg);
+      Alert.alert('Sign-in failed', msg);
     } finally {
       setLoading(false);
     }
@@ -223,7 +223,7 @@ export default function LoginScreen() {
       return (
         <View style={styles.form}>
           <View style={styles.tfEyebrowRow}>
-            <Ionicons name="shield-checkmark-outline" size={14} color="#F85A00" />
+            <Ionicons name="shield-checkmark-outline" size={14} color={theme.color.accent} />
             <Text style={styles.eyebrow}>Milik admin security</Text>
           </View>
           <Text style={styles.formTitle}>Save your recovery codes</Text>
@@ -233,26 +233,17 @@ export default function LoginScreen() {
           <View style={styles.codesBox}>
             {recoveryCodes.map((c) => <Text key={c} style={styles.codeText}>{c}</Text>)}
           </View>
-          <TouchableOpacity style={styles.shareBtn} onPress={shareRecoveryCodes} activeOpacity={0.85}>
-            <Ionicons name="share-outline" size={16} color={Colors.primary} />
-            <Text style={styles.shareBtnText}>Share / Save Codes</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
+          <Button title="Share or save codes" variant="outline" icon="share-outline" onPress={shareRecoveryCodes} />
+          <Pressable
             style={styles.checkboxRow}
             onPress={() => setCodesSaved((v) => !v)}
-            activeOpacity={0.8}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: codesSaved }}
           >
-            <Ionicons name={codesSaved ? 'checkbox' : 'square-outline'} size={20} color={Colors.primary} />
+            <Ionicons name={codesSaved ? 'checkbox' : 'square-outline'} size={20} color={theme.color.primary} />
             <Text style={styles.checkboxLabel}>I've saved my recovery codes</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.btn, !codesSaved && styles.btnDisabled]}
-            onPress={continueAfterRecoveryCodes}
-            disabled={!codesSaved}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.btnText}>Continue to Milik</Text>
-          </TouchableOpacity>
+          </Pressable>
+          <Button title="Continue to Milik" disabled={!codesSaved} onPress={continueAfterRecoveryCodes} style={styles.btn} />
         </View>
       );
     }
@@ -262,7 +253,7 @@ export default function LoginScreen() {
     return (
       <View style={styles.form}>
         <View style={styles.tfEyebrowRow}>
-          <Ionicons name="shield-checkmark-outline" size={14} color="#F85A00" />
+          <Ionicons name="shield-checkmark-outline" size={14} color={theme.color.accent} />
           <Text style={styles.eyebrow}>Milik admin security</Text>
         </View>
         <Text style={styles.formTitle}>{twoFactor.mode === 'setup' ? 'Set up two-factor sign-in' : 'Enter your code'}</Text>
@@ -275,7 +266,7 @@ export default function LoginScreen() {
             <View style={styles.qrBox}>
               {setupData?.qrDataUrl
                 ? <Image source={{ uri: setupData.qrDataUrl }} style={styles.qrImage} resizeMode="contain" />
-                : <ActivityIndicator color={Colors.primary} />}
+                : <ActivityIndicator color={theme.color.primary} />}
             </View>
             {setupData?.secret && (
               <Text style={styles.secretText}>
@@ -297,42 +288,40 @@ export default function LoginScreen() {
             keyboardType={useRecovery ? 'default' : 'number-pad'}
             autoComplete="one-time-code"
             placeholder={useRecovery ? 'xxxx-xxxx' : '6-digit code'}
-            placeholderTextColor={Colors.textMuted}
+            placeholderTextColor={theme.color.placeholder}
             editable={!tfBusy && (twoFactor.mode !== 'setup' || !!setupData)}
             autoFocus
           />
         </View>
 
-        <TouchableOpacity
+        <Pressable
           style={styles.checkboxRow}
           onPress={() => setTrustDevice((v) => !v)}
-          activeOpacity={0.8}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: trustDevice }}
         >
-          <Ionicons name={trustDevice ? 'checkbox' : 'square-outline'} size={20} color={Colors.primary} />
+          <Ionicons name={trustDevice ? 'checkbox' : 'square-outline'} size={20} color={theme.color.primary} />
           <Text style={styles.checkboxLabel}>Trust this device for 30 days</Text>
-        </TouchableOpacity>
+        </Pressable>
 
-        <TouchableOpacity
-          style={[styles.btn, (tfBusy || !canSubmit) && styles.btnDisabled]}
+        <Button
+          title={twoFactor.mode === 'setup' ? 'Turn on and sign in' : 'Sign in'}
+          loading={tfBusy}
+          disabled={!canSubmit}
           onPress={submitTwoFactor}
-          disabled={tfBusy || !canSubmit}
-          activeOpacity={0.85}
-        >
-          {tfBusy
-            ? <ActivityIndicator color={Colors.white} />
-            : <Text style={styles.btnText}>{twoFactor.mode === 'setup' ? 'Turn on and sign in' : 'Sign In'}</Text>}
-        </TouchableOpacity>
+          style={styles.btn}
+        />
 
         <View style={styles.tfFooterRow}>
-          <TouchableOpacity onPress={cancelTwoFactor}>
+          <Pressable onPress={cancelTwoFactor} hitSlop={10} style={styles.linkBtn} accessibilityRole="button">
             <Text style={styles.tfFooterLink}>Back</Text>
-          </TouchableOpacity>
+          </Pressable>
           {twoFactor.mode === 'verify' && (
-            <TouchableOpacity onPress={() => { setUseRecovery((v) => !v); setTfCode(''); }}>
+            <Pressable onPress={() => { setUseRecovery((v) => !v); setTfCode(''); }} hitSlop={10} style={styles.linkBtn} accessibilityRole="button">
               <Text style={styles.tfFooterLink}>
                 {useRecovery ? 'Use authenticator code' : 'Lost your phone? Use a recovery code'}
               </Text>
-            </TouchableOpacity>
+            </Pressable>
           )}
         </View>
       </View>
@@ -359,20 +348,22 @@ export default function LoginScreen() {
         {twoFactor ? renderTwoFactor() : (
           <View style={styles.form}>
             <View style={styles.modeToggle}>
-              <TouchableOpacity
+              <Pressable
                 style={[styles.modeBtn, mode === 'staff' && styles.modeBtnActive]}
                 onPress={() => setMode('staff')}
-                activeOpacity={0.85}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: mode === 'staff' }}
               >
                 <Text style={[styles.modeBtnText, mode === 'staff' && styles.modeBtnTextActive]}>Staff</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
+              </Pressable>
+              <Pressable
                 style={[styles.modeBtn, mode === 'landlord' && styles.modeBtnActive]}
                 onPress={() => setMode('landlord')}
-                activeOpacity={0.85}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: mode === 'landlord' }}
               >
                 <Text style={[styles.modeBtnText, mode === 'landlord' && styles.modeBtnTextActive]}>Landlord</Text>
-              </TouchableOpacity>
+              </Pressable>
             </View>
 
             <Text style={styles.eyebrow}>{mode === 'staff' ? 'Existing user sign in' : 'Landlord portal'}</Text>
@@ -386,13 +377,13 @@ export default function LoginScreen() {
                 <View style={styles.field}>
                   <Text style={styles.label}>Email</Text>
                   <View style={styles.inputWrap}>
-                    <Ionicons name="mail-outline" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                    <Ionicons name="mail-outline" size={18} color={theme.color.textFaint} style={styles.inputIcon} />
                     <TextInput
                       style={styles.input}
                       value={email}
                       onChangeText={setEmail}
                       placeholder="you@company.com"
-                      placeholderTextColor={Colors.textMuted}
+                      placeholderTextColor={theme.color.placeholder}
                       keyboardType="email-address"
                       autoCapitalize="none"
                       autoCorrect={false}
@@ -407,41 +398,43 @@ export default function LoginScreen() {
                 <View style={styles.field}>
                   <Text style={styles.label}>Password</Text>
                   <View style={styles.inputWrap}>
-                    <Ionicons name="lock-closed-outline" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                    <Ionicons name="lock-closed-outline" size={18} color={theme.color.textFaint} style={styles.inputIcon} />
                     <TextInput
                       style={[styles.input, styles.inputWithToggle]}
                       value={password}
                       onChangeText={setPassword}
                       placeholder="Enter your password"
-                      placeholderTextColor={Colors.textMuted}
+                      placeholderTextColor={theme.color.placeholder}
                       secureTextEntry={!showPassword}
                       autoComplete="current-password"
                       textContentType="password"
                       importantForAutofill="yes"
                       editable={!loading}
                     />
-                    <TouchableOpacity
+                    <Pressable
                       style={styles.eyeBtn}
                       onPress={() => setShowPassword((v) => !v)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
                     >
-                      <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={18} color={Colors.textMuted} />
-                    </TouchableOpacity>
+                      <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={18} color={theme.color.textMuted} />
+                    </Pressable>
                   </View>
                 </View>
               </>
             ) : (
               <>
                 <View style={styles.field}>
-                  <Text style={styles.label}>Company Code</Text>
+                  <Text style={styles.label}>Company code</Text>
                   <View style={styles.inputWrap}>
-                    <Ionicons name="business-outline" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                    <Ionicons name="business-outline" size={18} color={theme.color.textFaint} style={styles.inputIcon} />
                     <TextInput
                       style={styles.input}
                       value={companyCode}
                       onChangeText={setCompanyCode}
                       placeholder="e.g. MILIK"
-                      placeholderTextColor={Colors.textMuted}
+                      placeholderTextColor={theme.color.placeholder}
                       autoCapitalize="characters"
                       autoCorrect={false}
                       autoComplete="organization"
@@ -451,15 +444,15 @@ export default function LoginScreen() {
                 </View>
 
                 <View style={styles.field}>
-                  <Text style={styles.label}>Landlord Code</Text>
+                  <Text style={styles.label}>Landlord code</Text>
                   <View style={styles.inputWrap}>
-                    <Ionicons name="person-outline" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                    <Ionicons name="person-outline" size={18} color={theme.color.textFaint} style={styles.inputIcon} />
                     <TextInput
                       style={styles.input}
                       value={landlordCode}
                       onChangeText={setLandlordCode}
                       placeholder="e.g. LL001"
-                      placeholderTextColor={Colors.textMuted}
+                      placeholderTextColor={theme.color.placeholder}
                       autoCapitalize="characters"
                       autoCorrect={false}
                       autoComplete="username"
@@ -471,46 +464,40 @@ export default function LoginScreen() {
                 <View style={styles.field}>
                   <Text style={styles.label}>Password</Text>
                   <View style={styles.inputWrap}>
-                    <Ionicons name="lock-closed-outline" size={18} color={Colors.textMuted} style={styles.inputIcon} />
+                    <Ionicons name="lock-closed-outline" size={18} color={theme.color.textFaint} style={styles.inputIcon} />
                     <TextInput
                       style={[styles.input, styles.inputWithToggle]}
                       value={landlordPassword}
                       onChangeText={setLandlordPassword}
                       placeholder="Enter your password"
-                      placeholderTextColor={Colors.textMuted}
+                      placeholderTextColor={theme.color.placeholder}
                       secureTextEntry={!showLandlordPassword}
                       autoComplete="current-password"
                       textContentType="password"
                       importantForAutofill="yes"
                       editable={!loading}
                     />
-                    <TouchableOpacity
+                    <Pressable
                       style={styles.eyeBtn}
                       onPress={() => setShowLandlordPassword((v) => !v)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel={showLandlordPassword ? 'Hide password' : 'Show password'}
                     >
-                      <Ionicons name={showLandlordPassword ? 'eye-off-outline' : 'eye-outline'} size={18} color={Colors.textMuted} />
-                    </TouchableOpacity>
+                      <Ionicons name={showLandlordPassword ? 'eye-off-outline' : 'eye-outline'} size={18} color={theme.color.textMuted} />
+                    </Pressable>
                   </View>
                 </View>
               </>
             )}
 
-            <TouchableOpacity
-              style={[styles.btn, loading && styles.btnDisabled]}
+            <Button
+              title="Sign in"
+              icon="log-in-outline"
+              loading={loading}
               onPress={mode === 'staff' ? handleLogin : handleLandlordLogin}
-              disabled={loading}
-              activeOpacity={0.85}
-            >
-              {loading
-                ? <ActivityIndicator color={Colors.white} />
-                : (
-                  <>
-                    <Text style={styles.btnText}>Sign In</Text>
-                    <Ionicons name="arrow-forward" size={17} color={Colors.white} />
-                  </>
-                )}
-            </TouchableOpacity>
+              style={styles.btn}
+            />
           </View>
         )}
 
@@ -520,231 +507,90 @@ export default function LoginScreen() {
   );
 }
 
+const { color, radius, space } = theme;
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.primary,
-  },
+  container: { flex: 1, backgroundColor: color.primary },
   scrollContent: {
     flexGrow: 1,
     justifyContent: 'space-between',
-    paddingHorizontal: 28,
+    paddingHorizontal: space.xxl,
     paddingTop: 72,
     paddingBottom: 32,
   },
-  header: {
-    alignItems: 'center',
-  },
-  logoCard: {
-    backgroundColor: Colors.white,
-    borderRadius: 18,
-    paddingHorizontal: 22,
-    paddingVertical: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.22,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  logo: {
-    width: 200,
-    height: 46,
-  },
+  header:   { alignItems: 'center' },
+  logoCard: { backgroundColor: '#fff', borderRadius: radius.lg, paddingHorizontal: 22, paddingVertical: 14 },
+  logo:     { width: 200, height: 46 },
   form: {
-    backgroundColor: Colors.white,
-    borderRadius: 24,
-    padding: 24,
-    gap: 16,
+    backgroundColor: color.surface,
+    borderRadius: radius.lg,
+    borderTopWidth: 3,
+    borderTopColor: color.accent,
+    padding: space.xxl,
+    gap: space.lg,
     marginTop: 36,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 24,
-    elevation: 12,
   },
-  eyebrow: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#F85A00',
-    textTransform: 'uppercase',
-    letterSpacing: 1.1,
-  },
-  tfEyebrowRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: -4,
-  },
-  formTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: Colors.text,
-  },
-  formSubtitle: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.textMuted,
-    marginBottom: 4,
-  },
-  modeToggle: {
-    flexDirection: 'row',
-    backgroundColor: Colors.background,
-    borderRadius: 10,
-    padding: 3,
-    marginBottom: 4,
-  },
-  modeBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  modeBtnActive: {
-    backgroundColor: Colors.primary,
-  },
-  modeBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textSecondary,
-  },
-  modeBtnTextActive: {
-    color: Colors.white,
-  },
-  field: {
-    gap: 6,
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.text,
-  },
+  eyebrow:      { ...theme.type.overline, color: color.accent },
+  tfEyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: -4 },
+  formTitle:    { ...theme.type.display, fontSize: 24 },
+  formSubtitle: { fontSize: 13, fontWeight: '500', color: color.textMuted, marginBottom: 4, lineHeight: 19 },
+
+  modeToggle:        { flexDirection: 'row', borderWidth: 1, borderColor: color.border, borderRadius: radius.sm, overflow: 'hidden', marginBottom: 4 },
+  modeBtn:           { flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', backgroundColor: color.surface },
+  modeBtnActive:     { backgroundColor: color.primary },
+  modeBtnText:       { fontSize: 13, fontWeight: '700', color: color.textSecondary },
+  modeBtnTextActive: { color: '#fff' },
+
+  field: { gap: 6 },
+  label: { fontSize: 12.5, fontWeight: '700', color: color.text },
   inputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 50,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    backgroundColor: Colors.background,
-    paddingHorizontal: 12,
+    height: 48,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: radius.sm,
+    backgroundColor: color.surface,
+    paddingHorizontal: space.md,
   },
-  inputIcon: {
-    marginRight: 8,
-  },
-  input: {
-    flex: 1,
-    height: '100%',
-    fontSize: 15,
-    color: Colors.text,
-  },
-  inputWithToggle: {
-    paddingRight: 4,
-  },
-  eyeBtn: {
-    padding: 4,
-    marginLeft: 4,
-  },
-  btn: {
-    flexDirection: 'row',
-    height: 52,
-    backgroundColor: Colors.primary,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    marginTop: 4,
-  },
-  btnDisabled: {
-    opacity: 0.6,
-  },
-  btnText: {
-    color: Colors.white,
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-  },
-  footer: {
-    textAlign: 'center',
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.4)',
-    marginTop: 20,
-  },
+  inputIcon:       { marginRight: space.sm },
+  input:           { flex: 1, height: '100%', fontSize: 15, color: color.text },
+  inputWithToggle: { paddingRight: 4 },
+  eyeBtn:          { minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+
+  btn:    { height: 50, marginTop: 4 },
+  footer: { textAlign: 'center', fontSize: 11, color: 'rgba(255,255,255,0.5)', marginTop: space.xl },
+
   codeInput: {
     height: 56,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: radius.sm,
+    backgroundColor: color.surface,
     textAlign: 'center',
     fontSize: 24,
     fontWeight: '800',
     letterSpacing: 6,
-    color: Colors.text,
+    color: color.text,
+    fontVariant: ['tabular-nums'],
   },
-  qrBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.background,
-    borderRadius: 12,
-    paddingVertical: 16,
-  },
-  qrImage: {
-    width: 180,
-    height: 180,
-  },
-  secretText: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    textAlign: 'center',
-  },
-  checkboxRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  checkboxLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.text,
-    flexShrink: 1,
-  },
-  tfFooterRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  tfFooterLink: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
+  qrBox:      { alignItems: 'center', justifyContent: 'center', backgroundColor: color.surfaceAlt, borderRadius: radius.md, paddingVertical: space.lg },
+  qrImage:    { width: 180, height: 180 },
+  secretText: { fontSize: 11, color: color.textMuted, textAlign: 'center' },
+
+  checkboxRow:   { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44 },
+  checkboxLabel: { fontSize: 13, fontWeight: '600', color: color.text, flexShrink: 1 },
+  tfFooterRow:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.md },
+  linkBtn:       { minHeight: 36, justifyContent: 'center', flexShrink: 1 },
+  tfFooterLink:  { fontSize: 13, fontWeight: '700', color: color.primary },
   codesBox: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    backgroundColor: Colors.background,
-    borderRadius: 12,
+    gap: space.sm,
+    backgroundColor: color.surfaceAlt,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.border,
     padding: 14,
   },
-  codeText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: Colors.text,
-    width: '47%',
-  },
-  shareBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 44,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    borderRadius: 12,
-  },
-  shareBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
+  codeText: { fontSize: 14, fontWeight: '700', color: color.text, width: '47%', fontVariant: ['tabular-nums'] },
 });

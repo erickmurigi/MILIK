@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
-  ActivityIndicator, Alert, TextInput, Modal, Linking,
+  View, Text, StyleSheet, ScrollView, Pressable, RefreshControl,
+  ActivityIndicator, Alert, Modal, Linking,
   KeyboardAvoidingView, Platform, useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -14,7 +13,13 @@ import * as Sharing from 'expo-sharing';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { DateField } from '../../../../components/ui/DateField';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, IconButton, StatusPill, Segmented, Notice,
+  ErrorState, ReasonSheet, TextField, FieldLabel, theme, tones,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
+import { useApprovals } from '../../../../hooks/useApprovals';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { cleanDecimal, fmtDate, fmtKES, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
 import { preferredCashbook, round2, type Cashbook } from '../../../../utils/carwash';
@@ -22,7 +27,7 @@ import { uploadDocument } from '../../../../utils/uploadDocument';
 import { API_BASE_URL, STORAGE_KEYS } from '../../../../constants';
 import {
   DEAL_STATUS_STYLE, LEGAL_STATUSES, LEGAL_STATUS_LABEL, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, PAYMENT_TYPES,
-  SBG, SC, dealBalance, dealPct, humanize, refName, saleError,
+  dealBalance, dealPct, humanize, refName, saleError,
 } from '../../../../utils/sales';
 
 type ScheduleItem = {
@@ -55,6 +60,7 @@ type Payment = {
   status:        'paid' | 'pending' | 'cancelled';
   collectionMethod?: 'direct' | 'advocate_trust';
   attachments?:  PaymentAttachment[];
+  createdBy?:    string | { _id?: string } | null;
 };
 
 type DepositConfirmation = {
@@ -116,17 +122,18 @@ const REF_LABEL: Record<string, { label: string; hint: string }> = {
   bank_transfer: { label: 'EFT / reference no.',     hint: 'e.g. RTGS/001/2026' },
 };
 
-const SCHEDULE_STYLE: Record<string, { bg: string; color: string; label: string }> = {
-  paid:     { bg: '#D1FAE5', color: '#065F46', label: 'Paid'     },
-  waived:   { bg: '#E0E7FF', color: '#4338CA', label: 'Waived'   },
-  overdue:  { bg: '#FEE2E2', color: '#DC2626', label: 'Overdue'  },
-  upcoming: { bg: '#F1F5F9', color: '#64748B', label: 'Upcoming' },
+const SCHEDULE_STYLE: Record<string, { tone: Tone; label: string }> = {
+  paid:     { tone: 'success', label: 'Paid'     },
+  waived:   { tone: 'info',    label: 'Waived'   },
+  overdue:  { tone: 'danger',  label: 'Overdue'  },
+  upcoming: { tone: 'neutral', label: 'Upcoming' },
 };
 
 export default function DealDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { height } = useWindowDimensions();
   const { terms: T, paymentConfirmation } = useSaleSettings();
+  const { can, selfBlock } = useApprovals();
 
   const [deal,       setDeal]       = useState<Deal | null>(null);
   const [schedule,   setSchedule]   = useState<ScheduleItem[]>([]);
@@ -176,7 +183,6 @@ export default function DealDetailScreen() {
   const [depositNotes, setDepositNotes] = useState('');
   const [depositConfirming, setDepositConfirming] = useState(false);
   const [voidConfirmModal, setVoidConfirmModal] = useState<{ confirmationId: string } | null>(null);
-  const [voidReason, setVoidReason] = useState('');
   const [voiding, setVoiding] = useState(false);
 
   // Payments: void / confirm / evidence
@@ -435,7 +441,7 @@ export default function DealDetailScreen() {
     } finally { setDepositConfirming(false); }
   };
 
-  const submitVoidConfirmation = async () => {
+  const submitVoidConfirmation = async (voidReason: string) => {
     if (!voidConfirmModal || voiding) return;
     if (!voidReason.trim()) { Alert.alert('Reason needed', 'Give a reason for voiding this confirmation.'); return; }
     setVoiding(true);
@@ -443,7 +449,7 @@ export default function DealDetailScreen() {
       await api.post(`/sale/deals/${id}/deposit-confirmations/${voidConfirmModal.confirmationId}/void`, {
         reason: voidReason.trim(),
       });
-      setVoidConfirmModal(null); setVoidReason('');
+      setVoidConfirmModal(null);
       await load('silent');
     } catch (err) {
       Alert.alert('Not voided', saleError(err, 'Failed to void this confirmation.'));
@@ -561,11 +567,7 @@ export default function DealDetailScreen() {
 
   if (loading && !deal) return <MilikLoader fullscreen />;
   if (!deal) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ErrorState message={error || `Could not load this ${T.saleDeal.toLowerCase()}.`} onRetry={() => load('initial')} />
-      </SafeAreaView>
-    );
+    return <Screen><ErrorState message={error || `Could not load this ${T.saleDeal.toLowerCase()}.`} onRetry={() => load('initial')} /></Screen>;
   }
 
   const sc     = DEAL_STATUS_STYLE[deal.status] ?? DEAL_STATUS_STYLE.active;
@@ -575,583 +577,439 @@ export default function DealDetailScreen() {
   const isActive = deal.status === 'active';
   const refCfg = REF_LABEL[payMethod] ?? { label: 'Reference', hint: 'Optional' };
   const locationText = [deal.listing?.location, deal.listing?.town].filter(Boolean).join(', ');
+  const shownBalance = deal.status === 'cancelled' ? 0 : balance;
+  const docs = deal.documents || [];
+  const confirmations = deal.depositConfirmations || [];
+  const confirmedTotal = confirmations.filter(c => !c.voided).reduce((t, c) => t + Number(c.amount || 0), 0);
+
+  // Rights as the server checks them.
+  const canProcessDeal    = can('sale-deals', 'process', 'propertySale');
+  const canConfirmPayment = can('sale-payments', 'process', 'propertySale');
+  const canUpdatePayment  = can('sale-payments', 'update', 'propertySale');
+  const showRecord = isActive && deal.collectionMode !== 'deposit_only' && balance > 0.01;
+  const showClose  = isActive && deal.collectionMode !== 'deposit_only' && balance <= 0.01;
+  const dealNote   = isActive && !canProcessDeal
+    ? `You don't have the right to ${showClose ? 'close or cancel' : 'cancel'} ${T.saleDeals.toLowerCase()}.`
+    : '';
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={SC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
         {/* a refresh that failed keeps the old data on screen, so say so */}
-        {error ? <View style={{ marginHorizontal: -16 }}><ErrorBanner message={error} onRetry={() => load('refresh')} /></View> : null}
+        {error ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load('refresh')} /></View> : null}
 
-        {/* Hero */}
-        <View style={styles.hero}>
-          <View style={styles.heroTop}>
-            <View style={{ flex: 1 }}>
-              {deal.dealNumber ? <Text style={styles.heroNum}>{deal.dealNumber}</Text> : null}
-              <Text style={styles.heroListing} numberOfLines={2}>{refName(deal.listing, 'title', 'listingNumber') || '—'}</Text>
-              {locationText ? <Text style={styles.heroLoc} numberOfLines={1}>{locationText}</Text> : null}
-            </View>
-            <View style={[styles.badge, { backgroundColor: sc.color + '25' }]}>
-              <Text style={[styles.badgeTxt, { color: sc.color }]}>{sc.label}</Text>
-            </View>
+        <SummaryHeader
+          overline={deal.dealNumber}
+          title={refName(deal.listing, 'title', 'listingNumber') || '—'}
+          subtitle={locationText || undefined}
+          status={sc.label}
+          statusTone={sc.tone}
+          amount={fmtKES(deal.agreedPrice)}
+          amountCaption="agreed price"
+          meta={[
+            { icon: 'person-outline', text: refName(deal.buyer, 'fullName') || null },
+            { icon: 'calendar-outline', text: deal.dealDate ? fmtDate(deal.dealDate) : null },
+          ]}
+        />
+
+        {/* Collection */}
+        <Section title="Collection">
+          <View style={styles.progressRow}>
+            <View style={styles.bar}><View style={[styles.barFill, { width: `${pct}%` }]} /></View>
+            <Text style={styles.progressTxt}>{pct.toFixed(0)}% paid</Text>
           </View>
-
-          <Text style={styles.heroLbl}>Agreed price</Text>
-          <Text style={styles.heroPrice} numberOfLines={1} adjustsFontSizeToFit>{fmtKES(deal.agreedPrice)}</Text>
-
-          <View style={styles.progressWrap}>
-            <View style={styles.progressBg}>
-              <View style={[styles.progressFill, { width: `${pct}%` }]} />
-            </View>
-            <Text style={styles.progressTxt}>{pct.toFixed(0)}%</Text>
-          </View>
-
-          <View style={styles.heroAmounts}>
-            <View style={styles.heroAmt}>
-              <Text style={styles.heroAmtVal} numberOfLines={1} adjustsFontSizeToFit>{fmtKES(paid)}</Text>
-              <Text style={styles.heroAmtLbl}>Paid</Text>
-            </View>
-            <View style={styles.heroDivider} />
-            <View style={styles.heroAmt}>
-              <Text style={[styles.heroAmtVal, { color: balance > 0 ? '#FCA5A5' : '#6EE7B7' }]} numberOfLines={1} adjustsFontSizeToFit>{fmtKES(deal.status === 'cancelled' ? 0 : balance)}</Text>
-              <Text style={styles.heroAmtLbl}>Balance</Text>
-            </View>
-          </View>
-        </View>
+          <KeyValue label="Paid" value={fmtKES(paid)} tone={paid > 0 ? 'success' : undefined} />
+          <KeyValue label="Balance" value={fmtKES(shownBalance)} tone={shownBalance > 0 ? 'danger' : 'success'} strong last />
+        </Section>
 
         {/* Parties */}
-        <View style={styles.card}>
-          <Text style={styles.sectionLabel}>DETAILS</Text>
-          <InfoRow icon="person-outline" label={T.saleBuyer} value={refName(deal.buyer, 'fullName') || '—'} />
+        <Section title="Details">
+          <KeyValue label={T.saleBuyer} value={refName(deal.buyer, 'fullName') || '—'} />
           {phone ? (
-            <TouchableOpacity onPress={() => Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`).catch(() => {})} activeOpacity={0.7}>
-              <InfoRow icon="call-outline" label="Phone" value={phone} link />
-            </TouchableOpacity>
+            <KeyValue label="Phone" value={phone} onPress={() => Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`).catch(() => {})} />
           ) : null}
-          {deal.buyer?.email ? <InfoRow icon="mail-outline" label="Email" value={deal.buyer.email} /> : null}
-          <InfoRow icon="briefcase-outline" label={T.saleAgent} value={refName(deal.agent, 'fullName') || '—'} />
-          {deal.dealDate ? <InfoRow icon="calendar-outline" label={`${T.saleDeal} date`} value={fmtDate(deal.dealDate)} /> : null}
-          {deal.expectedClosingDate ? <InfoRow icon="flag-outline" label="Expected close" value={fmtDate(deal.expectedClosingDate)} /> : null}
-          {deal.actualClosingDate ? <InfoRow icon="checkmark-done-outline" label="Closed on" value={fmtDate(deal.actualClosingDate)} /> : null}
-          {deal.notes ? <InfoRow icon="document-text-outline" label="Notes" value={deal.notes} /> : null}
-        </View>
+          <KeyValue label="Email" value={deal.buyer?.email} />
+          <KeyValue label={T.saleAgent} value={refName(deal.agent, 'fullName') || '—'} />
+          <KeyValue label={`${T.saleDeal} date`} value={deal.dealDate ? fmtDate(deal.dealDate) : ''} />
+          <KeyValue label="Expected close" value={deal.expectedClosingDate ? fmtDate(deal.expectedClosingDate) : ''} />
+          <KeyValue label="Closed on" value={deal.actualClosingDate ? fmtDate(deal.actualClosingDate) : ''} last={!deal.notes} />
+          {deal.notes ? <Text style={styles.notes}>{deal.notes}</Text> : null}
+        </Section>
 
         {/* Deposit-only */}
         {deal.collectionMode === 'deposit_only' ? (
-          <View style={styles.card}>
-            <Text style={styles.sectionLabel}>DEPOSIT-ONLY {T.saleDeal.toUpperCase()}</Text>
-            <InfoRow icon="pricetag-outline" label="Deposit %" value={`${deal.depositPct ?? 0}%`} />
-            <InfoRow icon="cash-outline" label="Deposit amount" value={fmtKES(deal.depositAmount || 0)} />
-            {deal.programmeReference ? <InfoRow icon="bookmark-outline" label="Programme ref" value={deal.programmeReference} /> : null}
-            <InfoRow
-              icon="checkmark-done-outline"
-              label="Confirmed"
-              value={`${fmtKES((deal.depositConfirmations || []).filter(c => !c.voided).reduce((s, c) => s + Number(c.amount || 0), 0))} of ${fmtKES(deal.depositAmount || 0)}`}
-            />
+          <Section title={`Deposit-only ${T.saleDeal.toLowerCase()}`}>
+            <KeyValue label="Deposit" value={`${deal.depositPct ?? 0}% · ${fmtKES(deal.depositAmount || 0)}`} />
+            <KeyValue label="Programme ref" value={deal.programmeReference} />
+            <KeyValue label="Confirmed" value={`${fmtKES(confirmedTotal)} of ${fmtKES(deal.depositAmount || 0)}`} strong last={!confirmations.length && !(isActive && !deal.depositCompletedAt)} />
 
-            {(deal.depositConfirmations || []).map(c => (
-              <View key={c._id} style={[styles.rowLine, c.voided && { opacity: 0.5 }]}>
-                <View style={{ flex: 1 }}>
+            {confirmations.map(c => (
+              <View key={c._id} style={[styles.line, styles.lineTop, c.voided && { opacity: 0.55 }]}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.lineTitle}>{fmtDate(c.date)}{c.reference ? ` · ${c.reference}` : ''}</Text>
                   {c.notes ? <Text style={styles.lineSub}>{c.notes}</Text> : null}
-                  {c.voided ? <Text style={[styles.lineSub, { color: '#DC2626' }]}>Voided{c.voidReason ? `: ${c.voidReason}` : ''}</Text> : null}
+                  {c.voided ? <Text style={[styles.lineSub, { color: tones.danger.fg }]}>Voided{c.voidReason ? `: ${c.voidReason}` : ''}</Text> : null}
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                  <Text style={[styles.lineAmt, c.voided && { textDecorationLine: 'line-through' }]}>{fmtMoney(c.amount)}</Text>
-                  {!c.voided && isActive ? (
-                    <TouchableOpacity onPress={() => { setVoidReason(''); setVoidConfirmModal({ confirmationId: c._id }); }}>
-                      <Text style={styles.voidLinkTxt}>Void</Text>
-                    </TouchableOpacity>
+                  <Text style={[styles.lineAmt, c.voided && styles.strike]}>{fmtMoney(c.amount)}</Text>
+                  {!c.voided && isActive && canProcessDeal ? (
+                    <Pressable hitSlop={10} onPress={() => setVoidConfirmModal({ confirmationId: c._id })} accessibilityLabel="Void confirmation">
+                      <Text style={styles.dangerLink}>Void</Text>
+                    </Pressable>
                   ) : null}
                 </View>
               </View>
             ))}
 
             {isActive && !deal.depositCompletedAt ? (
-              <View style={{ marginTop: 10, gap: 10 }}>
-                <Text style={styles.label}>Confirm a deposit received</Text>
-                <TextInput style={styles.input} value={depositAmountInput} onChangeText={t => setDepositAmountInput(cleanDecimal(t))}
-                  placeholder="Amount (KES)" placeholderTextColor="#94A3B8" keyboardType="decimal-pad" />
-                <DateField label="DATE CONFIRMED" value={depositDate} onChange={setDepositDate} required />
-                <TextInput style={styles.input} value={depositRef} onChangeText={setDepositRef}
-                  placeholder="Programme receipt reference" placeholderTextColor="#94A3B8" />
-                <TextInput style={[styles.input, styles.textarea]} value={depositNotes} onChangeText={setDepositNotes}
-                  placeholder="Notes (optional)" placeholderTextColor="#94A3B8" multiline numberOfLines={2} textAlignVertical="top" />
-                <TouchableOpacity style={[styles.submitBtn, depositConfirming && { opacity: 0.6 }]} onPress={submitDepositConfirmation} disabled={depositConfirming}>
-                  {depositConfirming ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Confirm Deposit</Text>}
-                </TouchableOpacity>
+              <View style={[styles.form, styles.lineTop]}>
+                <FieldLabel label="Confirm a deposit received" />
+                <TextField label="Amount" required prefix="KES" value={depositAmountInput} onChangeText={t => setDepositAmountInput(cleanDecimal(t))}
+                  placeholder="0.00" keyboardType="decimal-pad" />
+                <DateField label="Date confirmed" value={depositDate} onChange={setDepositDate} required />
+                <TextField label="Programme receipt reference" value={depositRef} onChangeText={setDepositRef} placeholder="Optional" />
+                <TextField label="Notes" value={depositNotes} onChangeText={setDepositNotes} placeholder="Optional" multiline />
+                <Button title="Confirm deposit" icon="checkmark" loading={depositConfirming} onPress={submitDepositConfirmation} />
               </View>
             ) : null}
-          </View>
+          </Section>
         ) : null}
 
         {/* Legal status */}
-        <View style={styles.card}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text style={styles.sectionLabel}>LEGAL STATUS</Text>
-            {legalSaving ? <ActivityIndicator color={SC} size="small" /> : null}
-          </View>
-          <TouchableOpacity onPress={() => setLegalPickerOpen(o => !o)} activeOpacity={0.7}>
-            <View style={styles.legalRow}>
-              <Text style={styles.legalValue}>{LEGAL_STATUS_LABEL[deal.legalStatus?.status || 'not_prepared']}</Text>
-              <Ionicons name={legalPickerOpen ? 'chevron-up' : 'chevron-down'} size={16} color="#94A3B8" />
-            </View>
-          </TouchableOpacity>
+        <Section title="Legal status" right={legalSaving ? <ActivityIndicator color={theme.color.primary} size="small" /> : undefined}>
+          <KeyValue
+            label="Status"
+            value={LEGAL_STATUS_LABEL[deal.legalStatus?.status || 'not_prepared']}
+            onPress={() => setLegalPickerOpen(o => !o)}
+            last={!legalPickerOpen}
+          />
           {legalPickerOpen ? (
             <View style={styles.chipWrap}>
-              {LEGAL_STATUSES.map(s => (
-                <TouchableOpacity key={s} style={[styles.chip, deal.legalStatus?.status === s && styles.chipActive]} onPress={() => setLegalStatus(s)}>
-                  <Text style={[styles.chipTxt, deal.legalStatus?.status === s && styles.chipTxtActive]}>{LEGAL_STATUS_LABEL[s]}</Text>
-                </TouchableOpacity>
+              {LEGAL_STATUSES.map(st => (
+                <Chip key={st} label={LEGAL_STATUS_LABEL[st]} active={deal.legalStatus?.status === st} onPress={() => setLegalStatus(st)} />
               ))}
             </View>
           ) : null}
-        </View>
+        </Section>
 
         {/* Documents */}
-        <View style={styles.card}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text style={styles.sectionLabel}>DOCUMENTS</Text>
-            <TouchableOpacity onPress={attachDocument} disabled={docUploading} style={styles.addDocBtn}>
-              {docUploading ? <ActivityIndicator color={SC} size="small" /> : (
-                <>
-                  <Ionicons name="add-circle-outline" size={16} color={SC} />
-                  <Text style={styles.addDocTxt}>Attach</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-          {(deal.documents || []).length === 0 ? (
-            <Text style={styles.emptyTxt}>No documents attached.</Text>
-          ) : (deal.documents || []).map(doc => (
-            <View key={doc._id} style={styles.rowLine}>
-              <TouchableOpacity style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }} onPress={() => viewDocument(doc)} disabled={docOpeningId === doc._id}>
-                {docOpeningId === doc._id ? <ActivityIndicator color={SC} size="small" /> : <Ionicons name="document-outline" size={16} color="#64748B" />}
-                <Text style={styles.lineTitle} numberOfLines={1}>{doc.label || doc.originalName || doc.filename}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => deleteDocument(doc)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Ionicons name="trash-outline" size={16} color="#DC2626" />
-              </TouchableOpacity>
+        <Section
+          title={`Documents${docs.length ? ` · ${docs.length}` : ''}`}
+          right={docUploading ? <ActivityIndicator color={theme.color.primary} size="small" /> : (
+            <Pressable hitSlop={10} onPress={attachDocument} style={styles.headLink} accessibilityRole="button">
+              <Ionicons name="add" size={15} color={theme.color.primary} />
+              <Text style={styles.headLinkTxt}>Attach</Text>
+            </Pressable>
+          )}
+        >
+          {docs.length === 0 ? (
+            <Text style={styles.empty}>No documents attached.</Text>
+          ) : docs.map((doc, i) => (
+            <View key={doc._id} style={[styles.line, i > 0 && styles.lineTop]}>
+              <Pressable style={styles.docMain} onPress={() => viewDocument(doc)} disabled={docOpeningId === doc._id}>
+                {docOpeningId === doc._id ? <ActivityIndicator color={theme.color.primary} size="small" /> : <Ionicons name="document-outline" size={16} color={theme.color.textMuted} />}
+                <Text style={[styles.lineTitle, styles.linkTxt]} numberOfLines={1}>{doc.label || doc.originalName || doc.filename}</Text>
+              </Pressable>
+              <IconButton icon="trash-outline" tone="danger" label="Remove document" onPress={() => deleteDocument(doc)} />
             </View>
           ))}
-        </View>
+        </Section>
 
-        {/* Schedule / Payments tabs */}
-        <View style={styles.card}>
-          <View style={styles.tabsInline}>
-            <TouchableOpacity style={[styles.tabInline, tab === 'schedule' && styles.tabInlineActive]} onPress={() => setTab('schedule')}>
-              <Text style={[styles.tabInlineTxt, tab === 'schedule' && styles.tabInlineTxtActive]}>Schedule ({schedule.length})</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.tabInline, tab === 'payments' && styles.tabInlineActive]} onPress={() => setTab('payments')}>
-              <Text style={[styles.tabInlineTxt, tab === 'payments' && styles.tabInlineTxtActive]}>
-                Payments ({payments.filter(p => p.status === 'paid').length})
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {tab === 'schedule' && (
-            scheduleErr ? <Text style={styles.errTxt}>{scheduleErr}</Text>
-            : schedule.length === 0 ? <Text style={styles.emptyTxt}>No instalment schedule set.</Text>
-            : schedule.map((s, i) => {
-                const late  = s.status === 'upcoming' && new Date(s.dueDate).getTime() < Date.now();
-                const style = SCHEDULE_STYLE[late ? 'overdue' : s.status] ?? SCHEDULE_STYLE.upcoming;
-                return (
-                  <View key={s._id} style={[styles.rowLine, i % 2 === 1 && { backgroundColor: '#F8FAFC' }]}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.lineTitle}>#{s.installmentNumber} · {fmtDate(s.dueDate)}</Text>
-                      {s.description ? <Text style={styles.lineSub} numberOfLines={2}>{s.description}</Text> : null}
-                    </View>
-                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                      <Text style={styles.lineAmt}>{fmtMoney(s.expectedAmount)}</Text>
-                      <View style={[styles.pill, { backgroundColor: style.bg }]}>
-                        <Text style={[styles.pillTxt, { color: style.color }]}>{style.label}</Text>
+        {/* Schedule / Payments */}
+        <Section padded={false}>
+          <Segmented
+            items={[
+              { key: 'schedule', label: `Schedule · ${schedule.length}` },
+              { key: 'payments', label: `Payments · ${payments.filter(p => p.status === 'paid').length}` },
+            ] as const}
+            value={tab}
+            onChange={setTab}
+          />
+          <View style={styles.tabBody}>
+            {tab === 'schedule' && (
+              scheduleErr ? <Text style={styles.err}>{scheduleErr}</Text>
+              : schedule.length === 0 ? <Text style={styles.empty}>No instalment schedule set.</Text>
+              : schedule.map((it, i) => {
+                  const late = it.status === 'upcoming' && new Date(it.dueDate).getTime() < Date.now();
+                  const st = SCHEDULE_STYLE[late ? 'overdue' : it.status] ?? SCHEDULE_STYLE.upcoming;
+                  return (
+                    <View key={it._id} style={[styles.line, i > 0 && styles.lineTop]}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.lineTitle}>#{it.installmentNumber} · {fmtDate(it.dueDate)}</Text>
+                        {it.description ? <Text style={styles.lineSub} numberOfLines={2}>{it.description}</Text> : null}
+                      </View>
+                      <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                        <Text style={styles.lineAmt}>{fmtMoney(it.expectedAmount)}</Text>
+                        <StatusPill label={st.label} tone={st.tone} size="sm" />
                       </View>
                     </View>
-                  </View>
-                );
-              })
-          )}
+                  );
+                })
+            )}
 
-          {tab === 'payments' && (
-            paymentsErr ? <Text style={styles.errTxt}>{paymentsErr}</Text>
-            : payments.length === 0 ? <Text style={styles.emptyTxt}>No payments recorded yet.</Text>
-            : payments.map((p, i) => {
-                const voided = p.status === 'cancelled';
-                const pending = p.status === 'pending';
-                const attachments = p.attachments || [];
-                return (
-                  <View key={p._id} style={[i % 2 === 1 && { backgroundColor: '#F8FAFC' }, { borderRadius: 8 }]}>
-                    <View style={[styles.rowLine, voided && { opacity: 0.55 }]}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.lineTitle}>{fmtDate(p.paymentDate)}{p.paymentNumber ? ` · ${p.paymentNumber}` : ''}</Text>
-                        <View style={styles.payTags}>
-                          <View style={[styles.pill, { backgroundColor: '#F1F5F9' }]}><Text style={[styles.pillTxt, { color: '#64748B' }]}>{humanize(p.paymentType)}</Text></View>
-                          <View style={[styles.pill, { backgroundColor: '#F1F5F9' }]}><Text style={[styles.pillTxt, { color: '#64748B' }]}>{PAYMENT_METHOD_LABEL[p.paymentMethod] || humanize(p.paymentMethod)}</Text></View>
-                          {voided ? <View style={[styles.pill, { backgroundColor: '#FEE2E2' }]}><Text style={[styles.pillTxt, { color: '#DC2626' }]}>Voided</Text></View> : null}
-                          {pending ? <View style={[styles.pill, { backgroundColor: '#FEF3C7' }]}><Text style={[styles.pillTxt, { color: '#D97706' }]}>Pending</Text></View> : null}
+            {tab === 'payments' && (
+              paymentsErr ? <Text style={styles.err}>{paymentsErr}</Text>
+              : payments.length === 0 ? <Text style={styles.empty}>No payments recorded yet.</Text>
+              : payments.map((p, i) => {
+                  const voided = p.status === 'cancelled';
+                  const pending = p.status === 'pending';
+                  const attachments = p.attachments || [];
+                  const onReview = pending && paymentConfirmation === 'on_review';
+                  const showConfirm = onReview && canConfirmPayment;
+                  const own = showConfirm ? selfBlock(p.createdBy, 'payment') : '';
+                  return (
+                    <View key={p._id} style={[styles.pay, i > 0 && styles.lineTop]}>
+                      <View style={[styles.payTop, voided && { opacity: 0.55 }]}>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={styles.lineTitle} numberOfLines={1}>{fmtDate(p.paymentDate)}{p.paymentNumber ? ` · ${p.paymentNumber}` : ''}</Text>
+                          <Text style={styles.lineSub} numberOfLines={1}>
+                            {[humanize(p.paymentType), PAYMENT_METHOD_LABEL[p.paymentMethod] || humanize(p.paymentMethod), p.reference ? `Ref ${p.reference}` : ''].filter(Boolean).join(' · ')}
+                          </Text>
                         </View>
-                        {p.reference ? <Text style={styles.lineSub}>Ref: {p.reference}</Text> : null}
+                        <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                          <Text style={[styles.lineAmt, voided && styles.strike]}>{fmtMoney(p.amount)}</Text>
+                          {voided ? <StatusPill label="Voided" tone="danger" size="sm" /> : pending ? <StatusPill label="Pending" tone="warning" size="sm" /> : null}
+                        </View>
                       </View>
-                      <Text style={[styles.lineAmt, voided && { textDecorationLine: 'line-through' }]}>{fmtMoney(p.amount)}</Text>
+
+                      {!voided ? (
+                        <View style={styles.payActions}>
+                          {showConfirm ? (
+                            <Button compact title="Confirm" icon="checkmark" variant="approve" disabled={!!own} loading={confirmingPaymentId === p._id} onPress={() => confirmPendingPayment(p)} />
+                          ) : null}
+                          {canUpdatePayment ? (
+                            <Button compact title={attachments.length ? 'Add evidence' : 'Attach evidence'} icon="attach-outline" variant="outline" loading={evidenceUploadingId === p._id} onPress={() => attachEvidence(p)} />
+                          ) : null}
+                          {canUpdatePayment ? <Button compact title="Void" variant="danger" onPress={() => openVoidPayment(p)} /> : null}
+                        </View>
+                      ) : null}
+                      {own ? <Text style={styles.blocked}>{own}</Text> : null}
+                      {onReview && !canConfirmPayment ? (
+                        <Text style={styles.blocked}>Waiting for someone with the right to confirm payments.</Text>
+                      ) : null}
+
+                      {attachments.map(att => (
+                        <View key={att._id} style={styles.evidence}>
+                          <Pressable style={styles.docMain} onPress={() => viewEvidence(att)} disabled={evidenceOpeningId === att._id}>
+                            {evidenceOpeningId === att._id ? <ActivityIndicator color={theme.color.primary} size="small" /> : <Ionicons name="receipt-outline" size={14} color={theme.color.textMuted} />}
+                            <Text style={[styles.evidenceTxt, styles.linkTxt]} numberOfLines={1}>{att.label || att.originalName || att.filename}</Text>
+                          </Pressable>
+                          {canUpdatePayment ? <IconButton icon="trash-outline" tone="danger" label="Remove evidence" onPress={() => deleteEvidence(p, att)} /> : null}
+                        </View>
+                      ))}
                     </View>
-
-                    {!voided ? (
-                      <View style={styles.payActionsRow}>
-                        {pending && paymentConfirmation === 'on_review' ? (
-                          <TouchableOpacity onPress={() => confirmPendingPayment(p)} disabled={confirmingPaymentId === p._id} style={styles.payActionBtn}>
-                            {confirmingPaymentId === p._id ? <ActivityIndicator color="#065F46" size="small" /> : <Text style={[styles.payActionTxt, { color: '#065F46' }]}>Confirm</Text>}
-                          </TouchableOpacity>
-                        ) : null}
-                        <TouchableOpacity onPress={() => attachEvidence(p)} disabled={evidenceUploadingId === p._id} style={styles.payActionBtn}>
-                          {evidenceUploadingId === p._id ? <ActivityIndicator color={SC} size="small" /> : <Text style={[styles.payActionTxt, { color: SC }]}>{attachments.length ? 'Add Evidence' : 'Attach Evidence'}</Text>}
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => openVoidPayment(p)} style={styles.payActionBtn}>
-                          <Text style={[styles.payActionTxt, { color: '#DC2626' }]}>Void</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ) : null}
-
-                    {attachments.length ? (
-                      <View style={{ paddingHorizontal: 6, paddingBottom: 8, gap: 4 }}>
-                        {attachments.map(att => (
-                          <View key={att._id} style={styles.evidenceRow}>
-                            <TouchableOpacity style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }} onPress={() => viewEvidence(att)} disabled={evidenceOpeningId === att._id}>
-                              {evidenceOpeningId === att._id ? <ActivityIndicator color={SC} size="small" /> : <Ionicons name="receipt-outline" size={14} color="#64748B" />}
-                              <Text style={styles.evidenceTxt} numberOfLines={1}>{att.label || att.originalName || att.filename}</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity onPress={() => deleteEvidence(p, att)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                              <Ionicons name="trash-outline" size={14} color="#DC2626" />
-                            </TouchableOpacity>
-                          </View>
-                        ))}
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })
-          )}
-        </View>
+                  );
+                })
+            )}
+          </View>
+        </Section>
       </ScrollView>
 
-      {/* Action bar */}
-      {isActive && (
-        <View style={styles.actionsWrap}>
-          {deal.collectionMode !== 'deposit_only' && balance > 0.01 ? (
-            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: SC }]} onPress={openPayment} activeOpacity={0.85}>
-              <Ionicons name="cash-outline" size={18} color="#fff" />
-              <Text style={styles.actionTxt}>Record Payment</Text>
-            </TouchableOpacity>
-          ) : deal.collectionMode !== 'deposit_only' ? (
-            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#065F46' }, closing && { opacity: 0.6 }]} onPress={closeDeal} disabled={closing} activeOpacity={0.85}>
-              {closing ? <ActivityIndicator color="#fff" size="small" /> : (
-                <>
-                  <Ionicons name="checkmark-done-outline" size={18} color="#fff" />
-                  <Text style={styles.actionTxt}>Close {T.saleDeal}</Text>
-                </>
-              )}
-            </TouchableOpacity>
+      {isActive ? (
+        <ActionBar note={dealNote || undefined}>
+          {canProcessDeal ? <Button title="Cancel" variant="danger" onPress={openCancelModal} /> : null}
+          {showRecord ? <Button title="Record payment" icon="cash-outline" flex onPress={openPayment} /> : null}
+          {showClose && canProcessDeal ? (
+            <Button title={`Close ${T.saleDeal.toLowerCase()}`} icon="checkmark-done-outline" variant="approve" flex loading={closing} onPress={closeDeal} />
           ) : null}
-          <TouchableOpacity style={styles.cancelLinkBtn} onPress={openCancelModal} activeOpacity={0.7}>
-            <Text style={styles.cancelLinkTxt}>Cancel</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+        </ActionBar>
+      ) : null}
 
-      {/* Payment Modal */}
+      {/* Payment sheet */}
       <Modal visible={payModal} animationType="slide" transparent onRequestClose={() => !saving && setPayModal(false)}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <TouchableOpacity style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }} activeOpacity={1} onPress={() => !saving && setPayModal(false)} />
-          <View style={[styles.paySheet, { maxHeight: height * 0.88 }]}>
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.paySheetTitle}>Record Payment</Text>
-              <Text style={styles.paySheetSub}>{deal.dealNumber} · balance {fmtKES(balance)}</Text>
+          <Pressable style={styles.backdrop} onPress={() => !saving && setPayModal(false)} accessibilityLabel="Close" />
+          <View style={[styles.sheet, { maxHeight: height * 0.9 }]}>
+            <View style={styles.grip} />
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetBody}>
+              <View>
+                <Text style={theme.type.title}>Record payment</Text>
+                <Text style={styles.sheetSub}>{deal.dealNumber} · balance {fmtKES(balance)}</Text>
+              </View>
 
-              <Text style={styles.label}>Amount (KES) *</Text>
               <View style={styles.amountRow}>
-                <TextInput
-                  style={[styles.input, { flex: 1 }]} value={payAmount}
-                  onChangeText={t => setPayAmount(cleanDecimal(t))}
-                  placeholder="0.00" placeholderTextColor="#94A3B8" keyboardType="decimal-pad"
-                />
-                <TouchableOpacity style={styles.fullBtn} onPress={() => setPayAmount(String(round2(balance)))}>
-                  <Text style={styles.fullBtnTxt}>Full balance</Text>
-                </TouchableOpacity>
+                <TextField label="Amount" required prefix="KES" value={payAmount} onChangeText={t => setPayAmount(cleanDecimal(t))}
+                  placeholder="0.00" keyboardType="decimal-pad" />
+                <Button title="Full balance" variant="outline" style={{ marginTop: 23 }} onPress={() => setPayAmount(String(round2(balance)))} />
               </View>
 
-              <Text style={styles.label}>Payment type</Text>
-              <ChipRow items={PAYMENT_TYPES.map(t => ({ key: t, label: humanize(t) }))} value={payType} onChange={setPayType} />
-
-              <Text style={styles.label}>Payment method</Text>
-              <ChipRow items={PAYMENT_METHODS.map(m => ({ key: m, label: PAYMENT_METHOD_LABEL[m] }))} value={payMethod} onChange={changeMethod} />
-
-              <Text style={styles.label}>Receiving cashbook{cashbooks.length ? ' *' : ''}</Text>
-              {cashbooksLoading ? <ActivityIndicator color={SC} style={{ alignSelf: 'flex-start', marginBottom: 12 }} />
-              : cashbooks.length ? (
-                <ChipRow items={cashbooks.map(c => ({ key: c._id, label: c.name || c.code || 'Cashbook' }))} value={cashbookId} onChange={setCashbookId} />
-              ) : (
-                <TouchableOpacity onPress={loadCashbooks} style={{ marginBottom: 12 }}>
-                  <Text style={styles.errTxtLeft}>
-                    {cashbooksErr ? `${cashbooksErr} Tap to retry.` : 'No cashbook account found. The payment will post to the default sales account. Tap to reload.'}
-                  </Text>
-                </TouchableOpacity>
-              )}
-
-              <View style={{ marginBottom: 12 }}>
-                <DateField label="DATE RECEIVED" value={payDate} onChange={setPayDate} required />
+              <View style={styles.group}>
+                <FieldLabel label="Payment type" />
+                <ChipRow items={PAYMENT_TYPES.map(t => ({ key: t, label: humanize(t) }))} value={payType} onChange={setPayType} />
               </View>
 
-              <Text style={styles.label}>{refCfg.label}</Text>
-              <TextInput style={[styles.input, { marginBottom: 12 }]} value={payRef} onChangeText={setPayRef}
-                placeholder={refCfg.hint} placeholderTextColor="#94A3B8" autoCapitalize="characters" />
+              <View style={styles.group}>
+                <FieldLabel label="Payment method" />
+                <ChipRow items={PAYMENT_METHODS.map(m => ({ key: m, label: PAYMENT_METHOD_LABEL[m] }))} value={payMethod} onChange={changeMethod} />
+              </View>
 
-              <Text style={styles.label}>Notes</Text>
-              <TextInput style={[styles.input, styles.textarea, { marginBottom: 16 }]} value={payNotes} onChangeText={setPayNotes}
-                placeholder="Optional notes..." placeholderTextColor="#94A3B8" multiline numberOfLines={2} textAlignVertical="top" />
-
-              <TouchableOpacity style={[styles.submitBtn, saving && { opacity: 0.6 }]} onPress={recordPayment} disabled={saving} activeOpacity={0.85}>
-                {saving ? <ActivityIndicator color="#fff" size="small" /> : (
-                  <>
-                    <Ionicons name="cash-outline" size={18} color="#fff" />
-                    <Text style={styles.submitTxt}>Save Payment</Text>
-                  </>
+              <View style={styles.group}>
+                <FieldLabel label="Receiving cashbook" required={cashbooks.length > 0} />
+                {cashbooksLoading ? <ActivityIndicator color={theme.color.primary} style={{ alignSelf: 'flex-start' }} />
+                : cashbooks.length ? (
+                  <ChipRow items={cashbooks.map(c => ({ key: c._id, label: c.name || c.code || 'Cashbook' }))} value={cashbookId} onChange={setCashbookId} />
+                ) : (
+                  <Pressable onPress={loadCashbooks} accessibilityRole="button">
+                    <Notice tone="warning" text={cashbooksErr ? `${cashbooksErr} Tap to retry.` : 'No cashbook account found. The payment will post to the default sales account. Tap to reload.'} />
+                  </Pressable>
                 )}
-              </TouchableOpacity>
+              </View>
+
+              <DateField label="Date received" value={payDate} onChange={setPayDate} required />
+              <TextField label={refCfg.label} value={payRef} onChangeText={setPayRef} placeholder={refCfg.hint} autoCapitalize="characters" />
+              <TextField label="Notes" value={payNotes} onChangeText={setPayNotes} placeholder="Optional" multiline />
+
+              <View style={styles.sheetActions}>
+                <Button title="Back" variant="outline" flex disabled={saving} onPress={() => setPayModal(false)} />
+                <Button title="Save payment" icon="cash-outline" flex loading={saving} onPress={recordPayment} />
+              </View>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Cancel deal modal */}
-      <Modal visible={cancelModal} transparent animationType="fade" onRequestClose={() => !cancelling && setCancelModal(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Cancel {T.saleDeal}?</Text>
+      {/* Cancel deal sheet */}
+      <Modal visible={cancelModal} transparent animationType="fade" onRequestClose={() => !cancelling && setCancelModal(false)} statusBarTranslucent>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={styles.backdrop} onPress={() => !cancelling && setCancelModal(false)} accessibilityLabel="Close" />
+          <View style={[styles.sheet, styles.sheetBody]}>
+            <View style={styles.grip} />
+            <Text style={theme.type.title}>Cancel {T.saleDeal.toLowerCase()}?</Text>
             {deal.collectionMode === 'deposit_only' ? (
-              <View style={{ gap: 8 }}>
-                <Text style={styles.label}>Deposit already paid</Text>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <TouchableOpacity style={[styles.chip, depositAction === 'void' && styles.chipActive]} onPress={() => setDepositAction('void')}>
-                    <Text style={[styles.chipTxt, depositAction === 'void' && styles.chipTxtActive]}>Void deposits</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={[styles.chip, depositAction === 'forfeit' && styles.chipActive]} onPress={() => setDepositAction('forfeit')}>
-                    <Text style={[styles.chipTxt, depositAction === 'forfeit' && styles.chipTxtActive]}>Forfeit as income</Text>
-                  </TouchableOpacity>
+              <View style={styles.group}>
+                <FieldLabel label="Deposit already paid" />
+                <View style={styles.chipWrapTight}>
+                  <Chip label="Void deposits" active={depositAction === 'void'} onPress={() => setDepositAction('void')} />
+                  <Chip label="Forfeit as income" active={depositAction === 'forfeit'} onPress={() => setDepositAction('forfeit')} />
                 </View>
               </View>
             ) : null}
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Reason (optional)"
-              placeholderTextColor="#94A3B8"
-              value={cancelReason}
-              onChangeText={setCancelReason}
-              multiline numberOfLines={3} textAlignVertical="top"
-            />
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setCancelModal(false)}>
-                <Text style={styles.modalCancelTxt}>Back</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalSaveBtn, cancelling && { opacity: 0.6 }]} onPress={submitCancel} disabled={cancelling}>
-                {cancelling ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.modalSaveTxt}>Cancel {T.saleDeal}</Text>}
-              </TouchableOpacity>
+            <TextField label="Reason (optional)" value={cancelReason} onChangeText={setCancelReason} placeholder="Type the reason" multiline />
+            <View style={styles.sheetActions}>
+              <Button title="Back" variant="outline" flex disabled={cancelling} onPress={() => setCancelModal(false)} />
+              <Button title={`Cancel ${T.saleDeal.toLowerCase()}`} variant="danger" flex loading={cancelling} onPress={submitCancel} />
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* Void deposit confirmation modal */}
-      <Modal visible={!!voidConfirmModal} transparent animationType="fade" onRequestClose={() => !voiding && setVoidConfirmModal(null)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Void this confirmation?</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Reason (required)"
-              placeholderTextColor="#94A3B8"
-              value={voidReason}
-              onChangeText={setVoidReason}
-              multiline numberOfLines={3} textAlignVertical="top"
-              autoFocus
-            />
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setVoidConfirmModal(null)}>
-                <Text style={styles.modalCancelTxt}>Back</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalSaveBtn, voiding && { opacity: 0.6 }]} onPress={submitVoidConfirmation} disabled={voiding}>
-                {voiding ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.modalSaveTxt}>Void</Text>}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-      {/* Void payment modal */}
-      <Modal visible={!!voidPaymentModal} transparent animationType="fade" onRequestClose={() => !voidingPayment && setVoidPaymentModal(null)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Void this payment?</Text>
+      {/* Void deposit confirmation */}
+      <ReasonSheet
+        visible={!!voidConfirmModal}
+        title="Void this confirmation?"
+        required
+        confirmLabel={voiding ? 'Voiding…' : 'Void'}
+        confirmVariant="danger"
+        onCancel={() => { if (!voiding) setVoidConfirmModal(null); }}
+        onConfirm={submitVoidConfirmation}
+      />
+
+      {/* Void payment sheet */}
+      <Modal visible={!!voidPaymentModal} transparent animationType="fade" onRequestClose={() => !voidingPayment && setVoidPaymentModal(null)} statusBarTranslucent>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={styles.backdrop} onPress={() => !voidingPayment && setVoidPaymentModal(null)} accessibilityLabel="Close" />
+          <View style={[styles.sheet, styles.sheetBody]}>
+            <View style={styles.grip} />
+            <Text style={theme.type.title}>Void this payment?</Text>
             {voidPaymentModal?.collectionMethod === 'advocate_trust' ? (
-              <View style={{ gap: 10 }}>
-                <Text style={styles.lineSub}>This payment was collected into an advocate's trust account. Voiding it represents a real refund the advocate must have already made to the buyer.</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Refund reference"
-                  placeholderTextColor="#94A3B8"
-                  value={voidRefundRef}
-                  onChangeText={setVoidRefundRef}
-                />
-                <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }} onPress={() => setVoidRefundConfirmed(v => !v)}>
-                  <Ionicons name={voidRefundConfirmed ? 'checkbox' : 'square-outline'} size={20} color={voidRefundConfirmed ? SC : '#94A3B8'} />
-                  <Text style={{ flex: 1, fontSize: 12, color: '#475569' }}>I confirm the advocate has refunded the buyer</Text>
-                </TouchableOpacity>
-              </View>
+              <>
+                <Text style={styles.sheetMsg}>This payment was collected into an advocate's trust account. Voiding it represents a real refund the advocate must have already made to the buyer.</Text>
+                <TextField label="Refund reference" required value={voidRefundRef} onChangeText={setVoidRefundRef} placeholder="e.g. bank ref" />
+                <Pressable style={styles.check} onPress={() => setVoidRefundConfirmed(v => !v)} accessibilityRole="checkbox" accessibilityState={{ checked: voidRefundConfirmed }}>
+                  <Ionicons name={voidRefundConfirmed ? 'checkbox' : 'square-outline'} size={20} color={voidRefundConfirmed ? theme.color.primary : theme.color.textFaint} />
+                  <Text style={styles.checkTxt}>I confirm the advocate has refunded the buyer</Text>
+                </Pressable>
+              </>
             ) : (
-              <Text style={styles.lineSub}>This reverses its posting to the accounts.</Text>
+              <Text style={styles.sheetMsg}>This reverses its posting to the accounts.</Text>
             )}
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setVoidPaymentModal(null)}>
-                <Text style={styles.modalCancelTxt}>Back</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalSaveBtn, voidingPayment && { opacity: 0.6 }]} onPress={submitVoidPayment} disabled={voidingPayment}>
-                {voidingPayment ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.modalSaveTxt}>Void Payment</Text>}
-              </TouchableOpacity>
+            <View style={styles.sheetActions}>
+              <Button title="Back" variant="outline" flex disabled={voidingPayment} onPress={() => setVoidPaymentModal(null)} />
+              <Button title="Void payment" variant="danger" flex loading={voidingPayment} onPress={submitVoidPayment} />
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </Screen>
+  );
+}
+
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
   );
 }
 
 function ChipRow({ items, value, onChange }: { items: { key: string; label: string }[]; value: string; onChange: (k: string) => void }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 12, flexGrow: 0 }}>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        {items.map(it => (
-          <TouchableOpacity key={it.key} style={[styles.chip, value === it.key && styles.chipActive]} onPress={() => onChange(it.key)}>
-            <Text style={[styles.chipTxt, value === it.key && styles.chipTxtActive]}>{it.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chipWrapTight}>
+      {items.map(it => <Chip key={it.key} label={it.label} active={value === it.key} onPress={() => onChange(it.key)} />)}
     </ScrollView>
   );
 }
 
-function InfoRow({ icon, label, value, link }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; value: string; link?: boolean }) {
-  return (
-    <View style={styles.infoRow}>
-      <Ionicons name={icon} size={14} color="#94A3B8" style={{ marginTop: 1 }} />
-      <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={[styles.infoValue, link && { color: '#1D4ED8' }]} numberOfLines={3}>{value}</Text>
-    </View>
-  );
-}
-
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 14, paddingBottom: 24 },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  notes:  { fontSize: 13.5, lineHeight: 20, color: color.textSecondary, paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  empty:  { fontSize: 13, color: color.textMuted, paddingVertical: space.md },
+  err:    { fontSize: 13, color: tones.danger.fg, paddingVertical: space.md, lineHeight: 18 },
+  blocked:{ fontSize: 11.5, color: color.textMuted },
+  strike: { textDecorationLine: 'line-through' },
 
-  hero: {
-    backgroundColor: SC, borderRadius: 18, padding: 20, gap: 8,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2, shadowRadius: 8, elevation: 6,
-  },
-  heroTop:     { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  heroNum:     { fontSize: 10, fontWeight: '800', color: 'rgba(255,255,255,0.5)', letterSpacing: 0.8, marginBottom: 2 },
-  heroListing: { fontSize: 18, fontWeight: '900', color: '#fff' },
-  heroLoc:     { fontSize: 12, color: 'rgba(255,255,255,0.65)', marginTop: 2 },
-  heroLbl:     { fontSize: 10, fontWeight: '700', color: 'rgba(255,255,255,0.55)', marginTop: 6, letterSpacing: 0.6 },
-  heroPrice:   { fontSize: 26, fontWeight: '900', color: '#fff' },
-  badge:       { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, alignSelf: 'flex-start' },
-  badgeTxt:    { fontSize: 11, fontWeight: '800' },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingTop: space.md, paddingBottom: 4 },
+  bar:         { flex: 1, height: 6, backgroundColor: color.divider, borderRadius: 3, overflow: 'hidden' },
+  barFill:     { height: '100%', backgroundColor: color.primary },
+  progressTxt: { fontSize: 12, fontWeight: '700', color: color.textSecondary, fontVariant: ['tabular-nums'] },
 
-  progressWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  progressBg:   { flex: 1, height: 6, backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 3, overflow: 'hidden' },
-  progressFill: { height: '100%', backgroundColor: '#6EE7B7', borderRadius: 3 },
-  progressTxt:  { fontSize: 11, fontWeight: '700', color: 'rgba(255,255,255,0.75)', width: 36, textAlign: 'right' },
+  line:      { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 10 },
+  lineTop:   { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  lineTitle: { fontSize: 13.5, fontWeight: '600', color: color.text },
+  lineSub:   { fontSize: 12, color: color.textMuted, marginTop: 1 },
+  lineAmt:   { fontSize: 13.5, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
+  linkTxt:   { color: color.primary, flex: 1 },
+  dangerLink:{ fontSize: 12, fontWeight: '700', color: tones.danger.fg },
+  docMain:   { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 34 },
+  form:      { gap: space.md, paddingVertical: space.md },
 
-  heroAmounts: { flexDirection: 'row', alignItems: 'center', marginTop: 6 },
-  heroAmt:     { flex: 1 },
-  heroAmtVal:  { fontSize: 15, fontWeight: '900', color: '#fff' },
-  heroAmtLbl:  { fontSize: 10, color: 'rgba(255,255,255,0.6)', marginTop: 2 },
-  heroDivider: { width: 1, height: 32, backgroundColor: 'rgba(255,255,255,0.2)', marginHorizontal: 16 },
+  headLink:    { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  headLinkTxt: { fontSize: 12, fontWeight: '700', color: color.primary },
 
-  card: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
+  tabBody:     { paddingHorizontal: space.lg },
+  pay:         { paddingVertical: 10, gap: 8 },
+  payTop:      { flexDirection: 'row', gap: space.sm },
+  payActions:  { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  evidence:    { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: space.sm, borderLeftWidth: 2, borderLeftColor: color.border },
+  evidenceTxt: { fontSize: 12, fontWeight: '600' },
 
-  infoRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  infoLabel: { fontSize: 12, color: '#94A3B8', width: 96 },
-  infoValue: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0F172A' },
+  chipWrap:      { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingBottom: space.md },
+  chipWrapTight: { flexDirection: 'row', gap: space.sm },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 
-  tabsInline:        { flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: 10, padding: 3 },
-  tabInline:         { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
-  tabInlineActive:   { backgroundColor: '#fff' },
-  tabInlineTxt:      { fontSize: 12, fontWeight: '700', color: '#94A3B8' },
-  tabInlineTxtActive:{ color: SC },
-  emptyTxt:  { fontSize: 13, color: '#94A3B8', textAlign: 'center', paddingVertical: 12 },
-  errTxt:    { fontSize: 13, color: '#B91C1C', textAlign: 'center', paddingVertical: 12, lineHeight: 18 },
-  errTxtLeft:{ fontSize: 12, color: '#B45309', lineHeight: 17 },
-
-  rowLine:   { flexDirection: 'row', gap: 10, paddingVertical: 10, paddingHorizontal: 6, borderRadius: 8 },
-  lineTitle: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  lineSub:   { fontSize: 11, color: '#94A3B8', marginTop: 2 },
-  lineAmt:   { fontSize: 13, fontWeight: '800', color: '#0F172A' },
-  payTags:   { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
-  pill:      { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
-  pillTxt:   { fontSize: 10, fontWeight: '800' },
-
-  payActionsRow: { flexDirection: 'row', gap: 14, paddingHorizontal: 6, paddingBottom: 8, marginTop: -4 },
-  payActionBtn:  { paddingVertical: 2 },
-  payActionTxt:  { fontSize: 11, fontWeight: '700' },
-  evidenceRow:   { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F1F5F9', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6 },
-  evidenceTxt:   { flex: 1, fontSize: 11, fontWeight: '600', color: '#475569' },
-
-  actionsWrap: { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16, flexDirection: 'row', gap: 8, alignItems: 'center' },
-  actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, paddingVertical: 14 },
-  actionTxt: { fontSize: 14, fontWeight: '800', color: '#fff' },
-  cancelLinkBtn: { paddingHorizontal: 12, paddingVertical: 14 },
-  cancelLinkTxt: { fontSize: 13, fontWeight: '700', color: '#94A3B8' },
-
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  legalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
-  legalValue: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-
-  addDocBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  addDocTxt: { fontSize: 12, fontWeight: '800', color: SC },
-  voidLinkTxt: { fontSize: 11, fontWeight: '700', color: '#DC2626' },
-
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  modalCard:    { backgroundColor: '#fff', borderRadius: 16, padding: 20, gap: 14, width: '100%' },
-  modalTitle:   { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-  modalInput: {
-    backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A', minHeight: 80,
-  },
-  modalActions:   { flexDirection: 'row', gap: 10, justifyContent: 'flex-end' },
-  modalCancelBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10 },
-  modalCancelTxt: { fontSize: 13, fontWeight: '700', color: '#94A3B8' },
-  modalSaveBtn:   { backgroundColor: SC, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 },
-  modalSaveTxt:   { fontSize: 13, fontWeight: '700', color: '#fff' },
-
-  // Modal
-  paySheet: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 28 },
-  paySheetTitle: { fontSize: 18, fontWeight: '900', color: '#0F172A' },
-  paySheetSub:   { fontSize: 12, color: '#94A3B8', marginBottom: 14, marginTop: 2 },
-  label: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 6 },
-  input: {
-    backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A',
-  },
-  textarea: { minHeight: 64, paddingTop: 11 },
-  amountRow: { flexDirection: 'row', gap: 8, marginBottom: 12, alignItems: 'center' },
-  fullBtn:   { paddingHorizontal: 12, paddingVertical: 12, borderRadius: 10, backgroundColor: SC + '15' },
-  fullBtnTxt:{ fontSize: 12, fontWeight: '800', color: SC },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0' },
-  chipActive:    { backgroundColor: SC + '15', borderColor: SC },
-  chipTxt:       { fontSize: 12, fontWeight: '600', color: '#475569' },
-  chipTxtActive: { color: SC, fontWeight: '700' },
-  submitBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: SC, borderRadius: 14, paddingVertical: 14 },
-  submitTxt: { fontSize: 15, fontWeight: '800', color: '#fff' },
+  backdrop:     { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
+  sheet:        { backgroundColor: color.surface, borderTopLeftRadius: radius.lg + 4, borderTopRightRadius: radius.lg + 4 },
+  sheetBody:    { padding: space.lg, paddingBottom: space.xxl + 8, gap: space.md },
+  grip:         { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: space.sm },
+  sheetSub:     { fontSize: 13, color: color.textMuted, marginTop: 2 },
+  sheetMsg:     { fontSize: 13, lineHeight: 19, color: color.textMuted },
+  sheetActions: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
+  group:        { gap: 6 },
+  amountRow:    { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
+  check:        { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 36 },
+  checkTxt:     { flex: 1, fontSize: 13, color: color.textSecondary },
 });

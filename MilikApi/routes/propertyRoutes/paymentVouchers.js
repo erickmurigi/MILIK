@@ -33,7 +33,13 @@ const canChangeStatus = (req, res, next) => {
   return check(req, res, next);
 };
 
-router.post("/", verifyUser, canManage, createPaymentVoucher);
+// Saving straight as approved or paid is an approval, so it also needs the "approve" grant.
+const canCreate = (req, res, next) => canManage(req, res, (err) => {
+  if (err) return next(err);
+  return ["approved", "paid"].includes(req.body?.status) ? canApprove(req, res, next) : next();
+});
+
+router.post("/", verifyUser, canCreate, createPaymentVoucher);
 router.get("/", verifyUser, canView, getPaymentVouchers);
 // Payee bank for a chosen provider or property (landlord). Read-only; same rules as saving a voucher.
 router.get("/payee-bank", verifyUser, canView, getPayeeBankPreview);

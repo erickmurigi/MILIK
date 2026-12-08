@@ -1,22 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Linking, Alert,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, StyleSheet, ScrollView, RefreshControl, Linking, Alert } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, ErrorState, theme,
+} from '../../../../components/milik';
 import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
-import { HC, grossSalary, hrError, initialsOf, personName, refLabel, type HrEmployee } from '../../../../utils/hr';
-
-const STATUS_CFG: Record<string, { bg: string; color: string }> = {
-  Active:     { bg: '#D1FAE5', color: '#065F46' },
-  Probation:  { bg: '#FEF3C7', color: '#D97706' },
-  Suspended:  { bg: '#FFEDD5', color: '#F85A00' },
-  Terminated: { bg: '#FEE2E2', color: '#DC2626' },
-};
+import { EMPLOYEE_STATUS_TONE, grossSalary, hrError, personName, refLabel, type HrEmployee } from '../../../../utils/hr';
 
 const dateOrUndef = (d?: string | null) => (d ? fmtDate(d) : undefined);
 
@@ -50,198 +42,126 @@ export default function EmployeeProfileScreen() {
   const dial = (url: string) => Linking.openURL(url).catch(() => Alert.alert('Not available', 'This device cannot open that link.'));
 
   if (loading) return <MilikLoader fullscreen />;
-  if (!emp) return <ErrorState message={error ?? 'Employee not found.'} onRetry={() => load()} />;
+  if (!emp) return <Screen><ErrorState message={error ?? 'Employee not found.'} onRetry={() => load()} /></Screen>;
 
-  const sc         = STATUS_CFG[emp.status] ?? STATUS_CFG.Active;
   const desig      = refLabel(emp.designation);
   const phone      = emp.phoneNumber?.replace(/\s+/g, '');
   const components = emp.salaryComponents ?? [];
   const basic      = Number(emp.basicSalary) || 0;
   const hasPay     = basic > 0 || components.length > 0;
   const reportsTo  = emp.reportsTo ? personName(emp.reportsTo) : '';
+  const dept       = refLabel(emp.department);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={HC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
-        {error ? (
-          <TouchableOpacity style={styles.banner} onPress={() => load()} activeOpacity={0.8}>
-            <Ionicons name="alert-circle-outline" size={16} color="#DC2626" />
-            <Text style={styles.bannerTxt} numberOfLines={2}>{error}</Text>
-            <Text style={styles.bannerRetry}>Retry</Text>
-          </TouchableOpacity>
-        ) : null}
+        {error ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load()} /></View> : null}
 
-        {/* Hero */}
-        <View style={styles.hero}>
-          <View style={[styles.avatar, { backgroundColor: HC + '30' }]}>
-            <Text style={[styles.avatarTxt, { color: HC }]}>{initialsOf(emp)}</Text>
-          </View>
-          <Text style={styles.heroName}>{personName(emp)}</Text>
-          {desig ? <Text style={styles.heroDesig}>{desig}</Text> : null}
-          <View style={styles.heroRow}>
-            <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-              <Text style={[styles.badgeTxt, { color: sc.color }]}>{emp.status}</Text>
-            </View>
-            {emp.employmentType ? (
-              <View style={styles.typePill}>
-                <Text style={styles.typePillTxt}>{emp.employmentType}</Text>
-              </View>
-            ) : null}
-          </View>
-          <View style={styles.contactRow}>
-            {phone ? (
-              <TouchableOpacity style={styles.contactBtn} onPress={() => dial(`tel:${phone}`)}>
-                <Ionicons name="call-outline" size={18} color="#fff" />
-                <Text style={styles.contactBtnTxt}>Call</Text>
-              </TouchableOpacity>
-            ) : null}
-            {emp.email ? (
-              <TouchableOpacity style={styles.contactBtn} onPress={() => dial(`mailto:${emp.email}`)}>
-                <Ionicons name="mail-outline" size={18} color="#fff" />
-                <Text style={styles.contactBtnTxt}>Email</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        </View>
+        <SummaryHeader
+          overline={emp.employeeNumber}
+          title={personName(emp)}
+          subtitle={[desig, dept].filter(Boolean).join(' · ') || undefined}
+          status={emp.status}
+          statusTone={EMPLOYEE_STATUS_TONE[emp.status] ?? 'neutral'}
+          meta={[
+            { icon: 'briefcase-outline', text: emp.employmentType || null },
+            { icon: 'calendar-outline', text: emp.dateJoined ? `Joined ${fmtDate(emp.dateJoined)}` : null },
+          ]}
+        />
 
-        <InfoCard title="PERSONAL DETAILS">
-          <FieldRow label="Employee No." value={emp.employeeNumber} />
-          <FieldRow label="National ID"  value={emp.nationalId} />
-          <FieldRow label="Gender"       value={emp.gender ?? undefined} />
-          <FieldRow label="Date of Birth" value={dateOrUndef(emp.dateOfBirth)} />
-          <FieldRow label="Phone"        value={emp.phoneNumber} />
-          <FieldRow label="Email"        value={emp.email} />
-          <FieldRow label="Address"      value={emp.physicalAddress} />
-          <FieldRow label="Postal"       value={emp.postalAddress} />
-        </InfoCard>
+        <Section title="Personal details">
+          <KeyValue label="National ID" value={emp.nationalId} />
+          <KeyValue label="Gender" value={emp.gender ?? undefined} />
+          <KeyValue label="Date of birth" value={dateOrUndef(emp.dateOfBirth)} />
+          <KeyValue label="Phone" value={emp.phoneNumber} onPress={phone ? () => dial(`tel:${phone}`) : undefined} />
+          <KeyValue label="Email" value={emp.email} onPress={emp.email ? () => dial(`mailto:${emp.email}`) : undefined} />
+          <KeyValue label="Address" value={emp.physicalAddress} />
+          <KeyValue label="Postal" value={emp.postalAddress} last />
+        </Section>
 
-        <InfoCard title="EMPLOYMENT">
-          <FieldRow label="Department"   value={refLabel(emp.department)} />
-          <FieldRow label="Designation"  value={desig} />
-          <FieldRow label="Type"         value={emp.employmentType} />
-          <FieldRow label="Reports to"   value={reportsTo === '—' ? '' : reportsTo} />
-          <FieldRow label="Date joined"  value={dateOrUndef(emp.dateJoined)} />
-          <FieldRow label="Probation ends" value={dateOrUndef(emp.probationEndDate)} />
-          <FieldRow label="Contract start" value={dateOrUndef(emp.contractStartDate)} />
-          <FieldRow label="Contract end" value={dateOrUndef(emp.contractEndDate)} />
+        <Section title="Employment">
+          <KeyValue label="Department" value={dept} />
+          <KeyValue label="Designation" value={desig} />
+          <KeyValue label="Type" value={emp.employmentType} />
+          <KeyValue label="Reports to" value={reportsTo === '—' ? '' : reportsTo} />
+          <KeyValue label="Date joined" value={dateOrUndef(emp.dateJoined)} />
+          <KeyValue label="Probation ends" value={dateOrUndef(emp.probationEndDate)} />
+          <KeyValue label="Contract start" value={dateOrUndef(emp.contractStartDate)} />
+          <KeyValue label="Contract end" value={dateOrUndef(emp.contractEndDate)} last={emp.status !== 'Terminated'} />
           {emp.status === 'Terminated' ? (
             <>
-              <FieldRow label="Terminated" value={dateOrUndef(emp.terminationDate)} />
-              <FieldRow label="Reason"     value={emp.terminationReason} />
+              <KeyValue label="Terminated" value={dateOrUndef(emp.terminationDate)} tone="danger" />
+              <KeyValue label="Reason" value={emp.terminationReason} last />
             </>
           ) : null}
-        </InfoCard>
+        </Section>
 
         {(emp.kraPin || emp.nhifNo || emp.nssfNo || emp.helbNo) ? (
-          <InfoCard title="STATUTORY">
-            <FieldRow label="KRA PIN"  value={emp.kraPin} />
-            <FieldRow label="NHIF / SHA" value={emp.nhifNo} />
-            <FieldRow label="NSSF No." value={emp.nssfNo} />
-            <FieldRow label="HELB No." value={emp.helbNo} />
-          </InfoCard>
+          <Section title="Statutory">
+            <KeyValue label="KRA PIN" value={emp.kraPin} />
+            <KeyValue label="NHIF / SHA" value={emp.nhifNo} />
+            <KeyValue label="NSSF no." value={emp.nssfNo} />
+            <KeyValue label="HELB no." value={emp.helbNo} last />
+          </Section>
         ) : null}
 
         {hasPay ? (
-          <InfoCard title="PAY">
-            <FieldRow label="Basic salary" value={fmtKES(basic)} />
-            <FieldRow label="Gross salary" value={fmtKES(grossSalary(emp))} />
+          <Section title="Pay">
+            <KeyValue label="Basic salary" value={fmtKES(basic)} />
             {components.map((c, i) => {
               const amt = c.isPercentage ? (basic * Number(c.amount)) / 100 : Number(c.amount);
               const sign = c.type === 'Deduction' ? '−' : '+';
               return (
-                <FieldRow
+                <KeyValue
                   key={`${c.name}-${i}`}
-                  label={c.name}
-                  value={`${sign}${fmtKES(amt || 0)}${c.isPercentage ? `  (${c.amount}%)` : ''}`}
+                  label={c.isPercentage ? `${c.name} (${c.amount}%)` : c.name}
+                  value={`${sign}${fmtKES(amt || 0)}`}
+                  tone={c.type === 'Deduction' ? 'danger' : undefined}
                 />
               );
             })}
-            <FieldRow label="Payment method" value={emp.paymentMethod} />
-            {emp.paymentMethod === 'M-Pesa' ? <FieldRow label="M-Pesa No." value={emp.mpesaNumber} /> : null}
+            <KeyValue label="Gross salary" value={fmtKES(grossSalary(emp))} strong />
+            <KeyValue label="Payment method" value={emp.paymentMethod} />
+            {emp.paymentMethod === 'M-Pesa' ? <KeyValue label="M-Pesa no." value={emp.mpesaNumber} /> : null}
             {emp.paymentMethod === 'Bank Transfer' ? (
               <>
-                <FieldRow label="Bank"    value={emp.bankName} />
-                <FieldRow label="Account" value={emp.bankAccountNumber} />
-                <FieldRow label="Branch"  value={emp.bankBranch} />
+                <KeyValue label="Bank" value={emp.bankName} />
+                <KeyValue label="Account" value={emp.bankAccountNumber} />
+                <KeyValue label="Branch" value={emp.bankBranch} />
               </>
             ) : null}
-          </InfoCard>
+          </Section>
         ) : null}
 
         {(emp.nextOfKinName || emp.nextOfKinPhone) ? (
-          <InfoCard title="NEXT OF KIN">
-            <FieldRow label="Name"         value={emp.nextOfKinName} />
-            <FieldRow label="Relationship" value={emp.nextOfKinRelationship} />
-            <FieldRow label="Phone"        value={emp.nextOfKinPhone} />
-          </InfoCard>
+          <Section title="Next of kin">
+            <KeyValue label="Name" value={emp.nextOfKinName} />
+            <KeyValue label="Relationship" value={emp.nextOfKinRelationship} />
+            <KeyValue
+              label="Phone"
+              value={emp.nextOfKinPhone}
+              onPress={emp.nextOfKinPhone ? () => dial(`tel:${emp.nextOfKinPhone!.replace(/\s+/g, '')}`) : undefined}
+              last
+            />
+          </Section>
         ) : null}
       </ScrollView>
-    </SafeAreaView>
+
+      {phone || emp.email ? (
+        <ActionBar>
+          {emp.email ? <Button title="Email" icon="mail-outline" variant="outline" flex onPress={() => dial(`mailto:${emp.email}`)} /> : null}
+          {phone ? <Button title="Call" icon="call-outline" flex onPress={() => dial(`tel:${phone}`)} /> : null}
+        </ActionBar>
+      ) : null}
+    </Screen>
   );
 }
 
-function InfoCard({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <View style={styles.card}>
-      <Text style={styles.cardTitle}>{title}</Text>
-      {children}
-    </View>
-  );
-}
-
-function FieldRow({ label, value }: { label: string; value?: string | null }) {
-  if (!value) return null;
-  return (
-    <View style={styles.fieldRow}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <Text style={styles.fieldValue}>{value}</Text>
-    </View>
-  );
-}
-
+const { space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#F5F3FF' },
-  scroll: { padding: 16, gap: 14, paddingBottom: 40 },
-
-  banner:      { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#FEF2F2', borderRadius: 10, borderWidth: 1, borderColor: '#FECACA' },
-  bannerTxt:   { flex: 1, fontSize: 12, color: '#DC2626' },
-  bannerRetry: { fontSize: 12, fontWeight: '800', color: '#DC2626' },
-
-  hero: {
-    backgroundColor: '#fff', borderRadius: 20,
-    borderWidth: 1, borderColor: '#E2E8F0',
-    padding: 20, alignItems: 'center', gap: 8,
-  },
-  avatar: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' },
-  avatarTxt: { fontSize: 28, fontWeight: '900' },
-  heroName:  { fontSize: 20, fontWeight: '900', color: '#0F172A', textAlign: 'center' },
-  heroDesig: { fontSize: 13, color: '#64748B', fontWeight: '500', textAlign: 'center' },
-  heroRow:   { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  badge:     { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  badgeTxt:  { fontSize: 11, fontWeight: '800' },
-  typePill:  { backgroundColor: HC + '15', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
-  typePillTxt:{ fontSize: 11, fontWeight: '700', color: HC },
-
-  contactRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  contactBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: HC, borderRadius: 10,
-    paddingHorizontal: 16, paddingVertical: 9,
-  },
-  contactBtnTxt: { fontSize: 13, fontWeight: '700', color: '#fff' },
-
-  card: {
-    backgroundColor: '#fff', borderRadius: 16,
-    borderWidth: 1, borderColor: '#E2E8F0',
-    padding: 16, gap: 10,
-  },
-  cardTitle: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8', marginBottom: 2 },
-
-  fieldRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  fieldLabel: { fontSize: 12, color: '#94A3B8', width: 104 },
-  fieldValue: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0F172A' },
+  scroll: { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
 });

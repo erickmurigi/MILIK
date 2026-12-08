@@ -189,6 +189,12 @@ export const hasCompanyActionPermission = ({ user = {}, company = {}, moduleKey 
     return hasCompanyActionPermission({ user, company, moduleKey, resource: "users", action: "update" });
   }
 
+  // Approving Car Wash expenses used to fall under "update". Until an admin sets the new
+  // "Approve Car Wash expenses" right, it follows update, so nobody loses it overnight.
+  if (resourceKey === "carwash-expenses" && normalizedAction === "approve") {
+    return hasCompanyActionPermission({ user, company, moduleKey, resource: "carwash-expenses", action: "update" });
+  }
+
   const scopedLevel = moduleKey ? String(getScopedModuleAccess(user, moduleKey, companyId) || "") : "";
   const lower = scopedLevel.toLowerCase();
 

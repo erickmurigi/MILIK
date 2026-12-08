@@ -14,8 +14,18 @@ import {
   deleteLatePenalty,
   deleteLatePenaltiesBatch,
 } from "../../controllers/propertyController/latePenalties.js";
+import { requireUnrestrictedPropertyScope } from "../../utils/propertyScope.js";
 
 const router = express.Router();
+
+// Property-level access: late-penalty runs and their batches span every property of the company, so
+// they stay with users who see all properties. A limited user still sees the resulting penalty
+// invoices of their own properties in the invoice lists. Rule/account lookups stay readable.
+router.use((req, res, next) => (
+  req.method === "GET" && (req.path === "/rules" || req.path === "/posting-accounts")
+    ? next()
+    : requireUnrestrictedPropertyScope(req, res, next)
+));
 const can = (action) => requireCompanyPermission("latePenalties", action, "propertyManagement");
 // Only view/process are real, separately-grantable rights for this resource (see accessMatrix.js) —
 // rule setup, reversal and deletion are treated as part of the same "apply late penalties"

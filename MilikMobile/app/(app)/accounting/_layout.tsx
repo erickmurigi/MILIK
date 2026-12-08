@@ -1,16 +1,11 @@
 import { Stack } from 'expo-router';
+import { stackScreenOptions } from '../../../constants/theme';
 
-const AC = '#064E3B';
 
 export default function AccountingLayout() {
   return (
     <Stack
-      screenOptions={{
-        headerStyle:      { backgroundColor: AC },
-        headerTintColor:  '#fff',
-        headerTitleStyle: { fontWeight: '800', fontSize: 16 },
-        headerBackTitle:  '',
-      }}
+      screenOptions={stackScreenOptions}
     >
       <Stack.Screen name="index"                    options={{ title: 'Accounting'           }} />
       <Stack.Screen name="journals/index"           options={{ title: 'Journal Entries'      }} />

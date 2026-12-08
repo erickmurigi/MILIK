@@ -6,13 +6,13 @@
 import type { ComponentProps } from 'react';
 import type { Ionicons } from '@expo/vector-icons';
 import { apiError } from './pmsFormat';
-import { cwMessage } from './carwash';
+import { cwMessage, toneCfg, type ToneCfg } from './carwash';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
 
-export const INV  = '#92400E';   // Inventory brown
-export const INVL = '#FEF3C7';
-export const INVBG = '#FFFBEB';
+export const INV  = '#0B3B2E';   // Milik green (was a module-specific brown)
+export const INVL = '#EAF2EE';
+export const INVBG = '#F4F6F5';
 
 /** Message for a failed Inventory call, with "Permission denied for x.y" made readable. */
 export const invError = (err: unknown, fallback: string): string => cwMessage(apiError(err, fallback));
@@ -130,15 +130,15 @@ export type StockMovement = {
   createdBy?: UserRef | null;
 };
 
-export const MOVEMENT_STYLE: Record<string, { bg: string; color: string; label: string; icon: IconName }> = {
-  purchase:     { bg: '#D1FAE5', color: '#065F46', label: 'Purchase',     icon: 'arrow-down-circle-outline' },
-  sale:         { bg: '#DBEAFE', color: '#1D4ED8', label: 'Sale',         icon: 'arrow-up-circle-outline'   },
-  return:       { bg: '#E0F2FE', color: '#0369A1', label: 'Return',       icon: 'return-down-back-outline'  },
-  transfer_out: { bg: '#FFEDD5', color: '#C2410C', label: 'Transfer out', icon: 'arrow-forward-circle-outline' },
-  transfer_in:  { bg: '#CCFBF1', color: '#0F766E', label: 'Transfer in',  icon: 'arrow-back-circle-outline' },
-  adjustment:   { bg: '#EDE9FE', color: '#7C3AED', label: 'Adjustment',   icon: 'swap-horizontal-outline'   },
-  writeoff:     { bg: '#FEE2E2', color: '#B91C1C', label: 'Write-off',    icon: 'trash-outline'             },
-  opening:      { bg: '#F1F5F9', color: '#475569', label: 'Opening',      icon: 'albums-outline'            },
+export const MOVEMENT_STYLE: Record<string, ToneCfg & { icon: IconName }> = {
+  purchase:     { ...toneCfg('success', 'Purchase'),     icon: 'arrow-down-circle-outline' },
+  sale:         { ...toneCfg('info',    'Sale'),         icon: 'arrow-up-circle-outline'   },
+  return:       { ...toneCfg('info',    'Return'),       icon: 'return-down-back-outline'  },
+  transfer_out: { ...toneCfg('warning', 'Transfer out'), icon: 'arrow-forward-circle-outline' },
+  transfer_in:  { ...toneCfg('brand',   'Transfer in'),  icon: 'arrow-back-circle-outline' },
+  adjustment:   { ...toneCfg('neutral', 'Adjustment'),   icon: 'swap-horizontal-outline'   },
+  writeoff:     { ...toneCfg('danger',  'Write-off'),    icon: 'trash-outline'             },
+  opening:      { ...toneCfg('neutral', 'Opening'),      icon: 'albums-outline'            },
 };
 
 /** Filter chips. "Transfer" is both directions (the API takes a comma list). */
@@ -180,12 +180,12 @@ export const stockEntryBody = (f: {
 
 export type POStatus = 'draft' | 'sent' | 'partially_received' | 'received' | 'cancelled';
 
-export const PO_STATUS: Record<string, { bg: string; color: string; label: string }> = {
-  draft:              { bg: '#F1F5F9', color: '#64748B', label: 'Draft'           },
-  sent:               { bg: '#DBEAFE', color: '#1D4ED8', label: 'Sent'            },
-  partially_received: { bg: '#FEF3C7', color: '#D97706', label: 'Partial receipt' },
-  received:           { bg: '#D1FAE5', color: '#065F46', label: 'Received'        },
-  cancelled:          { bg: '#FEE2E2', color: '#DC2626', label: 'Cancelled'       },
+export const PO_STATUS: Record<string, ToneCfg> = {
+  draft:              toneCfg('neutral', 'Draft'),
+  sent:               toneCfg('info',    'Sent'),
+  partially_received: toneCfg('warning', 'Partial receipt'),
+  received:           toneCfg('success', 'Received'),
+  cancelled:          toneCfg('neutral', 'Cancelled'),
 };
 
 export const PO_FILTERS: { key: string; label: string }[] = [

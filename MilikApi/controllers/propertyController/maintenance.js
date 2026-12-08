@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import Maintenance from "../../models/Maintenance.js";
 import Unit from "../../models/Unit.js";
 import { emitToCompany } from "../../utils/socketManager.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope, unitScopeMatch } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { createError } from "../../utils/error.js";
 import { matchTenantIds, matchUnitIds } from "../../utils/listSearch.js";
@@ -64,7 +64,7 @@ export const getMaintenances = async (req, res, next) => {
       ];
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foUnits = foPropertyIds.length > 0
         ? await Unit.find({ property: { $in: foPropertyIds }, business }, { _id: 1 }).lean()
@@ -120,7 +120,7 @@ export const getMaintenance = async (req, res, next) => {
       .lean();
     if (!maintenance) return next(createError(404, "Maintenance request not found"));
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foSet = new Set(foPropertyIds.map(String));
       const propId = maintenance.unit?.property?._id || maintenance.unit?.property;
@@ -280,7 +280,7 @@ export const getMaintenanceStats = async (req, res, next) => {
     }
 
     const [result] = await Maintenance.aggregate([
-      { $match: { business: new mongoose.Types.ObjectId(String(business)) } },
+      { $match: { business: new mongoose.Types.ObjectId(String(business)), ...(await unitScopeMatch(req)) } },
       {
         $group: {
           _id: null,

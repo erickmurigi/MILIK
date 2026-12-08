@@ -124,6 +124,7 @@ export const MODULE_ROLE_PRESETS = {
           { resource: 'carwash-expenses',    action: 'view'   },
           { resource: 'carwash-expenses',    action: 'create' },
           { resource: 'carwash-expenses',    action: 'update' },
+          { resource: 'carwash-expenses',    action: 'approve' },
           { resource: 'carwash-expenses',    action: 'delete' },
           { resource: 'carwash-reports',     action: 'view'   },
           { resource: 'carwash-commissions', action: 'view'   },

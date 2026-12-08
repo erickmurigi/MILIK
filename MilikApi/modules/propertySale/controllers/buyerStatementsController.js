@@ -7,6 +7,7 @@ import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from
 import { generateBuyerStatementData } from "../services/buyerStatementService.js";
 import { advocateProjectFilter } from "../middleware/advocateScope.js";
 import { agentFilter } from "../middleware/agentScope.js";
+import { enforceDifferentApprover } from "../../../utils/approvalControls.js";
 
 const populateStatement = (query) =>
   query.populate("buyer", "fullName buyerNumber phone email").populate("deal", "dealNumber agreedPrice status");
@@ -162,11 +163,22 @@ export const approveStatement = async (req, res, next) => {
     const statement = await findScopedStatement(req, business, req.params.id);
     if (!statement) return next(createError(404, "Statement not found"));
     if (statement.status === "approved") return next(createError(400, "Statement is already approved"));
+    const selfApproval = await enforceDifferentApprover({
+      req,
+      companyId: business,
+      approverId: userId,
+      preparerIds: [statement.createdBy],
+      documentLabel: "buyer statement",
+      targetType: "SaleBuyerStatement",
+      targetId: statement._id,
+      targetName: statement.statementNumber,
+    });
 
     statement.status = "approved";
     statement.approvedAt = new Date();
     statement.approvedBy = userId;
     await statement.save();
+    await selfApproval.record();
 
     const populated = await populateStatement(SaleBuyerStatement.findById(statement._id)).lean();
     res.status(200).json(populated);

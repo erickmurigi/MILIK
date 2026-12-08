@@ -10,6 +10,7 @@ import ClientInteraction from "../models/ClientInteraction.js";
 import ClientPayment from "../models/ClientPayment.js";
 import ClientReceipt from "../models/ClientReceipt.js";
 import ClientWhtCertificate from "../models/ClientWhtCertificate.js";
+import LegalMatter from "../../legal/models/LegalMatter.js";
 import { resolveActiveBusinessId, currentUserId, escapeRegex } from "../services/businessScope.js";
 import { nextClientCode } from "../services/clientSequenceService.js";
 import { sendAdHocSms } from "../../../services/communicationService.js";
@@ -143,6 +144,7 @@ const sanitizeClientPayload = (body = {}) => {
   if (clientType) payload.clientType = clientType;
   if (body.tradingName !== undefined) payload.tradingName = String(body.tradingName || "").trim();
   if (body.industry !== undefined) payload.industry = String(body.industry || "").trim();
+  if (body.idNumber !== undefined) payload.idNumber = String(body.idNumber || "").replace(/\s+/g, "").toUpperCase().slice(0, 30);
   if (body.vatRegistered !== undefined) payload.vatRegistered = Boolean(body.vatRegistered);
   if (body.taxBehaviour !== undefined) payload.taxBehaviour = sanitizeTaxBehaviour(body.taxBehaviour);
   if (body.terms !== undefined) payload.terms = sanitizeTerms(body.terms);
@@ -192,6 +194,7 @@ export const listClients = async (req, res, next) => {
         { phone: new RegExp(search, "i") },
         { clientCode: new RegExp(search, "i") },
         { taxPin: new RegExp(search, "i") },
+        { idNumber: new RegExp(search, "i") },
       ];
     }
 
@@ -366,6 +369,9 @@ export const deleteClient = async (req, res, next) => {
     ]);
     if (hasInvoices || hasReceipts) {
       return next(createError(400, "This client has invoices or receipts on record. Mark it churned or inactive instead of deleting it."));
+    }
+    if (await LegalMatter.exists({ client: client._id, business })) {
+      return next(createError(400, "This client has legal matters. Mark it inactive instead of deleting it."));
     }
 
     await Client.deleteOne({ _id: client._id, business });

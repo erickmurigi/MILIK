@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, Stack } from 'expo-router';
-import { Colors } from '../../../../../constants/colors';
 import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../../components/ui/ListErrorState';
+import {
+  Screen, SummaryHeader, Section, KeyValue, Notice, ErrorState, theme, tones,
+} from '../../../../../components/milik';
 import { fmtKES, fmtDate, apiError } from '../../../../../utils/pmsFormat';
 import { ADVANCEMENT_STATUS_CFG, ADVANCE_TYPE_LABEL } from '../../../../../constants/landlordAdvancement';
 
@@ -77,19 +77,19 @@ export default function LandlordAdvancementDetailScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Advancement' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (!item) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Advancement' }} />
-        <ListErrorState message={error ?? 'Advancement not found'} onRetry={() => load()} />
-      </SafeAreaView>
+        <ErrorState message={error ?? 'Advancement not found'} onRetry={() => load()} />
+      </Screen>
     );
   }
 
@@ -98,148 +98,107 @@ export default function LandlordAdvancementDetailScreen() {
   const propName = item.property?.propertyName ?? item.property?.name ?? '';
   const schedule = item.amortizationSchedule ?? [];
   const processed = item.processedPeriods ?? [];
+  const outstanding = item.outstandingRecoverableAmount ?? item.balanceOutstanding ?? 0;
 
   return (
     <>
       <Stack.Screen options={{ title: item.referenceNo || 'Advancement' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={Colors.primary} />}
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
         >
-          <View style={styles.readOnlyBanner}>
-            <Ionicons name="eye-outline" size={14} color={Colors.textMuted} />
-            <Text style={styles.readOnlyText}>View only — manage advances on the web app</Text>
-          </View>
+          <Notice tone="neutral" icon="eye-outline" text="View only. Manage advances on the web app." />
 
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={styles.title}>{item.title}</Text>
-                <Text style={styles.code}>{item.referenceNo} · {ADVANCE_TYPE_LABEL[item.advanceType] ?? item.advanceType}</Text>
-              </View>
-              <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-                <Text style={[styles.badgeText, { color: sc.color }]}>{sc.label.toUpperCase()}</Text>
-              </View>
-            </View>
-            {item.landlord?.landlordName ? <Text style={styles.meta}>{item.landlord.landlordName}{propName ? ` · ${propName}` : ''}</Text> : null}
-          </View>
+          <SummaryHeader
+            overline={`${item.referenceNo} · ${ADVANCE_TYPE_LABEL[item.advanceType] ?? item.advanceType}`}
+            title={item.title}
+            subtitle={item.landlord?.landlordName ? `${item.landlord.landlordName}${propName ? ` · ${propName}` : ''}` : undefined}
+            status={sc.label}
+            statusTone={sc.tone}
+            amount={fmtKES(item.amount)}
+            amountCaption={isRecoverable ? `Outstanding ${fmtKES(outstanding)}` : undefined}
+            meta={[{ icon: 'calendar-outline', text: item.disbursementDate ? `Disbursed ${fmtDate(item.disbursementDate)}` : null }]}
+          />
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>AMOUNT</Text>
-            <View style={styles.row}><Text style={styles.rowLabel}>Advance Amount</Text><Text style={styles.rowValue}>{fmtKES(item.amount)}</Text></View>
+          <Section title="Amount">
+            <KeyValue label="Advance amount" value={fmtKES(item.amount)} />
             {isRecoverable ? (
               <>
-                <View style={styles.row}><Text style={styles.rowLabel}>Interest Rate</Text><Text style={styles.rowValue}>{Number(item.interestRate || 0)}% ({item.interestType === 'reducing_balance' ? 'Reducing Balance' : 'Simple Flat'})</Text></View>
-                <View style={styles.row}><Text style={styles.rowLabel}>Recovered (Principal + Interest)</Text><Text style={[styles.rowValue, { color: Colors.success }]}>{fmtKES(item.totalRecoveredAmount ?? 0)}</Text></View>
-                <View style={styles.row}><Text style={styles.rowLabel}>Outstanding</Text><Text style={[styles.rowValue, { color: (item.balanceOutstanding ?? 0) > 0.009 ? Colors.warning : Colors.success }]}>{fmtKES(item.outstandingRecoverableAmount ?? item.balanceOutstanding ?? 0)}</Text></View>
+                <KeyValue label="Interest rate" value={`${Number(item.interestRate || 0)}% (${item.interestType === 'reducing_balance' ? 'reducing balance' : 'simple flat'})`} />
+                <KeyValue label="Recovered (principal + interest)" value={fmtKES(item.totalRecoveredAmount ?? 0)} tone="success" />
+                <KeyValue label="Outstanding" value={fmtKES(outstanding)} tone={(item.balanceOutstanding ?? 0) > 0.009 ? 'warning' : 'success'} strong />
               </>
             ) : (
-              <Text style={styles.noteText}>Paid out of the landlord&apos;s current payable balance — no recovery schedule applies.</Text>
+              <Text style={styles.noteText}>Paid out of the landlord&apos;s current payable balance. No recovery schedule applies.</Text>
             )}
-            <View style={styles.row}><Text style={styles.rowLabel}>Disbursement Date</Text><Text style={styles.rowValue}>{fmtDate(item.disbursementDate)}</Text></View>
+            <KeyValue label="Disbursement date" value={fmtDate(item.disbursementDate)} last={!isRecoverable} />
             {isRecoverable ? (
               <>
-                <View style={styles.row}><Text style={styles.rowLabel}>Recovery Start</Text><Text style={styles.rowValue}>{fmtDate(item.startDate)}</Text></View>
-                <View style={styles.row}><Text style={styles.rowLabel}>Recovery End</Text><Text style={styles.rowValue}>{fmtDate(item.endDate)}</Text></View>
+                <KeyValue label="Recovery start" value={fmtDate(item.startDate)} />
+                <KeyValue label="Recovery end" value={fmtDate(item.endDate)} last />
               </>
             ) : null}
-          </View>
+          </Section>
 
           {(item.narration || item.notes) ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>NOTES</Text>
+            <Section title="Notes">
               {item.narration ? <Text style={styles.noteText}>{item.narration}</Text> : null}
               {item.notes ? <Text style={styles.noteText}>{item.notes}</Text> : null}
-            </View>
+            </Section>
           ) : null}
 
           {isRecoverable && schedule.length > 0 ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>RECOVERY SCHEDULE</Text>
-              {schedule.map((p) => (
-                <View key={p.periodKey} style={styles.scheduleRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.scheduleLabel}>{p.periodLabel || p.periodKey}</Text>
-                    <Text style={styles.scheduleDue}>Due {fmtDate(p.dueDate)}</Text>
-                  </View>
-                  <Text style={styles.scheduleAmount}>{fmtKES(p.scheduledAmount ?? 0)}</Text>
+            <Section title={`Recovery schedule · ${schedule.length}`}>
+              {schedule.map((p, i) => (
+                <View key={p.periodKey} style={[styles.lineRow, i < schedule.length - 1 && styles.lineDivider]}>
                   <Ionicons
                     name={p.processed ? 'checkmark-circle' : 'ellipse-outline'}
                     size={16}
-                    color={p.processed ? Colors.success : Colors.border}
+                    color={p.processed ? tones.success.fg : theme.color.textFaint}
+                    accessibilityLabel={p.processed ? 'Recovered' : 'Not yet recovered'}
                   />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.lineLabel}>{p.periodLabel || p.periodKey}</Text>
+                    <Text style={styles.lineSub}>Due {fmtDate(p.dueDate)}</Text>
+                  </View>
+                  <Text style={styles.lineAmount}>{fmtKES(p.scheduledAmount ?? 0)}</Text>
                 </View>
               ))}
-            </View>
+            </Section>
           ) : null}
 
           {processed.length > 0 ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>RECOVERY HISTORY</Text>
+            <Section title="Recovery history">
               {processed.map((p, i) => (
-                <View key={p.recoveryId || i} style={styles.historyRow}>
+                <View key={p.recoveryId || i} style={[styles.lineRow, i < processed.length - 1 && styles.lineDivider]}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.scheduleLabel}>{p.periodLabel || p.periodKey}</Text>
-                    <Text style={styles.scheduleDue}>
+                    <Text style={styles.lineLabel}>{p.periodLabel || p.periodKey}</Text>
+                    <Text style={styles.lineSub}>
                       {fmtDate(p.processedAt)}
                       {p.principalAmount != null ? ` · Principal ${fmtKES(p.principalAmount)}` : ''}
                       {p.interestAmount ? ` · Interest ${fmtKES(p.interestAmount)}` : ''}
                     </Text>
                   </View>
-                  <Text style={styles.scheduleAmount}>{fmtKES(p.amount)}</Text>
+                  <Text style={styles.lineAmount}>{fmtKES(p.amount)}</Text>
                 </View>
               ))}
-            </View>
+            </Section>
           ) : null}
         </ScrollView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, gap: 16, paddingBottom: 40 },
-
-  readOnlyBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: Colors.borderLight, borderRadius: 10,
-    paddingHorizontal: 12, paddingVertical: 8,
-  },
-  readOnlyText: { fontSize: 12, color: Colors.textMuted, fontWeight: '600' },
-
-  heroCard: {
-    backgroundColor: Colors.white, borderRadius: 18,
-    borderWidth: 1, borderColor: Colors.border, padding: 16, gap: 8,
-  },
-  heroTop: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
-  title:   { fontSize: 16, fontWeight: '800', color: Colors.text },
-  code:    { fontSize: 12, color: Colors.textMuted, marginTop: 2 },
-  meta:    { fontSize: 13, color: Colors.textSecondary },
-  badge:   { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
-
-  section: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, padding: 16, gap: 8,
-  },
-  sectionTitle: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
-
-  row:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
-  rowLabel: { fontSize: 13, color: Colors.textSecondary, flex: 1 },
-  rowValue: { fontSize: 13, fontWeight: '700', color: Colors.text, textAlign: 'right' },
-  noteText: { fontSize: 13, color: Colors.text, lineHeight: 19 },
-
-  scheduleRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  historyRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  scheduleLabel: { fontSize: 13, fontWeight: '600', color: Colors.text },
-  scheduleDue:   { fontSize: 11, color: Colors.textMuted, marginTop: 1 },
-  scheduleAmount:{ fontSize: 13, fontWeight: '700', color: Colors.text },
+  scroll:      { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  noteText:    { fontSize: 13.5, color: color.text, lineHeight: 20, paddingVertical: space.md },
+  lineRow:     { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 10 },
+  lineDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider },
+  lineLabel:   { fontSize: 13.5, fontWeight: '600', color: color.text },
+  lineSub:     { fontSize: 11.5, color: color.textMuted, marginTop: 1 },
+  lineAmount:  { fontSize: 13.5, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
 });

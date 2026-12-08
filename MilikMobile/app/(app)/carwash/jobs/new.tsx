@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TextInput,
-  TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Switch,
+  View, Text, StyleSheet, ScrollView, TextInput, Pressable, Alert, KeyboardAvoidingView, Platform, Switch,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorState } from '../../../../components/ui/PmsStates';
+import {
+  Screen, Section, TextField, FieldRow, FieldLabel, FormFooter, Button, ErrorState, theme, tones,
+} from '../../../../components/milik';
 import { cleanDecimal, fmtKES, todayISO } from '../../../../utils/pmsFormat';
-import { CW, CWL, cwError, listOf, normalizePlate, round2, toMsisdn } from '../../../../utils/carwash';
+import { cwError, listOf, normalizePlate, round2, toMsisdn } from '../../../../utils/carwash';
 
 const VEHICLE_TYPES = [
   { label: 'Sedan / Saloon',       icon: 'car-outline'       },
@@ -39,6 +39,31 @@ type Staff = { _id: string; name: string; role?: string };
 type Lookup = { name: string; phone: string; credit: number; rewards: number } | null;
 
 const hasTiers = (s: Service) => !!s.pricingTiers?.length;
+
+/** Field-styled button that opens an inline picker panel. */
+function PickerButton({ icon, text, filled, open, onPress }: {
+  icon: string; text: string; filled: boolean; open: boolean; onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ expanded: open }}
+      style={({ pressed }) => [styles.picker, open && styles.pickerOpen, pressed && styles.pressed]}>
+      <Ionicons name={icon as any} size={16} color={filled ? theme.color.primary : theme.color.textFaint} />
+      <Text style={[styles.pickerTxt, filled && styles.pickerTxtFilled]} numberOfLines={1}>{text}</Text>
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={theme.color.textFaint} />
+    </Pressable>
+  );
+}
+
+/** One selectable row inside a picker panel. */
+function PickRow({ selected, onPress, children }: { selected: boolean; onPress: () => void; children: React.ReactNode }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
+      style={({ pressed }) => [styles.pickRow, selected && styles.pickRowOn, pressed && styles.pressed]}>
+      {children}
+      {selected ? <Ionicons name="checkmark" size={15} color={theme.color.primary} style={{ marginLeft: 'auto' }} /> : null}
+    </Pressable>
+  );
+}
 
 const servicePrice = (svc: Service, vType: string): number => {
   const tier = vType ? svc.pricingTiers?.find(t => t.vehicleType === vType) : undefined;
@@ -236,18 +261,12 @@ export default function NewCarWashJobScreen() {
   };
 
   if (loading) return <MilikLoader fullscreen />;
-  if (loadError) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ErrorState message={loadError} onRetry={loadRefs} />
-      </SafeAreaView>
-    );
-  }
+  if (loadError) return <Screen><ErrorState message={loadError} onRetry={loadRefs} /></Screen>;
 
   return (
     <>
-      <Stack.Screen options={{ title: 'New Job' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Stack.Screen options={{ title: 'New job' }} />
+      <Screen>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView
             contentContainerStyle={styles.scroll}
@@ -255,215 +274,198 @@ export default function NewCarWashJobScreen() {
             keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
           >
-            {/* ── Plate ── */}
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>VEHICLE <Text style={{ color: '#DC2626' }}>*</Text></Text>
-              <View style={styles.plateInputRow}>
-                <View style={styles.platePrefix}>
-                  <Text style={styles.platePrefixTxt}>KE</Text>
-                </View>
-                <TextInput
-                  style={styles.plateInput}
+            {/* ── Vehicle ── */}
+            <Section title="Vehicle">
+              <View style={styles.body}>
+                <TextField
+                  label="Plate number"
+                  required
+                  prefix="KE"
                   placeholder="KAA 123X"
-                  placeholderTextColor="#CBD5E1"
                   value={plate}
                   onChangeText={handlePlateChange}
                   autoCapitalize="characters"
                   autoCorrect={false}
                   maxLength={12}
                   returnKeyType="done"
+                  hint={lookingUp ? 'Looking up the customer…' : undefined}
+                  style={styles.plateInput}
                 />
-                {lookingUp && <ActivityIndicator size="small" color={CW} style={{ position: 'absolute', right: 14 }} />}
-              </View>
 
-              {known ? (
-                <View style={styles.customerFound}>
-                  <Ionicons name="person-circle" size={18} color="#065F46" />
-                  <View style={{ flex: 1 }}>
-                    {known.name  ? <Text style={styles.customerFoundName}>{known.name}</Text>   : null}
-                    {known.phone ? <Text style={styles.customerFoundPhone}>{known.phone}</Text> : null}
-                    {known.credit > 0 ? <Text style={styles.customerFoundPhone}>Credit on account: {fmtKES(known.credit)}</Text> : null}
-                    {known.rewards > 0 ? <Text style={styles.customerFoundPhone}>{known.rewards} loyalty reward{known.rewards > 1 ? 's' : ''} available</Text> : null}
-                  </View>
-                  <View style={styles.customerFoundBadge}>
-                    <Text style={styles.customerFoundBadgeTxt}>Known</Text>
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Vehicle type */}
-              <TouchableOpacity style={styles.pickerBtn} onPress={() => setShowVehiclePicker(v => !v)}>
-                <Ionicons name="car-outline" size={16} color={vehicleType ? CW : '#94A3B8'} />
-                <Text style={[styles.pickerBtnTxt, !!vehicleType && { color: '#0F172A' }]}>
-                  {vehicleType || 'Vehicle type (needed for tiered prices)'}
-                </Text>
-                <Ionicons name={showVehiclePicker ? 'chevron-up' : 'chevron-down'} size={16} color="#94A3B8" />
-              </TouchableOpacity>
-              {showVehiclePicker && (
-                <View style={styles.dropPanel}>
-                  {VEHICLE_TYPES.map(vt => {
-                    const sel = vehicleType === vt.label;
-                    return (
-                      <TouchableOpacity
-                        key={vt.label}
-                        style={[styles.dropItem, sel && styles.dropItemActive]}
-                        onPress={() => { setVehicleType(sel ? '' : vt.label); setShowVehiclePicker(false); }}
-                      >
-                        <Ionicons name={vt.icon as any} size={15} color={sel ? CW : '#64748B'} />
-                        <Text style={[styles.dropItemTxt, sel && { color: CW, fontWeight: '700' }]}>{vt.label}</Text>
-                        {sel && <Ionicons name="checkmark" size={14} color={CW} style={{ marginLeft: 'auto' }} />}
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-
-            {/* ── Customer (editable) ── */}
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>CUSTOMER</Text>
-              <View style={styles.row2}>
-                <TextInput
-                  style={[styles.input, { flex: 1 }]}
-                  placeholder="Name (optional)"
-                  placeholderTextColor="#94A3B8"
-                  value={customerName}
-                  onChangeText={t => { nameTouched.current = true; setCustomerName(t); }}
-                />
-                <TextInput
-                  style={[styles.input, { flex: 1 }]}
-                  placeholder="07XX..."
-                  placeholderTextColor="#94A3B8"
-                  value={customerPhone}
-                  onChangeText={t => { phoneTouched.current = true; setCustomerPhone(t); }}
-                  keyboardType="phone-pad"
-                />
-              </View>
-            </View>
-
-            {/* ── Services ── */}
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>SERVICES <Text style={{ color: '#DC2626' }}>*</Text></Text>
-
-              {services.length === 0 ? (
-                <Text style={styles.hint}>No active services are set up yet. Add them in Car Wash → Services on the web.</Text>
-              ) : (
-                <>
-                  <TouchableOpacity style={styles.pickerBtn} onPress={() => setShowServicePicker(v => !v)}>
-                    <Ionicons name="list-outline" size={16} color={chosen.length ? CW : '#94A3B8'} />
-                    <Text style={[styles.pickerBtnTxt, chosen.length > 0 && { color: '#0F172A' }]} numberOfLines={1}>
-                      {chosen.length > 0 ? chosen.map(s => s.name).join(', ') : 'Search services'}
-                    </Text>
-                    <Ionicons name={showServicePicker ? 'chevron-up' : 'chevron-down'} size={16} color="#94A3B8" />
-                  </TouchableOpacity>
-
-                  {showServicePicker && (
-                    <View style={styles.dropPanel}>
-                      <TextInput
-                        style={styles.svcSearchInput}
-                        placeholder="Search services"
-                        placeholderTextColor="#94A3B8"
-                        value={svcSearch}
-                        onChangeText={setSvcSearch}
-                        autoCorrect={false}
-                        autoFocus
-                      />
-                      <ScrollView style={styles.svcList} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
-                        {shownServices.length === 0 ? (
-                          <Text style={[styles.hint, { padding: 14 }]}>No service matches “{svcSearch}”.</Text>
-                        ) : shownServices.map(svc => {
-                          const sel = selectedSvcIds.has(svc._id);
-                          const tiered = hasTiers(svc);
-                          const tierHit = !!vehicleType && !!svc.pricingTiers?.some(t => t.vehicleType === vehicleType);
-                          return (
-                            <TouchableOpacity
-                              key={svc._id}
-                              style={[styles.dropItem, sel && styles.dropItemActive]}
-                              onPress={() => toggleService(svc._id)}
-                            >
-                              <View style={{ flex: 1 }}>
-                                <Text style={[styles.dropItemTxt, sel && { color: CW, fontWeight: '700' }]}>{svc.name}</Text>
-                                {tierHit ? <Text style={styles.tierBadge}>{vehicleType}</Text> : null}
-                              </View>
-                              <Text style={[styles.svcPriceInline, sel && { color: CW }]}>
-                                {tiered && !vehicleType ? 'By vehicle' : fmtKES(servicePrice(svc, vehicleType))}
-                              </Text>
-                              {sel && <Ionicons name="checkmark" size={14} color={CW} style={{ marginLeft: 10 }} />}
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </ScrollView>
+                {known ? (
+                  <View style={styles.known}>
+                    <Ionicons name="person-circle-outline" size={18} color={tones.success.fg} />
+                    <View style={{ flex: 1, gap: 1 }}>
+                      <Text style={styles.knownName}>{[known.name, known.phone].filter(Boolean).join(' · ') || 'Returning customer'}</Text>
+                      {known.credit > 0 ? <Text style={styles.knownSub}>Credit on account: {fmtKES(known.credit)}</Text> : null}
+                      {known.rewards > 0 ? <Text style={styles.knownSub}>{known.rewards} loyalty reward{known.rewards > 1 ? 's' : ''} available</Text> : null}
                     </View>
-                  )}
+                    <Text style={styles.knownTag}>Known</Text>
+                  </View>
+                ) : null}
 
-                  {/* Compact summary of what's actually chosen — the long list above is for picking, not reviewing */}
-                  {chosen.length > 0 ? (
-                    <View style={styles.selectedList}>
-                      {chosen.map(svc => {
-                        const tiered = hasTiers(svc);
+                <View style={{ gap: 6 }}>
+                  <FieldLabel label="Vehicle type" hint="Needed for tiered prices" />
+                  <PickerButton
+                    icon="car-outline"
+                    text={vehicleType || 'Choose vehicle type'}
+                    filled={!!vehicleType}
+                    open={showVehiclePicker}
+                    onPress={() => setShowVehiclePicker(v => !v)}
+                  />
+                  {showVehiclePicker ? (
+                    <View style={styles.panel}>
+                      {VEHICLE_TYPES.map(vt => {
+                        const sel = vehicleType === vt.label;
                         return (
-                          <View key={svc._id} style={styles.selectedRow}>
-                            <Text style={styles.selectedName} numberOfLines={1}>{svc.name}</Text>
-                            <Text style={styles.selectedPrice}>
-                              {tiered && !vehicleType ? 'Priced by vehicle' : fmtKES(servicePrice(svc, vehicleType))}
-                            </Text>
-                            <TouchableOpacity onPress={() => toggleService(svc._id)} hitSlop={8} accessibilityLabel={`Remove ${svc.name}`}>
-                              <Ionicons name="close-circle" size={18} color="#CBD5E1" />
-                            </TouchableOpacity>
-                          </View>
+                          <PickRow key={vt.label} selected={sel} onPress={() => { setVehicleType(sel ? '' : vt.label); setShowVehiclePicker(false); }}>
+                            <Ionicons name={vt.icon as any} size={15} color={sel ? theme.color.primary : theme.color.textMuted} />
+                            <Text style={[styles.pickTxt, sel && styles.pickTxtOn]}>{vt.label}</Text>
+                          </PickRow>
                         );
                       })}
                     </View>
-                  ) : (
-                    <Text style={styles.hint}>No services selected yet.</Text>
-                  )}
-                </>
-              )}
-            </View>
+                  ) : null}
+                </View>
+              </View>
+            </Section>
 
-            {/* ── Staff ── */}
-            {staffList.length > 0 && (
-              <View style={styles.section}>
-                <Text style={styles.sectionLabel}>STAFF (SHARE THE COMMISSION)</Text>
-                <TouchableOpacity style={styles.pickerBtn} onPress={() => setShowStaffPicker(v => !v)}>
-                  <Ionicons name="people-outline" size={16} color={selectedStaff.length ? CW : '#94A3B8'} />
-                  <Text style={[styles.pickerBtnTxt, selectedStaff.length > 0 && { color: '#0F172A' }]} numberOfLines={1}>
-                    {selectedStaff.length > 0
-                      ? staffList.filter(s => selectedStaff.includes(s._id)).map(s => s.name).join(', ')
-                      : 'Assign staff (optional)'}
-                  </Text>
-                  <Ionicons name={showStaffPicker ? 'chevron-up' : 'chevron-down'} size={16} color="#94A3B8" />
-                </TouchableOpacity>
-                {showStaffPicker && (
-                  <View style={styles.dropPanel}>
-                    {staffList.map(s => {
-                      const sel = selectedStaff.includes(s._id);
-                      return (
-                        <TouchableOpacity
-                          key={s._id}
-                          style={[styles.dropItem, sel && styles.dropItemActive]}
-                          onPress={() => toggleStaff(s._id)}
-                        >
-                          <View style={[styles.staffAvatar, sel && { backgroundColor: CW }]}>
-                            <Text style={[styles.staffAvatarTxt, sel && { color: '#fff' }]}>
-                              {s.name?.[0]?.toUpperCase() ?? '?'}
-                            </Text>
-                          </View>
-                          <Text style={[styles.dropItemTxt, sel && { color: CW, fontWeight: '700' }]}>{s.name}</Text>
-                          {sel && <Ionicons name="checkmark" size={14} color={CW} style={{ marginLeft: 'auto' }} />}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
+            {/* ── Customer ── */}
+            <Section title="Customer">
+              <View style={styles.body}>
+                <FieldRow>
+                  <TextField
+                    label="Name"
+                    placeholder="Optional"
+                    value={customerName}
+                    onChangeText={t => { nameTouched.current = true; setCustomerName(t); }}
+                  />
+                  <TextField
+                    label="Phone"
+                    placeholder="07XX XXX XXX"
+                    value={customerPhone}
+                    onChangeText={t => { phoneTouched.current = true; setCustomerPhone(t); }}
+                    keyboardType="phone-pad"
+                  />
+                </FieldRow>
+              </View>
+            </Section>
+
+            {/* ── Services ── */}
+            <Section title="Services">
+              <View style={styles.body}>
+                {services.length === 0 ? (
+                  <Text style={styles.hint}>No active services are set up yet. Add them in Car Wash → Services on the web.</Text>
+                ) : (
+                  <>
+                    <PickerButton
+                      icon="list-outline"
+                      text={chosen.length > 0 ? `${chosen.length} selected · add or remove` : 'Choose services'}
+                      filled={chosen.length > 0}
+                      open={showServicePicker}
+                      onPress={() => setShowServicePicker(v => !v)}
+                    />
+
+                    {showServicePicker ? (
+                      <View style={styles.panel}>
+                        <View style={styles.panelSearch}>
+                          <Ionicons name="search" size={15} color={theme.color.textFaint} />
+                          <TextInput
+                            style={styles.panelSearchInput}
+                            placeholder="Search services"
+                            placeholderTextColor={theme.color.placeholder}
+                            value={svcSearch}
+                            onChangeText={setSvcSearch}
+                            autoCorrect={false}
+                            autoFocus
+                          />
+                        </View>
+                        <ScrollView style={styles.panelList} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+                          {shownServices.length === 0 ? (
+                            <Text style={[styles.hint, { padding: space.md }]}>No service matches “{svcSearch}”.</Text>
+                          ) : shownServices.map(svc => {
+                            const sel = selectedSvcIds.has(svc._id);
+                            const tiered = hasTiers(svc);
+                            const tierHit = !!vehicleType && !!svc.pricingTiers?.some(t => t.vehicleType === vehicleType);
+                            return (
+                              <PickRow key={svc._id} selected={sel} onPress={() => toggleService(svc._id)}>
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                  <Text style={[styles.pickTxt, sel && styles.pickTxtOn]} numberOfLines={1}>{svc.name}</Text>
+                                  {tierHit ? <Text style={styles.pickSub}>{vehicleType} price</Text> : null}
+                                </View>
+                                <Text style={styles.pickPrice}>
+                                  {tiered && !vehicleType ? 'By vehicle' : fmtKES(servicePrice(svc, vehicleType))}
+                                </Text>
+                              </PickRow>
+                            );
+                          })}
+                        </ScrollView>
+                      </View>
+                    ) : null}
+
+                    {chosen.length > 0 ? (
+                      <View style={styles.chosen}>
+                        {chosen.map((svc, i) => {
+                          const tiered = hasTiers(svc);
+                          return (
+                            <View key={svc._id} style={[styles.chosenRow, i > 0 && styles.chosenDivider]}>
+                              <Text style={styles.chosenName} numberOfLines={1}>{svc.name}</Text>
+                              <Text style={styles.chosenPrice}>
+                                {tiered && !vehicleType ? 'Priced by vehicle' : fmtKES(servicePrice(svc, vehicleType))}
+                              </Text>
+                              <Pressable onPress={() => toggleService(svc._id)} hitSlop={10} accessibilityLabel={`Remove ${svc.name}`}>
+                                <Ionicons name="close" size={17} color={theme.color.textFaint} />
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ) : (
+                      <Text style={styles.hint}>No services selected yet.</Text>
+                    )}
+                  </>
                 )}
               </View>
-            )}
+            </Section>
+
+            {/* ── Staff ── */}
+            {staffList.length > 0 ? (
+              <Section title="Staff">
+                <View style={styles.body}>
+                  <PickerButton
+                    icon="people-outline"
+                    text={selectedStaff.length > 0
+                      ? staffList.filter(s => selectedStaff.includes(s._id)).map(s => s.name).join(', ')
+                      : 'Assign staff (optional)'}
+                    filled={selectedStaff.length > 0}
+                    open={showStaffPicker}
+                    onPress={() => setShowStaffPicker(v => !v)}
+                  />
+                  {showStaffPicker ? (
+                    <View style={styles.panel}>
+                      {staffList.map(s => {
+                        const sel = selectedStaff.includes(s._id);
+                        return (
+                          <PickRow key={s._id} selected={sel} onPress={() => toggleStaff(s._id)}>
+                            <View style={[styles.avatar, sel && styles.avatarOn]}>
+                              <Text style={[styles.avatarTxt, sel && styles.avatarTxtOn]}>{s.name?.[0]?.toUpperCase() ?? '?'}</Text>
+                            </View>
+                            <Text style={[styles.pickTxt, sel && styles.pickTxtOn]}>{s.name}</Text>
+                          </PickRow>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                  <Text style={styles.hint}>Assigned staff share the commission. Up to {MAX_STAFF}.</Text>
+                </View>
+              </Section>
+            ) : null}
 
             {/* ── Discount ── */}
-            {gross > 0 && (
-              <View style={styles.section}>
-                <View style={styles.discountRow}>
-                  <Text style={styles.sectionLabel}>DISCOUNT</Text>
+            {gross > 0 ? (
+              <Section
+                title="Discount"
+                right={
                   <Switch
                     value={discountOn && discountEligible}
                     disabled={!discountEligible}
@@ -471,158 +473,104 @@ export default function NewCarWashJobScreen() {
                       setDiscountOn(on);
                       if (on && discountCfg.maxPct > 0 && !discount) setDiscount(String(discountMax));
                     }}
-                    trackColor={{ true: CW }}
+                    trackColor={{ true: theme.color.primary }}
+                    accessibilityLabel="Apply a discount"
                   />
-                </View>
+                }
+              >
                 {!discountEligible ? (
-                  <Text style={styles.hint}>Discounts are only allowed on jobs above {fmtKES(discountCfg.minPrice)}.</Text>
+                  <Text style={[styles.hint, styles.bodyPad]}>Discounts are only allowed on jobs above {fmtKES(discountCfg.minPrice)}.</Text>
                 ) : discountOn ? (
-                  <>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Amount (KES)"
-                      placeholderTextColor="#94A3B8"
+                  <View style={styles.body}>
+                    <TextField
+                      label="Discount amount"
+                      prefix="KES"
+                      placeholder="0.00"
                       value={discount}
                       onChangeText={t => setDiscount(cleanDecimal(t))}
                       keyboardType="decimal-pad"
+                      hint={discountCfg.maxPct > 0 ? `At most ${discountCfg.maxPct}% of the price (${fmtKES(discountMax)}).` : undefined}
                     />
-                    {discountCfg.maxPct > 0 ? <Text style={styles.hint}>At most {discountCfg.maxPct}% of the price ({fmtKES(discountMax)}).</Text> : null}
-                  </>
-                ) : null}
-              </View>
-            )}
+                  </View>
+                ) : (
+                  <Text style={[styles.hint, styles.bodyPad]}>Switch on to take an amount off this job.</Text>
+                )}
+              </Section>
+            ) : null}
 
             {/* ── Notes ── */}
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>NOTES <Text style={{ fontSize: 10, color: '#94A3B8', fontWeight: '400' }}>(OPTIONAL)</Text></Text>
-              <TextInput
-                style={[styles.input, styles.textarea]}
-                placeholder="Special instructions..."
-                placeholderTextColor="#94A3B8"
-                value={notes}
-                onChangeText={setNotes}
-                multiline
-                numberOfLines={3}
-                textAlignVertical="top"
-              />
-            </View>
+            <Section title="Notes">
+              <View style={styles.body}>
+                <TextField placeholder="Special instructions (optional)" value={notes} onChangeText={setNotes} multiline />
+              </View>
+            </Section>
           </ScrollView>
 
-          {/* ── Fixed footer ── */}
-          <View style={styles.footer}>
-            {chosen.length > 0 && (
-              <>
-                <View style={styles.footerTotalRow}>
-                  <Text style={styles.footerTotalLabel}>{chosen.length} service{chosen.length > 1 ? 's' : ''}{discountNum > 0 ? ` · discount ${fmtKES(discountNum)}` : ''}</Text>
-                  <Text style={styles.footerTotalAmt}>{needsVehicleType.length ? 'Pick vehicle type' : fmtKES(net)}</Text>
-                </View>
-                {vat > 0 && !needsVehicleType.length ? <Text style={styles.vat}>includes VAT of {fmtKES(vat)}</Text> : null}
-              </>
-            )}
-            <TouchableOpacity
-              style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
-              onPress={handleSubmit}
-              disabled={submitting}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <>
-                  <Ionicons name="car" size={18} color="#fff" />
-                  <Text style={styles.submitTxt}>Create Job</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
+          {chosen.length > 0 ? (
+            <View style={styles.totals}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.totalsLabel} numberOfLines={1}>
+                  {chosen.length} service{chosen.length > 1 ? 's' : ''}{discountNum > 0 ? ` · discount ${fmtKES(discountNum)}` : ''}
+                </Text>
+                {vat > 0 && !needsVehicleType.length ? <Text style={styles.totalsVat}>Includes VAT of {fmtKES(vat)}</Text> : null}
+              </View>
+              <Text style={styles.totalsAmt}>{needsVehicleType.length ? 'Pick vehicle type' : fmtKES(net)}</Text>
+            </View>
+          ) : null}
+          <FormFooter>
+            <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+            <Button title="Create job" icon="car-outline" flex loading={submitting} onPress={handleSubmit} />
+          </FormFooter>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#F8FAFC' },
-  scroll: { padding: 16, gap: 20, paddingBottom: 16 },
+  scroll:  { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:    { paddingVertical: space.md, gap: space.md },
+  bodyPad: { paddingVertical: space.md },
+  hint:    { fontSize: 12, color: color.textMuted, lineHeight: 17 },
+  pressed: { backgroundColor: color.pressed },
 
-  section:      { gap: 8 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  hint:         { fontSize: 12, color: '#64748B', lineHeight: 17 },
-  discountRow:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  plateInput: { fontSize: 19, fontWeight: '800', letterSpacing: 1, color: color.text },
 
-  plateInputRow: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1.5, borderColor: '#E2E8F0', overflow: 'hidden',
-  },
-  platePrefix:    { backgroundColor: CW, paddingHorizontal: 14, paddingVertical: 15, alignItems: 'center' },
-  platePrefixTxt: { fontSize: 13, fontWeight: '800', color: 'rgba(255,255,255,0.7)' },
-  plateInput:     { flex: 1, fontSize: 20, fontWeight: '900', color: CW, paddingHorizontal: 14, paddingVertical: 14, letterSpacing: 1 },
+  known:     { flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.md, borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth, borderColor: tones.success.border, backgroundColor: tones.success.bg },
+  knownName: { fontSize: 13.5, fontWeight: '700', color: tones.success.fg },
+  knownSub:  { fontSize: 12, color: tones.success.fg },
+  knownTag:  { fontSize: 10.5, fontWeight: '800', color: tones.success.fg, letterSpacing: 0.4 },
 
-  customerFound: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#ECFDF5', borderRadius: 12,
-    borderWidth: 1, borderColor: '#6EE7B7', padding: 12,
-  },
-  customerFoundName:  { fontSize: 14, fontWeight: '700', color: '#065F46' },
-  customerFoundPhone: { fontSize: 12, color: '#059669' },
-  customerFoundBadge: { marginLeft: 'auto', backgroundColor: '#065F46', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
-  customerFoundBadgeTxt: { fontSize: 10, fontWeight: '800', color: '#fff' },
+  picker:          { flexDirection: 'row', alignItems: 'center', gap: space.sm, height: theme.control.height, paddingHorizontal: space.md, borderWidth: 1, borderColor: color.border, borderRadius: radius.sm, backgroundColor: color.surface },
+  pickerOpen:      { borderColor: color.primary },
+  pickerTxt:       { flex: 1, fontSize: 14.5, color: color.placeholder },
+  pickerTxtFilled: { color: color.text, fontWeight: '500' },
 
-  pickerBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#fff', borderRadius: 12,
-    borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 14, paddingVertical: 13,
-  },
-  pickerBtnTxt: { flex: 1, fontSize: 14, color: '#94A3B8', fontWeight: '500' },
+  panel:            { borderWidth: StyleSheet.hairlineWidth, borderColor: color.border, borderRadius: radius.sm, overflow: 'hidden', backgroundColor: color.surface },
+  panelSearch:      { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md, height: 42, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border, backgroundColor: color.surfaceAlt },
+  panelSearchInput: { flex: 1, fontSize: 14, color: color.text, paddingVertical: 0 },
+  panelList:        { maxHeight: 280 },
+  pickRow:          { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md, minHeight: 44, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider },
+  pickRowOn:        { backgroundColor: color.primaryTint },
+  pickTxt:          { fontSize: 14, color: color.text },
+  pickTxtOn:        { color: color.primary, fontWeight: '700' },
+  pickSub:          { fontSize: 11, color: color.primary, fontWeight: '600', marginTop: 1 },
+  pickPrice:        { fontSize: 12.5, fontWeight: '700', color: color.textSecondary, fontVariant: ['tabular-nums'] },
 
-  dropPanel: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', overflow: 'hidden' },
-  dropItem: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingHorizontal: 14, paddingVertical: 12,
-    borderBottomWidth: 1, borderBottomColor: '#F1F5F9',
-  },
-  dropItemActive: { backgroundColor: CWL },
-  dropItemTxt:    { fontSize: 14, color: '#0F172A' },
+  chosen:        { borderWidth: StyleSheet.hairlineWidth, borderColor: color.border, borderRadius: radius.sm },
+  chosenRow:     { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md, paddingVertical: 10 },
+  chosenDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  chosenName:    { flex: 1, fontSize: 13.5, fontWeight: '600', color: color.text },
+  chosenPrice:   { fontSize: 13.5, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
 
-  input: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 14, paddingVertical: 13, fontSize: 14, color: '#0F172A' },
-  textarea:    { minHeight: 90, paddingTop: 13 },
-  row2:        { flexDirection: 'row', gap: 10 },
+  avatar:      { width: 28, height: 28, borderRadius: radius.sm, backgroundColor: color.surfaceAlt, borderWidth: StyleSheet.hairlineWidth, borderColor: color.border, alignItems: 'center', justifyContent: 'center' },
+  avatarOn:    { backgroundColor: color.primary, borderColor: color.primary },
+  avatarTxt:   { fontSize: 12, fontWeight: '800', color: color.textSecondary },
+  avatarTxtOn: { color: color.textInverse },
 
-  svcSearchInput: {
-    paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: '#0F172A',
-    borderBottomWidth: 1, borderBottomColor: '#F1F5F9',
-  },
-  svcList: { maxHeight: 280 },
-  svcPriceInline: { fontSize: 12, fontWeight: '800', color: '#64748B' },
-  tierBadge: { fontSize: 9, color: CW, fontWeight: '700', marginTop: 2 },
-
-  selectedList: { gap: 6 },
-  selectedRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: CWL, borderRadius: 10,
-    borderWidth: 1, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 10,
-  },
-  selectedName:  { flex: 1, fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  selectedPrice: { fontSize: 13, fontWeight: '800', color: CW },
-
-  staffAvatar: {
-    width: 28, height: 28, borderRadius: 14,
-    backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center',
-  },
-  staffAvatarTxt: { fontSize: 12, fontWeight: '800', color: '#475569' },
-
-  footer: {
-    borderTopWidth: 1, borderTopColor: '#E2E8F0',
-    backgroundColor: '#fff', padding: 16, gap: 10,
-  },
-  footerTotalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  footerTotalLabel: { fontSize: 13, fontWeight: '600', color: '#64748B', flex: 1 },
-  footerTotalAmt:   { fontSize: 16, fontWeight: '900', color: CW },
-  vat:              { fontSize: 11, color: '#94A3B8', marginTop: -6 },
-  submitBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    backgroundColor: CW, borderRadius: 14, paddingVertical: 15,
-  },
-  submitTxt: { fontSize: 16, fontWeight: '800', color: '#fff' },
+  totals:      { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingTop: space.md, backgroundColor: color.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.border },
+  totalsLabel: { fontSize: 12.5, fontWeight: '600', color: color.textMuted },
+  totalsVat:   { fontSize: 11, color: color.textFaint, marginTop: 1 },
+  totalsAmt:   { fontSize: 17, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
 });

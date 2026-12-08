@@ -205,6 +205,14 @@ const MENU_PERMISSION_MAP = {
   "sale-agent-perf":      { resource: "sale-agents",          action: "view", moduleKey: "propertySale" },
   "sale-settings":        { resource: "companySettings",      action: "view", moduleKey: "propertySale" },
   "sale-comm-templates":  { resource: "companySettings",      action: "view", moduleKey: "propertySale" },
+  "legal-dashboard":      { resource: "legalReports",         action: "view", moduleKey: "legal" },
+  "legal-matters":        { resource: "legalMatters",         action: "view", moduleKey: "legal" },
+  "legal-matter-new":     { resource: "legalMatters",         action: "create", moduleKey: "legal" },
+  "legal-conflicts":      { resource: "legalConflicts",       action: "view", moduleKey: "legal" },
+  "legal-conflict-run":   { resource: "legalConflicts",       action: "run", moduleKey: "legal" },
+  "legal-clients":        { resource: "clientRecords",        action: "view", moduleKey: "clients" },
+  "legal-client-add":     { resource: "clientRecords",        action: "create", moduleKey: "clients" },
+  "legal-settings":       { resource: "legalSettings",        action: "view", moduleKey: "legal" },
 };
 
 const filterMenuByPermissions = (items = [], currentUser = {}, activeCompany = null) =>
@@ -453,8 +461,9 @@ const ALL_HELP_MODULES = [
   { label: "Human Resources",     icon: FaUsers,      path: "/hr/dashboard",       moduleKey: "hr" },
   { label: "Car Wash",            icon: FaCar,        path: "/carwash/dashboard",  moduleKey: "carwash" },
   { label: "Property Sales",      icon: FaKey,        path: "/sale/dashboard",     moduleKey: "propertySale" },
-  { label: "Inventory & POS",     icon: FaHandshake,  path: "/inventory/dashboard",moduleKey: "inventory" },
+  { label: "Inventory",           icon: FaHandshake,  path: "/inventory/dashboard",moduleKey: "inventory" },
   { label: "Contract Management", icon: FaFileContract, path: "/clients/dashboard", moduleKey: "clients" },
+  { label: "Legal",               icon: FaBalanceScale, path: "/legal/dashboard",   moduleKey: "legal" },
 ];
 
 const HELP_RESOURCES = [
@@ -742,6 +751,7 @@ const TopToolbar = React.memo(({
   const isHumanResourceWorkspace  = effectiveMenuWorkspace === WORKSPACE_IDS.HUMAN_RESOURCE;
   const isCommunicationsWorkspace = effectiveMenuWorkspace === WORKSPACE_IDS.COMMUNICATIONS;
   const isClientsWorkspace        = effectiveMenuWorkspace === WORKSPACE_IDS.CLIENTS;
+  const isLegalWorkspace          = effectiveMenuWorkspace === WORKSPACE_IDS.LEGAL;
 
   const routeConfig = useMemo(() => {
     if (isSystemAdminWorkspace) {
@@ -924,6 +934,22 @@ const TopToolbar = React.memo(({
       };
     }
 
+    if (isLegalWorkspace) {
+      return {
+        "legal-dashboard":  "/legal/dashboard",
+        "legal-matters":    "/legal/matters",
+        "legal-matter-new": "/legal/matters/new",
+        "legal-conflicts":  "/legal/conflicts",
+        "legal-conflict-run": "/legal/conflicts/new",
+        "legal-clients":    "/legal/clients",
+        "legal-client-add": "/legal/clients/new",
+        "legal-settings":   "/legal/settings",
+        documentation: "/help/documentation",
+        support: "/help/support",
+        about: "/help/about",
+      };
+    }
+
     if (isHumanResourceWorkspace) {
       return {
         // Employees — Phase 1 (live)
@@ -1077,7 +1103,7 @@ const TopToolbar = React.memo(({
       support: "/help/support",
       about: "/help/about",
     };
-  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace]);
+  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isLegalWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace]);
 
   const mainMenuItems = useMemo(() => {
     if (isSystemAdminWorkspace) {
@@ -1411,6 +1437,56 @@ const TopToolbar = React.memo(({
         },
       ];
       return filterMenuByPermissions(clientsItems, currentUser, activeCompanyContext);
+    }
+
+    // Milik Legal: each menu entry appears as its screen is built (matters, diary, time, fee notes, trust).
+    if (isLegalWorkspace) {
+      const legalItems = [
+        {
+          id: "legal-overview",
+          label: "Overview",
+          icon: FaChartBar,
+          submenu: [
+            { id: "legal-dashboard", label: "Dashboard", icon: FaChartBar },
+          ],
+        },
+        {
+          id: "legal-matters-group",
+          label: "Matters",
+          icon: FaGavel,
+          submenu: [
+            { id: "legal-matters",    label: "All Matters", icon: FaGavel },
+            { id: "legal-matter-new", label: "New Matter",  icon: FaPlus },
+          ],
+        },
+        {
+          id: "legal-conflicts-group",
+          label: "Conflict Checks",
+          icon: FaShieldAlt,
+          submenu: [
+            { id: "legal-conflicts",    label: "Register",  icon: FaShieldAlt },
+            { id: "legal-conflict-run", label: "Run Check", icon: FaPlus },
+          ],
+        },
+        {
+          id: "legal-clients-group",
+          label: "Clients",
+          icon: FaUsers,
+          submenu: [
+            { id: "legal-clients",    label: "All Clients", icon: FaUsers },
+            { id: "legal-client-add", label: "Add Client",  icon: FaUserPlus },
+          ],
+        },
+        {
+          id: "legal-setup",
+          label: "Settings",
+          icon: FaCog,
+          submenu: [
+            { id: "legal-settings", label: "Legal Settings", icon: FaCog },
+          ],
+        },
+      ];
+      return filterMenuByPermissions(legalItems, currentUser, activeCompanyContext);
     }
 
     if (isHumanResourceWorkspace) {
@@ -1953,10 +2029,10 @@ const TopToolbar = React.memo(({
       });
 
     return filterMenuByPermissions(items, currentUser, activeCompanyContext);
-  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace, termTenant, termTenants, termUnit, termUnits, termProperty, termProperties, termLandlord, termLandlords, termRent, termLease, saleT, saleUsesProjects, saleUsesOwners, saleUsesAdvocates]);
+  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isLegalWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace, termTenant, termTenants, termUnit, termUnits, termProperty, termProperties, termLandlord, termLandlords, termRent, termLease, saleT, saleUsesProjects, saleUsesOwners, saleUsesAdvocates]);
 
   const nestedSubmenus = useMemo(() => {
-    if (isSystemAdminWorkspace || isCompanySetupWorkspace || isAccountsWorkspace || isCarWashWorkspace || isClientsWorkspace || isPropertySaleWorkspace || isHumanResourceWorkspace || isCommunicationsWorkspace) {
+    if (isSystemAdminWorkspace || isCompanySetupWorkspace || isAccountsWorkspace || isCarWashWorkspace || isClientsWorkspace || isLegalWorkspace || isPropertySaleWorkspace || isHumanResourceWorkspace || isCommunicationsWorkspace) {
       return {};
     }
 
@@ -2024,7 +2100,7 @@ const TopToolbar = React.memo(({
     });
 
     return submenus;
-  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace, termTenant, termLandlord, termRent, termLease, termProperty]);
+  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isLegalWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace, termTenant, termLandlord, termRent, termLease, termProperty]);
 
   const handleMenuItemClick = useCallback((menuId) => {
     const route = routeConfig[menuId];
@@ -2261,7 +2337,7 @@ const TopToolbar = React.memo(({
           </button>
         </div>
         )}
-        {!isAccountsWorkspace && !isCarWashWorkspace && !isClientsWorkspace && !isPropertySaleWorkspace && !isHumanResourceWorkspace && !isCommunicationsWorkspace && !isInventoryWorkspace && !isCompanySetupWorkspace && !isSystemAdminWorkspace && (
+        {!isAccountsWorkspace && !isCarWashWorkspace && !isClientsWorkspace && !isLegalWorkspace && !isPropertySaleWorkspace && !isHumanResourceWorkspace && !isCommunicationsWorkspace && !isInventoryWorkspace && !isCompanySetupWorkspace && !isSystemAdminWorkspace && (
         <div className="flex items-center space-x-1 px-1.5 py-0 text-[11px]">
           <button
             onClick={() => navigate("/tenant/new")}

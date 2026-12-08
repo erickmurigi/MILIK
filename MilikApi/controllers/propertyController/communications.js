@@ -17,8 +17,33 @@ import {
   sendManualMessage,
 } from '../../services/communicationService.js';
 import SmsLog from '../../models/SmsLog.js';
+import Tenant from '../../models/Tenant.js';
+import TenantInvoice from '../../models/TenantInvoice.js';
+import RentPayment from '../../models/RentPayment.js';
+import MeterReading from '../../models/MeterReading.js';
+import ProcessedStatement from '../../models/ProcessedStatement.js';
+import PaymentVoucher from '../../models/PaymentVoucher.js';
 import { parsePagination } from '../../utils/pagination.js';
 import { enqueueJob, registerJob, jobStatusHandler } from '../../services/jobQueue.js';
+import { filterRecordIdsInScope } from '../../utils/propertyScope.js';
+
+// Property-level access: a user limited to selected properties only messages tenants/landlords (and
+// documents) on those properties — anything else in recordIds is dropped before preview/send.
+const PMS_RECIPIENT_MODELS = {
+  tenant_bulk: Tenant,
+  landlord_bulk: 'landlord',
+  processed_statement: ProcessedStatement,
+  management_fee_invoice: ProcessedStatement,
+  receipt: RentPayment,
+  invoice: TenantInvoice,
+  penalty_invoice: TenantInvoice,
+  meter_reading: MeterReading,
+  landlord_payment: PaymentVoucher,
+};
+const scopeRecipientIds = async (req, contextType, recordIds) => {
+  const Model = PMS_RECIPIENT_MODELS[contextType];
+  return Model ? filterRecordIdsInScope(req, Model, recordIds) : recordIds;
+};
 
 // Bulk sends run as a background job. attempts: 1 and no re-run on stall: a retry would re-send to
 // recipients who already got the message. Per-recipient outcomes land in the communication logs.
@@ -86,7 +111,7 @@ export const previewCommunicationController = async (req, res, next) => {
     const channel = String(req.body?.channel || '').trim().toLowerCase();
     const templateKey = String(req.body?.templateKey || '').trim();
     const profileId = String(req.body?.profileId || '').trim();
-    const recordIds = Array.isArray(req.body?.recordIds) ? req.body.recordIds : [];
+    const recordIds = await scopeRecipientIds(req, contextType, Array.isArray(req.body?.recordIds) ? req.body.recordIds : []);
 
     if (!businessId) {
       return next(createError(400, 'Business is required before previewing communication.'));
@@ -129,7 +154,7 @@ export const sendCommunicationController = async (req, res, next) => {
     const channel = String(req.body?.channel || '').trim().toLowerCase();
     const templateKey = String(req.body?.templateKey || '').trim();
     const profileId = String(req.body?.profileId || '').trim();
-    const recordIds = Array.isArray(req.body?.recordIds) ? req.body.recordIds : [];
+    const recordIds = await scopeRecipientIds(req, contextType, Array.isArray(req.body?.recordIds) ? req.body.recordIds : []);
 
     if (!businessId) {
       return next(createError(400, 'Business is required before sending communication.'));

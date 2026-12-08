@@ -3,6 +3,7 @@ import { useEntityCache } from "../../hooks/useEntityCache";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { selectAllProperties } from "../../redux/selectors";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 import { toast } from "react-toastify";
 import {
   FaArrowDown,
@@ -195,6 +196,7 @@ const PettyCash = () => {
 
   const canCreate  = hasCompanyPermission(currentUser, currentCompany, "pettyCash", "create", "accounts");
   const canApprove = hasCompanyPermission(currentUser, currentCompany, "pettyCash", "approve", "accounts");
+  const approvalBlock = useApprovalGuard();
 
   const businessId = currentCompany?._id;
 
@@ -483,9 +485,10 @@ const PettyCash = () => {
       {row.kind === "replenishment" && row.status === "pending" && canApprove && (
         <>
           <button
-            disabled={submitting}
+            disabled={submitting || !!approvalBlock(row.requestedBy, "petty cash top-up")}
+            title={approvalBlock(row.requestedBy, "petty cash top-up") || undefined}
             onClick={() => handleApproveReplenishment(row._id)}
-            className="rounded px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+            className="rounded px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Approve
           </button>
@@ -508,7 +511,7 @@ const PettyCash = () => {
         </button>
       )}
     </div>
-  ), [selectedAccount, currentCompany, currentUser, canApprove, submitting, handleApproveReplenishment, handlePostReplenishment]);
+  ), [selectedAccount, currentCompany, currentUser, canApprove, submitting, handleApproveReplenishment, handlePostReplenishment, approvalBlock]);
 
   return (
     <DashboardLayout lockContentScroll>

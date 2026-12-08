@@ -2,15 +2,16 @@
 // landlord-payment/recovery actions taken against them — kept in one place so the list and detail
 // screens can't drift into inconsistent status/payment-method vocabulary.
 
-export type StatusCfg = { bg: string; color: string; label: string };
+export type { StatusCfg } from './theme';
+import { statusCfg, type StatusCfg } from './theme';
 
 // Mirrors ProcessedStatementSchema.status in MilikApi/models/ProcessedStatement.js exactly.
 export const STATEMENT_STATUS_CFG: Record<string, StatusCfg> = {
-  unpaid:    { bg: '#FEE2E2', color: '#DC2626', label: 'Unpaid'    },
-  part_paid: { bg: '#FEF3C7', color: '#D97706', label: 'Part Paid' },
-  paid:      { bg: '#D1FAE5', color: '#065F46', label: 'Paid'      },
-  processed: { bg: '#F1F5F9', color: '#64748B', label: 'Processed' },
-  reversed:  { bg: '#F1F5F9', color: '#94A3B8', label: 'Reversed'  },
+  unpaid:    statusCfg('danger', 'Unpaid'),
+  part_paid: statusCfg('warning', 'Part Paid'),
+  paid:      statusCfg('success', 'Paid'),
+  processed: statusCfg('neutral', 'Processed'),
+  reversed:  statusCfg('neutral', 'Reversed'),
 };
 
 // Mirrors the `tab` query param handled by getStatementsByBusiness

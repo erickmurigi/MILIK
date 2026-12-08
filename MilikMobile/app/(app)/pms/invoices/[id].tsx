@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, ActivityIndicator,
-  RefreshControl, TouchableOpacity, Alert,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl, Alert } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import {
+  Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ActionBar, Button, Notice, ErrorState, theme,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
 import { invoiceStatusOf, INVOICE_STATUS_LABEL, INVOICE_CATEGORY_LABEL, rowsOf } from '../../../../utils/pmsBilling';
 import { sharePdf, printPdf } from '../../../../utils/pdfActions';
@@ -55,20 +52,13 @@ type InvoiceDetail = {
   receiptApplications?: ReceiptApplication[];
 };
 
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  pending:        { bg: Colors.dangerLight,  text: Colors.danger   },
-  partially_paid: { bg: Colors.warningLight, text: Colors.warning  },
-  paid:           { bg: Colors.successLight, text: Colors.success  },
-  cancelled:      { bg: Colors.borderLight,  text: Colors.textMuted },
-  reversed:       { bg: Colors.borderLight,  text: Colors.textMuted },
+const STATUS_TONE: Record<string, Tone> = {
+  pending:        'danger',
+  partially_paid: 'warning',
+  paid:           'success',
+  cancelled:      'neutral',
+  reversed:       'neutral',
 };
-
-const Row = ({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) => (
-  <View style={styles.row}>
-    <Text style={styles.rowLabel}>{label}</Text>
-    <Text style={[styles.rowValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
-  </View>
-);
 
 // Server list rows -> the flat shape this screen renders.
 const fromServer = (raw: Record<string, any>): InvoiceDetail => {
@@ -213,24 +203,23 @@ export default function InvoiceDetailScreen() {
 
   if (loading && !invoice) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: p.invoiceNumber || 'Invoice' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (!invoice) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Invoice' }} />
-        <ListErrorState message={error ?? 'Invoice not found'} onRetry={() => { setLoading(true); loadAll(); }} />
-      </SafeAreaView>
+        <ErrorState message={error ?? 'Invoice not found'} onRetry={() => { setLoading(true); loadAll(); }} />
+      </Screen>
     );
   }
 
   const st          = invoiceStatusOf(invoice);
-  const sc          = STATUS_COLORS[st] ?? STATUS_COLORS.pending;
   const total       = Number(invoice.adjustedAmount ?? invoice.amount ?? 0);
   const isVoided    = st === 'reversed' || st === 'cancelled';
   const hasOutstanding = invoice.outstanding != null;
@@ -246,288 +235,139 @@ export default function InvoiceDetailScreen() {
   const creditNotes = Number(invoice.creditNoteTotal ?? 0);
   const debitNotes  = Number(invoice.debitNoteTotal ?? 0);
 
+  const showAdjust  = creditNotes > 0.009 || debitNotes > 0.009;
+
   return (
     <>
       <Stack.Screen options={{ title: invoice.invoiceNumber ?? 'Invoice' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => { setRefreshing(true); loadAll(); }}
-              tintColor={Colors.primary}
+              tintColor={theme.color.primary}
             />
           }
         >
-          {isVoided && (
-            <View style={styles.voidedBanner}>
-              <Ionicons name="ban-outline" size={15} color={Colors.textMuted} />
-              <Text style={styles.voidedText}>This invoice has been {st}</Text>
-            </View>
-          )}
+          {isVoided ? <Notice tone="neutral" icon="ban-outline" text={`This invoice has been ${st}.`} /> : null}
+          {stale ? <Notice tone="warning" icon="cloud-offline-outline" text="Could not refresh. Showing the details saved from the list." /> : null}
 
-          {stale && (
-            <View style={styles.staleBanner}>
-              <Ionicons name="cloud-offline-outline" size={15} color={Colors.warning} />
-              <Text style={styles.staleText}>Could not refresh. Showing the details saved from the list.</Text>
-            </View>
-          )}
-
-          {/* Hero */}
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={styles.invoiceNum}>{invoice.invoiceNumber || '—'}</Text>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  disabled={!invoice.tenantId}
-                  onPress={() => invoice.tenantId && router.push(`/pms/tenants/${invoice.tenantId}` as never)}
-                >
-                  <Text style={styles.tenantName}>{invoice.tenantName || 'Unknown Tenant'}</Text>
-                </TouchableOpacity>
-                {(invoice.unit || invoice.property) ? (
-                  <Text style={styles.meta}>{[invoice.unit, invoice.property].filter(Boolean).join(' · ')}</Text>
-                ) : null}
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 6 }}>
-                <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-                  <Text style={[styles.badgeText, { color: sc.text }]}>
-                    {(INVOICE_STATUS_LABEL[st] ?? st).toUpperCase()}
-                  </Text>
-                </View>
-                <Text style={styles.amount}>KES {fmtMoney(total)}</Text>
-              </View>
-            </View>
-          </View>
+          <SummaryHeader
+            overline={invoice.invoiceNumber || undefined}
+            title={invoice.tenantName || 'Unknown tenant'}
+            subtitle={[invoice.unit, invoice.property].filter(Boolean).join(' · ') || undefined}
+            status={st}
+            statusTone={STATUS_TONE[st] ?? 'danger'}
+            amount={`KES ${fmtMoney(total)}`}
+            amountCaption={!isVoided && outstanding > 0.009 ? `Outstanding KES ${fmtMoney(outstanding)}` : undefined}
+            meta={[
+              { icon: 'pricetag-outline', text: INVOICE_CATEGORY_LABEL[invoice.category ?? ''] ?? invoice.category },
+              { icon: 'calendar-outline', text: invoice.dueDate ? `Due ${fmtDate(invoice.dueDate)}` : null },
+            ]}
+          />
 
           <View style={styles.pdfRow}>
-            <TouchableOpacity
-              style={[styles.pdfBtn, pdfBusy === 'share' && { opacity: 0.6 }]}
-              onPress={onShare}
-              disabled={!!pdfBusy}
-              activeOpacity={0.85}
-            >
-              {pdfBusy === 'share'
-                ? <ActivityIndicator size="small" color={Colors.primary} />
-                : <Ionicons name="share-outline" size={16} color={Colors.primary} />}
-              <Text style={styles.pdfBtnText}>Share</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.pdfBtn, pdfBusy === 'print' && { opacity: 0.6 }]}
-              onPress={onPrint}
-              disabled={!!pdfBusy}
-              activeOpacity={0.85}
-            >
-              {pdfBusy === 'print'
-                ? <ActivityIndicator size="small" color={Colors.primary} />
-                : <Ionicons name="print-outline" size={16} color={Colors.primary} />}
-              <Text style={styles.pdfBtnText}>Print</Text>
-            </TouchableOpacity>
+            <Button title="Share" icon="share-outline" variant="outline" compact flex loading={pdfBusy === 'share'} disabled={!!pdfBusy} onPress={onShare} />
+            <Button title="Print" icon="print-outline" variant="outline" compact flex loading={pdfBusy === 'print'} disabled={!!pdfBusy} onPress={onPrint} />
           </View>
 
-          {/* Financial details */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>INVOICE DETAILS</Text>
-            <Row label="Category"     value={INVOICE_CATEGORY_LABEL[invoice.category ?? ''] ?? invoice.category ?? '—'} />
-            <Row label="Invoice Date" value={fmtDate(invoice.invoiceDate)} />
+          <Section title="Invoice details">
+            <KeyValue
+              label="Tenant"
+              value={invoice.tenantName || 'Unknown tenant'}
+              onPress={invoice.tenantId ? () => router.push(`/pms/tenants/${invoice.tenantId}` as never) : undefined}
+            />
+            <KeyValue label="Status" value={INVOICE_STATUS_LABEL[st] ?? st} />
+            <KeyValue label="Category" value={INVOICE_CATEGORY_LABEL[invoice.category ?? ''] ?? invoice.category ?? '—'} />
+            <KeyValue label="Invoice date" value={fmtDate(invoice.invoiceDate)} />
             {invoice.bookingDate && fmtDate(invoice.bookingDate) !== fmtDate(invoice.invoiceDate)
-              ? <Row label="Booking Date" value={fmtDate(invoice.bookingDate)} /> : null}
-            {invoice.dueDate ? <Row label="Due Date" value={fmtDate(invoice.dueDate)} /> : null}
-            <View style={styles.divider} />
-            {creditNotes > 0.009 || debitNotes > 0.009 ? (
-              <>
-                <Row label="Original Amount" value={`KES ${fmtMoney(invoice.amount)}`} />
-                {creditNotes > 0.009 ? <Row label="Credit Notes" value={`− KES ${fmtMoney(creditNotes)}`} valueColor={Colors.success} /> : null}
-                {debitNotes > 0.009 ? <Row label="Debit Notes" value={`+ KES ${fmtMoney(debitNotes)}`} valueColor={Colors.danger} /> : null}
-              </>
-            ) : null}
-            <Row label="Total Charged" value={`KES ${fmtMoney(total)}`} />
-            <Row label="Amount Paid" value={`KES ${fmtMoney(paid)}`} valueColor={Colors.success} />
-            <Row
+              ? <KeyValue label="Booking date" value={fmtDate(invoice.bookingDate)} /> : null}
+            <KeyValue label="Due date" value={invoice.dueDate ? fmtDate(invoice.dueDate) : ''} last={!invoice.description} />
+            {invoice.description ? <KeyValue label="Description" value={invoice.description} last /> : null}
+          </Section>
+
+          <Section title="Amounts">
+            {showAdjust ? <KeyValue label="Original amount" value={`KES ${fmtMoney(invoice.amount)}`} /> : null}
+            {creditNotes > 0.009 ? <KeyValue label="Credit notes" value={`− KES ${fmtMoney(creditNotes)}`} tone="success" /> : null}
+            {debitNotes > 0.009 ? <KeyValue label="Debit notes" value={`+ KES ${fmtMoney(debitNotes)}`} tone="danger" /> : null}
+            <KeyValue label="Total charged" value={`KES ${fmtMoney(total)}`} />
+            <KeyValue label="Amount paid" value={`KES ${fmtMoney(paid)}`} tone="success" />
+            <KeyValue
               label="Outstanding"
               value={`KES ${fmtMoney(outstanding)}`}
-              valueColor={outstanding > 0.009 ? Colors.danger : Colors.success}
+              tone={outstanding > 0.009 ? 'danger' : 'success'}
+              strong
+              last
             />
-            {invoice.description ? (
-              <>
-                <View style={styles.divider} />
-                <Text style={styles.descriptionLabel}>DESCRIPTION</Text>
-                <Text style={styles.description}>{invoice.description}</Text>
-              </>
-            ) : null}
-          </View>
+          </Section>
 
-          {/* Payment allocations */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>PAYMENT ALLOCATIONS</Text>
+          <Section title={`Payment allocations${allocations.length ? ` · ${allocations.length}` : ''}`} padded={false}>
             {allocations.length === 0 ? (
-              <View style={styles.emptySection}>
-                <Ionicons name="cash-outline" size={32} color={Colors.border} />
-                <Text style={styles.emptySectionText}>No payments recorded yet</Text>
+              <Text style={styles.emptyText}>No payments recorded yet</Text>
+            ) : allocations.map((a, i) => (
+              <View key={`${a.receiptId ?? a.receiptNumber ?? 'r'}-${i}`}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow
+                  leadingIcon="receipt-outline"
+                  title={a.receiptNumber || 'Receipt'}
+                  subtitle={fmtDate(a.receiptDate)}
+                  amount={`KES ${fmtMoney(a.appliedAmount)}`}
+                  amountTone="success"
+                  onPress={a.receiptId ? () => router.push(`/pms/receipts/${a.receiptId}` as never) : undefined}
+                  chevron={!!a.receiptId}
+                />
               </View>
-            ) : (
-              allocations.map((a, i) => (
-                <TouchableOpacity
-                  key={`${a.receiptId ?? a.receiptNumber ?? 'r'}-${i}`}
-                  style={styles.allocRow}
-                  activeOpacity={a.receiptId ? 0.7 : 1}
-                  disabled={!a.receiptId}
-                  onPress={() => a.receiptId && router.push(`/pms/receipts/${a.receiptId}` as never)}
-                >
-                  <View style={styles.allocIcon}>
-                    <Ionicons name="receipt-outline" size={14} color={Colors.primary} />
-                  </View>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={styles.allocRef}>{a.receiptNumber || 'Receipt'}</Text>
-                    <Text style={styles.allocDate}>{fmtDate(a.receiptDate)}</Text>
-                  </View>
-                  <Text style={styles.allocAmt}>KES {fmtMoney(a.appliedAmount)}</Text>
-                </TouchableOpacity>
-              ))
-            )}
-          </View>
+            ))}
+          </Section>
 
-          {/* Adjustments & notes */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>ADJUSTMENTS & NOTES</Text>
+          <Section title="Adjustments and notes" padded={false}>
             {notesLoading ? (
-              <ActivityIndicator size="small" color={Colors.primary} style={{ marginVertical: 16 }} />
+              <ActivityIndicator size="small" color={theme.color.primary} style={{ marginVertical: theme.space.lg }} />
             ) : notes.length === 0 ? (
-              <View style={styles.emptySection}>
-                <Ionicons name="document-text-outline" size={32} color={Colors.border} />
-                <Text style={styles.emptySectionText}>No adjustments on this invoice</Text>
-              </View>
-            ) : (
-              notes.map(note => {
-                const isCredit = String(note.noteType || '').toUpperCase() === 'CREDIT_NOTE';
-                return (
-                  <View key={note._id} style={styles.noteRow}>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={styles.noteType}>
-                        {isCredit ? 'Credit note' : 'Debit note'}{note.noteNumber ? ` · ${note.noteNumber}` : ''}
-                      </Text>
-                      {note.description ? <Text style={styles.noteDesc}>{note.description}</Text> : null}
-                      <Text style={styles.noteDate}>{note.noteDate ? fmtDate(note.noteDate) : ''}</Text>
-                    </View>
-                    <Text style={[styles.noteAmount, { color: isCredit ? Colors.success : Colors.danger }]}>
-                      {isCredit ? '−' : '+'} KES {fmtMoney(Math.abs(note.amount))}
-                    </Text>
-                  </View>
-                );
-              })
-            )}
-          </View>
+              <Text style={styles.emptyText}>No adjustments on this invoice</Text>
+            ) : notes.map((note, i) => {
+              const isCredit = String(note.noteType || '').toUpperCase() === 'CREDIT_NOTE';
+              return (
+                <View key={note._id}>
+                  {i > 0 ? <RowSeparator /> : null}
+                  <ListRow
+                    title={`${isCredit ? 'Credit note' : 'Debit note'}${note.noteNumber ? ` · ${note.noteNumber}` : ''}`}
+                    subtitle={note.description}
+                    meta={note.noteDate ? fmtDate(note.noteDate) : null}
+                    amount={`${isCredit ? '−' : '+'} KES ${fmtMoney(Math.abs(note.amount))}`}
+                    amountTone={isCredit ? 'success' : 'danger'}
+                  />
+                </View>
+              );
+            })}
+          </Section>
+        </ScrollView>
 
-          {canPay && invoice.tenantId ? (
-            <TouchableOpacity
-              style={styles.payBtn}
-              activeOpacity={0.85}
+        {canPay && invoice.tenantId ? (
+          <ActionBar>
+            <Button
+              title="Record payment"
+              icon="card-outline"
+              flex
               onPress={() =>
                 router.push(
                   `/pms/receipts/new?tenant=${invoice.tenantId}&tenantName=${encodeURIComponent(invoice.tenantName ?? '')}&invoice=${id}` as never
                 )
               }
-            >
-              <Ionicons name="card-outline" size={18} color={Colors.white} />
-              <Text style={styles.payBtnText}>Record Payment</Text>
-            </TouchableOpacity>
-          ) : null}
-        </ScrollView>
-      </SafeAreaView>
+            />
+          </ActionBar>
+        ) : null}
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, gap: 12, paddingBottom: 40 },
-
-  voidedBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.borderLight,
-    borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10,
-  },
-  voidedText: { fontSize: 13, color: Colors.textMuted, fontWeight: '600' },
-  staleBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.warningLight,
-    borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10,
-  },
-  staleText: { flex: 1, fontSize: 12, color: Colors.warning, fontWeight: '600' },
-
-  heroCard: {
-    backgroundColor: Colors.white, borderRadius: 18,
-    borderWidth: 1, borderColor: Colors.border, padding: 16,
-  },
-  heroTop:    { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
-  invoiceNum: { fontSize: 16, fontWeight: '900', color: Colors.text },
-  tenantName: { fontSize: 14, fontWeight: '600', color: Colors.primary },
-  meta:       { fontSize: 12, color: Colors.textMuted },
-  amount:     { fontSize: 18, fontWeight: '900', color: Colors.text },
-  badge:      { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  badgeText:  { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
-
-  card: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, padding: 16,
-  },
-  cardTitle: {
-    fontSize: 10, fontWeight: '700', letterSpacing: 1,
-    color: Colors.textMuted, marginBottom: 12,
-  },
-
-  row:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 },
-  rowLabel: { fontSize: 13, color: Colors.textSecondary },
-  rowValue: { fontSize: 13, fontWeight: '700', color: Colors.text },
-  divider:  { height: 1, backgroundColor: Colors.borderLight, marginVertical: 4 },
-
-  descriptionLabel: {
-    fontSize: 10, fontWeight: '700', letterSpacing: 1,
-    color: Colors.textMuted, marginTop: 8, marginBottom: 4,
-  },
-  description: { fontSize: 13, color: Colors.text, lineHeight: 20 },
-
-  emptySection:     { alignItems: 'center', paddingVertical: 24, gap: 8 },
-  emptySectionText: { fontSize: 13, color: Colors.textMuted },
-
-  allocRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingVertical: 10,
-    borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  allocIcon: {
-    width: 28, height: 28, borderRadius: 7,
-    backgroundColor: Colors.primaryFaded,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  allocRef:  { fontSize: 13, fontWeight: '600', color: Colors.text },
-  allocDate: { fontSize: 11, color: Colors.textMuted },
-  allocAmt:  { fontSize: 14, fontWeight: '800', color: Colors.success },
-
-  noteRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingVertical: 10,
-    borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  noteType:   { fontSize: 13, fontWeight: '700', color: Colors.text },
-  noteDesc:   { fontSize: 12, color: Colors.textMuted },
-  noteDate:   { fontSize: 11, color: Colors.textMuted },
-  noteAmount: { fontSize: 14, fontWeight: '800' },
-
-  pdfRow: { flexDirection: 'row', gap: 10 },
-  pdfBtn: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border,
-    paddingVertical: 11,
-  },
-  pdfBtnText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
-
-  payBtn: {
-    backgroundColor: Colors.primary, borderRadius: 14,
-    height: 54, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 8, marginTop: 4,
-  },
-  payBtnText: { color: Colors.white, fontSize: 16, fontWeight: '800' },
+  scroll:    { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  pdfRow:    { flexDirection: 'row', gap: space.sm },
+  emptyText: { fontSize: 13, color: color.textMuted, textAlign: 'center', paddingVertical: space.xl },
 });

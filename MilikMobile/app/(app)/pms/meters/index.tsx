@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Alert,
+  View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, Alert,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import DropdownFilter from '../../../../components/ui/DropdownFilter';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, FilterTabs, Segmented, StatusPill, Button, IconButton, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab,
+  listStyles, theme,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { apiError, fmtDate, fmtKES, fmtMoney, fmtNumber } from '../../../../utils/pmsFormat';
 
@@ -33,10 +35,10 @@ type MeterReading = {
   billedInvoice?:  { invoiceNumber?: string; status?: string } | null;
 };
 
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  draft:  { bg: Colors.warningLight, text: Colors.warning },
-  billed: { bg: Colors.successLight, text: Colors.success },
-  void:   { bg: Colors.borderLight,  text: Colors.textMuted },
+const STATUS_TONE: Record<string, Tone> = {
+  draft:  'warning',
+  billed: 'success',
+  void:   'neutral',
 };
 
 const UTILITY_ICONS: Record<string, string> = {
@@ -51,31 +53,29 @@ type FilterTab = typeof FILTER_TABS[number];
 const UTILITY_TABS = ['all', 'water', 'electricity', 'gas'] as const;
 type UtilityTab = typeof UTILITY_TABS[number];
 
+const cap = (v: string) => v.charAt(0).toUpperCase() + v.slice(1);
+const STATUS_ITEMS = FILTER_TABS.map(f => ({ key: f, label: cap(f) }));
+const UTILITY_ITEMS = UTILITY_TABS.map(u => ({ key: u, label: u === 'all' ? 'All' : cap(u) }));
+
 export default function MetersScreen() {
   const router = useRouter();
   const [filter,    setFilter]    = useState<FilterTab>('draft');
   const [utility,   setUtility]   = useState<UtilityTab>('all');
   const [busyId,    setBusyId]    = useState<string | null>(null);
 
-  const [properties,   setProperties]   = useState<DropdownItem[]>([]);
-  const [propsLoading, setPropsLoading] = useState(false);
-  const [propId,       setPropId]       = useState('');
-  const [propLabel,    setPropLabel]    = useState('');
-  const [propOpen,     setPropOpen]     = useState(false);
+  const [properties, setProperties] = useState<{ key: string; label: string }[]>([]);
+  const [propId,     setPropId]     = useState('');
 
   useEffect(() => {
-    setPropsLoading(true);
     api.get('/properties', { params: { limit: 500 } })
       .then(({ data }) =>
         setProperties(
-          (data.data ?? []).map((p: { _id: string; propertyName?: string; propertyCode?: string }) => ({
-            _id: p._id, label: p.propertyName ?? '', sublabel: p.propertyCode,
-          }))
+          (data.data ?? []).map((p: { _id: string; propertyName?: string }) => ({ key: p._id, label: p.propertyName ?? '' }))
         )
       )
-      .catch(() => {})
-      .finally(() => setPropsLoading(false));
+      .catch(() => {});
   }, []);
+  const propertyOptions = useMemo(() => [{ key: '', label: 'All properties' }, ...properties], [properties]);
 
   const list = usePmsList<MeterReading>({
     path: '/meter-readings',
@@ -108,7 +108,7 @@ export default function MetersScreen() {
               Alert.alert('Invoice generated', no ? `Utility invoice ${no} created.` : 'Utility invoice created.');
               list.reload();
             } catch (err) {
-              Alert.alert('Could not bill reading', apiError(err, 'Failed to generate invoice.'));
+              Alert.alert('Not done', apiError(err, 'Failed to generate invoice.'));
               list.reload();
             } finally { setBusyId(null); }
           },
@@ -128,7 +128,7 @@ export default function MetersScreen() {
             await api.patch(`/meter-readings/${item._id}/void`, {});
             list.reload();
           } catch (err) {
-            Alert.alert('Could not void', apiError(err, 'Failed to void reading.'));
+            Alert.alert('Not done', apiError(err, 'Failed to void reading.'));
           } finally { setBusyId(null); }
         },
       },
@@ -146,7 +146,7 @@ export default function MetersScreen() {
             await api.delete(`/meter-readings/${item._id}`);
             list.reload();
           } catch (err) {
-            Alert.alert('Could not delete', apiError(err, 'Failed to delete reading.'));
+            Alert.alert('Not done', apiError(err, 'Failed to delete reading.'));
           } finally { setBusyId(null); }
         },
       },
@@ -154,84 +154,63 @@ export default function MetersScreen() {
   }, [list]);
 
   const renderItem = ({ item }: { item: MeterReading }) => {
-    const sc       = STATUS_COLORS[item.status] ?? STATUS_COLORS.draft;
     const iconName = UTILITY_ICONS[item.utilityType?.toLowerCase()] ?? 'speedometer-outline';
     const propName = item.property?.propertyName ?? '';
     const busy     = busyId === item._id;
     const draft    = item.status === 'draft';
 
     return (
-      <View style={styles.card}>
-        <View style={styles.cardTop}>
+      <View style={styles.item}>
+        <View style={styles.row}>
           <View style={styles.utilIcon}>
-            <Ionicons name={iconName as any} size={20} color={Colors.primary} />
+            <Ionicons name={iconName as any} size={18} color={theme.color.primary} />
           </View>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.cardTitle}>
-              {item.utilityType ?? 'Utility'} · {item.billingPeriod ?? ''}
+          <View style={styles.rowMain}>
+            <Text style={styles.overline} numberOfLines={1}>
+              {cap(item.utilityType ?? 'Utility')} · {item.billingPeriod ?? ''}
             </Text>
-            <Text style={styles.tenantName} numberOfLines={1}>
-              {item.tenant?.name ?? 'No tenant linked'}
-            </Text>
-            <Text style={styles.meta} numberOfLines={1}>
+            <Text style={styles.title} numberOfLines={1}>{item.tenant?.name ?? 'No tenant linked'}</Text>
+            <Text style={styles.sub} numberOfLines={1}>
               {[item.unit?.unitNumber, propName].filter(Boolean).join(' · ')}
             </Text>
           </View>
-          <View style={{ alignItems: 'flex-end', gap: 4 }}>
-            <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-              <Text style={[styles.badgeText, { color: sc.text }]}>{(item.status ?? '').toUpperCase()}</Text>
-            </View>
+          <View style={styles.rowRight}>
             <Text style={styles.amount}>{fmtKES(item.amount)}</Text>
+            <StatusPill size="sm" label={cap(item.status ?? '')} tone={STATUS_TONE[item.status] ?? 'warning'} />
           </View>
         </View>
 
-        <View style={styles.readingRow}>
-          <View style={styles.readingCell}>
-            <Text style={styles.readingLabel}>PREV</Text>
-            <Text style={styles.readingValue}>{fmtNumber(item.previousReading)}</Text>
-          </View>
-          <Ionicons name="arrow-forward" size={14} color={Colors.textMuted} />
-          <View style={styles.readingCell}>
-            <Text style={styles.readingLabel}>CURR</Text>
-            <Text style={styles.readingValue}>{fmtNumber(item.currentReading)}</Text>
-          </View>
-          <View style={[styles.readingCell, { marginLeft: 'auto' }]}>
-            <Text style={styles.readingLabel}>USAGE</Text>
-            <Text style={[styles.readingValue, { color: Colors.primary }]}>{fmtNumber(item.unitsConsumed)}</Text>
-          </View>
-          <View style={styles.readingCell}>
-            <Text style={styles.readingLabel}>RATE</Text>
-            <Text style={styles.readingValue}>{fmtMoney(item.rate)}</Text>
-          </View>
+        <View style={styles.readings}>
+          <Text style={styles.reading}>
+            <Text style={styles.readingLabel}>Prev </Text>{fmtNumber(item.previousReading)}
+            <Text style={styles.readingLabel}>{'  →  '}Curr </Text>{fmtNumber(item.currentReading)}
+          </Text>
+          <Text style={styles.reading}>
+            <Text style={styles.readingLabel}>Usage </Text><Text style={styles.usage}>{fmtNumber(item.unitsConsumed)}</Text>
+            <Text style={styles.readingLabel}>{'  ·  '}Rate </Text>{fmtMoney(item.rate)}
+          </Text>
         </View>
 
-        <View style={styles.cardFooter}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.date}>{fmtDate(item.readingDate)}</Text>
-            {item.status === 'billed' && item.billedInvoice?.invoiceNumber ? (
-              <Text style={[styles.date, { color: Colors.success, fontWeight: '700' }]}>Invoice {item.billedInvoice.invoiceNumber}</Text>
-            ) : null}
-            {item.isMeterReset ? <Text style={styles.date}>Meter reset</Text> : null}
-          </View>
+        <View style={styles.footer}>
+          <Text style={styles.meta} numberOfLines={1}>
+            {[
+              fmtDate(item.readingDate),
+              item.status === 'billed' && item.billedInvoice?.invoiceNumber ? `Invoice ${item.billedInvoice.invoiceNumber}` : null,
+              item.isMeterReset ? 'Meter reset' : null,
+            ].filter(Boolean).join(' · ')}
+          </Text>
           {busy ? (
-            <ActivityIndicator size="small" color={Colors.primary} />
+            <ActivityIndicator size="small" color={theme.color.primary} />
           ) : (
             <View style={styles.footerBtns}>
               {draft || item.status === 'void' ? (
-                <TouchableOpacity style={styles.ghostBtn} onPress={() => handleDelete(item)} disabled={!!busyId}>
-                  <Ionicons name="trash-outline" size={14} color={Colors.danger} />
-                </TouchableOpacity>
+                <IconButton icon="trash-outline" label="Delete reading" tone="danger" onPress={() => { if (!busyId) handleDelete(item); }} />
               ) : null}
               {draft ? (
-                <TouchableOpacity style={styles.ghostBtn} onPress={() => handleVoid(item)} disabled={!!busyId}>
-                  <Text style={styles.ghostBtnText}>Void</Text>
-                </TouchableOpacity>
+                <Button title="Void" variant="outline" compact disabled={!!busyId} onPress={() => handleVoid(item)} />
               ) : null}
               {draft ? (
-                <TouchableOpacity style={styles.billBtn} onPress={() => handleBill(item)} disabled={!!busyId}>
-                  <Ionicons name="receipt-outline" size={13} color={Colors.white} />
-                  <Text style={styles.billBtnText}>Generate Bill</Text>
-                </TouchableOpacity>
+                <Button title="Generate bill" icon="receipt-outline" compact disabled={!!busyId} onPress={() => handleBill(item)} />
               ) : null}
             </View>
           )}
@@ -240,50 +219,15 @@ export default function MetersScreen() {
     );
   };
 
+  const filtered = !!(propId || utility !== 'all' || filter !== 'draft');
+
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <View style={styles.header}>
-        <Dropdown
-          label=""
-          placeholder="All properties"
-          selectedId={propId}
-          selectedLabel={propLabel}
-          items={properties}
-          onSelect={item => { setPropId(item._id); setPropLabel(item.label); setPropOpen(false); }}
-          onClear={() => { setPropId(''); setPropLabel(''); }}
-          loading={propsLoading}
-          open={propOpen}
-          onToggle={() => setPropOpen(o => !o)}
-        />
+    <Screen>
+      <View style={styles.toolbar}>
+        <DropdownFilter title="Property" value={propId} options={propertyOptions} onChange={setPropId} style={styles.propFilter} />
       </View>
-
-      <View style={styles.tabs}>
-        {FILTER_TABS.map(f => (
-          <TouchableOpacity
-            key={f}
-            style={[styles.tab, filter === f && styles.tabActive]}
-            onPress={() => setFilter(f)}
-          >
-            <Text style={[styles.tabText, filter === f && styles.tabTextActive]}>
-              {f.charAt(0).toUpperCase() + f.slice(1)}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <View style={[styles.tabs, { paddingTop: 0 }]}>
-        {UTILITY_TABS.map(u => (
-          <TouchableOpacity
-            key={u}
-            style={[styles.tab, utility === u && styles.tabActive]}
-            onPress={() => setUtility(u)}
-          >
-            <Text style={[styles.tabText, utility === u && styles.tabTextActive]}>
-              {u.charAt(0).toUpperCase() + u.slice(1)}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <FilterTabs items={STATUS_ITEMS} value={filter} onChange={k => setFilter(k as FilterTab)} />
+      <Segmented items={UTILITY_ITEMS} value={utility} onChange={k => setUtility(k as UtilityTab)} icon="speedometer-outline" />
 
       {list.loading ? (
         <MilikLoader fullscreen />
@@ -294,115 +238,52 @@ export default function MetersScreen() {
           data={list.items}
           keyExtractor={item => item._id}
           renderItem={renderItem}
-          contentContainerStyle={styles.list}
+          extraData={busyId}
+          ItemSeparatorComponent={RowSeparator}
+          contentContainerStyle={listStyles.content}
           refreshControl={
-            <RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={Colors.primary} />
+            <RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />
           }
           onEndReached={list.loadMore}
           onEndReachedThreshold={0.3}
           ListHeaderComponent={list.error ? <ErrorBanner message={list.error} onRetry={list.reload} /> : null}
           ListEmptyComponent={
-            <View style={styles.centered}>
-              <Ionicons name="speedometer-outline" size={48} color={Colors.border} />
-              <Text style={styles.emptyText}>
-                {filter === 'draft' ? 'No draft readings waiting to be billed' : 'No meter readings'}
-              </Text>
-            </View>
+            <EmptyState
+              icon="speedometer-outline"
+              title={filter === 'draft' ? 'No draft readings' : 'No meter readings'}
+              message={filter === 'draft' ? 'No draft readings waiting to be billed.' : filtered ? 'Nothing matches these filters.' : 'Readings you record will appear here.'}
+            />
           }
-          ListFooterComponent={
-            list.loadingMore ? (
-              <View style={{ padding: 20, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color={Colors.primary} />
-              </View>
-            ) : null
-          }
+          ListFooterComponent={<LoadingFooter visible={list.loadingMore} />}
         />
       )}
 
-      <TouchableOpacity
-        style={styles.fab}
-        onPress={() => router.push('/pms/meters/new' as any)}
-        activeOpacity={0.85}
-      >
-        <Ionicons name="add" size={28} color={Colors.white} />
-      </TouchableOpacity>
-    </SafeAreaView>
+      <Fab label="New reading" onPress={() => router.push('/pms/meters/new' as any)} />
+    </Screen>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:      { flex: 1, backgroundColor: Colors.background },
-  centered:  { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyText: { fontSize: 15, color: Colors.textMuted },
-  list:      { paddingBottom: 100 },
-  fab: {
-    position: 'absolute', bottom: 28, right: 20,
-    width: 56, height: 56, borderRadius: 28,
-    backgroundColor: Colors.primary,
-    alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25, shadowRadius: 8, elevation: 8,
-  },
+  toolbar:    { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.xs, backgroundColor: color.surface },
+  propFilter: { height: 40 },
 
-  header: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4, zIndex: 10 },
+  item:     { backgroundColor: color.surface, paddingHorizontal: space.lg, paddingVertical: 11, gap: space.sm },
+  row:      { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  utilIcon: { width: 34, height: 34, borderRadius: theme.radius.md, backgroundColor: color.primaryTint, alignItems: 'center', justifyContent: 'center' },
+  rowMain:  { flex: 1, minWidth: 0, gap: 1 },
+  overline: { fontSize: 10.5, fontWeight: '700', color: color.textFaint, letterSpacing: 0.4 },
+  title:    { fontSize: 14.5, fontWeight: '600', color: color.text },
+  sub:      { fontSize: 12.5, color: color.textMuted },
+  rowRight: { alignItems: 'flex-end', gap: 5 },
+  amount:   { fontSize: 14.5, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
 
-  tabs: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 8, gap: 8 },
-  tab: {
-    paddingHorizontal: 14, paddingVertical: 7,
-    borderRadius: 20, backgroundColor: Colors.white,
-    borderWidth: 1, borderColor: Colors.border,
-  },
-  tabActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  tabText:       { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
-  tabTextActive: { color: Colors.white },
+  readings:     { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.sm, paddingLeft: 34 + space.md },
+  reading:      { fontSize: 12.5, fontWeight: '600', color: color.text, fontVariant: ['tabular-nums'] },
+  readingLabel: { fontWeight: '400', color: color.textMuted },
+  usage:        { fontWeight: '800', color: color.primary },
 
-  card: {
-    marginHorizontal: 16, marginBottom: 10,
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border,
-    padding: 14, gap: 10,
-  },
-  cardTop:    { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  utilIcon: {
-    width: 38, height: 38, borderRadius: 10,
-    backgroundColor: Colors.primaryFaded,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  cardTitle:  { fontSize: 14, fontWeight: '700', color: Colors.text },
-  tenantName: { fontSize: 12, fontWeight: '600', color: Colors.text },
-  meta:       { fontSize: 11, color: Colors.textMuted },
-  amount:     { fontSize: 13, fontWeight: '800', color: Colors.text },
-
-  readingRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    paddingTop: 8, borderTopWidth: 1, borderTopColor: Colors.borderLight,
-  },
-  readingCell:  { alignItems: 'center', gap: 2 },
-  readingLabel: { fontSize: 9, fontWeight: '700', letterSpacing: 0.8, color: Colors.textMuted },
-  readingValue: { fontSize: 13, fontWeight: '700', color: Colors.text },
-
-  badge:     { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
-
-  cardFooter: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-    borderTopWidth: 1, borderTopColor: Colors.borderLight, paddingTop: 8,
-  },
-  date: { fontSize: 10, color: Colors.textMuted },
-  footerBtns: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-
-  ghostBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    borderRadius: 8, borderWidth: 1, borderColor: Colors.border,
-    paddingHorizontal: 10, paddingVertical: 6, minHeight: 30,
-  },
-  ghostBtnText: { fontSize: 11, fontWeight: '700', color: Colors.textSecondary },
-
-  billBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    backgroundColor: Colors.primary, borderRadius: 8,
-    paddingHorizontal: 12, paddingVertical: 6,
-    minWidth: 44, justifyContent: 'center',
-  },
-  billBtnText: { fontSize: 11, fontWeight: '700', color: Colors.white },
+  footer:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, paddingLeft: 34 + space.md, minHeight: 36 },
+  meta:       { flex: 1, fontSize: 11.5, color: color.textFaint },
+  footerBtns: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
 });

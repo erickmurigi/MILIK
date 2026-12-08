@@ -3,7 +3,7 @@ import { cleanPrefix } from "../../utils/sequenceService.js";
 import { getInvoiceDueDateSettings } from "../../services/invoiceDueDateSettingsService.js";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { getOverdueInvoiceMatch } from "../../services/pmsDashboardService.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope, propertyScopeMatch, unitScopeMatch, assertTenantInScope } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { canAccessCompanyId, normalizeCompanyId } from "../verifyToken.js";
 import TenantInvoice, { TENANT_INVOICE_CATEGORIES } from "../../models/TenantInvoice.js";
@@ -2270,6 +2270,7 @@ export const getTenantInvoiceNotes = async (req, res, next) => {
       // cancelled/reversed notes are kept for the audit trail but stay out of the working list unless asked for
       query.status = { $nin: ["cancelled", "reversed"] };
     }
+    Object.assign(query, propertyScopeMatch(await getPropertyScope(req)));
 
     // No pagination support on this endpoint yet — InvoiceNotes.jsx/LeaseFeeInvoices.jsx both
     // fetch the whole list and paginate client-side. Notes are a low-volume adjustment type
@@ -2304,11 +2305,13 @@ export const getCreditableTenantInvoices = async (req, res, next) => {
     const businessId = resolveAuthorizedBusinessId(req);
     if (!businessId) return next(createError(400, "business query parameter is required"));
 
+    if (tenant) await assertTenantInScope(req, tenant);
     const tenantIds = tenant
       ? [tenant]
       : await TenantInvoice.distinct("tenant", {
           business: businessId,
           status: { $nin: ["cancelled", "reversed"] },
+          ...propertyScopeMatch(await getPropertyScope(req)),
         });
 
     const snapshotMap = await computeTenantInvoiceSnapshotsBatch({
@@ -2371,6 +2374,8 @@ export const getTakeOnBalances = async (req, res, next) => {
       invoiceQuery.tenant = tenantId;
       receiptQuery.tenant = tenantId;
     }
+    Object.assign(invoiceQuery, propertyScopeMatch(await getPropertyScope(req)));
+    Object.assign(receiptQuery, await unitScopeMatch(req));
 
     const [invoices, takeOnReceipts] = await Promise.all([
       TenantInvoice.find(invoiceQuery)
@@ -2692,7 +2697,7 @@ export const getTenantInvoicesList = async (req, res, next) => {
     // independent lookups: ask for both at once
     const [{ query, empty }, foPropertyIds] = await Promise.all([
       buildTenantInvoiceListQuery({ businessId, requestQuery: req.query || {} }),
-      getFieldOfficerPropertyIds(req),
+      getPropertyScope(req),
     ]);
     if (!empty && query && foPropertyIds !== null) {
       if (query.property) {

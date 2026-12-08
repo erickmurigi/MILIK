@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator,
-  RefreshControl, Alert, Modal, TextInput, ScrollView,
+  View, Text, StyleSheet, FlatList, Pressable, RefreshControl, Alert, Modal, ScrollView, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import DropdownFilter from '../../../../components/ui/DropdownFilter';
+import { DateField } from '../../../../components/ui/DateField';
+import {
+  Screen, Segmented, ListRow, RowSeparator, StatusPill, Button, IconButton, Fab, EmptyState, ErrorState, LoadingFooter,
+  Section, TextField, FieldLabel, FormFooter, formStyles, listStyles, theme, tones,
+} from '../../../../components/milik';
+import { useApprovals } from '../../../../hooks/useApprovals';
 import { usePagedList, Page } from '../../../../hooks/usePagedList';
 import { apiError } from '../../../../utils/pmsFormat';
-
-const AC  = '#064E3B';
-const ACL = '#ECFDF5';
 
 const fmt = (n: number) =>
   `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -51,11 +52,11 @@ const DISB_FILTER_TABS: { key: DisbFilter; label: string }[] = [
 ];
 
 const PERIOD_TABS: { key: Period; label: string }[] = [
-  { key: '1M',  label: '1 Mo'    },
-  { key: '3M',  label: '3 Mo'    },
-  { key: '6M',  label: '6 Mo'    },
-  { key: '1Y',  label: 'This Yr' },
-  { key: 'All', label: 'All'     },
+  { key: '1M',  label: 'This month'    },
+  { key: '3M',  label: 'Last 3 months' },
+  { key: '6M',  label: 'Last 6 months' },
+  { key: '1Y',  label: 'This year'     },
+  { key: 'All', label: 'All time'      },
 ];
 
 const getPeriodDates = (p: Period): { startDate?: string; endDate?: string } => {
@@ -71,6 +72,7 @@ const getPeriodDates = (p: Period): { startDate?: string; endDate?: string } => 
 };
 
 export default function PettyCashScreen() {
+  const { can } = useApprovals();
   const [tab,           setTab]           = useState<Tab>('accounts');
   const [accounts,      setAccounts]      = useState<PettyCashAccount[]>([]);
   const [acctLoading,   setAcctLoading]   = useState(true);
@@ -126,9 +128,9 @@ export default function PettyCashScreen() {
   };
 
   const handleDisburse = async () => {
-    if (!dAccount)        { Alert.alert('Required', 'Select an account.');       return; }
-    if (!dDesc.trim())    { Alert.alert('Required', 'Enter a description.');      return; }
-    if (!parseFloat(dAmount) || parseFloat(dAmount) <= 0) { Alert.alert('Required', 'Enter a valid amount.'); return; }
+    if (!dAccount)        { Alert.alert('Account needed', 'Select an account.');      return; }
+    if (!dDesc.trim())    { Alert.alert('Description needed', 'Enter a description.'); return; }
+    if (!parseFloat(dAmount) || parseFloat(dAmount) <= 0) { Alert.alert('Amount needed', 'Enter an amount greater than zero.'); return; }
     setSaving(true);
     try {
       await api.post('/petty-cash/disbursements', {
@@ -143,18 +145,18 @@ export default function PettyCashScreen() {
       loadAccounts(true);
       refreshDisb();
     } catch (err: any) {
-      Alert.alert('Error', err?.response?.data?.message ?? 'Failed.');
+      Alert.alert('Not saved', err?.response?.data?.message ?? 'Could not record the disbursement.');
     } finally { setSaving(false); }
   };
 
   const voidDisb = (id: string, desc: string) => {
-    Alert.alert('Void Disbursement', `Void "${desc}"?`, [
+    Alert.alert('Void disbursement?', `Void "${desc}"?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Void', style: 'destructive',
         onPress: async () => {
           try { await api.put(`/petty-cash/disbursements/${id}/void`); refreshDisb(); loadAccounts(true); }
-          catch (err: any) { Alert.alert('Error', err?.response?.data?.message ?? 'Failed.'); }
+          catch (err: any) { Alert.alert('Not done', err?.response?.data?.message ?? 'Could not void the disbursement.'); }
         },
       },
     ]);
@@ -162,99 +164,57 @@ export default function PettyCashScreen() {
 
   if (acctLoading && tab === 'accounts') return <MilikLoader fullscreen />;
 
+  const canCreate = can('pettyCash', 'create', 'accounts');
+  const canVoid   = can('pettyCash', 'reverse', 'accounts');
+
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      {/* View switcher tabs */}
-      <View style={styles.tabsRow}>
-        {TABS.map(t => (
-          <TouchableOpacity key={t.key} style={[styles.tab, tab === t.key && styles.tabActive]} onPress={() => setTab(t.key)}>
-            <Text style={[styles.tabTxt, tab === t.key && styles.tabTxtActive]}>{t.label}</Text>
-          </TouchableOpacity>
-        ))}
+    <Screen>
+      <View style={styles.segWrap}>
+        <Segmented items={TABS} value={tab} onChange={setTab} />
       </View>
 
-      {/* Disbursement filters — only visible on disbursements tab */}
-      {tab === 'disbursements' && (
-        <>
-          <FlatList
-            horizontal
-            data={DISB_FILTER_TABS}
-            keyExtractor={t => t.key}
-            showsHorizontalScrollIndicator={false}
-            style={{ flexGrow: 0 }}
-            contentContainerStyle={styles.filterRow}
-            renderItem={({ item: t }) => (
-              <TouchableOpacity
-                style={[styles.filterChip, disbFilter === t.key && styles.filterChipActive,
-                  t.key === 'void' && disbFilter !== 'void' && styles.filterChipVoid]}
-                onPress={() => setDisbFilter(t.key)}
-              >
-                <Text style={[styles.filterChipTxt, disbFilter === t.key && styles.filterChipTxtActive,
-                  t.key === 'void' && disbFilter !== 'void' && styles.filterChipVoidTxt]}>
-                  {t.label}
-                </Text>
-              </TouchableOpacity>
-            )}
-          />
-          <View style={styles.periodRow}>
-            <Ionicons name="calendar-outline" size={13} color="#94A3B8" style={{ marginRight: 2 }} />
-            {PERIOD_TABS.map(pt => (
-              <TouchableOpacity
-                key={pt.key}
-                style={[styles.periodChip, period === pt.key && styles.periodChipActive]}
-                onPress={() => setPeriod(pt.key)}
-              >
-                <Text style={[styles.periodText, period === pt.key && styles.periodTextActive]}>{pt.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </>
-      )}
+      {tab === 'disbursements' ? (
+        <View style={styles.filters}>
+          <DropdownFilter title="Status" value={disbFilter} options={DISB_FILTER_TABS} onChange={k => setDisbFilter(k as DisbFilter)} style={{ flex: 1 }} />
+          <DropdownFilter title="Period" value={period} options={PERIOD_TABS} onChange={k => setPeriod(k as Period)} style={{ flex: 1 }} />
+        </View>
+      ) : null}
 
       {tab === 'accounts' ? (
         <FlatList
           data={accounts}
           keyExtractor={a => a._id}
-          contentContainerStyle={styles.list}
-          ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
-          refreshControl={<RefreshControl refreshing={acctRefreshing} onRefresh={handleRefresh} tintColor={AC} />}
+          contentContainerStyle={canCreate ? listStyles.content : listStyles.contentNoFab}
+          ItemSeparatorComponent={RowSeparator}
+          refreshControl={<RefreshControl refreshing={acctRefreshing} onRefresh={handleRefresh} tintColor={theme.color.primary} />}
           ListEmptyComponent={
-            acctError ? (
-              <ListErrorState message={acctError} onRetry={() => loadAccounts()} />
-            ) : (
-              <View style={styles.emptyWrap}><Ionicons name="wallet-outline" size={48} color="#CBD5E1" /><Text style={styles.emptyTxt}>No petty cash accounts</Text></View>
-            )
+            acctError ? <ErrorState message={acctError} onRetry={() => loadAccounts()} />
+              : <EmptyState icon="wallet-outline" title="No petty cash accounts" message="Accounts set up on the web appear here." />
           }
           renderItem={({ item: acct }) => {
-            const usedPct = acct.floatLimit > 0 ? Math.min(1, (acct.floatLimit - acct.balance) / acct.floatLimit) : 0;
-            const isLow   = acct.balance < acct.floatLimit * 0.2;
+            const remaining = acct.floatLimit > 0 ? Math.max(0, Math.min(1, acct.balance / acct.floatLimit)) : 0;
+            const isLow = acct.balance < acct.floatLimit * 0.2;
             return (
-              <View style={styles.acctCard}>
+              <View style={styles.acct}>
                 <View style={styles.acctTop}>
-                  <View>
-                    <Text style={styles.acctName}>{acct.name}</Text>
-                    {acct.custodian?.name ? (
-                      <View style={styles.custodianRow}>
-                        <Ionicons name="person-outline" size={11} color="#94A3B8" />
-                        <Text style={styles.custodianTxt}>{acct.custodian.name}</Text>
-                      </View>
-                    ) : null}
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.acctName} numberOfLines={1}>
+                      {acct.name}{acct.custodian?.name ? <Text style={styles.muted}> · {acct.custodian.name}</Text> : null}
+                    </Text>
+                    <Text style={styles.muted}>Float {fmt(acct.floatLimit)}</Text>
                   </View>
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text style={[styles.balance, { color: isLow ? '#DC2626' : AC }]}>{fmt(acct.balance)}</Text>
-                    <Text style={styles.floatTxt}>float: {fmt(acct.floatLimit)}</Text>
+                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                    <Text style={[styles.balance, isLow && { color: tones.danger.fg }]}>{fmt(acct.balance)}</Text>
+                    {isLow ? <StatusPill label="Low" tone="danger" /> : null}
                   </View>
                 </View>
-                <View style={styles.barTrack}>
-                  <View style={[styles.barFill, { width: `${Math.max(0, (1 - usedPct)) * 100}%` as any, backgroundColor: isLow ? '#DC2626' : AC }]} />
+                <View style={styles.track}>
+                  <View style={[styles.fill, { width: `${remaining * 100}%` }, isLow && { backgroundColor: tones.danger.fg }]} />
                 </View>
-                <TouchableOpacity
-                  style={styles.disbBtn}
-                  onPress={() => { setDAccount(acct._id); setShowDisbModal(true); }}
-                >
-                  <Ionicons name="remove-circle-outline" size={14} color={AC} />
-                  <Text style={styles.disbBtnTxt}>Record Disbursement</Text>
-                </TouchableOpacity>
+                {canCreate ? (
+                  <Button title="Record disbursement" icon="remove-circle-outline" variant="outline" compact
+                    onPress={() => { setDAccount(acct._id); setShowDisbModal(true); }} style={{ alignSelf: 'flex-start' }} />
+                ) : null}
               </View>
             );
           }}
@@ -264,101 +224,90 @@ export default function PettyCashScreen() {
           <FlatList
             data={disbursements}
             keyExtractor={d => d._id}
-            contentContainerStyle={styles.list}
-            ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-            refreshControl={<RefreshControl refreshing={disbRefreshing} onRefresh={handleRefresh} tintColor={AC} />}
+            contentContainerStyle={canCreate ? listStyles.content : listStyles.contentNoFab}
+            ItemSeparatorComponent={RowSeparator}
+            refreshControl={<RefreshControl refreshing={disbRefreshing} onRefresh={handleRefresh} tintColor={theme.color.primary} />}
             onEndReached={loadMoreDisb}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={
-              disbError ? (
-                <ListErrorState message={disbError} onRetry={retryDisb} />
-              ) : (
-                <View style={styles.emptyWrap}><Ionicons name="cash-outline" size={48} color="#CBD5E1" /><Text style={styles.emptyTxt}>No disbursements</Text></View>
-              )
+              disbError ? <ErrorState message={disbError} onRetry={retryDisb} />
+                : <EmptyState icon="cash-outline" title="No disbursements" message="Nothing recorded for these filters." />
             }
-            ListFooterComponent={disbLoadingMore ? <ActivityIndicator color={AC} style={{ padding: 20 }} /> : null}
+            ListFooterComponent={<LoadingFooter visible={disbLoadingMore} />}
             renderItem={({ item: disb }) => {
               const isVoid = disb.status === 'void';
+              const detail = [disb.payee, disb.pettyCashAccount?.name, disb.property?.propertyName].filter(Boolean).join(' · ');
               return (
-                <View style={[styles.disbCard, isVoid && { opacity: 0.55, borderStyle: 'dashed' }]}>
-                  <View style={styles.disbTop}>
-                    <View style={{ flex: 1 }}>
-                      {disb.voucherNumber ? <Text style={styles.disbVoucherNo}>{disb.voucherNumber}</Text> : null}
-                      <Text style={styles.disbDesc} numberOfLines={2}>{disb.description}</Text>
-                      {disb.payee ? <Text style={styles.disbMeta}>Payee: {disb.payee}</Text> : null}
-                      {disb.pettyCashAccount?.name ? <Text style={styles.disbMeta}>{disb.pettyCashAccount.name}</Text> : null}
-                      {disb.property?.propertyName ? <Text style={styles.disbMeta}>{disb.property.propertyName}</Text> : null}
-                    </View>
-                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                      <Text style={styles.disbAmt}>{fmt(disb.amount)}</Text>
-                      {isVoid ? (
-                        <View style={styles.voidBadge}><Text style={styles.voidBadgeTxt}>VOIDED</Text></View>
-                      ) : (
-                        <TouchableOpacity onPress={() => voidDisb(disb._id, disb.description)}>
-                          <Ionicons name="close-circle-outline" size={18} color="#DC2626" />
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  </View>
-                  <Text style={styles.disbDate}>{fmtDate(disb.date)}</Text>
-                </View>
+                <ListRow
+                  overline={disb.voucherNumber}
+                  title={disb.description}
+                  subtitle={detail || null}
+                  meta={fmtDate(disb.date)}
+                  amount={fmt(disb.amount)}
+                  statusLabel={isVoid ? 'Voided' : undefined}
+                  statusTone={isVoid ? 'neutral' : undefined}
+                  right={!isVoid && canVoid ? (
+                    <Pressable hitSlop={10} onPress={() => voidDisb(disb._id, disb.description)} accessibilityRole="button" accessibilityLabel={`Void ${disb.description}`}>
+                      <Text style={styles.voidTxt}>Void</Text>
+                    </Pressable>
+                  ) : undefined}
+                />
               );
             }}
           />
         )
       )}
 
-      <TouchableOpacity style={styles.fab} onPress={() => { setDAccount(accounts[0]?._id ?? ''); setShowDisbModal(true); }}>
-        <Ionicons name="add" size={26} color="#fff" />
-      </TouchableOpacity>
+      {canCreate ? <Fab label="Record disbursement" onPress={() => { setDAccount(accounts[0]?._id ?? ''); setShowDisbModal(true); }} /> : null}
 
-      {/* Disburse modal */}
+      {/* Record disbursement */}
       <Modal visible={showDisbModal} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowDisbModal(false)}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }} edges={['top', 'bottom']}>
+        <SafeAreaView style={styles.modal} edges={['top', 'bottom']}>
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Record Disbursement</Text>
-            <TouchableOpacity onPress={() => setShowDisbModal(false)}>
-              <Ionicons name="close" size={24} color="#475569" />
-            </TouchableOpacity>
+            <Text style={[theme.type.title, { flex: 1 }]}>Record disbursement</Text>
+            <IconButton icon="close" label="Close" onPress={() => setShowDisbModal(false)} />
           </View>
-          <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }} keyboardShouldPersistTaps="handled">
-            {accounts.length > 1 && (
-              <View style={{ gap: 6 }}>
-                <Text style={styles.label}>Account</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                  {accounts.map(a => (
-                    <TouchableOpacity key={a._id} style={[styles.acctChip, dAccount === a._id && styles.acctChipActive]} onPress={() => setDAccount(a._id)}>
-                      <Text style={[styles.acctChipTxt, dAccount === a._id && { color: '#fff' }]}>{a.name}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </View>
-            )}
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Date</Text>
-              <TextInput style={styles.modalInput} value={dDate} onChangeText={setDDate} />
-            </View>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Description <Text style={{ color: '#DC2626' }}>*</Text></Text>
-              <TextInput style={[styles.modalInput, { minHeight: 72, textAlignVertical: 'top', paddingTop: 11 }]} value={dDesc} onChangeText={setDDesc} placeholder="What was purchased..." placeholderTextColor="#94A3B8" multiline />
-            </View>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Payee (Optional)</Text>
-              <TextInput style={styles.modalInput} value={dPayee} onChangeText={setDPayee} placeholder="Who was paid" placeholderTextColor="#94A3B8" />
-            </View>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Amount (KES) <Text style={{ color: '#DC2626' }}>*</Text></Text>
-              <TextInput style={[styles.modalInput, { fontSize: 22, fontWeight: '800', color: AC }]} value={dAmount} onChangeText={setDAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor="#CBD5E1" selectTextOnFocus />
-            </View>
-            <TouchableOpacity style={[styles.submitBtn, saving && { opacity: 0.6 }]} onPress={handleDisburse} disabled={saving}>
-              {saving ? <ActivityIndicator color="#fff" size="small" /> : (
-                <><Ionicons name="cash-outline" size={18} color="#fff" /><Text style={styles.submitTxt}>Record Disbursement</Text></>
-              )}
-            </TouchableOpacity>
-          </ScrollView>
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <ScrollView contentContainerStyle={formStyles.scroll} keyboardShouldPersistTaps="handled">
+              <Section title="Disbursement">
+                <View style={styles.body}>
+                  {accounts.length > 1 ? (
+                    <View style={{ gap: space.sm }}>
+                      <FieldLabel label="Account" required />
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.sm }}>
+                        {accounts.map(a => <Chip key={a._id} label={a.name} active={dAccount === a._id} onPress={() => setDAccount(a._id)} />)}
+                      </ScrollView>
+                    </View>
+                  ) : null}
+                  <DateField label="Date" value={dDate} onChange={setDDate} required />
+                  <TextField label="Description" required value={dDesc} onChangeText={setDDesc} placeholder="What was bought" multiline />
+                  <TextField label="Payee" value={dPayee} onChangeText={setDPayee} placeholder="Who was paid (optional)" />
+                  <TextField label="Amount" required prefix="KES" value={dAmount} onChangeText={setDAmount} keyboardType="decimal-pad" placeholder="0.00" selectTextOnFocus />
+                </View>
+              </Section>
+            </ScrollView>
+            <FormFooter>
+              <Button title="Cancel" variant="outline" flex disabled={saving} onPress={() => setShowDisbModal(false)} />
+              <Button title="Record" icon="cash-outline" flex loading={saving} onPress={handleDisburse} />
+            </FormFooter>
+          </KeyboardAvoidingView>
         </SafeAreaView>
       </Modal>
-    </SafeAreaView>
+    </Screen>
+  );
+}
+
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -371,64 +320,26 @@ function fmtDate(d: string) {
   return new Date(d).toLocaleDateString('en-KE', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F0FDF4' },
+  segWrap: { paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: color.surface },
+  filters: { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.md, backgroundColor: color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
+  body:    { paddingVertical: space.md, gap: space.md },
+  muted:   { fontSize: 12, color: color.textMuted, fontWeight: '400' },
 
-  tabsRow:      { flexDirection: 'row', flexGrow: 0, padding: 16, paddingBottom: 10, gap: 8 },
-  tab:          { flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E2E8F0' },
-  tabActive:    { backgroundColor: AC, borderColor: AC },
-  tabTxt:       { fontSize: 13, fontWeight: '600', color: '#475569' },
-  tabTxtActive: { color: '#fff' },
+  acct:     { backgroundColor: color.surface, paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm },
+  acctTop:  { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
+  acctName: { fontSize: 14.5, fontWeight: '600', color: color.text },
+  balance:  { fontSize: 15, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
+  track:    { height: 4, borderRadius: 2, backgroundColor: color.surfaceAlt, overflow: 'hidden' },
+  fill:     { height: 4, backgroundColor: color.primary },
+  voidTxt:  { fontSize: 12, fontWeight: '700', color: tones.danger.fg, paddingTop: 2 },
 
-  filterRow:        { paddingHorizontal: 16, paddingBottom: 8, gap: 7 },
-  filterChip:       { paddingHorizontal: 13, paddingVertical: 6, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E2E8F0' },
-  filterChipActive: { backgroundColor: AC, borderColor: AC },
-  filterChipVoid:   { borderColor: '#CBD5E1', backgroundColor: '#F8FAFC' },
-  filterChipTxt:    { fontSize: 12, fontWeight: '600', color: '#475569' },
-  filterChipTxtActive: { color: '#fff' },
-  filterChipVoidTxt: { color: '#94A3B8' },
+  modal:       { flex: 1, backgroundColor: color.background },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.lg, paddingRight: space.sm, minHeight: 52, backgroundColor: color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
 
-  periodRow:        { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 16, paddingBottom: 10 },
-  periodChip:       { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E2E8F0' },
-  periodChipActive: { backgroundColor: ACL, borderColor: AC },
-  periodText:       { fontSize: 11, fontWeight: '600', color: '#94A3B8' },
-  periodTextActive: { color: AC, fontWeight: '700' },
-
-  list:      { paddingHorizontal: 16, paddingBottom: 100 },
-  emptyWrap: { alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyTxt:  { fontSize: 15, color: '#94A3B8' },
-
-  acctCard:    { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, gap: 10 },
-  acctTop:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  acctName:    { fontSize: 15, fontWeight: '700', color: '#0F172A' },
-  custodianRow:{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 },
-  custodianTxt:{ fontSize: 11, color: '#94A3B8' },
-  balance:     { fontSize: 22, fontWeight: '900' },
-  floatTxt:    { fontSize: 11, color: '#94A3B8' },
-  barTrack:    { height: 6, backgroundColor: '#F1F5F9', borderRadius: 3, overflow: 'hidden' },
-  barFill:     { height: 6, borderRadius: 3 },
-  disbBtn:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: ACL, borderRadius: 10, paddingVertical: 10, borderWidth: 1, borderColor: '#6EE7B7' },
-  disbBtnTxt:  { fontSize: 13, fontWeight: '700', color: AC },
-
-  disbCard:      { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 14, gap: 6 },
-  disbTop:       { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  disbVoucherNo: { fontSize: 10, fontWeight: '700', color: '#94A3B8', letterSpacing: 0.5, marginBottom: 2 },
-  disbDesc:      { fontSize: 14, fontWeight: '600', color: '#0F172A' },
-  disbMeta:      { fontSize: 11, color: '#94A3B8', marginTop: 2 },
-  disbAmt:       { fontSize: 15, fontWeight: '900', color: '#0F172A' },
-  disbDate:      { fontSize: 11, color: '#94A3B8' },
-  voidBadge:     { backgroundColor: '#FEE2E2', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3 },
-  voidBadgeTxt:  { fontSize: 9, fontWeight: '800', color: '#DC2626' },
-
-  fab: { position: 'absolute', bottom: 28, right: 20, width: 56, height: 56, borderRadius: 28, backgroundColor: AC, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 8 },
-
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
-  modalTitle:  { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-  label:       { fontSize: 12, fontWeight: '700', color: '#475569' },
-  modalInput:  { backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A' },
-  acctChip:    { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0' },
-  acctChipActive: { backgroundColor: AC, borderColor: AC },
-  acctChipTxt: { fontSize: 13, fontWeight: '600', color: '#475569' },
-  submitBtn:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: AC, borderRadius: 14, paddingVertical: 15 },
-  submitTxt:   { fontSize: 15, fontWeight: '800', color: '#fff' },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 });

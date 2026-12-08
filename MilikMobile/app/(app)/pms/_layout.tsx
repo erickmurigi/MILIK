@@ -1,16 +1,10 @@
 import { Stack } from 'expo-router';
-import { Colors } from '../../../constants/colors';
+import { stackScreenOptions } from '../../../constants/theme';
 
 export default function PMSLayout() {
   return (
     <Stack
-      screenOptions={{
-        headerShown:      true,
-        headerStyle:      { backgroundColor: Colors.primary },
-        headerTintColor:  Colors.white,
-        headerTitleStyle: { fontWeight: '700', fontSize: 17 },
-        headerBackTitle:  'Back',
-      }}
+      screenOptions={stackScreenOptions}
     >
       <Stack.Screen name="index"                  options={{ title: 'Property Management' }} />
       <Stack.Screen name="landlords/index"        options={{ title: 'Landlords' }} />

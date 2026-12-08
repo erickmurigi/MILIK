@@ -45,6 +45,7 @@ import { getCachedActiveServiceProviders } from "../../utils/serviceProvidersCac
 import { getProperties } from "../../redux/propertyRedux";
 import { saleApi } from "../../services/propertySaleApi";
 import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 import { useTabState } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
 import { fetchAllPages } from "../../utils/fetchAllPages";
@@ -195,9 +196,10 @@ const PaymentVouchers = () => {
   );
   const canCreateVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "create", "accounts");
   const canUpdateVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "update", "accounts");
-  const canApproveVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "process", "accounts");
+  const canApproveVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "approve", "accounts");
   const canReverseVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "reverse", "accounts");
   const canDeleteVoucher = hasCompanyPermission(currentUser || {}, currentCompany, "paymentVouchers", "delete", "accounts");
+  const approvalBlock = useApprovalGuard();
 
   const voucherDraftKey = buildScopedDraftKey({
     page: "payment-vouchers",
@@ -236,6 +238,8 @@ const PaymentVouchers = () => {
   const [editingVoucherId, setEditingVoucherId] = useState("");
   const [glVoucher, setGlVoucher] = useState(null);
   const [form, setForm] = useState(blankForm);
+  // saving a new voucher straight as approved/paid would be the preparer approving it (unless raised from an approved requisition)
+  const createApprovalBlock = form.sourceRequisitionId ? "" : approvalBlock(currentUser?._id || currentUser?.id, "payment voucher");
   // Collapsed by default — most vouchers don't need payee bank details up front (cash/already-on-file
   // vendors). Clicking to open it, loading a vendor with details on file, or editing a voucher that
   // already has some saved all reveal it; it never auto-hides once shown or once data exists.
@@ -976,19 +980,21 @@ const PaymentVouchers = () => {
   const renderVoucherActions = useCallback((voucher) => {
     const isBusy = (action) => rowActionKey === `${voucher._id}:${action}`;
     const btn = "p-1 text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-40";
+    // maker-checker: the preparer can't approve (or pay a draft, which approves it); vouchers raised from an approved requisition are exempt
+    const selfBlock = voucher.status === "draft" && !voucher.sourceRequisition ? approvalBlock(voucher.createdBy, "payment voucher") : "";
     return (
       <div className="flex justify-end gap-0.5">
         <button onClick={() => setGlVoucher(voucher)} className={btn} title="View GL Entries"><FaBook size={11} /></button>
         <button onClick={() => handlePrintVoucher(voucher)} className={btn} title="Print"><FaPrint size={11} /></button>
         <button onClick={() => downloadVoucherPdf(voucher)} className={btn} title="Download PDF"><FaFilePdf size={11} /></button>
         {voucher.status === "draft" && canUpdateVoucher && <button onClick={() => openEdit(voucher)} className={btn} title="Edit"><FaEdit size={11} /></button>}
-        {voucher.status === "draft" && canApproveVoucher && <button onClick={() => updateStatus(voucher, "approved")} disabled={!!rowActionKey} className={btn} title={isBusy("approved") ? "Working…" : "Approve"}><FaCheck size={11} /></button>}
-        {(voucher.status === "draft" || voucher.status === "approved") && canUpdateVoucher && <button onClick={() => updateStatus(voucher, "paid")} disabled={!!rowActionKey} className={btn} title={isBusy("paid") ? "Working…" : "Mark Paid"}><FaSave size={11} /></button>}
+        {voucher.status === "draft" && canApproveVoucher && <button onClick={() => updateStatus(voucher, "approved")} disabled={!!rowActionKey || !!selfBlock} className={btn} title={selfBlock || (isBusy("approved") ? "Working…" : "Approve")}><FaCheck size={11} /></button>}
+        {(voucher.status === "draft" || voucher.status === "approved") && canUpdateVoucher && <button onClick={() => updateStatus(voucher, "paid")} disabled={!!rowActionKey || !!selfBlock} className={btn} title={selfBlock || (isBusy("paid") ? "Working…" : "Mark Paid")}><FaSave size={11} /></button>}
         {voucher.status !== "reversed" && canReverseVoucher && <button onClick={() => updateStatus(voucher, "reversed")} disabled={!!rowActionKey} className={btn} title={isBusy("reversed") ? "Working…" : "Reverse"}><FaUndo size={11} /></button>}
         {canDeleteVoucher && <button onClick={() => removeVoucher(voucher)} disabled={!!rowActionKey} className="p-1 text-rose-600 hover:bg-rose-50 disabled:opacity-40" title={isBusy("delete") ? "Working…" : "Delete"}><FaTrash size={11} /></button>}
       </div>
     );
-  }, [rowActionKey, handlePrintVoucher, downloadVoucherPdf, canUpdateVoucher, openEdit, canApproveVoucher, updateStatus, canReverseVoucher, canDeleteVoucher, removeVoucher]);
+  }, [rowActionKey, handlePrintVoucher, downloadVoucherPdf, canUpdateVoucher, openEdit, canApproveVoucher, updateStatus, canReverseVoucher, canDeleteVoucher, removeVoucher, approvalBlock]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -1073,9 +1079,10 @@ const PaymentVouchers = () => {
                         onChange={(val) => setForm((prev) => ({ ...prev, status: val ?? "draft" }))}
                         options={[
                           { value: "draft",    label: "Draft" },
-                          { value: "approved", label: "Approved" },
-                          { value: "paid",     label: "Paid now" },
+                          { value: "approved", label: "Approved", disabled: Boolean(createApprovalBlock) },
+                          { value: "paid",     label: "Paid now", disabled: Boolean(createApprovalBlock) },
                         ]}
+                        hint={createApprovalBlock ? "A different person must approve this voucher, so save it as a draft." : ""}
                         size="sm"
                       />
                     </div>

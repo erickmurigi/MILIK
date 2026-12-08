@@ -26,8 +26,20 @@ import {
   reverseLandlordDirectRefund,
 } from "../../controllers/propertyController/depositSettlement.js"
 import { requireCompanyPermission, verifyUser } from "../../controllers/verifyToken.js"
+import Tenant from "../../models/Tenant.js"
+import {
+  scopeRecordParam,
+  scopeWrites,
+  enforceBodyIdsScope,
+  requireUnrestrictedPropertyScope as unrestricted,
+} from "../../utils/propertyScope.js"
 
 const router = express.Router()
+
+// Property-level access: a tenant (via their unit) outside the caller's properties is a 404, and
+// writes may only reference in-scope units/tenants.
+router.param("id", scopeRecordParam(Tenant, "Tenant"))
+router.use(scopeWrites)
 
 const can = (action) => requireCompanyPermission("tenants", action, "propertyManagement");
 const canRefundDeposit = requireCompanyPermission("deposits", "refund", "propertyManagement");
@@ -44,14 +56,14 @@ const tenantStatusAction = (req) => {
 router.post("/", verifyUser, can("create"), createTenant)
 
 // Bulk import tenants from Excel
-router.post("/bulk-import", verifyUser, can("create"), bulkImportTenants)
+router.post("/bulk-import", verifyUser, can("create"), unrestricted, bulkImportTenants)
 
 // Charge one or more tenants a utility ONCE, right now (the "one-time" counterpart to a
 // recurring utility row saved via PUT /:id)
 router.post("/utilities/charge-now", verifyUser, can("update"), chargeTenantUtilitiesNow)
 
 // Batch delete tenants
-router.post("/batch-delete", verifyUser, can("delete"), batchDeleteTenants)
+router.post("/batch-delete", verifyUser, can("delete"), enforceBodyIdsScope(Tenant, ["ids"], "Tenant"), batchDeleteTenants)
 
 // Get all tenants
 router.get("/", verifyUser, can("view"), getTenants)
@@ -89,10 +101,10 @@ router.get("/payments/:id", verifyUser, can("view"), getTenantPayments)
 router.get("/balance/:id", verifyUser, can("view"), getTenantBalance)
 
 // Migration: Assign codes to existing tenants without codes
-router.post("/migrate-codes", verifyUser, can("update"), migrateTenantCodes)
+router.post("/migrate-codes", verifyUser, can("update"), unrestricted, migrateTenantCodes)
 
 // Backfill: Create lease agreements for active tenants that don't have one
-router.post("/backfill-leases", verifyUser, can("update"), backfillMissingLeases)
+router.post("/backfill-leases", verifyUser, can("update"), unrestricted, backfillMissingLeases)
 
 router.get('/:id/total-due', verifyUser, can("view"), async (req, res, next) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {

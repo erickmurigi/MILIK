@@ -95,17 +95,17 @@ export default function PhotoPicker({ images, onAdd, onRemove, max = 10, label =
 
 const styles = StyleSheet.create({
   wrap:  { gap: 8 },
-  label: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
+  label: { fontSize: 12.5, fontWeight: '700', color: Colors.text },
   grid:  { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
 
   thumbWrap:  { width: 76, height: 76 },
-  thumbInner: { flex: 1, borderRadius: 12, overflow: 'hidden' },
+  thumbInner: { flex: 1, borderRadius: 4, overflow: 'hidden' },
   thumb:      { width: '100%', height: '100%', backgroundColor: Colors.borderLight },
   removeBtn:  { position: 'absolute', top: -6, right: -6, backgroundColor: Colors.white, borderRadius: 10 },
 
   addTile: {
-    width: 76, height: 76, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border, borderStyle: 'dashed',
+    width: 76, height: 76, borderRadius: 4,
+    borderWidth: 1, borderColor: '#CBD5E1', borderStyle: 'dashed',
     alignItems: 'center', justifyContent: 'center', gap: 4,
     backgroundColor: Colors.white,
   },

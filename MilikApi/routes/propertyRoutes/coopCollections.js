@@ -7,8 +7,14 @@ import {
   unignoreCoopCollection,
   deleteCoopCollection,
 } from "../../controllers/propertyController/coopB2BCollections.js";
+import CoopCollection from "../../models/CoopCollection.js";
+import { scopeRecordParam, scopeWrites } from "../../utils/propertyScope.js";
 
 const router = express.Router();
+
+// Property-level access: only payments matched to tenants on the caller's properties.
+router.param("id", scopeRecordParam(CoopCollection, "Payment"));
+router.use(scopeWrites);
 const can = (action) => requireCompanyPermission("coopCollections", action, "propertyManagement");
 
 router.get("/",                       verifyUser, can("view"), listCoopCollections);

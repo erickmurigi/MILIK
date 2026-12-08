@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { escapeRegex } from "../../utils/escapeRegex.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope } from "../../utils/propertyScope.js";
 import MeterReading from "../../models/MeterReading.js";
 import Property from "../../models/Property.js";
 import Unit from "../../models/Unit.js";
@@ -453,7 +453,7 @@ export const getMeterReadings = async (req, res, next) => {
       query.utilityType = { $regex: `^${escapeRegex(String(req.query.utilityType).trim())}$`, $options: "i" };
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       if (query.property) {
         const foSet = new Set(foPropertyIds.map(String));

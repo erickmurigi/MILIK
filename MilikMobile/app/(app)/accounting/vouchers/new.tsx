@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, Pressable, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { DateField } from '../../../../components/ui/DateField';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
+import {
+  Screen, Section, TextField, FieldRow, FieldLabel, FormFooter, Button, IconButton, formStyles, theme,
+} from '../../../../components/milik';
 import { apiError, cleanDecimal, fmtKES, todayISO } from '../../../../utils/pmsFormat';
 import {
   PAYMENT_METHOD_OPTIONS,
@@ -16,9 +14,6 @@ import {
   VOUCHER_CATEGORY_NEEDS_PROPERTY,
   VOUCHER_CATEGORY_IS_CONTROL,
 } from '../../../../constants/accounting';
-
-const AC  = '#064E3B';
-const ACL = '#ECFDF5';
 
 type VoucherLine = {
   id:                string;
@@ -139,16 +134,16 @@ export default function NewVoucherScreen() {
   const totalWht    = lines.reduce((s, l) => s + lineWht(l), 0);
 
   const handleSubmit = async () => {
-    if (!category) { Alert.alert('Required', 'Select a voucher category.'); return; }
-    if (needsProperty && !propertyId) { Alert.alert('Required', 'Select the property this voucher is for.'); return; }
-    if (!payeeFreeText && !serviceProviderId) { Alert.alert('Required', 'Select a payee, or switch to entering a name.'); return; }
-    if (payeeFreeText && !payeeName.trim()) { Alert.alert('Required', 'Enter the payee name.'); return; }
-    if (!dueDate) { Alert.alert('Required', 'Select a due date.'); return; }
+    if (!category) { Alert.alert('Category needed', 'Select a voucher category.'); return; }
+    if (needsProperty && !propertyId) { Alert.alert('Property needed', 'Select the property this voucher is for.'); return; }
+    if (!payeeFreeText && !serviceProviderId) { Alert.alert('Payee needed', 'Select a payee, or switch to entering a name.'); return; }
+    if (payeeFreeText && !payeeName.trim()) { Alert.alert('Payee needed', 'Enter the payee name.'); return; }
+    if (!dueDate) { Alert.alert('Due date needed', 'Select a due date.'); return; }
 
     const validLines = lines.filter(l => lineAmount(l) > 0);
-    if (validLines.length === 0) { Alert.alert('Required', 'Add at least one line with an amount.'); return; }
+    if (validLines.length === 0) { Alert.alert('Amount needed', 'Add at least one line with an amount.'); return; }
     if (needsLineAccounts && validLines.some(l => !l.expenseAccountId)) {
-      Alert.alert('Required', 'Choose an expense account for every line.');
+      Alert.alert('Account needed', 'Choose an expense account for every line.');
       return;
     }
 
@@ -174,7 +169,7 @@ export default function NewVoucherScreen() {
       });
       router.back();
     } catch (err: unknown) {
-      Alert.alert('Error', apiError(err, 'Failed to create voucher.'));
+      Alert.alert('Not saved', apiError(err, 'Failed to create voucher.'));
     } finally { setSubmitting(false); }
   };
 
@@ -183,164 +178,126 @@ export default function NewVoucherScreen() {
     typeof openPicker === 'object' && openPicker !== null && openPicker.lineId === lineId && openPicker.field === field;
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>CATEGORY</Text>
-            <Dropdown
-              label="VOUCHER CATEGORY"
-              placeholder="Select category"
-              selectedId={category}
-              selectedLabel={categoryLabel}
-              items={VOUCHER_CATEGORY_OPTIONS.map(c => ({ _id: c.key, label: c.label }))}
-              open={isOpen('category')}
-              required
-              onToggle={() => setOpenPicker(isOpen('category') ? null : 'category')}
-              onSelect={(item) => { setCategory(item._id); setCategoryLabel(item.label); setOpenPicker(null); }}
-            />
-          </View>
-
-          {needsProperty ? (
-            <View style={styles.section}>
+        <ScrollView contentContainerStyle={formStyles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Section title="Category and payee">
+            <View style={styles.body}>
               <Dropdown
-                label="PROPERTY"
-                placeholder="Select property"
-                selectedId={propertyId}
-                selectedLabel={propertyLabel}
-                items={properties}
-                loading={propertiesLoading}
-                open={isOpen('property')}
+                label="Voucher category"
+                placeholder="Select category"
+                selectedId={category}
+                selectedLabel={categoryLabel}
+                items={VOUCHER_CATEGORY_OPTIONS.map(c => ({ _id: c.key, label: c.label }))}
+                open={isOpen('category')}
                 required
-                onToggle={() => setOpenPicker(isOpen('property') ? null : 'property')}
-                onSelect={(item) => { setPropertyId(item._id); setPropertyLabel(item.label); setOpenPicker(null); }}
-                onClear={() => { setPropertyId(''); setPropertyLabel(''); }}
+                onToggle={() => setOpenPicker(isOpen('category') ? null : 'category')}
+                onSelect={(item) => { setCategory(item._id); setCategoryLabel(item.label); setOpenPicker(null); }}
               />
-            </View>
-          ) : null}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>PAYEE <Text style={{ color: '#DC2626' }}>*</Text></Text>
-            {providersAvailable && !payeeFreeText ? (
-              <>
+              {needsProperty ? (
                 <Dropdown
-                  label="SERVICE PROVIDER"
-                  placeholder="Select service provider"
-                  selectedId={serviceProviderId}
-                  selectedLabel={serviceProviderLbl}
-                  items={providers}
-                  loading={providersLoading}
-                  open={isOpen('provider')}
-                  onToggle={() => setOpenPicker(isOpen('provider') ? null : 'provider')}
-                  onSelect={(item) => { setServiceProviderId(item._id); setServiceProviderLbl(item.label); setOpenPicker(null); }}
-                  onClear={() => { setServiceProviderId(''); setServiceProviderLbl(''); }}
-                  emptyText="No service providers found"
+                  label="Property"
+                  placeholder="Select property"
+                  selectedId={propertyId}
+                  selectedLabel={propertyLabel}
+                  items={properties}
+                  loading={propertiesLoading}
+                  open={isOpen('property')}
+                  required
+                  onToggle={() => setOpenPicker(isOpen('property') ? null : 'property')}
+                  onSelect={(item) => { setPropertyId(item._id); setPropertyLabel(item.label); setOpenPicker(null); }}
+                  onClear={() => { setPropertyId(''); setPropertyLabel(''); }}
                 />
-                <TouchableOpacity onPress={() => setPayeeFreeText(true)}>
-                  <Text style={styles.toggleLink}>Not listed? Enter a name instead</Text>
-                </TouchableOpacity>
-              </>
-            ) : (
-              <>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Payee name"
-                  placeholderTextColor="#94A3B8"
-                  value={payeeName}
-                  onChangeText={setPayeeName}
-                />
-                {providersAvailable ? (
-                  <TouchableOpacity onPress={() => setPayeeFreeText(false)}>
-                    <Text style={styles.toggleLink}>Choose from service providers instead</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </>
-            )}
-          </View>
+              ) : null}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>DETAILS</Text>
-            <View style={styles.row2}>
-              <View style={{ flex: 1 }}>
-                <DateField label="DUE DATE" value={dueDate} onChange={setDueDate} required />
+              {providersAvailable && !payeeFreeText ? (
+                <View style={{ gap: space.sm }}>
+                  <Dropdown
+                    label="Payee (service provider)"
+                    placeholder="Select service provider"
+                    selectedId={serviceProviderId}
+                    selectedLabel={serviceProviderLbl}
+                    items={providers}
+                    loading={providersLoading}
+                    open={isOpen('provider')}
+                    required
+                    onToggle={() => setOpenPicker(isOpen('provider') ? null : 'provider')}
+                    onSelect={(item) => { setServiceProviderId(item._id); setServiceProviderLbl(item.label); setOpenPicker(null); }}
+                    onClear={() => { setServiceProviderId(''); setServiceProviderLbl(''); }}
+                    emptyText="No service providers found"
+                  />
+                  <Pressable hitSlop={8} onPress={() => setPayeeFreeText(true)} accessibilityRole="button">
+                    <Text style={styles.link}>Not listed? Enter a name instead</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={{ gap: space.sm }}>
+                  <TextField label="Payee" required placeholder="Payee name" value={payeeName} onChangeText={setPayeeName} />
+                  {providersAvailable ? (
+                    <Pressable hitSlop={8} onPress={() => setPayeeFreeText(false)} accessibilityRole="button">
+                      <Text style={styles.link}>Choose from service providers instead</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              )}
+            </View>
+          </Section>
+
+          <Section title="Details">
+            <View style={styles.body}>
+              <FieldRow>
+                <View style={{ flex: 1 }}><DateField label="Due date" value={dueDate} onChange={setDueDate} required /></View>
+                <TextField label="Reference" value={reference} onChangeText={setReference} placeholder="Optional" />
+              </FieldRow>
+              <TextField label="Narration" value={narration} onChangeText={setNarration} placeholder="Purpose of payment" multiline />
+              <View style={{ gap: space.sm }}>
+                <FieldLabel label="Payment method" />
+                <View style={styles.chipWrap}>
+                  {PAYMENT_METHOD_OPTIONS.map(m => <Chip key={m.key} label={m.label} active={paymentMethod === m.key} onPress={() => setPaymentMethod(m.key)} />)}
+                </View>
               </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>REFERENCE</Text>
-                <TextInput style={styles.input} value={reference} onChangeText={setReference} placeholder="Optional" placeholderTextColor="#94A3B8" />
-              </View>
             </View>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Narration</Text>
-              <TextInput style={[styles.input, styles.textarea]} value={narration} onChangeText={setNarration} placeholder="Purpose of payment..." placeholderTextColor="#94A3B8" multiline numberOfLines={2} textAlignVertical="top" />
-            </View>
-          </View>
+          </Section>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>PAYMENT METHOD</Text>
-            <View style={styles.methodGrid}>
-              {PAYMENT_METHOD_OPTIONS.map(m => (
-                <TouchableOpacity
-                  key={m.key}
-                  style={[styles.methodChip, paymentMethod === m.key && styles.methodChipActive]}
-                  onPress={() => setPaymentMethod(m.key)}
-                >
-                  <Text style={[styles.methodChipTxt, paymentMethod === m.key && { color: '#fff' }]}>{m.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          <View style={styles.section}>
-            <View style={styles.linesHeader}>
-              <Text style={styles.sectionLabel}>LINES</Text>
-              <TouchableOpacity style={styles.addBtn} onPress={() => setLines(prev => [...prev, mkLine()])}>
-                <Ionicons name="add" size={14} color={AC} />
-                <Text style={styles.addBtnTxt}>Add Line</Text>
-              </TouchableOpacity>
-            </View>
-
+          <Section
+            title="Lines"
+            right={
+              <Pressable hitSlop={10} onPress={() => setLines(prev => [...prev, mkLine()])} accessibilityRole="button" accessibilityLabel="Add line">
+                <Text style={styles.link}>+ Add line</Text>
+              </Pressable>
+            }
+          >
             {lines.map((line, i) => (
-              <View key={line.id} style={styles.lineCard}>
+              <View key={line.id} style={[styles.line, i > 0 && styles.lineSep]}>
                 <View style={styles.lineTop}>
-                  <Text style={styles.lineNum}>Line #{i + 1}</Text>
-                  {lines.length > 1 && (
-                    <TouchableOpacity onPress={() => removeLine(line.id)}>
-                      <Ionicons name="close-circle" size={17} color="#DC2626" />
-                    </TouchableOpacity>
-                  )}
+                  <Text style={theme.type.overline}>Line {i + 1}</Text>
+                  {lines.length > 1 ? <IconButton icon="trash-outline" tone="danger" label={`Remove line ${i + 1}`} onPress={() => removeLine(line.id)} /> : null}
                 </View>
-                <TextInput
-                  style={styles.input}
-                  value={line.description} onChangeText={v => updateLine(line.id, { description: v })}
-                  placeholder="Description" placeholderTextColor="#94A3B8"
-                />
-                <View style={styles.row2}>
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text style={styles.label}>Amount (KES)</Text>
-                    <TextInput
-                      style={styles.input} value={line.amount}
-                      onChangeText={v => updateLine(line.id, { amount: cleanDecimal(v) })}
-                      keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor="#94A3B8"
-                    />
-                  </View>
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text style={styles.label}>WHT % (optional)</Text>
-                    <TextInput
-                      style={styles.input} value={line.whtRate}
-                      onChangeText={v => updateLine(line.id, { whtRate: cleanDecimal(v) })}
-                      keyboardType="decimal-pad" placeholder="0" placeholderTextColor="#94A3B8"
-                    />
-                  </View>
-                </View>
-                {lineWht(line) > 0 ? (
-                  <Text style={styles.lineWhtNote}>WHT: {fmtKES(lineWht(line))} · Net: {fmtKES(lineAmount(line) - lineWht(line))}</Text>
-                ) : null}
+                <TextField value={line.description} onChangeText={v => updateLine(line.id, { description: v })} placeholder="Description" />
+                <FieldRow>
+                  <TextField
+                    label="Amount"
+                    prefix="KES"
+                    value={line.amount}
+                    onChangeText={v => updateLine(line.id, { amount: cleanDecimal(v) })}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                  />
+                  <TextField
+                    label="WHT %"
+                    value={line.whtRate}
+                    onChangeText={v => updateLine(line.id, { whtRate: cleanDecimal(v) })}
+                    keyboardType="decimal-pad"
+                    placeholder="0"
+                    hint={lineWht(line) > 0 ? `WHT ${fmtKES(lineWht(line))} · net ${fmtKES(lineAmount(line) - lineWht(line))}` : undefined}
+                  />
+                </FieldRow>
 
                 {needsLineAccounts ? (
                   <>
                     <Dropdown
-                      label="EXPENSE ACCOUNT"
+                      label="Expense account"
                       placeholder="Select expense account"
                       selectedId={line.expenseAccountId}
                       selectedLabel={line.expenseAccountLbl}
@@ -353,7 +310,7 @@ export default function NewVoucherScreen() {
                       onClear={() => updateLine(line.id, { expenseAccountId: '', expenseAccountLbl: '' })}
                     />
                     <Dropdown
-                      label="PAYABLE ACCOUNT (OPTIONAL)"
+                      label="Payable account (optional)"
                       placeholder="Uses company default if left blank"
                       selectedId={line.payableAccountId}
                       selectedLabel={line.payableAccountLbl}
@@ -369,57 +326,54 @@ export default function NewVoucherScreen() {
               </View>
             ))}
 
-            <View style={styles.grandTotal}>
-              <View>
-                <Text style={styles.grandTotalLabel}>TOTAL</Text>
-                {totalWht > 0 ? <Text style={styles.grandTotalSub}>WHT {fmtKES(totalWht)} · Net {fmtKES(totalAmount - totalWht)}</Text> : null}
+            <View style={styles.total}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.totalLbl}>Total</Text>
+                {totalWht > 0 ? <Text style={styles.totalSub}>WHT {fmtKES(totalWht)} · net {fmtKES(totalAmount - totalWht)}</Text> : null}
               </View>
-              <Text style={styles.grandTotalValue}>{fmtKES(totalAmount)}</Text>
+              <Text style={styles.totalVal}>{fmtKES(totalAmount)}</Text>
             </View>
-          </View>
+          </Section>
         </ScrollView>
 
-        <View style={styles.footer}>
-          <TouchableOpacity style={[styles.submitBtn, submitting && { opacity: 0.6 }]} onPress={handleSubmit} disabled={submitting}>
-            {submitting ? <ActivityIndicator color="#fff" size="small" /> : (
-              <>
-                <Ionicons name="receipt-outline" size={18} color="#fff" />
-                <Text style={styles.submitTxt}>Create Voucher</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
+        <FormFooter>
+          <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+          <Button title="Create voucher" icon="receipt-outline" flex loading={submitting} onPress={handleSubmit} />
+        </FormFooter>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: '#F0FDF4' },
-  scroll: { padding: 16, gap: 20, paddingBottom: 16 },
-  section:      { gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  label:        { fontSize: 12, fontWeight: '700', color: '#475569' },
-  row2:         { flexDirection: 'row', gap: 10 },
-  input: { backgroundColor: '#fff', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0', paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A' },
-  textarea:    { minHeight: 72, paddingTop: 11 },
-  toggleLink:  { fontSize: 12, fontWeight: '700', color: AC },
-  methodGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  methodChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0' },
-  methodChipActive: { backgroundColor: AC, borderColor: AC },
-  methodChipTxt: { fontSize: 13, fontWeight: '700', color: '#475569' },
-  linesHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  addBtn:      { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: ACL, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-  addBtnTxt:   { fontSize: 12, fontWeight: '700', color: AC },
-  lineCard:    { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 12, gap: 10 },
-  lineTop:     { flexDirection: 'row', justifyContent: 'space-between' },
-  lineNum:     { fontSize: 11, fontWeight: '700', color: '#94A3B8' },
-  lineWhtNote: { fontSize: 11, color: '#D97706', fontWeight: '600' },
-  grandTotal:  { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: ACL, borderRadius: 12, padding: 14 },
-  grandTotalLabel:{ fontSize: 12, fontWeight: '700', color: AC },
-  grandTotalSub:  { fontSize: 11, color: AC, marginTop: 2 },
-  grandTotalValue:{ fontSize: 20, fontWeight: '900', color: AC },
-  footer:     { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16 },
-  submitBtn:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: AC, borderRadius: 14, paddingVertical: 15 },
-  submitTxt:  { fontSize: 16, fontWeight: '800', color: '#fff' },
+  body:     { paddingVertical: space.md, gap: space.md },
+  link:     { fontSize: 12.5, fontWeight: '700', color: color.primary },
+  line:     { paddingVertical: space.md, gap: space.md },
+  lineSep:  { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  lineTop:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 32 },
+  total:    { flexDirection: 'row', alignItems: 'center', paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.border },
+  totalLbl: { fontSize: 13, fontWeight: '700', color: color.text },
+  totalSub: { fontSize: 11.5, color: color.textMuted, marginTop: 2, fontVariant: ['tabular-nums'] },
+  totalVal: { fontSize: 17, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
+
+  chipWrap:      { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 });

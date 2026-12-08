@@ -9,9 +9,11 @@ import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggr
 import { postEntry, postReversal } from "../../services/ledgerPostingService.js";
 import { resolveLandlordRemittancePayableAccount, resolvePropertyAccountingContext } from "../../services/propertyAccountingService.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
+import { enforceDifferentApprover } from "../../utils/approvalControls.js";
 import { createError } from "../../utils/error.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { parsePagination } from "../../utils/pagination.js";
+import { applyPropertyScope } from "../../utils/propertyScope.js";
 import {
   buildRunSchedule,
   comparePeriodOrder,
@@ -1009,6 +1011,26 @@ const handleStatusTransition = async ({ row, requestedStatus, req, businessId, a
   const lifecycleStatus = resolveLifecycleStatus(row);
   const hasPosting = Boolean(row.disbursedAt || row.disbursementEntryId || row.disbursementOffsetEntryId);
 
+  // Approving — or disbursing one nobody has approved yet, which approves it on the way — needs
+  // someone other than the person who prepared it. Returned so the caller can audit after saving.
+  const approves = nextStatus === "approved" || (["disbursed", "recovering"].includes(nextStatus) && !row.disbursedAt && !row.approvedBy);
+  const selfApproval = approves
+    ? await enforceDifferentApprover({
+      req,
+      companyId: businessId,
+      approverId: actorUserId,
+      preparerIds: [row.createdBy, row.submittedBy],
+      documentLabel: "landlord advance",
+      targetType: "LandlordAdvancement",
+      targetId: row._id,
+      targetName: row.referenceNo || "",
+    })
+    : null;
+  await applyStatusTransition({ row, nextStatus, lifecycleStatus, hasPosting, req, businessId, actorUserId });
+  return selfApproval;
+};
+
+const applyStatusTransition = async ({ row, nextStatus, lifecycleStatus, hasPosting, req, businessId, actorUserId }) => {
   if (nextStatus === "draft") {
     if (hasPosting || getActiveRecoveryHistory(row).length > 0) {
       const error = new Error("A posted landlord advance cannot be moved back to draft.");
@@ -1034,6 +1056,12 @@ const handleStatusTransition = async ({ row, requestedStatus, req, businessId, a
   if (nextStatus === "approved") {
     if (["cancelled", "rejected", "reversed", "cleared"].includes(lifecycleStatus)) {
       const error = new Error("This landlord advance cannot be approved in its current status.");
+      error.statusCode = 400;
+      throw error;
+    }
+    // approving again must never replace the original approver (maker-checker audit trail)
+    if (row.status === "approved" || hasPosting) {
+      const error = new Error("This landlord advance is already approved.");
       error.statusCode = 400;
       throw error;
     }
@@ -1244,6 +1272,21 @@ export const createLandlordAdvancement = async (req, res, next) => {
       row.balanceOutstanding = row.totalRecoverableAmount;
     }
 
+    // Saving straight as approved/disbursed is the preparer approving their own advance.
+    const selfApproval = status === "approved" || ["disbursed", "recovering"].includes(status)
+      ? await enforceDifferentApprover({
+        req,
+        companyId: businessId,
+        approverId: actorUserId,
+        preparerIds: [actorUserId],
+        documentLabel: "landlord advance",
+        message: "You are preparing this landlord advance, so a different person must approve it. Save it as a draft or submit it for someone else to approve.",
+        targetType: "LandlordAdvancement",
+        targetId: row._id,
+        targetName: row.referenceNo || "",
+      })
+      : null;
+
     if (status === "submitted") {
       row.submittedAt = new Date();
       row.submittedBy = actorUserId;
@@ -1275,6 +1318,7 @@ export const createLandlordAdvancement = async (req, res, next) => {
     }
 
     await persistAndRespond(res, row, 201);
+    await selfApproval?.record();
   } catch (error) {
     if (error?.statusCode) {
       return next(createError(error.statusCode, error.message));
@@ -1291,6 +1335,7 @@ export const getLandlordAdvancements = async (req, res, next) => {
     const filter = { business: businessId };
     if (req.query?.landlord && isValidObjectId(req.query.landlord)) filter.landlord = req.query.landlord;
     if (req.query?.property && isValidObjectId(req.query.property)) filter.property = req.query.property;
+    await applyPropertyScope(req, filter);
     if (req.query?.advanceType && req.query.advanceType !== "all") filter.advanceType = req.query.advanceType;
     if (req.query?.search) {
       const term = String(req.query.search).trim();
@@ -1397,8 +1442,9 @@ export const updateLandlordAdvancement = async (req, res, next) => {
       if (Object.prototype.hasOwnProperty.call(req.body || {}, "cashbook")) row.cashbook = isValidObjectId(req.body?.cashbook) ? req.body?.cashbook : null;
     }
 
+    let selfApproval = null;
     if (Object.prototype.hasOwnProperty.call(req.body || {}, "status")) {
-      await handleStatusTransition({
+      selfApproval = await handleStatusTransition({
         row,
         requestedStatus: req.body?.status,
         req,
@@ -1411,6 +1457,7 @@ export const updateLandlordAdvancement = async (req, res, next) => {
 
     row.updatedBy = actorUserId;
     await persistAndRespond(res, row, 200);
+    await selfApproval?.record();
   } catch (error) {
     if (error?.statusCode) {
       return next(createError(error.statusCode, error.message));
@@ -1427,7 +1474,7 @@ export const updateLandlordAdvancementStatus = async (req, res, next) => {
     const row = await LandlordAdvancement.findOne({ _id: req.params.id, business: businessId });
     if (!row) return next(createError(404, "Landlord advancement not found"));
 
-    await handleStatusTransition({
+    const selfApproval = await handleStatusTransition({
       row,
       requestedStatus: req.body?.status,
       req,
@@ -1437,6 +1484,7 @@ export const updateLandlordAdvancementStatus = async (req, res, next) => {
 
     row.updatedBy = actorUserId;
     await persistAndRespond(res, row, 200);
+    await selfApproval?.record();
   } catch (error) {
     if (error?.statusCode) {
       return next(createError(error.statusCode, error.message));

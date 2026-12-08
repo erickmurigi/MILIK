@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TextInput,
-  TouchableOpacity, ActivityIndicator, Alert, RefreshControl,
+  View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert, RefreshControl, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, Stack } from 'expo-router';
-import { Colors } from '../../../../../constants/colors';
 import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../../components/ui/ListErrorState';
+import {
+  Screen, SummaryHeader, Section, KeyValue, TextField, FieldRow, FieldLabel, ActionBar, Button, IconButton, Notice, ErrorState, theme,
+} from '../../../../../components/milik';
 import { DateField } from '../../../../../components/ui/DateField';
-import { fmtKES, fmtDate, fmtDateTime, apiError, cleanDecimal, todayISO } from '../../../../../utils/pmsFormat';
+import { fmtKES, fmtDate, apiError, cleanDecimal, todayISO } from '../../../../../utils/pmsFormat';
 import { sharePdf, printPdf } from '../../../../../utils/pdfActions';
 import { STATEMENT_STATUS_CFG, STATEMENT_PAYMENT_METHOD_OPTIONS } from '../../../../../constants/processedStatement';
 
@@ -51,12 +49,56 @@ type Statement = {
   managementFeeInvoiceNumber?: string | null;
 };
 
-const Row = ({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) => (
-  <View style={styles.row}>
-    <Text style={styles.rowLabel}>{label}</Text>
-    <Text style={[styles.rowValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
-  </View>
-);
+/** A document line with share + print icon buttons (local; candidate for the shared kit). */
+function DocRow({ label, busy, onShare, onPrint, last }: {
+  label: string; busy: 'share' | 'print' | null; onShare: () => void; onPrint: () => void; last?: boolean;
+}) {
+  return (
+    <View style={[styles.docRow, !last && styles.docDivider]}>
+      <Text style={styles.docLabel}>{label}</Text>
+      {busy ? <ActivityIndicator size="small" color={theme.color.primary} style={{ width: 34 }} /> : null}
+      <IconButton icon="share-outline" label={`Share ${label.toLowerCase()}`} onPress={onShare} />
+      <IconButton icon="print-outline" label={`Print ${label.toLowerCase()}`} onPress={onPrint} />
+    </View>
+  );
+}
+
+/** Single-choice chips (local; candidate for the shared kit). */
+function ChoiceChips<K extends string>({ label, required, options, value, onChange }: {
+  label?: string; required?: boolean; options: readonly { value: K; label: string }[]; value: K; onChange: (v: K) => void;
+}) {
+  return (
+    <View style={chip.field}>
+      {label ? <FieldLabel label={label} required={required} /> : null}
+      <View style={chip.row}>
+        {options.map(o => {
+          const active = o.value === value;
+          return (
+            <Pressable
+              key={o.value}
+              onPress={() => onChange(o.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={({ pressed }) => [chip.chip, active && chip.active, pressed && !active && chip.pressed]}
+            >
+              <Text style={[chip.txt, active && chip.txtActive]} numberOfLines={1}>{o.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const chip = StyleSheet.create({
+  field:     { gap: 6 },
+  row:       { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
+  chip:      { minHeight: 36, paddingHorizontal: 14, justifyContent: 'center', borderRadius: theme.radius.sm, borderWidth: 1, borderColor: theme.color.border, backgroundColor: theme.color.surface },
+  active:    { backgroundColor: theme.color.primary, borderColor: theme.color.primary },
+  pressed:   { backgroundColor: theme.color.pressed },
+  txt:       { fontSize: 13, fontWeight: '600', color: theme.color.textSecondary },
+  txtActive: { color: '#fff' },
+});
 
 type ActionMode = null | 'pay' | 'recover';
 
@@ -133,9 +175,9 @@ export default function ProcessedStatementDetailScreen() {
       if (updated) setStatement(updated);
       else await load('refresh');
       setActionMode(null);
-      Alert.alert('Success', data?.message || 'Recorded successfully.');
+      Alert.alert('Done', data?.message || 'Recorded successfully.');
     } catch (err) {
-      Alert.alert('Could not record this', apiError(err, 'Failed to record this action.'));
+      Alert.alert('Not saved', apiError(err, 'Failed to record this action.'));
     } finally { setSubmitting(false); }
   };
 
@@ -147,7 +189,7 @@ export default function ProcessedStatementDetailScreen() {
       const path = `/processed-statements/${statement._id}/management-fee-invoice-pdf`;
       if (mode === 'share') await sharePdf(path, filename); else await printPdf(path, filename);
     } catch (err) {
-      Alert.alert('Could not open invoice', apiError(err, 'Failed to prepare the management fee invoice.'));
+      Alert.alert('Not done', apiError(err, 'Failed to prepare the management fee invoice.'));
     } finally { setPdfBusy(null); }
   };
 
@@ -162,25 +204,25 @@ export default function ProcessedStatementDetailScreen() {
       const path = `/statements/${sourceId}/pdf`;
       if (mode === 'share') await sharePdf(path, filename); else await printPdf(path, filename);
     } catch (err) {
-      Alert.alert('Could not open statement', apiError(err, 'Failed to prepare the statement PDF.'));
+      Alert.alert('Not done', apiError(err, 'Failed to prepare the statement PDF.'));
     } finally { setPdfBusy(null); }
   };
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Statement' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (!statement) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Statement' }} />
-        <ListErrorState message={error ?? 'Statement not found'} onRetry={() => load()} />
-      </SafeAreaView>
+        <ErrorState message={error ?? 'Statement not found'} onRetry={() => load()} />
+      </Screen>
     );
   }
 
@@ -192,261 +234,165 @@ export default function ProcessedStatementDetailScreen() {
     : statement.sourceStatement?._id);
   const canPay = statement.status !== 'reversed' && !isNegative && outstandingBalance > 0.009;
   const canRecover = statement.status !== 'reversed' && isNegative && outstandingRecovery > 0.009;
+  const hasFeeInvoice = (statement.commissionGrossAmount ?? 0) > 0.009;
+  const history = (isNegative ? statement.recoveryHistory : statement.paymentHistory) ?? [];
+  const busyOf = (prefix: string): 'share' | 'print' | null =>
+    pdfBusy === `${prefix}-share` ? 'share' : pdfBusy === `${prefix}-print` ? 'print' : null;
 
   return (
     <>
       <Stack.Screen options={{ title: statement.landlord?.landlordName || 'Statement' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={Colors.primary} />}
-        >
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={styles.landlordName}>{statement.landlord?.landlordName || 'Unknown Landlord'}</Text>
-                <Text style={styles.meta}>
-                  {propName}{statement.periodStart ? ` · ${fmtDate(statement.periodStart)} – ${fmtDate(statement.periodEnd)}` : ''}
-                </Text>
-              </View>
-              <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-                <Text style={[styles.badgeText, { color: sc.color }]}>{sc.label.toUpperCase()}</Text>
-              </View>
-            </View>
-
-            {isNegative ? (
-              <View style={styles.negativeBanner}>
-                <Ionicons name="information-circle-outline" size={16} color={Colors.danger} />
-                <Text style={styles.negativeBannerText}>
-                  This is a negative statement — the landlord owes the company {fmtKES(outstandingRecovery)}.
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>FINANCIAL SUMMARY</Text>
-            <Row label="Rent Invoiced" value={fmtKES(statement.totalRentInvoiced ?? 0)} />
-            <Row label="Rent Received" value={fmtKES(statement.totalRentReceived ?? 0)} />
-            {Number(statement.totalExpenses ?? 0) > 0.009 ? (
-              <Row label="Expenses" value={`− ${fmtKES(statement.totalExpenses)}`} valueColor={Colors.danger} />
-            ) : null}
-            <Row
-              label="Commission"
-              value={`${fmtKES(statement.commissionAmount ?? 0)}${Number(statement.commissionPercentage ?? 0) > 0 ? ` (${statement.commissionPercentage}%)` : ''}`}
+      <Screen>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
+          >
+            <SummaryHeader
+              title={statement.landlord?.landlordName || 'Unknown landlord'}
+              subtitle={[propName, statement.periodStart ? `${fmtDate(statement.periodStart)} – ${fmtDate(statement.periodEnd)}` : null].filter(Boolean).join(' · ') || undefined}
+              status={sc.label}
+              statusTone={sc.tone}
+              amount={fmtKES(isNegative ? outstandingRecovery : outstandingBalance)}
+              amountCaption={isNegative ? 'Recovery balance' : 'Balance due'}
             />
-            {Number(statement.commissionTaxAmount ?? 0) > 0.009 ? (
-              <Row label="Commission Tax" value={fmtKES(statement.commissionTaxAmount)} />
-            ) : null}
-            <View style={styles.divider} />
+
             {isNegative ? (
-              <>
-                <Row label="Landlord Owes" value={fmtKES(statement.amountPayableByLandlordToManager ?? 0)} valueColor={Colors.danger} />
-                <Row label="Recovered" value={fmtKES(statement.amountRecovered ?? 0)} valueColor={Colors.success} />
-                <Row label="Recovery Balance" value={fmtKES(outstandingRecovery)} valueColor={outstandingRecovery > 0.009 ? Colors.danger : Colors.success} />
-              </>
-            ) : (
-              <>
-                <Row label="Net Amount Due" value={fmtKES(statement.netAmountDue ?? 0)} />
-                <Row label="Amount Paid" value={fmtKES(statement.amountPaid ?? 0)} valueColor={Colors.success} />
-                <Row label="Balance Due" value={fmtKES(outstandingBalance)} valueColor={outstandingBalance > 0.009 ? Colors.danger : Colors.success} />
-              </>
-            )}
-          </View>
+              <Notice tone="danger" text={`This is a negative statement. The landlord owes the company ${fmtKES(outstandingRecovery)}.`} />
+            ) : null}
 
-          {(statement.commissionGrossAmount ?? 0) > 0.009 || hasSourceStatement ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>DOCUMENTS</Text>
-              {(statement.commissionGrossAmount ?? 0) > 0.009 ? (
-                <View style={styles.pdfRow}>
-                  <Text style={styles.pdfLabel}>Management Fee Invoice</Text>
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <TouchableOpacity style={styles.pdfBtn} onPress={() => shareManagementFeePdf('share')} disabled={!!pdfBusy}>
-                      {pdfBusy === 'mf-share' ? <ActivityIndicator size="small" color={Colors.primary} /> : <Ionicons name="share-outline" size={16} color={Colors.primary} />}
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.pdfBtn} onPress={() => shareManagementFeePdf('print')} disabled={!!pdfBusy}>
-                      {pdfBusy === 'mf-print' ? <ActivityIndicator size="small" color={Colors.primary} /> : <Ionicons name="print-outline" size={16} color={Colors.primary} />}
-                    </TouchableOpacity>
-                  </View>
-                </View>
+            <Section title="Financial summary">
+              <KeyValue label="Rent invoiced" value={fmtKES(statement.totalRentInvoiced ?? 0)} />
+              <KeyValue label="Rent received" value={fmtKES(statement.totalRentReceived ?? 0)} />
+              {Number(statement.totalExpenses ?? 0) > 0.009 ? (
+                <KeyValue label="Expenses" value={`− ${fmtKES(statement.totalExpenses)}`} tone="danger" />
               ) : null}
-              {hasSourceStatement ? (
-                <View style={styles.pdfRow}>
-                  <Text style={styles.pdfLabel}>Statement</Text>
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <TouchableOpacity style={styles.pdfBtn} onPress={() => shareStatementPdf('share')} disabled={!!pdfBusy}>
-                      {pdfBusy === 'st-share' ? <ActivityIndicator size="small" color={Colors.primary} /> : <Ionicons name="share-outline" size={16} color={Colors.primary} />}
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.pdfBtn} onPress={() => shareStatementPdf('print')} disabled={!!pdfBusy}>
-                      {pdfBusy === 'st-print' ? <ActivityIndicator size="small" color={Colors.primary} /> : <Ionicons name="print-outline" size={16} color={Colors.primary} />}
-                    </TouchableOpacity>
-                  </View>
-                </View>
+              <KeyValue
+                label="Commission"
+                value={`${fmtKES(statement.commissionAmount ?? 0)}${Number(statement.commissionPercentage ?? 0) > 0 ? ` (${statement.commissionPercentage}%)` : ''}`}
+              />
+              {Number(statement.commissionTaxAmount ?? 0) > 0.009 ? (
+                <KeyValue label="Commission tax" value={fmtKES(statement.commissionTaxAmount)} />
               ) : null}
-            </View>
-          ) : null}
+              {isNegative ? (
+                <>
+                  <KeyValue label="Landlord owes" value={fmtKES(statement.amountPayableByLandlordToManager ?? 0)} tone="danger" />
+                  <KeyValue label="Recovered" value={fmtKES(statement.amountRecovered ?? 0)} tone="success" />
+                  <KeyValue label="Recovery balance" value={fmtKES(outstandingRecovery)} tone={outstandingRecovery > 0.009 ? 'danger' : 'success'} strong last />
+                </>
+              ) : (
+                <>
+                  <KeyValue label="Net amount due" value={fmtKES(statement.netAmountDue ?? 0)} />
+                  <KeyValue label="Amount paid" value={fmtKES(statement.amountPaid ?? 0)} tone="success" />
+                  <KeyValue label="Balance due" value={fmtKES(outstandingBalance)} tone={outstandingBalance > 0.009 ? 'danger' : 'success'} strong last />
+                </>
+              )}
+            </Section>
 
-          {(statement.paymentHistory?.length || statement.recoveryHistory?.length) ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>{isNegative ? 'RECOVERY HISTORY' : 'PAYMENT HISTORY'}</Text>
-              {(isNegative ? statement.recoveryHistory : statement.paymentHistory)?.map((h, i) => (
-                <View key={i} style={styles.historyRow}>
-                  <View style={{ flex: 1, gap: 2 }}>
+            {hasFeeInvoice || hasSourceStatement ? (
+              <Section title="Documents">
+                {hasFeeInvoice ? (
+                  <DocRow
+                    label="Management fee invoice"
+                    busy={busyOf('mf')}
+                    onShare={() => { if (!pdfBusy) shareManagementFeePdf('share'); }}
+                    onPrint={() => { if (!pdfBusy) shareManagementFeePdf('print'); }}
+                    last={!hasSourceStatement}
+                  />
+                ) : null}
+                {hasSourceStatement ? (
+                  <DocRow
+                    label="Statement"
+                    busy={busyOf('st')}
+                    onShare={() => { if (!pdfBusy) shareStatementPdf('share'); }}
+                    onPrint={() => { if (!pdfBusy) shareStatementPdf('print'); }}
+                    last
+                  />
+                ) : null}
+              </Section>
+            ) : null}
+
+            {(statement.paymentHistory?.length || statement.recoveryHistory?.length) ? (
+              <Section title={isNegative ? 'Recovery history' : 'Payment history'}>
+                {history.map((h, i) => (
+                  <View key={i} style={[styles.historyRow, i < history.length - 1 && styles.docDivider]}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.historyMeta} numberOfLines={1}>
+                        {[fmtDate(h.paymentDate), h.paymentMethod, h.paymentReference].filter(Boolean).join(' · ')}
+                      </Text>
+                      {h.notes ? <Text style={styles.historyNotes}>{h.notes}</Text> : null}
+                    </View>
                     <Text style={styles.historyAmount}>{fmtKES(h.amount)}</Text>
-                    <Text style={styles.historyMeta}>
-                      {fmtDate(h.paymentDate)}{h.paymentMethod ? ` · ${h.paymentMethod}` : ''}{h.paymentReference ? ` · ${h.paymentReference}` : ''}
-                    </Text>
-                    {h.notes ? <Text style={styles.historyNotes}>{h.notes}</Text> : null}
                   </View>
-                </View>
-              ))}
-            </View>
-          ) : null}
+                ))}
+              </Section>
+            ) : null}
 
-          {(canPay || canRecover) && actionMode === null ? (
-            <View style={styles.actionsRow}>
-              {canPay ? (
-                <TouchableOpacity style={styles.actionBtn} onPress={() => openAction('pay', outstandingBalance)}>
-                  <Ionicons name="cash-outline" size={18} color={Colors.white} />
-                  <Text style={styles.actionBtnText}>Pay Landlord</Text>
-                </TouchableOpacity>
-              ) : null}
-              {canRecover ? (
-                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: Colors.danger }]} onPress={() => openAction('recover', outstandingRecovery)}>
-                  <Ionicons name="arrow-undo-outline" size={18} color={Colors.white} />
-                  <Text style={styles.actionBtnText}>Record Recovery</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          ) : null}
+            {actionMode ? (
+              <Section title={actionMode === 'pay' ? 'Pay landlord' : 'Record recovery'}>
+                <View style={styles.formBody}>
+                  <FieldRow>
+                    <TextField
+                      label="Amount"
+                      required
+                      prefix="KES"
+                      value={amount}
+                      onChangeText={t => setAmount(cleanDecimal(t))}
+                      keyboardType="decimal-pad"
+                      placeholder="0.00"
+                    />
+                    <View style={{ flex: 1 }}>
+                      <DateField label={actionMode === 'pay' ? 'Payment date' : 'Recovery date'} value={date} onChange={setDate} required />
+                    </View>
+                  </FieldRow>
+                  <ChoiceChips
+                    label="Payment method"
+                    options={STATEMENT_PAYMENT_METHOD_OPTIONS.map(m => ({ value: m.key as string, label: m.label as string }))}
+                    value={paymentMethod}
+                    onChange={setPaymentMethod}
+                  />
+                  <TextField label="Cashbook" value={cashbook} onChangeText={setCashbook} placeholder="e.g. Main Bank Account" />
+                  <TextField label="Reference no." value={referenceNumber} onChangeText={setReferenceNumber} placeholder="Optional" />
+                  <TextField label="Notes" value={notes} onChangeText={setNotes} placeholder="Optional" multiline />
+                </View>
+              </Section>
+            ) : null}
+          </ScrollView>
 
           {actionMode ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>{actionMode === 'pay' ? 'PAY LANDLORD' : 'RECORD RECOVERY'}</Text>
-              <View style={{ gap: 6 }}>
-                <Text style={styles.fieldLabel}>Amount (KES)</Text>
-                <TextInput
-                  style={styles.input}
-                  value={amount}
-                  onChangeText={t => setAmount(cleanDecimal(t))}
-                  keyboardType="decimal-pad"
-                  placeholder="0.00"
-                  placeholderTextColor={Colors.textMuted}
-                />
-              </View>
-              <DateField label={actionMode === 'pay' ? 'PAYMENT DATE' : 'RECOVERY DATE'} value={date} onChange={setDate} required />
-              <View style={{ gap: 6 }}>
-                <Text style={styles.fieldLabel}>Payment Method</Text>
-                <View style={styles.methodGrid}>
-                  {STATEMENT_PAYMENT_METHOD_OPTIONS.map(m => (
-                    <TouchableOpacity
-                      key={m.key}
-                      style={[styles.methodChip, paymentMethod === m.key && styles.methodChipActive]}
-                      onPress={() => setPaymentMethod(m.key)}
-                    >
-                      <Text style={[styles.methodChipTxt, paymentMethod === m.key && { color: Colors.white }]}>{m.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
-              <View style={{ gap: 6 }}>
-                <Text style={styles.fieldLabel}>Cashbook</Text>
-                <TextInput style={styles.input} value={cashbook} onChangeText={setCashbook} placeholder="e.g. Main Bank Account" placeholderTextColor={Colors.textMuted} />
-              </View>
-              <View style={{ gap: 6 }}>
-                <Text style={styles.fieldLabel}>Reference No.</Text>
-                <TextInput style={styles.input} value={referenceNumber} onChangeText={setReferenceNumber} placeholder="Optional" placeholderTextColor={Colors.textMuted} />
-              </View>
-              <View style={{ gap: 6 }}>
-                <Text style={styles.fieldLabel}>Notes</Text>
-                <TextInput style={[styles.input, styles.textarea]} value={notes} onChangeText={setNotes} placeholder="Optional" placeholderTextColor={Colors.textMuted} multiline numberOfLines={2} />
-              </View>
-              <View style={styles.formActions}>
-                <TouchableOpacity style={styles.cancelBtn} onPress={() => setActionMode(null)} disabled={submitting}>
-                  <Text style={styles.cancelBtnText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.submitBtn} onPress={submitAction} disabled={submitting}>
-                  {submitting ? <ActivityIndicator size="small" color={Colors.white} /> : <Text style={styles.submitBtnText}>Confirm</Text>}
-                </TouchableOpacity>
-              </View>
-            </View>
+            <ActionBar>
+              <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => setActionMode(null)} />
+              <Button title="Confirm" icon="checkmark" flex loading={submitting} onPress={submitAction} />
+            </ActionBar>
+          ) : canPay || canRecover ? (
+            <ActionBar>
+              {canPay ? (
+                <Button title="Pay landlord" icon="cash-outline" flex onPress={() => openAction('pay', outstandingBalance)} />
+              ) : null}
+              {canRecover ? (
+                <Button title="Record recovery" icon="arrow-undo-outline" flex onPress={() => openAction('recover', outstandingRecovery)} />
+              ) : null}
+            </ActionBar>
           ) : null}
-        </ScrollView>
-      </SafeAreaView>
+        </KeyboardAvoidingView>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, gap: 16, paddingBottom: 40 },
+  scroll:   { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  formBody: { paddingVertical: space.md, gap: space.md },
 
-  heroCard: {
-    backgroundColor: Colors.white, borderRadius: 18,
-    borderWidth: 1, borderColor: Colors.border, padding: 16, gap: 10,
-  },
-  heroTop: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
-  landlordName: { fontSize: 17, fontWeight: '800', color: Colors.text },
-  meta:    { fontSize: 12, color: Colors.textMuted },
-  badge:   { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
+  docRow:     { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 48 },
+  docDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider },
+  docLabel:   { flex: 1, fontSize: 13.5, fontWeight: '600', color: color.text },
 
-  negativeBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.dangerLight, borderRadius: 10,
-    paddingHorizontal: 12, paddingVertical: 10,
-  },
-  negativeBannerText: { flex: 1, fontSize: 12, color: Colors.danger, fontWeight: '600' },
-
-  section: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, padding: 16, gap: 10,
-  },
-  sectionTitle: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
-
-  row:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
-  rowLabel: { fontSize: 13, color: Colors.textSecondary },
-  rowValue: { fontSize: 13, fontWeight: '700', color: Colors.text },
-  divider:  { height: 1, backgroundColor: Colors.borderLight, marginVertical: 4 },
-
-  pdfRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  pdfLabel: { fontSize: 13, fontWeight: '600', color: Colors.text },
-  pdfBtn: {
-    width: 36, height: 36, borderRadius: 10,
-    alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.white,
-  },
-
-  historyRow: {
-    flexDirection: 'row', paddingVertical: 8,
-    borderBottomWidth: 1, borderBottomColor: Colors.borderLight,
-  },
-  historyAmount: { fontSize: 14, fontWeight: '800', color: Colors.text },
-  historyMeta:   { fontSize: 11, color: Colors.textMuted },
-  historyNotes:  { fontSize: 11, color: Colors.textMuted, fontStyle: 'italic' },
-
-  actionsRow: { flexDirection: 'row', gap: 10 },
-  actionBtn: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    backgroundColor: Colors.primary, borderRadius: 14, paddingVertical: 14,
-  },
-  actionBtnText: { color: Colors.white, fontSize: 14, fontWeight: '800' },
-
-  fieldLabel: { fontSize: 11, fontWeight: '700', color: Colors.textMuted },
-  input: {
-    backgroundColor: Colors.white, borderRadius: 10, borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: Colors.text,
-  },
-  textarea: { minHeight: 60, paddingTop: 10 },
-
-  methodGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  methodChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20, backgroundColor: Colors.white, borderWidth: 1.5, borderColor: Colors.border },
-  methodChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  methodChipTxt: { fontSize: 12, fontWeight: '700', color: Colors.textSecondary },
-
-  formActions: { flexDirection: 'row', gap: 10, justifyContent: 'flex-end', marginTop: 4 },
-  cancelBtn:  { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10 },
-  cancelBtnText: { fontSize: 13, fontWeight: '700', color: Colors.textMuted },
-  submitBtn: { backgroundColor: Colors.primary, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10, minWidth: 90, alignItems: 'center' },
-  submitBtnText: { fontSize: 13, fontWeight: '700', color: Colors.white },
+  historyRow:    { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 10 },
+  historyAmount: { fontSize: 14, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
+  historyMeta:   { fontSize: 12.5, color: color.textSecondary },
+  historyNotes:  { fontSize: 12, color: color.textMuted, fontStyle: 'italic' },
 });

@@ -1,14 +1,11 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { useLocalSearchParams, Stack } from 'expo-router';
-import { Colors } from '../../../../../constants/colors';
 import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../../components/ui/ListErrorState';
+import {
+  Screen, Segmented, StatStrip, Section, KeyValue, Notice, ErrorState, theme, tones,
+} from '../../../../../components/milik';
 import { fmtMoney, apiError } from '../../../../../utils/pmsFormat';
 import { fmtDayMonth, INVOICE_CATEGORY_LABEL } from '../../../../../utils/pmsBilling';
 
@@ -69,7 +66,9 @@ type LedgerRow = Entry & { balance: number };
 
 type Period = '3M' | '6M' | '1Y' | 'All';
 
-const PERIODS: Period[] = ['3M', '6M', '1Y', 'All'];
+const PERIODS: { key: Period; label: string }[] = [
+  { key: '3M', label: '3 months' }, { key: '6M', label: '6 months' }, { key: '1Y', label: '1 year' }, { key: 'All', label: 'All' },
+];
 
 const cutoffDate = (p: Period): Date | null => {
   if (p === 'All') return null;
@@ -209,31 +208,32 @@ export default function TenantStatementScreen() {
   const accountBalance = Number(tenant?.balance ?? 0);
 
   if (loading) {
-    return (
-      <>
-        <Stack.Screen options={{ title: 'Statement' }} />
-        <SafeAreaView style={styles.safe} edges={['bottom']}>
-          <MilikLoader fullscreen />
-        </SafeAreaView>
-      </>
-    );
+    return <><Stack.Screen options={{ title: 'Statement' }} /><Screen><MilikLoader fullscreen /></Screen></>;
   }
 
   if (error && !tenant) {
     return (
       <>
         <Stack.Screen options={{ title: 'Statement' }} />
-        <SafeAreaView style={styles.safe} edges={['bottom']}>
-          <ListErrorState message={error} onRetry={() => { setLoading(true); load(); }} />
-        </SafeAreaView>
+        <Screen><ErrorState message={error} onRetry={() => { setLoading(true); load(); }} /></Screen>
       </>
     );
   }
 
+  const owing = (n: number) => (n > 0.009 ? tones.danger.fg : tones.success.fg);
+  const drCr = (n: number) => (n > 0.009 ? ' DR' : n < -0.009 ? ' CR' : '');
+
   return (
     <>
       <Stack.Screen options={{ title: tenant?.name ? `${tenant.name} — Statement` : 'Statement' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
+        <Segmented items={PERIODS} value={period} onChange={setPeriod} icon="calendar-outline" />
+        <StatStrip items={[
+          { label: 'Invoiced', value: fmtMoney(totalCharged) },
+          { label: 'Received', value: fmtMoney(totalPaid), tone: 'success' },
+          { label: 'Net balance', value: `${fmtBal(closingBalance)}${drCr(closingBalance)}`, tone: closingBalance > 0.009 ? 'danger' : 'success' },
+        ]} />
+
         <ScrollView
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
@@ -241,79 +241,43 @@ export default function TenantStatementScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => { setRefreshing(true); load(); }}
-              tintColor={Colors.primary}
+              tintColor={theme.color.primary}
             />
           }
         >
-          {/* Period selector */}
-          <View style={styles.periodRow}>
-            {PERIODS.map((p) => (
-              <TouchableOpacity
-                key={p}
-                style={[styles.periodTab, period === p && styles.periodTabActive]}
-                onPress={() => setPeriod(p)}
-                activeOpacity={0.75}
-              >
-                <Text style={[styles.periodTabText, period === p && styles.periodTabTextActive]}>
-                  {p}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* Summary card */}
-          <View style={styles.summaryCard}>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>INVOICED</Text>
-              <Text style={[styles.summaryValue, { color: Colors.danger }]}>{fmtMoney(totalCharged)}</Text>
-            </View>
-            <View style={[styles.summaryItem, styles.summaryBorder]}>
-              <Text style={styles.summaryLabel}>RECEIVED</Text>
-              <Text style={[styles.summaryValue, { color: Colors.success }]}>{fmtMoney(totalPaid)}</Text>
-            </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>NET BALANCE</Text>
-              <Text style={[styles.summaryValue, { color: closingBalance > 0.009 ? Colors.danger : Colors.success }]}>
-                {fmtBal(closingBalance)}
-              </Text>
-              <Text style={{ fontSize: 9, fontWeight: '700', color: closingBalance > 0.009 ? Colors.danger : Colors.success }}>
-                {closingBalance > 0.009 ? 'DR' : closingBalance < -0.009 ? 'CR' : ''}
-              </Text>
-            </View>
-          </View>
-
           {/* Server-side account balance (authoritative) */}
           {tenant?.balance != null ? (
-            <View style={styles.accountBalanceRow}>
-              <Text style={styles.accountBalanceLabel}>Current account balance</Text>
-              <Text style={[styles.accountBalanceValue, { color: accountBalance > 0.009 ? Colors.danger : Colors.success }]}>
-                {accountBalance > 0.009 ? `KES ${fmtMoney(accountBalance)}`
+            <Section>
+              <KeyValue
+                label="Current account balance"
+                value={accountBalance > 0.009 ? `KES ${fmtMoney(accountBalance)}`
                   : accountBalance < -0.009 ? `CR ${fmtMoney(-accountBalance)}` : 'Settled'}
-              </Text>
-            </View>
+                tone={accountBalance > 0.009 ? 'danger' : 'success'}
+                strong
+                last
+              />
+            </Section>
           ) : null}
 
-          {/* Running balance table — horizontal scroll */}
-          <View style={styles.tableWrap}>
+          {/* Running balance table — scrolls sideways on narrow phones */}
+          <Section title={`Transactions · ${rows.length}`} padded={false}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View style={styles.tableInner}>
-                {/* Header */}
                 <View style={[styles.tableRow, styles.tableHeader]}>
-                  <Text style={[styles.th, styles.colDate]}>DATE</Text>
-                  <Text style={[styles.th, styles.colDesc]}>DESCRIPTION</Text>
-                  <Text style={[styles.th, styles.colAmt, styles.right]}>DEBIT</Text>
-                  <Text style={[styles.th, styles.colAmt, styles.right]}>CREDIT</Text>
-                  <Text style={[styles.th, styles.colAmt, styles.right]}>BALANCE</Text>
+                  <Text style={[styles.th, styles.colDate]}>Date</Text>
+                  <Text style={[styles.th, styles.colDesc]}>Description</Text>
+                  <Text style={[styles.th, styles.colAmt, styles.right]}>Debit</Text>
+                  <Text style={[styles.th, styles.colAmt, styles.right]}>Credit</Text>
+                  <Text style={[styles.th, styles.colAmt, styles.right]}>Balance</Text>
                 </View>
 
-                {/* Opening balance row */}
                 {Math.abs(openingBalance) > 0.009 && (
                   <View style={[styles.tableRow, styles.rowOpening]}>
-                    <Text style={[styles.td, styles.colDate, { color: Colors.textMuted }]}>B/F</Text>
-                    <Text style={[styles.td, styles.colDesc, { color: Colors.textMuted, fontStyle: 'italic' }]}>Opening Balance</Text>
-                    <Text style={[styles.td, styles.colAmt, styles.right, { color: Colors.textMuted }]}>—</Text>
-                    <Text style={[styles.td, styles.colAmt, styles.right, { color: Colors.textMuted }]}>—</Text>
-                    <Text style={[styles.td, styles.tdBold, styles.colAmt, styles.right, { color: openingBalance > 0 ? Colors.danger : Colors.success }]}>
+                    <Text style={[styles.td, styles.colDate, styles.muted]}>B/F</Text>
+                    <Text style={[styles.td, styles.colDesc, styles.muted, { fontStyle: 'italic' }]}>Opening balance</Text>
+                    <Text style={[styles.td, styles.colAmt, styles.right, styles.muted]}>—</Text>
+                    <Text style={[styles.td, styles.colAmt, styles.right, styles.muted]}>—</Text>
+                    <Text style={[styles.td, styles.tdBold, styles.colAmt, styles.right, { color: owing(openingBalance) }]}>
                       {fmtBal(openingBalance)}
                     </Text>
                   </View>
@@ -325,28 +289,19 @@ export default function TenantStatementScreen() {
                   </View>
                 ) : (
                   rows.map((row, i) => (
-                    <View
-                      key={`${row.type}-${row.id}`}
-                      style={[
-                        styles.tableRow,
-                        row.type === 'payment' || row.type === 'credit_note' ? styles.rowPayment : styles.rowInvoice,
-                        i === rows.length - 1 && styles.tableRowLast,
-                      ]}
-                    >
-                      <Text style={[styles.td, styles.colDate]} numberOfLines={1}>
-                        {fmtDayMonth(row.date)}
-                      </Text>
+                    <View key={`${row.type}-${row.id}`} style={[styles.tableRow, i === rows.length - 1 && styles.tableRowLast]}>
+                      <Text style={[styles.td, styles.colDate]} numberOfLines={1}>{fmtDayMonth(row.date)}</Text>
                       <View style={[styles.colDesc, styles.descCell]}>
                         <Text style={styles.descText} numberOfLines={2}>{row.description}</Text>
                         {row.ref ? <Text style={styles.refText} numberOfLines={1}>{row.ref}</Text> : null}
                       </View>
-                      <Text style={[styles.td, styles.colAmt, styles.right, { color: row.debit > 0 ? Colors.danger : Colors.textMuted }]}>
+                      <Text style={[styles.td, styles.colAmt, styles.right, row.debit > 0 ? null : styles.muted]}>
                         {fmtAmt(row.debit)}
                       </Text>
-                      <Text style={[styles.td, styles.colAmt, styles.right, { color: row.credit > 0 ? Colors.success : Colors.textMuted }]}>
+                      <Text style={[styles.td, styles.colAmt, styles.right, row.credit > 0 ? { color: tones.success.fg } : styles.muted]}>
                         {fmtAmt(row.credit)}
                       </Text>
-                      <Text style={[styles.td, styles.tdBold, styles.colAmt, styles.right, { color: row.balance > 0.009 ? Colors.danger : Colors.success }]}>
+                      <Text style={[styles.td, styles.tdBold, styles.colAmt, styles.right, { color: owing(row.balance) }]}>
                         {fmtBal(row.balance)}
                       </Text>
                     </View>
@@ -354,81 +309,37 @@ export default function TenantStatementScreen() {
                 )}
               </View>
             </ScrollView>
-          </View>
+          </Section>
 
-          {/* Export hint */}
-          <View style={styles.exportHint}>
-            <Ionicons name="share-outline" size={15} color={Colors.textMuted} />
-            <Text style={styles.exportHintText}>
-              For a full PDF statement, visit the web portal or contact your admin.
-            </Text>
-          </View>
+          <Notice tone="neutral" icon="share-outline" text="For a full PDF statement, use the web portal or ask your admin." />
         </ScrollView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, paddingBottom: 48, gap: 16 },
+  scroll: { padding: space.lg, paddingBottom: space.xxl, gap: space.md },
 
-  periodRow: {
-    flexDirection: 'row', gap: 4,
-    backgroundColor: Colors.white,
-    borderRadius: 12, borderWidth: 1, borderColor: Colors.border,
-    padding: 4,
-  },
-  periodTab:         { flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: 9 },
-  periodTabActive:   { backgroundColor: Colors.primary },
-  periodTabText:     { fontSize: 13, fontWeight: '700', color: Colors.textMuted },
-  periodTabTextActive: { color: Colors.white },
-
-  summaryCard: {
-    flexDirection: 'row',
-    backgroundColor: Colors.white,
-    borderRadius: 14, borderWidth: 1, borderColor: Colors.border,
-    padding: 16,
-  },
-  summaryItem:   { flex: 1, alignItems: 'center', gap: 4 },
-  summaryBorder: { borderLeftWidth: 1, borderRightWidth: 1, borderColor: Colors.border },
-  summaryLabel:  { fontSize: 9, fontWeight: '700', letterSpacing: 0.8, color: Colors.textMuted },
-  summaryValue:  { fontSize: 13, fontWeight: '800', textAlign: 'center' },
-
-  accountBalanceRow: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: Colors.white, borderRadius: 12, borderWidth: 1, borderColor: Colors.border,
-    paddingHorizontal: 16, paddingVertical: 12,
-  },
-  accountBalanceLabel: { fontSize: 12, color: Colors.textSecondary, fontWeight: '600' },
-  accountBalanceValue: { fontSize: 14, fontWeight: '800' },
-
-  tableWrap: {
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border, overflow: 'hidden',
-  },
   tableInner: { minWidth: 500 },
 
-  tableRow:     { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: Colors.border },
+  tableRow:     { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider, backgroundColor: color.surface },
   tableRowLast: { borderBottomWidth: 0 },
-  tableHeader:  { backgroundColor: Colors.primaryFaded },
-  rowInvoice:   { backgroundColor: Colors.dangerLight },
-  rowPayment:   { backgroundColor: Colors.successLight },
-  rowOpening:   { backgroundColor: '#F8FAFC' },
+  tableHeader:  { backgroundColor: color.primary, borderBottomWidth: 0 },
+  rowOpening:   { backgroundColor: color.surfaceAlt },
 
   th: {
-    fontSize: 9, fontWeight: '800', letterSpacing: 0.6, color: Colors.primary,
-    paddingVertical: 9, paddingHorizontal: 8,
+    fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: '#fff',
+    paddingVertical: 8, paddingHorizontal: 8,
   },
-  td: {
-    fontSize: 11, color: Colors.text,
-    paddingVertical: 11, paddingHorizontal: 8,
-  },
+  td:     { fontSize: 12, color: color.text, paddingVertical: 10, paddingHorizontal: 8, fontVariant: ['tabular-nums'] },
   tdBold: { fontWeight: '800' },
+  muted:  { color: color.textFaint },
 
-  descCell: { paddingVertical: 9, paddingHorizontal: 8, gap: 2, justifyContent: 'center' },
-  descText: { fontSize: 11, color: Colors.text },
-  refText:  { fontSize: 10, color: Colors.textMuted },
+  descCell: { paddingVertical: 8, paddingHorizontal: 8, gap: 2, justifyContent: 'center' },
+  descText: { fontSize: 12, color: color.text },
+  refText:  { fontSize: 10.5, color: color.textMuted },
 
   colDate: { width: 64 },
   colDesc: { width: 170 },
@@ -436,11 +347,5 @@ const styles = StyleSheet.create({
   right:   { textAlign: 'right' },
 
   emptyWrap: { padding: 28, alignItems: 'center' },
-  emptyText: { fontSize: 13, color: Colors.textMuted },
-
-  exportHint: {
-    flexDirection: 'row', gap: 8, alignItems: 'center',
-    justifyContent: 'center',
-  },
-  exportHintText: { flex: 1, fontSize: 12, color: Colors.textMuted },
+  emptyText: { fontSize: 13, color: color.textMuted },
 });

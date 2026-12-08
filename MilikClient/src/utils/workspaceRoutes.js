@@ -9,6 +9,7 @@ export const WORKSPACE_IDS = {
   COMPANY_SETUP:  'company-setup',
   COMMUNICATIONS: 'communications',
   CLIENTS:        'clients',
+  LEGAL:          'legal',
   NEUTRAL:        'neutral', // Cross-module pages (My Account, etc.)
 };
 
@@ -26,7 +27,7 @@ export const WORKSPACE_CONFIG = {
   },
   [WORKSPACE_IDS.ACCOUNTS]: {
     id: WORKSPACE_IDS.ACCOUNTS,
-    label: 'Financial Accounts',
+    label: 'Accounting',
     defaultRoute: '/accounts/dashboard',
     defaultTab: {
       id: 'acc-dashboard',
@@ -37,7 +38,7 @@ export const WORKSPACE_CONFIG = {
   },
   [WORKSPACE_IDS.CARWASH]: {
     id: WORKSPACE_IDS.CARWASH,
-    label: 'MILIK Car Wash',
+    label: 'Car Wash',
     defaultRoute: '/carwash/dashboard',
     defaultTab: {
       id: 'carwash-dashboard',
@@ -48,7 +49,7 @@ export const WORKSPACE_CONFIG = {
   },
   [WORKSPACE_IDS.INVENTORY]: {
     id: WORKSPACE_IDS.INVENTORY,
-    label: 'Inventory & POS',
+    label: 'Inventory',
     defaultRoute: '/inventory/dashboard',
     defaultTab: {
       id: 'inventory-dashboard',
@@ -123,6 +124,17 @@ export const WORKSPACE_CONFIG = {
       closable: false,
     },
   },
+  [WORKSPACE_IDS.LEGAL]: {
+    id: WORKSPACE_IDS.LEGAL,
+    label: 'Legal',
+    defaultRoute: '/legal/dashboard',
+    defaultTab: {
+      id: 'legal-dashboard',
+      title: 'Dashboard',
+      route: '/legal/dashboard',
+      closable: false,
+    },
+  },
 };
 
 const SYSTEM_ADMIN_ROUTE_MATCHERS = [
@@ -184,6 +196,10 @@ export const getWorkspaceFromRoute = (pathname = '') => {
 
   if (pathname === '/clients' || pathname.startsWith('/clients/')) {
     return WORKSPACE_IDS.CLIENTS;
+  }
+
+  if (pathname === '/legal' || pathname.startsWith('/legal/')) {
+    return WORKSPACE_IDS.LEGAL;
   }
 
   if (SYSTEM_ADMIN_ROUTE_MATCHERS.some((matches) => matches(pathname))) {

@@ -4,12 +4,15 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import Company from '../models/Company.js';
+import Property from '../models/Property.js';
+import { getAssignedPropertyIds } from '../utils/propertyScope.js';
 import { verifyUser } from '../controllers/verifyToken.js';
 import { normalizeCompanyModules, serializeCompanyForClient } from '../utils/companyModules.js';
 import { buildTemporaryPassword, normalizeBoolean } from '../utils/onboardingAccess.js';
 import { sendUserOnboardingEmail } from '../utils/onboardingMailer.js';
 import { ACCESS_MATRIX, sanitizePermissionMap } from '../utils/accessMatrix.js';
 import { logAuditEvent } from '../utils/auditLogger.js';
+import { changedCompanyIds, describeAccessChanges } from '../utils/accessDiff.js';
 import { escapeRegex } from '../utils/escapeRegex.js';
 import { getCompanyAssignment, getScopedPermissions, hasCompanyActionPermission } from '../utils/permissionControl.js';
 import { requireStepUp } from '../services/adminTwoFactorService.js';
@@ -101,6 +104,54 @@ export const sanitizeModuleAccess = (company = {}, rawAccess = {}) => {
   return next;
 };
 
+const sanitizePropertyIds = (value) => [...new Set((Array.isArray(value) ? value : [])
+  .map((item) => String(item?._id || item || ''))
+  .filter((id) => /^[a-f0-9]{24}$/i.test(id)))];
+
+// Every selected property must belong to the company of its assignment (one query for all of them).
+const assertAssignmentProperties = async (assignments = []) => {
+  const wanted = assignments.flatMap((a) => (a.properties || []).map((id) => ({ id, company: String(a.company) })));
+  if (!wanted.length) return;
+  const found = await Property.find({ _id: { $in: wanted.map((w) => w.id) } }).select('business').lean();
+  const companyOf = new Map(found.map((p) => [String(p._id), String(p.business)]));
+  const bad = wanted.find((w) => companyOf.get(w.id) !== w.company);
+  if (bad) {
+    const err = new Error('One or more selected properties do not belong to that company');
+    err.status = 400;
+    throw err;
+  }
+};
+
+// An assignment sent without `properties` keeps whatever the user already had for that company.
+const keepExistingProperties = (assignments = [], existingAssignments = []) => {
+  const existing = new Map((existingAssignments || []).map((a) => [String(a?.company?._id || a?.company || ''), a]));
+  return assignments.map((a) => (a.properties !== undefined ? a : {
+    ...a,
+    properties: sanitizePropertyIds(existing.get(String(a.company))?.properties),
+  }));
+};
+
+// Validate and cap the property lists of freshly sanitized assignments (create and edit share this).
+const finalizeAssignmentProperties = async (assignments = [], caller = {}, existingAssignments = []) => {
+  const filled = keepExistingProperties(assignments, existingAssignments);
+  await assertAssignmentProperties(filled);
+  return capPropertiesToCaller(filled, caller);
+};
+
+// A user manager who is limited to some properties can only hand out those (or fewer). Company admins
+// and Milik admins are unrestricted, so this only bites for a scoped non-admin manager.
+const capPropertiesToCaller = async (assignments = [], caller = {}) => {
+  if (isAccessManager(caller)) return assignments;
+  const callerId = userId(caller);
+  return Promise.all(assignments.map(async (assignment) => {
+    const allowed = await getAssignedPropertyIds(callerId, String(assignment.company));
+    if (allowed === null) return assignment;
+    const allowedSet = new Set(allowed);
+    const requested = (assignment.properties || []).filter((id) => allowedSet.has(id));
+    return { ...assignment, properties: requested.length ? requested : [...allowed] };
+  }));
+};
+
 const sanitizeAssignments = (assignments = [], companyDocs = [], fallbackModuleAccess = {}, fallbackPermissions = {}) => {
   const companyMap = new Map(companyDocs.map((company) => [String(company._id), company]));
   const seen = new Set();
@@ -119,6 +170,10 @@ const sanitizeAssignments = (assignments = [], companyDocs = [], fallbackModuleA
         permissions: sanitizePermissionMap(item?.permissions && typeof item.permissions === 'object' ? item.permissions : fallbackPermissions),
         rights: Array.isArray(item?.rights) ? item.rights.map(String) : [],
         carwashBranch: carwashBranch || null,
+        // Property Management property access (empty = all). Ownership is checked by assertAssignmentProperties.
+        // Left undefined when the client didn't send it, so an edit from a screen that doesn't show
+        // property access never silently widens a limited user (see keepExistingProperties).
+        properties: item?.properties === undefined ? undefined : sanitizePropertyIds(item.properties),
       };
     })
     .filter((item) => {
@@ -172,10 +227,21 @@ const buildAccessSummary = (user = {}) => {
     });
   });
 
+  // companyId → number of properties, only for companies where the user is limited to some properties
+  // (admins are never limited, so they never appear here).
+  const propertyLimits = {};
+  if (!user?.adminAccess && !isSystemAdmin(user)) {
+    assignments.forEach((assignment) => {
+      const count = Array.isArray(assignment?.properties) ? assignment.properties.length : 0;
+      if (count) propertyLimits[String(assignment?.company?._id || assignment?.company || '')] = count;
+    });
+  }
+
   return {
     assignedCompanies: buildCompanyIds(user).length,
     enabledModules: [...enabledModules],
     permissionCount: grantedPermissions.length,
+    propertyLimits,
   };
 };
 
@@ -236,6 +302,19 @@ const capAssignmentsToCaller = (assignments = [], caller = {}, companyDocs = [])
 const canReadUserList = (user = {}, companyId) => isAccessManager(user)
   || getScopedPermissions(user, companyId)?.users?.view === true
   || ['create', 'update'].some((action) => hasCompanyActionPermission({ user, company: companyId, resource: 'users', action }));
+
+// The audit trail of an access change: exactly which rights were given or taken away (before → after),
+// with company names, so an investigation never has to guess what "Updated user X" changed.
+const accessChangeAudit = async (before, after) => {
+  const { changes } = describeAccessChanges(before, after);
+  if (!changes.length) return { changes, summary: '' };
+  const ids = changedCompanyIds(changes);
+  const names = ids.length
+    ? new Map((await Company.find({ _id: { $in: ids } }).select('companyName').lean()).map((c) => [String(c._id), c.companyName]))
+    : new Map();
+  const { summary } = describeAccessChanges(before, after, names);
+  return { changes: changes.map((c) => (c.company ? { ...c, companyName: names.get(c.company) || null } : c)), summary };
+};
 
 router.get('/', verifyUser, async (req, res) => {
   try {
@@ -422,6 +501,79 @@ router.get('/lookup', verifyUser, async (req, res) => {
   }
 });
 
+// ─── Access report: who can do what in one company ───────────────────────────────────────────────
+// Every user of the company and every right they effectively have — decided by the same function the
+// server enforces with (hasCompanyActionPermission), so the report can never disagree with reality.
+// "Sensitive" marks rights an auditor asks about: anything that deletes, reverses, approves, pays out
+// or closes, plus managing users and company settings.
+const SENSITIVE_ACTIONS = new Set([
+  'delete', 'reverse', 'approve', 'approveHighValue', 'refund', 'process', 'close', 'lock', 'repair', 'reopen',
+  'writeoff', 'writeOff', 'void', 'override', 'payout', 'transfer', 'pay', 'run', 'dispose', 'terminate', 'post',
+]);
+const isSensitiveRight = (resource, action) => SENSITIVE_ACTIONS.has(action)
+  || (['users', 'companySettings', 'companies'].includes(resource) && action !== 'view');
+
+router.get('/access-report', verifyUser, async (req, res) => {
+  try {
+    const companyId = String(req.query.companyId || req.user?.company || '');
+    if (!mongoose.Types.ObjectId.isValid(companyId)) return res.status(400).json({ message: 'Choose a company' });
+    if (!isSystemAdmin(req.user)) {
+      const authUser = await User.findById(req.user.id).select('company primaryCompany accessibleCompanies companyAssignments');
+      if (!userAccessibleCompanyIds(authUser).includes(companyId)) {
+        return res.status(403).json({ message: 'You do not have access to this company' });
+      }
+      if (!canReadUserList(req.user, companyId)) return res.status(403).json({ message: 'Permission denied for users.view' });
+    }
+
+    const company = await Company.findById(companyId).select('companyName modules').lean();
+    if (!company) return res.status(404).json({ message: 'Company not found' });
+    const enabledModules = normalizeCompanyModules(company.modules);
+    const rights = ACCESS_MATRIX
+      .filter((d) => !d.moduleKey || enabledModules[d.moduleKey])
+      .flatMap((d) => d.actions.map((action) => ({
+        key: `${d.resource}.${action}`, resource: d.resource, action, moduleKey: d.moduleKey || null, sensitive: isSensitiveRight(d.resource, action),
+      })));
+
+    const scopeId = new mongoose.Types.ObjectId(companyId);
+    // Milik's own staff (system admins / audit users) are not the company's users and are left out.
+    const users = await User.find({
+      isSystemAdmin: { $ne: true },
+      superAdminAccess: { $ne: true },
+      isSystemAuditUser: { $ne: true },
+      $or: [{ company: scopeId }, { primaryCompany: scopeId }, { accessibleCompanies: scopeId }, { 'companyAssignments.company': scopeId }],
+    })
+      .select('surname otherNames email profile adminAccess setupAccess companySetupAccess isActive locked lastLogin company primaryCompany accessibleCompanies companyAssignments moduleAccess permissions rights')
+      .sort({ surname: 1, otherNames: 1 })
+      .lean();
+
+    const companyForCheck = { _id: companyId, modules: company.modules || {} };
+    const rows = users.map((u) => {
+      const assignment = getCompanyAssignment(u, companyId);
+      const allowed = [];
+      rights.forEach((r, index) => {
+        if (hasCompanyActionPermission({ user: u, company: companyForCheck, moduleKey: r.moduleKey, resource: r.resource, action: r.action })) allowed.push(index);
+      });
+      return {
+        _id: u._id,
+        name: `${u.surname || ''} ${u.otherNames || ''}`.trim() || u.email,
+        email: u.email,
+        profile: u.profile || '',
+        isActive: u.isActive !== false,
+        locked: Boolean(u.locked),
+        adminAccess: Boolean(u.adminAccess),
+        lastLogin: u.lastLogin || null,
+        moduleAccess: assignment?.moduleAccess || u.moduleAccess || {},
+        propertyCount: Array.isArray(assignment?.properties) ? assignment.properties.length : 0,
+        allowed, // indexes into `rights`
+      };
+    });
+
+    res.json({ company: { _id: company._id, companyName: company.companyName }, rights, users: rows, generatedAt: new Date() });
+  } catch (error) {
+    res.status(500).json({ message: error.message || 'Failed to build the access report' });
+  }
+});
+
 router.get('/:id', verifyUser, async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
@@ -498,11 +650,11 @@ router.post('/', verifyUser, requireStepUp, async (req, res) => {
 
     const mustChangePassword = normalizeBoolean(req.body.mustChangePassword, autoGeneratePassword);
     const shouldSendOnboardingEmail = normalizeBoolean(req.body.sendOnboardingEmail, autoGeneratePassword);
-    const companyAssignments = capAssignmentsToCaller(
+    const companyAssignments = await finalizeAssignmentProperties(capAssignmentsToCaller(
       sanitizeAssignments(req.body.companyAssignments, companies, req.body.moduleAccess || {}, req.body.permissions || {}),
       req.user,
       companies
-    );
+    ), req.user);
 
     // Explicit whitelist — never spread req.body directly to prevent mass assignment
     // of internal fields (locked, isActive, lastLogin, isSystemAuditUser, etc.)
@@ -545,6 +697,7 @@ router.post('/', verifyUser, requireStepUp, async (req, res) => {
 
     const user = new User(payload);
     await user.save();
+    const granted = await accessChangeAudit({}, user);
     await logAuditEvent({
       req,
       company: primaryCompany,
@@ -555,7 +708,7 @@ router.post('/', verifyUser, requireStepUp, async (req, res) => {
       targetId: user._id,
       targetName: `${user.surname || ''} ${user.otherNames || ''}`.trim() || user.email,
       message: `Created user ${`${user.surname || ''} ${user.otherNames || ''}`.trim() || user.email}`,
-      metadata: { email: user.email, profile: user.profile, companyCount: companyIds.length },
+      metadata: { email: user.email, profile: user.profile, companyCount: companyIds.length, accessChanges: granted.changes },
     });
 
     let onboardingEmail = { attempted: false, sent: false, skipped: true, error: null };
@@ -753,11 +906,16 @@ router.put('/:id', verifyUser, requireStepUp, async (req, res) => {
         updatePayload.permissions || existingUser.permissions || {}
       ), req.user, companies)
       : sanitizeAssignments(existingUser.companyAssignments, companies, existingUser.moduleAccess || {}, existingUser.permissions || {});
+    updatePayload.companyAssignments = assignmentsChanged
+      ? await finalizeAssignmentProperties(updatePayload.companyAssignments, req.user, existingUser.companyAssignments)
+      : keepExistingProperties(updatePayload.companyAssignments, existingUser.companyAssignments);
 
     // Revoke this user's already-issued tokens the instant their rights/company scope actually
     // change (verifyToken.js rejects any token issued before this stamp) — but only when one of
     // these fields was genuinely part of the request, so saving an unrelated field like a phone
     // number doesn't needlessly force a re-login.
+    // Property access (companyAssignments[].properties) travels inside companyAssignments, so a change
+    // to it bumps the stamp too — which also invalidates utils/propertyScope.js's cached list.
     const RIGHTS_FIELDS = [
       'companyAssignments', 'moduleAccess', 'permissions', 'rights',
       'adminAccess', 'setupAccess', 'companySetupAccess', 'primaryCompany', 'accessibleCompanies',
@@ -767,6 +925,8 @@ router.put('/:id', verifyUser, requireStepUp, async (req, res) => {
     }
 
     const user = await User.findByIdAndUpdate(req.params.id, { $set: updatePayload }, { new: true, runValidators: true });
+    const access = await accessChangeAudit(existingUser, user);
+    const displayName = `${user.surname || ''} ${user.otherNames || ''}`.trim() || user.email;
     await logAuditEvent({
       req,
       company: primaryCompany,
@@ -775,13 +935,14 @@ router.put('/:id', verifyUser, requireStepUp, async (req, res) => {
       severity: 'critical',
       targetType: 'User',
       targetId: user._id,
-      targetName: `${user.surname || ''} ${user.otherNames || ''}`.trim() || user.email,
-      message: `Updated user ${`${user.surname || ''} ${user.otherNames || ''}`.trim() || user.email}`,
+      targetName: displayName,
+      message: access.summary ? `Changed access for ${displayName}: ${access.summary}` : `Updated user ${displayName}`,
       metadata: {
         email: user.email,
         profile: user.profile,
         passwordChanged: Boolean(req.body?.password),
         companyCount: companyIds.length,
+        accessChanges: access.changes,
       },
     });
     const serialized = await serializeUser(user);

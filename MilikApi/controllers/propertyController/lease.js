@@ -16,6 +16,7 @@ import { canonicalizeBillingPeriodKey } from "../../services/billingPeriodServic
 import { generateLeasePdf } from "../../services/leasePdfService.js";
 import { createError } from "../../utils/error.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
+import { applyUnitScope } from "../../utils/propertyScope.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -384,6 +385,7 @@ export const getLeases = async (req, res, next) => {
       const propertyUnits = await Unit.find({ business, property }).select("_id").limit(5000).lean();
       filter.unit = { $in: propertyUnits.map((item) => item._id) };
     }
+    await applyUnitScope(req, filter);
 
     const [leases, total] = await Promise.all([
       populateLeaseQuery(
@@ -592,12 +594,13 @@ export const getExpiringLeases = async (req, res, next) => {
     const today = new Date();
     const futureDate = addDays(today, Number(days || 30));
 
+    const filter = await applyUnitScope(req, {
+      business,
+      status: "active",
+      endDate: { $gte: today, $lte: futureDate },
+    });
     const leases = await populateLeaseQuery(
-      Lease.find({
-        business,
-        status: "active",
-        endDate: { $gte: today, $lte: futureDate },
-      }).sort({ endDate: 1 }).limit(1000)
+      Lease.find(filter).sort({ endDate: 1 }).limit(1000)
     ).lean();
 
     return res.status(200).json(leases);

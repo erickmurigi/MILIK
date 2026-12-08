@@ -13,6 +13,7 @@ import { getCompanyTaxConfiguration, resolveOutputVatAccount } from "../../servi
 import { ensurePropertyControlAccount, resolveLandlordRemittancePayableAccount } from "../../services/propertyAccountingService.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
+import { getPropertyScope, propertyScopeMatch } from "../../utils/propertyScope.js";
 import { assertVoucherReferenceUnused } from "../../services/voucherReference.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
@@ -204,6 +205,8 @@ export const listLandlordPayments = async (req, res, next) => {
       // reversed vouchers are kept for the audit trail but stay out of the working list unless asked for
       query.status = { $ne: "reversed" };
     }
+    // Property-level access: a limited user sees remittances of their properties only.
+    Object.assign(query, propertyScopeMatch(await getPropertyScope(req)));
 
     const [data, total] = await Promise.all([
       PaymentVoucher.find(query)

@@ -1,13 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, Switch,
-  TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, Switch, Pressable, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { Stack, useRouter } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
+import {
+  Screen, Section, TextField, FieldRow, FormFooter, Button, Notice, theme,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { DateField } from '../../../../components/ui/DateField';
 import PhotoPicker from '../../../../components/ui/PhotoPicker';
@@ -18,11 +18,11 @@ type DropItem = { _id: string; label: string; sublabel?: string };
 type UnitOption = DropItem & { tenantId?: string; tenantName?: string };
 
 // Priorities the server accepts: low | medium | high | emergency (Maintenance model enum).
-const PRIORITY_STYLES: Record<string, { backgroundColor: string; color: string; borderColor: string }> = {
-  low:       { backgroundColor: Colors.borderLight,  color: Colors.textMuted, borderColor: Colors.border },
-  medium:    { backgroundColor: Colors.warningLight, color: Colors.warning,   borderColor: Colors.warning + '40' },
-  high:      { backgroundColor: Colors.dangerLight,  color: Colors.danger,    borderColor: Colors.danger + '40' },
-  emergency: { backgroundColor: '#FFF1F0',            color: '#CF1322',        borderColor: '#CF132240' },
+const PRIORITY_TONE: Record<string, Tone> = {
+  low:       'neutral',
+  medium:    'warning',
+  high:      'danger',
+  emergency: 'danger',
 };
 
 const PRIORITIES = [
@@ -83,7 +83,7 @@ export default function NewMaintenanceScreen() {
       .then(({ data }) =>
         setProperties((data.data ?? []).map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode })))
       )
-      .catch((err) => Alert.alert('Could not load properties', apiError(err, 'Failed to load properties.')))
+      .catch((err) => Alert.alert('Not loaded', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropsLoading(false));
 
     api.get('/service-providers', { params: { active: 'true', limit: 200 } })
@@ -111,7 +111,7 @@ export default function NewMaintenanceScreen() {
           tenantName: u.currentTenant?.name,
         })));
       })
-      .catch((err) => { if (!cancelled) Alert.alert('Could not load units', apiError(err, 'Failed to load units.')); })
+      .catch((err) => { if (!cancelled) Alert.alert('Not loaded', apiError(err, 'Failed to load units.')); })
       .finally(() => { if (!cancelled) setUnitsLoading(false); });
     return () => { cancelled = true; };
   }, [selectedPropId]);
@@ -154,7 +154,7 @@ export default function NewMaintenanceScreen() {
       }
       router.back();
     } catch (err) {
-      Alert.alert('Error', apiError(err, 'Failed to submit request.'));
+      Alert.alert('Not saved', apiError(err, 'Failed to submit request.'));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -164,278 +164,220 @@ export default function NewMaintenanceScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'New Maintenance Request' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <KeyboardAvoidingView
-          style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+      <Screen>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView
             contentContainerStyle={styles.scroll}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {/* Property */}
-            <Dropdown
-              label="Property"
-              placeholder="Select property"
-              selectedId={selectedPropId}
-              selectedLabel={selectedPropLabel}
-              items={properties}
-              loading={propsLoading}
-              open={propOpen}
-              required
-              onToggle={() => {
-                setPropOpen(v => !v);
-                setUnitOpen(false);
-                setPriorityOpen(false);
-              }}
-              onSelect={(item) => {
-                setSelectedPropId(item._id);
-                setSelectedPropLabel(item.label);
-                setPropOpen(false);
-              }}
-              onClear={() => {
-                setSelectedPropId('');
-                setSelectedPropLabel('');
-              }}
-            />
-
-            {/* Unit */}
-            <Dropdown
-              label="Unit"
-              placeholder={selectedPropId ? 'Select unit' : 'Select a property first'}
-              selectedId={selectedUnitId}
-              selectedLabel={selectedUnitLabel}
-              items={units}
-              loading={unitsLoading}
-              open={unitOpen}
-              required
-              onToggle={() => {
-                if (!selectedPropId) return;
-                setUnitOpen(v => !v);
-                setPropOpen(false);
-                setPriorityOpen(false);
-              }}
-              onSelect={(item) => {
-                setSelectedUnitId(item._id);
-                setSelectedUnitLabel(item.label);
-                setSelectedUnit(item as UnitOption);
-                setLinkTenant(true);
-                setUnitOpen(false);
-              }}
-              onClear={() => {
-                setSelectedUnitId('');
-                setSelectedUnitLabel('');
-                setSelectedUnit(null);
-              }}
-              emptyText="No units in this property"
-            />
-
-            {/* Tenant — the unit's current occupant (optional link, as on the web form) */}
-            {selectedUnit?.tenantId ? (
-              <View style={styles.tenantRow}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={styles.tenantLabel}>Link tenant</Text>
-                  <Text style={styles.tenantSub} numberOfLines={1}>{selectedUnit.tenantName}</Text>
-                </View>
-                <Switch
-                  value={linkTenant}
-                  onValueChange={setLinkTenant}
-                  trackColor={{ false: Colors.border, true: Colors.primary }}
-                  thumbColor={Colors.white}
-                />
-              </View>
-            ) : null}
-
-            {/* Priority */}
-            <Dropdown
-              label="Priority"
-              placeholder="Select priority"
-              selectedId={selectedPriority}
-              selectedLabel={selectedPriorityLabel}
-              items={PRIORITIES}
-              open={priorityOpen}
-              onToggle={() => {
-                setPriorityOpen(v => !v);
-                setPropOpen(false);
-                setUnitOpen(false);
-              }}
-              onSelect={(item) => {
-                setSelectedPriority(item._id);
-                setSelectedPriorityLabel(item.label);
-                setPriorityOpen(false);
-              }}
-              onClear={() => {
-                setSelectedPriority('medium');
-                setSelectedPriorityLabel('Medium');
-              }}
-              required
-            />
-
-            {/* Title */}
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Title <Text style={styles.required}>*</Text></Text>
-              <TextInput
-                style={styles.input}
-                placeholder="e.g. Leaking tap in bathroom"
-                placeholderTextColor={Colors.textMuted}
-                value={title}
-                onChangeText={setTitle}
-                maxLength={120}
-              />
-            </View>
-
-            {/* Description */}
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Description <Text style={styles.required}>*</Text></Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                placeholder="Describe the issue..."
-                placeholderTextColor={Colors.textMuted}
-                value={description}
-                onChangeText={setDescription}
-                maxLength={2000}
-                multiline
-                numberOfLines={4}
-                textAlignVertical="top"
-              />
-            </View>
-
-            {/* Vendor / Assigned to */}
-            {providersAvailable && !vendorFreeText ? (
-              <View style={{ gap: 6 }}>
+            <Section title="Location">
+              <View style={styles.body}>
                 <Dropdown
-                  label="Vendor (optional)"
-                  placeholder="Select a service provider"
-                  selectedId={vendorProviderId}
-                  selectedLabel={vendorProviderLabel}
-                  items={providers}
-                  loading={providersLoading}
-                  open={vendorOpen}
+                  label="Property"
+                  placeholder="Select property"
+                  selectedId={selectedPropId}
+                  selectedLabel={selectedPropLabel}
+                  items={properties}
+                  loading={propsLoading}
+                  open={propOpen}
+                  required
                   onToggle={() => {
-                    setVendorOpen(v => !v);
-                    setPropOpen(false);
+                    setPropOpen(v => !v);
                     setUnitOpen(false);
                     setPriorityOpen(false);
                   }}
-                  onSelect={(it) => { setVendorProviderId(it._id); setVendorProviderLabel(it.label); setVendorOpen(false); }}
-                  onClear={() => { setVendorProviderId(''); setVendorProviderLabel(''); }}
-                  emptyText="No service providers yet"
+                  onSelect={(item) => {
+                    setSelectedPropId(item._id);
+                    setSelectedPropLabel(item.label);
+                    setPropOpen(false);
+                  }}
+                  onClear={() => {
+                    setSelectedPropId('');
+                    setSelectedPropLabel('');
+                  }}
                 />
-                <TouchableOpacity onPress={() => { setVendorFreeText(true); setVendorOpen(false); }}>
-                  <Text style={styles.vendorToggle}>Not listed? Enter a name instead</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={styles.fieldWrap}>
-                <Text style={styles.label}>Assigned To <Text style={styles.optional}>(optional)</Text></Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Technician or contractor name"
-                  placeholderTextColor={Colors.textMuted}
-                  value={assignedTo}
-                  onChangeText={setAssignedTo}
-                  maxLength={80}
+
+                <Dropdown
+                  label="Unit"
+                  placeholder={selectedPropId ? 'Select unit' : 'Select a property first'}
+                  selectedId={selectedUnitId}
+                  selectedLabel={selectedUnitLabel}
+                  items={units}
+                  loading={unitsLoading}
+                  open={unitOpen}
+                  required
+                  onToggle={() => {
+                    if (!selectedPropId) return;
+                    setUnitOpen(v => !v);
+                    setPropOpen(false);
+                    setPriorityOpen(false);
+                  }}
+                  onSelect={(item) => {
+                    setSelectedUnitId(item._id);
+                    setSelectedUnitLabel(item.label);
+                    setSelectedUnit(item as UnitOption);
+                    setLinkTenant(true);
+                    setUnitOpen(false);
+                  }}
+                  onClear={() => {
+                    setSelectedUnitId('');
+                    setSelectedUnitLabel('');
+                    setSelectedUnit(null);
+                  }}
+                  emptyText="No units in this property"
                 />
-                {providersAvailable ? (
-                  <TouchableOpacity onPress={() => setVendorFreeText(false)}>
-                    <Text style={styles.vendorToggle}>Choose from vendor list instead</Text>
-                  </TouchableOpacity>
+
+                {/* Tenant — the unit's current occupant (optional link, as on the web form) */}
+                {selectedUnit?.tenantId ? (
+                  <View style={styles.switchRow}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.switchLabel}>Link tenant</Text>
+                      <Text style={styles.switchSub} numberOfLines={1}>{selectedUnit.tenantName}</Text>
+                    </View>
+                    <Switch
+                      value={linkTenant}
+                      onValueChange={setLinkTenant}
+                      trackColor={{ false: theme.color.border, true: theme.color.primary }}
+                      thumbColor="#fff"
+                      accessibilityLabel="Link the unit's tenant"
+                    />
+                  </View>
                 ) : null}
               </View>
-            )}
+            </Section>
 
-            {/* Estimated cost */}
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Estimated Cost <Text style={styles.optional}>(optional)</Text></Text>
-              <TextInput
-                style={styles.input}
-                placeholder="0.00"
-                placeholderTextColor={Colors.textMuted}
-                value={estimatedCost}
-                onChangeText={(t) => setEstimatedCost(cleanDecimal(t))}
-                keyboardType="decimal-pad"
-              />
-            </View>
+            <Section title="Request">
+              <View style={styles.body}>
+                <Dropdown
+                  label="Priority"
+                  placeholder="Select priority"
+                  selectedId={selectedPriority}
+                  selectedLabel={selectedPriorityLabel}
+                  items={PRIORITIES}
+                  open={priorityOpen}
+                  onToggle={() => {
+                    setPriorityOpen(v => !v);
+                    setPropOpen(false);
+                    setUnitOpen(false);
+                  }}
+                  onSelect={(item) => {
+                    setSelectedPriority(item._id);
+                    setSelectedPriorityLabel(item.label);
+                    setPriorityOpen(false);
+                  }}
+                  onClear={() => {
+                    setSelectedPriority('medium');
+                    setSelectedPriorityLabel('Medium');
+                  }}
+                  required
+                />
+                {selectedPriority ? (
+                  <Notice tone={PRIORITY_TONE[selectedPriority] ?? 'neutral'} icon="alert-circle-outline" text={`${selectedPriorityLabel} priority request`} />
+                ) : null}
 
-            {/* Scheduled date */}
-            <DateField label="SCHEDULED DATE" value={scheduledDate} onChange={setScheduledDate} optional />
-
-            {/* Photos */}
-            <PhotoPicker images={photos} onAdd={(uris) => setPhotos(p => [...p, ...uris])} onRemove={(i) => setPhotos(p => p.filter((_, idx) => idx !== i))} busy={submitting} />
-
-            {/* Priority badge preview */}
-            {selectedPriority ? (
-              <View style={[styles.priorityBadge, PRIORITY_STYLES[selectedPriority]]}>
-                <Ionicons name="alert-circle-outline" size={14} color={PRIORITY_STYLES[selectedPriority]?.color} />
-                <Text style={[styles.priorityText, { color: PRIORITY_STYLES[selectedPriority]?.color }]}>
-                  {selectedPriorityLabel} priority request
-                </Text>
+                <TextField
+                  label="Title"
+                  required
+                  placeholder="e.g. Leaking tap in bathroom"
+                  value={title}
+                  onChangeText={setTitle}
+                  maxLength={120}
+                />
+                <TextField
+                  label="Description"
+                  required
+                  placeholder="Describe the issue"
+                  value={description}
+                  onChangeText={setDescription}
+                  maxLength={2000}
+                  multiline
+                />
               </View>
-            ) : null}
+            </Section>
 
-            {/* Submit */}
-            <TouchableOpacity
-              style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
-              onPress={handleSubmit}
-              disabled={submitting}
-            >
-              {submitting ? (
-                <ActivityIndicator color={Colors.white} size="small" />
-              ) : (
-                <>
-                  <Ionicons name="hammer-outline" size={18} color={Colors.white} />
-                  <Text style={styles.submitText}>Submit Request</Text>
-                </>
-              )}
-            </TouchableOpacity>
+            <Section title="Work">
+              <View style={styles.body}>
+                {providersAvailable && !vendorFreeText ? (
+                  <View style={{ gap: 6 }}>
+                    <Dropdown
+                      label="Vendor (optional)"
+                      placeholder="Select a service provider"
+                      selectedId={vendorProviderId}
+                      selectedLabel={vendorProviderLabel}
+                      items={providers}
+                      loading={providersLoading}
+                      open={vendorOpen}
+                      onToggle={() => {
+                        setVendorOpen(v => !v);
+                        setPropOpen(false);
+                        setUnitOpen(false);
+                        setPriorityOpen(false);
+                      }}
+                      onSelect={(it) => { setVendorProviderId(it._id); setVendorProviderLabel(it.label); setVendorOpen(false); }}
+                      onClear={() => { setVendorProviderId(''); setVendorProviderLabel(''); }}
+                      emptyText="No service providers yet"
+                    />
+                    <Pressable onPress={() => { setVendorFreeText(true); setVendorOpen(false); }} hitSlop={8}>
+                      <Text style={styles.link}>Not listed? Enter a name instead</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={{ gap: 6 }}>
+                    <TextField
+                      label="Assigned to (optional)"
+                      placeholder="Technician or contractor name"
+                      value={assignedTo}
+                      onChangeText={setAssignedTo}
+                      maxLength={80}
+                    />
+                    {providersAvailable ? (
+                      <Pressable onPress={() => setVendorFreeText(false)} hitSlop={8}>
+                        <Text style={styles.link}>Choose from vendor list instead</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                )}
+
+                <FieldRow>
+                  <TextField
+                    label="Estimated cost"
+                    prefix="KES"
+                    placeholder="0.00"
+                    value={estimatedCost}
+                    onChangeText={(t) => setEstimatedCost(cleanDecimal(t))}
+                    keyboardType="decimal-pad"
+                  />
+                  <View style={{ flex: 1 }}>
+                    <DateField label="Scheduled date" value={scheduledDate} onChange={setScheduledDate} optional />
+                  </View>
+                </FieldRow>
+              </View>
+            </Section>
+
+            <Section title="Photos">
+              <View style={styles.body}>
+                <PhotoPicker images={photos} onAdd={(uris) => setPhotos(p => [...p, ...uris])} onRemove={(i) => setPhotos(p => p.filter((_, idx) => idx !== i))} busy={submitting} />
+              </View>
+            </Section>
           </ScrollView>
+
+          <FormFooter>
+            <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+            <Button title="Submit request" icon="checkmark" flex loading={submitting} onPress={handleSubmit} />
+          </FormFooter>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, gap: 16, paddingBottom: 48 },
-
-  fieldWrap: { gap: 6 },
-  label:     { fontSize: 13, fontWeight: '700', color: Colors.textSecondary },
-  required:  { color: Colors.danger },
-  optional:  { fontSize: 12, fontWeight: '400', color: Colors.textMuted },
-  vendorToggle: { fontSize: 12, fontWeight: '700', color: Colors.primary },
-
-  input: {
-    backgroundColor: Colors.white,
-    borderRadius: 12, borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, paddingVertical: 13,
-    fontSize: 15, color: Colors.text,
-  },
-  textArea: { minHeight: 100, paddingTop: 13 },
-
-  tenantRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border,
-    paddingHorizontal: 14, paddingVertical: 12,
-  },
-  tenantLabel: { fontSize: 13, fontWeight: '700', color: Colors.textSecondary },
-  tenantSub:   { fontSize: 12, color: Colors.textMuted },
-
-  priorityBadge: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    borderRadius: 10, borderWidth: 1,
-    paddingHorizontal: 12, paddingVertical: 10,
-  },
-  priorityText: { fontSize: 13, fontWeight: '600' },
-
-  submitBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
-    backgroundColor: Colors.primary,
-    borderRadius: 14, paddingVertical: 16,
-    marginTop: 8,
-  },
-  submitBtnDisabled: { opacity: 0.6 },
-  submitText:        { fontSize: 16, fontWeight: '800', color: Colors.white },
+  scroll:      { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:        { paddingVertical: space.md, gap: space.md },
+  link:        { fontSize: 12, fontWeight: '700', color: color.primary },
+  switchRow:   { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44 },
+  switchLabel: { fontSize: 13, fontWeight: '700', color: color.text },
+  switchSub:   { fontSize: 12, color: color.textMuted },
 });

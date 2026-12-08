@@ -14,6 +14,7 @@ import { parsePagination } from "../../utils/pagination.js";
 import { createError } from "../../utils/error.js";
 import { sendLandlordPortalInviteEmail } from "../../utils/landlordPortalMailer.js";
 import { resolvePhone, toKenyanMobile } from "../../utils/phone.js";
+import { getPropertyScope, getScopedLandlordIds, propertyScopeMatch } from "../../utils/propertyScope.js";
 
 // Generate unique landlord code within a company
 const generateLandlordCode = async (companyId) => {
@@ -291,6 +292,11 @@ export const getLandlords = async (req, res, next) => {
 
     const { page: pageNum, limit: limitNum, skip } = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
 
+    // Property-level access: only landlords owning at least one of the caller's properties, and their
+    // property counts / statement balances on those properties only.
+    const [propertyScope, scopedLandlordIds] = await Promise.all([getPropertyScope(req), getScopedLandlordIds(req)]);
+    if (scopedLandlordIds !== null) query._id = { $in: scopedLandlordIds };
+
     const [landlords, total] = await Promise.all([
       Landlord.find(query)
         .populate("company", "companyName")
@@ -310,12 +316,12 @@ export const getLandlords = async (req, res, next) => {
     );
     const landlordIds = landlords.map((l) => l._id);
 
-    const baseMatch = { business: businessId, landlord: { $in: landlordIds } };
+    const baseMatch = { business: businessId, landlord: { $in: landlordIds }, ...propertyScopeMatch(propertyScope) };
 
     // property counts, open statement balances and last SMS/email dates in one parallel round
     const [propertyCountRows, statementRows, lastSmsByLandlord] = await Promise.all([
       Property.aggregate([
-        { $match: { business: businessId } },
+        { $match: { business: businessId, ...propertyScopeMatch(propertyScope, "_id") } },
         { $unwind: "$landlords" },
         { $match: { "landlords.landlordId": { $in: landlordIds } } },
         { $group: {
@@ -608,7 +614,7 @@ export const getLandlordStats = async (req, res, next) => {
       return next(createError(access.status, access.message));
     }
 
-    const propertyQuery = buildLandlordPropertyMatch(landlord);
+    const propertyQuery = { ...buildLandlordPropertyMatch(landlord), ...propertyScopeMatch(await getPropertyScope(req), "_id") };
 
     const properties = await Property.find(propertyQuery).select("_id status").limit(2000).lean();
     const propertyIds = properties.map((p) => p._id);

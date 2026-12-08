@@ -21,6 +21,7 @@ const MODULE_LABELS = {
   inventory_pos: "Inventory & POS",
   accounting: "Accounting",
   client_billing: "Client Billing",
+  legal: "Milik Legal",
   listings: "Listings",
 };
 const ROLE_LABELS = { property_manager: "Property manager", landlord: "Landlord" };

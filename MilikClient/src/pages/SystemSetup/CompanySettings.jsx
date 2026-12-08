@@ -1529,6 +1529,9 @@ const CompanySettings = () => {
   const [savingReceiptPriority, setSavingReceiptPriority] = useState(false);
   const [expenseApprovalThreshold, setExpenseApprovalThreshold] = useState("");
   const [savingExpenseApproval, setSavingExpenseApproval] = useState(false);
+  const [requireDifferentApprover, setRequireDifferentApprover] = useState(true);
+  const [requireJournalApproval, setRequireJournalApproval] = useState(false);
+  const [savingApprovalControls, setSavingApprovalControls] = useState(false);
   const [chartAccounts, setChartAccounts] = useState([]);
   // Track which company's chart of accounts is loaded via a ref so the guard
   // does NOT recreate loadChartAccounts on every successful load.
@@ -1635,6 +1638,8 @@ const CompanySettings = () => {
       setExpenseApprovalThreshold(
         response.data?.expenseApprovalThreshold != null ? String(response.data.expenseApprovalThreshold) : ""
       );
+      setRequireDifferentApprover(response.data?.requireDifferentApprover !== false);
+      setRequireJournalApproval(response.data?.requireJournalApproval === true);
       const pb = response.data?.pmsBilling || {};
       setPmsBillingForm({
         invoicePrefix:         pb.invoicePrefix         || "INV",
@@ -2641,6 +2646,33 @@ const CompanySettings = () => {
     }
   };
 
+  const saveApprovalControls = async () => {
+    if (!currentCompany?._id) return;
+    setSavingApprovalControls(true);
+    try {
+      const result = await adminRequests.put(`/company-settings/${currentCompany._id}/expense-approval-settings`, {
+        requireDifferentApprover,
+        requireJournalApproval,
+      });
+      const fresh = result?.data?.requireDifferentApprover !== false;
+      setRequireDifferentApprover(fresh);
+      setRequireJournalApproval(result?.data?.requireJournalApproval === true);
+      if (reduxCompanySettings) {
+        dispatch(getSettingsSuccess({
+          ...reduxCompanySettings,
+          requireDifferentApprover: fresh,
+          requireJournalApproval: result?.data?.requireJournalApproval === true,
+          differentApproverEnforced: Boolean(result?.data?.differentApproverEnforced),
+        }));
+      }
+      toast.success("Approval controls saved.");
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setSavingApprovalControls(false);
+    }
+  };
+
   const renderIncomeRulesTab = () => (
     <div className="space-y-3">
       <Card
@@ -3437,6 +3469,29 @@ const CompanySettings = () => {
 
   const renderAccountingTab = () => (
     <div className="space-y-3">
+      <Card
+        title="Approval Controls"
+        subtitle="Applies to every approval of money documents in every module: vouchers, requisitions, journals, petty cash, advances, statements, payroll, leave and expenses."
+        action={
+          <ActionButton variant="primary" onClick={saveApprovalControls} disabled={savingApprovalControls}>
+            {savingApprovalControls ? <Spinner size="sm" /> : <FaSave />} Save
+          </ActionButton>
+        }
+      >
+        <ToggleRow
+          checked={requireDifferentApprover}
+          onChange={(e) => setRequireDifferentApprover(e.target.checked)}
+          title="Approver must be a different person from the preparer"
+          description="Nobody, admins included, can approve a document they prepared. A company with only one active user is exempt, and each such self-approval is recorded in the audit log."
+        />
+        <ToggleRow
+          checked={requireJournalApproval}
+          onChange={(e) => setRequireJournalApproval(e.target.checked)}
+          title="Journals must be approved before posting"
+          description="A manual journal can only be posted after someone approves it. Editing an approved journal sends it back for approval."
+        />
+      </Card>
+
       <Card
         title="General Accounting Defaults"
         subtitle="Fallback posting accounts used across every module, not just one. Leaving a field blank keeps the built-in MILIK fallback behavior. Historical entries remain untouched."
@@ -5196,27 +5251,8 @@ const CompanySettings = () => {
       <div className="flex h-full min-h-0 flex-col overflow-hidden p-2">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
 
-          {/* Header */}
-          <div className="flex-shrink-0 bg-[#0B3B2E] px-4 py-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <FaCog className="text-sm text-[#B7C9C0]" />
-                <div>
-                  <h1 className="text-[12px] font-bold uppercase tracking-wide text-white">Operational Settings</h1>
-                  <p className="mt-0.5 text-[10px] text-[#B7C9C0]">Reusable defaults — changes here do not affect posted financial history.</p>
-                </div>
-              </div>
-              <button
-                onClick={() => navigate("/company-setup")}
-                className="inline-flex h-7 items-center gap-1.5 border border-[#2A5C4A] px-3 text-[11px] font-bold text-white hover:bg-[#0A3127]"
-              >
-                Company Setup <FaArrowRight size={10} />
-              </button>
-            </div>
-          </div>
-
           {/* Module tabs — each is a full settings page for that module */}
-          <div className="flex shrink-0 flex-wrap gap-1 border-b border-slate-200 bg-[#EDF5F1] p-1">
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-200 bg-[#EDF5F1] p-1">
             {visibleModuleTabs.map((m) => {
               const Icon = m.icon;
               const isActiveModule = m.key === activeModule;
@@ -5236,6 +5272,14 @@ const CompanySettings = () => {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => navigate("/company-setup")}
+              title="Company profile, payments, email and SMS"
+              className="ml-auto inline-flex h-7 items-center gap-1.5 border border-[#0B3B2E]/30 bg-white px-3 text-xs font-bold text-[#0B3B2E] hover:bg-[#0B3B2E] hover:text-white"
+            >
+              Company Setup <FaArrowRight size={10} />
+            </button>
           </div>
 
           {/* Body: left sidebar lists every section of the open module, grouped; the right pane shows

@@ -11,8 +11,16 @@ import {
   sendPortalInvite
 } from "../../controllers/propertyController/landlord.js"
 import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
+import {
+  scopeRecordParam,
+  landlordInScope,
+  requireUnrestrictedPropertyScope as unrestricted,
+} from "../../utils/propertyScope.js"
 
 const router = express.Router()
+
+// Property-level access: a landlord is visible only when they own at least one of the caller's properties.
+router.param("id", scopeRecordParam(null, "Landlord", { resolve: landlordInScope }))
 
 const canView   = requireCompanyPermission("landlords", "view",   "propertyManagement");
 const canCreate = requireCompanyPermission("landlords", "create", "propertyManagement");
@@ -20,10 +28,11 @@ const canUpdate = requireCompanyPermission("landlords", "update", "propertyManag
 const canDelete = requireCompanyPermission("landlords", "delete", "propertyManagement");
 
 // Create landlord
-router.post("/", verifyUser, canCreate, createLandlord)
+// (a user limited to selected properties can't: the new landlord would own none of their properties)
+router.post("/", verifyUser, canCreate, unrestricted, createLandlord)
 
 // Bulk import landlords
-router.post("/bulk-import", verifyUser, canCreate, bulkImportLandlords)
+router.post("/bulk-import", verifyUser, canCreate, unrestricted, bulkImportLandlords)
 
 // Get all landlords
 router.get("/", verifyUser, canView, getLandlords)
@@ -35,7 +44,8 @@ router.get("/:id", verifyUser, canView, getLandlord)
 router.put("/:id", verifyUser, canUpdate, updateLandlord)
 
 // Delete landlord
-router.delete("/:id", verifyUser, canDelete, deleteLandlord)
+// (company-wide: a landlord may also own properties outside a limited user's scope)
+router.delete("/:id", verifyUser, canDelete, unrestricted, deleteLandlord)
 
 // Get landlord stats
 router.get("/stats/:id", verifyUser, canView, getLandlordStats)

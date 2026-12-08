@@ -7,6 +7,7 @@ import Budget from "../../models/Budget.js";
 import CompanySettings from "../../models/CompanySettings.js";
 import Company from "../../models/Company.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
+import { enforceDifferentApprover } from "../../utils/approvalControls.js";
 import { postEntry, postReversal } from "../../services/ledgerPostingService.js";
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
 import { findSystemAccountByCode } from "../../services/chartOfAccountsService.js";
@@ -898,6 +899,20 @@ export const updateExpenseRequisitionStatus = async (req, res, next) => {
       await applyBudgetCheck(row);
       await row.save();
     } else if (status === "approved") {
+      // approving again must never replace the original approver (maker-checker audit trail)
+      if (previousStatus === "approved") {
+        return next(createError(400, "This expense requisition is already approved."));
+      }
+      const selfApproval = await enforceDifferentApprover({
+        req,
+        companyId: businessId,
+        approverId: actorUserId,
+        preparerIds: [row.requestedBy, row.submittedBy],
+        documentLabel: "expense requisition",
+        targetType: "ExpenseRequisition",
+        targetId: row._id,
+        targetName: row.requisitionNo,
+      });
       const threshold = await getExpenseApprovalThreshold(businessId);
       await ensureHighValueApprovalPermission(req, businessId, row.amount, threshold);
 
@@ -919,6 +934,7 @@ export const updateExpenseRequisitionStatus = async (req, res, next) => {
       // Posts both GL legs (if applicable) and saves `row`'s status/audit fields together in one
       // atomic transaction — see postRequisitionAccrualGL. No separate row.save() needed here.
       await postRequisitionAccrualGL({ requisition: row, actorUserId });
+      await selfApproval.record();
     } else if (status === "rejected") {
       const reason = sanitizeReason(req.body?.reason || req.body?.rejectionReason || "");
       if (!reason) {

@@ -1,13 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, Switch,
-  TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, Switch, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { Stack, useRouter } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
+import { Screen, Section, TextField, FormFooter, Button, theme } from '../../../../components/milik';
 import { Dropdown } from '../../../../components/ui/Dropdown';
 import { DateField } from '../../../../components/ui/DateField';
 import PhotoPicker from '../../../../components/ui/PhotoPicker';
@@ -19,8 +16,8 @@ type UnitOption = DropItem & { tenantId?: string; tenantName?: string };
 
 const TYPES = [
   { _id: 'routine',   label: 'Routine',   sublabel: 'Regular scheduled check' },
-  { _id: 'move_in',   label: 'Move In',   sublabel: 'New tenant taking occupancy' },
-  { _id: 'move_out',  label: 'Move Out',  sublabel: 'Tenant vacating the unit' },
+  { _id: 'move_in',   label: 'Move in',   sublabel: 'New tenant taking occupancy' },
+  { _id: 'move_out',  label: 'Move out',  sublabel: 'Tenant vacating the unit' },
   { _id: 'safety',    label: 'Safety',    sublabel: 'Safety / compliance check' },
   { _id: 'emergency', label: 'Emergency', sublabel: 'Urgent, unscheduled visit' },
   { _id: 'custom',    label: 'Custom',    sublabel: 'Other' },
@@ -128,223 +125,169 @@ export default function NewInspectionScreen() {
       }
       router.back();
     } catch (err) {
-      Alert.alert('Error', apiError(err, 'Failed to schedule inspection.'));
+      Alert.alert('Not saved', apiError(err, 'Failed to schedule inspection.'));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
+  const switchTrack = { false: theme.color.border, true: theme.color.primary };
+
   return (
     <>
       <Stack.Screen options={{ title: 'New Inspection' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <KeyboardAvoidingView
-          style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+      <Screen>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView
             contentContainerStyle={styles.scroll}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {/* Property */}
-            <Dropdown
-              label="Property"
-              placeholder="Select property"
-              selectedId={selectedPropId}
-              selectedLabel={selectedPropLabel}
-              items={properties}
-              loading={propsLoading}
-              open={propOpen}
-              required
-              onToggle={() => {
-                setPropOpen(v => !v);
-                setUnitOpen(false);
-                setTypeOpen(false);
-              }}
-              onSelect={(item) => {
-                setSelectedPropId(item._id);
-                setSelectedPropLabel(item.label);
-                setPropOpen(false);
-              }}
-              onClear={() => {
-                setSelectedPropId('');
-                setSelectedPropLabel('');
-              }}
-            />
+            <Section title="Location">
+              <View style={styles.body}>
+                <Dropdown
+                  label="Property"
+                  placeholder="Select property"
+                  selectedId={selectedPropId}
+                  selectedLabel={selectedPropLabel}
+                  items={properties}
+                  loading={propsLoading}
+                  open={propOpen}
+                  required
+                  onToggle={() => {
+                    setPropOpen(v => !v);
+                    setUnitOpen(false);
+                    setTypeOpen(false);
+                  }}
+                  onSelect={(item) => {
+                    setSelectedPropId(item._id);
+                    setSelectedPropLabel(item.label);
+                    setPropOpen(false);
+                  }}
+                  onClear={() => {
+                    setSelectedPropId('');
+                    setSelectedPropLabel('');
+                  }}
+                />
 
-            {/* Unit (optional — a whole-property inspection can skip it) */}
-            <Dropdown
-              label="Unit (optional)"
-              placeholder={selectedPropId ? 'Select unit, or leave blank for whole property' : 'Select a property first'}
-              selectedId={selectedUnitId}
-              selectedLabel={selectedUnitLabel}
-              items={units}
-              loading={unitsLoading}
-              open={unitOpen}
-              onToggle={() => {
-                if (!selectedPropId) return;
-                setUnitOpen(v => !v);
-                setPropOpen(false);
-                setTypeOpen(false);
-              }}
-              onSelect={(item) => {
-                setSelectedUnitId(item._id);
-                setSelectedUnitLabel(item.label);
-                setSelectedUnit(item as UnitOption);
-                setLinkTenant(true);
-                setUnitOpen(false);
-              }}
-              onClear={() => {
-                setSelectedUnitId('');
-                setSelectedUnitLabel('');
-                setSelectedUnit(null);
-              }}
-              emptyText="No units in this property"
-            />
+                {/* Unit (optional — a whole-property inspection can skip it) */}
+                <Dropdown
+                  label="Unit (optional)"
+                  placeholder={selectedPropId ? 'Select unit, or leave blank for whole property' : 'Select a property first'}
+                  selectedId={selectedUnitId}
+                  selectedLabel={selectedUnitLabel}
+                  items={units}
+                  loading={unitsLoading}
+                  open={unitOpen}
+                  onToggle={() => {
+                    if (!selectedPropId) return;
+                    setUnitOpen(v => !v);
+                    setPropOpen(false);
+                    setTypeOpen(false);
+                  }}
+                  onSelect={(item) => {
+                    setSelectedUnitId(item._id);
+                    setSelectedUnitLabel(item.label);
+                    setSelectedUnit(item as UnitOption);
+                    setLinkTenant(true);
+                    setUnitOpen(false);
+                  }}
+                  onClear={() => {
+                    setSelectedUnitId('');
+                    setSelectedUnitLabel('');
+                    setSelectedUnit(null);
+                  }}
+                  emptyText="No units in this property"
+                />
 
-            {/* Tenant — the unit's current occupant (optional link) */}
-            {selectedUnit?.tenantId ? (
-              <View style={styles.tenantRow}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={styles.tenantLabel}>Link tenant</Text>
-                  <Text style={styles.tenantSub} numberOfLines={1}>{selectedUnit.tenantName}</Text>
+                {/* Tenant — the unit's current occupant (optional link) */}
+                {selectedUnit?.tenantId ? (
+                  <View style={styles.switchRow}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.switchLabel}>Link tenant</Text>
+                      <Text style={styles.switchSub} numberOfLines={1}>{selectedUnit.tenantName}</Text>
+                    </View>
+                    <Switch value={linkTenant} onValueChange={setLinkTenant} trackColor={switchTrack} thumbColor="#fff" accessibilityLabel="Link tenant" />
+                  </View>
+                ) : null}
+              </View>
+            </Section>
+
+            <Section title="Inspection">
+              <View style={styles.body}>
+                <Dropdown
+                  label="Inspection type"
+                  placeholder="Select type"
+                  selectedId={selectedType}
+                  selectedLabel={selectedTypeLabel}
+                  items={TYPES}
+                  open={typeOpen}
+                  onToggle={() => {
+                    setTypeOpen(v => !v);
+                    setPropOpen(false);
+                    setUnitOpen(false);
+                  }}
+                  onSelect={(item) => {
+                    setSelectedType(item._id);
+                    setSelectedTypeLabel(item.label);
+                    setTypeOpen(false);
+                  }}
+                  onClear={() => {
+                    setSelectedType('routine');
+                    setSelectedTypeLabel('Routine');
+                  }}
+                  required
+                />
+                <TextField
+                  label="Inspector name"
+                  required
+                  placeholder="e.g. John Mwangi"
+                  value={inspectorName}
+                  onChangeText={setInspectorName}
+                  maxLength={80}
+                />
+                <DateField label="Scheduled date" value={scheduledDate} onChange={setScheduledDate} required />
+                <View style={styles.switchRow}>
+                  <Text style={[styles.switchLabel, { flex: 1 }]}>Tenant present</Text>
+                  <Switch value={tenantPresent} onValueChange={setTenantPresent} trackColor={switchTrack} thumbColor="#fff" accessibilityLabel="Tenant present" />
                 </View>
-                <Switch
-                  value={linkTenant}
-                  onValueChange={setLinkTenant}
-                  trackColor={{ false: Colors.border, true: Colors.primary }}
-                  thumbColor={Colors.white}
+                <TextField
+                  label="Notes"
+                  hint="Optional"
+                  placeholder="Anything to flag before the visit"
+                  value={notes}
+                  onChangeText={setNotes}
+                  maxLength={2000}
+                  multiline
+                  numberOfLines={4}
+                  textAlignVertical="top"
                 />
               </View>
-            ) : null}
+            </Section>
 
-            {/* Type */}
-            <Dropdown
-              label="Inspection Type"
-              placeholder="Select type"
-              selectedId={selectedType}
-              selectedLabel={selectedTypeLabel}
-              items={TYPES}
-              open={typeOpen}
-              onToggle={() => {
-                setTypeOpen(v => !v);
-                setPropOpen(false);
-                setUnitOpen(false);
-              }}
-              onSelect={(item) => {
-                setSelectedType(item._id);
-                setSelectedTypeLabel(item.label);
-                setTypeOpen(false);
-              }}
-              onClear={() => {
-                setSelectedType('routine');
-                setSelectedTypeLabel('Routine');
-              }}
-              required
-            />
-
-            {/* Inspector name */}
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Inspector Name <Text style={styles.required}>*</Text></Text>
-              <TextInput
-                style={styles.input}
-                placeholder="e.g. John Mwangi"
-                placeholderTextColor={Colors.textMuted}
-                value={inspectorName}
-                onChangeText={setInspectorName}
-                maxLength={80}
-              />
-            </View>
-
-            {/* Scheduled date */}
-            <DateField label="SCHEDULED DATE" value={scheduledDate} onChange={setScheduledDate} required />
-
-            {/* Tenant present */}
-            <View style={styles.tenantRow}>
-              <Text style={styles.tenantLabel}>Tenant present</Text>
-              <Switch
-                value={tenantPresent}
-                onValueChange={setTenantPresent}
-                trackColor={{ false: Colors.border, true: Colors.primary }}
-                thumbColor={Colors.white}
-              />
-            </View>
-
-            {/* Notes */}
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Notes <Text style={styles.optional}>(optional)</Text></Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                placeholder="Anything to flag before the visit..."
-                placeholderTextColor={Colors.textMuted}
-                value={notes}
-                onChangeText={setNotes}
-                maxLength={2000}
-                multiline
-                numberOfLines={4}
-                textAlignVertical="top"
-              />
-            </View>
-
-            {/* Photos */}
-            <PhotoPicker images={photos} onAdd={(uris) => setPhotos(p => [...p, ...uris])} onRemove={(i) => setPhotos(p => p.filter((_, idx) => idx !== i))} busy={submitting} />
-
-            {/* Submit */}
-            <TouchableOpacity
-              style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
-              onPress={handleSubmit}
-              disabled={submitting}
-            >
-              {submitting ? (
-                <ActivityIndicator color={Colors.white} size="small" />
-              ) : (
-                <>
-                  <Ionicons name="clipboard-outline" size={18} color={Colors.white} />
-                  <Text style={styles.submitText}>Schedule Inspection</Text>
-                </>
-              )}
-            </TouchableOpacity>
+            <Section title="Photos">
+              <View style={styles.body}>
+                <PhotoPicker images={photos} onAdd={(uris) => setPhotos(p => [...p, ...uris])} onRemove={(i) => setPhotos(p => p.filter((_, idx) => idx !== i))} busy={submitting} />
+              </View>
+            </Section>
           </ScrollView>
+
+          <FormFooter>
+            <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+            <Button title="Schedule inspection" icon="checkmark" flex loading={submitting} onPress={handleSubmit} />
+          </FormFooter>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, gap: 16, paddingBottom: 48 },
-
-  fieldWrap: { gap: 6 },
-  label:     { fontSize: 13, fontWeight: '700', color: Colors.textSecondary },
-  required:  { color: Colors.danger },
-  optional:  { fontSize: 12, fontWeight: '400', color: Colors.textMuted },
-
-  input: {
-    backgroundColor: Colors.white,
-    borderRadius: 12, borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, paddingVertical: 13,
-    fontSize: 15, color: Colors.text,
-  },
-  textArea: { minHeight: 100, paddingTop: 13 },
-
-  tenantRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border,
-    paddingHorizontal: 14, paddingVertical: 12,
-  },
-  tenantLabel: { fontSize: 13, fontWeight: '700', color: Colors.textSecondary },
-  tenantSub:   { fontSize: 12, color: Colors.textMuted },
-
-  submitBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
-    backgroundColor: Colors.primary,
-    borderRadius: 14, paddingVertical: 16,
-    marginTop: 8,
-  },
-  submitBtnDisabled: { opacity: 0.6 },
-  submitText:        { fontSize: 16, fontWeight: '800', color: Colors.white },
+  scroll:      { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:        { paddingVertical: space.md, gap: space.md },
+  switchRow:   { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44 },
+  switchLabel: { fontSize: 13, fontWeight: '700', color: color.text },
+  switchSub:   { fontSize: 12, color: color.textMuted },
 });

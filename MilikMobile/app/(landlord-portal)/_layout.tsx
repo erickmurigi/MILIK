@@ -47,16 +47,14 @@ export default function LandlordPortalLayout() {
         screenOptions={{
           headerShown:             false,
           tabBarActiveTintColor:   Colors.primary,
-          tabBarInactiveTintColor: Colors.textMuted,
+          tabBarInactiveTintColor: '#94A3B8',
           tabBarStyle: {
             backgroundColor: Colors.white,
             borderTopColor:  Colors.border,
-            borderTopWidth:  1,
-            paddingBottom:   8,
-            paddingTop:      6,
-            height:          64,
+            borderTopWidth:  StyleSheet.hairlineWidth,
+            // no fixed height: the navigator adds the device's bottom inset itself
           },
-          tabBarLabelStyle: { fontSize: 10, fontWeight: '700', marginTop: 2 },
+          tabBarLabelStyle: { fontSize: 10.5, fontWeight: '700', marginTop: 1 },
         }}
       >
         <Tabs.Screen

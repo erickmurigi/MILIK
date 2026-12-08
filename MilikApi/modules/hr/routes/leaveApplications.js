@@ -5,6 +5,8 @@ import HRLeaveApplication from '../models/HRLeaveApplication.js';
 import HRLeaveType from '../models/HRLeaveType.js';
 import HREmployee from '../models/HREmployee.js';
 import HRHoliday from '../models/HRHoliday.js';
+import User from '../../../models/User.js';
+import { enforceDifferentApprover } from '../../../utils/approvalControls.js';
 import { resolveCompanyId, currentUserId, escapeRegex, parsePage, parseLimit, requireOid, toOid } from '../services/hrScope.js';
 import { matchEmployeeIds } from '../services/hrSearch.js';
 
@@ -13,7 +15,7 @@ router.use(verifyUser, requireCompanyModule('hr'));
 const can = (action) => requireCompanyPermission('hrLeave', action, 'hr');
 
 const POPULATE = [
-  { path: 'employee',  select: 'surname otherNames employeeNumber department designation' },
+  { path: 'employee',  select: 'surname otherNames employeeNumber department designation email' },
   { path: 'leaveType', select: 'name code isPaid' },
   { path: 'approvedBy', select: 'surname otherNames' },
   { path: 'rejectedBy', select: 'surname otherNames' },
@@ -185,11 +187,31 @@ router.patch('/:id/approve', verifyUser, can('approve'), async (req, res) => {
     if (!app) return res.status(404).json({ message: 'Application not found' });
     if (app.status !== 'Pending') return res.status(400).json({ message: `Cannot approve a ${app.status} application` });
 
+    // Nobody approves their own leave. Employees have no user link, so the match is by email.
+    const approverId = currentUserId(req);
+    const [approver, employee] = await Promise.all([
+      approverId ? User.findById(approverId).select('email').lean() : null,
+      HREmployee.findOne({ _id: app.employee, company: companyId }).select('email surname otherNames').lean(),
+    ]);
+    const selfApproval = await enforceDifferentApprover({
+      req,
+      companyId,
+      approverId,
+      approverEmail: approver?.email,
+      preparerEmails: [employee?.email],
+      documentLabel: 'leave application',
+      message: 'This is your own leave application, so a different person must approve it.',
+      targetType: 'HRLeaveApplication',
+      targetId: app._id,
+      targetName: [employee?.surname, employee?.otherNames].filter(Boolean).join(' '),
+    });
+
     app.status        = 'Approved';
     app.approvedAt    = new Date();
     app.approvalNotes = String(req.body.notes || '').trim();
-    app.updatedBy     = currentUserId(req);
+    app.updatedBy     = approverId;
     await app.save();
+    await selfApproval.record();
     await app.populate(POPULATE);
     res.json({ message: 'Leave approved', application: app });
   } catch (err) {

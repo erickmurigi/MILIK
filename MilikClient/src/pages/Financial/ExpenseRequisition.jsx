@@ -18,6 +18,7 @@ import { toast } from "react-toastify";
 import { useNavigate, useLocation } from "react-router-dom";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { selectCurrentCompany, selectCurrentUser, selectAllProperties } from "../../redux/selectors";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 import { useConfirm } from "../../context/ConfirmContext";
 import {
   batchDeleteExpenseRequisitions,
@@ -77,12 +78,13 @@ const ModalFooter = ({ onCancel, submitting, submitLabel, savingLabel, formId, v
   </div>
 );
 
-const ActionIcon = ({ icon: Icon, title, onClick, danger }) => (
+const ActionIcon = ({ icon: Icon, title, onClick, danger, disabled = false }) => (
   <button
     type="button"
     title={title}
     onClick={onClick}
-    className={`p-1 ${danger ? "text-red-600 hover:bg-red-50 hover:text-red-800" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}
+    disabled={disabled}
+    className={`p-1 disabled:cursor-not-allowed disabled:opacity-40 ${danger ? "text-red-600 hover:bg-red-50 hover:text-red-800" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}
   >
     <Icon size={12} />
   </button>
@@ -153,6 +155,7 @@ const ExpenseRequisition = () => {
   const canUpdate  = hasCompanyPermission(currentUser, currentCompany, "expenses", "update", "accounts");
   const canDelete  = hasCompanyPermission(currentUser, currentCompany, "expenses", "delete", "accounts");
   const canApprove = hasCompanyPermission(currentUser, currentCompany, "expenses", "approve", "accounts");
+  const approvalBlock = useApprovalGuard();
 
   const _uid = currentUser?._id || currentUser?.id;
   const _erDraftKey = (currentCompany?._id && _uid) ? `milik:draft:expense-req:${currentCompany._id}:${_uid}` : null;
@@ -479,7 +482,10 @@ const ExpenseRequisition = () => {
 
         {rowStatus === "submitted" && (
           <>
-            {canApprove && <ActionIcon icon={FaCheck} title="Approve" onClick={() => handleStatus(row, "approved")} />}
+            {canApprove && (() => {
+              const selfBlock = approvalBlock([row.requestedBy, row.submittedBy], "expense requisition");
+              return <ActionIcon icon={FaCheck} title={selfBlock || "Approve"} disabled={!!selfBlock} onClick={() => handleStatus(row, "approved")} />;
+            })()}
             {canApprove && <ActionIcon icon={FaTimes} title="Reject" onClick={() => handleStatus(row, "rejected")} />}
             {canUpdate && <ActionIcon icon={FaUndo} title="Recall to draft" onClick={() => handleStatus(row, "draft")} />}
           </>
@@ -501,7 +507,7 @@ const ExpenseRequisition = () => {
         )}
       </div>
     );
-  }, [openEdit, handleStatus, handleDelete, canApprove, canUpdate, handleCreateVoucher, openLinkedVoucher]);
+  }, [openEdit, handleStatus, handleDelete, canApprove, canUpdate, handleCreateVoucher, openLinkedVoucher, approvalBlock]);
 
   const renderRequisitionRow = useCallback((row) => (
     <>

@@ -1,18 +1,15 @@
 import { useCallback, useMemo, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, Switch, ActivityIndicator,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, FlatList, Switch } from 'react-native';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
+import {
+  Screen, SummaryHeader, Section, StatStrip, Segmented, FieldRow, ListRow, RowSeparator, Notice, EmptyState, ErrorState, LoadingFooter,
+  listStyles, theme,
+} from '../../../../components/milik';
 import { DateField } from '../../../../components/ui/DateField';
 import { fmtKES, fmtDate, apiError } from '../../../../utils/pmsFormat';
 import { usePagedList, type Page } from '../../../../hooks/usePagedList';
-
-const AC = '#064E3B';
 
 type Account = { _id: string; code: string; name: string; type: string; normalBalanceSide?: 'debit' | 'credit' };
 
@@ -74,168 +71,105 @@ export default function ChartAccountActivityScreen() {
 
   const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } = usePagedList(fetchPage, resetKey);
 
+  const renderItem = useCallback(({ item }: { item: Entry }) => {
+    const isDebit = item.debit > 0;
+    return (
+      <View style={item.isReversedOriginal ? { opacity: 0.55 } : undefined}>
+        <ListRow
+          title={item.displayNarration || item.category || 'Transaction'}
+          subtitle={[fmtDate(item.transactionDate), item.createdByName].filter(Boolean).join(' · ')}
+          meta={item.runningBalance != null ? `Balance ${fmtKES(item.runningBalance)}` : null}
+          amount={isDebit ? `Dr ${fmtKES(item.debit)}` : item.credit > 0 ? `Cr ${fmtKES(item.credit)}` : fmtKES(0)}
+          status={item.isReversalEntry ? 'reversal' : item.isReversedOriginal ? 'reversed' : undefined}
+          statusLabel={item.isReversalEntry ? 'Reversal' : item.isReversedOriginal ? 'Reversed' : undefined}
+          statusTone="neutral"
+        />
+      </View>
+    );
+  }, []);
+
   if (headerLoading && loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <Stack.Screen options={{ title: 'Account Activity' }} />
+      <Screen>
+        <Stack.Screen options={{ title: 'Account activity' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (error && items.length === 0) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <Stack.Screen options={{ title: 'Account Activity' }} />
-        <ListErrorState message={headerError ?? error} onRetry={retry} />
-      </SafeAreaView>
+      <Screen>
+        <Stack.Screen options={{ title: 'Account activity' }} />
+        <ErrorState message={headerError ?? error} onRetry={retry} />
+      </Screen>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <Stack.Screen options={{ title: account?.name ?? 'Account Activity' }} />
+    <Screen>
+      <Stack.Screen options={{ title: account?.name ?? 'Account activity' }} />
 
       <FlatList
         data={items}
         keyExtractor={(item) => item._id}
+        renderItem={renderItem}
+        ItemSeparatorComponent={RowSeparator}
         onRefresh={refresh}
         refreshing={refreshing}
         onEndReachedThreshold={0.4}
         onEndReached={loadMore}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={listStyles.contentNoFab}
         ListHeaderComponent={
-          <View>
-            <View style={styles.heroCard}>
-              <Text style={styles.heroCode}>{account?.code}</Text>
-              <Text style={styles.heroName}>{account?.name}</Text>
-              <View style={styles.heroRow}>
-                <View style={styles.heroCell}>
-                  <Text style={styles.heroLabel}>Opening</Text>
-                  <Text style={styles.heroValue}>{fmtKES(opening)}</Text>
-                </View>
-                <View style={styles.heroCell}>
-                  <Text style={styles.heroLabel}>Closing</Text>
-                  <Text style={[styles.heroValue, { color: '#A7F3D0' }]}>{fmtKES(closing)}</Text>
-                </View>
-              </View>
-              <View style={styles.heroRow}>
-                <View style={styles.heroCell}>
-                  <Text style={styles.heroLabel}>Debit</Text>
-                  <Text style={styles.heroValueSmall}>{fmtKES(totals.debit)}</Text>
-                </View>
-                <View style={styles.heroCell}>
-                  <Text style={styles.heroLabel}>Credit</Text>
-                  <Text style={styles.heroValueSmall}>{fmtKES(totals.credit)}</Text>
-                </View>
-              </View>
-            </View>
-
-            <View style={styles.filtersCard}>
-              <View style={styles.dateRow}>
-                <View style={{ flex: 1 }}><DateField label="FROM" value={startDate} onChange={setStartDate} optional /></View>
-                <View style={{ flex: 1 }}><DateField label="TO" value={endDate} onChange={setEndDate} optional /></View>
-              </View>
-              <View style={styles.chipRow}>
-                {(['all', 'debit', 'credit'] as Direction[]).map(d => (
-                  <TouchableOpacity
-                    key={d}
-                    style={[styles.chip, direction === d && styles.chipActive]}
-                    onPress={() => setDirection(d)}
-                  >
-                    <Text style={[styles.chipText, direction === d && styles.chipTextActive]}>
-                      {d === 'all' ? 'All' : d === 'debit' ? 'Debit' : 'Credit'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-                <View style={styles.reversedToggle}>
-                  <Text style={styles.reversedLabel}>Include reversed</Text>
-                  <Switch value={includeReversed} onValueChange={setIncludeReversed} trackColor={{ false: '#E2E8F0', true: AC }} thumbColor="#fff" />
+          <View style={styles.head}>
+            <SummaryHeader
+              overline={account?.code}
+              title={account?.name ?? '—'}
+              subtitle={account?.type ? `${account.type.charAt(0).toUpperCase()}${account.type.slice(1)} account` : undefined}
+              amount={fmtKES(closing)}
+              amountCaption="closing balance"
+            />
+            <Section title="Period">
+              <View style={styles.body}>
+                <StatStrip items={[
+                  { label: 'Opening', value: fmtKES(opening) },
+                  { label: 'Debits', value: fmtKES(totals.debit) },
+                  { label: 'Credits', value: fmtKES(totals.credit) },
+                ]} />
+                <FieldRow>
+                  <View style={{ flex: 1 }}><DateField label="From" value={startDate} onChange={setStartDate} optional /></View>
+                  <View style={{ flex: 1 }}><DateField label="To" value={endDate} onChange={setEndDate} optional /></View>
+                </FieldRow>
+                <Segmented
+                  items={[{ key: 'all', label: 'All' }, { key: 'debit', label: 'Debits' }, { key: 'credit', label: 'Credits' }] as const}
+                  value={direction}
+                  onChange={setDirection}
+                />
+                <View style={styles.switchRow}>
+                  <Text style={styles.switchTxt}>Include reversed entries</Text>
+                  <Switch value={includeReversed} onValueChange={setIncludeReversed} accessibilityLabel="Include reversed entries"
+                    trackColor={{ false: theme.color.border, true: theme.color.primary }} thumbColor={theme.color.surface} />
                 </View>
               </View>
-            </View>
-
-            {error && items.length > 0 ? (
-              <Text style={styles.inlineError}>{error}</Text>
-            ) : null}
+            </Section>
+            {error && items.length > 0 ? <Notice tone="danger" text={error} /> : null}
+            <Text style={[theme.type.overline, styles.listTitle]}>Transactions</Text>
           </View>
         }
-        renderItem={({ item }) => (
-          <View style={[styles.entryRow, item.isReversedOriginal && styles.entryRowDimmed]}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.entryNarration} numberOfLines={2}>
-                {item.displayNarration || item.category || 'Transaction'}
-              </Text>
-              <Text style={styles.entryMeta}>
-                {fmtDate(item.transactionDate)}
-                {item.createdByName ? ` · ${item.createdByName}` : ''}
-                {item.isReversalEntry ? ' · Reversal' : ''}
-                {item.isReversedOriginal ? ' · Reversed' : ''}
-              </Text>
-            </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              {item.debit > 0 ? <Text style={styles.debitText}>+{fmtKES(item.debit)}</Text> : null}
-              {item.credit > 0 ? <Text style={styles.creditText}>-{fmtKES(item.credit)}</Text> : null}
-              {item.runningBalance != null ? (
-                <Text style={styles.runningBalance}>{fmtKES(item.runningBalance)}</Text>
-              ) : null}
-            </View>
-          </View>
-        )}
-        ListFooterComponent={loadingMore ? <ActivityIndicator color={AC} style={{ marginVertical: 16 }} /> : null}
+        ListFooterComponent={<LoadingFooter visible={loadingMore} />}
         ListEmptyComponent={
-          !loading ? (
-            <View style={styles.empty}>
-              <Ionicons name="receipt-outline" size={36} color="#CBD5E1" />
-              <Text style={styles.emptyText}>No transactions in this range</Text>
-            </View>
-          ) : null
+          !loading ? <EmptyState icon="receipt-outline" title="No transactions" message="Nothing posted in this range." /> : <LoadingFooter visible />
         }
       />
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F8FAFC' },
-  listContent: { padding: 16, paddingBottom: 32 },
-
-  heroCard: { backgroundColor: AC, borderRadius: 18, padding: 18, gap: 4 },
-  heroCode: { fontSize: 11, fontWeight: '700', color: 'rgba(255,255,255,0.6)', letterSpacing: 1 },
-  heroName: { fontSize: 18, fontWeight: '900', color: '#fff', marginBottom: 8 },
-  heroRow:  { flexDirection: 'row', gap: 10, marginTop: 6 },
-  heroCell: { flex: 1 },
-  heroLabel: { fontSize: 10, color: 'rgba(255,255,255,0.55)', fontWeight: '700', letterSpacing: 0.5 },
-  heroValue: { fontSize: 18, fontWeight: '900', color: '#fff', marginTop: 2 },
-  heroValueSmall: { fontSize: 13, fontWeight: '700', color: 'rgba(255,255,255,0.85)', marginTop: 2 },
-
-  filtersCard: {
-    backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0',
-    padding: 14, gap: 12, marginTop: 14,
-  },
-  dateRow: { flexDirection: 'row', gap: 10 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' },
-  chipActive: { backgroundColor: AC, borderColor: AC },
-  chipText: { fontSize: 12, fontWeight: '700', color: '#475569' },
-  chipTextActive: { color: '#fff' },
-  reversedToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 'auto' },
-  reversedLabel: { fontSize: 12, fontWeight: '600', color: '#475569' },
-
-  inlineError: { color: '#DC2626', fontSize: 12, marginTop: 10, textAlign: 'center' },
-
-  entryRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0',
-    paddingHorizontal: 14, paddingVertical: 12, marginTop: 10,
-  },
-  entryRowDimmed: { opacity: 0.55 },
-  entryNarration: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  entryMeta: { fontSize: 11, color: '#94A3B8', marginTop: 2 },
-  debitText:  { fontSize: 13, fontWeight: '800', color: '#059669' },
-  creditText: { fontSize: 13, fontWeight: '800', color: '#DC2626' },
-  runningBalance: { fontSize: 11, color: '#94A3B8', marginTop: 2 },
-
-  empty: { alignItems: 'center', paddingTop: 60, gap: 10 },
-  emptyText: { fontSize: 13, color: '#94A3B8' },
+  head:      { padding: space.lg, paddingBottom: 0, gap: space.md },
+  body:      { paddingVertical: space.md, gap: space.md },
+  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
+  switchTxt: { flex: 1, fontSize: 13.5, color: color.text },
+  listTitle: { marginTop: space.sm, marginBottom: space.sm },
 });

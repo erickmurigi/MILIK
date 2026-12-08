@@ -11,6 +11,16 @@ import { aggregateChartOfAccountBalances } from "../../../services/chartAccountA
 import { resolveExpenseAccountForCategory, reverseCarWashExpenseLedger } from "../services/carwashAccountingService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { voucherReferenceKey } from "../../../utils/voucherReference.js";
+import { enforceDifferentApprover } from "../../../utils/approvalControls.js";
+import { hasCompanyActionPermission } from "../../../utils/permissionControl.js";
+import Company from "../../../models/Company.js";
+
+// Approving (or paying an unapproved expense, which approves it on the way) needs the approve right,
+// not just update.
+const canApproveExpense = async (req, business) => {
+  const company = req.companyContext || await Company.findById(business).select("modules").lean();
+  return hasCompanyActionPermission({ user: req.user, company, moduleKey: "carwash", resource: "carwash-expenses", action: "approve" });
+};
 
 const METHODS  = new Set(["cash", "mpesa", "bank", "card", "other"]);
 const STATUSES = new Set(["draft", "approved", "paid", "cancelled"]);
@@ -220,6 +230,22 @@ export const createExpense = async (req, res, next) => {
     const branchId        = ctxBranch || bodyBranch;
     const manualNumber    = String(req.body.expenseNumber || "").trim();
 
+    // Saving straight as approved/paid is the preparer approving their own expense.
+    if (["approved", "paid"].includes(status) && !(await canApproveExpense(req, business))) {
+      return next(createError(403, "You don't have the right to approve Car Wash expenses. Save it as a draft for someone who does."));
+    }
+    const selfApproval = ["approved", "paid"].includes(status)
+      ? await enforceDifferentApprover({
+        req,
+        companyId: business,
+        approverId: userId,
+        preparerIds: [userId],
+        documentLabel: "expense",
+        message: "You are preparing this expense, so a different person must approve it. Save it as a draft for someone else to approve.",
+        targetType: "CarWashExpense",
+      })
+      : null;
+
     const expenseBase = {
       business,
       branch:       branchId || null,
@@ -261,6 +287,7 @@ export const createExpense = async (req, res, next) => {
     if (status === "paid" && cashbookAccount) {
       await postCwExpenseLedger({ business, expense, cashbookAccountId: cashbookAccount, userId });
     }
+    await selfApproval?.record({ targetId: expense._id, targetName: expense.expenseNumber });
     res.status(201).json({ success: true, data: expense, expense, message: "Car Wash expense recorded" });
   } catch (error) { next(error); }
 };
@@ -306,6 +333,12 @@ export const updateExpense = async (req, res, next) => {
     expense.reference       = newReference;
     expense.notes           = String(req.body.notes        ?? expense.notes        ?? "").trim();
     expense.updatedBy       = userId;
+    // Editing an approved expense voids the approval: it goes back to draft and must be approved again.
+    if (expense.status === "approved") {
+      expense.status     = "draft";
+      expense.approvedBy = null;
+      expense.approvedAt = null;
+    }
     await expense.save();
     if (referenceChanged) {
       await releasePaymentReference({ business, reference: oldReference, sourceModel: "CarWashExpense", sourceId: expense._id }).catch(() => {});
@@ -462,6 +495,23 @@ export const updateExpenseStatus = async (req, res, next) => {
     const userId   = currentUserId(req);
     const wasPaid  = expense.status === "paid";
 
+    if (["approved", "paid"].includes(status) && !expense.approvedAt && !(await canApproveExpense(req, business))) {
+      return next(createError(403, "You don't have the right to approve Car Wash expenses."));
+    }
+    // Approving (or paying an unapproved one, which approves it on the way) needs someone other than the preparer.
+    const selfApproval = ["approved", "paid"].includes(status) && !expense.approvedAt
+      ? await enforceDifferentApprover({
+        req,
+        companyId: business,
+        approverId: userId,
+        preparerIds: [expense.createdBy],
+        documentLabel: "expense",
+        targetType: "CarWashExpense",
+        targetId: expense._id,
+        targetName: expense.expenseNumber,
+      })
+      : null;
+
     if (status === "paid") {
       const cashbookAccount = await resolveCashbookAccount(business, req.body.cashbookAccount || expense.cashbookAccount, true);
       expense.cashbookAccount = cashbookAccount;
@@ -478,6 +528,7 @@ export const updateExpenseStatus = async (req, res, next) => {
     expense.notes     = String(req.body.notes ?? expense.notes ?? "").trim();
     expense.updatedBy = userId;
     await expense.save();
+    await selfApproval?.record();
 
     if (status === "paid" && !wasPaid && expense.cashbookAccount) {
       await postCwExpenseLedger({ business, expense, cashbookAccountId: String(expense.cashbookAccount), userId });

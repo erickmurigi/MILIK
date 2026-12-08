@@ -1,26 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import { Screen, Section, ListRow, RowSeparator, ErrorState, theme } from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
-import { SBG, SC, refName, saleError } from '../../../../utils/sales';
+import { refName, saleError } from '../../../../utils/sales';
 
 type Item = { _id: string; dueDate?: string; expectedAmount?: number; description?: string; installmentNumber?: number;
   deal?: { _id?: string; dealNumber?: string; listing?: { title?: string }; buyer?: { fullName?: string } } };
 type Bucket = { count: number; amount: number; items: Item[]; hasMore: boolean };
 type Resp = Record<'overdue' | 'next30' | 'next60' | 'next90' | 'beyond90', Bucket> & { totalPipeline: number };
 
-const BUCKETS: { key: keyof Omit<Resp, 'totalPipeline'>; label: string; color: string }[] = [
-  { key: 'overdue', label: 'Overdue', color: '#DC2626' },
-  { key: 'next30', label: 'Next 30 days', color: '#D97706' },
-  { key: 'next60', label: '31-60 days', color: '#1D4ED8' },
-  { key: 'next90', label: '61-90 days', color: '#7C3AED' },
-  { key: 'beyond90', label: 'Beyond 90 days', color: '#64748B' },
+const BUCKETS: { key: keyof Omit<Resp, 'totalPipeline'>; label: string; tone?: Tone }[] = [
+  { key: 'overdue', label: 'Overdue', tone: 'danger' },
+  { key: 'next30', label: 'Next 30 days' },
+  { key: 'next60', label: '31–60 days' },
+  { key: 'next90', label: '61–90 days' },
+  { key: 'beyond90', label: 'Beyond 90 days' },
 ];
 
 export default function CashFlowForecastScreen() {
@@ -58,84 +59,76 @@ export default function CashFlowForecastScreen() {
     return next;
   });
 
-  if (loading && !resp && !error) {
-    return <SafeAreaView style={styles.safe} edges={['bottom']}><MilikLoader fullscreen /></SafeAreaView>;
-  }
-  if (error && !resp) {
-    return <SafeAreaView style={styles.safe} edges={['bottom']}><ErrorState message={error} onRetry={() => load('initial')} /></SafeAreaView>;
-  }
+  if (loading && !resp && !error) return <MilikLoader fullscreen />;
+  if (error && !resp) return <Screen><ErrorState message={error} onRetry={() => load('initial')} /></Screen>;
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={SC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
-        {error ? <ErrorBanner message={error} onRetry={() => load('initial')} /> : null}
+        {error ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load('initial')} /></View> : null}
         {resp ? (
-          <View style={styles.pipelineCard}>
-            <Text style={styles.pipelineLbl}>TOTAL PIPELINE</Text>
-            <Text style={styles.pipelineVal}>{fmtKES(resp.totalPipeline)}</Text>
-          </View>
+          <Section title="Total pipeline">
+            <View style={styles.body}>
+              <Text style={theme.type.amount}>{fmtKES(resp.totalPipeline)}</Text>
+              <Text style={styles.caption}>Expected instalments still to collect</Text>
+            </View>
+          </Section>
         ) : null}
-        {BUCKETS.map(b => {
-          const bucket = resp?.[b.key];
-          if (!bucket) return null;
-          const open = expanded.has(b.key);
-          return (
-            <TouchableOpacity key={b.key} style={styles.card} activeOpacity={0.8} onPress={() => toggle(b.key)}>
-              <View style={styles.cardTop}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.bucketLabel}>{b.label}</Text>
-                  <Text style={styles.sub}>{bucket.count} instalment{bucket.count === 1 ? '' : 's'}</Text>
-                </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={[styles.amount, { color: b.color }]}>{fmtKES(bucket.amount)}</Text>
-                  <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color="#94A3B8" />
-                </View>
+
+        <Section title="By due date" padded={false}>
+          {BUCKETS.filter(b => resp?.[b.key]).map((b, i) => {
+            const bucket = resp![b.key];
+            const open = expanded.has(b.key);
+            return (
+              <View key={b.key}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow
+                  title={b.label}
+                  subtitle={`${bucket.count} instalment${bucket.count === 1 ? '' : 's'}`}
+                  amount={fmtKES(bucket.amount)}
+                  amountTone={b.tone}
+                  right={<Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={theme.color.textFaint} />}
+                  onPress={() => toggle(b.key)}
+                />
+                {open ? (
+                  <View style={styles.items}>
+                    {bucket.items.length === 0 ? <Text style={styles.caption}>Nothing in this bucket.</Text> : bucket.items.map(it => (
+                      <Pressable
+                        key={it._id}
+                        style={({ pressed }) => [styles.itemRow, pressed && it.deal?._id ? { backgroundColor: theme.color.pressed } : null]}
+                        disabled={!it.deal?._id}
+                        onPress={() => router.push(`/sales/deals/${it.deal!._id}` as any)}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.itemLine} numberOfLines={1}>{it.deal?.dealNumber || '—'} · {refName(it.deal?.buyer, 'fullName') || '—'}</Text>
+                          <Text style={styles.itemSub} numberOfLines={1}>Due {fmtDate(it.dueDate)} · {it.description || `Instalment #${it.installmentNumber ?? ''}`}</Text>
+                        </View>
+                        <Text style={styles.itemAmount}>{fmtKES(it.expectedAmount)}</Text>
+                      </Pressable>
+                    ))}
+                    {bucket.hasMore ? <Text style={styles.caption}>More not shown here.</Text> : null}
+                  </View>
+                ) : null}
               </View>
-              {open ? (
-                <View style={styles.itemsWrap}>
-                  {bucket.items.length === 0 ? <Text style={styles.sub}>Nothing in this bucket.</Text> : bucket.items.map(it => (
-                    <TouchableOpacity
-                      key={it._id}
-                      style={styles.itemRow}
-                      activeOpacity={it.deal?._id ? 0.7 : 1}
-                      onPress={it.deal?._id ? () => router.push(`/sales/deals/${it.deal!._id}` as any) : undefined}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.itemLine} numberOfLines={1}>{it.deal?.dealNumber || '—'} · {refName(it.deal?.buyer, 'fullName') || '—'}</Text>
-                        <Text style={styles.itemSub} numberOfLines={1}>Due {fmtDate(it.dueDate)} · {it.description || `Instalment #${it.installmentNumber ?? ''}`}</Text>
-                      </View>
-                      <Text style={styles.itemAmount}>{fmtKES(it.expectedAmount)}</Text>
-                    </TouchableOpacity>
-                  ))}
-                  {bucket.hasMore ? <Text style={styles.moreTxt}>…and more not shown here.</Text> : null}
-                </View>
-              ) : null}
-            </TouchableOpacity>
-          );
-        })}
+            );
+          })}
+        </Section>
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 10, paddingBottom: 40 },
-  pipelineCard: { backgroundColor: SC, borderRadius: 14, padding: 16 },
-  pipelineLbl: { fontSize: 10, fontWeight: '800', letterSpacing: 1, color: 'rgba(255,255,255,0.6)' },
-  pipelineVal: { fontSize: 22, fontWeight: '900', color: '#fff', marginTop: 4 },
-  card: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14, gap: 10 },
-  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  bucketLabel: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-  sub: { fontSize: 11, color: '#94A3B8', marginTop: 2 },
-  amount: { fontSize: 15, fontWeight: '900' },
-  itemsWrap: { borderTopWidth: 1, borderTopColor: '#F1F5F9', paddingTop: 8, gap: 8 },
-  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  itemLine: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
-  itemSub: { fontSize: 10, color: '#94A3B8', marginTop: 1 },
-  itemAmount: { fontSize: 12, fontWeight: '800', color: '#0F172A' },
-  moreTxt: { fontSize: 11, color: '#94A3B8', fontStyle: 'italic' },
+  scroll:     { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:       { paddingVertical: space.md, gap: 2 },
+  caption:    { fontSize: 12, color: color.textMuted },
+  items:      { backgroundColor: color.surfaceAlt, paddingHorizontal: space.lg, paddingVertical: space.sm, gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  itemRow:    { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingVertical: space.xs },
+  itemLine:   { fontSize: 13, fontWeight: '600', color: color.text },
+  itemSub:    { fontSize: 11.5, color: color.textMuted, marginTop: 1 },
+  itemAmount: { fontSize: 13, fontWeight: '700', color: color.text, fontVariant: ['tabular-nums'] },
 });

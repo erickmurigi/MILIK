@@ -168,6 +168,16 @@ const PRELOAD_ENTRIES = [
   ['/pos/terminal',                       () => import('../pages/Inventory/POSTerminal')],
   ['/pos/sales',                          () => import('../pages/Inventory/POSSalesHistory')],
 
+  // Milik Legal
+  ['/legal/dashboard',                    () => import('../pages/Legal/LegalDashboard')],
+  ['/legal/settings',                     () => import('../pages/Legal/LegalSettings')],
+  ['/legal/matters/new',                  () => import('../pages/Legal/MatterForm')],
+  ['/legal/matters',                      () => import('../pages/Legal/LegalMatters')],
+  ['/legal/conflicts/new',                () => import('../pages/Legal/ConflictCheckRun')],
+  ['/legal/conflicts',                    () => import('../pages/Legal/LegalConflicts')],
+  ['/legal/clients/new',                  () => import('../pages/Clients/ClientForm')],
+  ['/legal/clients',                      () => import('../pages/Clients/ClientsList')],
+
   // Clients (Contract Management)
   ['/clients/dashboard',                  () => import('../pages/Clients/ClientsDashboard')],
   ['/clients/contracts',                  () => import('../pages/Clients/ClientsContracts')],

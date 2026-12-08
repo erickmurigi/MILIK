@@ -1,28 +1,29 @@
-import { useCallback, useEffect, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
-  ActivityIndicator, Alert, TextInput, Modal, Linking,
-  KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert, Modal, Linking, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { DateField } from '../../../../components/ui/DateField';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, IconButton, ErrorState, ReasonSheet, TextField, theme,
+} from '../../../../components/milik';
+import { useApprovals } from '../../../../hooks/useApprovals';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { fmtDate, fmtKES, todayISO } from '../../../../utils/pmsFormat';
-import { SBG, SC, refName, saleError, OFFER_STATUS_STYLE, OFFER_TRANSITIONS } from '../../../../utils/sales';
+import { refName, saleError, OFFER_STATUS_STYLE, OFFER_TRANSITIONS } from '../../../../utils/sales';
 
 const STATUS_STYLE = OFFER_STATUS_STYLE;
 
-const TRANSITION_LABEL: Record<string, { label: string; color: string; icon: React.ComponentProps<typeof Ionicons>['name'] }> = {
-  negotiating: { label: 'Counter Offer', color: '#F85A00', icon: 'swap-horizontal-outline' },
-  accepted:    { label: 'Accept',        color: '#065F46', icon: 'checkmark-outline' },
-  rejected:    { label: 'Reject',        color: '#DC2626', icon: 'close-outline' },
-  expired:     { label: 'Mark Expired',  color: '#64748B', icon: 'time-outline' },
-  withdrawn:   { label: 'Withdraw',      color: '#64748B', icon: 'arrow-undo-outline' },
+const TRANSITION_LABEL: Record<string, { label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }> = {
+  negotiating: { label: 'Counter offer', icon: 'swap-horizontal-outline' },
+  accepted:    { label: 'Accept',        icon: 'checkmark-outline' },
+  rejected:    { label: 'Reject',        icon: 'close-outline' },
+  expired:     { label: 'Mark expired',  icon: 'time-outline' },
+  withdrawn:   { label: 'Withdraw',      icon: 'arrow-undo-outline' },
 };
 
 type Offer = {
@@ -46,12 +47,14 @@ type Offer = {
   discountApprovedBy?:    unknown;
   discountApprovedAt?:    string | null;
   discountApprovedReason?: string;
+  createdBy?:             string | { _id?: string } | null;
 };
 
 export default function OfferDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { terms: T } = useSaleSettings();
+  const { can, selfBlock } = useApprovals();
 
   const [offer,      setOffer]      = useState<Offer | null>(null);
   const [loading,    setLoading]    = useState(true);
@@ -66,7 +69,6 @@ export default function OfferDetailScreen() {
 
   // Approve-discount modal
   const [discountModal, setDiscountModal] = useState(false);
-  const [discountReason, setDiscountReason] = useState('');
 
   // Reservation release modal
   const [releaseModal, setReleaseModal] = useState(false);
@@ -129,9 +131,9 @@ export default function OfferDetailScreen() {
     await applyStatus('negotiating', { counterOfferAmount: amt, negotiationNotes: counterNotes.trim() || undefined });
   };
 
-  const openDiscountModal = () => { setDiscountReason(''); setDiscountModal(true); };
+  const openDiscountModal = () => setDiscountModal(true);
 
-  const submitDiscountApproval = async () => {
+  const submitDiscountApproval = async (discountReason: string) => {
     if (!discountReason.trim()) { Alert.alert('Reason needed', 'Give a reason for approving this discount.'); return; }
     setActing(true);
     try {
@@ -225,11 +227,7 @@ export default function OfferDetailScreen() {
 
   if (loading && !offer) return <MilikLoader fullscreen />;
   if (!offer) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ErrorState message={error || 'Could not load this offer.'} onRetry={() => load('initial')} />
-      </SafeAreaView>
-    );
+    return <Screen><ErrorState message={error || 'Could not load this offer.'} onRetry={() => load('initial')} /></Screen>;
   }
 
   const sc = STATUS_STYLE[offer.status] ?? STATUS_STYLE.pending;
@@ -240,317 +238,194 @@ export default function OfferDetailScreen() {
   const canReleaseReservation = isAccepted && offer.reservationReleaseStatus === 'held';
   const phone = offer.buyer?.phone;
 
+  // Rights as the server checks them.
+  const canUpdate = can('sale-offers', 'update', 'propertySale');
+  const hasApproveRight = can('sale-offers', 'approve', 'propertySale');
+  const canCreateDeal = can('sale-deals', 'create', 'propertySale');
+  const discountBlock = !hasApproveRight ? "You don't have the right to approve discounts." : selfBlock(offer.createdBy, 'offer');
+
+  // Status actions: the main three stay visible; expiring / withdrawing sit behind "More".
+  const statusActions = canUpdate ? allowed.filter(st => TRANSITION_LABEL[st]) : [];
+  const primary = statusActions.filter(st => st === 'accepted' || st === 'negotiating' || st === 'rejected');
+  const secondary = statusActions.filter(st => !(primary as string[]).includes(st));
+  const showSecondaryInline = primary.length === 0;
+  const openMore = () => Alert.alert('More actions', undefined, [
+    ...secondary.map(st => ({ text: TRANSITION_LABEL[st].label, onPress: () => confirmSimple(st) })),
+    { text: 'Back', style: 'cancel' as const },
+  ]);
+
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={SC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
-        {error ? <View style={{ marginHorizontal: -16 }}><ErrorBanner message={error} onRetry={() => load('refresh')} /></View> : null}
+        {error ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load('refresh')} /></View> : null}
 
-        {/* Hero */}
-        <View style={styles.hero}>
-          <View style={styles.heroTop}>
-            <View style={{ flex: 1 }}>
-              {offer.offerNumber ? <Text style={styles.heroNum}>{offer.offerNumber}</Text> : null}
-              <Text style={styles.heroListing} numberOfLines={2}>{refName(offer.listing, 'title', 'listingNumber') || '—'}</Text>
-              {offer.listing?.location ? <Text style={styles.heroLoc} numberOfLines={1}>{offer.listing.location}</Text> : null}
-            </View>
-            <View style={[styles.badge, { backgroundColor: sc.color + '25' }]}>
-              <Text style={[styles.badgeTxt, { color: sc.color }]}>{sc.label}</Text>
-            </View>
-          </View>
+        <SummaryHeader
+          overline={offer.offerNumber}
+          title={refName(offer.listing, 'title', 'listingNumber') || '—'}
+          subtitle={offer.listing?.location || undefined}
+          status={sc.label}
+          statusTone={sc.tone}
+          amount={fmtKES(offer.offerAmount)}
+          amountCaption={offer.counterOfferAmount != null ? `Counter ${fmtKES(offer.counterOfferAmount)}` : 'offered'}
+          meta={[
+            { icon: 'person-outline', text: refName(offer.buyer, 'fullName') || null },
+            { icon: 'calendar-outline', text: offer.offerDate ? fmtDate(offer.offerDate) : null },
+          ]}
+        />
 
-          <Text style={styles.heroLbl}>Offer amount</Text>
-          <Text style={styles.heroPrice} numberOfLines={1} adjustsFontSizeToFit>{fmtKES(offer.offerAmount)}</Text>
-          {offer.counterOfferAmount != null ? (
-            <Text style={styles.heroCounter}>Counter: {fmtKES(offer.counterOfferAmount)}</Text>
-          ) : null}
-        </View>
+        <Section title="Details">
+          <KeyValue label={T.saleBuyer} value={refName(offer.buyer, 'fullName') || '—'} />
+          {phone ? <KeyValue label="Phone" value={phone} onPress={() => Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`).catch(() => {})} /> : null}
+          <KeyValue label={T.saleAgent} value={refName(offer.agent, 'fullName') || '—'} />
+          <KeyValue label={`${T.saleOffer} date`} value={offer.offerDate ? fmtDate(offer.offerDate) : ''} />
+          <KeyValue label="Valid until" value={offer.validityDate ? fmtDate(offer.validityDate) : ''} last={!offer.negotiationNotes && !offer.specialConditions} />
+          {offer.negotiationNotes ? <Text style={styles.note}><Text style={styles.noteLabel}>Notes  </Text>{offer.negotiationNotes}</Text> : null}
+          {offer.specialConditions ? <Text style={styles.note}><Text style={styles.noteLabel}>Conditions  </Text>{offer.specialConditions}</Text> : null}
+        </Section>
 
-        {/* Details */}
-        <View style={styles.card}>
-          <Text style={styles.sectionLabel}>DETAILS</Text>
-          <InfoRow icon="person-outline" label={T.saleBuyer} value={refName(offer.buyer, 'fullName') || '—'} />
-          {phone ? (
-            <TouchableOpacity onPress={() => Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`).catch(() => {})} activeOpacity={0.7}>
-              <InfoRow icon="call-outline" label="Phone" value={phone} link />
-            </TouchableOpacity>
-          ) : null}
-          <InfoRow icon="briefcase-outline" label={T.saleAgent} value={refName(offer.agent, 'fullName') || '—'} />
-          {offer.offerDate ? <InfoRow icon="calendar-outline" label="Offer date" value={fmtDate(offer.offerDate)} /> : null}
-          {offer.validityDate ? <InfoRow icon="hourglass-outline" label="Valid until" value={fmtDate(offer.validityDate)} /> : null}
-          {offer.negotiationNotes ? <InfoRow icon="chatbubble-ellipses-outline" label="Notes" value={offer.negotiationNotes} /> : null}
-          {offer.specialConditions ? <InfoRow icon="document-text-outline" label="Conditions" value={offer.specialConditions} /> : null}
-        </View>
-
-        {/* Discount approval */}
         {offer.discountApprovedAt ? (
-          <View style={styles.card}>
-            <Text style={styles.sectionLabel}>DISCOUNT APPROVAL</Text>
-            <InfoRow icon="checkmark-circle-outline" label="Approved" value={fmtDate(offer.discountApprovedAt)} />
-            {offer.discountApprovedReason ? <InfoRow icon="document-text-outline" label="Reason" value={offer.discountApprovedReason} /> : null}
-          </View>
+          <Section title="Discount approval">
+            <KeyValue label="Approved" value={fmtDate(offer.discountApprovedAt)} tone="success" />
+            <KeyValue label="Reason" value={offer.discountApprovedReason} last />
+          </Section>
         ) : canApproveDiscount ? (
-          <TouchableOpacity style={styles.card} onPress={openDiscountModal} activeOpacity={0.8}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.sectionLabel}>DISCOUNT APPROVAL</Text>
-              <Ionicons name="chevron-forward" size={14} color="#94A3B8" />
+          <Section title="Discount approval">
+            <View style={styles.body}>
+              <Text style={styles.hint}>If this {T.saleOffer.toLowerCase()} is below the approved selling price, approve the discount before accepting.</Text>
+              <Button title="Approve discount" icon="checkmark" variant="approve" compact disabled={!!discountBlock} onPress={openDiscountModal} style={{ alignSelf: 'flex-start' }} />
+              {discountBlock ? <Text style={styles.blocked}>{discountBlock}</Text> : null}
             </View>
-            <Text style={styles.linkHintTxt}>If this offer is below the approved selling price, approve the discount here before accepting.</Text>
-          </TouchableOpacity>
+          </Section>
         ) : null}
 
-        {/* Reservation (only once accepted) */}
         {isAccepted ? (
-          <View style={styles.card}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.sectionLabel}>RESERVATION</Text>
-              <TouchableOpacity onPress={openResModal}>
-                <Text style={styles.editLinkTxt}>Edit</Text>
-              </TouchableOpacity>
-            </View>
-            <InfoRow icon="cash-outline" label="Amount" value={fmtKES(offer.reservationAmount || 0)} />
-            {offer.reservationDate ? <InfoRow icon="calendar-outline" label="Started" value={fmtDate(offer.reservationDate)} /> : null}
-            {offer.reservationExpiryDate ? <InfoRow icon="hourglass-outline" label="Expires" value={fmtDate(offer.reservationExpiryDate)} /> : null}
-            <InfoRow icon="card-outline" label="Payment" value={offer.reservationPaymentStatus === 'paid' ? 'Paid' : 'Pending'} />
-            <InfoRow
-              icon="shield-checkmark-outline"
+          <Section
+            title="Reservation"
+            right={canUpdate ? <Pressable hitSlop={10} onPress={openResModal} accessibilityRole="button"><Text style={styles.headLink}>Edit</Text></Pressable> : undefined}
+          >
+            <KeyValue label="Amount" value={fmtKES(offer.reservationAmount || 0)} />
+            <KeyValue label="Started" value={offer.reservationDate ? fmtDate(offer.reservationDate) : ''} />
+            <KeyValue label="Expires" value={offer.reservationExpiryDate ? fmtDate(offer.reservationExpiryDate) : ''} />
+            <KeyValue label="Payment" value={offer.reservationPaymentStatus === 'paid' ? 'Paid' : 'Pending'} tone={offer.reservationPaymentStatus === 'paid' ? 'success' : 'warning'} />
+            <KeyValue
               label="Release"
               value={offer.reservationReleaseStatus === 'held' ? 'Held' : offer.reservationReleaseStatus === 'released' ? 'Released' : 'Forfeited'}
+              last={!(canReleaseReservation && canUpdate)}
             />
-            {canReleaseReservation ? (
-              <TouchableOpacity style={styles.secondaryBtn} onPress={() => setReleaseModal(true)}>
-                <Text style={styles.secondaryBtnTxt}>Release / Forfeit Reservation</Text>
-              </TouchableOpacity>
+            {canReleaseReservation && canUpdate ? (
+              <View style={styles.bodyTop}>
+                <Button title="Release or forfeit" variant="outline" compact onPress={() => setReleaseModal(true)} />
+              </View>
             ) : null}
-          </View>
+          </Section>
         ) : null}
 
-        {/* Convert to deal */}
-        {isAccepted ? (
-          <TouchableOpacity style={[styles.submitBtn, { marginTop: 0 }]} onPress={convertToDeal} disabled={acting} activeOpacity={0.85}>
-            <Ionicons name="document-text-outline" size={18} color="#fff" />
-            <Text style={styles.submitTxt}>Create {T.saleDeal}</Text>
-          </TouchableOpacity>
-        ) : null}
-
-        {canDelete ? (
-          <TouchableOpacity style={styles.deleteLinkBtn} onPress={deleteOffer} disabled={acting}>
-            <Ionicons name="trash-outline" size={14} color="#DC2626" />
-            <Text style={styles.deleteLinkTxt}>Delete Offer</Text>
-          </TouchableOpacity>
+        {canDelete && canUpdate ? (
+          <Button title={`Delete ${T.saleOffer.toLowerCase()}`} icon="trash-outline" variant="danger" disabled={acting} onPress={deleteOffer} />
         ) : null}
       </ScrollView>
 
-      {/* Status action bar */}
-      {allowed.length > 0 && (
-        acting ? (
-          <View style={styles.actionsWrap}><ActivityIndicator color={SC} /></View>
-        ) : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.actionsWrap} contentContainerStyle={{ gap: 8 }}>
-            {allowed.map(status => {
-              const t = TRANSITION_LABEL[status];
-              if (!t) return null;
-              return (
-                <TouchableOpacity
-                  key={status}
-                  style={[styles.actionBtn, { backgroundColor: t.color }]}
-                  onPress={() => (status === 'negotiating' ? openCounter() : confirmSimple(status))}
-                  activeOpacity={0.85}
-                >
-                  <Ionicons name={t.icon} size={16} color="#fff" />
-                  <Text style={styles.actionTxt}>{t.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        )
-      )}
+      {isAccepted || statusActions.length > 0 ? (
+        <ActionBar note={isAccepted && !canCreateDeal ? `You don't have the right to create ${T.saleDeals.toLowerCase()}.` : undefined}>
+          {primary.includes('rejected') ? <Button title="Reject" icon="close" variant="danger" flex disabled={acting} onPress={() => confirmSimple('rejected')} /> : null}
+          {primary.includes('negotiating') ? <Button title="Counter" icon="swap-horizontal-outline" variant="outline" flex disabled={acting} onPress={openCounter} /> : null}
+          {primary.includes('accepted') ? <Button title="Accept" icon="checkmark" variant="approve" flex loading={acting} onPress={() => confirmSimple('accepted')} /> : null}
+          {showSecondaryInline ? secondary.map(st => (
+            <Button key={st} title={TRANSITION_LABEL[st].label} icon={TRANSITION_LABEL[st].icon} variant="outline" flex disabled={acting} onPress={() => confirmSimple(st)} />
+          )) : secondary.length ? (
+            <IconButton icon="ellipsis-horizontal" label="More actions" onPress={openMore} />
+          ) : null}
+          {isAccepted && canCreateDeal ? (
+            <Button title={`Create ${T.saleDeal.toLowerCase()}`} icon="briefcase-outline" flex loading={acting} onPress={convertToDeal} />
+          ) : null}
+        </ActionBar>
+      ) : null}
 
-      {/* Counter-offer modal */}
-      <Modal visible={counterModal} transparent animationType="fade" onRequestClose={() => setCounterModal(false)}>
-        <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Counter Offer</Text>
-            <Text style={styles.label}>Counter amount (KES)</Text>
-            <TextInput style={styles.modalInputSingle} value={counterAmount} onChangeText={setCounterAmount}
-              placeholder="0.00" placeholderTextColor="#94A3B8" keyboardType="decimal-pad" autoFocus />
-            <Text style={styles.label}>Notes</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Negotiation notes (optional)"
-              placeholderTextColor="#94A3B8"
-              value={counterNotes}
-              onChangeText={setCounterNotes}
-              multiline numberOfLines={3} textAlignVertical="top"
-            />
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setCounterModal(false)}>
-                <Text style={styles.modalCancelTxt}>Back</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.modalSaveBtn} onPress={submitCounter}>
-                <Text style={styles.modalSaveTxt}>Send Counter</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* Counter-offer */}
+      <Sheet visible={counterModal} title="Counter offer" onClose={() => setCounterModal(false)}
+        actions={<><Button title="Back" variant="outline" flex onPress={() => setCounterModal(false)} /><Button title="Send counter" flex onPress={submitCounter} /></>}>
+        <TextField label="Counter amount" required prefix="KES" value={counterAmount} onChangeText={setCounterAmount} placeholder="0.00" keyboardType="decimal-pad" autoFocus />
+        <TextField label="Notes" value={counterNotes} onChangeText={setCounterNotes} placeholder="Negotiation notes (optional)" multiline />
+      </Sheet>
 
-      {/* Approve discount modal */}
-      <Modal visible={discountModal} transparent animationType="fade" onRequestClose={() => setDiscountModal(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Approve Discount</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Reason (required)"
-              placeholderTextColor="#94A3B8"
-              value={discountReason}
-              onChangeText={setDiscountReason}
-              multiline numberOfLines={3} textAlignVertical="top"
-              autoFocus
-            />
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setDiscountModal(false)}>
-                <Text style={styles.modalCancelTxt}>Back</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalSaveBtn, acting && { opacity: 0.6 }]} onPress={submitDiscountApproval} disabled={acting}>
-                {acting ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.modalSaveTxt}>Approve</Text>}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {/* Approve discount */}
+      <ReasonSheet
+        visible={discountModal}
+        title="Approve discount"
+        required
+        confirmLabel="Approve"
+        confirmVariant="primary"
+        onCancel={() => { if (!acting) setDiscountModal(false); }}
+        onConfirm={submitDiscountApproval}
+      />
 
-      {/* Release / forfeit reservation modal */}
-      <Modal visible={releaseModal} transparent animationType="fade" onRequestClose={() => setReleaseModal(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Release Reservation</Text>
-            <Text style={styles.linkHintTxt}>Release returns the reservation to the buyer; forfeit records it as lost (e.g. the buyer backed out).</Text>
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setReleaseModal(false)}>
-                <Text style={styles.modalCancelTxt}>Back</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalSaveBtn, { backgroundColor: '#DC2626' }]} onPress={() => submitRelease('forfeited')}>
-                <Text style={styles.modalSaveTxt}>Forfeit</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.modalSaveBtn} onPress={() => submitRelease('released')}>
-                <Text style={styles.modalSaveTxt}>Release</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {/* Release / forfeit reservation */}
+      <Sheet visible={releaseModal} title="Release reservation" onClose={() => setReleaseModal(false)}
+        message="Release returns the reservation to the buyer; forfeit records it as lost (for example, the buyer backed out)."
+        actions={<><Button title="Back" variant="outline" flex onPress={() => setReleaseModal(false)} /><Button title="Forfeit" variant="danger" flex onPress={() => submitRelease('forfeited')} /><Button title="Release" flex onPress={() => submitRelease('released')} /></>}>
+        {null}
+      </Sheet>
 
-      {/* Reservation details edit modal */}
-      <Modal visible={resModal} transparent animationType="slide" onRequestClose={() => setResModal(false)}>
-        <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView style={styles.modalCard} keyboardShouldPersistTaps="handled">
-            <Text style={styles.modalTitle}>Edit Reservation</Text>
-            <Text style={styles.label}>Reservation amount (KES)</Text>
-            <TextInput style={styles.modalInputSingle} value={resAmount} onChangeText={setResAmount}
-              placeholder="0.00" placeholderTextColor="#94A3B8" keyboardType="decimal-pad" />
-            <View style={{ marginBottom: 12 }}>
-              <DateField label="EXPIRES" value={resExpiry} onChange={setResExpiry} />
-            </View>
-            <TouchableOpacity style={styles.rowBetween} onPress={() => setResPaid(p => !p)}>
-              <Text style={styles.label}>Reservation payment received</Text>
-              <Ionicons name={resPaid ? 'checkbox' : 'square-outline'} size={20} color={SC} />
-            </TouchableOpacity>
-            <Text style={[styles.label, { marginTop: 10 }]}>Special conditions</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Optional"
-              placeholderTextColor="#94A3B8"
-              value={resConditions}
-              onChangeText={setResConditions}
-              multiline numberOfLines={3} textAlignVertical="top"
-            />
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setResModal(false)}>
-                <Text style={styles.modalCancelTxt}>Back</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.modalSaveBtn, acting && { opacity: 0.6 }]} onPress={submitResDetails} disabled={acting}>
-                {acting ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.modalSaveTxt}>Save</Text>}
-              </TouchableOpacity>
-            </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+      {/* Reservation details */}
+      <Sheet visible={resModal} busy={acting} title="Edit reservation" onClose={() => setResModal(false)}
+        actions={<><Button title="Back" variant="outline" flex disabled={acting} onPress={() => setResModal(false)} /><Button title="Save" flex loading={acting} onPress={submitResDetails} /></>}>
+        <TextField label="Reservation amount" prefix="KES" value={resAmount} onChangeText={setResAmount} placeholder="0.00" keyboardType="decimal-pad" />
+        <DateField label="Expires" value={resExpiry} onChange={setResExpiry} />
+        <Pressable style={styles.check} onPress={() => setResPaid(p => !p)} accessibilityRole="checkbox" accessibilityState={{ checked: resPaid }}>
+          <Ionicons name={resPaid ? 'checkbox' : 'square-outline'} size={20} color={resPaid ? theme.color.primary : theme.color.textFaint} />
+          <Text style={styles.checkTxt}>Reservation payment received</Text>
+        </Pressable>
+        <TextField label="Special conditions" value={resConditions} onChangeText={setResConditions} placeholder="Optional" multiline />
+      </Sheet>
+    </Screen>
   );
 }
 
-function InfoRow({ icon, label, value, link }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; value: string; link?: boolean }) {
+/** Bottom sheet with a title, optional message, scrolling body and a button row. */
+function Sheet({ visible, busy, title, message, onClose, actions, children }: {
+  visible: boolean; busy?: boolean; title: string; message?: string;
+  onClose: () => void; actions: ReactNode; children: ReactNode;
+}) {
+  const close = () => { if (!busy) onClose(); };
   return (
-    <View style={styles.infoRow}>
-      <Ionicons name={icon} size={14} color="#94A3B8" style={{ marginTop: 1 }} />
-      <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={[styles.infoValue, link && { color: '#1D4ED8' }]} numberOfLines={3}>{value}</Text>
-    </View>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={close} statusBarTranslucent>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="Close" />
+        <View style={styles.sheet}>
+          <View style={styles.grip} />
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetBody}>
+            <Text style={theme.type.title}>{title}</Text>
+            {message ? <Text style={styles.sheetMsg}>{message}</Text> : null}
+            {children}
+            <View style={styles.sheetActions}>{actions}</View>
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 14, paddingBottom: 24 },
+  scroll:    { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:      { paddingVertical: space.md, gap: space.sm },
+  bodyTop:   { paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider, alignItems: 'flex-start' },
+  hint:      { fontSize: 12.5, color: color.textMuted, lineHeight: 18 },
+  blocked:   { fontSize: 11.5, color: color.textMuted },
+  note:      { fontSize: 13.5, lineHeight: 20, color: color.textSecondary, paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  noteLabel: { fontSize: 13, color: color.textMuted },
+  headLink:  { fontSize: 12, fontWeight: '700', color: color.primary },
+  check:     { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 36 },
+  checkTxt:  { flex: 1, fontSize: 13.5, color: color.text },
 
-  hero: {
-    backgroundColor: SC, borderRadius: 18, padding: 20, gap: 8,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2, shadowRadius: 8, elevation: 6,
-  },
-  heroTop:     { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  heroNum:     { fontSize: 10, fontWeight: '800', color: 'rgba(255,255,255,0.5)', letterSpacing: 0.8, marginBottom: 2 },
-  heroListing: { fontSize: 18, fontWeight: '900', color: '#fff' },
-  heroLoc:     { fontSize: 12, color: 'rgba(255,255,255,0.65)', marginTop: 2 },
-  heroLbl:     { fontSize: 10, fontWeight: '700', color: 'rgba(255,255,255,0.55)', marginTop: 6, letterSpacing: 0.6 },
-  heroPrice:   { fontSize: 26, fontWeight: '900', color: '#fff' },
-  heroCounter: { fontSize: 13, fontWeight: '700', color: '#FDE68A', marginTop: 2 },
-  badge:       { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, alignSelf: 'flex-start' },
-  badgeTxt:    { fontSize: 11, fontWeight: '800' },
-
-  card: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  linkHintTxt: { fontSize: 12, color: '#94A3B8', lineHeight: 17 },
-  editLinkTxt: { fontSize: 12, fontWeight: '800', color: SC },
-
-  infoRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  infoLabel: { fontSize: 12, color: '#94A3B8', width: 96 },
-  infoValue: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0F172A' },
-
-  secondaryBtn: { backgroundColor: '#F1F5F9', borderRadius: 10, paddingVertical: 10, alignItems: 'center', marginTop: 4 },
-  secondaryBtnTxt: { fontSize: 13, fontWeight: '700', color: '#475569' },
-
-  deleteLinkBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10 },
-  deleteLinkTxt: { fontSize: 13, fontWeight: '700', color: '#DC2626' },
-
-  actionsWrap: { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16, flexDirection: 'row', alignItems: 'center' },
-  actionBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16 },
-  actionTxt: { fontSize: 13, fontWeight: '800', color: '#fff' },
-
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  modalCard:    { backgroundColor: '#fff', borderRadius: 16, padding: 20, gap: 12, width: '100%', maxHeight: '85%' },
-  modalTitle:   { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-  label: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 2 },
-  modalInput: {
-    backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A', minHeight: 80,
-  },
-  modalInputSingle: {
-    backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A', marginBottom: 10,
-  },
-  modalActions:   { flexDirection: 'row', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' },
-  modalCancelBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10 },
-  modalCancelTxt: { fontSize: 13, fontWeight: '700', color: '#94A3B8' },
-  modalSaveBtn:   { backgroundColor: SC, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 },
-  modalSaveTxt:   { fontSize: 13, fontWeight: '700', color: '#fff' },
-
-  submitBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: SC, borderRadius: 14, paddingVertical: 14 },
-  submitTxt: { fontSize: 15, fontWeight: '800', color: '#fff' },
+  backdrop:     { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
+  sheet:        { backgroundColor: color.surface, borderTopLeftRadius: radius.lg + 4, borderTopRightRadius: radius.lg + 4, maxHeight: '90%' },
+  sheetBody:    { padding: space.lg, paddingBottom: space.xxl + 8, gap: space.md },
+  grip:         { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: space.sm },
+  sheetMsg:     { fontSize: 13, lineHeight: 19, color: color.textMuted, marginTop: -space.xs },
+  sheetActions: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
 });

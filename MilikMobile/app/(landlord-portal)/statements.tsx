@@ -1,20 +1,27 @@
-import { useState, useEffect, useCallback } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, RefreshControl, TouchableOpacity, ScrollView } from 'react-native';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, RefreshControl } from 'react-native';
 import landlordPortalApi from '../../services/landlordPortalApi';
-import { Colors } from '../../constants/colors';
+import MilikLoader from '../../components/ui/MilikLoader';
+import DropdownFilter from '../../components/ui/DropdownFilter';
+import {
+  Screen, Section, KeyValue, Segmented, StatusPill, Notice, ListRow, RowSeparator, EmptyState, ErrorState,
+  listStyles, theme, humanizeStatus,
+} from '../../components/milik';
+import type { Tone } from '../../components/milik';
+import { apiError } from '../../utils/pmsFormat';
 
 const fmt = (n: number) => `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2 })}`;
 const fmtD = (d: string) => d ? new Date(d).toLocaleDateString('en-KE', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 
-const STATUS_COLOR: Record<string, string> = {
-  approved: '#1d4ed8',
-  sent:     '#15803d',
-  revised:  '#854d0e',
+const STATUS_TONE: Record<string, Tone> = {
+  approved: 'brand',
+  sent:     'success',
+  revised:  'warning',
 };
 
 const PERIODS: { key: 'this_month' | 'last_month'; label: string }[] = [
-  { key: 'this_month', label: 'This Month' },
-  { key: 'last_month', label: 'Last Month' },
+  { key: 'this_month', label: 'This month' },
+  { key: 'last_month', label: 'Last month' },
 ];
 
 // A live, unsaved snapshot computed from the same engine the staff "Generate" workspace
@@ -56,68 +63,36 @@ function LiveSnapshot() {
 
   useEffect(() => { loadSnapshot(); }, [loadSnapshot]);
 
+  const propertyOptions = useMemo(
+    () => properties.map((p) => ({ key: p._id as string, label: (p.propertyCode || p.propertyName) as string })),
+    [properties],
+  );
+
   if (!properties.length) return null;
 
   return (
-    <View style={snapStyles.card}>
-      <View style={snapStyles.headerRow}>
-        <Text style={snapStyles.title}>Live Snapshot</Text>
-        <Text style={snapStyles.badge}>Unapproved</Text>
-      </View>
-
-      {properties.length > 1 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={snapStyles.chipRow}>
-          {properties.map((p) => (
-            <TouchableOpacity
-              key={p._id}
-              style={[snapStyles.chip, propertyId === p._id && snapStyles.chipActive]}
-              onPress={() => setPropertyId(p._id)}
-            >
-              <Text style={[snapStyles.chipText, propertyId === p._id && snapStyles.chipTextActive]}>
-                {p.propertyCode || p.propertyName}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      )}
-
-      <View style={snapStyles.periodRow}>
-        {PERIODS.map((p) => (
-          <TouchableOpacity
-            key={p.key}
-            style={[snapStyles.periodBtn, period === p.key && snapStyles.periodBtnActive]}
-            onPress={() => setPeriod(p.key)}
-          >
-            <Text style={[snapStyles.periodText, period === p.key && snapStyles.periodTextActive]}>{p.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {loading ? (
-        <ActivityIndicator color={Colors.primary} style={{ marginTop: 12 }} />
-      ) : error ? (
-        <Text style={snapStyles.hint}>Could not load the live snapshot.</Text>
-      ) : snapshot ? (
-        <View style={snapStyles.statsRow}>
-          <View style={snapStyles.statCell}>
-            <Text style={snapStyles.statLabel}>Opening</Text>
-            <Text style={snapStyles.statValue}>{fmt(snapshot.openingBalance)}</Text>
-          </View>
-          <View style={snapStyles.statCell}>
-            <Text style={snapStyles.statLabel}>Net</Text>
-            <Text style={snapStyles.statValue}>{fmt(snapshot.periodNet)}</Text>
-          </View>
-          <View style={snapStyles.statCell}>
-            <Text style={snapStyles.statLabel}>Closing</Text>
-            <Text style={snapStyles.statValue}>{fmt(snapshot.closingBalance)}</Text>
-          </View>
+    <Section title="Live snapshot" right={<StatusPill size="sm" label="Unapproved" tone="warning" />} padded={false}>
+      {properties.length > 1 ? (
+        <View style={styles.snapFilter}>
+          <DropdownFilter title="Property" value={propertyId} options={propertyOptions} onChange={setPropertyId} style={styles.snapDropdown} />
         </View>
       ) : null}
+      <Segmented items={PERIODS} value={period} onChange={setPeriod} icon="calendar-outline" />
 
-      {snapshot && !loading && !error && (
-        <Text style={snapStyles.hint}>For the full live statement (PDF), visit the web portal.</Text>
-      )}
-    </View>
+      <View style={styles.snapBody}>
+        {loading ? (
+          <ActivityIndicator color={theme.color.primary} style={{ paddingVertical: theme.space.lg }} />
+        ) : error ? (
+          <Text style={styles.muted}>Could not load the live snapshot.</Text>
+        ) : snapshot ? (
+          <>
+            <KeyValue label="Opening" value={fmt(snapshot.openingBalance)} />
+            <KeyValue label="Net for period" value={fmt(snapshot.periodNet)} />
+            <KeyValue label="Closing" value={fmt(snapshot.closingBalance)} strong last />
+          </>
+        ) : null}
+      </View>
+    </Section>
   );
 }
 
@@ -125,12 +100,16 @@ export default function LandlordPortalStatements() {
   const [statements, setStatements] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const { data } = await landlordPortalApi.get('/landlord-portal/statements?limit=50');
       setStatements(data?.data?.statements || []);
-    } catch {} finally {
+      setError(null);
+    } catch (err) {
+      setError(apiError(err, 'Could not load statements.'));
+    } finally {
       setLoading(false);
       setRefreshing(false);
     }
@@ -141,115 +120,50 @@ export default function LandlordPortalStatements() {
   const onRefresh = () => { setRefreshing(true); load(); };
 
   if (loading) {
-    return <View style={styles.center}><ActivityIndicator color={Colors.primary} /></View>;
+    return <Screen edges={[]}><MilikLoader fullscreen /></Screen>;
   }
 
   return (
-    <FlatList
-      style={styles.container}
-      contentContainerStyle={{ padding: 14, flexGrow: 1 }}
-      data={statements}
-      keyExtractor={(item) => item._id}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
-      ListHeaderComponent={<LiveSnapshot />}
-      ListEmptyComponent={<Text style={styles.empty}>No statements found</Text>}
-      renderItem={({ item }) => (
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <Text style={styles.period}>{fmtD(item.periodStart)} – {fmtD(item.periodEnd)}</Text>
-            <Text style={[styles.badge, { color: STATUS_COLOR[item.status] || Colors.textMuted }]}>{item.status}</Text>
+    <Screen edges={[]}>
+      <FlatList
+        contentContainerStyle={listStyles.contentNoFab}
+        data={statements}
+        keyExtractor={(item) => item._id}
+        ItemSeparatorComponent={RowSeparator}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.color.primary} />}
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <LiveSnapshot />
+            <Notice text="For a full PDF statement, visit the web portal." />
+            {statements.length > 0 ? <Text style={styles.overline}>Statements</Text> : null}
           </View>
-          {item.property?.propertyCode && (
-            <Text style={styles.property}>{item.property.propertyCode} – {item.property.propertyName}</Text>
-          )}
-          <View style={styles.row}>
-            <Text style={styles.label}>Net for period</Text>
-            <Text style={styles.net}>{fmt(item.periodNet)}</Text>
-          </View>
-          <View style={styles.row}>
-            <Text style={styles.label}>Closing balance</Text>
-            <Text style={styles.value}>{fmt(item.closingBalance)}</Text>
-          </View>
-          <Text style={styles.hint}>For a full PDF statement, visit the web portal.</Text>
-        </View>
-      )}
-    />
+        }
+        ListEmptyComponent={
+          error
+            ? <ErrorState message={error} onRetry={() => { setLoading(true); load(); }} />
+            : <EmptyState icon="document-text-outline" title="No statements found" message="Approved statements will appear here." />
+        }
+        renderItem={({ item }) => (
+          <ListRow
+            title={`${fmtD(item.periodStart)} – ${fmtD(item.periodEnd)}`}
+            subtitle={item.property?.propertyCode ? `${item.property.propertyCode} – ${item.property.propertyName}` : null}
+            meta={`Closing ${fmt(item.closingBalance)}`}
+            amount={fmt(item.periodNet)}
+            statusLabel={humanizeStatus(item.status)}
+            statusTone={STATUS_TONE[item.status] ?? 'neutral'}
+          />
+        )}
+      />
+    </Screen>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  empty: { color: Colors.textMuted, fontSize: 13 },
-  card: {
-    backgroundColor: Colors.white,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  period: { fontSize: 13, fontWeight: '700', color: Colors.text },
-  badge: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
-  property: { fontSize: 12, color: Colors.textSecondary, marginBottom: 8 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
-  label: { fontSize: 12, color: Colors.textMuted },
-  value: { fontSize: 12, fontWeight: '600', color: Colors.text },
-  net: { fontSize: 13, fontWeight: '700', color: Colors.primary },
-  hint: { fontSize: 11, color: Colors.textMuted, marginTop: 8, fontStyle: 'italic' },
-});
-
-const snapStyles = StyleSheet.create({
-  card: {
-    backgroundColor: Colors.white,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  title: { fontSize: 14, fontWeight: '700', color: Colors.text },
-  badge: {
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    color: '#854d0e',
-    backgroundColor: '#fef9c3',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 20,
-  },
-  chipRow: { marginTop: 10 },
-  chip: {
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginRight: 8,
-    backgroundColor: Colors.background,
-  },
-  chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  chipText: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
-  chipTextActive: { color: Colors.white },
-  periodRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
-  periodBtn: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 8,
-    paddingVertical: 7,
-    alignItems: 'center',
-    backgroundColor: Colors.background,
-  },
-  periodBtnActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  periodText: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary },
-  periodTextActive: { color: Colors.white },
-  statsRow: { flexDirection: 'row', marginTop: 14, gap: 10 },
-  statCell: { flex: 1 },
-  statLabel: { fontSize: 10, color: Colors.textMuted, textTransform: 'uppercase', marginBottom: 2 },
-  statValue: { fontSize: 13, fontWeight: '700', color: Colors.primary },
-  hint: { fontSize: 12, color: Colors.textMuted, marginTop: 10 },
+  header:       { padding: space.lg, gap: space.md },
+  overline:     { ...theme.type.overline, marginTop: space.xs },
+  muted:        { fontSize: 13, color: color.textMuted, paddingVertical: space.md },
+  snapFilter:   { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.xs },
+  snapDropdown: { height: 40 },
+  snapBody:     { paddingHorizontal: space.lg },
 });

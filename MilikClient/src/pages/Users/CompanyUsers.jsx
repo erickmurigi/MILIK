@@ -176,6 +176,8 @@ export default function CompanyUsers() {
   const renderUserRow = useCallback((user) => {
     const status  = userStatusInfo(user);
     const modules = moduleAccessSummary(user);
+    // Property Management property-level access (server sends counts only for limited, non-admin users)
+    const propertyLimit = Number(user.accessSummary?.propertyLimits?.[String(companyId)] || 0);
     const fullName = `${user.surname || ""} ${user.otherNames || ""}`.trim();
     const initials = `${(user.surname || "")[0] || ""}${(user.otherNames || "")[0] || ""}`.toUpperCase();
     const isMe = user._id === currentUser?._id;
@@ -202,6 +204,14 @@ export default function CompanyUsers() {
           <span className="inline-flex rounded-full border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
             {user.profile || "—"}
           </span>
+          {propertyLimit > 0 && (
+            <span
+              title="Limited to selected properties in Property Management"
+              className="ml-1 inline-flex border border-[#F85A00]/40 bg-[#F85A00]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#F85A00]"
+            >
+              {propertyLimit} propert{propertyLimit === 1 ? "y" : "ies"}
+            </span>
+          )}
         </td>
         <td className="px-3 py-1.5 border-r border-gray-100 hidden lg:table-cell">
           <div className="flex flex-wrap gap-1">
@@ -229,7 +239,7 @@ export default function CompanyUsers() {
         </td>
       </>
     );
-  }, [currentUser]);
+  }, [currentUser, companyId]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -261,6 +271,9 @@ export default function CompanyUsers() {
             <span className="shrink-0 text-[10px] font-semibold text-slate-400">{total} user{total !== 1 ? "s" : ""}</span>
             <ListToolbar.Button icon={FaPlus} onClick={() => navigate("/users/new", { state: { returnTo: "/users" } })} className="ml-auto">
               Add User
+            </ListToolbar.Button>
+            <ListToolbar.Button icon={FaShieldAlt} variant="outline" onClick={() => navigate("/users/access-report")} title="Who can do what in this company">
+              Access report
             </ListToolbar.Button>
           </ListToolbar>
 

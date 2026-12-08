@@ -77,6 +77,11 @@ export const createTestCompanySettings = async ({ company, ...overrides } = {}) 
   return { settings, company: resolvedCompany };
 };
 
+// Turns off maker-checker (requireDifferentApprover) for tests whose multi-user fixtures save
+// documents straight as approved/paid and are about something else entirely.
+export const allowSelfApproval = (company) =>
+  CompanySettings.updateOne({ company: idOf(company) }, { $set: { requireDifferentApprover: false } }, { upsert: true });
+
 export const createTestLandlord = async ({ company, ...overrides } = {}) => {
   const resolvedCompany = company || (await createTestCompany());
   const landlord = await Landlord.create({

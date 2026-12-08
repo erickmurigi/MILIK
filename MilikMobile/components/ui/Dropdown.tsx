@@ -175,24 +175,24 @@ export function Dropdown({
 
 const styles = StyleSheet.create({
   wrapper:   { gap: 6 },
-  fieldLabel:{ fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
+  fieldLabel:{ fontSize: 12.5, fontWeight: '700', color: Colors.text },
 
   trigger: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, height: 50,
+    backgroundColor: Colors.white, borderRadius: 4,
+    borderWidth: 1, borderColor: '#CBD5E1',
+    paddingHorizontal: 12, height: 44,
   },
   triggerOpen:   { borderColor: Colors.primary, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
-  triggerFilled: { borderColor: Colors.primary + '80' },
+  triggerFilled: { borderColor: '#CBD5E1' },
   triggerText:   { flex: 1, fontSize: 14, color: Colors.textMuted },
   triggerTextFilled: { color: Colors.text, fontWeight: '600' },
 
   panel: {
     backgroundColor: Colors.white,
-    borderWidth: 1.5, borderTopWidth: 0,
+    borderWidth: 1, borderTopWidth: 0,
     borderColor: Colors.primary,
-    borderBottomLeftRadius: 12, borderBottomRightRadius: 12,
+    borderBottomLeftRadius: 4, borderBottomRightRadius: 4,
     overflow: 'hidden',
   },
 
@@ -210,7 +210,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 10,
     paddingHorizontal: 14, paddingVertical: 12,
   },
-  itemBorder: { borderBottomWidth: 1, borderBottomColor: Colors.border },
+  itemBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Colors.border },
   itemActive: { backgroundColor: Colors.primaryFaded },
   itemLabel:  { fontSize: 14, fontWeight: '600', color: Colors.text },
   itemLabelActive: { color: Colors.primary },

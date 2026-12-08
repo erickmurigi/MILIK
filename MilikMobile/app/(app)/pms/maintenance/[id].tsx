@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
-  ActivityIndicator, Alert, RefreshControl, Linking,
+  View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert, RefreshControl, Linking,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, Stack } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { ErrorState } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SummaryHeader, Section, KeyValue, TextField, FieldRow, FieldLabel, Button, ErrorState, theme,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import PhotoPicker from '../../../../components/ui/PhotoPicker';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { apiError, cleanDecimal, fmtDate, fmtDateTime, fmtMoney } from '../../../../utils/pmsFormat';
@@ -36,21 +35,69 @@ type Maintenance = {
 
 const STATUSES = ['pending', 'in_progress', 'completed', 'cancelled'] as const;
 
-const PRIORITY_COLORS: Record<string, { bg: string; text: string }> = {
-  emergency: { bg: '#FFF1F0', text: '#CF1322' },
-  high:      { bg: Colors.dangerLight,  text: Colors.danger  },
-  medium:    { bg: Colors.warningLight, text: Colors.warning },
-  low:       { bg: Colors.borderLight,  text: Colors.textMuted },
+const PRIORITY_TONE: Record<string, Tone> = {
+  emergency: 'danger',
+  high:      'danger',
+  medium:    'warning',
+  low:       'neutral',
 };
 
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  pending:     { bg: Colors.dangerLight,  text: Colors.danger  },
-  in_progress: { bg: Colors.warningLight, text: Colors.warning },
-  completed:   { bg: Colors.successLight, text: Colors.success },
-  cancelled:   { bg: Colors.borderLight,  text: Colors.textMuted },
+const STATUS_TONE: Record<string, Tone> = {
+  pending:     'danger',
+  in_progress: 'warning',
+  completed:   'success',
+  cancelled:   'neutral',
 };
 
-const STATUS_LABEL = (st: string) => st.replace(/_/g, ' ').replace(/\w/g, ch => ch.toUpperCase());
+const STATUS_LABEL = (st: string) => st.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+const STATUS_OPTIONS = STATUSES.map(st => ({ value: st as string, label: st === 'in_progress' ? 'In progress' : st.charAt(0).toUpperCase() + st.slice(1) }));
+
+/** "Edit" link for a Section header. */
+function EditLink({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={10} accessibilityRole="button">
+      <Text style={styles.editLink}>Edit</Text>
+    </Pressable>
+  );
+}
+
+/** Single-choice chips (local; candidate for the shared kit). */
+function ChoiceChips<K extends string>({ label, required, options, value, onChange }: {
+  label?: string; required?: boolean; options: readonly { value: K; label: string }[]; value: K; onChange: (v: K) => void;
+}) {
+  return (
+    <View style={chip.field}>
+      {label ? <FieldLabel label={label} required={required} /> : null}
+      <View style={chip.row}>
+        {options.map(o => {
+          const active = o.value === value;
+          return (
+            <Pressable
+              key={o.value}
+              onPress={() => onChange(o.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={({ pressed }) => [chip.chip, active && chip.active, pressed && !active && chip.pressed]}
+            >
+              <Text style={[chip.txt, active && chip.txtActive]} numberOfLines={1}>{o.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const chip = StyleSheet.create({
+  field:     { gap: 6 },
+  row:       { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
+  chip:      { minHeight: 36, paddingHorizontal: 14, justifyContent: 'center', borderRadius: theme.radius.sm, borderWidth: 1, borderColor: theme.color.border, backgroundColor: theme.color.surface },
+  active:    { backgroundColor: theme.color.primary, borderColor: theme.color.primary },
+  pressed:   { backgroundColor: theme.color.pressed },
+  txt:       { fontSize: 13, fontWeight: '600', color: theme.color.textSecondary },
+  txtActive: { color: '#fff' },
+});
+
 
 export default function MaintenanceDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -98,7 +145,7 @@ export default function MaintenanceDetailScreen() {
       const images = await uploadImages(`/maintenances/${id}/images`, uris);
       setItem(prev => (prev ? { ...prev, images } : prev));
     } catch (err) {
-      Alert.alert('Could not upload', apiError(err, 'Failed to upload photos.'));
+      Alert.alert('Not done', apiError(err, 'Failed to upload photos.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -112,7 +159,7 @@ export default function MaintenanceDetailScreen() {
       const { data } = await api.delete(`/maintenances/${id}/images`, { data: { url } });
       setItem(prev => (prev ? { ...prev, images: data?.images ?? prev.images } : prev));
     } catch (err) {
-      Alert.alert('Could not remove photo', apiError(err, 'Failed to remove photo.'));
+      Alert.alert('Not done', apiError(err, 'Failed to remove photo.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -134,7 +181,7 @@ export default function MaintenanceDetailScreen() {
       setEditingCosts(false);
       await load('silent');
     } catch (err) {
-      Alert.alert('Could not save', apiError(err, 'Failed to update costs.'));
+      Alert.alert('Not saved', apiError(err, 'Failed to update costs.'));
     } finally {
       setSavingCosts(false);
     }
@@ -168,7 +215,7 @@ export default function MaintenanceDetailScreen() {
       setEditingVendor(false);
       setVendorOpen(false);
     } catch (err) {
-      Alert.alert('Could not save', apiError(err, 'Failed to update vendor.'));
+      Alert.alert('Not saved', apiError(err, 'Failed to update vendor.'));
     } finally {
       setSavingVendor(false);
     }
@@ -176,7 +223,7 @@ export default function MaintenanceDetailScreen() {
 
   const updateStatus = (newStatus: string) => {
     Alert.alert(
-      'Update Status',
+      'Update status',
       newStatus === 'completed'
         ? 'Mark this request as completed? The completion date will be set to today.'
         : `Change status to "${STATUS_LABEL(newStatus)}"?`,
@@ -190,7 +237,7 @@ export default function MaintenanceDetailScreen() {
               await api.put(`/maintenances/status/${id}`, { status: newStatus });
               await load('silent');
             } catch (err: unknown) {
-              Alert.alert('Could not update', apiError(err, 'Failed to update status.'));
+              Alert.alert('Not done', apiError(err, 'Failed to update status.'));
             } finally { setUpdating(false); }
           },
         },
@@ -200,195 +247,95 @@ export default function MaintenanceDetailScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Maintenance Request' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (!item) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Maintenance Request' }} />
         <ErrorState message={error ?? 'Request not found'} onRetry={() => load()} />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
-  const pc       = PRIORITY_COLORS[item.priority] ?? PRIORITY_COLORS.low;
-  const sc       = STATUS_COLORS[item.status]   ?? STATUS_COLORS.pending;
   const propName = item.unit?.property?.propertyName ?? item.unit?.property?.name ?? '';
   const hasCosts = (item.estimatedCost ?? 0) > 0 || (item.actualCost ?? 0) > 0;
+  const priority = item.priority ?? 'medium';
+  const callTenant = () => Linking.openURL(`tel:${item.tenant?.phone}`).catch(() => Alert.alert('Cannot call', 'This device cannot place calls.'));
 
   return (
     <>
       <Stack.Screen options={{ title: (item.title ?? '').length > 30 ? item.title.slice(0, 28) + '…' : (item.title || 'Maintenance Request') }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={Colors.primary} />}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
         >
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.title}>{item.title || 'Untitled request'}</Text>
-                <View style={styles.badgeRow}>
-                  <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-                    <Text style={[styles.badgeText, { color: sc.text }]}>
-                      {(item.status ?? '').replace(/_/g, ' ').toUpperCase()}
-                    </Text>
-                  </View>
-                  <View style={[styles.badge, { backgroundColor: pc.bg }]}>
-                    <Text style={[styles.badgeText, { color: pc.text }]}>
-                      {(item.priority ?? 'medium').toUpperCase()} PRIORITY
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            </View>
+          <SummaryHeader
+            overline={`${priority.charAt(0).toUpperCase() + priority.slice(1)} priority`}
+            title={item.title || 'Untitled request'}
+            subtitle={[item.unit?.unitNumber && `Unit ${item.unit.unitNumber}`, propName].filter(Boolean).join(' · ') || undefined}
+            status={STATUS_LABEL(item.status ?? '')}
+            statusTone={STATUS_TONE[item.status] ?? 'danger'}
+            meta={[
+              { icon: 'time-outline', text: `Opened ${fmtDateTime(item.createdAt)}` },
+              { icon: 'refresh-outline', text: item.updatedAt && item.updatedAt !== item.createdAt ? `Updated ${fmtDateTime(item.updatedAt)}` : null },
+            ]}
+          />
 
-            {item.unit?.unitNumber || propName ? (
-              <View style={styles.infoRow}>
-                <Ionicons name="location-outline" size={16} color={Colors.textMuted} />
-                <Text style={styles.infoText}>
-                  {[item.unit?.unitNumber && `Unit ${item.unit.unitNumber}`, propName].filter(Boolean).join(' · ')}
-                </Text>
-              </View>
-            ) : null}
-
-            {item.tenant?.name ? (
-              <View style={styles.infoRow}>
-                <Ionicons name="person-outline" size={16} color={Colors.textMuted} />
-                <Text style={styles.infoText}>{item.tenant.name}</Text>
-                {item.tenant.phone ? (
-                  <TouchableOpacity
-                    style={styles.callBtn}
-                    onPress={() => Linking.openURL(`tel:${item.tenant?.phone}`).catch(() => Alert.alert('Cannot call', 'This device cannot place calls.'))}
-                  >
-                    <Ionicons name="call-outline" size={14} color={Colors.primary} />
-                    <Text style={styles.callBtnText}>Call</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            ) : null}
-
-            {item.serviceProvider?.name || item.assignedTo ? (
-              <View style={styles.infoRow}>
-                <Ionicons name="hammer-outline" size={16} color={Colors.textMuted} />
-                <Text style={styles.infoText}>
-                  Assigned: {item.serviceProvider?.name || item.assignedTo}
-                  {item.serviceProvider?.category ? ` (${item.serviceProvider.category})` : ''}
-                </Text>
-              </View>
-            ) : null}
-
-            {item.scheduledDate ? (
-              <View style={styles.infoRow}>
-                <Ionicons name="calendar-outline" size={16} color={Colors.textMuted} />
-                <Text style={styles.infoText}>Scheduled: {fmtDate(item.scheduledDate)}</Text>
-              </View>
-            ) : null}
-
-            {item.completedDate ? (
-              <View style={styles.infoRow}>
-                <Ionicons name="checkmark-done-outline" size={16} color={Colors.textMuted} />
-                <Text style={styles.infoText}>Completed: {fmtDate(item.completedDate)}</Text>
-              </View>
-            ) : null}
-
-            <View style={styles.dateRow}>
-              <Text style={styles.dateMeta}>Opened {fmtDateTime(item.createdAt)}</Text>
-              {item.updatedAt && item.updatedAt !== item.createdAt ? (
-                <Text style={styles.dateMeta}>Updated {fmtDateTime(item.updatedAt)}</Text>
-              ) : null}
-            </View>
-          </View>
+          <Section title="Details">
+            <KeyValue label="Priority" value={priority.charAt(0).toUpperCase() + priority.slice(1)} tone={PRIORITY_TONE[priority]} />
+            <KeyValue label="Tenant" value={item.tenant?.name} onPress={item.tenant?.phone ? callTenant : undefined} />
+            <KeyValue label="Tenant phone" value={item.tenant?.phone} onPress={item.tenant?.phone ? callTenant : undefined} />
+            <KeyValue
+              label="Assigned to"
+              value={item.serviceProvider?.name || item.assignedTo
+                ? `${item.serviceProvider?.name || item.assignedTo}${item.serviceProvider?.category ? ` (${item.serviceProvider.category})` : ''}`
+                : ''}
+            />
+            <KeyValue label="Scheduled" value={item.scheduledDate ? fmtDate(item.scheduledDate) : ''} />
+            <KeyValue label="Completed" value={item.completedDate ? fmtDate(item.completedDate) : ''} />
+            <KeyValue label="Opened" value={fmtDate(item.createdAt)} last />
+          </Section>
 
           {item.description ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>DESCRIPTION</Text>
+            <Section title="Description">
               <Text style={styles.description}>{item.description}</Text>
-            </View>
+            </Section>
           ) : null}
 
-          <View style={styles.section}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>COSTS</Text>
-              {!editingCosts ? (
-                <TouchableOpacity onPress={startEditingCosts} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Text style={styles.editLink}>Edit</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-
+          <Section title="Costs" right={!editingCosts ? <EditLink onPress={startEditingCosts} /> : undefined}>
             {editingCosts ? (
-              <View style={{ gap: 12 }}>
-                <View style={styles.costInputRow}>
-                  <View style={{ flex: 1, gap: 6 }}>
-                    <Text style={styles.costInputLabel}>Estimated</Text>
-                    <TextInput
-                      style={styles.costInput}
-                      placeholder="0.00"
-                      placeholderTextColor={Colors.textMuted}
-                      value={costEstimate}
-                      onChangeText={(t) => setCostEstimate(cleanDecimal(t))}
-                      keyboardType="decimal-pad"
-                    />
-                  </View>
-                  <View style={{ flex: 1, gap: 6 }}>
-                    <Text style={styles.costInputLabel}>Actual</Text>
-                    <TextInput
-                      style={styles.costInput}
-                      placeholder="0.00"
-                      placeholderTextColor={Colors.textMuted}
-                      value={costActual}
-                      onChangeText={(t) => setCostActual(cleanDecimal(t))}
-                      keyboardType="decimal-pad"
-                    />
-                  </View>
-                </View>
-                <View style={styles.costEditActions}>
-                  <TouchableOpacity style={styles.costCancelBtn} onPress={() => setEditingCosts(false)} disabled={savingCosts}>
-                    <Text style={styles.costCancelText}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.costSaveBtn} onPress={saveCosts} disabled={savingCosts}>
-                    {savingCosts ? <ActivityIndicator size="small" color={Colors.white} /> : <Text style={styles.costSaveText}>Save</Text>}
-                  </TouchableOpacity>
+              <View style={styles.editBody}>
+                <FieldRow>
+                  <TextField label="Estimated" prefix="KES" placeholder="0.00" value={costEstimate} onChangeText={(t) => setCostEstimate(cleanDecimal(t))} keyboardType="decimal-pad" />
+                  <TextField label="Actual" prefix="KES" placeholder="0.00" value={costActual} onChangeText={(t) => setCostActual(cleanDecimal(t))} keyboardType="decimal-pad" />
+                </FieldRow>
+                <View style={styles.editActions}>
+                  <Button title="Cancel" variant="outline" compact disabled={savingCosts} onPress={() => setEditingCosts(false)} />
+                  <Button title="Save" compact loading={savingCosts} onPress={saveCosts} />
                 </View>
               </View>
             ) : hasCosts ? (
-              <View style={styles.costsRow}>
-                {(item.estimatedCost ?? 0) > 0 && (
-                  <View style={styles.costCell}>
-                    <Text style={styles.costLabel}>Estimated</Text>
-                    <Text style={styles.costValue}>KES {fmtMoney(item.estimatedCost ?? 0)}</Text>
-                  </View>
-                )}
-                {(item.actualCost ?? 0) > 0 && (
-                  <View style={[styles.costCell, (item.estimatedCost ?? 0) > 0 && styles.costCellBorder]}>
-                    <Text style={styles.costLabel}>Actual</Text>
-                    <Text style={[styles.costValue, { color: Colors.primary }]}>KES {fmtMoney(item.actualCost ?? 0)}</Text>
-                  </View>
-                )}
-              </View>
+              <>
+                <KeyValue label="Estimated" value={(item.estimatedCost ?? 0) > 0 ? `KES ${fmtMoney(item.estimatedCost ?? 0)}` : ''} last={!((item.actualCost ?? 0) > 0)} />
+                <KeyValue label="Actual" value={(item.actualCost ?? 0) > 0 ? `KES ${fmtMoney(item.actualCost ?? 0)}` : ''} strong last />
+              </>
             ) : (
-              <Text style={styles.noCostsText}>No costs recorded yet</Text>
+              <Text style={styles.muted}>No costs recorded yet</Text>
             )}
-          </View>
+          </Section>
 
-          <View style={styles.section}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>VENDOR</Text>
-              {!editingVendor ? (
-                <TouchableOpacity onPress={startEditingVendor} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Text style={styles.editLink}>Edit</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-
+          <Section title="Vendor" right={!editingVendor ? <EditLink onPress={startEditingVendor} /> : undefined}>
             {editingVendor ? (
-              <View style={{ gap: 12 }}>
+              <View style={styles.editBody}>
                 {providersAvailable && !vendorFreeText ? (
                   <>
                     <Dropdown
@@ -404,161 +351,78 @@ export default function MaintenanceDetailScreen() {
                       onClear={() => { setVendorProviderId(''); setVendorProviderLabel(''); }}
                       emptyText="No service providers yet"
                     />
-                    <TouchableOpacity onPress={() => { setVendorFreeText(true); setVendorOpen(false); }}>
+                    <Pressable onPress={() => { setVendorFreeText(true); setVendorOpen(false); }} hitSlop={8}>
                       <Text style={styles.editLink}>Not listed? Enter a name instead</Text>
-                    </TouchableOpacity>
+                    </Pressable>
                   </>
                 ) : (
-                  <View style={{ gap: 6 }}>
-                    <Text style={styles.costInputLabel}>Assigned to</Text>
-                    <TextInput
-                      style={styles.costInput}
+                  <>
+                    <TextField
+                      label="Assigned to"
                       placeholder="Technician or contractor name"
-                      placeholderTextColor={Colors.textMuted}
                       value={vendorAssignedTo}
                       onChangeText={setVendorAssignedTo}
                       maxLength={80}
                     />
                     {providersAvailable ? (
-                      <TouchableOpacity onPress={() => setVendorFreeText(false)}>
+                      <Pressable onPress={() => setVendorFreeText(false)} hitSlop={8}>
                         <Text style={styles.editLink}>Choose from vendor list instead</Text>
-                      </TouchableOpacity>
+                      </Pressable>
                     ) : null}
-                  </View>
+                  </>
                 )}
-                <View style={styles.costEditActions}>
-                  <TouchableOpacity style={styles.costCancelBtn} onPress={() => setEditingVendor(false)} disabled={savingVendor}>
-                    <Text style={styles.costCancelText}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.costSaveBtn} onPress={saveVendor} disabled={savingVendor}>
-                    {savingVendor ? <ActivityIndicator size="small" color={Colors.white} /> : <Text style={styles.costSaveText}>Save</Text>}
-                  </TouchableOpacity>
+                <View style={styles.editActions}>
+                  <Button title="Cancel" variant="outline" compact disabled={savingVendor} onPress={() => setEditingVendor(false)} />
+                  <Button title="Save" compact loading={savingVendor} onPress={saveVendor} />
                 </View>
               </View>
             ) : item.serviceProvider?.name || item.assignedTo ? (
-              <View style={{ gap: 2 }}>
-                <Text style={styles.description}>{item.serviceProvider?.name || item.assignedTo}</Text>
-                {item.serviceProvider?.phone ? <Text style={styles.noCostsText}>{item.serviceProvider.phone}</Text> : null}
-              </View>
+              <>
+                <KeyValue label="Name" value={item.serviceProvider?.name || item.assignedTo} last={!item.serviceProvider?.phone} />
+                <KeyValue label="Phone" value={item.serviceProvider?.phone} last />
+              </>
             ) : (
-              <Text style={styles.noCostsText}>No vendor assigned yet</Text>
+              <Text style={styles.muted}>No vendor assigned yet</Text>
             )}
-          </View>
+          </Section>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>PHOTOS</Text>
-            <PhotoPicker
-              images={item.images ?? []}
-              onAdd={addPhotos}
-              onRemove={removePhoto}
-              busy={photoBusy}
-              label=""
-            />
-          </View>
+          <Section title="Photos">
+            <View style={styles.editBody}>
+              <PhotoPicker
+                images={item.images ?? []}
+                onAdd={addPhotos}
+                onRemove={removePhoto}
+                busy={photoBusy}
+                label=""
+              />
+            </View>
+          </Section>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>UPDATE STATUS</Text>
-            {updating ? (
-              <View style={{ alignItems: 'center', padding: 20 }}>
-                <ActivityIndicator color={Colors.primary} />
-              </View>
-            ) : (
-              <View style={styles.statusGrid}>
-                {STATUSES.map(s => {
-                  const c = STATUS_COLORS[s] ?? STATUS_COLORS.pending;
-                  const isActive = item.status === s;
-                  return (
-                    <TouchableOpacity
-                      key={s}
-                      style={[
-                        styles.statusBtn,
-                        isActive && { borderColor: c.text, backgroundColor: c.bg },
-                      ]}
-                      onPress={() => !isActive && updateStatus(s)}
-                      disabled={isActive}
-                    >
-                      {isActive && <Ionicons name="checkmark-circle" size={16} color={c.text} />}
-                      <Text style={[
-                        styles.statusBtnText,
-                        isActive && { color: c.text, fontWeight: '800' },
-                      ]}>
-                        {s.replace('_', ' ').replace(/\b\w/g, ch => ch.toUpperCase())}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            )}
-          </View>
+          <Section title="Update status">
+            <View style={styles.editBody}>
+              {updating ? (
+                <ActivityIndicator color={theme.color.primary} style={{ padding: theme.space.lg }} />
+              ) : (
+                <ChoiceChips
+                  options={STATUS_OPTIONS}
+                  value={item.status}
+                  onChange={(st) => { if (st !== item.status) updateStatus(st); }}
+                />
+              )}
+            </View>
+          </Section>
         </ScrollView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:      { flex: 1, backgroundColor: Colors.background },
-  centered:  { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  emptyText: { fontSize: 15, color: Colors.textMuted },
-  scroll:    { padding: 16, gap: 16, paddingBottom: 40 },
-
-  heroCard: {
-    backgroundColor: Colors.white, borderRadius: 18,
-    borderWidth: 1, borderColor: Colors.border,
-    padding: 16, gap: 12,
-  },
-  heroTop:   { gap: 8 },
-  title:     { fontSize: 17, fontWeight: '800', color: Colors.text },
-  badgeRow:  { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  badge:     { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
-
-  infoRow:    { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  infoText:   { fontSize: 14, color: Colors.textSecondary, flex: 1 },
-  callBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 10, paddingVertical: 4,
-    borderRadius: 8, borderWidth: 1, borderColor: Colors.primary,
-  },
-  callBtnText: { fontSize: 12, fontWeight: '700', color: Colors.primary },
-
-  dateRow: { flexDirection: 'row', gap: 12, flexWrap: 'wrap' },
-  dateMeta:{ fontSize: 11, color: Colors.textMuted },
-
-  section:      { backgroundColor: Colors.white, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 16, gap: 12 },
-  sectionTitle: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted },
-  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  editLink:         { fontSize: 12, fontWeight: '700', color: Colors.primary },
-  noCostsText:      { fontSize: 13, color: Colors.textMuted },
-
-  costInputRow:    { flexDirection: 'row', gap: 12 },
-  costInputLabel:  { fontSize: 11, fontWeight: '700', color: Colors.textMuted },
-  costInput: {
-    backgroundColor: Colors.white, borderRadius: 10, borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: Colors.text,
-  },
-  costEditActions: { flexDirection: 'row', gap: 10, justifyContent: 'flex-end' },
-  costCancelBtn:   { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10 },
-  costCancelText:  { fontSize: 13, fontWeight: '700', color: Colors.textMuted },
-  costSaveBtn: {
-    backgroundColor: Colors.primary, paddingHorizontal: 20, paddingVertical: 10,
-    borderRadius: 10, minWidth: 72, alignItems: 'center',
-  },
-  costSaveText: { fontSize: 13, fontWeight: '700', color: Colors.white },
-  description:  { fontSize: 14, color: Colors.text, lineHeight: 22 },
-
-  costsRow:       { flexDirection: 'row' },
-  costCell:       { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 4 },
-  costCellBorder: { borderLeftWidth: 1, borderLeftColor: Colors.borderLight },
-  costLabel:      { fontSize: 11, color: Colors.textMuted, fontWeight: '600' },
-  costValue:      { fontSize: 16, fontWeight: '800', color: Colors.text },
-
-  statusGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  statusBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 16, paddingVertical: 10,
-    borderRadius: 10, borderWidth: 1.5, borderColor: Colors.border,
-    backgroundColor: Colors.white,
-  },
-  statusBtnText: { fontSize: 13, fontWeight: '600', color: Colors.textSecondary },
+  scroll:      { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  description: { fontSize: 14, color: color.text, lineHeight: 21, paddingVertical: space.md },
+  muted:       { fontSize: 13, color: color.textMuted, paddingVertical: space.md },
+  editLink:    { fontSize: 12, fontWeight: '700', color: color.primary },
+  editBody:    { paddingVertical: space.md, gap: space.md },
+  editActions: { flexDirection: 'row', gap: space.sm, justifyContent: 'flex-end' },
 });

@@ -122,8 +122,10 @@ const resolveModuleLevel = (user, assignment, moduleKey) => {
 const moduleFloorAllows = (user, assignment, currentCompany, moduleKey) => {
   const modules = currentCompany && typeof currentCompany === 'object' ? currentCompany.modules : null;
   if (modules && typeof modules === 'object' && Object.prototype.hasOwnProperty.call(modules, moduleKey)) {
-    const raw = modules[moduleKey];
-    const enabled = raw && typeof raw === 'object' ? raw.enabled !== false : raw !== false && raw !== 'false';
+    const isOn = (value) => (value && typeof value === 'object' ? value.enabled !== false : value !== false && value !== 'false');
+    // Milik Legal keeps Contract Management on (server normalizeCompanyModules does the same).
+    const legalOn = modules.legal !== undefined && isOn(modules.legal);
+    const enabled = isOn(modules[moduleKey]) || (moduleKey === 'clients' && legalOn);
     if (!enabled) return false;
   }
   if (user?.adminAccess) return true;
@@ -172,6 +174,10 @@ export const hasCompanyPermission = (
   // users.lock with nothing explicitly set follows users.update — same as the server.
   if (resource === 'users' && normalizedAction === 'lock') {
     return hasCompanyPermission(user, currentCompany, 'users', 'update', moduleKey);
+  }
+  // carwash-expenses.approve with nothing explicitly set follows update — same as the server.
+  if (resource === 'carwash-expenses' && normalizedAction === 'approve') {
+    return hasCompanyPermission(user, currentCompany, 'carwash-expenses', 'update', moduleKey);
   }
 
   const moduleAccess = assignment?.moduleAccess || user?.moduleAccess || {};

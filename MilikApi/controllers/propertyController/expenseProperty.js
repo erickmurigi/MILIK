@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import ExpenseProperty from "../../models/ExpenseProperty.js";
 import { createError } from "../../utils/error.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
+import { applyPropertyScope, getPropertyScope, propertyScopeMatch } from "../../utils/propertyScope.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -70,6 +71,7 @@ export const getExpenses = async (req, res, next) => {
     if (category) filter.category = category;
     if (property) filter.property = property;
     if (unit) filter.unit = unit;
+    await applyPropertyScope(req, filter);
 
     const dateFilter = buildDateFilter(startDate, endDate);
     if (dateFilter) filter.date = dateFilter;
@@ -185,7 +187,7 @@ export const getExpenseSummary = async (req, res, next) => {
       return next(createError(400, "Invalid business/company id"));
     }
 
-    const match = { business: new mongoose.Types.ObjectId(String(business)) };
+    const match = { business: new mongoose.Types.ObjectId(String(business)), ...propertyScopeMatch(await getPropertyScope(req)) };
 
     const dateFilter = buildDateFilter(startDate, endDate);
     if (dateFilter) match.date = dateFilter;

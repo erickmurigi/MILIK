@@ -1,18 +1,16 @@
 import { useCallback, useMemo, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  ActivityIndicator, RefreshControl,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, FlatList, RefreshControl, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import DropdownFilter from '../../../../components/ui/DropdownFilter';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SearchBar, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, Button, listStyles, theme,
+} from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { fmtDate, fmtKES, todayISO } from '../../../../utils/pmsFormat';
 import {
-  CW, CWL, JOB_STATUS_STYLE, PAY_STATUS_STYLE, RANGE_CHIPS, cwMessage, fmtTime, jobNet, jobStatusLabel, listOf, paginationOf,
+  JOB_STATUS_STYLE, PAY_STATUS_STYLE, RANGE_CHIPS, cwMessage, fmtTime, jobNet, jobStatusLabel, listOf, paginationOf,
   rangeParams, type Range,
 } from '../../../../utils/carwash';
 
@@ -88,80 +86,38 @@ export default function CarWashJobsScreen() {
   }, []);
   const filtered = !!(statusFilter || payFilter || debouncedSearch || range !== 'all');
 
-  const renderItem = ({ item }: { item: Job }) => {
+  const renderItem = useCallback(({ item }: { item: Job }) => {
     const sc       = JOB_STATUS_STYLE[item.status] ?? JOB_STATUS_STYLE.cancelled;
     const ps       = PAY_STATUS_STYLE[item.paymentStatus ?? 'unpaid'] ?? PAY_STATUS_STYLE.unpaid;
     const isCarpet = item.jobType === 'carpet';
     const svcNames = (item.serviceLines ?? []).map(s => s.serviceName).filter(Boolean);
     const svcText  = svcNames.length ? svcNames.join(' · ') : (item.serviceName || item.vehicleType || '');
-    const net      = jobNet(item);
+    const who      = (isCarpet ? item.itemDescription : '') || item.customerName || 'Walk-in';
+    const discounted = Number(item.discountAmount) > 0;
     return (
-      <TouchableOpacity
-        style={[styles.card, { borderLeftColor: sc.color }]}
+      <ListRow
+        overline={item.jobNumber ? `#${item.jobNumber.replace(/^CW-/, '')}` : undefined}
+        title={`${isCarpet ? 'Carpet' : (item.plateNumber || '—')} · ${who}`}
+        subtitle={svcText ? `${svcNames.length > 1 ? `${svcNames.length} services · ` : ''}${svcText}` : null}
+        meta={`${fmtDate(item.createdAt)}, ${fmtTime(item.createdAt)}${item.status !== 'cancelled' ? ` · ${ps.label}` : ''}${discounted ? ` · was ${fmtKES(item.price)}` : ''}`}
+        amount={fmtKES(jobNet(item))}
+        statusLabel={jobStatusLabel(item.status, item.jobType)}
+        statusTone={sc.tone}
         onPress={() => router.push(`/carwash/jobs/${item._id}` as any)}
-        activeOpacity={0.75}
-      >
-        <View style={[styles.plateBox, { backgroundColor: CWL }]}>
-          <Text style={[styles.plate, { color: CW }]} numberOfLines={1}>{isCarpet ? 'CARPET' : (item.plateNumber || '—')}</Text>
-          {item.jobNumber ? <Text style={styles.jobNum} numberOfLines={1}>#{item.jobNumber.replace(/^CW-/, '')}</Text> : null}
-        </View>
-        <View style={styles.cardBody}>
-          <View style={styles.cardTop}>
-            <Text style={styles.customerName} numberOfLines={1}>
-              {(isCarpet ? item.itemDescription : '') || item.customerName || 'Walk-in'}
-            </Text>
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text style={styles.amount}>{fmtKES(net)}</Text>
-              {Number(item.discountAmount) > 0 ? <Text style={styles.strike}>{fmtKES(item.price)}</Text> : null}
-            </View>
-          </View>
-          {svcText ? (
-            <Text style={styles.services} numberOfLines={1}>
-              {svcNames.length > 1 ? `${svcNames.length} services · ` : ''}{svcText}
-            </Text>
-          ) : null}
-          <View style={styles.cardBottom}>
-            <Text style={styles.time}>{fmtDate(item.createdAt)}, {fmtTime(item.createdAt)}</Text>
-            <View style={{ flexDirection: 'row', gap: 4 }}>
-              <View style={[styles.badge, { backgroundColor: sc.bg }]}>
-                <Text style={[styles.badgeText, { color: sc.color }]}>{jobStatusLabel(item.status, item.jobType).toUpperCase()}</Text>
-              </View>
-              {item.status !== 'cancelled' ? (
-                <View style={[styles.badge, { backgroundColor: ps.bg }]}>
-                  <Text style={[styles.badgeText, { color: ps.color }]}>{ps.label.toUpperCase()}</Text>
-                </View>
-              ) : null}
-            </View>
-          </View>
-        </View>
-        <Ionicons name="chevron-forward" size={16} color="#CBD5E1" />
-      </TouchableOpacity>
+      />
     );
-  };
+  }, [router]);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      {/* Search */}
-      <View style={styles.searchWrap}>
-        <Ionicons name="search-outline" size={18} color="#94A3B8" />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Plate, customer, phone or job #"
-          placeholderTextColor="#94A3B8"
-          value={search}
-          onChangeText={setSearch}
-          returnKeyType="search"
-          autoCorrect={false}
-          autoCapitalize="characters"
-        />
-        {list.loading && !list.refreshing
-          ? <ActivityIndicator size="small" color={CW} />
-          : search ? <TouchableOpacity onPress={() => setSearch('')} accessibilityLabel="Clear search"><Ionicons name="close-circle" size={18} color="#94A3B8" /></TouchableOpacity>
-          : null}
-      </View>
+    <Screen>
+      <SearchBar
+        value={search}
+        onChangeText={setSearch}
+        placeholder="Plate, customer, phone or job #"
+        right={list.loading && !list.refreshing ? <ActivityIndicator size="small" color={theme.color.primary} /> : undefined}
+      />
 
-      {/* Filters */}
-      <View style={styles.filtersRow}>
+      <View style={styles.filters}>
         <DropdownFilter
           title="Date range"
           value={range}
@@ -194,11 +150,11 @@ export default function CarWashJobsScreen() {
           data={list.items}
           keyExtractor={j => j._id}
           renderItem={renderItem}
-          contentContainerStyle={styles.list}
+          ItemSeparatorComponent={RowSeparator}
+          contentContainerStyle={listStyles.content}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
-          refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={CW} />}
+          refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
           onEndReached={list.loadMore}
           onEndReachedThreshold={0.3}
           ListHeaderComponent={
@@ -210,78 +166,24 @@ export default function CarWashJobsScreen() {
             </>
           }
           ListEmptyComponent={
-            <View style={styles.emptyWrap}>
-              <Ionicons name="car-outline" size={48} color="#CBD5E1" />
-              <Text style={styles.emptyText}>{filtered ? 'No jobs match these filters' : 'No jobs found'}</Text>
-              {filtered ? (
-                <TouchableOpacity onPress={clearFilters}><Text style={styles.clear}>Show all jobs</Text></TouchableOpacity>
-              ) : null}
-            </View>
+            <EmptyState
+              icon="car-outline"
+              title={filtered ? 'No matching jobs' : 'No jobs yet'}
+              message={filtered ? 'No jobs match these filters.' : 'Jobs you book will appear here.'}
+              action={filtered ? <Button title="Show all jobs" variant="outline" compact onPress={clearFilters} /> : undefined}
+            />
           }
-          ListFooterComponent={list.loadingMore ? (
-            <View style={{ padding: 20, alignItems: 'center' }}>
-              <ActivityIndicator size="small" color={CW} />
-            </View>
-          ) : null}
+          ListFooterComponent={<LoadingFooter visible={list.loadingMore} />}
         />
       )}
 
-      <TouchableOpacity style={styles.fab} onPress={() => router.push('/carwash/jobs/new' as any)} accessibilityLabel="New job">
-        <Ionicons name="add" size={26} color="#fff" />
-      </TouchableOpacity>
-    </SafeAreaView>
+      <Fab label="New job" onPress={() => router.push('/carwash/jobs/new' as any)} />
+    </Screen>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F8FAFC' },
-
-  searchWrap: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    margin: 16, marginBottom: 8,
-    backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 14, height: 48,
-  },
-  searchInput: { flex: 1, fontSize: 15, color: '#0F172A' },
-
-  filtersRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 10 },
-
-  list:      { paddingHorizontal: 16, paddingBottom: 100 },
-  count:     { fontSize: 11, fontWeight: '700', color: '#64748B', marginBottom: 8, marginTop: 2 },
-  emptyWrap: { alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyText: { fontSize: 15, color: '#94A3B8' },
-  clear:     { fontSize: 13, fontWeight: '700', color: CW },
-
-  card: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: '#fff', borderRadius: 14,
-    borderWidth: 1, borderColor: '#E2E8F0',
-    borderLeftWidth: 3,
-    padding: 12,
-  },
-  plateBox: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, alignItems: 'center', maxWidth: 92 },
-  plate:    { fontSize: 14, fontWeight: '900', letterSpacing: 0.5 },
-  jobNum:   { fontSize: 9, color: '#64748B', marginTop: 2 },
-
-  cardBody:     { flex: 1 },
-  cardTop:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 2 },
-  customerName: { fontSize: 14, fontWeight: '700', color: '#0F172A', flex: 1, marginRight: 8 },
-  amount:       { fontSize: 14, fontWeight: '800', color: '#0F172A' },
-  strike:       { fontSize: 10, color: '#94A3B8', textDecorationLine: 'line-through' },
-  services:     { fontSize: 11, color: '#64748B', marginBottom: 4 },
-  cardBottom:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  time:         { fontSize: 11, color: '#94A3B8' },
-
-  badge:     { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6 },
-  badgeText: { fontSize: 9, fontWeight: '800', letterSpacing: 0.4 },
-
-  fab: {
-    position: 'absolute', bottom: 28, right: 20,
-    width: 56, height: 56, borderRadius: 28,
-    backgroundColor: CW,
-    alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25, shadowRadius: 8, elevation: 8,
-  },
+  filters: { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.md, backgroundColor: color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
+  count:   { ...theme.type.overline, paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.sm },
 });

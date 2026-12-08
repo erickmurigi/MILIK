@@ -29,6 +29,7 @@ import { attachResolvedCompany } from "../verifyToken.js";
 import { hasCompanyActionPermission } from "../../utils/permissionControl.js";
 import { createSharedResultCache } from "../../utils/sharedResultCache.js";
 import { createError } from "../../utils/error.js";
+import { applyPropertyScope, applyUnitScope, getPropertyScope, narrowIdFilter } from "../../utils/propertyScope.js";
 
 const toObjectId = (value) => {
   const raw = typeof value === "object" && value?._id ? value._id : value;
@@ -853,6 +854,8 @@ export const getRentalCollectionReport = async (req, res, next) => {
     if (req.query.tenantId) invoiceQuery.tenant = toObjectId(req.query.tenantId);
     if (req.query.unitId) invoiceQuery.unit = toObjectId(req.query.unitId);
     if (req.query.landlordId) invoiceQuery.landlord = toObjectId(req.query.landlordId);
+    // Property-level access: a limited user's report covers their properties only.
+    await Promise.all([applyUnitScope(req, paymentQuery), applyPropertyScope(req, invoiceQuery)]);
 
     // Run payment fetch and invoice aggregate in parallel — they are independent queries.
     // The receipt fetch below feeds the detail `rows`/`byProperty` breakdown and the
@@ -1063,6 +1066,8 @@ export const getTenantPaidBalanceReport = async (req, res, next) => {
     const fromDate = req.query.startDate ? normalizeDate(req.query.startDate) : null;
     const tenantQuery = { business: businessId, status: { $nin: ["terminated", "moved_out", "evicted"] } };
     if (req.query.tenantId) tenantQuery._id = toObjectId(req.query.tenantId);
+    // Property-level access: only tenants in units on the caller's properties.
+    await applyUnitScope(req, tenantQuery);
 
     const filterPropertyId = req.query.propertyId ? String(req.query.propertyId) : "";
     const filterLandlordId = req.query.landlordId ? String(req.query.landlordId) : "";
@@ -1388,6 +1393,9 @@ export const getPropertyIncomeSummaryReport = async (req, res, next) => {
         }
       }
     }
+    // Property-level access: a limited user's summary covers their properties only.
+    const incomeScope = await getPropertyScope(req);
+    if (incomeScope !== null) propertyIds = narrowIdFilter(incomeScope, propertyIds ? { $in: propertyIds } : undefined).$in;
 
     const invoiceMatch = {
       business: businessOid,
@@ -1420,7 +1428,7 @@ export const getPropertyIncomeSummaryReport = async (req, res, next) => {
     if (propertyIds) {
       const units = await Unit.find({ property: { $in: propertyIds } }).select("_id").lean();
       propertyUnitIds = units.map((u) => u._id);
-      if (propertyUnitIds.length) receiptMatch.unit = { $in: propertyUnitIds };
+      if (propertyUnitIds.length || incomeScope !== null) receiptMatch.unit = { $in: propertyUnitIds };
     }
 
     const [invoicesByProperty, receiptsByProperty, expensesByPropertyAndCategory] = await Promise.all([
@@ -1876,6 +1884,8 @@ export const getMRITaxSummaryReport = async (req, res, next) => {
       const unitIds = units.map((u) => u._id);
       if (unitIds.length) receiptMatch.unit = { $in: unitIds };
     }
+    // Property-level access: a limited user's summary covers their properties only.
+    await applyUnitScope(req, receiptMatch);
 
     const byPropertyMonth = await RentPayment.aggregate([
       { $match: receiptMatch },
@@ -2006,6 +2016,11 @@ export const getARAgingReport = async (req, res, next) => {
         { _id: 1 }
       ).lean();
       propertyFilterIds = zoneProps.map((p) => p._id);
+    }
+    // Property-level access: a limited user's aging covers their properties only.
+    const agingScope = await getPropertyScope(req);
+    if (agingScope !== null) {
+      propertyFilterIds = narrowIdFilter(agingScope, propertyFilterIds ? { $in: propertyFilterIds } : undefined).$in;
     }
 
     // Fetch outstanding invoices AND debit notes in parallel — both are receivable documents.
@@ -2999,6 +3014,8 @@ export const getTenantSummaryReport = async (req, res, next) => {
       tenantQuery.status = { $in: ["inactive", "terminated", "moved_out", "evicted"] };
     }
     if (filterSearch) tenantQuery.tenantName = { $regex: escapeRegex(filterSearch), $options: "i" };
+    // Property-level access: only tenants in units on the caller's properties.
+    await applyUnitScope(req, tenantQuery);
 
     const tenants = await Tenant.find(tenantQuery)
       .select("_id tenantName name email phone unit balance status")
@@ -3154,6 +3171,8 @@ export const getRentalAgedAnalysisReport = async (req, res, next) => {
       ).lean();
       match.property = { $in: zoneProps.map((p) => p._id) };
     }
+    // Property-level access: a limited user's analysis covers their properties only.
+    await applyPropertyScope(req, match);
 
     // ── Narrow to invoices that still owe something ────────────────────────────
     // The pipeline below works out each invoice's balance by joining the receipts that paid it. Doing that

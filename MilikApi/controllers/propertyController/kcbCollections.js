@@ -10,6 +10,7 @@ import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 import { getRawKcbB2BConfigs } from "../../utils/companyModules.js";
+import { tenantScopeMatch } from "../../utils/propertyScope.js";
 
 const isValidObjectId = (v)  => mongoose.Types.ObjectId.isValid(String(v || ""));
 const normalizeText  = (v)   => String(v  || "").trim();
@@ -268,10 +269,14 @@ export const listKcbCollections = async (req, res, next) => {
       ];
     }
 
+    // Property-level access: a limited user sees only payments matched to tenants on their properties.
+    const tenantScope = await tenantScopeMatch(req);
+    Object.assign(filters, tenantScope);
+
     const [total, summaryRows, rows] = await Promise.all([
       KcbCollection.countDocuments(filters),
       KcbCollection.aggregate([
-        { $match: { business: new mongoose.Types.ObjectId(businessId) } },
+        { $match: { business: new mongoose.Types.ObjectId(businessId), ...tenantScope } },
         { $group: { _id: "$matchingStatus", count: { $sum: 1 }, totalAmount: { $sum: "$amount" } } },
       ]),
       populateQuery(

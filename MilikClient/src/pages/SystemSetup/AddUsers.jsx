@@ -20,6 +20,7 @@ import {
 } from 'react-icons/fa';
 import DashboardLayout from '../../components/Layout/DashboardLayout';
 import AppSelect from '../../components/common/AppSelect';
+import PropertyAccessPicker from '../../components/Properties/PropertyAccessPicker';
 import { useDispatch, useSelector } from 'react-redux';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { selectCurrentUser, selectCurrentCompany } from '../../redux/selectors';
@@ -125,6 +126,8 @@ const normalizeUserToForm = (user, companies) => {
         permissions: normalizePermissionMap(assignment?.permissions || {}),
         rights: Array.isArray(assignment?.rights) ? assignment.rights : [],
         carwashBranch: assignment?.carwashBranch || null,
+        properties: (Array.isArray(assignment?.properties) ? assignment.properties : []).map((p) => String(p?._id || p)),
+        propertyMode: Array.isArray(assignment?.properties) && assignment.properties.length ? 'selected' : 'all',
       };
     });
 
@@ -567,6 +570,11 @@ export default function AddUserPage() {
       toast.error('Passwords do not match');
       return;
     }
+    if (!form.adminAccess && !form.superAdminAccess
+      && form.companyAssignments.some((a) => a.propertyMode === 'selected' && !(a.properties || []).length)) {
+      toast.error('Tick at least one property, or choose All properties');
+      return;
+    }
 
     const payload = {
       surname: form.surname,
@@ -584,9 +592,11 @@ export default function AddUserPage() {
       company: form.primaryCompany,
       primaryCompany: form.primaryCompany,
       accessibleCompanies: form.accessibleCompanies,
-      companyAssignments: form.companyAssignments.map((assignment) => ({
+      companyAssignments: form.companyAssignments.map(({ propertyMode, ...assignment }) => ({
         ...assignment,
         permissions: normalizePermissionMap(assignment.permissions || {}),
+        // Property Management property access: empty = all properties
+        properties: propertyMode === 'selected' ? (assignment.properties || []) : [],
       })),
     };
 
@@ -1201,6 +1211,23 @@ export default function AddUserPage() {
                                     Blank = full multi-branch access. Select a branch to lock this user to it only.
                                   </p>
                                 </div>
+                              )}
+
+                              {/* Property Management: limit this user to selected properties */}
+                              {enabledModuleKeys.includes('propertyManagement') && assignment.moduleAccess?.propertyMgmt !== 'Not allowed' && (
+                                <PropertyAccessPicker
+                                  companyId={assignment.company}
+                                  mode={assignment.propertyMode || 'all'}
+                                  selected={assignment.properties || []}
+                                  locked={rightsBypassed}
+                                  onChange={({ mode, properties }) =>
+                                    updateAssignment(assignment.company, (current) => ({
+                                      ...current,
+                                      propertyMode: mode,
+                                      properties,
+                                    }))
+                                  }
+                                />
                               )}
 
                               {/* Module role presets — one block per enabled module */}

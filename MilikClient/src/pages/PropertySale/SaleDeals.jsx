@@ -41,6 +41,7 @@ import { PanelSectionHeader } from "./SaleDealPanelShared";
 import PaymentAllocationFields from "./PaymentAllocationFields";
 import { buildChargeObligations, computeAllocationState, distributeAmount } from "./paymentAllocation";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -520,6 +521,7 @@ function BuyerStatementModal({ deal, onClose }) {
   const [periodStart, setPeriodStart] = useState(() => (deal.dealDate ? new Date(deal.dealDate).toISOString().slice(0, 10) : todayISO()));
   const [periodEnd, setPeriodEnd] = useState(todayISO());
   const [statement, setStatement] = useState(null);
+  const statementSelfBlock = useApprovalGuard()(statement?.createdBy, "buyer statement"); // maker-checker
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -612,7 +614,7 @@ function BuyerStatementModal({ deal, onClose }) {
         <div className="flex w-full items-center justify-between">
           <div className="flex items-center gap-2">
             {statement?.status === "draft" && (
-              <button type="button" onClick={approve} disabled={busy} className="border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60">
+              <button type="button" onClick={approve} disabled={busy || !!statementSelfBlock} title={statementSelfBlock || undefined} className="border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-60">
                 Approve
               </button>
             )}

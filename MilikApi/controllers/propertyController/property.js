@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { escapeRegex } from "../../utils/escapeRegex.js";
 import { getPmsBillingSettings } from "../../utils/sequenceService.js";
-import { getFieldOfficerPropertyIds } from "../../utils/fieldOfficerScope.js";
+import { getPropertyScope, assertUnrestricted } from "../../utils/propertyScope.js";
 import Property from "../../models/Property.js";
 import Unit from "../../models/Unit.js";
 import Tenant from "../../models/Tenant.js";
@@ -866,7 +866,7 @@ export const getProperties = async (req, res, next) => {
 
     const query = { business: businessId };
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       query._id = { $in: foPropertyIds };
     }
@@ -989,7 +989,7 @@ export const getProperty = async (req, res, next) => {
       }
     }
 
-    const foPropertyIds = await getFieldOfficerPropertyIds(req);
+    const foPropertyIds = await getPropertyScope(req);
     if (foPropertyIds !== null) {
       const foSet = new Set(foPropertyIds.map(String));
       if (!foSet.has(String(property._id))) {

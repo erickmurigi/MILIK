@@ -1,16 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, Pressable, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { DateField } from '../../../../components/ui/DateField';
+import { Screen, Section, TextField, FieldRow, FormFooter, Button, formStyles, theme } from '../../../../components/milik';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { cleanDecimal } from '../../../../utils/pmsFormat';
-import { SBG, SC, saleError } from '../../../../utils/sales';
+import { saleError } from '../../../../utils/sales';
 
 type AgentOpt = { _id: string; fullName: string };
 
@@ -78,139 +74,80 @@ export default function NewLeadScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          {/* Contact info */}
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>CONTACT DETAILS</Text>
-            <View style={{ gap: 6 }}>
-              <Text style={styles.label}>Full Name <Text style={styles.req}>*</Text></Text>
-              <TextInput style={styles.input} value={fullName} onChangeText={setFullName}
-                placeholder="e.g. James Kamau" placeholderTextColor="#94A3B8" autoCapitalize="words" />
+        <ScrollView contentContainerStyle={formStyles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <Section title="Contact details">
+            <View style={styles.body}>
+              <TextField label="Full name" required value={fullName} onChangeText={setFullName} placeholder="e.g. James Kamau" autoCapitalize="words" />
+              <FieldRow>
+                <TextField label="Phone" value={phone} onChangeText={setPhone} placeholder="07XX XXX XXX" keyboardType="phone-pad" />
+                <TextField label="Email" value={email} onChangeText={setEmail} placeholder="Optional" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />
+              </FieldRow>
             </View>
-            <View style={styles.row2}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Phone</Text>
-                <TextInput style={styles.input} value={phone} onChangeText={setPhone}
-                  placeholder="07XX XXX XXX" placeholderTextColor="#94A3B8" keyboardType="phone-pad" />
-              </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Email</Text>
-                <TextInput style={styles.input} value={email} onChangeText={setEmail}
-                  placeholder="Optional" placeholderTextColor="#94A3B8" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />
-              </View>
-            </View>
-          </View>
+          </Section>
 
-          {/* Source */}
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>{T.saleLead.toUpperCase()} SOURCE</Text>
-            <View style={styles.chipRow}>
-              {sources.map(s => (
-                <TouchableOpacity key={s.value} style={[styles.chip, sourceValue === s.value && styles.chipActive]} onPress={() => setSource(s.value)}>
-                  <Text style={[styles.chipTxt, sourceValue === s.value && styles.chipTxtActive]}>{s.label}</Text>
-                </TouchableOpacity>
-              ))}
+          <Section title={`${T.saleLead} source`}>
+            <View style={[styles.body, styles.chipWrap]}>
+              {sources.map(s => <Chip key={s.value} label={s.label} active={sourceValue === s.value} onPress={() => setSource(s.value)} />)}
             </View>
-          </View>
+          </Section>
 
-          {/* Agent */}
           {agents.length > 0 ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>ASSIGNED {T.saleAgent.toUpperCase()}</Text>
-              <View style={styles.chipRow}>
-                <TouchableOpacity style={[styles.chip, !agentId && styles.chipActive]} onPress={() => setAgentId('')}>
-                  <Text style={[styles.chipTxt, !agentId && styles.chipTxtActive]}>Unassigned</Text>
-                </TouchableOpacity>
-                {agents.map(a => (
-                  <TouchableOpacity key={a._id} style={[styles.chip, agentId === a._id && styles.chipActive]} onPress={() => setAgentId(a._id)}>
-                    <Text style={[styles.chipTxt, agentId === a._id && styles.chipTxtActive]}>{a.fullName}</Text>
-                  </TouchableOpacity>
-                ))}
+            <Section title={`Assigned ${T.saleAgent.toLowerCase()}`}>
+              <View style={[styles.body, styles.chipWrap]}>
+                <Chip label="Unassigned" active={!agentId} onPress={() => setAgentId('')} />
+                {agents.map(a => <Chip key={a._id} label={a.fullName} active={agentId === a._id} onPress={() => setAgentId(a._id)} />)}
               </View>
-            </View>
+            </Section>
           ) : null}
 
-          {/* Follow-up */}
-          <View style={styles.section}>
-            <DateField label="NEXT FOLLOW-UP" value={followUp} onChange={setFollowUp} optional />
-          </View>
-
-          {/* Budget */}
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>BUDGET RANGE (KES)</Text>
-            <View style={styles.row2}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Minimum</Text>
-                <TextInput style={styles.input} value={budgetMin} onChangeText={t => setBudgetMin(cleanDecimal(t))}
-                  placeholder="0" placeholderTextColor="#94A3B8" keyboardType="decimal-pad" />
-              </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Maximum</Text>
-                <TextInput style={styles.input} value={budgetMax} onChangeText={t => setBudgetMax(cleanDecimal(t))}
-                  placeholder="0" placeholderTextColor="#94A3B8" keyboardType="decimal-pad" />
-              </View>
+          <Section title="Follow-up and budget">
+            <View style={styles.body}>
+              <DateField label="Next follow-up" value={followUp} onChange={setFollowUp} optional />
+              <FieldRow>
+                <TextField label="Budget from" prefix="KES" value={budgetMin} onChangeText={t => setBudgetMin(cleanDecimal(t))} placeholder="0" keyboardType="decimal-pad" />
+                <TextField label="Budget to" prefix="KES" value={budgetMax} onChangeText={t => setBudgetMax(cleanDecimal(t))} placeholder="0" keyboardType="decimal-pad" />
+              </FieldRow>
             </View>
-          </View>
+          </Section>
 
-          {/* Notes */}
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>NOTES</Text>
-            <TextInput
-              style={[styles.input, styles.textarea]}
-              value={notes} onChangeText={setNotes}
-              placeholder={`Any additional information about this ${T.saleLead.toLowerCase()}...`}
-              placeholderTextColor="#94A3B8"
-              multiline numberOfLines={3} textAlignVertical="top"
-            />
-          </View>
+          <Section title="Notes">
+            <View style={styles.body}>
+              <TextField value={notes} onChangeText={setNotes} placeholder={`Anything else about this ${T.saleLead.toLowerCase()}`} multiline />
+            </View>
+          </Section>
         </ScrollView>
 
-        <View style={styles.footer}>
-          <TouchableOpacity style={[styles.submitBtn, saving && { opacity: 0.6 }]} onPress={handleSubmit} disabled={saving} activeOpacity={0.85}>
-            {saving ? <ActivityIndicator color="#fff" size="small" /> : (
-              <>
-                <Ionicons name="person-add-outline" size={18} color="#fff" />
-                <Text style={styles.submitTxt}>Create {T.saleLead}</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
+        <FormFooter>
+          <Button title="Cancel" variant="outline" flex disabled={saving} onPress={() => router.back()} />
+          <Button title={`Save ${T.saleLead.toLowerCase()}`} icon="person-add-outline" flex loading={saving} onPress={handleSubmit} />
+        </FormFooter>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 20, paddingBottom: 16 },
-
-  section:      { gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-  label:        { fontSize: 12, fontWeight: '700', color: '#475569' },
-  req:          { color: '#DC2626' },
-  row2:         { flexDirection: 'row', gap: 10 },
-
-  input: {
-    backgroundColor: '#fff', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A',
-  },
-  textarea: { minHeight: 80, paddingTop: 11 },
-
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20,
-    backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0',
-  },
-  chipActive:   { backgroundColor: SC + '15', borderColor: SC },
-  chipTxt:      { fontSize: 12, fontWeight: '600', color: '#475569' },
-  chipTxtActive:{ color: SC, fontWeight: '700' },
-
-  footer: { borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16 },
-  submitBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    backgroundColor: SC, borderRadius: 14, paddingVertical: 15,
-  },
-  submitTxt: { fontSize: 16, fontWeight: '800', color: '#fff' },
+  body:          { paddingVertical: space.md, gap: space.md },
+  chipWrap:      { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 });

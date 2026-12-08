@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity,
-  ActivityIndicator, RefreshControl,
-} from 'react-native';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { Colors } from '../../../constants/colors';
 import api from '../../../services/api';
-import { ErrorBanner, ErrorState } from '../../../components/ui/PmsStates';
+import MilikLoader from '../../../components/ui/MilikLoader';
+import { ErrorBanner } from '../../../components/ui/PmsStates';
+import {
+  FilterTabs, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme, tones,
+} from '../../../components/milik';
+import type { Tone } from '../../../components/milik';
 import { apiError, fmtDate as fmtAbsDate } from '../../../utils/pmsFormat';
 
 type Notification = {
@@ -23,30 +24,43 @@ type Notification = {
   relatedId?:  string;
 };
 
-// Map notification type to icon + color
-const TYPE_META: Record<string, { icon: string; color: string }> = {
+// Map notification type to icon + tone (tone carries status meaning only)
+const TYPE_META: Record<string, { icon: string; tone: Tone }> = {
   // Types the server's Notification model actually allows
-  payment_due:          { icon: 'receipt-outline',         color: Colors.danger  },
-  maintenance_request:  { icon: 'construct-outline',       color: Colors.warning },
-  tenant_move_in:       { icon: 'log-in-outline',          color: Colors.success },
-  tenant_move_out:      { icon: 'log-out-outline',         color: Colors.textMuted },
-  system:               { icon: 'information-circle-outline', color: Colors.primary },
+  payment_due:          { icon: 'receipt-outline',            tone: 'danger'  },
+  maintenance_request:  { icon: 'construct-outline',          tone: 'warning' },
+  tenant_move_in:       { icon: 'log-in-outline',             tone: 'success' },
+  tenant_move_out:      { icon: 'log-out-outline',            tone: 'neutral' },
+  system:               { icon: 'information-circle-outline', tone: 'brand'   },
   // Legacy keys kept for older records
-  overdue_invoice:      { icon: 'receipt-outline',        color: Colors.danger  },
-  pending_maintenance:  { icon: 'construct-outline',       color: Colors.warning },
-  lease_expiry:         { icon: 'document-text-outline',   color: Colors.warning },
-  unposted_receipt:     { icon: 'cash-outline',            color: Colors.accent  },
-  draft_voucher:        { icon: 'wallet-outline',          color: Colors.textMuted },
-  pending_statement:    { icon: 'newspaper-outline',       color: Colors.primary },
-  payment_received:     { icon: 'checkmark-circle-outline',color: Colors.success },
-  default:              { icon: 'notifications-outline',   color: Colors.textMuted },
+  overdue_invoice:      { icon: 'receipt-outline',            tone: 'danger'  },
+  pending_maintenance:  { icon: 'construct-outline',          tone: 'warning' },
+  lease_expiry:         { icon: 'document-text-outline',      tone: 'warning' },
+  unposted_receipt:     { icon: 'cash-outline',               tone: 'warning' },
+  draft_voucher:        { icon: 'wallet-outline',             tone: 'neutral' },
+  pending_statement:    { icon: 'newspaper-outline',          tone: 'brand'   },
+  payment_received:     { icon: 'checkmark-circle-outline',   tone: 'success' },
+  default:              { icon: 'notifications-outline',      tone: 'neutral' },
 };
 
-const PRIORITY_COLORS: Record<string, string> = {
-  high:   Colors.danger,
-  medium: Colors.warning,
-  low:    Colors.textMuted,
+const PRIORITY_TONE: Record<string, Tone> = {
+  high:   'danger',
+  medium: 'warning',
+  low:    'neutral',
 };
+
+/** Green identity band used as the header of a top-level tab (local; candidate for the shared kit). */
+function TabHeader({ title, right }: { title: string; right?: ReactNode }) {
+  return (
+    <SafeAreaView edges={['top']} style={styles.band}>
+      <StatusBar barStyle="light-content" backgroundColor={theme.color.primary} />
+      <View style={styles.bandRow}>
+        <Text style={styles.bandTitle} numberOfLines={1}>{title}</Text>
+        {right}
+      </View>
+    </SafeAreaView>
+  );
+}
 
 const fmtDate = (d: string) => {
   const diff = Date.now() - new Date(d).getTime();
@@ -150,70 +164,57 @@ export default function NotificationsScreen() {
 
   const renderItem = ({ item }: { item: Notification }) => {
     const meta = TYPE_META[item.type] ?? TYPE_META.default;
-    const priorityColor = PRIORITY_COLORS[item.priority] ?? PRIORITY_COLORS.low;
+    const t = tones[meta.tone];
+    const dot = tones[PRIORITY_TONE[item.priority] ?? 'neutral'].fg;
 
     return (
-      <TouchableOpacity
-        style={[styles.card, !item.isRead && styles.cardUnread]}
+      <Pressable
+        style={({ pressed }) => [styles.row, !item.isRead && styles.rowUnread, pressed && styles.rowPressed]}
         onPress={() => markRead(item)}
-        activeOpacity={0.75}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.isRead ? '' : 'Unread. '}${item.title}`}
       >
-        {/* Unread indicator */}
-        {!item.isRead && <View style={[styles.unreadDot, { backgroundColor: priorityColor }]} />}
-
-        <View style={[styles.iconBox, { backgroundColor: meta.color + '18' }]}>
-          <Ionicons name={meta.icon as any} size={20} color={meta.color} />
+        <View style={[styles.iconBox, { backgroundColor: t.bg }]}>
+          <Ionicons name={meta.icon as any} size={17} color={t.fg} />
         </View>
 
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={[styles.cardTitle, !item.isRead && styles.cardTitleBold]} numberOfLines={1}>
+        <View style={styles.rowMain}>
+          <Text style={[styles.rowTitle, !item.isRead && styles.rowTitleUnread]} numberOfLines={1}>
             {item.title}
           </Text>
-          <Text style={styles.cardMessage} numberOfLines={2}>{item.message}</Text>
+          <Text style={styles.rowMessage} numberOfLines={2}>{item.message}</Text>
         </View>
 
-        <Text style={styles.cardDate}>{fmtDate(item.createdAt)}</Text>
-      </TouchableOpacity>
+        <View style={styles.rowRight}>
+          <Text style={styles.rowDate}>{fmtDate(item.createdAt)}</Text>
+          {!item.isRead ? <View style={[styles.unreadDot, { backgroundColor: dot }]} /> : null}
+        </View>
+      </Pressable>
     );
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
-      {/* Header */}
-      <View style={styles.topBar}>
-        <Text style={styles.title}>Notifications</Text>
-        {unreadCount > 0 && (
-          <TouchableOpacity onPress={markAllRead}>
+    <View style={styles.safe}>
+      <TabHeader
+        title="Notifications"
+        right={unreadCount > 0 ? (
+          <Pressable onPress={markAllRead} hitSlop={10} style={styles.markAllBtn} accessibilityRole="button">
             <Text style={styles.markAll}>Mark all read</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+          </Pressable>
+        ) : null}
+      />
 
-      {/* Unread toggle */}
-      <View style={styles.filterRow}>
-        <TouchableOpacity
-          style={[styles.filterPill, !showUnread && styles.filterPillActive]}
-          onPress={() => setShowUnread(false)}
-        >
-          <Text style={[styles.filterText, !showUnread && styles.filterTextActive]}>All</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.filterPill, showUnread && styles.filterPillActive]}
-          onPress={() => setShowUnread(true)}
-        >
-          <Text style={[styles.filterText, showUnread && styles.filterTextActive]}>Unread</Text>
-          {unreadCount > 0 && (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-      </View>
+      <FilterTabs
+        items={[
+          { key: 'all', label: 'All' },
+          { key: 'unread', label: 'Unread', count: unreadCount > 0 ? unreadCount : undefined },
+        ]}
+        value={showUnread ? 'unread' : 'all'}
+        onChange={k => setShowUnread(k === 'unread')}
+      />
 
       {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-        </View>
+        <MilikLoader fullscreen />
       ) : error && items.length === 0 ? (
         <ErrorState message={error} onRetry={() => load(1)} />
       ) : (
@@ -221,92 +222,46 @@ export default function NotificationsScreen() {
           data={items}
           keyExtractor={item => item._id}
           renderItem={renderItem}
-          contentContainerStyle={styles.list}
+          ItemSeparatorComponent={RowSeparator}
+          contentContainerStyle={listStyles.contentNoFab}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => { load(1, 'refresh'); loadUnreadTotal(); }} tintColor={Colors.primary} />
+            <RefreshControl refreshing={refreshing} onRefresh={() => { load(1, 'refresh'); loadUnreadTotal(); }} tintColor={theme.color.primary} />
           }
           onEndReached={() => { if (!loadingMore && hasMore) load(page + 1, 'more'); }}
           ListHeaderComponent={error ? <ErrorBanner message={error} onRetry={() => load(1, 'refresh')} /> : null}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={
-            <View style={styles.empty}>
-              <Ionicons name="notifications-outline" size={56} color={Colors.border} />
-              <Text style={styles.emptyTitle}>
-                {showUnread ? 'All caught up' : 'No notifications'}
-              </Text>
-              <Text style={styles.emptySub}>
-                {showUnread ? 'No unread notifications' : 'Notifications will appear here'}
-              </Text>
-            </View>
+            <EmptyState
+              icon="notifications-outline"
+              title={showUnread ? 'All caught up' : 'No notifications'}
+              message={showUnread ? 'No unread notifications.' : 'Notifications will appear here.'}
+            />
           }
-          ListFooterComponent={
-            loadingMore ? (
-              <View style={{ padding: 20, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color={Colors.primary} />
-              </View>
-            ) : null
-          }
+          ListFooterComponent={<LoadingFooter visible={loadingMore} />}
         />
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
+const { color, radius, space } = theme;
 const styles = StyleSheet.create({
-  safe:    { flex: 1, backgroundColor: Colors.background },
-  centered:{ flex: 1, alignItems: 'center', justifyContent: 'center' },
-  list:    { paddingBottom: 40 },
+  safe:      { flex: 1, backgroundColor: color.background },
+  band:      { backgroundColor: color.primary },
+  bandRow:   { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.lg, minHeight: 56 },
+  bandTitle: { flex: 1, fontSize: 20, fontWeight: '800', color: '#fff', letterSpacing: -0.2 },
+  markAllBtn: { minHeight: 36, justifyContent: 'center' },
+  markAll:   { fontSize: 13, fontWeight: '700', color: '#fff' },
 
-  topBar: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8,
-  },
-  title:   { fontSize: 24, fontWeight: '800', color: Colors.text },
-  markAll: { fontSize: 13, fontWeight: '700', color: Colors.primary },
-
-  filterRow: {
-    flexDirection: 'row', paddingHorizontal: 20, paddingBottom: 10, gap: 8,
-  },
-  filterPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 16, paddingVertical: 7,
-    borderRadius: 20, borderWidth: 1, borderColor: Colors.border,
-    backgroundColor: Colors.white,
-  },
-  filterPillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  filterText:       { fontSize: 13, fontWeight: '600', color: Colors.textSecondary },
-  filterTextActive: { color: Colors.white },
-
-  badge:     { backgroundColor: Colors.danger, borderRadius: 10, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  badgeText: { color: Colors.white, fontSize: 10, fontWeight: '800' },
-
-  card: {
-    flexDirection: 'row', alignItems: 'flex-start', gap: 12,
-    marginHorizontal: 16, marginBottom: 8,
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border,
-    padding: 14,
-  },
-  cardUnread:     { borderLeftWidth: 3, borderLeftColor: Colors.primary },
-  cardTitle:      { fontSize: 14, fontWeight: '600', color: Colors.text },
-  cardTitleBold:  { fontWeight: '800' },
-  cardMessage:    { fontSize: 12, color: Colors.textMuted, lineHeight: 18 },
-  cardDate:       { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
-
-  iconBox: {
-    width: 40, height: 40, borderRadius: 12,
-    alignItems: 'center', justifyContent: 'center',
-    flexShrink: 0,
-  },
-  unreadDot: {
-    position: 'absolute', top: 14, right: 14,
-    width: 8, height: 8, borderRadius: 4,
-  },
-
-  empty: {
-    flex: 1, alignItems: 'center', justifyContent: 'center',
-    gap: 8, paddingHorizontal: 40, paddingTop: 80,
-  },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: Colors.text },
-  emptySub:   { fontSize: 13, color: Colors.textMuted, textAlign: 'center' },
+  row:            { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 12, backgroundColor: color.surface, minHeight: 56 },
+  rowUnread:      { backgroundColor: color.primaryTint },
+  rowPressed:     { backgroundColor: color.pressed },
+  iconBox:        { width: 34, height: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  rowMain:        { flex: 1, minWidth: 0, gap: 2 },
+  rowTitle:       { fontSize: 14, fontWeight: '600', color: color.text },
+  rowTitleUnread: { fontWeight: '800' },
+  rowMessage:     { fontSize: 12.5, color: color.textMuted, lineHeight: 18 },
+  rowRight:       { alignItems: 'flex-end', gap: 6 },
+  rowDate:        { fontSize: 11, color: color.textFaint },
+  unreadDot:      { width: 8, height: 8, borderRadius: 4 },
 });

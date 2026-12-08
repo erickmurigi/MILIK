@@ -10,6 +10,7 @@ import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 import { decryptStoredSecret } from "../../utils/smtpMailer.js";
+import { tenantScopeMatch } from "../../utils/propertyScope.js";
 
 const isValidObjectId = (v)  => mongoose.Types.ObjectId.isValid(String(v || ""));
 const normalizeText  = (v)   => String(v  || "").trim();
@@ -368,10 +369,14 @@ export const listCoopCollections = async (req, res, next) => {
       ];
     }
 
+    // Property-level access: a limited user sees only payments matched to tenants on their properties.
+    const tenantScope = await tenantScopeMatch(req);
+    Object.assign(filters, tenantScope);
+
     const [total, summaryRows, rows] = await Promise.all([
       CoopCollection.countDocuments(filters),
       CoopCollection.aggregate([
-        { $match: { business: new mongoose.Types.ObjectId(businessId) } },
+        { $match: { business: new mongoose.Types.ObjectId(businessId), ...tenantScope } },
         { $group: { _id: "$matchingStatus", count: { $sum: 1 }, totalAmount: { $sum: "$amount" } } },
       ]),
       populateQuery(

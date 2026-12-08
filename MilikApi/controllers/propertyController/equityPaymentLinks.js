@@ -12,6 +12,7 @@ import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 import { getRawEquityB2BConfigs } from "../../utils/companyModules.js";
+import { tenantScopeMatch } from "../../utils/propertyScope.js";
 
 // Equity's Jenga API has no pay-anytime-to-a-fixed-till product (unlike Co-op/KCB) — the only
 // documented inbound-notification path is: call Jenga's create-payment-link API (Jenga then
@@ -323,10 +324,14 @@ export const listEquityPaymentLinks = async (req, res, next) => {
       filters.$or = [{ externalRef: re }, { payerName: re }, { payerPhone: re }];
     }
 
+    // Property-level access: a limited user sees only links of tenants on their properties.
+    const tenantScope = await tenantScopeMatch(req);
+    Object.assign(filters, tenantScope);
+
     const [total, summaryRows, rows] = await Promise.all([
       EquityPaymentLink.countDocuments(filters),
       EquityPaymentLink.aggregate([
-        { $match: { business: new mongoose.Types.ObjectId(businessId) } },
+        { $match: { business: new mongoose.Types.ObjectId(businessId), ...tenantScope } },
         { $group: { _id: "$status", count: { $sum: 1 }, totalAmount: { $sum: "$amount" } } },
       ]),
       EquityPaymentLink.find(filters)

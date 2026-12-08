@@ -145,6 +145,9 @@ const MASTERS = [
   ["FixedAsset", "Finance", "Fixed assets"],
   ["Budget", "Finance", "Budgets"],
 
+  ["LegalConflictCheck", "Milik Legal", "Conflict checks"],
+  ["LegalMatter", "Milik Legal", "Matters"],
+
   ["ClientContractVersion", "Contract Management", "Contract versions"],
   ["ClientContract", "Contract Management", "Contracts"],
   ["Client", "Contract Management", "Clients"],
@@ -171,6 +174,7 @@ const MASTERS = [
 const SETUP = [
   "ChartOfAccount", "CostCentre", "Zone", "LatePenaltyRule", "Printer", "Utility",
   "ClientCollectionSettings", "ClientEtimsSettings",
+  "LegalSettings",
   "CarWashBranch", "CarWashService", "CarWashCommissionRule", "CarWashLoyaltyProgram", "CarWashExpenseCategoryConfig",
   "InvCategory", "InvLocation", "InvPaymentMethod", "InvPOSSettings", "InvTaxGroup", "InvUnitOfMeasure",
   "HRDepartment", "HRDesignation", "HRKpi", "HRLeaveType", "HRLetterTemplate", "HRPayComponent", "HRSignatory",
@@ -186,7 +190,7 @@ const KEEP = ["Company", "CompanySettings", "User", "AuditLog", "PushToken", "To
 const COUNTERS = "SequenceCounter";
 const MASTER_COUNTER_KEYS = [/^tenant_code$/, /^clients_client_/, /^clients_contract_/, /^(adv|agt|byr|lst|own|prj)$/];
 
-const MODEL_DIRS = ["models", "modules/carwash/models", "modules/clients/models", "modules/hr/models", "modules/inventory/models", "modules/propertySale/models"];
+const MODEL_DIRS = ["models", "modules/carwash/models", "modules/clients/models", "modules/hr/models", "modules/inventory/models", "modules/legal/models", "modules/propertySale/models"];
 const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 let modelsLoaded = null;

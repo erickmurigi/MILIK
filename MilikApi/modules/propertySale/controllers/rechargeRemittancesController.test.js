@@ -3,7 +3,7 @@
 // Cr 1313 Owner Expense Recoverable settlement.
 import { describe, it, expect } from "vitest";
 import { callController } from "../../../test/callController.js";
-import { createTestCompany, createTestChartOfAccounts, createTestUser } from "../../../test/factories.js";
+import { createTestCompany, createTestChartOfAccounts, createTestUser, allowSelfApproval } from "../../../test/factories.js";
 import { getAccountByCode } from "../../../test/factories.financial.js";
 import SaleAdvocate from "../models/SaleAdvocate.js";
 import SaleOwner from "../models/SaleOwner.js";
@@ -19,6 +19,7 @@ let seq = 0;
 const setup = async () => {
   const company = await createTestCompany({ modules: { propertySale: true, accounts: true } });
   await createTestChartOfAccounts(company._id);
+  await allowSelfApproval(company);
   const staffUser = await createTestUser({ company });
   const business = company._id;
   const staffCall = (fn, opts = {}) => callController(fn, { user: staffUser, ...opts });

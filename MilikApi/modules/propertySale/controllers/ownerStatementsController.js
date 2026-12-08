@@ -7,6 +7,7 @@ import SaleProject from "../models/SaleProject.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { generateOwnerStatementData } from "../services/ownerStatementService.js";
 import { ownAdvocateProjectIds } from "../middleware/advocateScope.js";
+import { enforceDifferentApprover } from "../../../utils/approvalControls.js";
 
 const OWNER_FIELDS = "fullName ownerNumber phone email";
 
@@ -181,11 +182,22 @@ export const approveStatement = async (req, res, next) => {
     const statement = await SaleOwnerStatement.findOne({ _id: req.params.id, business });
     if (!statement) return next(createError(404, "Statement not found"));
     if (statement.status === "approved") return next(createError(400, "Statement is already approved"));
+    const selfApproval = await enforceDifferentApprover({
+      req,
+      companyId: business,
+      approverId: userId,
+      preparerIds: [statement.createdBy],
+      documentLabel: "owner statement",
+      targetType: "SaleOwnerStatement",
+      targetId: statement._id,
+      targetName: statement.statementNumber,
+    });
 
     statement.status = "approved";
     statement.approvedAt = new Date();
     statement.approvedBy = userId;
     await statement.save();
+    await selfApproval.record();
 
     const populated = await populateStatement(SaleOwnerStatement.findById(statement._id)).lean();
     res.status(200).json(populated);

@@ -1,16 +1,11 @@
 import { Stack } from 'expo-router';
+import { stackScreenOptions } from '../../../constants/theme';
 
-const INV = '#92400E';
 
 export default function InventoryLayout() {
   return (
     <Stack
-      screenOptions={{
-        headerStyle:      { backgroundColor: INV },
-        headerTintColor:  '#fff',
-        headerTitleStyle: { fontWeight: '800', fontSize: 16 },
-        headerBackTitle:  '',
-      }}
+      screenOptions={stackScreenOptions}
     >
       <Stack.Screen name="index"                  options={{ title: 'Inventory'        }} />
       <Stack.Screen name="products/index"         options={{ title: 'Products'         }} />

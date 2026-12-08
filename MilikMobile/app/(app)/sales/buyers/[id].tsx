@@ -1,25 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
-  ActivityIndicator, Alert, TextInput, Modal, Linking, Image,
+  View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert, Modal, Linking, Image,
   KeyboardAvoidingView, Platform, useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSelector } from 'react-redux';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import PhotoPicker from '../../../../components/ui/PhotoPicker';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, ListRow, RowSeparator, ErrorState, TextField, FieldRow, FieldLabel, theme,
+} from '../../../../components/milik';
+import { useApprovals } from '../../../../hooks/useApprovals';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { uploadDocument } from '../../../../utils/uploadDocument';
 import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
-import { KYC_STATUSES, KYC_STATUS_STYLE, SBG, SC, humanize, refName, saleError } from '../../../../utils/sales';
+import { DEAL_STATUS_STYLE, KYC_STATUSES, KYC_STATUS_STYLE, OFFER_STATUS_STYLE, humanize, refName, saleError } from '../../../../utils/sales';
 import { API_BASE_URL } from '../../../../constants';
 import type { RootState } from '../../../../redux/store';
-
-type Icon = React.ComponentProps<typeof Ionicons>['name'];
 
 type KycFile = { url: string; name?: string; size?: number; uploadedAt?: string };
 
@@ -49,6 +49,7 @@ export default function BuyerDetailScreen() {
   const router = useRouter();
   const { height } = useWindowDimensions();
   const { terms: T } = useSaleSettings();
+  const { can } = useApprovals();
   const authToken = useSelector((s: RootState) => s.auth.token);
 
   const [buyer,      setBuyer]      = useState<Buyer | null>(null);
@@ -202,307 +203,225 @@ export default function BuyerDetailScreen() {
 
   if (loading && !buyer) return <MilikLoader fullscreen />;
   if (!buyer) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ErrorState message={error || `Could not load this ${T.saleBuyer.toLowerCase()}.`} onRetry={() => load('initial')} />
-      </SafeAreaView>
-    );
+    return <Screen><ErrorState message={error || `Could not load this ${T.saleBuyer.toLowerCase()}.`} onRetry={() => load('initial')} /></Screen>;
   }
 
   const sc = KYC_STATUS_STYLE[buyer.kycStatus] ?? KYC_STATUS_STYLE.pending;
   const agentName = refName(buyer.assignedAgent, 'fullName');
   const kycFiles = buyer.kycFiles ?? [];
   const reassigning = fAgent !== (buyer.assignedAgent?._id || '') && !!(buyer.assignedAgent?._id);
+  const canEdit = can('sale-buyers', 'update', 'propertySale');
+  const phone = buyer.phone;
 
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
+    <Screen>
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={SC} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
       >
-        {error ? <View style={{ marginHorizontal: -16 }}><ErrorBanner message={error} onRetry={() => load('refresh')} /></View> : null}
+        {error ? <View style={{ marginHorizontal: -space.lg }}><ErrorBanner message={error} onRetry={() => load('refresh')} /></View> : null}
 
-        <View style={styles.hero}>
-          <View style={styles.heroTop}>
-            <View style={{ flex: 1 }}>
-              {buyer.buyerNumber ? <Text style={styles.heroNum}>{buyer.buyerNumber}</Text> : null}
-              <Text style={styles.heroName}>{buyer.fullName}</Text>
-            </View>
-            <View style={[styles.badge, { backgroundColor: '#fff' }]}>
-              <Text style={[styles.badgeTxt, { color: sc.color }]}>{sc.label}</Text>
-            </View>
+        <SummaryHeader
+          overline={buyer.buyerNumber}
+          title={buyer.fullName}
+          subtitle={agentName ? `${T.saleAgent}: ${agentName}` : undefined}
+          status={`KYC ${sc.label.toLowerCase()}`}
+          statusTone={sc.tone}
+        />
+
+        <Section title="Contact">
+          <KeyValue label="Phone" value={phone} onPress={phone ? () => Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`).catch(() => {}) : undefined} />
+          <KeyValue label="Email" value={buyer.email} onPress={buyer.email ? () => Linking.openURL(`mailto:${buyer.email}`).catch(() => {}) : undefined} />
+          <KeyValue label="Address" value={buyer.address} last />
+          {!phone && !buyer.email && !buyer.address ? <Text style={styles.empty}>No contact details yet.</Text> : null}
+        </Section>
+
+        <Section title="Details">
+          <KeyValue label="ID / passport" value={buyer.idNumber} />
+          <KeyValue label="Nationality" value={buyer.nationality} />
+          <KeyValue label="Source" value={buyer.source ? humanize(buyer.source) : ''} />
+          <KeyValue label={T.saleAgent} value={agentName || 'Unassigned'} last={!buyer.notes} />
+          {buyer.notes ? <Text style={styles.note}><Text style={styles.noteLabel}>Notes  </Text>{buyer.notes}</Text> : null}
+        </Section>
+
+        <Section title="KYC documents" right={<Text style={styles.count}>{kycFiles.length} of 10</Text>}>
+          <View style={styles.body}>
+            {kycFiles.length > 0 ? (
+              <View style={styles.photoGrid}>
+                {kycFiles.map(f => {
+                  const uri = f.url.startsWith('http') ? f.url : `${API_BASE_URL}${f.url}`;
+                  return (
+                    <View key={f.url} style={styles.photoWrap}>
+                      <Image source={{ uri, headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined }} style={styles.photo} />
+                      {!docBusy && canEdit ? (
+                        <Pressable style={styles.photoRemove} onPress={() => removeDoc(f.url)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Remove document">
+                          <Ionicons name="close" size={14} color={theme.color.textInverse} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            ) : !canEdit ? <Text style={styles.muted}>No documents yet.</Text> : null}
+            {canEdit ? <PhotoPicker images={[]} onAdd={addDocs} max={Math.max(0, 10 - kycFiles.length)} label="" busy={docBusy} /> : null}
           </View>
-          <View style={styles.heroContacts}>
-            {buyer.phone ? (
-              <TouchableOpacity style={styles.heroContactRow} onPress={() => Linking.openURL(`tel:${buyer.phone!.replace(/[^\d+]/g, '')}`).catch(() => {})} activeOpacity={0.7}>
-                <Ionicons name="call-outline" size={13} color="rgba(255,255,255,0.7)" />
-                <Text style={styles.heroContactTxt}>{buyer.phone}</Text>
-              </TouchableOpacity>
-            ) : null}
-            {buyer.email ? (
-              <TouchableOpacity style={styles.heroContactRow} onPress={() => Linking.openURL(`mailto:${buyer.email}`).catch(() => {})} activeOpacity={0.7}>
-                <Ionicons name="mail-outline" size={13} color="rgba(255,255,255,0.7)" />
-                <Text style={styles.heroContactTxt}>{buyer.email}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.sectionLabel}>DETAILS</Text>
-          {buyer.idNumber ? <InfoRow icon="card-outline" label="ID / Passport" value={buyer.idNumber} /> : null}
-          {buyer.nationality ? <InfoRow icon="flag-outline" label="Nationality" value={buyer.nationality} /> : null}
-          {buyer.source ? <InfoRow icon="megaphone-outline" label="Source" value={humanize(buyer.source)} /> : null}
-          {buyer.address ? <InfoRow icon="location-outline" label="Address" value={buyer.address} /> : null}
-          {agentName ? <InfoRow icon="person-outline" label={T.saleAgent} value={agentName} /> : null}
-          {buyer.notes ? <InfoRow icon="document-text-outline" label="Notes" value={buyer.notes} /> : null}
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.sectionLabel}>KYC DOCUMENTS</Text>
-          {kycFiles.length > 0 ? (
-            <View style={styles.photoGrid}>
-              {kycFiles.map(f => {
-                const uri = f.url.startsWith('http') ? f.url : `${API_BASE_URL}${f.url}`;
-                return (
-                  <View key={f.url} style={styles.photoWrap}>
-                    <Image
-                      source={{ uri, headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined }}
-                      style={styles.photo}
-                    />
-                    {!docBusy ? (
-                      <TouchableOpacity
-                        style={styles.photoRemove}
-                        onPress={() => removeDoc(f.url)}
-                        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                      >
-                        <Ionicons name="close-circle" size={20} color="#DC2626" />
-                      </TouchableOpacity>
-                    ) : null}
-                  </View>
-                );
-              })}
-            </View>
-          ) : null}
-          <PhotoPicker images={[]} onAdd={addDocs} max={Math.max(0, 10 - kycFiles.length)} label="" busy={docBusy} />
-        </View>
+        </Section>
 
         {(offers.length > 0 || deals.length > 0) ? (
-          <View style={styles.card}>
-            <Text style={styles.sectionLabel}>{T.saleOffers.toUpperCase()} &amp; {T.saleDeals.toUpperCase()}</Text>
-            {offers.map(o => (
-              <TouchableOpacity key={o._id} style={styles.linkRow} onPress={() => router.push(`/sales/offers/${o._id}` as any)} activeOpacity={0.7}>
-                <Ionicons name="pricetag-outline" size={14} color={SC} />
-                <Text style={styles.linkTxt} numberOfLines={1}>{o.offerNumber || T.saleOffer} · {fmtKES(o.offerAmount)} · {humanize(o.status)}</Text>
-                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" />
-              </TouchableOpacity>
-            ))}
-            {deals.map(d => (
-              <TouchableOpacity key={d._id} style={styles.linkRow} onPress={() => router.push(`/sales/deals/${d._id}` as any)} activeOpacity={0.7}>
-                <Ionicons name="briefcase-outline" size={14} color={SC} />
-                <Text style={styles.linkTxt} numberOfLines={1}>{d.dealNumber || T.saleDeal} · {fmtKES(d.agreedPrice)} · {humanize(d.status)}</Text>
-                <Ionicons name="chevron-forward" size={14} color="#CBD5E1" />
-              </TouchableOpacity>
-            ))}
-          </View>
+          <Section title={`${T.saleOffers} and ${T.saleDeals.toLowerCase()}`} padded={false}>
+            {offers.map((o, i) => {
+              const st = OFFER_STATUS_STYLE[o.status];
+              return (
+                <View key={o._id}>
+                  {i > 0 ? <RowSeparator /> : null}
+                  <ListRow
+                    leadingIcon="pricetag-outline"
+                    title={o.offerNumber || T.saleOffer}
+                    amount={fmtKES(o.offerAmount)}
+                    statusLabel={st?.label ?? humanize(o.status)}
+                    statusTone={st?.tone ?? 'neutral'}
+                    onPress={() => router.push(`/sales/offers/${o._id}` as any)}
+                  />
+                </View>
+              );
+            })}
+            {deals.map((d, i) => {
+              const st = DEAL_STATUS_STYLE[d.status];
+              return (
+                <View key={d._id}>
+                  {i > 0 || offers.length > 0 ? <RowSeparator /> : null}
+                  <ListRow
+                    leadingIcon="briefcase-outline"
+                    title={d.dealNumber || T.saleDeal}
+                    amount={fmtKES(d.agreedPrice)}
+                    statusLabel={st?.label ?? humanize(d.status)}
+                    statusTone={st?.tone ?? 'neutral'}
+                    onPress={() => router.push(`/sales/deals/${d._id}` as any)}
+                  />
+                </View>
+              );
+            })}
+          </Section>
         ) : null}
       </ScrollView>
 
-      <View style={styles.actionsWrap}>
-        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnSecondary]} onPress={() => setSmsModal(true)} activeOpacity={0.85}>
-          <Ionicons name="chatbubble-outline" size={16} color={SC} />
-          <Text style={[styles.actionTxt, styles.actionTxtSecondary]}>SMS</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.actionBtn, styles.actionBtnSecondary]} onPress={() => setEmailModal(true)} activeOpacity={0.85}>
-          <Ionicons name="mail-outline" size={16} color={SC} />
-          <Text style={[styles.actionTxt, styles.actionTxtSecondary]}>Email</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.actionBtn} onPress={openEdit} activeOpacity={0.85}>
-          <Ionicons name="create-outline" size={16} color="#fff" />
-          <Text style={styles.actionTxt}>Edit</Text>
-        </TouchableOpacity>
-      </View>
+      <ActionBar>
+        <Button title="SMS" icon="chatbubble-outline" variant="outline" flex onPress={() => setSmsModal(true)} />
+        <Button title="Email" icon="mail-outline" variant="outline" flex onPress={() => setEmailModal(true)} />
+        {canEdit ? <Button title="Edit" icon="create-outline" flex onPress={openEdit} /> : null}
+      </ActionBar>
 
-      {/* Edit sheet */}
-      <Modal visible={editModal} animationType="slide" transparent onRequestClose={() => !saving && setEditModal(false)}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => !saving && setEditModal(false)} />
-          <View style={[styles.sheet, { maxHeight: height * 0.9 }]}>
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.sheetTitle}>Edit {T.saleBuyer.toLowerCase()}</Text>
-
-              <Text style={styles.label}>Full name</Text>
-              <TextInput style={[styles.input, { marginBottom: 10 }]} value={fFullName} onChangeText={setFFullName} placeholderTextColor="#94A3B8" />
-
-              <Text style={styles.label}>ID / Passport</Text>
-              <TextInput style={[styles.input, { marginBottom: 10 }]} value={fIdNumber} onChangeText={setFIdNumber} placeholderTextColor="#94A3B8" autoCapitalize="characters" />
-
-              <Text style={styles.label}>Phone</Text>
-              <TextInput style={[styles.input, { marginBottom: 10 }]} value={fPhone} onChangeText={setFPhone} keyboardType="phone-pad" placeholderTextColor="#94A3B8" />
-
-              <Text style={styles.label}>Email</Text>
-              <TextInput style={[styles.input, { marginBottom: 10 }]} value={fEmail} onChangeText={setFEmail} keyboardType="email-address" autoCapitalize="none" placeholderTextColor="#94A3B8" />
-
-              <Text style={styles.label}>Address</Text>
-              <TextInput style={[styles.input, { marginBottom: 10 }]} value={fAddress} onChangeText={setFAddress} placeholderTextColor="#94A3B8" />
-
-              <Text style={styles.label}>KYC status</Text>
-              <View style={styles.chipWrap}>
-                {KYC_STATUSES.map(s => (
-                  <TouchableOpacity key={s} style={[styles.chip, fKyc === s && styles.chipActive]} onPress={() => setFKyc(s)}>
-                    <Text style={[styles.chipTxt, fKyc === s && styles.chipTxtActive]}>{KYC_STATUS_STYLE[s].label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {agents.length > 0 ? (
-                <>
-                  <Text style={styles.label}>{T.saleAgent}</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: 10, flexGrow: 0 }}>
-                    <View style={{ flexDirection: 'row', gap: 8 }}>
-                      <TouchableOpacity style={[styles.chip, !fAgent && styles.chipActive]} onPress={() => setFAgent('')}>
-                        <Text style={[styles.chipTxt, !fAgent && styles.chipTxtActive]}>Unassigned</Text>
-                      </TouchableOpacity>
-                      {agents.map(a => (
-                        <TouchableOpacity key={a._id} style={[styles.chip, fAgent === a._id && styles.chipActive]} onPress={() => setFAgent(a._id)}>
-                          <Text style={[styles.chipTxt, fAgent === a._id && styles.chipTxtActive]}>{a.fullName}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </ScrollView>
-                  {reassigning ? (
-                    <>
-                      <Text style={styles.label}>Reason for reassignment</Text>
-                      <TextInput style={[styles.input, { marginBottom: 10 }]} value={fReason} onChangeText={setFReason}
-                        placeholder="Required when moving between agents" placeholderTextColor="#94A3B8" />
-                    </>
-                  ) : null}
-                </>
-              ) : null}
-
-              <Text style={styles.label}>Notes</Text>
-              <TextInput style={[styles.input, styles.textarea, { marginBottom: 14 }]} value={fNotes} onChangeText={setFNotes}
-                multiline numberOfLines={3} textAlignVertical="top" placeholderTextColor="#94A3B8" />
-
-              <TouchableOpacity style={[styles.submitBtn, saving && { opacity: 0.6 }]} onPress={saveEdit} disabled={saving} activeOpacity={0.85}>
-                {saving ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Save</Text>}
-              </TouchableOpacity>
+      {/* Edit */}
+      <Sheet visible={editModal} busy={saving} maxHeight={height * 0.9} title={`Edit ${T.saleBuyer.toLowerCase()}`} onClose={() => setEditModal(false)}
+        actions={<><Button title="Back" variant="outline" flex disabled={saving} onPress={() => setEditModal(false)} /><Button title="Save" flex loading={saving} onPress={saveEdit} /></>}>
+        <TextField label="Full name" required value={fFullName} onChangeText={setFFullName} autoCapitalize="words" />
+        <FieldRow>
+          <TextField label="ID / passport" value={fIdNumber} onChangeText={setFIdNumber} autoCapitalize="characters" />
+          <TextField label="Phone" value={fPhone} onChangeText={setFPhone} keyboardType="phone-pad" />
+        </FieldRow>
+        <TextField label="Email" value={fEmail} onChangeText={setFEmail} keyboardType="email-address" autoCapitalize="none" />
+        <TextField label="Address" value={fAddress} onChangeText={setFAddress} />
+        <View style={{ gap: space.sm }}>
+          <FieldLabel label="KYC status" />
+          <View style={styles.chipWrap}>
+            {KYC_STATUSES.map(s => <Chip key={s} label={KYC_STATUS_STYLE[s].label} active={fKyc === s} onPress={() => setFKyc(s)} />)}
+          </View>
+        </View>
+        {agents.length > 0 ? (
+          <View style={{ gap: space.sm }}>
+            <FieldLabel label={T.saleAgent} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={{ gap: space.sm }}>
+              <Chip label="Unassigned" active={!fAgent} onPress={() => setFAgent('')} />
+              {agents.map(a => <Chip key={a._id} label={a.fullName} active={fAgent === a._id} onPress={() => setFAgent(a._id)} />)}
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        ) : null}
+        {agents.length > 0 && reassigning ? (
+          <TextField label="Reason for reassignment" value={fReason} onChangeText={setFReason} placeholder="Required when moving between agents" />
+        ) : null}
+        <TextField label="Notes" value={fNotes} onChangeText={setFNotes} multiline />
+      </Sheet>
 
-      {/* SMS sheet */}
-      <Modal visible={smsModal} animationType="slide" transparent onRequestClose={() => !sendingSms && setSmsModal(false)}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => !sendingSms && setSmsModal(false)} />
-          <View style={styles.sheet}>
-            <Text style={styles.sheetTitle}>Send SMS</Text>
-            <Text style={styles.sheetText}>To {buyer.phone || 'this buyer’s registered number'}</Text>
-            <TextInput style={[styles.input, styles.textarea, { marginBottom: 14 }]} value={smsBody} onChangeText={setSmsBody}
-              placeholder="Message..." placeholderTextColor="#94A3B8" multiline numberOfLines={4} textAlignVertical="top" />
-            <TouchableOpacity style={[styles.submitBtn, (sendingSms || !smsBody.trim()) && { opacity: 0.6 }]} onPress={sendSms} disabled={sendingSms || !smsBody.trim()} activeOpacity={0.85}>
-              {sendingSms ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Send</Text>}
-            </TouchableOpacity>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* SMS */}
+      <Sheet visible={smsModal} busy={sendingSms} title="Send SMS" message={`To ${buyer.phone || 'this buyer’s registered number'}`} onClose={() => setSmsModal(false)}
+        actions={<><Button title="Back" variant="outline" flex disabled={sendingSms} onPress={() => setSmsModal(false)} /><Button title="Send" icon="send-outline" flex loading={sendingSms} disabled={!smsBody.trim()} onPress={sendSms} /></>}>
+        <TextField value={smsBody} onChangeText={setSmsBody} placeholder="Message" multiline autoFocus />
+      </Sheet>
 
-      {/* Email sheet */}
-      <Modal visible={emailModal} animationType="slide" transparent onRequestClose={() => !sendingEmail && setEmailModal(false)}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => !sendingEmail && setEmailModal(false)} />
-          <View style={[styles.sheet, { maxHeight: height * 0.85 }]}>
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <Text style={styles.sheetTitle}>Send Email</Text>
-              <Text style={styles.sheetText}>To {buyer.email || 'this buyer’s registered address'}</Text>
-              <Text style={styles.label}>Subject</Text>
-              <TextInput style={[styles.input, { marginBottom: 10 }]} value={emailSubject} onChangeText={setEmailSubject} placeholderTextColor="#94A3B8" />
-              <Text style={styles.label}>Message</Text>
-              <TextInput style={[styles.input, styles.textarea, { marginBottom: 14 }]} value={emailBody} onChangeText={setEmailBody}
-                placeholder="Message..." placeholderTextColor="#94A3B8" multiline numberOfLines={5} textAlignVertical="top" />
-              <TouchableOpacity
-                style={[styles.submitBtn, (sendingEmail || !emailSubject.trim() || !emailBody.trim()) && { opacity: 0.6 }]}
-                onPress={sendEmail} disabled={sendingEmail || !emailSubject.trim() || !emailBody.trim()} activeOpacity={0.85}
-              >
-                {sendingEmail ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitTxt}>Send</Text>}
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+      {/* Email */}
+      <Sheet visible={emailModal} busy={sendingEmail} maxHeight={height * 0.85} title="Send email" message={`To ${buyer.email || 'this buyer’s registered address'}`} onClose={() => setEmailModal(false)}
+        actions={<><Button title="Back" variant="outline" flex disabled={sendingEmail} onPress={() => setEmailModal(false)} /><Button title="Send" icon="send-outline" flex loading={sendingEmail} disabled={!emailSubject.trim() || !emailBody.trim()} onPress={sendEmail} /></>}>
+        <TextField label="Subject" required value={emailSubject} onChangeText={setEmailSubject} />
+        <TextField label="Message" required value={emailBody} onChangeText={setEmailBody} placeholder="Message" multiline />
+      </Sheet>
+    </Screen>
   );
 }
 
-function InfoRow({ icon, label, value }: { icon: Icon; label: string; value: string }) {
+/** Bottom sheet with a title, optional message, scrolling body and a button row. */
+function Sheet({ visible, busy, maxHeight, title, message, onClose, actions, children }: {
+  visible: boolean; busy?: boolean; maxHeight?: number; title: string; message?: string;
+  onClose: () => void; actions: ReactNode; children: ReactNode;
+}) {
+  const close = () => { if (!busy) onClose(); };
   return (
-    <View style={styles.infoRow}>
-      <Ionicons name={icon} size={14} color="#94A3B8" style={{ marginTop: 1 }} />
-      <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={styles.infoValue}>{value}</Text>
-    </View>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={close} statusBarTranslucent>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="Close" />
+        <View style={[styles.sheet, maxHeight ? { maxHeight } : null]}>
+          <View style={styles.grip} />
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetBody}>
+            <Text style={theme.type.title}>{title}</Text>
+            {message ? <Text style={styles.sheetMsg}>{message}</Text> : null}
+            {children}
+            <View style={styles.sheetActions}>{actions}</View>
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
+/** Square selectable chip. */
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && !active && { backgroundColor: theme.color.pressed }]}
+    >
+      <Text style={[styles.chipTxt, active && styles.chipTxtActive]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const { color, space, radius } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: SBG },
-  scroll: { padding: 16, gap: 14, paddingBottom: 32 },
+  scroll:    { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:      { paddingVertical: space.md, gap: space.md },
+  note:      { fontSize: 13.5, lineHeight: 20, color: color.textSecondary, paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
+  noteLabel: { fontSize: 13, color: color.textMuted },
+  muted:     { fontSize: 13, color: color.textMuted },
+  empty:     { fontSize: 13, color: color.textMuted, paddingVertical: space.md },
+  count:     { fontSize: 12, color: color.textMuted, fontVariant: ['tabular-nums'] },
 
-  hero: {
-    backgroundColor: SC, borderRadius: 18, padding: 20, gap: 12,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2, shadowRadius: 8, elevation: 6,
-  },
-  heroTop:        { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  heroNum:        { fontSize: 10, fontWeight: '800', color: 'rgba(255,255,255,0.5)', letterSpacing: 0.8, marginBottom: 2 },
-  heroName:       { fontSize: 22, fontWeight: '900', color: '#fff' },
-  badge:          { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, alignSelf: 'flex-start', maxWidth: 140 },
-  badgeTxt:       { fontSize: 11, fontWeight: '800' },
-  heroContacts:   { gap: 8 },
-  heroContactRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  heroContactTxt: { fontSize: 13, color: 'rgba(255,255,255,0.85)', fontWeight: '500' },
-
-  card: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, gap: 10 },
-  sectionLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2, color: '#94A3B8' },
-
-  infoRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  infoLabel: { fontSize: 12, color: '#94A3B8', width: 96 },
-  infoValue: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0F172A' },
-
-  photoGrid:   { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  photoGrid:   { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   photoWrap:   { width: 76, height: 76 },
-  photo:       { width: '100%', height: '100%', borderRadius: 12, backgroundColor: '#F1F5F9' },
-  photoRemove: { position: 'absolute', top: -6, right: -6, backgroundColor: '#fff', borderRadius: 10 },
+  photo:       { width: '100%', height: '100%', borderRadius: radius.md, backgroundColor: color.surfaceAlt },
+  photoRemove: { position: 'absolute', top: 4, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: 'rgba(15,23,42,0.65)', alignItems: 'center', justifyContent: 'center' },
 
-  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF7ED', borderRadius: 10, padding: 10 },
-  linkTxt: { flex: 1, fontSize: 13, fontWeight: '600', color: '#0F172A' },
+  chipWrap:      { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  chip:          { height: 34, justifyContent: 'center', paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  chipActive:    { backgroundColor: color.primary, borderColor: color.primary },
+  chipTxt:       { fontSize: 12.5, fontWeight: '600', color: color.textSecondary },
+  chipTxtActive: { color: color.textInverse, fontWeight: '700' },
 
-  actionsWrap: { flexDirection: 'row', gap: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#fff', padding: 16 },
-  actionBtn: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    backgroundColor: SC, borderRadius: 14, paddingVertical: 13,
-  },
-  actionBtnSecondary: { backgroundColor: '#fff', borderWidth: 1.5, borderColor: SC },
-  actionTxt:          { fontSize: 13, fontWeight: '800', color: '#fff' },
-  actionTxtSecondary: { color: SC },
-
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 28 },
-  sheetTitle: { fontSize: 18, fontWeight: '900', color: '#0F172A', marginBottom: 14 },
-  sheetText:  { fontSize: 13, color: '#64748B', lineHeight: 19, marginBottom: 14 },
-  label: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 6 },
-  input: {
-    backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1.5, borderColor: '#E2E8F0',
-    paddingHorizontal: 12, paddingVertical: 11, fontSize: 14, color: '#0F172A',
-  },
-  textarea: { minHeight: 72, paddingTop: 11 },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E2E8F0' },
-  chipActive:    { backgroundColor: SC + '15', borderColor: SC },
-  chipTxt:       { fontSize: 12, fontWeight: '600', color: '#475569' },
-  chipTxtActive: { color: SC, fontWeight: '700' },
-  submitBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: SC, borderRadius: 14, paddingVertical: 14 },
-  submitTxt: { fontSize: 15, fontWeight: '800', color: '#fff' },
+  backdrop:     { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
+  sheet:        { backgroundColor: color.surface, borderTopLeftRadius: radius.lg + 4, borderTopRightRadius: radius.lg + 4, maxHeight: '90%' },
+  sheetBody:    { padding: space.lg, paddingBottom: space.xxl + 8, gap: space.md },
+  grip:         { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: space.sm },
+  sheetMsg:     { fontSize: 13, lineHeight: 19, color: color.textMuted, marginTop: -space.xs },
+  sheetActions: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
 });

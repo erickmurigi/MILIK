@@ -1,18 +1,13 @@
 import { Stack } from 'expo-router';
+import { stackScreenOptions } from '../../../constants/theme';
 import { useSaleSettings } from '../../../hooks/useSaleSettings';
-import { SC } from '../../../utils/sales';
 
 export default function SalesLayout() {
   // Screen titles use the company's own words (Deal / Buyer / Listing can be renamed on the web)
   const { terms: T } = useSaleSettings();
   return (
     <Stack
-      screenOptions={{
-        headerStyle:      { backgroundColor: SC },
-        headerTintColor:  '#fff',
-        headerTitleStyle: { fontWeight: '800', fontSize: 16 },
-        headerBackTitle:  '',
-      }}
+      screenOptions={stackScreenOptions}
     >
       <Stack.Screen name="index"          options={{ title: T.saleModule }} />
       <Stack.Screen name="leads/index"    options={{ title: T.saleLeads }} />

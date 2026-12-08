@@ -1,88 +1,69 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  Alert, RefreshControl, ActivityIndicator,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, ScrollView, Alert, RefreshControl, Pressable, StyleSheet } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import ListErrorState from '../../../../components/ui/ListErrorState';
-import { apiError } from '../../../../utils/pmsFormat';
+import {
+  Screen, SummaryHeader, Section, ActionBar, Button, ErrorState, Notice, StatusPill, theme, tones,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
+import { useApprovals } from '../../../../hooks/useApprovals';
+import { apiError, fmtDate, fmtKES } from '../../../../utils/pmsFormat';
 
-const AC  = '#064E3B';
-const ACL = '#ECFDF5';
-
-const fmt = (n: number) =>
-  `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+type Person = { _id?: string; surname?: string; otherNames?: string } | null;
+type Acct = { _id: string; name: string; code?: string };
 
 type JournalLine = {
   _id?: string;
-  account?: { _id: string; name: string; code?: string } | string;
+  account?: Acct | string;
   description?: string;
-  debit:  number;
+  debit: number;
   credit: number;
 };
 
 type Journal = {
   _id: string;
+  journalNo?: string;
   reference?: string;
   narration: string;
   date: string;
-  status: string;
-  totalDebit: number;
-  totalCredit: number;
+  status: 'draft' | 'posted' | 'reversed' | string;
+  approvalStatus?: 'not_required' | 'pending_review' | 'reviewed' | 'approved' | 'rejected' | string;
+  amount?: number;
   createdAt: string;
-  createdBy?: { name?: string };
-  approvedBy?: { name?: string };
+  createdBy?: Person | string;
+  postedBy?: Person;
+  reversedBy?: Person;
   lines?: JournalLine[];
-  reversalOf?: string;
+  debitAccount?: Acct | null;
+  creditAccount?: Acct | null;
 };
 
-const STATUS_CFG: Record<string, { bg: string; color: string; label: string }> = {
-  draft:           { bg: '#F1F5F9', color: '#64748B', label: 'Draft'          },
-  pending_review:  { bg: '#FEF3C7', color: '#D97706', label: 'Pending Review' },
-  reviewed:        { bg: '#DBEAFE', color: '#1D4ED8', label: 'Reviewed'       },
-  approved:        { bg: '#EDE9FE', color: '#7C3AED', label: 'Approved'       },
-  posted:          { bg: '#D1FAE5', color: '#065F46', label: 'Posted'         },
-  reversed:        { bg: '#FEE2E2', color: '#DC2626', label: 'Reversed'       },
+const personName = (p?: Person | string) => (p && typeof p === 'object' ? [p.otherNames, p.surname].filter(Boolean).join(' ') : '');
+
+// Posting state (status) and approval workflow (approvalStatus) are separate fields on the server.
+const POSTING: Record<string, { tone: Tone; label: string }> = {
+  draft: { tone: 'neutral', label: 'Draft' },
+  posted: { tone: 'success', label: 'Posted' },
+  reversed: { tone: 'danger', label: 'Reversed' },
 };
-
-type Action = { label: string; icon: string; endpoint: string; color: string; body?: object; confirm?: string };
-
-function getActions(status: string): Action[] {
-  switch (status) {
-    case 'draft':          return [
-      { label: 'Submit for Review', icon: 'send-outline',     endpoint: 'submit',  color: '#D97706', confirm: 'Submit this journal for review?' },
-      { label: 'Post Directly',     icon: 'checkmark-circle-outline', endpoint: 'post', color: AC, confirm: 'Post this journal directly to the ledger?' },
-    ];
-    case 'pending_review': return [
-      { label: 'Approve',  icon: 'checkmark-circle-outline', endpoint: 'approve', color: AC        },
-      { label: 'Reject',   icon: 'close-circle-outline',     endpoint: 'reject',  color: '#DC2626', confirm: 'Reject this journal?' },
-    ];
-    case 'reviewed':       return [
-      { label: 'Approve',  icon: 'checkmark-circle-outline', endpoint: 'approve', color: AC         },
-    ];
-    case 'approved':       return [
-      { label: 'Post to Ledger', icon: 'layers-outline', endpoint: 'post', color: AC, confirm: 'Post this journal to the ledger?' },
-    ];
-    case 'posted':         return [
-      { label: 'Reverse', icon: 'refresh-outline', endpoint: 'reverse', color: '#DC2626', confirm: 'Create a reversal entry for this journal?' },
-    ];
-    default: return [];
-  }
-}
+const APPROVAL: Record<string, { tone: Tone; label: string }> = {
+  pending_review: { tone: 'warning', label: 'Awaiting review' },
+  reviewed: { tone: 'info', label: 'Reviewed' },
+  approved: { tone: 'brand', label: 'Approved' },
+  rejected: { tone: 'danger', label: 'Rejected' },
+};
 
 export default function JournalDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { can, selfBlock, requireJournalApproval } = useApprovals();
 
-  const [journal,    setJournal]    = useState<Journal | null>(null);
-  const [loading,    setLoading]    = useState(true);
+  const [journal, setJournal] = useState<Journal | null>(null);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [acting,     setActing]     = useState(false);
-  const [error,      setError]      = useState<string | null>(null);
+  const [acting, setActing] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (isRefresh = false) => {
     isRefresh ? setRefreshing(true) : setLoading(true);
@@ -92,191 +73,194 @@ export default function JournalDetailScreen() {
       setError(null);
     } catch (err) {
       setError(apiError(err, 'Could not load this journal entry.'));
-    }
-    finally { setLoading(false); setRefreshing(false); }
+    } finally { setLoading(false); setRefreshing(false); }
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
 
-  const doAction = (action: Action) => {
-    const proceed = async () => {
-      setActing(true);
+  const run = (endpoint: string, label: string, confirm?: string, destructive?: boolean) => {
+    const go = async () => {
+      setActing(endpoint);
       try {
-        await api.post(`/journals/${id}/${action.endpoint}`, action.body ?? {});
+        await api.post(`/journals/${id}/${endpoint}`, {});
         await load(true);
-      } catch (err: any) {
-        Alert.alert('Error', err?.response?.data?.message ?? 'Action failed.');
-      } finally { setActing(false); }
+      } catch (err) {
+        Alert.alert('Not done', apiError(err, `Could not ${label.toLowerCase()} this journal.`));
+      } finally { setActing(null); }
     };
-    if (action.confirm) {
-      Alert.alert('Confirm', action.confirm, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Confirm', onPress: proceed },
-      ]);
-    } else proceed();
+    if (!confirm) return go();
+    Alert.alert(label, confirm, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: label, style: destructive ? 'destructive' : 'default', onPress: go },
+    ]);
   };
 
   if (loading) return <MilikLoader fullscreen />;
   if (!journal) return (
-    <>
-      <Stack.Screen options={{ title: 'Journal Entry' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <ListErrorState message={error ?? 'Journal entry not found'} onRetry={() => load()} />
-      </SafeAreaView>
-    </>
+    <Screen><ErrorState message={error ?? 'Journal entry not found'} onRetry={() => load()} /></Screen>
   );
 
-  const sc      = STATUS_CFG[journal.status] ?? STATUS_CFG.draft;
-  const actions = getActions(journal.status);
-  const lines   = journal.lines ?? [];
+  // Older single-pair journals carry debit/credit accounts instead of lines.
+  const amount = Number(journal.amount ?? 0);
+  const lines: JournalLine[] = journal.lines?.length
+    ? journal.lines
+    : [
+        journal.debitAccount ? { account: journal.debitAccount, debit: amount, credit: 0 } : null,
+        journal.creditAccount ? { account: journal.creditAccount, debit: 0, credit: amount } : null,
+      ].filter(Boolean) as JournalLine[];
+  const totalDr = lines.reduce((t, l) => t + Number(l.debit || 0), 0);
+  const totalCr = lines.reduce((t, l) => t + Number(l.credit || 0), 0);
+
+  const posting = POSTING[journal.status] ?? POSTING.draft;
+  const appr = journal.approvalStatus && APPROVAL[journal.approvalStatus];
+  const isDraft = journal.status === 'draft';
+  const state = journal.approvalStatus || 'not_required';
+
+  // Rights, as the server checks them.
+  const canUpdate = can('journals', 'update', 'accounts');
+  const canProcess = can('journals', 'process', 'accounts');
+  const canApprove = can('journals', 'approve', 'accounts');
+  const canReverse = can('journals', 'reverse', 'accounts');
+  const maker = selfBlock(journal.createdBy, 'journal entry');
+  const approveReason = !canApprove ? "You don't have the right to approve journals." : maker;
+
+  let note = '';
+  let actions: React.ReactNode = null;
+  if (isDraft && (state === 'not_required' || state === 'rejected')) {
+    const postBlocked = state === 'rejected'
+      ? 'This journal was rejected. Edit it on the web and submit it for review again.'
+      : requireJournalApproval ? 'Journals must be approved before posting. Submit it for review.' : '';
+    note = !canUpdate && !canProcess ? "You don't have the right to submit or post journals." : postBlocked;
+    actions = (
+      <>
+        {canUpdate && state !== 'rejected' ? (
+          <Button title="Submit for review" icon="send-outline" variant="outline" flex loading={acting === 'submit'}
+            onPress={() => run('submit', 'Submit', 'Send this journal for review and approval?')} />
+        ) : null}
+        {canProcess && !postBlocked ? (
+          <Button title="Post" icon="checkmark-done" flex loading={acting === 'post'}
+            onPress={() => run('post', 'Post', 'Post this journal to the ledger? This updates account balances.')} />
+        ) : null}
+      </>
+    );
+  } else if (isDraft && (state === 'pending_review' || state === 'reviewed')) {
+    note = approveReason || 'Waiting for approval before it can be posted.';
+    actions = canApprove ? (
+      <>
+        <Button title="Reject" icon="close" variant="danger" flex loading={acting === 'reject'}
+          onPress={() => run('reject', 'Reject', 'Reject this journal? The preparer will need to correct and resubmit it.', true)} />
+        <Button title="Approve" icon="checkmark" variant="approve" flex disabled={!!maker} loading={acting === 'approve'}
+          onPress={() => run('approve', 'Approve', 'Approve this journal for posting?')} />
+      </>
+    ) : null;
+  } else if (isDraft && state === 'approved') {
+    note = canProcess ? '' : "Approved. You don't have the right to post journals.";
+    actions = canProcess ? (
+      <Button title="Post to ledger" icon="checkmark-done" flex loading={acting === 'post'}
+        onPress={() => run('post', 'Post', 'Post this approved journal to the ledger?')} />
+    ) : null;
+  } else if (journal.status === 'posted' && canReverse) {
+    actions = (
+      <Button title="Reverse" icon="arrow-undo-outline" variant="danger" flex loading={acting === 'reverse'}
+        onPress={() => run('reverse', 'Reverse', 'Create a reversing entry for this journal?', true)} />
+    );
+  }
+
+  const title = journal.journalNo || journal.reference || 'Journal entry';
 
   return (
     <>
-      <Stack.Screen options={{ title: journal.reference ? `JV · ${journal.reference}` : 'Journal Entry' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Stack.Screen options={{ title }} />
+      <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={AC} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={theme.color.primary} />}
           showsVerticalScrollIndicator={false}
         >
-          {/* Header card */}
-          <View style={styles.heroCard}>
-            <View style={styles.heroTop}>
-              <View style={{ flex: 1 }}>
-                {journal.reference ? <Text style={styles.refTxt}>{journal.reference}</Text> : null}
-                <Text style={styles.narration}>{journal.narration}</Text>
-              </View>
-              <View style={[styles.statusPill, { backgroundColor: sc.bg }]}>
-                <Text style={[styles.statusTxt, { color: sc.color }]}>{sc.label}</Text>
-              </View>
-            </View>
-            <View style={styles.heroDivider} />
-            <View style={styles.heroMeta}>
-              <View style={styles.metaItem}>
-                <Text style={styles.metaLabel}>DATE</Text>
-                <Text style={styles.metaValue}>{fmtDate(journal.date)}</Text>
-              </View>
-              <View style={styles.metaItem}>
-                <Text style={styles.metaLabel}>BY</Text>
-                <Text style={styles.metaValue}>{journal.createdBy?.name ?? '—'}</Text>
-              </View>
-              <View style={styles.metaItem}>
-                <Text style={styles.metaLabel}>AMOUNT</Text>
-                <Text style={[styles.metaValue, { color: AC, fontWeight: '900' }]}>{fmt(journal.totalDebit)}</Text>
-              </View>
-            </View>
-          </View>
+          <SummaryHeader
+            overline={[journal.journalNo, journal.reference].filter(Boolean).join(' · ') || undefined}
+            title={journal.narration || 'Journal entry'}
+            status={posting.label}
+            statusTone={posting.tone}
+            amount={fmtKES(totalDr || amount)}
+            meta={[
+              { icon: 'calendar-outline', text: fmtDate(journal.date) },
+              { icon: 'person-outline', text: personName(journal.createdBy) || null },
+            ]}
+          />
 
-          {/* Lines */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>JOURNAL LINES ({lines.length})</Text>
-            <View style={styles.linesHead}>
-              <Text style={[styles.colHdr, { flex: 2 }]}>Account</Text>
-              <Text style={[styles.colHdr, { width: 90, textAlign: 'right' }]}>Debit</Text>
-              <Text style={[styles.colHdr, { width: 90, textAlign: 'right' }]}>Credit</Text>
+          {appr ? (
+            <View style={styles.apprRow}>
+              <Text style={styles.apprLabel}>Approval</Text>
+              <StatusPill label={appr.label} tone={appr.tone} />
+            </View>
+          ) : null}
+
+          {requireJournalApproval && isDraft && state === 'not_required' ? (
+            <Notice tone="warning" text="Your company requires journals to be approved before posting." />
+          ) : null}
+
+          <Section title={`Lines · ${lines.length}`} padded={false}>
+            <View style={styles.thead}>
+              <Text style={[styles.th, { flex: 1 }]}>Account</Text>
+              <Text style={[styles.th, styles.num]}>Debit</Text>
+              <Text style={[styles.th, styles.num]}>Credit</Text>
             </View>
             {lines.map((line, i) => {
               const acct = typeof line.account === 'object' ? line.account : null;
+              const open = acct?._id ? () => router.push(`/accounting/chart-of-accounts/${acct._id}` as any) : undefined;
               return (
-                <View key={line._id ?? i} style={[styles.lineRow, i === lines.length - 1 && { borderBottomWidth: 0 }]}>
-                  <View style={{ flex: 2 }}>
-                    {acct?._id ? (
-                      <TouchableOpacity onPress={() => router.push(`/accounting/chart-of-accounts/${acct._id}` as any)}>
-                        <Text style={[styles.acctName, styles.acctNameLink]} numberOfLines={1}>{acct.name}</Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <Text style={styles.acctName} numberOfLines={1}>{acct?.name ?? '—'}</Text>
-                    )}
-                    {acct?.code ? <Text style={styles.acctCode}>{acct.code}</Text> : null}
-                    {line.description ? <Text style={styles.lineDesc} numberOfLines={1}>{line.description}</Text> : null}
+                <Pressable key={line._id ?? i} onPress={open} disabled={!open}
+                  style={({ pressed }) => [styles.tr, pressed && { backgroundColor: theme.color.pressed }]}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.acct, open && styles.acctLink]} numberOfLines={1}>{acct?.name ?? '—'}</Text>
+                    <Text style={styles.acctSub} numberOfLines={1}>
+                      {[acct?.code, line.description].filter(Boolean).join(' · ')}
+                    </Text>
                   </View>
-                  <Text style={[styles.drAmt, { width: 90 }]}>
-                    {line.debit > 0 ? fmt(line.debit) : ''}
-                  </Text>
-                  <Text style={[styles.crAmt, { width: 90 }]}>
-                    {line.credit > 0 ? fmt(line.credit) : ''}
-                  </Text>
-                </View>
+                  <Text style={[styles.td, styles.num]}>{line.debit > 0 ? fmtKES(line.debit).replace('KES ', '') : ''}</Text>
+                  <Text style={[styles.td, styles.num]}>{line.credit > 0 ? fmtKES(line.credit).replace('KES ', '') : ''}</Text>
+                </Pressable>
               );
             })}
-            {/* Totals */}
-            <View style={styles.totalsRow}>
-              <Text style={[styles.colHdr, { flex: 2 }]}>TOTAL</Text>
-              <Text style={[styles.drTotal, { width: 90 }]}>{fmt(journal.totalDebit)}</Text>
-              <Text style={[styles.crTotal, { width: 90 }]}>{fmt(journal.totalCredit)}</Text>
+            <View style={styles.tfoot}>
+              <Text style={[styles.tfLabel, { flex: 1 }]}>Total</Text>
+              <Text style={[styles.tfTotal, styles.num]}>{fmtKES(totalDr).replace('KES ', '')}</Text>
+              <Text style={[styles.tfTotal, styles.num]}>{fmtKES(totalCr).replace('KES ', '')}</Text>
             </View>
-          </View>
+          </Section>
 
-          {/* Actions */}
-          {actions.length > 0 && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>ACTIONS</Text>
-              {acting ? (
-                <ActivityIndicator color={AC} style={{ paddingVertical: 16 }} />
-              ) : (
-                <View style={styles.actionsRow}>
-                  {actions.map(a => (
-                    <TouchableOpacity
-                      key={a.label}
-                      style={[styles.actionBtn, { borderColor: a.color }]}
-                      onPress={() => doAction(a)}
-                    >
-                      <Ionicons name={a.icon as any} size={18} color={a.color} />
-                      <Text style={[styles.actionBtnTxt, { color: a.color }]}>{a.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
-            </View>
-          )}
+          {personName(journal.postedBy) || personName(journal.reversedBy) ? (
+            <Section title="History">
+              <View style={{ paddingVertical: theme.space.sm, gap: 6 }}>
+                {personName(journal.postedBy) ? <Text style={styles.hist}>Posted by {personName(journal.postedBy)}</Text> : null}
+                {personName(journal.reversedBy) ? <Text style={[styles.hist, { color: tones.danger.fg }]}>Reversed by {personName(journal.reversedBy)}</Text> : null}
+              </View>
+            </Section>
+          ) : null}
         </ScrollView>
-      </SafeAreaView>
+
+        <ActionBar note={note || undefined}>{actions}</ActionBar>
+      </Screen>
     </>
   );
 }
 
-function fmtDate(d: string) {
-  return new Date(d).toLocaleDateString('en-KE', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:      { flex: 1, backgroundColor: '#F0FDF4' },
-  centered:  { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  emptyTxt:  { fontSize: 15, color: '#94A3B8' },
-  scroll:    { padding: 16, gap: 12, paddingBottom: 48 },
-
-  heroCard:   { backgroundColor: AC, borderRadius: 18, padding: 16, gap: 12 },
-  heroTop:    { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  refTxt:     { fontSize: 11, fontWeight: '700', color: 'rgba(255,255,255,0.55)', letterSpacing: 0.5, marginBottom: 2 },
-  narration:  { fontSize: 16, fontWeight: '700', color: '#fff' },
-  statusPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
-  statusTxt:  { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-  heroDivider:{ height: 1, backgroundColor: 'rgba(255,255,255,0.1)' },
-  heroMeta:   { flexDirection: 'row' },
-  metaItem:   { flex: 1, gap: 3 },
-  metaLabel:  { fontSize: 9, color: 'rgba(255,255,255,0.5)', fontWeight: '700', letterSpacing: 0.6 },
-  metaValue:  { fontSize: 13, color: '#fff', fontWeight: '600' },
-
-  card:       { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14 },
-  cardTitle:  { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: '#94A3B8', marginBottom: 10 },
-
-  linesHead:  { flexDirection: 'row', paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
-  colHdr:     { fontSize: 9, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.6 },
-  lineRow:    { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F8FAFC', gap: 4 },
-  acctName:   { fontSize: 13, fontWeight: '600', color: '#0F172A' },
-  acctNameLink: { color: AC, fontWeight: '700', textDecorationLine: 'underline' },
-  acctCode:   { fontSize: 10, color: '#94A3B8', marginTop: 1 },
-  lineDesc:   { fontSize: 11, color: '#64748B', marginTop: 2 },
-  drAmt:      { fontSize: 12, fontWeight: '700', color: '#1D4ED8', textAlign: 'right' },
-  crAmt:      { fontSize: 12, fontWeight: '700', color: '#7C3AED', textAlign: 'right' },
-  totalsRow:  { flexDirection: 'row', paddingTop: 10, marginTop: 4, borderTopWidth: 1.5, borderTopColor: '#E2E8F0' },
-  drTotal:    { fontSize: 13, fontWeight: '900', color: '#1D4ED8', textAlign: 'right' },
-  crTotal:    { fontSize: 13, fontWeight: '900', color: '#7C3AED', textAlign: 'right' },
-
-  actionsRow: { gap: 10 },
-  actionBtn:  {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    borderRadius: 12, paddingVertical: 13, borderWidth: 1.5, backgroundColor: '#fff',
-  },
-  actionBtnTxt: { fontSize: 14, fontWeight: '700' },
+  scroll:    { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  apprRow:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.xs },
+  apprLabel: { fontSize: 13, color: color.textMuted, fontWeight: '600' },
+  thead:     { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: 8, backgroundColor: color.primary },
+  th:        { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: '#fff' },
+  num:       { width: 92, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  tr:        { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider, backgroundColor: color.surface },
+  acct:      { fontSize: 13.5, fontWeight: '600', color: color.text },
+  acctLink:  { color: color.primary },
+  acctSub:   { fontSize: 11.5, color: color.textMuted, marginTop: 1 },
+  td:        { fontSize: 13, color: color.text },
+  tfoot:     { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: 10, backgroundColor: color.surfaceAlt },
+  tfLabel:   { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: color.textSecondary },
+  tfTotal:   { fontSize: 13, fontWeight: '800', color: color.text },
+  hist:      { fontSize: 13, color: color.textSecondary },
 });

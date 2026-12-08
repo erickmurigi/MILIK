@@ -15,6 +15,7 @@ import { useTerms } from "../../hooks/useTerm";
 import { printTabularList } from "../../utils/printKit";
 import { POPUP_BLOCKED, money, shortDate } from "./salePrint";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const firstOfMonthIso = () => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); };
@@ -96,6 +97,7 @@ const SaleOwnerStatements = () => {
   const [statementId, setStatementId] = useTabState("/sale/owner-statements:statementId", "");
   const [generating, setGenerating] = useState(false);
   const [approving, setApproving] = useState(false);
+  const approvalBlock = useApprovalGuard(); // maker-checker: whoever generated the draft can't approve it
   const [discarding, setDiscarding] = useState(false);
   const [reversing, setReversing] = useState(false);
 
@@ -259,7 +261,7 @@ const SaleOwnerStatements = () => {
                 {statement.status === "draft" ? (
                   <>
                     <button type="button" onClick={handleDiscard} disabled={discarding} className="inline-flex h-7 items-center gap-1 border border-red-200 bg-red-50 px-2.5 text-xs font-bold text-red-600 hover:bg-red-100 disabled:opacity-60"><FaTrash size={9} /> Discard</button>
-                    <button type="button" onClick={handleApprove} disabled={approving} className="inline-flex h-7 items-center gap-1 bg-[#0B3B2E] px-2.5 text-xs font-bold text-white hover:bg-[#0A3127] disabled:opacity-60"><FaCheckCircle size={9} /> Approve</button>
+                    <button type="button" onClick={handleApprove} disabled={approving || !!approvalBlock(statement.createdBy, "owner statement")} title={approvalBlock(statement.createdBy, "owner statement") || undefined} className="inline-flex h-7 items-center gap-1 bg-[#0B3B2E] px-2.5 text-xs font-bold text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60"><FaCheckCircle size={9} /> Approve</button>
                   </>
                 ) : (
                   <button type="button" onClick={handleReverse} disabled={reversing} className="inline-flex h-7 items-center gap-1 border border-red-200 bg-red-50 px-2.5 text-xs font-bold text-red-600 hover:bg-red-100 disabled:opacity-60"><FaUndo size={9} /> Reverse</button>

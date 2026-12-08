@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  RefreshControl, ScrollView,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
-import { ErrorBanner, ErrorState } from '../../../../components/ui/PmsStates';
+import DropdownFilter from '../../../../components/ui/DropdownFilter';
+import { ErrorBanner } from '../../../../components/ui/PmsStates';
+import {
+  Screen, SearchBar, StatStrip, ListRow, RowSeparator, EmptyState, ErrorState, listStyles, theme,
+} from '../../../../components/milik';
+import type { Tone } from '../../../../components/milik';
 import { apiError, fmtDate, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
 
 // Same source as the web "Arrears Aged Analysis" report: GET /financial-reports/ar-aging.
@@ -55,10 +53,37 @@ type BucketFilter = 'all' | BucketKey;
 
 const emptyBuckets = (): Record<BucketKey, number> => ({ current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90plus: 0 });
 
-const severityColor = (days: number) =>
-  days > 90 ? '#991B1B' : days > 60 ? Colors.danger : days > 30 ? Colors.warning : days > 0 ? '#CA8A04' : Colors.textMuted;
+const severityTone = (days: number): Tone => (days > 60 ? 'danger' : days > 0 ? 'warning' : 'neutral');
 
-const avatarInitial = (name: string) => name?.trim()?.charAt(0)?.toUpperCase() ?? '?';
+/** Selectable aging buckets, each showing its total (local; candidate for the shared kit). */
+function AgingTabs({ items, value, onChange }: {
+  items: { key: BucketFilter; label: string; amount?: number }[]; value: BucketFilter; onChange: (k: BucketFilter) => void;
+}) {
+  return (
+    <View style={styles.agingWrap}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.aging}>
+        {items.map(b => {
+          const active = b.key === value;
+          return (
+            <Pressable
+              key={b.key}
+              onPress={() => onChange(b.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              style={({ pressed }) => [styles.agingCell, pressed && styles.agingPressed]}
+            >
+              <Text style={[styles.agingLabel, active && styles.agingLabelActive]}>{b.label}</Text>
+              {typeof b.amount === 'number' ? (
+                <Text style={[styles.agingAmt, active && styles.agingAmtActive]}>{fmtMoney(b.amount)}</Text>
+              ) : null}
+              <View style={[styles.agingBar, active && styles.agingBarActive]} />
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
 
 export default function DelinquencyScreen() {
   const router = useRouter();
@@ -71,26 +96,23 @@ export default function DelinquencyScreen() {
   const reqRef = useRef(0);
 
   // Property / zone narrowing (mutually exclusive — picking one clears the other)
-  const [properties,      setProperties]      = useState<DropdownItem[]>([]);
+  const [properties,      setProperties]      = useState<{ key: string; label: string }[]>([]);
   const [propFilterId,    setPropFilterId]    = useState('');
-  const [propFilterLabel, setPropFilterLabel] = useState('');
-  const [propFilterOpen,  setPropFilterOpen]  = useState(false);
-  const [zones,           setZones]           = useState<DropdownItem[]>([]);
+  const [zones,           setZones]           = useState<{ key: string; label: string }[]>([]);
   const [zoneFilter,      setZoneFilter]      = useState('');
-  const [zoneFilterOpen,  setZoneFilterOpen]  = useState(false);
 
   useEffect(() => {
     api.get('/properties', { params: { limit: 500 } })
       .then(({ data }) =>
-        setProperties((data.data ?? []).map((p: { _id: string; propertyName?: string; propertyCode?: string }) => ({
-          _id: p._id, label: p.propertyName ?? '', sublabel: p.propertyCode,
+        setProperties((data.data ?? []).map((p: { _id: string; propertyName?: string }) => ({
+          key: p._id, label: p.propertyName ?? '',
         })))
       )
       .catch(() => {});
     api.get('/zones', { params: { limit: 200, isActive: 'true' } })
       .then(({ data }) =>
-        setZones((data.zones ?? []).map((z: { _id: string; name: string; code?: string }) => ({
-          _id: z.name, label: z.name, sublabel: z.code,
+        setZones((data.zones ?? []).map((z: { _id: string; name: string }) => ({
+          key: z.name, label: z.name,
         })))
       )
       .catch(() => {});
@@ -157,114 +179,51 @@ export default function DelinquencyScreen() {
     return rows;
   }, [groups, bucket, search]);
 
+  const propertyOptions = useMemo(() => [{ key: '', label: 'All properties' }, ...properties], [properties]);
+  const zoneOptions = useMemo(() => [{ key: '', label: 'All zones' }, ...zones], [zones]);
+  // Property and zone are mutually exclusive — picking one clears the other.
+  const pickProperty = (k: string) => { setPropFilterId(k); if (k) setZoneFilter(''); };
+  const pickZone = (k: string) => { setZoneFilter(k); if (k) setPropFilterId(''); };
+
   const shownTotal = useMemo(() => visible.reduce((s, r) => s + r.shown, 0), [visible]);
 
   const renderItem = ({ item }: { item: { g: TenantGroup; shown: number } }) => {
     const { g, shown } = item;
-    const unitStr = [g.unit, g.property].filter(Boolean).join(' · ');
     const days = g.maxDays;
     return (
-      <TouchableOpacity
-        style={styles.card}
-        onPress={() => g.tenantId && router.push(`/pms/tenants/${g.tenantId}` as any)}
-        activeOpacity={g.tenantId ? 0.75 : 1}
-      >
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{avatarInitial(g.name)}</Text>
-        </View>
-
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.name} numberOfLines={1}>{g.name}</Text>
-          {unitStr ? <Text style={styles.meta} numberOfLines={1}>{unitStr}</Text> : null}
-          <Text style={[styles.meta, { color: severityColor(days), fontWeight: '700' }]}>
-            {g.invoices} open {g.invoices === 1 ? 'item' : 'items'} · {days > 0 ? `oldest ${days}d overdue` : 'due today'}
-          </Text>
-        </View>
-
-        <Text style={styles.balance}>KES {fmtMoney(shown)}</Text>
-      </TouchableOpacity>
+      <ListRow
+        title={g.name}
+        subtitle={[g.unit, g.property].filter(Boolean).join(' · ') || null}
+        meta={`${g.invoices} open ${g.invoices === 1 ? 'item' : 'items'}`}
+        amount={`KES ${fmtMoney(shown)}`}
+        statusLabel={days > 0 ? `${days}d overdue` : 'Due today'}
+        statusTone={severityTone(days)}
+        onPress={g.tenantId ? () => router.push(`/pms/tenants/${g.tenantId}` as any) : undefined}
+      />
     );
   };
 
+  const agingItems = ([{ key: 'all', label: 'All' }, ...BUCKETS] as { key: BucketFilter; label: string }[]).map(b => ({
+    ...b,
+    amount: report ? (b.key === 'all' ? report.totals.total : report.totals[b.key]) : undefined,
+  }));
+  const filtered = !!(search || bucket !== 'all');
+
   return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <View style={styles.banner}>
-        <View>
-          <Text style={styles.bannerLabel}>TOTAL ARREARS</Text>
-          <Text style={styles.bannerValue}>KES {fmtMoney(shownTotal)}</Text>
-        </View>
-        <View style={{ alignItems: 'flex-end' }}>
-          <Text style={styles.bannerLabel}>TENANTS</Text>
-          <Text style={styles.bannerValue}>{visible.length}</Text>
-        </View>
+    <Screen>
+      <SearchBar value={search} onChangeText={setSearch} placeholder="Tenant, unit or property" />
+      <View style={styles.toolbar}>
+        <DropdownFilter title="Property" value={propFilterId} options={propertyOptions} onChange={pickProperty} style={styles.toolbarFilter} />
+        <DropdownFilter title="Zone" value={zoneFilter} options={zoneOptions} onChange={pickZone} style={styles.toolbarFilter} />
       </View>
-      {report?.asOf ? (
-        <Text style={styles.asOf}>As of {fmtDate(report.asOf)}</Text>
-      ) : null}
-
-      <View style={styles.searchRow}>
-        <View style={styles.searchBox}>
-          <Ionicons name="search-outline" size={16} color={Colors.textMuted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search tenant, unit or property..."
-            placeholderTextColor={Colors.textMuted}
-            value={search}
-            onChangeText={setSearch}
-            returnKeyType="search"
-            autoCorrect={false}
-          />
-          {search ? (
-            <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-              <Ionicons name="close-circle" size={16} color={Colors.textMuted} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      </View>
-
-      <View style={styles.filtersRow}>
-        <View style={{ flex: 1, zIndex: 20 }}>
-          <Dropdown
-            label="" placeholder="All properties"
-            selectedId={propFilterId} selectedLabel={propFilterLabel}
-            items={properties}
-            open={propFilterOpen}
-            onToggle={() => { setPropFilterOpen(o => !o); setZoneFilterOpen(false); }}
-            onSelect={item => { setPropFilterId(item._id); setPropFilterLabel(item.label); setZoneFilter(''); setPropFilterOpen(false); }}
-            onClear={() => { setPropFilterId(''); setPropFilterLabel(''); }}
-          />
-        </View>
-        <View style={{ flex: 1, zIndex: 20 }}>
-          <Dropdown
-            label="" placeholder="All zones"
-            selectedId={zoneFilter} selectedLabel={zoneFilter}
-            items={zones}
-            open={zoneFilterOpen}
-            onToggle={() => { setZoneFilterOpen(o => !o); setPropFilterOpen(false); }}
-            onSelect={item => { setZoneFilter(item._id); setPropFilterId(''); setPropFilterLabel(''); setZoneFilterOpen(false); }}
-            onClear={() => setZoneFilter('')}
-          />
-        </View>
-      </View>
-
-      <View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-          {([{ key: 'all', label: 'All' }, ...BUCKETS] as { key: BucketFilter; label: string }[]).map(b => (
-            <TouchableOpacity
-              key={b.key}
-              style={[styles.chip, bucket === b.key && styles.chipActive]}
-              onPress={() => setBucket(b.key)}
-            >
-              <Text style={[styles.chipText, bucket === b.key && styles.chipTextActive]}>{b.label}</Text>
-              {report ? (
-                <Text style={[styles.chipAmt, bucket === b.key && styles.chipTextActive]}>
-                  {fmtMoney(b.key === 'all' ? report.totals.total : report.totals[b.key])}
-                </Text>
-              ) : null}
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
+      <StatStrip
+        items={[
+          { label: 'Total arrears', value: `KES ${fmtMoney(shownTotal)}`, tone: shownTotal > 0 ? 'danger' : undefined },
+          { label: 'Tenants', value: String(visible.length) },
+          ...(report?.asOf ? [{ label: 'As of', value: fmtDate(report.asOf) }] : []),
+        ]}
+      />
+      <AgingTabs items={agingItems} value={bucket} onChange={setBucket} />
 
       {loading ? (
         <MilikLoader fullscreen />
@@ -275,78 +234,39 @@ export default function DelinquencyScreen() {
           data={visible}
           keyExtractor={item => item.g.key}
           renderItem={renderItem}
-          contentContainerStyle={styles.list}
+          ItemSeparatorComponent={RowSeparator}
+          contentContainerStyle={listStyles.contentNoFab}
+          keyboardShouldPersistTaps="handled"
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={Colors.primary} />
+            <RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />
           }
           ListHeaderComponent={error ? <ErrorBanner message={error} onRetry={() => load('refresh')} /> : null}
           ListEmptyComponent={
-            <View style={styles.centered}>
-              <Ionicons name="checkmark-circle-outline" size={56} color={Colors.success} />
-              <Text style={styles.emptyTitle}>{search || bucket !== 'all' ? 'No matches' : 'All Clear'}</Text>
-              <Text style={styles.emptyText}>
-                {search || bucket !== 'all' ? 'No tenants match the current filters' : 'No tenants with outstanding balances'}
-              </Text>
-            </View>
+            <EmptyState
+              icon={filtered ? 'search-outline' : 'checkmark-circle-outline'}
+              title={filtered ? 'No matches' : 'All clear'}
+              message={filtered ? 'No tenants match the current filters.' : 'No tenants with outstanding balances.'}
+            />
           }
         />
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:    { flex: 1, backgroundColor: Colors.background },
-  centered:{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingTop: 60 },
-  emptyTitle:{ fontSize: 17, fontWeight: '700', color: Colors.text },
-  emptyText: { fontSize: 13, color: Colors.textMuted, textAlign: 'center' },
-  list:    { paddingBottom: 40 },
+  toolbar:       { flexDirection: 'row', gap: space.sm, paddingHorizontal: space.lg, paddingBottom: space.sm, backgroundColor: color.surface },
+  toolbarFilter: { flex: 1, height: 40 },
 
-  banner: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 20, paddingVertical: 16,
-  },
-  bannerLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 0.8, color: 'rgba(255,255,255,0.6)' },
-  bannerValue: { fontSize: 22, fontWeight: '900', color: Colors.white },
-  asOf:        { fontSize: 11, color: Colors.textMuted, paddingHorizontal: 20, paddingTop: 8 },
-
-  searchRow: { paddingHorizontal: 16, paddingVertical: 10 },
-  searchBox: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.white, borderRadius: 12,
-    borderWidth: 1, borderColor: Colors.border,
-    paddingHorizontal: 12, height: 42,
-  },
-  searchInput: { flex: 1, fontSize: 14, color: Colors.text },
-
-  filtersRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingBottom: 10 },
-
-  chips: { paddingHorizontal: 16, paddingBottom: 10, gap: 6 },
-  chip: {
-    paddingHorizontal: 12, paddingVertical: 6, alignItems: 'center',
-    borderRadius: 14, backgroundColor: Colors.white,
-    borderWidth: 1, borderColor: Colors.border,
-  },
-  chipActive:     { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  chipText:       { fontSize: 11, fontWeight: '700', color: Colors.textSecondary },
-  chipTextActive: { color: Colors.white },
-  chipAmt:        { fontSize: 10, color: Colors.textMuted, marginTop: 1 },
-
-  card: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    marginHorizontal: 16, marginBottom: 8,
-    backgroundColor: Colors.white, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.border,
-    padding: 14,
-  },
-  avatar: {
-    width: 42, height: 42, borderRadius: 21,
-    backgroundColor: Colors.dangerLight,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  avatarText: { fontSize: 18, fontWeight: '800', color: Colors.danger },
-  name:       { fontSize: 14, fontWeight: '700', color: Colors.text },
-  meta:       { fontSize: 11, color: Colors.textMuted },
-  balance:    { fontSize: 15, fontWeight: '800', color: Colors.danger },
+  agingWrap:        { backgroundColor: color.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border },
+  aging:            { paddingHorizontal: space.sm },
+  agingCell:        { paddingHorizontal: space.md, paddingTop: 10, minWidth: 72 },
+  agingPressed:     { backgroundColor: color.pressed },
+  agingLabel:       { fontSize: 12, fontWeight: '600', color: color.textMuted },
+  agingLabelActive: { color: color.primary, fontWeight: '800' },
+  agingAmt:         { fontSize: 12.5, fontWeight: '700', color: color.textSecondary, fontVariant: ['tabular-nums'], marginTop: 2, paddingBottom: 8 },
+  agingAmtActive:   { color: color.text },
+  agingBar:         { height: 2.5, borderRadius: 1, backgroundColor: 'transparent' },
+  agingBarActive:   { backgroundColor: color.accent },
 });

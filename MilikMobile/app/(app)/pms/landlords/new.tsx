@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, Switch, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, ScrollView, Alert, Switch, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { Colors } from '../../../../constants/colors';
 import api from '../../../../services/api';
+import {
+  Screen, Section, TextField, FieldRow, FieldLabel, FormFooter, Button, theme,
+} from '../../../../components/milik';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { Dropdown } from '../../../../components/ui/Dropdown';
 import { apiError } from '../../../../utils/pmsFormat';
@@ -73,7 +72,7 @@ export default function LandlordFormScreen() {
         setAccountName(l.accountName || '');
         setAccountNumber(l.accountNumber || '');
       })
-      .catch((err) => Alert.alert('Could not load landlord', apiError(err, 'Failed to load landlord.')))
+      .catch((err) => Alert.alert('Not loaded', apiError(err, 'Failed to load landlord.')))
       .finally(() => setLoadingExisting(false));
   }, [isEdit, editId]);
 
@@ -109,207 +108,127 @@ export default function LandlordFormScreen() {
       else await api.post('/landlords', payload);
       router.back();
     } catch (err) {
-      Alert.alert('Error', apiError(err, `Failed to ${isEdit ? 'update' : 'create'} landlord.`));
+      Alert.alert('Not saved', apiError(err, `Failed to ${isEdit ? 'update' : 'create'} landlord.`));
     } finally { setSubmitting(false); }
   };
 
   if (loadingExisting) {
     return (
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <Stack.Screen options={{ title: 'Edit Landlord' }} />
         <MilikLoader fullscreen />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   return (
     <>
       <Stack.Screen options={{ title: isEdit ? 'Edit Landlord' : 'New Landlord' }} />
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <Screen>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <Section title="Landlord">
+              <View style={styles.body}>
+                <TextField
+                  label="Landlord name"
+                  required
+                  placeholder="e.g. John Mwangi"
+                  value={landlordName}
+                  onChangeText={setLandlordName}
+                  maxLength={120}
+                />
 
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Landlord Name <Text style={styles.required}>*</Text></Text>
-              <TextInput
-                style={styles.input}
-                placeholder="e.g. John Mwangi"
-                placeholderTextColor={Colors.textMuted}
-                value={landlordName}
-                onChangeText={setLandlordName}
-                maxLength={120}
-              />
-            </View>
+                <Dropdown
+                  label="Landlord type"
+                  selectedId={landlordType}
+                  selectedLabel={landlordTypeLbl}
+                  items={LANDLORD_TYPES}
+                  open={typeOpen}
+                  required
+                  onToggle={() => { setTypeOpen(v => !v); setStatusOpen(false); }}
+                  onSelect={(item) => { setLandlordType(item._id); setLandlordTypeLbl(item.label); setTypeOpen(false); }}
+                />
 
-            <Dropdown
-              label="LANDLORD TYPE"
-              selectedId={landlordType}
-              selectedLabel={landlordTypeLbl}
-              items={LANDLORD_TYPES}
-              open={typeOpen}
-              required
-              onToggle={() => { setTypeOpen(v => !v); setStatusOpen(false); }}
-              onSelect={(item) => { setLandlordType(item._id); setLandlordTypeLbl(item.label); setTypeOpen(false); }}
-            />
-
-            {isEdit ? (
-              <Dropdown
-                label="STATUS"
-                selectedId={status}
-                selectedLabel={statusLbl}
-                items={STATUS_OPTIONS}
-                open={statusOpen}
-                required
-                onToggle={() => { setStatusOpen(v => !v); setTypeOpen(false); }}
-                onSelect={(item) => { setStatus(item._id); setStatusLbl(item.label); setStatusOpen(false); }}
-              />
-            ) : null}
-
-            <View style={styles.fieldWrap}>
-              <View style={styles.labelRow}>
-                <Text style={styles.label}>Email {!noEmail ? <Text style={styles.required}>*</Text> : null}</Text>
-                <View style={styles.toggleRow}>
-                  <Text style={styles.toggleLabel}>No email</Text>
-                  <Switch
-                    value={noEmail}
-                    onValueChange={setNoEmail}
-                    trackColor={{ false: Colors.border, true: Colors.primary }}
-                    thumbColor={Colors.white}
+                {isEdit ? (
+                  <Dropdown
+                    label="Status"
+                    selectedId={status}
+                    selectedLabel={statusLbl}
+                    items={STATUS_OPTIONS}
+                    open={statusOpen}
+                    required
+                    onToggle={() => { setStatusOpen(v => !v); setTypeOpen(false); }}
+                    onSelect={(item) => { setStatus(item._id); setStatusLbl(item.label); setStatusOpen(false); }}
                   />
+                ) : null}
+              </View>
+            </Section>
+
+            <Section title="Contact">
+              <View style={styles.body}>
+                <View style={styles.fieldWrap}>
+                  <View style={styles.labelRow}>
+                    <FieldLabel label="Email" required={!noEmail} />
+                    <View style={styles.toggleRow}>
+                      <Text style={styles.toggleLabel}>No email</Text>
+                      <Switch
+                        value={noEmail}
+                        onValueChange={setNoEmail}
+                        trackColor={{ false: theme.color.border, true: theme.color.primary }}
+                        thumbColor="#fff"
+                        accessibilityLabel="Landlord has no email"
+                      />
+                    </View>
+                  </View>
+                  {!noEmail ? (
+                    <TextField
+                      placeholder="landlord@example.com"
+                      value={email}
+                      onChangeText={setEmail}
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                    />
+                  ) : null}
                 </View>
+
+                <FieldRow>
+                  <TextField label="Phone" placeholder="0712 345 678" value={phoneNumber} onChangeText={setPhoneNumber} keyboardType="phone-pad" />
+                  <TextField label="M-Pesa number" placeholder="0712 345 678" value={mobileNumber} onChangeText={setMobileNumber} keyboardType="phone-pad" />
+                </FieldRow>
+
+                <TextField label="Location" placeholder="e.g. Westlands, Nairobi" value={location} onChangeText={setLocation} />
+                <TextField label="Postal address" placeholder="Optional" value={postalAddress} onChangeText={setPostalAddress} />
               </View>
-              {!noEmail ? (
-                <TextInput
-                  style={styles.input}
-                  placeholder="landlord@example.com"
-                  placeholderTextColor={Colors.textMuted}
-                  value={email}
-                  onChangeText={setEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                />
-              ) : null}
-            </View>
+            </Section>
 
-            <View style={styles.row2}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Phone</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="0712 345 678"
-                  placeholderTextColor={Colors.textMuted}
-                  value={phoneNumber}
-                  onChangeText={setPhoneNumber}
-                  keyboardType="phone-pad"
-                />
+            <Section title="Bank details (optional)">
+              <View style={styles.body}>
+                <FieldRow>
+                  <TextField label="Bank" value={bankName} onChangeText={setBankName} />
+                  <TextField label="Branch" value={branchName} onChangeText={setBranchName} />
+                </FieldRow>
+                <TextField label="Account name" value={accountName} onChangeText={setAccountName} />
+                <TextField label="Account number" value={accountNumber} onChangeText={setAccountNumber} />
               </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>M-Pesa Number</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="0712 345 678"
-                  placeholderTextColor={Colors.textMuted}
-                  value={mobileNumber}
-                  onChangeText={setMobileNumber}
-                  keyboardType="phone-pad"
-                />
-              </View>
-            </View>
-
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Location</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="e.g. Westlands, Nairobi"
-                placeholderTextColor={Colors.textMuted}
-                value={location}
-                onChangeText={setLocation}
-              />
-            </View>
-
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Postal Address</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Optional"
-                placeholderTextColor={Colors.textMuted}
-                value={postalAddress}
-                onChangeText={setPostalAddress}
-              />
-            </View>
-
-            <Text style={styles.sectionLabel}>BANK DETAILS (OPTIONAL)</Text>
-
-            <View style={styles.row2}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Bank</Text>
-                <TextInput style={styles.input} value={bankName} onChangeText={setBankName} placeholderTextColor={Colors.textMuted} />
-              </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={styles.label}>Branch</Text>
-                <TextInput style={styles.input} value={branchName} onChangeText={setBranchName} placeholderTextColor={Colors.textMuted} />
-              </View>
-            </View>
-
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Account Name</Text>
-              <TextInput style={styles.input} value={accountName} onChangeText={setAccountName} placeholderTextColor={Colors.textMuted} />
-            </View>
-
-            <View style={styles.fieldWrap}>
-              <Text style={styles.label}>Account Number</Text>
-              <TextInput style={styles.input} value={accountNumber} onChangeText={setAccountNumber} placeholderTextColor={Colors.textMuted} />
-            </View>
-
-            <TouchableOpacity
-              style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
-              onPress={handleSubmit}
-              disabled={submitting}
-            >
-              {submitting ? (
-                <ActivityIndicator color={Colors.white} size="small" />
-              ) : (
-                <>
-                  <Ionicons name="home-outline" size={18} color={Colors.white} />
-                  <Text style={styles.submitText}>{isEdit ? 'Save Changes' : 'Create Landlord'}</Text>
-                </>
-              )}
-            </TouchableOpacity>
+            </Section>
           </ScrollView>
+
+          <FormFooter>
+            <Button title="Cancel" variant="outline" flex disabled={submitting} onPress={() => router.back()} />
+            <Button title={isEdit ? 'Save changes' : 'Create landlord'} icon="checkmark" flex loading={submitting} onPress={handleSubmit} />
+          </FormFooter>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </Screen>
     </>
   );
 }
 
+const { color, space } = theme;
 const styles = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, gap: 16, paddingBottom: 48 },
-
-  fieldWrap: { gap: 6 },
-  label:     { fontSize: 13, fontWeight: '700', color: Colors.textSecondary },
-  required:  { color: Colors.danger },
-  row2:      { flexDirection: 'row', gap: 12 },
-
-  labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  toggleLabel: { fontSize: 12, fontWeight: '600', color: Colors.textMuted },
-
-  input: {
-    backgroundColor: Colors.white,
-    borderRadius: 12, borderWidth: 1.5, borderColor: Colors.border,
-    paddingHorizontal: 14, paddingVertical: 13,
-    fontSize: 15, color: Colors.text,
-  },
-
-  sectionLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: Colors.textMuted, marginTop: -4 },
-
-  submitBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
-    backgroundColor: Colors.primary,
-    borderRadius: 14, paddingVertical: 16,
-    marginTop: 8,
-  },
-  submitBtnDisabled: { opacity: 0.6 },
-  submitText:        { fontSize: 16, fontWeight: '800', color: Colors.white },
+  scroll:      { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
+  body:        { paddingVertical: space.md, gap: space.md },
+  fieldWrap:   { gap: 6 },
+  labelRow:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  toggleRow:   { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  toggleLabel: { fontSize: 12, fontWeight: '600', color: color.textMuted },
 });
