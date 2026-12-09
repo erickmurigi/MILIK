@@ -38,6 +38,15 @@ const MaintenanceSchema = new mongoose.Schema(
     scheduledDate: { type: Date },
     completedDate: { type: Date },
     images: [{ type: String }],
+    // Billed back to the tenant (repair recharge) — the OTHER_CHARGE invoice raised for it.
+    // Set only by rechargeMaintenanceToTenant; the invoice itself is the record of truth.
+    recharge: {
+      invoice: { type: mongoose.Schema.Types.ObjectId, ref: 'TenantInvoice', default: null },
+      invoiceNumber: { type: String, default: '' },
+      amount: { type: Number, default: 0 },
+      owner: { type: String, enum: ['landlord', 'manager', null], default: null },
+      chargedAt: { type: Date, default: null },
+    },
     business: { type: mongoose.Schema.Types.ObjectId, ref: 'Company' }
   },
   { timestamps: true }

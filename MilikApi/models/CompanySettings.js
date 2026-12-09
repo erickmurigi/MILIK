@@ -113,6 +113,33 @@ const depositTypeSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// Tenant charge types beyond rent, utilities and deposits (service charge, parking, insurance,
+// admin fees...). Every one is billed as an OTHER_CHARGE invoice tagged billItemKey "charge:<code>";
+// services/chargeTypeService.js turns this record into the invoice's owner, statement, penalty and
+// tax behaviour so every billing path (auto billing, manual booking, debit notes) treats it the same.
+const chargeTypeSchema = new mongoose.Schema(
+  {
+    _id: mongoose.Schema.Types.ObjectId,
+    name: { type: String, required: true, trim: true },
+    // stable key, set once from the name — invoices keep pointing at it even if the name changes
+    code: { type: String, required: true, trim: true, lowercase: true },
+    description: { type: String, default: "", trim: true },
+    // whose money it is: "landlord" charges are passed on in the landlord statement when paid
+    owner: { type: String, enum: ["landlord", "manager"], default: "manager" },
+    // "recurring" charges can be put on a tenant and are billed every cycle with rent
+    billing: { type: String, enum: ["recurring", "one_off"], default: "recurring" },
+    defaultAmount: { type: Number, default: 0, min: 0 },
+    // late penalty rules may charge on overdue balances of this type
+    lateFeeApplies: { type: Boolean, default: false },
+    // "" = company default, "no_tax" = never taxed, otherwise a tax code key (e.g. VAT)
+    taxCodeKey: { type: String, default: "", trim: true },
+    incomeAccount: { type: mongoose.Schema.Types.ObjectId, ref: "ChartOfAccount", default: null },
+    isActive: { type: Boolean, default: true },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const taxCodeSchema = new mongoose.Schema(
   {
     _id: mongoose.Schema.Types.ObjectId,
@@ -350,6 +377,10 @@ const CompanySettingsSchema = new mongoose.Schema(
     },
     depositTypes: {
       type: [depositTypeSchema],
+      default: [],
+    },
+    chargeTypes: {
+      type: [chargeTypeSchema],
       default: [],
     },
     taxSettings: {

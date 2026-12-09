@@ -18,6 +18,7 @@ import { parsePagination } from "../../utils/pagination.js";
 import { claimPaymentReference, releasePaymentReference } from "../../services/paymentReferenceGuard.js";
 import { voucherReferenceKey } from "../../utils/voucherReference.js";
 import { applyPropertyScope } from "../../utils/propertyScope.js";
+import { reverseStatementRecovery } from "../../services/landlordRecoveryService.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -40,7 +41,7 @@ const populateQuery = (query) =>
     .populate("postedBy", "surname otherNames email")
     .populate("reversedBy", "surname otherNames email");
 
-const generateReceiptNumber = async (businessId) => {
+export const generateReceiptNumber = async (businessId) => {
   const settings = await CompanySettings.findOne({ company: businessId }).select("pmsBilling").lean();
   const prefix = cleanPrefix(settings?.pmsBilling?.landlordReceiptPrefix, "LRC");
   const counter = await SequenceCounter.findOneAndUpdate(
@@ -217,6 +218,9 @@ const buildListFilter = (req, businessId) => {
 
 export const createLandlordReceipt = async (req, res, next) => {
   try {
+    if (String(req.body?.category || "") === "statement_recovery") {
+      return next(createError(400, "Statement recoveries are recorded from the processed statement, not as a new landlord receipt."));
+    }
     const businessId = resolveBusinessId(req);
     const {
       landlord,
@@ -639,6 +643,20 @@ export const reverseLandlordReceipt = async (req, res, next) => {
     });
 
     const reason = String(req.body?.reason || "Landlord receipt reversed").trim();
+
+    // A statement recovery's money sits on the processed statement: reverse it there (both legs, then
+    // the statement re-syncs its recovered amount), which also marks this receipt reversed.
+    if (receipt.category === "statement_recovery") {
+      await reverseStatementRecovery({
+        businessId,
+        statementId: receipt.linkedDocumentId,
+        recoveryEntryId: receipt.metadata?.recoveryEntryId,
+        reason,
+        userId: actorUserId,
+      });
+      const populated = await populateQuery(LandlordReceipt.findById(receipt._id));
+      return res.status(200).json({ success: true, data: populated, message: "Recovery reversed. The processed statement shows it as outstanding again." });
+    }
     const originalEntries = await FinancialLedgerEntry.find({
       business: receipt.business,
       sourceTransactionType: "landlord_receipt",

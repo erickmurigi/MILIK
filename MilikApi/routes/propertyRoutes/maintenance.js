@@ -10,6 +10,7 @@ import {
   getMaintenanceStats,
   uploadMaintenanceImages,
   deleteMaintenanceImage,
+  rechargeMaintenanceToTenant,
 } from "../../controllers/propertyController/maintenance.js"
 import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
 import { imagesUpload } from "../../utils/cloudinaryUpload.js"
@@ -46,6 +47,9 @@ router.put("/:id", verifyUser, can("update"), updateMaintenance)
 // Photos (job-site evidence)
 router.post("/:id/images", verifyUser, can("update"), imagesUpload.array("images", 10), uploadMaintenanceImages)
 router.delete("/:id/images", verifyUser, can("update"), deleteMaintenanceImage)
+
+// Bill the repair back to the tenant (raises an invoice, so it needs the invoices "create" right too)
+router.post("/:id/recharge", verifyUser, can("update"), requireCompanyPermission("tenantInvoices", "create", "propertyManagement"), rechargeMaintenanceToTenant)
 
 // Delete maintenance
 router.delete("/:id", verifyUser, can("delete"), deleteMaintenance)

@@ -1,7 +1,8 @@
 import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { createError } from "../../../utils/error.js";
-import { getDashboardStats, getMonthlyDetail, getSalesReport, getCashFlowForecast, getConversionFunnel, getAgentsPerformance } from "../controllers/reportsController.js";
+import { getDashboardStats,
+  getSalesOverview, getMonthlyDetail, getSalesReport, getCashFlowForecast, getConversionFunnel, getAgentsPerformance } from "../controllers/reportsController.js";
 import { getOverdueInstallments, getReceivables, getSalesRegister } from "../controllers/collectionsReportsController.js";
 import { commissionEarnedVsReceivedReport, commissionReceivableReport, depositsPendingReport } from "../controllers/depositOnlyController.js";
 import { attachAgentScope } from "../middleware/agentScope.js";
@@ -13,6 +14,7 @@ const router = express.Router();
 
 router.use(verifyUser, requireCompanyModule("propertySale"), attachAgentScope, attachAdvocateScope);
 router.get("/dashboard", requireCompanyPermission("sale-dashboard", "view", "propertySale"), getDashboardStats);
+router.get("/overview", requireCompanyPermission("sale-dashboard", "view", "propertySale"), getSalesOverview);
 router.get("/sales", requireCompanyPermission("sale-reports", "view", "propertySale"), getSalesReport);
 router.get("/monthly-detail", requireCompanyPermission("sale-reports", "view", "propertySale"), getMonthlyDetail);
 router.get("/cash-flow",      requireCompanyPermission("sale-reports", "view", "propertySale"), getCashFlowForecast);

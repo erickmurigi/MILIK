@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { getChargeTypes, sanitizeRecurringCharges } from "../../services/chargeTypeService.js";
 import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { round2 } from "../../utils/math.js";
 import { getPmsBillingSettings } from "../../utils/sequenceService.js";
@@ -1023,6 +1024,9 @@ export const createTenant = async (req, res, next) => {
           : deriveAssignedUtilitiesFromUnitDocs(unitDocs)
       ),
       emergencyContact: sanitizeEmergencyContact(req.body.emergencyContact),
+      recurringCharges: Array.isArray(req.body.recurringCharges) && req.body.recurringCharges.length
+        ? sanitizeRecurringCharges(req.body.recurringCharges, await getChargeTypes(businessId))
+        : [],
     };
 
     let savedTenant;
@@ -1560,6 +1564,13 @@ export const updateTenant = async (req, res, next) => {
 
     if (normalizedPayload.utilities !== undefined) {
       normalizedPayload.utilities = sanitizeUtilities(normalizedPayload.utilities);
+    }
+
+    if (normalizedPayload.recurringCharges !== undefined) {
+      normalizedPayload.recurringCharges = sanitizeRecurringCharges(
+        normalizedPayload.recurringCharges,
+        await getChargeTypes(tenant.business)
+      );
     }
 
     if (normalizedPayload.emergencyContact !== undefined) {

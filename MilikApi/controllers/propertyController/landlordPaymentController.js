@@ -15,6 +15,9 @@ import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
 import { getPropertyScope, propertyScopeMatch } from "../../utils/propertyScope.js";
 import { assertVoucherReferenceUnused } from "../../services/voucherReference.js";
+import LandlordReceipt from "../../models/LandlordReceipt.js";
+import { generateReceiptNumber as generateLandlordReceiptNumber } from "./landlordReceipts.js";
+import { reverseStatementRecovery } from "../../services/landlordRecoveryService.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -808,6 +811,8 @@ export const recordRecoveryFromLandlord = withStatementLock(async (req, res, nex
     const { postEntry, postReversal } = await import("../../services/ledgerPostingService.js");
     const journalGroupId = new mongoose.Types.ObjectId();
     const recoveryEntryId = new mongoose.Types.ObjectId();
+    // the landlord receipt that records this recovery (created below); its number rides on the legs
+    const landlordReceiptNumber = await generateLandlordReceiptNumber(statement.business);
 
     let debitLeg, creditLeg;
     try {
@@ -834,6 +839,7 @@ export const recordRecoveryFromLandlord = withStatementLock(async (req, res, nex
           processedStatementId: String(statement._id),
           postingKind: "landlord_recovery",
           postingRole: "cashbook_inflow",
+          landlordReceiptNumber,
           paymentMethod: normalizedPaymentMethod,
           referenceNumber: referenceNumber || null,
           cashbook: cashbookAccount?.name || cashbook || null,
@@ -868,6 +874,7 @@ export const recordRecoveryFromLandlord = withStatementLock(async (req, res, nex
           processedStatementId: String(statement._id),
           postingKind: "landlord_recovery",
           postingRole: "property_control_recovery",
+          landlordReceiptNumber,
           paymentMethod: normalizedPaymentMethod,
           referenceNumber: referenceNumber || null,
           cashbook: cashbookAccount?.name || cashbook || null,
@@ -900,12 +907,46 @@ export const recordRecoveryFromLandlord = withStatementLock(async (req, res, nex
       notes: notes || null,
       createdBy: actorUserId,
       entryId: String(recoveryEntryId),
+      receiptNumber: landlordReceiptNumber,
     });
     if (notes) {
       statement.notes = notes;
     }
 
+    // Record the recovery as a posted landlord receipt (same two legs — nothing is posted twice) so it
+    // shows in Landlord Receipts and can be reversed there. A failure here never undoes the recovery:
+    // it can still be reversed from the statement's Recovery History.
+    try {
+      await LandlordReceipt.create({
+        business: statement.business,
+        landlord: statement.landlord,
+        property: statement.property,
+        receiptNumber: landlordReceiptNumber,
+        receiptDate: postingDate,
+        amount: recoveryAmount,
+        category: "statement_recovery",
+        paymentMethod: ["bank_transfer", "mobile_money", "cash", "check", "credit_card"].includes(normalizedPaymentMethod) ? normalizedPaymentMethod : "bank_transfer",
+        cashbook: cashbookAccount?.name || cashbook || "Cashbook",
+        referenceNumber: referenceNumber || landlordReceiptNumber, // required on receipts; a recovery may have none
+        narration: `Landlord recovery — ${stmtRef}`,
+        linkedDocumentType: "processed_statement",
+        linkedDocumentId: String(statement._id),
+        linkedDocumentRef: stmtRef,
+        status: "posted",
+        postedBy: actorUserId,
+        postedAt: new Date(),
+        journalGroupId,
+        ledgerEntries: [debitLeg._id, creditLeg._id],
+        metadata: { recoveryEntryId: String(recoveryEntryId), processedStatementId: String(statement._id) },
+        createdBy: actorUserId,
+      });
+    } catch (receiptError) {
+      console.error("Landlord recovery receipt not created:", receiptError?.message);
+    }
+
     await statement.save();
+    // captured before populate() below swaps statement.business for the company document
+    const statementBusinessId = statement.business?._id || statement.business;
     const syncResult = await syncProcessedStatementSettlementState({
       statementDocument: statement,
       statementId: statement._id,
@@ -920,7 +961,7 @@ export const recordRecoveryFromLandlord = withStatementLock(async (req, res, nex
       { path: "reversedBy", select: "username email surname otherNames" },
     ]);
 
-    await aggregateChartOfAccountBalances(statement.business, [
+    await aggregateChartOfAccountBalances(statementBusinessId, [
       String(cashbookAccount._id),
       String(propertyControlAccount._id),
     ]);
@@ -934,6 +975,36 @@ export const recordRecoveryFromLandlord = withStatementLock(async (req, res, nex
       },
     });
   } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Reverse one recorded recovery (from the statement's Recovery History; for recoveries recorded with a
+ * landlord receipt, reversing that receipt does the same).
+ * POST /api/landlord-payments/reverse-recovery  { statementId, entryId, reason }
+ */
+export const reverseRecoveryFromLandlord = withStatementLock(async (req, res, next) => {
+  try {
+    const { statementId, entryId, reason } = req.body || {};
+    if (!statementId || !entryId) return next(createError(400, "statementId and entryId are required"));
+    const businessId = await resolveBusinessId(req, statementId);
+    const exists = await ProcessedStatement.exists(buildStatementLookup(statementId, businessId));
+    if (!exists) return next(createError(404, "Processed statement not found or access denied"));
+    const actorUserId = await resolveActorUserId(req, String(businessId || ""));
+    const { statement } = await reverseStatementRecovery({
+      businessId, statementId, recoveryEntryId: entryId, reason, userId: actorUserId,
+    });
+    await statement.populate([
+      { path: "landlord", select: "landlordName firstName lastName" },
+      { path: "property", select: "propertyCode propertyName name" },
+      { path: "business", select: "companyName name" },
+      { path: "sourceStatement", select: "statementNumber status approvedAt" },
+      { path: "reversedBy", select: "username email surname otherNames" },
+    ]);
+    res.status(200).json({ success: true, message: "Recovery reversed. It shows as outstanding again.", data: { statement } });
+  } catch (err) {
+    if (err?.status) return next(createError(err.status, err.message));
     next(err);
   }
 });

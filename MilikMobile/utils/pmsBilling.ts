@@ -71,6 +71,14 @@ export const INVOICE_CATEGORY_LABEL: Record<string, string> = {
   TAKE_ON_DEBIT:       'Take-on Balance',
 };
 
+/** A company charge type (service charge, parking...) shows its own name instead of "Other Charge". */
+export const invoiceCategoryLabel = (category?: string, metadata?: { billItemKey?: string; billItemLabel?: string } | null) => {
+  if (category === 'OTHER_CHARGE' && String(metadata?.billItemKey || '').startsWith('charge:') && metadata?.billItemLabel) {
+    return metadata.billItemLabel;
+  }
+  return INVOICE_CATEGORY_LABEL[category ?? ''] ?? category ?? 'Invoice';
+};
+
 export const PAYMENT_METHOD_LABEL: Record<string, string> = {
   mobile_money:  'M-Pesa / Mobile Money',
   cash:          'Cash',

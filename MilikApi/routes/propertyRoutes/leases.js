@@ -12,6 +12,10 @@ import {
   getExpiringLeases,
   renewLease,
   generateLeaseDocument,
+  getLeaseReviewArrears,
+  billLeaseReviewArrears,
+  updateLeaseTurnoverSettings,
+  addLeaseTurnoverReport,
 } from "../../controllers/propertyController/lease.js"
 import { verifyUser, requireCompanyPermission } from "../../controllers/verifyToken.js"
 import Lease from "../../models/Lease.js"
@@ -50,6 +54,14 @@ router.patch("/:id/reviews", verifyUser, can("update"), updateLeaseReviews)
 
 // Apply one due scheduled review/escalation right now instead of waiting for the nightly cron
 router.patch("/:id/reviews/:reviewId/apply", verifyUser, can("update"), applyLeaseReviewNow)
+
+// Backdated review: preview / bill the difference for periods already billed at the old rent.
+// Billing raises an invoice or credit notes, so it needs the invoices "create" right as well.
+router.get("/:id/reviews/:reviewId/arrears", verifyUser, can("view"), getLeaseReviewArrears)
+// Turnover (percentage) rent: settings, and a month's reported sales (bills the turnover rent)
+router.put("/:id/turnover", verifyUser, can("update"), updateLeaseTurnoverSettings)
+router.post("/:id/turnover/reports", verifyUser, can("update"), requireCompanyPermission("tenantInvoices", "create", "propertyManagement"), addLeaseTurnoverReport)
+router.post("/:id/reviews/:reviewId/arrears", verifyUser, can("update"), requireCompanyPermission("tenantInvoices", "create", "propertyManagement"), billLeaseReviewArrears)
 
 // Update lease
 router.put("/:id", verifyUser, can(leaseUpdateAction), updateLease)

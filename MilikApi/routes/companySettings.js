@@ -26,6 +26,9 @@ import {
   addDepositType,
   updateDepositType,
   deleteDepositType,
+  addChargeType,
+  updateChargeType,
+  deleteChargeType,
   updateAccountingDefaults,
   updateHrAccountingDefaults,
   updateInventoryAccountingDefaults,
@@ -113,6 +116,11 @@ router.delete("/:businessId/expenses/:expenseId", verifySetupAccess, deleteExpen
 router.post("/:businessId/deposits", verifySetupAccess, addDepositType);
 router.put("/:businessId/deposits/:depositTypeId", verifySetupAccess, updateDepositType);
 router.delete("/:businessId/deposits/:depositTypeId", verifySetupAccess, deleteDepositType);
+
+// Charge Types (service charge, parking, insurance...) — setup/admin only
+router.post("/:businessId/charge-types", verifySetupAccess, addChargeType);
+router.put("/:businessId/charge-types/:chargeTypeId", verifySetupAccess, updateChargeType);
+router.delete("/:businessId/charge-types/:chargeTypeId", verifySetupAccess, deleteChargeType);
 
 // Income Rules — setup/admin only
 router.put("/:businessId/income-rules", verifySetupAccess, updateIncomeRules);

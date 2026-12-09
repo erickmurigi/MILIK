@@ -76,6 +76,7 @@ const mapRecoveryEntryToHistoryRow = (entry) => ({
   notes: entry?.notes || null,
   createdBy: entry?.createdBy || null,
   entryId: entry?.sourceTransactionId ? String(entry.sourceTransactionId) : null,
+  receiptNumber: entry?.metadata?.landlordReceiptNumber || null,
 });
 
 export const computeProcessedStatementSettlementState = async ({ statementId, businessId = null, statementDocument = null } = {}) => {

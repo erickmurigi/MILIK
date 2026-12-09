@@ -21,6 +21,7 @@ export const RECEIPT_CATEGORY_OPTIONS = [
   { key: 'utility_funding',       label: 'Utility Funding'       },
   { key: 'deposit_funding',       label: 'Deposit Funding'       },
   { key: 'other_adjusted_receipt',label: 'Other Adjusted Receipt'},
+  { key: 'statement_recovery',    label: 'Statement Recovery'},
 ] as const;
 
 // Mirrors PAYMENT_METHODS in LandlordReceipt.js — NOT the same list as the voucher module's.

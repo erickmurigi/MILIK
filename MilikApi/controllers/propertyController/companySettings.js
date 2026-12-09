@@ -32,6 +32,7 @@ import {
   clearBillingPeriodsSettingsCache,
 } from "./tenantInvoices.js";
 import { clearInvoiceDueDateSettingsCache } from "../../services/invoiceDueDateSettingsService.js";
+import { clearChargeTypeCache, slugifyChargeCode } from "../../services/chargeTypeService.js";
 
 // In-memory settings cache — avoids a DB round-trip on every page load.
 // Invalidated via invalidateSettingsCache() from the routes layer on any mutation.
@@ -1060,6 +1061,113 @@ export const deleteExpenseItem = async (req, res, next) => {
       itemId: expenseId,
       collectionKey: "expenseItems",
       successLabel: "Expense item",
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ─── Charge Types (service charge, parking, insurance, admin fees...) ─────────────────────────
+// Billing behaviour lives in services/chargeTypeService.js. The code is fixed once created: invoices
+// are tagged "charge:<code>" and must keep resolving to the same type after a rename.
+const CHARGE_OWNERS = ["landlord", "manager"];
+const CHARGE_BILLING = ["recurring", "one_off"];
+
+const applyChargeTypeFields = async ({ businessId, target, body, isCreate }) => {
+  if (body.description !== undefined) target.description = normalizeText(body.description);
+  if (body.owner !== undefined || isCreate) {
+    const owner = String(body.owner || "manager");
+    if (!CHARGE_OWNERS.includes(owner)) throw createError(400, "Owner must be landlord or manager");
+    target.owner = owner;
+  }
+  if (body.billing !== undefined || isCreate) {
+    const billing = String(body.billing || "recurring");
+    if (!CHARGE_BILLING.includes(billing)) throw createError(400, "Billing must be recurring or one-off");
+    target.billing = billing;
+  }
+  if (body.defaultAmount !== undefined || isCreate) {
+    const amount = toNumber(body.defaultAmount, 0);
+    if (amount < 0) throw createError(400, "Default amount cannot be negative");
+    target.defaultAmount = amount;
+  }
+  if (body.lateFeeApplies !== undefined || isCreate) target.lateFeeApplies = body.lateFeeApplies === true;
+  if (body.taxCodeKey !== undefined || isCreate) target.taxCodeKey = normalizeText(body.taxCodeKey || "");
+  if (body.incomeAccount !== undefined || isCreate) {
+    const accountId = normalizeText(body.incomeAccount || "");
+    if (accountId) {
+      if (!mongoose.Types.ObjectId.isValid(accountId)) throw createError(400, "Invalid income account");
+      const account = await ChartOfAccount.findOne({ _id: accountId, business: businessId }).select("_id type").lean();
+      if (!account) throw createError(400, "Income account not found");
+      if (String(account.type || "").toLowerCase() !== "income") throw createError(400, "Choose an income account");
+      target.incomeAccount = account._id;
+    } else {
+      target.incomeAccount = null;
+    }
+  }
+  if (body.isActive !== undefined) target.isActive = Boolean(body.isActive);
+};
+
+export const addChargeType = async (req, res, next) => {
+  try {
+    const businessId = resolveAuthorizedBusinessId(req);
+    const name = normalizeText(req.body?.name);
+    if (!name) return next(createError(400, "Charge type name is required"));
+    const code = slugifyChargeCode(req.body?.code || name);
+    if (!code) return next(createError(400, "Charge type name must contain letters or numbers"));
+
+    const settings = await ensureSettingsDocument(businessId);
+    if (!Array.isArray(settings.chargeTypes)) settings.chargeTypes = [];
+    ensureUniqueCollectionName({ items: settings.chargeTypes, name, label: "Charge type" });
+    if (settings.chargeTypes.some((t) => String(t.code) === code)) {
+      return next(createError(409, "A charge type with this code already exists"));
+    }
+
+    const chargeType = { _id: new mongoose.Types.ObjectId(), name, code, isActive: true };
+    await applyChargeTypeFields({ businessId, target: chargeType, body: req.body || {}, isCreate: true });
+    settings.chargeTypes.push(chargeType);
+    await settings.save();
+    clearChargeTypeCache(businessId);
+    res.status(201).json({ chargeType, settings, message: "Charge type added successfully" });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateChargeType = async (req, res, next) => {
+  try {
+    const businessId = resolveAuthorizedBusinessId(req);
+    const settings = await findCompanySettings(businessId);
+    if (!settings) return next(createError(404, "Settings not found"));
+    const chargeType = settings.chargeTypes?.id(req.params.chargeTypeId);
+    if (!chargeType) return next(createError(404, "Charge type not found"));
+
+    if (req.body?.name !== undefined) {
+      const name = normalizeText(req.body.name);
+      if (!name) return next(createError(400, "Charge type name is required"));
+      ensureUniqueCollectionName({ items: settings.chargeTypes, name, excludeId: req.params.chargeTypeId, label: "Charge type" });
+      chargeType.name = name;
+    }
+    await applyChargeTypeFields({ businessId, target: chargeType, body: req.body || {}, isCreate: false });
+    await settings.save();
+    clearChargeTypeCache(businessId);
+    res.status(200).json({ chargeType, settings, message: "Charge type updated successfully" });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const deleteChargeType = async (req, res, next) => {
+  try {
+    const businessId = resolveAuthorizedBusinessId(req);
+    clearChargeTypeCache(businessId);
+    return await archiveEmbeddedSetting({
+      req,
+      res,
+      next,
+      businessId,
+      itemId: req.params.chargeTypeId,
+      collectionKey: "chargeTypes",
+      successLabel: "Charge type",
     });
   } catch (err) {
     next(err);

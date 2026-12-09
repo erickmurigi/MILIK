@@ -229,6 +229,7 @@ export const saleApi = {
 
   // Reports
   getDashboardStats:    async (params = {}) => unwrap(await adminRequests.get("/sale/reports/dashboard",      { params })),
+  getSalesOverview:     async (params = {}) => unwrap(await adminRequests.get("/sale/reports/overview",       { params })),
   getSalesReport:       async (params = {}) => unwrap(await adminRequests.get("/sale/reports/sales",           { params })),
   getMonthlyDetail:     async (params = {}) => unwrap(await adminRequests.get("/sale/reports/monthly-detail",  { params })),
   getCashFlowForecast:  async (params = {}) => unwrap(await adminRequests.get("/sale/reports/cash-flow",       { params })),

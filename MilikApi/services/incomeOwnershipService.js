@@ -14,7 +14,8 @@ export const resolveChargeOwner = ({ invoice = {}, incomeRules = {} } = {}) => {
 
   const metadata = invoice?.metadata || {};
   const billItemKey = String(metadata?.billItemKey || "").toLowerCase();
-  if (billItemKey === "lease_fee") {
+  // Lease Fee page tags "lease_fee"; Add Tenant tags "lease_agreement_fee" — the same charge
+  if (billItemKey === "lease_fee" || billItemKey === "lease_agreement_fee" || metadata?.sourceTransactionType === "lease_agreement_fee") {
     return (incomeRules?.leaseFeeBeneficiary || "manager") === "landlord" ? "landlord" : "manager";
   }
 

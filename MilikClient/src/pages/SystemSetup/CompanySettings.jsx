@@ -76,6 +76,16 @@ const TAB_CONFIG = {
     requiredModules: ["propertyManagement"],
     module: "propertyManagement",
   },
+  chargeTypes: {
+    label: "Charge Types",
+    icon: FaTag,
+    endpoint: "charge-types",
+    empty: "No charge types yet. Add service charge, parking, insurance or any other charge you bill tenants.",
+    subtitle:
+      "Charges you bill tenants besides rent, utilities and deposits. Each type decides who the money belongs to, whether late penalties apply, its tax and its income account — the same on every invoice, debit note and auto-billing run.",
+    requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
+  },
   periods: {
     label: "Billing Periods",
     icon: FaClock,
@@ -373,7 +383,7 @@ const TAB_CONFIG = {
 // Sub-groups shown within a module's page — purely cosmetic grouping, same items as TAB_CONFIG's
 // `module` field (kept in sync manually since re-deriving group labels from data isn't worth it here).
 const SIDEBAR_GROUPS = [
-  { label: "Property Setup",           items: ["unitTypes", "deposits", "periods"] },
+  { label: "Property Setup",           items: ["unitTypes", "deposits", "chargeTypes", "periods"] },
   { label: "Utilities & Maintenance",  items: ["utilities", "maintenanceCategories"] },
   { label: "Billing Rules",            items: ["tax", "incomeRules", "penaltyRules", "autoInvoicing", "autoReceiptSms", "pmsNumbering", "invoiceDueDates", "receiptPriority"] },
   { label: "Accounting Defaults",      items: ["accounting"] },
@@ -406,6 +416,7 @@ const emptyForms = {
   expenseCategories: { name: "", description: "", isActive: true },
   expenses: { name: "", description: "", code: "", category: "", defaultAmount: 0, expenseAccount: "", payableAccount: "", isActive: true },
   deposits: { name: "", description: "", code: "", defaultAmount: 0, refundable: true, isActive: true },
+  chargeTypes: { name: "", description: "", owner: "manager", billing: "recurring", defaultAmount: 0, lateFeeApplies: false, taxCodeKey: "", incomeAccount: "", isActive: true },
   unitTypes: { name: "", description: "", category: "residential", isActive: true },
   maintenanceCategories: { name: "", description: "", priority: "medium", isActive: true },
   saleStages:        { name: "" },
@@ -755,6 +766,7 @@ const COLLECTION_COLUMNS = {
   expenseCategories: ["Name", "Description", "Status", "Actions"],
   expenses: ["Name", "Code", "Category", "Default Amount", "Status", "Actions"],
   deposits: ["Name", "Code", "Default Amount", "Refundable", "Description", "Status", "Actions"],
+  chargeTypes: ["Name", "Belongs To", "Billing", "Default Amount", "Late Penalty", "Tax", "Status", "Actions"],
   unitTypes: ["Name", "Category", "Description", "Status", "Actions"],
   maintenanceCategories: ["Name", "Priority", "Description", "Status", "Actions"],
   saleStages:        ["#", "Stage Name", "Status", "Actions"],
@@ -1928,6 +1940,7 @@ const CompanySettings = () => {
   );
   useEffect(() => {
     const has = (k) => moduleSectionKeys.has(k);
+    if (has("chargeTypes")) loadChartAccounts();
     if (has("accounting") || has("hrAccounting") || has("expenses")) {
       loadChartAccounts();
       // Property Sales and Car Wash accounting defaults are now cards on this same combined tab
@@ -1954,6 +1967,7 @@ const CompanySettings = () => {
       expenseCategories: (settings?.expenseCategories || []).filter((item) => item?.isActive !== false).length,
       expenses: (settings?.expenseItems || []).filter((item) => item?.isActive !== false).length,
       deposits: (settings?.depositTypes || []).filter((item) => item?.isActive !== false).length,
+      chargeTypes: (settings?.chargeTypes || []).filter((item) => item?.isActive !== false).length,
       unitTypes: (settings?.unitTypes || []).filter((item) => item?.isActive !== false).length,
       maintenanceCategories: (settings?.maintenanceCategories || []).filter((item) => item?.isActive !== false).length,
       saleStages:        (saleSettings?.pipelineStages || []).filter((i) => i.isActive !== false).length,
@@ -2048,6 +2062,7 @@ const CompanySettings = () => {
     expenseCategories: settings?.expenseCategories || [],
     expenses: settings?.expenseItems || [],
     deposits: settings?.depositTypes || [],
+    chargeTypes: settings?.chargeTypes || [],
     unitTypes: settings?.unitTypes || [],
     maintenanceCategories: settings?.maintenanceCategories || [],
     saleStages:        [...(saleSettings?.pipelineStages || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
@@ -2146,6 +2161,13 @@ const CompanySettings = () => {
       if (modalTab === "deposits") {
         payload.defaultAmount = Number(payload.defaultAmount || 0);
         payload.refundable = payload.refundable !== false;
+      }
+      if (modalTab === "chargeTypes") {
+        payload.defaultAmount = Number(payload.defaultAmount || 0);
+        payload.lateFeeApplies = payload.lateFeeApplies === true;
+        payload.incomeAccount = payload.incomeAccount || "";
+        delete payload.code; // fixed once created
+        delete payload.createdAt;
       }
 
       if (editingItem?._id) {
@@ -2428,6 +2450,21 @@ const CompanySettings = () => {
             <td className="px-3 py-1.5 border-r border-gray-100 text-right text-slate-600">{Number(item.defaultAmount || 0).toLocaleString()}</td>
             <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{item.refundable === false ? "No" : "Yes"}</td>
             <td className="max-w-[180px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-500">{item.description || "—"}</td>
+          </>
+        )}
+        {tabKey === "chargeTypes" && (
+          <>
+            <td className="px-3 py-1.5 border-r border-gray-100">
+              <span className={`inline-flex items-center border px-1.5 py-0.5 text-[9px] font-black uppercase ${item.owner === "landlord" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-blue-200 bg-blue-50 text-blue-700"}`}>
+                {item.owner === "landlord" ? "Landlord" : "Manager"}
+              </span>
+            </td>
+            <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{item.billing === "one_off" ? "One-off" : "Recurring"}</td>
+            <td className="px-3 py-1.5 border-r border-gray-100 text-right tabular-nums text-slate-600">{Number(item.defaultAmount || 0).toLocaleString()}</td>
+            <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{item.lateFeeApplies ? "Applies" : "—"}</td>
+            <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">
+              {!item.taxCodeKey ? "Company default" : item.taxCodeKey === "no_tax" ? "No tax" : (taxConfig.taxCodes.find((c) => c.key === item.taxCodeKey)?.name || item.taxCodeKey)}
+            </td>
           </>
         )}
         {tabKey === "unitTypes" && (
@@ -4909,6 +4946,79 @@ const CompanySettings = () => {
               className="h-4 w-4 border-slate-300"
             />
             Refundable deposit
+          </label>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Description</label>
+            <Input value={formData.description || ""} onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))} placeholder="Optional guidance" />
+          </div>
+        </div>
+      );
+    }
+
+    if (tabKey === "chargeTypes") {
+      const incomeAccounts = chartAccounts.filter((a) => String(a?.type || "").toLowerCase() === "income");
+      return (
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">Name *</label>
+            <Input value={formData.name || ""} onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))} placeholder="Service Charge, Parking, Insurance..." />
+            {editingItem?.code && <p className="mt-1 text-[11px] text-slate-500">Code <span className="font-mono">{editingItem.code}</span> stays the same if you rename it.</p>}
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <AppSelect
+              label="Money belongs to"
+              value={formData.owner || "manager"}
+              onChange={(v) => setFormData((prev) => ({ ...prev, owner: v || "manager" }))}
+              options={[
+                { value: "landlord", label: "Landlord — passed on in the statement when paid" },
+                { value: "manager", label: "Manager — the company's own income" },
+              ]}
+              size="sm"
+            />
+            <AppSelect
+              label="Billing"
+              value={formData.billing || "recurring"}
+              onChange={(v) => setFormData((prev) => ({ ...prev, billing: v || "recurring" }))}
+              options={[
+                { value: "recurring", label: "Recurring — billed every cycle with rent" },
+                { value: "one_off", label: "One-off — charged when needed" },
+              ]}
+              size="sm"
+            />
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Default Amount</label>
+              <Input type="number" min="0" step="0.01" value={formData.defaultAmount || 0} onChange={(e) => setFormData((prev) => ({ ...prev, defaultAmount: e.target.value }))} />
+            </div>
+            <AppSelect
+              label="Tax"
+              value={formData.taxCodeKey || ""}
+              onChange={(v) => setFormData((prev) => ({ ...prev, taxCodeKey: v || "" }))}
+              options={[
+                { value: "", label: "Company default" },
+                { value: "no_tax", label: "No tax" },
+                ...taxConfig.taxCodes.filter((c) => c.key && c.key !== "no_tax").map((c) => ({ value: c.key, label: `${c.name} (${c.rate}%)` })),
+              ]}
+              size="sm"
+            />
+          </div>
+          <AppSelect
+            label="Income account"
+            value={formData.incomeAccount ? String(formData.incomeAccount) : ""}
+            onChange={(v) => setFormData((prev) => ({ ...prev, incomeAccount: v || "" }))}
+            options={[
+              { value: "", label: "Default (other income)" },
+              ...incomeAccounts.map((a) => ({ value: String(a._id), label: `${a.code ? `${a.code} · ` : ""}${a.name}` })),
+            ]}
+            size="sm"
+          />
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+            <input
+              type="checkbox"
+              checked={formData.lateFeeApplies === true}
+              onChange={(e) => setFormData((prev) => ({ ...prev, lateFeeApplies: e.target.checked }))}
+              className="h-4 w-4 border-slate-300"
+            />
+            Late penalty rules can charge on overdue balances of this type
           </label>
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Description</label>

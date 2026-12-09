@@ -110,6 +110,10 @@ const sanitizeRentReviewRecords = (rows = []) => {
       previousRent: Number(row.previousRent || 0),
       resultingRent: Number(row.resultingRent || 0),
       appliedAt: row.appliedAt ? new Date(row.appliedAt) : null,
+      // set only by rentReviewArrearsService.js — kept as-is through edits so arrears can't be billed twice
+      arrearsBilledAt: row.arrearsBilledAt ? new Date(row.arrearsBilledAt) : null,
+      arrearsTotal: Number(row.arrearsTotal || 0),
+      arrearsDocuments: Array.isArray(row.arrearsDocuments) ? row.arrearsDocuments.map(String) : [],
       createdAt: row.createdAt ? new Date(row.createdAt) : new Date(),
       updatedAt: row.updatedAt ? new Date(row.updatedAt) : new Date(),
     }))
@@ -495,6 +499,65 @@ export const applyLeaseReviewNow = async (req, res, next) => {
     return res.status(200).json(updated);
   } catch (err) {
     next(err);
+  }
+};
+
+// Backdated rent review: what periods already billed at the old rent are short / over-billed
+export const getLeaseReviewArrears = async (req, res, next) => {
+  try {
+    const { previewRentReviewArrears } = await import("../../services/rentReviewArrearsService.js");
+    const preview = await previewRentReviewArrears({ businessId: resolveBusinessId(req), leaseId: req.params.id, reviewId: req.params.reviewId });
+    return res.status(200).json(preview);
+  } catch (err) {
+    next(err.status ? createError(err.status, err.message) : err);
+  }
+};
+
+// Bill that difference once: one rent invoice for an increase, credit notes for a decrease
+export const billLeaseReviewArrears = async (req, res, next) => {
+  try {
+    const { billRentReviewArrears } = await import("../../services/rentReviewArrearsService.js");
+    const result = await billRentReviewArrears({ req, businessId: resolveBusinessId(req), leaseId: req.params.id, reviewId: req.params.reviewId });
+    const updated = await populateLeaseQuery(Lease.findById(req.params.id)).lean();
+    emitToCompany(updated.business, "lease:updated", updated);
+    return res.status(200).json({ ...result, lease: updated });
+  } catch (err) {
+    next(err.status ? createError(err.status, err.message) : err);
+  }
+};
+
+// Turnover (percentage) rent — settings, and recording a month's reported sales (bills the turnover rent)
+export const updateLeaseTurnoverSettings = async (req, res, next) => {
+  try {
+    const { sanitizeTurnoverSettings } = await import("../../services/turnoverRentService.js");
+    const business = resolveBusinessId(req);
+    const settings = sanitizeTurnoverSettings(req.body || {});
+    const lease = await Lease.findOneAndUpdate(business ? { _id: req.params.id, business } : { _id: req.params.id }, { $set: { turnoverRent: settings } }, { new: true });
+    if (!lease) return next(createError(404, "Lease not found"));
+    const updated = await populateLeaseQuery(Lease.findById(lease._id)).lean();
+    emitToCompany(updated.business, "lease:updated", updated);
+    return res.status(200).json(updated);
+  } catch (err) {
+    next(err.status ? createError(err.status, err.message) : err);
+  }
+};
+
+export const addLeaseTurnoverReport = async (req, res, next) => {
+  try {
+    const { recordTurnoverReport } = await import("../../services/turnoverRentService.js");
+    const result = await recordTurnoverReport({
+      req,
+      businessId: resolveBusinessId(req),
+      leaseId: req.params.id,
+      periodStart: req.body?.periodStart,
+      grossSales: req.body?.grossSales,
+      note: req.body?.note,
+    });
+    const updated = await populateLeaseQuery(Lease.findById(req.params.id)).lean();
+    emitToCompany(updated.business, "lease:updated", updated);
+    return res.status(201).json({ lease: updated, report: result.report, invoiceNumber: result.invoiceNumber });
+  } catch (err) {
+    next(err.status ? createError(err.status, err.message) : err);
   }
 };
 

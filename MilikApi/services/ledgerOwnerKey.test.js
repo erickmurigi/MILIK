@@ -19,6 +19,10 @@ const combos = () => {
     { originalMetadata: { billItemKey: "lease_fee" }, billItemKey: "late_payment" },
     { originalMetadata: { voucherCategory: null }, voucherCategory: "landlord_maintenance" },
     { originalMetadata: { chargeOwner: "landlord" } },
+    { billItemKey: "charge:parking", chargeOwner: "landlord", includeInLandlordStatement: false },
+    { billItemKey: "charge:parking", chargeOwner: "manager", includeInLandlordStatement: false },
+    { billItemKey: "charge:", chargeOwner: "landlord" }, { billItemKey: "charg" },
+    { originalMetadata: { billItemKey: "charge:insurance", chargeOwner: "landlord" }, includeInLandlordStatement: false },
   ];
   const out = [];
   for (const sourceTransactionType of sources) for (const category of categories) for (const metadata of metas) for (const property of [null, oid()]) {

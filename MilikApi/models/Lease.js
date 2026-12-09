@@ -20,10 +20,34 @@ const RentReviewRecordSchema = new mongoose.Schema(
     previousRent: { type: Number, default: 0, min: 0 },
     resultingRent: { type: Number, default: 0, min: 0 },
     appliedAt: { type: Date, default: null },
+    // Backdated review: the difference for rent periods already billed at the old rent
+    // (services/rentReviewArrearsService.js). Set once billed so it can never be billed twice.
+    arrearsBilledAt: { type: Date, default: null },
+    arrearsTotal: { type: Number, default: 0 },
+    arrearsDocuments: [{ type: String, trim: true }],
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },
   },
   { _id: false }
+);
+
+// Turnover (percentage) rent for retail tenants: a share of reported gross sales above a breakpoint,
+// billed per reported period as a one-off rent invoice (services/turnoverRentService.js).
+const TurnoverReportSchema = new mongoose.Schema(
+  {
+    periodStart: { type: Date, required: true },
+    periodLabel: { type: String, trim: true, default: "" },
+    grossSales: { type: Number, default: 0, min: 0 },
+    breakpoint: { type: Number, default: 0, min: 0 },
+    percentage: { type: Number, default: 0, min: 0 },
+    turnoverRent: { type: Number, default: 0, min: 0 },
+    invoice: { type: mongoose.Schema.Types.ObjectId, ref: "TenantInvoice", default: null },
+    invoiceNumber: { type: String, trim: true, default: "" },
+    note: { type: String, trim: true, default: "" },
+    reportedAt: { type: Date, default: Date.now },
+    reportedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { _id: true }
 );
 
 const BillingScheduleAdjustmentSchema = new mongoose.Schema(
@@ -124,6 +148,15 @@ const LeaseSchema = new mongoose.Schema(
     autoInvoice: { type: Boolean, default: true },
     billingScheduleAdjustments: [BillingScheduleAdjustmentSchema],
     rentReviewRecords: [RentReviewRecordSchema],
+    turnoverRent: {
+      enabled: { type: Boolean, default: false },
+      percentage: { type: Number, default: 0, min: 0, max: 100 },
+      // "natural": the sales level where the percentage equals the base rent (rent ÷ percentage);
+      // "fixed": a set sales amount per month
+      breakpointType: { type: String, enum: ["natural", "fixed"], default: "natural" },
+      breakpointAmount: { type: Number, default: 0, min: 0 },
+    },
+    turnoverReports: [TurnoverReportSchema],
   },
   { timestamps: true }
 );

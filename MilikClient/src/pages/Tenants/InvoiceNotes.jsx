@@ -1,4 +1,5 @@
 ﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
 import { printTabularList } from "../../utils/printList";
 import { fmtDate } from "../../utils/dates";
 import { useDispatch, useSelector } from "react-redux";
@@ -239,6 +240,10 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
   const tenants = useSelector(selectAllTenants);
+  const companyChargeTypes = useSelector(selectCompanySettings)?.chargeTypes;
+  useEffect(() => {
+    if (currentCompany?._id) dispatch(fetchCompanySettings(currentCompany._id));
+  }, [currentCompany?._id, dispatch]);
   const { tenantsLoaded } = useEntityCache(currentCompany?._id);
   // Read through a ref: as a useCallback dep, tenantsLoaded flipping true (when the getTenants
   // dispatched inside loadFormData resolves — before the slow full-invoice pull finishes and
@@ -564,7 +569,20 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
       });
     }
 
-    const chargePool = isLocked ? [LEASE_FEE_CHARGE_ITEM] : STANDALONE_CHARGE_ITEMS;
+    // Lease Fee is offered here too, tagged exactly as on the Lease Fee page, so nobody has to file
+    // a lease fee as "Other Charge" or against a rent/deposit invoice.
+    // Company charge types (Settings → Charge Types): the server applies each type's owner, statement,
+    // penalty and tax settings, so only the tag is sent
+    const chargeTypeItems = (Array.isArray(companyChargeTypes) ? companyChargeTypes : [])
+      .filter((t) => t?.isActive !== false && t?.code)
+      .map((t) => ({
+        key: `charge-type-${t.code}`,
+        label: t.name,
+        category: "OTHER_CHARGE",
+        defaultAmount: Number(t.defaultAmount || 0),
+        metadata: { billItemKey: `charge:${t.code}`, billItemLabel: t.name, includeInLandlordStatement: false },
+      }));
+    const chargePool = isLocked ? [LEASE_FEE_CHARGE_ITEM] : [...STANDALONE_CHARGE_ITEMS, LEASE_FEE_CHARGE_ITEM, ...chargeTypeItems];
     const otherOptions = chargePool.map((item) => ({
       ...item,
       anchorInvoiceId: "",
@@ -580,7 +598,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
     }));
 
     return [...rentOptions, ...otherOptions];
-  }, [sourceInvoiceOptions, tenantId, selectedTenant]);
+  }, [sourceInvoiceOptions, tenantId, selectedTenant, companyChargeTypes]);
 
   const filteredDebitInvoiceItemOptions = useMemo(() => {
     const query = String(chargeItemSearch || "").trim().toLowerCase();
@@ -851,8 +869,11 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
     if (!isCreditNote) {
       const lines = debitLines.map((line) => {
         const item = isLocked ? LEASE_FEE_CHARGE_ITEM : debitInvoiceItemOptions.find((option) => option.key === line.itemKey);
+        // metadata carries the charge type's own tags (lease fee / other charge are the manager's,
+        // late payment follows the penalty rule, which utility, which rent month) — without them the
+        // server can't tell whose money the line is
         return item
-          ? { category: item.category, description: [item.label, line.description.trim()].filter(Boolean).join(" — "), amount: Number(line.amount) }
+          ? { category: item.category, description: [item.label, line.description.trim()].filter(Boolean).join(" — "), amount: Number(line.amount), metadata: item.metadata || {} }
           : null;
       });
       if (!propertyId || !tenantId) {
@@ -869,7 +890,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
       }
       try {
         setSaving(true);
-        await createTenantInvoiceNote(isLocked
+        const created = await createTenantInvoiceNote(isLocked
           ? {
               business: currentCompany._id,
               noteType: "DEBIT_NOTE",
@@ -882,7 +903,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
               metadata: LEASE_FEE_CHARGE_ITEM.metadata,
             }
           : { business: currentCompany._id, noteType: "DEBIT_NOTE", tenantId, propertyId, noteDate, lines });
-        toast.success("Debit note created successfully.");
+        toast.success(created?.message || created?.data?.message || "Debit note created successfully.");
         closeAddForm();
         resetModalForm();
         clearInvoiceNotesDraft();

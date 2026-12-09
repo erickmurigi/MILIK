@@ -314,6 +314,7 @@ const AddTenant = () => {
     emergencyContactPhone: "",
     emergencyContactRelationship: "Family",
     utilities: [],
+    recurringCharges: [],
     createLeaseFeeInvoice: false,
     leaseFeeAmount: "",
     leaseFeeDescription: "",
@@ -347,6 +348,11 @@ const AddTenant = () => {
       (storedSettings?.depositTypes || [])
         .filter((item) => item?.isActive !== false && item?.name && !String(item.name).toLowerCase().includes("rent")),
     [storedSettings?.depositTypes]
+  );
+  // Company charge types (Settings → Charge Types) a tenant can be billed every cycle with rent
+  const chargeTypeCatalog = useMemo(
+    () => (storedSettings?.chargeTypes || []).filter((item) => item?.isActive !== false && item?.billing !== "one_off" && item?.code),
+    [storedSettings?.chargeTypes]
   );
   const draftStorageKey = currentCompany?._id ? `milik:new-tenant-draft:${currentCompany._id}:${currentUser?._id || currentUser?.id || currentUser?.email || "user"}` : null;
   const draftRestoredRef = useRef(false);
@@ -897,6 +903,9 @@ useEffect(() => {
           emergencyContactRelationship:
             tenant.emergencyContact?.relationship || "Family",
           utilities: [],
+          recurringCharges: Array.isArray(tenant.recurringCharges)
+            ? tenant.recurringCharges.map((row) => ({ chargeType: row.chargeType || "", label: row.label || "", amount: Number(row.amount || 0) }))
+            : [],
         }));
         setAdditionalUtilities(editableTenantUtilities);
         setShowAdditionalUnits(
@@ -1124,6 +1133,21 @@ useEffect(() => {
     }));
   };
 
+  const updateRecurringCharge = (index, patch) => {
+    setFormData((prev) => ({
+      ...prev,
+      recurringCharges: (prev.recurringCharges || []).map((row, i) => (i === index ? { ...row, ...patch } : row)),
+    }));
+  };
+
+  const addRecurringCharge = () => {
+    setFormData((prev) => ({ ...prev, recurringCharges: [...(prev.recurringCharges || []), { chargeType: "", amount: "" }] }));
+  };
+
+  const removeRecurringCharge = (index) => {
+    setFormData((prev) => ({ ...prev, recurringCharges: (prev.recurringCharges || []).filter((_, i) => i !== index) }));
+  };
+
   const removeOtherDeposit = (index) => {
     setFormData((prev) => ({
       ...prev,
@@ -1275,6 +1299,9 @@ useEffect(() => {
           .map((dep) => ({ ...dep, amount: Number(dep.amount || 0) }))
           .filter((dep) => dep.depositType && dep.amount > 0),
         business: currentCompany?._id,
+        recurringCharges: (Array.isArray(formData.recurringCharges) ? formData.recurringCharges : [])
+          .map((row) => ({ chargeType: row.chargeType, amount: Number(row.amount || 0) }))
+          .filter((row) => row.chargeType && row.amount > 0),
         utilities: buildUtilitiesPayload({
           inheritedUtilities: inheritedUnitUtilities,
           customUtilities: recurringAdditionalUtilities,
@@ -1531,7 +1558,7 @@ useEffect(() => {
       depositHeldBy: isSelfManagingLandlordMode ? "Landlord" : "Management Company",
       status: "active",
       emergencyContactName: "", emergencyContactPhone: "", emergencyContactRelationship: "Family",
-      utilities: [], createLeaseFeeInvoice: false, leaseFeeAmount: "", leaseFeeDescription: "",
+      utilities: [], recurringCharges: [], createLeaseFeeInvoice: false, leaseFeeAmount: "", leaseFeeDescription: "",
     });
     setFieldErrors({});
     setGeneralError("");
@@ -2168,6 +2195,79 @@ useEffect(() => {
                         </button>
                       </div>
                     ))}
+                  </div>
+                )}
+              </Section>
+
+              {/* ── Recurring Charges (company charge types: service charge, parking...) ── */}
+              <Section
+                title="Recurring Charges"
+                right={chargeTypeCatalog.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={addRecurringCharge}
+                    className="flex items-center gap-1 text-[11px] font-bold text-[#0B3B2E] hover:underline"
+                  >
+                    <FaPlus size={9} /> Add charge
+                  </button>
+                ) : null}
+              >
+                <p className="-mt-1 mb-2 text-[11px] text-slate-500">
+                  Billed every cycle with rent, with the same due date. Who the money belongs to, late penalties and tax follow each charge type's settings.
+                </p>
+                {chargeTypeCatalog.length === 0 && (!Array.isArray(formData.recurringCharges) || formData.recurringCharges.length === 0) ? (
+                  <p className="px-2.5 py-2 text-[11px] italic text-slate-500">No recurring charge types yet — add service charge, parking and others under Settings → Charge Types.</p>
+                ) : (!Array.isArray(formData.recurringCharges) || formData.recurringCharges.length === 0) ? (
+                  <p className="px-2.5 py-2 text-[11px] italic text-slate-500">No recurring charges.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {formData.recurringCharges.map((row, idx) => {
+                      const takenCodes = new Set(formData.recurringCharges.filter((_, i) => i !== idx).map((r) => r.chargeType));
+                      const options = chargeTypeCatalog
+                        .filter((t) => !takenCodes.has(t.code))
+                        .map((t) => ({ value: t.code, label: `${t.name} · ${t.owner === "landlord" ? "Landlord" : "Manager"}` }));
+                      if (row.chargeType && !options.some((o) => o.value === row.chargeType)) {
+                        options.push({ value: row.chargeType, label: `${row.label || row.chargeType} (archived)` });
+                      }
+                      return (
+                        <div key={idx} className="grid grid-cols-1 items-end gap-x-3 gap-y-2 p-2.5 md:grid-cols-[1fr_1fr_auto]">
+                          <div>
+                            <label className={labelClass}>Charge type</label>
+                            <AppSelect
+                              size="sm"
+                              placeholder="Select charge"
+                              value={row.chargeType}
+                              onChange={(val) => {
+                                const type = chargeTypeCatalog.find((t) => t.code === val);
+                                updateRecurringCharge(idx, {
+                                  chargeType: val ?? "",
+                                  label: type?.name || "",
+                                  ...(type && !(Number(row.amount) > 0) && Number(type.defaultAmount) > 0 ? { amount: type.defaultAmount } : {}),
+                                });
+                              }}
+                              options={options}
+                            />
+                          </div>
+                          <div>
+                            <label className={labelClass}>Amount per cycle (Ksh)</label>
+                            <CurrencyInput
+                              value={row.amount}
+                              onChange={(e) => updateRecurringCharge(idx, { amount: e.target.value })}
+                              placeholder="0.00"
+                              inputClassName={inputClass().replace("px-2.5", "pl-10 pr-2.5")}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeRecurringCharge(idx)}
+                            className="flex h-7 items-center justify-center px-2 text-slate-500 hover:text-red-600"
+                            title="Remove"
+                          >
+                            <FaTrash size={11} />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </Section>

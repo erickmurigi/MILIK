@@ -46,6 +46,8 @@ import {
   getTenantDisplayName,
   getBookingTaxSelection,
   resolveBookingDateOverride,
+  getTenantRecurringChargeRows,
+  hasChargeInvoiceForPeriod,
 } from "./invoiceBookingUtils";
 
 const BOOKABLE_STATUSES = new Set(["active", "overdue"]);
@@ -358,8 +360,9 @@ const SingleBookingModal = ({
       const numericAmount = Number(amount || 0);
       if (!targetTenant?._id || !targetTenant?.unit || numericAmount <= 0) throw new Error("Invalid invoice payload");
 
-      const revenueAccountId = findRevenueAccountId(paymentType);
-      if (!revenueAccountId) {
+      const isChargeType = paymentType === "charge"; // company charge type: the server picks its income account
+      const revenueAccountId = isChargeType ? null : findRevenueAccountId(paymentType);
+      if (!revenueAccountId && !isChargeType) {
         const fallback = INVOICE_REVENUE_ACCOUNT_MAP[paymentType === "utility" ? "utility" : "rent"];
         // proceed without account ID if not found — backend will resolve
         void fallback;
@@ -412,7 +415,7 @@ const SingleBookingModal = ({
         landlord: landlordId,
         tenant: targetTenant._id,
         unit: unitId,
-        category: paymentType === "utility" ? "UTILITY_CHARGE" : "RENT_CHARGE",
+        category: isChargeType ? "OTHER_CHARGE" : paymentType === "utility" ? "UTILITY_CHARGE" : "RENT_CHARGE",
         amount: numericAmount,
         description,
         invoiceDate: resolvedBillingPeriodDate,
@@ -453,7 +456,8 @@ const SingleBookingModal = ({
           bookingGroupId,
           billingMode,
         }),
-        ...resolveTaxSelectionPayload(taxSelection, normalizedTaxConfig),
+        // a charge type's tax comes from its own settings (server), not the rent tax selection
+        ...(isChargeType ? {} : resolveTaxSelectionPayload(taxSelection, normalizedTaxConfig)),
       };
     },
     [findRevenueAccountId, unitMap, propertyMap, currentCompany, currentUser, normalizedTaxConfig]
@@ -513,6 +517,23 @@ const SingleBookingModal = ({
             dueDate: bookingPeriodContext.dueDate,
           },
         };
+
+        // Recurring charges (service charge, parking...) — booked once per tenant, on the main unit, with rent
+        if (unitContext === unitContexts[0] && normalizedMode !== "utility") {
+          for (const charge of getTenantRecurringChargeRows(targetTenant, storedSettings?.chargeTypes)) {
+            if (hasChargeInvoiceForPeriod({ invoices: existingInvoices, tenantId: targetTenant._id, unitId: unitContext.unitId, billItemKey: charge.billItemKey, periodKey: bookingPeriodContext.periodKey })) {
+              encounteredBlockingInvoice = true;
+              continue;
+            }
+            const inv = await createBackendEntry({
+              targetTenant: targetTenantForUnit, month, year, dueDay, bookingDateOverride, bookingGroupId: effectiveGroupId, billingMode: normalizedMode,
+              amount: charge.amount, paymentType: "charge",
+              description: buildUtilityChargeDescription({ utilityLabel: charge.label, month, year }),
+              metadata: { billItemKey: charge.billItemKey, billItemLabel: charge.label },
+            });
+            createdInvoiceIds.push(inv?.invoiceNumber || "AUTO");
+          }
+        }
 
         if (rentAmount <= 0 && utilityAmount <= 0) continue;
 
@@ -588,7 +609,7 @@ const SingleBookingModal = ({
       }
       return { created: createdInvoiceIds.length > 0, invoiceIds: createdInvoiceIds, periodLabel };
     },
-    [getTenantPricing, resolveTenantBookingPeriod, existingInvoices, createBackendEntry, configuredDefaultDueDay]
+    [getTenantPricing, resolveTenantBookingPeriod, existingInvoices, createBackendEntry, configuredDefaultDueDay, storedSettings?.chargeTypes]
   );
 
   // ─── Submit ───────────────────────────────────────────────────────────────────

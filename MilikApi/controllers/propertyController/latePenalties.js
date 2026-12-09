@@ -147,6 +147,8 @@ const isInvoiceCategoryEligible = (invoice, rule, runDate) => {
   const mode = String(rule?.penalizeItem || "outstanding_invoice_balance").toLowerCase();
 
   if (category === "LATE_PENALTY_CHARGE" || category === "DEPOSIT_CHARGE") return false;
+  // Other charges are penalised only when their charge type says so (Settings → Charge Types)
+  if (category === "OTHER_CHARGE" && invoice?.metadata?.lateFeeApplies !== true) return false;
   if (mode === "rent_only") return category === "RENT_CHARGE";
   if (mode === "current_period_rent_only") {
     return category === "RENT_CHARGE" && isInvoiceInCurrentPenaltyWindow(invoice, runDate);
@@ -155,9 +157,9 @@ const isInvoiceCategoryEligible = (invoice, rule, runDate) => {
     return isInvoiceInCurrentPenaltyWindow(invoice, runDate);
   }
   if (mode === "all_arrears" || mode === "outstanding_invoice_balance") {
-    return category === "RENT_CHARGE" || category === "UTILITY_CHARGE";
+    return category === "RENT_CHARGE" || category === "UTILITY_CHARGE" || category === "OTHER_CHARGE";
   }
-  return category === "RENT_CHARGE" || category === "UTILITY_CHARGE";
+  return category === "RENT_CHARGE" || category === "UTILITY_CHARGE" || category === "OTHER_CHARGE";
 };
 
 const calculatePenaltyAmount = ({ rule, outstandingBalance, overdueDays }) => {
@@ -242,7 +244,10 @@ const buildCandidateRows = async ({ businessId, rule, runDate }) => {
       business: businessId,
       status: { $in: ["pending", "partially_paid"] },
       dueDate: { $lt: runAt },
-      category: { $in: ["RENT_CHARGE", "UTILITY_CHARGE"] },
+      $or: [
+        { category: { $in: ["RENT_CHARGE", "UTILITY_CHARGE"] } },
+        { category: "OTHER_CHARGE", "metadata.lateFeeApplies": true },
+      ],
     })
       .populate("tenant", "name tenantCode")
       .populate("property", "propertyName propertyCode exemptFromLatePenalties")

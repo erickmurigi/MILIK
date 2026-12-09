@@ -7,6 +7,8 @@ const RECEIPT_CATEGORIES = [
   "utility_funding",
   "deposit_funding",
   "other_adjusted_receipt",
+  // created by the system when a negative processed statement's recovery is recorded — never typed in
+  "statement_recovery",
 ];
 
 const RECEIPT_STATUSES = ["draft", "posted", "reversed"];

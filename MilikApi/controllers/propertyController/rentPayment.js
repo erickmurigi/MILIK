@@ -909,7 +909,15 @@ const buildReceiptAllocationData = async ({ businessId, tenantId, amount, paymen
       const debitLabel = billItemLabel || String(snapshot.description || "").trim();
       if (debitLabel && !allocationSummary.debitNoteLabels.includes(debitLabel))
         allocationSummary.debitNoteLabels.push(debitLabel);
-    } else allocationSummary.other += appliedAmount;
+    } else {
+      allocationSummary.other += appliedAmount;
+      // a company charge type names itself on the receipt ("Parking", "Service Charge")
+      const otherLabel = String(billItemLabel || "").trim();
+      if (otherLabel && String(snapshot?.metadata?.billItemKey || "").startsWith("charge:")) {
+        allocationSummary.otherLabels = allocationSummary.otherLabels || [];
+        if (!allocationSummary.otherLabels.includes(otherLabel)) allocationSummary.otherLabels.push(otherLabel);
+      }
+    }
 
     remaining -= appliedAmount;
   }
@@ -1034,7 +1042,14 @@ const summarizeAllocationRows = ({ rows = [], receiptAmount = 0, metadata = {}, 
       const debitLabel = String(row?.billItemLabel || row?.description || "").trim();
       if (debitLabel && !allocationSummary.debitNoteLabels.includes(debitLabel))
         allocationSummary.debitNoteLabels.push(debitLabel);
-    } else allocationSummary.other += appliedAmount;
+    } else {
+      allocationSummary.other += appliedAmount;
+      const otherLabel = String(row?.billItemLabel || "").trim();
+      if (otherLabel && String(row?.billItemKey || "").startsWith("charge:")) {
+        allocationSummary.otherLabels = allocationSummary.otherLabels || [];
+        if (!allocationSummary.otherLabels.includes(otherLabel)) allocationSummary.otherLabels.push(otherLabel);
+      }
+    }
   });
 
   allocationSummary.unapplied = round2(Math.max(0, round2(receiptAmount) - round2(
@@ -1795,7 +1810,10 @@ const buildReceiptAllocationLabel = (summary = {}) => {
       : ["Debit Note"];
     labels.forEach((l) => parts.push(l));
   }
-  if (Number(summary.other       || 0) > 0.009) parts.push("Other");
+  if (Number(summary.other       || 0) > 0.009) {
+    const otherLabels = Array.isArray(summary.otherLabels) && summary.otherLabels.length ? summary.otherLabels : ["Other"];
+    otherLabels.forEach((l) => parts.push(l));
+  }
   if (Number(summary.unapplied   || 0) > 0.009) parts.push("Unapplied");
   return parts.length ? parts.join(" + ") : "Payment";
 };

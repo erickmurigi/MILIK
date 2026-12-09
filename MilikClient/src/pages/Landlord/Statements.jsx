@@ -1019,6 +1019,11 @@ const Statements = () => {
         "closingBalance",
         "balanceCF",
         "balance",
+        "received",
+        "fromCredit",
+        "priorPeriodAdjustment",
+        "frozenBalanceBF",
+        "managerChargesOwed",
       ].forEach((field) => {
         existing[field] = Number(existing[field] || 0) + Number(row[field] || 0);
       });
@@ -1142,7 +1147,7 @@ const Statements = () => {
       ),
     [preparedRows, summary]
   );
-  const statementColSpan = 7 + (hasInvoiceVatColumn ? 2 : 0) + statementColumns.length * 2;
+  const statementColSpan = 8 + (hasInvoiceVatColumn ? 2 : 0) + statementColumns.length * 2;
   const hasFuturePeriodDate =
     isFutureIsoDate(periodStart, todayIso) || isFutureIsoDate(periodEnd, todayIso);
   const hasValidPeriodSelection =
@@ -1916,10 +1921,10 @@ const Statements = () => {
                         </th>
                         {/* SUMMARY group */}
                         <th
-                          colSpan={2}
+                          colSpan={3}
                           className="border-l border-slate-200 px-2 py-1 text-center"
                         >
-                          <div className="text-[9px] font-black uppercase tracking-widest text-slate-400">Summary</div>
+                          <div className="text-[9px] font-black uppercase tracking-widest text-slate-400" title="Bal B/F + Invoiced − Received = Bal C/F">Summary</div>
                         </th>
                       </tr>
                       {/* ── Row 2: Individual column names ── */}
@@ -1953,8 +1958,11 @@ const Statements = () => {
                           </th>
                         ))}
                         {/* Summary sub-columns */}
-                        <th className="w-[100px] min-w-[100px] max-w-[100px] border-l border-slate-200 px-2 py-1 text-right">
-                          <div className="text-[11px] font-bold text-slate-900">Total Paid</div>
+                        <th className="w-[100px] min-w-[100px] max-w-[100px] border-l border-slate-200 px-2 py-1 text-right" title="Rent and utility cash received this period — what Bal C/F subtracts">
+                          <div className="text-[11px] font-bold text-slate-900">Received</div>
+                        </th>
+                        <th className="w-[84px] min-w-[84px] max-w-[84px] px-2 py-1 text-right" title="Earlier credit used up this period: part of Paid, already counted in Bal B/F">
+                          <div className="text-[11px] font-bold text-slate-500">From credit</div>
                         </th>
                         <th className="w-[90px] min-w-[90px] max-w-[90px] px-2 py-1 text-right">
                           <div className="text-[11px] font-bold text-slate-900">Bal C/F</div>
@@ -1998,7 +2006,11 @@ const Statements = () => {
 
                           const paidRentCell   = paidCellDisplay(row.paidRent, isVacant, isNoBill);
                           const paidTaxCell    = paidCellDisplay(row.paidTax, isVacant, isNoBill);
-                          const totalPaidCell  = paidCellDisplay(row.totalPaid, isVacant, isNoBill);
+                          // Older saved statements have no "received": they show their Total Paid as before
+                          const totalPaidCell  = paidCellDisplay(row.received ?? row.totalPaid, isVacant, isNoBill);
+                          const fromCreditCell = paidCellDisplay(row.fromCredit, isVacant, isNoBill);
+                          const bfAdjustment   = Number(row.priorPeriodAdjustment || 0);
+                          const managerOwed    = Number(row.managerChargesOwed || 0);
 
                           // Show the inline badge for PAID, PARTIAL and UNPAID — the meaningful exceptions
                           // (a bare "no bill"/vacant row needs no badge at all).
@@ -2040,8 +2052,14 @@ const Statements = () => {
                                 )}
                               </td>
                               {/* Bal B/F — muted, context only */}
-                              <td className="px-2 py-0.5 text-right text-slate-400 text-[10px]">
+                              <td
+                                className="px-2 py-0.5 text-right text-slate-400 text-[10px]"
+                                title={!isVacant && Math.abs(bfAdjustment) > 0.005
+                                  ? `The last processed statement carried ${compactAmount(row.frozenBalanceBF ?? 0)}. Since then the tenant's records changed by ${compactAmount(bfAdjustment)} (e.g. money moved off a lease fee, or a reallocation), so Bal B/F follows the records.`
+                                  : undefined}
+                              >
                                 {isVacant ? "—" : compactAmount(row.openingBalance ?? row.balanceBF ?? 0)}
+                                {!isVacant && Math.abs(bfAdjustment) > 0.005 && <span className="ml-0.5 font-bold text-amber-600">*</span>}
                               </td>
                               {/* ── INVOICED block ── */}
                               <td className={`border-l border-slate-100 px-2 py-0.5 text-right text-[11px] ${(isVacant || isNoBill) ? "text-slate-300" : "text-slate-700"}`}>
@@ -2073,9 +2091,14 @@ const Statements = () => {
                               })}
                               {/* Total Paid */}
                               <td className={`border-l border-slate-100 px-2 py-0.5 text-right text-[11px] font-semibold ${totalPaidCell.cls}`} title={totalPaidCell.title}>{totalPaidCell.text}</td>
+                              <td className={`px-2 py-0.5 text-right text-[10px] ${fromCreditCell.text === "—" ? "text-slate-300" : "text-slate-500"}`}>{fromCreditCell.text}</td>
                               {/* Bal C/F — positive = arrears (red), negative = credit (green) */}
-                              <td className={`px-2 py-0.5 text-right text-[11px] ${balCls}`}>
+                              <td
+                                className={`px-2 py-0.5 text-right text-[11px] ${balCls}`}
+                                title={!isVacant && managerOwed > 0.005 ? `Tenant also owes ${compactAmount(managerOwed)} on lease fees / charges that are not the landlord's, so their own statement shows ${compactAmount(closingBal + managerOwed)}.` : undefined}
+                              >
                                 {isVacant ? "—" : compactAmount(closingBal)}
+                                {!isVacant && managerOwed > 0.005 && <span className="ml-0.5 text-[9px] font-bold text-amber-600">+LF</span>}
                               </td>
                             </tr>
                           );
@@ -2103,7 +2126,8 @@ const Statements = () => {
                           {statementColumns.map((column) => (
                             <td key={`foot-paid-${column.key}`} className="px-2 py-1.5 text-right text-[11px] font-bold text-slate-900">{currency(Number(column?.paid || 0))}</td>
                           ))}
-                          <td className="border-l border-slate-200 px-2 py-1.5 text-right text-[11px] font-bold text-slate-900">{currency(totals.totalPaid ?? 0)}</td>
+                          <td className="border-l border-slate-200 px-2 py-1.5 text-right text-[11px] font-bold text-slate-900">{currency(totals.received ?? totals.totalPaid ?? 0)}</td>
+                          <td className="px-2 py-1.5 text-right text-[11px] font-semibold text-slate-500">{currency(totals.fromCredit ?? 0)}</td>
                           <td className="px-2 py-1.5 text-right text-[11px] font-bold text-slate-900">{currency(totals.closingBalance ?? summary.closingBalance ?? 0)}</td>
                         </tr>
                       )}

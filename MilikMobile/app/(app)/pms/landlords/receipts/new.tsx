@@ -209,7 +209,7 @@ export default function NewLandlordReceiptScreen() {
                 placeholder="Select category"
                 selectedId={category}
                 selectedLabel={categoryLabel}
-                items={RECEIPT_CATEGORY_OPTIONS.map(c => ({ _id: c.key, label: c.label }))}
+                items={RECEIPT_CATEGORY_OPTIONS.filter(c => c.key !== 'statement_recovery').map(c => ({ _id: c.key, label: c.label }))}
                 open={openPicker === 'category'}
                 required
                 onToggle={() => setOpenPicker(openPicker === 'category' ? null : 'category')}

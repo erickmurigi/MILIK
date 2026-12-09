@@ -8,7 +8,7 @@ import {
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
-import { invoiceStatusOf, INVOICE_STATUS_LABEL, INVOICE_CATEGORY_LABEL, rowsOf } from '../../../../utils/pmsBilling';
+import { invoiceStatusOf, INVOICE_STATUS_LABEL, invoiceCategoryLabel, rowsOf } from '../../../../utils/pmsBilling';
 import { sharePdf, printPdf } from '../../../../utils/pdfActions';
 
 type Note = {
@@ -35,6 +35,7 @@ type InvoiceDetail = {
   status?:          string;
   computedStatus?:  string;
   category?:        string;
+  metadata?:        { billItemKey?: string; billItemLabel?: string } | null;
   amount:           number;
   adjustedAmount?:  number;
   creditNoteTotal?: number;
@@ -69,6 +70,7 @@ const fromServer = (raw: Record<string, any>): InvoiceDetail => {
     status:          raw.status,
     computedStatus:  raw.computedStatus,
     category:        raw.category,
+    metadata:        raw.metadata ?? null,
     amount:          Number(raw.amount ?? 0),
     adjustedAmount:  raw.adjustedAmount != null ? Number(raw.adjustedAmount) : undefined,
     creditNoteTotal: raw.creditNoteTotal != null ? Number(raw.creditNoteTotal) : undefined,
@@ -264,7 +266,7 @@ export default function InvoiceDetailScreen() {
             amount={`KES ${fmtMoney(total)}`}
             amountCaption={!isVoided && outstanding > 0.009 ? `Outstanding KES ${fmtMoney(outstanding)}` : undefined}
             meta={[
-              { icon: 'pricetag-outline', text: INVOICE_CATEGORY_LABEL[invoice.category ?? ''] ?? invoice.category },
+              { icon: 'pricetag-outline', text: invoiceCategoryLabel(invoice.category, invoice.metadata) },
               { icon: 'calendar-outline', text: invoice.dueDate ? `Due ${fmtDate(invoice.dueDate)}` : null },
             ]}
           />
@@ -281,7 +283,7 @@ export default function InvoiceDetailScreen() {
               onPress={invoice.tenantId ? () => router.push(`/pms/tenants/${invoice.tenantId}` as never) : undefined}
             />
             <KeyValue label="Status" value={INVOICE_STATUS_LABEL[st] ?? st} />
-            <KeyValue label="Category" value={INVOICE_CATEGORY_LABEL[invoice.category ?? ''] ?? invoice.category ?? '—'} />
+            <KeyValue label="Category" value={invoiceCategoryLabel(invoice.category, invoice.metadata)} />
             <KeyValue label="Invoice date" value={fmtDate(invoice.invoiceDate)} />
             {invoice.bookingDate && fmtDate(invoice.bookingDate) !== fmtDate(invoice.invoiceDate)
               ? <KeyValue label="Booking date" value={fmtDate(invoice.bookingDate)} /> : null}

@@ -13,6 +13,7 @@ const statementTransactionHistorySchema = new mongoose.Schema(
     notes: { type: String, default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     entryId: { type: String, default: null, trim: true },
+    receiptNumber: { type: String, default: null, trim: true }, // the landlord receipt recording this recovery
   },
   { _id: false }
 );

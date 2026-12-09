@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { isChargeTypeKey } from "./chargeTypeService.js";
 import Property from "../models/Property.js";
 import Unit from "../models/Unit.js";
 import Tenant from "../models/Tenant.js";
@@ -1393,6 +1394,7 @@ const consolidateMultiUnitTenantRows = (rows) => {
     "paidRent", "paidGarbage", "paidWater", "paidTax", "unappliedCredits",
     "totalUtilityInvoiced", "totalUtilityPaid", "totalDepositInvoiced", "totalDepositPaid", "perMonth",
     "rawReceivedThisPeriod", "priorPeriodCashRecognizedThisPeriod",
+    "priorPeriodAdjustment", "frozenBalanceBF", "managerChargesOwed",
   ];
   const groups = new Map();
   const passthrough = [];
@@ -1575,6 +1577,103 @@ const recoverStrandedUnitTransferBalances = (tenantRows, snapshotMap, tenantMap)
 // item 3 part 2, step 0) — each already took every input as a parameter and captured
 // nothing from generateLandlordStatement's scope, so like batch 1's two hoists they move
 // verbatim with no behavior change and no need to become accumulator methods.
+
+// Bal B/F from the tenant's records (Dec 2026). With a frozen snapshot, row.balanceBF is the
+// snapshot plus the gap since it; liveHistory is the FULL pre-period history, and the statement's
+// own rules (which charges count, how much of each receipt is rent/utility cash — including the
+// leftover cash on a deposit-type receipt, as the period's own rule already counts it) give the
+// opening balance the tenant's records support. Per tenant, the difference is a prior-period
+// adjustment: added to Bal B/F and Bal C/F on the tenant's current-unit row and shown in its own
+// column. Commission and remittance were worked out earlier from their own figures — untouched.
+const applyLiveOpeningBalances = ({ liveHistory, rowsByTenantId, tenantMap, invoiceStatementMap, accumulator }) => {
+  for (const rows of rowsByTenantId.values()) {
+    rows.forEach((row) => {
+      row.frozenBalanceBF = round2(Number(row.balanceBF || 0));
+      row.priorPeriodAdjustment = 0;
+    });
+  }
+  if (!liveHistory) return;
+
+  const liveByTenant = new Map();
+  const add = (tenantId, amount) => {
+    const key = String(tenantId || "");
+    if (!key || !amount) return;
+    liveByTenant.set(key, round2((liveByTenant.get(key) || 0) + amount));
+  };
+  for (const invoice of liveHistory.invoices || []) {
+    if (!CARRY_FORWARD_CATEGORIES.has(invoice.category)) continue;
+    if (!accumulator.shouldIncludeInvoiceInLandlordStatement(invoice)) continue;
+    add(invoice.tenant, Number(invoice.amount || 0));
+  }
+  for (const note of liveHistory.notes || []) {
+    if (!CARRY_FORWARD_CATEGORIES.has(note.category)) continue;
+    const refId = note.sourceInvoice && typeof note.sourceInvoice !== "object" ? String(note.sourceInvoice) : "";
+    const hydrated = refId ? { ...note, sourceInvoice: invoiceStatementMap.get(refId) || null } : note;
+    if (!accumulator.shouldIncludeNoteInLandlordStatement(hydrated)) continue;
+    add(note.tenant, getSignedNoteAmount(note));
+  }
+  for (const receipt of liveHistory.receipts || []) {
+    add(receipt.tenant, -accumulator.getReceiptRentLedgerCash(receipt));
+  }
+
+  for (const [tenantId, rows] of rowsByTenantId.entries()) {
+    const frozen = round2(rows.reduce((sum, row) => sum + Number(row.balanceBF || 0), 0));
+    const adjustment = round2(Number(liveByTenant.get(tenantId) || 0) - frozen);
+    if (Math.abs(adjustment) < 0.01) continue;
+    const currentUnitId = String(tenantMap.get(tenantId)?.unit || "");
+    const row = rows.find((r) => String(r.unitId) === currentUnitId) || rows[0];
+    row.priorPeriodAdjustment = adjustment;
+    row.balanceBF = round2(Number(row.balanceBF || 0) + adjustment);
+    row.rawBalanceBF = round2(Number(row.rawBalanceBF || 0) + adjustment);
+    row.balanceCF = round2(Number(row.balanceCF || 0) + adjustment);
+  }
+};
+
+// What a tenant still owes on charges that are the MANAGER's (lease fees, manager-owned penalties
+// and other charges) at period end. They never belong on the landlord statement, but showing the
+// figure explains why a row's Bal C/F differs from the tenant's own statement.
+const attachManagerChargesOwed = async ({ rowsByTenantId, tenantMap, businessObjectId, periodEnd, incomeRules }) => {
+  const tenantIds = [...rowsByTenantId.keys()].filter((id) => /^[0-9a-f]{24}$/i.test(id)).map((id) => oid(id));
+  if (!tenantIds.length) return;
+  const categories = ["OTHER_CHARGE", "LATE_PENALTY_CHARGE"];
+  const [invoices, notes] = await Promise.all([
+    TenantInvoice.find({ business: businessObjectId, tenant: { $in: tenantIds }, category: { $in: categories }, status: { $nin: ["cancelled", "reversed"] }, invoiceDate: { $lte: periodEnd } })
+      .select("_id tenant category amount metadata").lean(),
+    TenantInvoiceNote.find({ business: businessObjectId, tenant: { $in: tenantIds }, category: { $in: categories }, status: { $nin: ["cancelled", "reversed"] }, noteDate: { $lte: periodEnd } })
+      .select("_id tenant category amount noteType metadata sourceInvoice").lean(),
+  ]);
+  const charges = new Map();
+  invoices.forEach((inv) => {
+    if (resolveChargeOwner({ invoice: inv, incomeRules }) !== "manager") return;
+    charges.set(String(inv._id), { tenant: String(inv.tenant), amount: Number(inv.amount || 0) });
+  });
+  notes.forEach((note) => {
+    if (resolveChargeOwner({ invoice: { category: note.category, metadata: note.metadata || {} }, incomeRules }) !== "manager") return;
+    if (String(note.noteType).toUpperCase() === "CREDIT_NOTE") {
+      const source = charges.get(String(note.sourceInvoice || ""));
+      if (source) source.amount -= Math.abs(Number(note.amount || 0));
+      return;
+    }
+    charges.set(String(note._id), { tenant: String(note.tenant), amount: Math.abs(Number(note.amount || 0)) });
+  });
+  if (!charges.size) return;
+  const paid = await RentPayment.aggregate([
+    { $match: { business: businessObjectId, tenant: { $in: tenantIds }, isConfirmed: true, isCancelled: { $ne: true }, isReversed: { $ne: true }, reversalOf: null, paymentDate: { $lte: periodEnd } } },
+    { $unwind: "$allocations" },
+    { $match: { "allocations.invoice": { $in: [...charges.keys()].map((id) => oid(id)) } } },
+    { $group: { _id: "$allocations.invoice", total: { $sum: "$allocations.appliedAmount" } } },
+  ]);
+  paid.forEach((p) => { const c = charges.get(String(p._id)); if (c) c.amount -= Number(p.total || 0); });
+  const owedByTenant = new Map();
+  charges.forEach((c) => { if (c.amount > 0.009) owedByTenant.set(c.tenant, round2((owedByTenant.get(c.tenant) || 0) + c.amount)); });
+  for (const [tenantId, rows] of rowsByTenantId.entries()) {
+    const owed = owedByTenant.get(tenantId);
+    if (!owed) continue;
+    const currentUnitId = String(tenantMap.get(tenantId)?.unit || "");
+    const row = rows.find((r) => String(r.unitId) === currentUnitId) || rows[0];
+    row.managerChargesOwed = owed;
+  }
+};
 
 const getSignedNoteAmount = (note = {}) => {
   const amount = Math.abs(Number(note?.amount || 0));
@@ -1778,7 +1877,7 @@ const createStatementAccumulator = ({
     const billItemKey = String(metadata?.billItemKey || "").toLowerCase();
     // billItemKey overrides category defaults for ambiguous OTHER_CHARGE types
     if (billItemKey === "service_charge") return true;
-    if (billItemKey === "lease_fee" || billItemKey === "other_charge") return false;
+    if (billItemKey === "lease_fee" || billItemKey === "lease_agreement_fee" || billItemKey === "other_charge") return false;
     const cat = String(invoice?.category || "").toUpperCase();
     if (cat === "OTHER_CHARGE") return false;
     return true;
@@ -1788,7 +1887,7 @@ const createStatementAccumulator = ({
     const metadata = mergeNoteUtilityMetadata(note);
     const bik = String(metadata?.billItemKey || "").toLowerCase();
     // Hard manager-only keys — never a landlord addition regardless of stored flag
-    if (bik === "lease_fee") return false;
+    if (bik === "lease_fee" || bik === "lease_agreement_fee") return false;
     if (bik === "other_charge") return false;
     // Service charge is always landlord income
     if (bik === "service_charge") return true;
@@ -2957,6 +3056,54 @@ const gatherStatementSourceData = async ({
       : [],
   ]);
 
+  // LIVE opening balance (Dec 2026). Bal B/F used to be ONLY the frozen snapshot from the last
+  // processed statement, so anything that changed afterwards — money moved off a lease fee onto
+  // rent, unallocated credit, a later reallocation — never reached any later statement and every
+  // row drifted from the tenant's own records. When a snapshot is used, the full pre-period
+  // history is also read here and the statement's OWN rules are applied to it (see
+  // applyLiveOpeningBalances): Bal B/F then always agrees with the tenant's records, and the
+  // difference from the frozen figure is shown as a prior-period adjustment, never hidden.
+  const [liveInvoicesBefore, liveNotesBefore, livePaymentsBefore] = snapshotDate
+    ? await Promise.all([
+        TenantInvoice.find({
+          property: propertyObjectId,
+          business: businessObjectId,
+          ...buildInvoiceRecognitionDateQuery({ periodStart, lowerBound: null }),
+          status: { $nin: ["cancelled", "reversed"] },
+        })
+          .select("_id tenant unit category amount description invoiceDate bookingDate invoiceNumber landlord metadata depositHeldBy taxSnapshot")
+          .lean(),
+        TenantInvoiceNote.find({
+          property: propertyObjectId,
+          business: businessObjectId,
+          status: { $nin: ["cancelled", "reversed"] },
+          postingStatus: { $nin: ["failed", "reversed"] },
+          $or: [{ noteDate: { $lt: periodStart } }, { createdAt: { $lt: periodStart } }],
+        })
+          .select("_id tenant unit category amount description noteDate noteNumber noteType metadata sourceInvoice createdAt updatedAt")
+          .lean(),
+        RentPayment.find({
+          business: businessObjectId,
+          unit: { $in: unitIds },
+          isConfirmed: true,
+          isCancelled: { $ne: true },
+          isReversed: { $ne: true },
+          reversalOf: null,
+          isCancellationEntry: { $ne: true },
+          paymentType: { $in: ["rent", "utility", "deposit"] },
+          $or: [
+            { bookingDate: { $lt: periodStart } },
+            { paymentDate: { $lt: periodStart } },
+            { confirmedAt: { $lt: periodStart } },
+            { recordDate: { $lt: periodStart } },
+            { createdAt: { $lt: periodStart } },
+          ],
+        })
+          .select(receiptFields)
+          .lean(),
+      ])
+    : [null, null, null];
+
   const receiptTime = (receipt) => new Date(getReceiptStatementDate(receipt) || NaN).getTime();
   // Moved to other bills after the landlord was paid: the old use is taken back and the new one passed on
   const pendingMove = (receipt) =>
@@ -2986,6 +3133,28 @@ const gatherStatementSourceData = async ({
     })
     .filter((receipt) => receipt.amount < 0);
 
+  // The live history's receipts, sorted exactly as receiptsBefore is: a receipt recorded after its
+  // month was processed belongs to this period, not the opening balance; one moved to other bills
+  // after the landlord was paid opens as its passed-on use (this period's take-back reverses it).
+  // A receipt passed on in a closed statement and reversed since is taken back THIS period
+  // (returnedRent), so the opening balance still counts it, as the frozen figure did.
+  const liveReceiptsBefore = livePaymentsBefore
+    ? [
+        ...livePaymentsBefore
+          .filter((receipt) => !isLate(receipt) && receiptTime(receipt) < periodStart.getTime())
+          .map((receipt) => (pendingMove(receipt) ? asPassedOn(receipt) : receipt)),
+        ...reversedReceipts
+          .filter((receipt) => ["rent", "utility", "deposit"].includes(receipt.paymentType) && receiptTime(receipt) < periodStart.getTime())
+          .map(asPassedOn),
+      ]
+    : null;
+  const liveNotesBeforeInWindow = liveNotesBefore
+    ? liveNotesBefore.filter((note) => {
+        const date = getNoteStatementDate(note);
+        return date && new Date(date).getTime() < periodStart.getTime();
+      })
+    : null;
+
   const standardReceiptsForStatementWindow = allPaymentsForStatementWindow.filter(
     (p) => p.paymentType === "rent" || p.paymentType === "utility"
   );
@@ -3003,6 +3172,11 @@ const gatherStatementSourceData = async ({
   const invoiceStatementMap = new Map(
     [...invoicesBefore, ...invoicesInPeriod].map((invoice) => [String(invoice?._id || ""), invoice])
   );
+  // The live history's invoices are only added where missing, so nothing already mapped changes
+  (liveInvoicesBefore || []).forEach((invoice) => {
+    const id = String(invoice?._id || "");
+    if (id && !invoiceStatementMap.has(id)) invoiceStatementMap.set(id, invoice);
+  });
 
   // invoicesBefore/notesForStatementWindow are fetched with an ACTIVE-only status filter
   // (cancelled/reversed excluded), so any allocation row that targets a since-reversed
@@ -3016,7 +3190,7 @@ const gatherStatementSourceData = async ({
   // and correctly zero out anything targeting a voided charge instead of guessing.
   const missingInvoiceIds = new Set();
   const debitNoteIds = new Set();
-  for (const receipt of [...standardReceiptsForStatementWindow, ...otherReceiptsInPeriod, ...returnedRent]) {
+  for (const receipt of [...standardReceiptsForStatementWindow, ...otherReceiptsInPeriod, ...returnedRent, ...(liveReceiptsBefore || [])]) {
     for (const alloc of Array.isArray(receipt.allocations) ? receipt.allocations : []) {
       const invoiceId = String(alloc?.invoice || alloc?.invoiceId || "");
       if (!invoiceId) continue;
@@ -3129,6 +3303,9 @@ const gatherStatementSourceData = async ({
   receiptsBefore.push(...movedReceipts.filter((receipt) => ["rent", "utility"].includes(receipt.paymentType)));
 
   return {
+    liveHistory: liveReceiptsBefore
+      ? { invoices: liveInvoicesBefore, notes: liveNotesBeforeInWindow, receipts: liveReceiptsBefore }
+      : null,
     otherReceiptsInPeriod,
     returnedReceipts,
     units,
@@ -3189,6 +3366,7 @@ export const generateLandlordStatement = async ({
   });
 
   const {
+    liveHistory,
     otherReceiptsInPeriod,
     returnedReceipts,
     units,
@@ -3458,12 +3636,17 @@ export const generateLandlordStatement = async ({
     const charge = invoice || note;
     const category = String(charge?.category || "").toUpperCase();
     if (!["OTHER_CHARGE", "LATE_PENALTY_CHARGE"].includes(category) || isVoidTargetDoc(charge)) continue;
-    const included = invoice ? accumulator.shouldIncludeInvoiceInLandlordStatement(invoice) : accumulator.shouldIncludeNoteInLandlordStatement(note);
-    if (!included) continue;
 
     const directPaid = Number(accumulator.directPaidByInvoiceId.get(chargeId) || 0);
     const normalPaid = Number(accumulator.normalPaidByInvoiceId.get(chargeId) || 0);
-    const owner = invoice ? resolveChargeOwner({ invoice, incomeRules: accumulator.incomeRules }) : "landlord";
+    // One ownership rule for invoices AND debit notes (incomeOwnershipService): late fees and lease fees
+    // follow the company's income rules, other charges their own owner (the manager by default). Notes
+    // used to be "landlord" whenever their (often wrong) include flag said so, and lease fees were never
+    // passed on even when the company had set them to belong to the landlord.
+    const owner = resolveChargeOwner({
+      invoice: invoice || { category, metadata: mergeNoteUtilityMetadata(note) },
+      incomeRules: accumulator.incomeRules,
+    });
     const exitCharge = invoice ? isExitCharge(invoice) : false;
     const description = charge.description || charge.invoiceNumber || charge.noteNumber || "Tenant charge";
     const row = { date: periodEnd, category: category.toLowerCase(), sourceId: chargeId };
@@ -3497,6 +3680,28 @@ export const generateLandlordStatement = async ({
       // buckets stay receipt-driven only; this feeds just the display-only column.
       const depositRow = accumulator.ensureRow(note.tenant, note.unit);
       registerDepositAmount(depositRow, "invoice", getSignedNoteAmount(note));
+      continue;
+    }
+
+    // A company charge type (service charge, parking...) never sits in the billed columns: its
+    // debit notes are passed on when paid (above), and a credit note on a landlord-owned one takes
+    // back only what was already passed on.
+    if (isChargeTypeKey(mergeNoteUtilityMetadata(note)?.billItemKey)) {
+      const chargeNoteAmount = getSignedNoteAmount(note);
+      const chargeOwner = resolveChargeOwner({ invoice: { category: note.category, metadata: mergeNoteUtilityMetadata(note) }, incomeRules: accumulator.incomeRules });
+      if (chargeNoteAmount < 0 && chargeOwner === "landlord") {
+        const reductionAmount = Math.min(round2(-chargeNoteAmount), await paidOnCharge(note.sourceInvoice));
+        if (reductionAmount > 0) {
+          totalExtraDeductions = round2(totalExtraDeductions + reductionAmount);
+          extraDeductionRows.push({
+            date: getNoteStatementDate(note) || note.noteDate,
+            description: note.description || note.noteNumber || "Credit note reversal",
+            amount: reductionAmount,
+            category: String(note.category || "").toLowerCase(),
+            sourceId: String(note._id),
+          });
+        }
+      }
       continue;
     }
 
@@ -4041,6 +4246,9 @@ export const generateLandlordStatement = async ({
     rowsByTenantId.get(tenantId).push(row);
   });
 
+  applyLiveOpeningBalances({ liveHistory, rowsByTenantId, tenantMap, invoiceStatementMap, accumulator });
+  await attachManagerChargesOwed({ rowsByTenantId, tenantMap, businessObjectId, periodEnd, incomeRules: accumulator.incomeRules });
+
   accumulator.entries.forEach((entry) => {
     const tenantId = String(entry?.tenant || "").trim();
     if (!tenantId) return;
@@ -4453,10 +4661,21 @@ export const generateLandlordStatement = async ({
       ),
       unappliedCredits: round2(row.unappliedCredits || 0),
       balance: row.balanceCF,
+      // The row's own sum (Dec 2026): Bal B/F + invoiced − received = Bal C/F. "Received" is the
+      // rent/utility cash that came in this period; "fromCredit" is earlier credit used up now
+      // (in Paid, not in the sum). priorPeriodAdjustment is already inside Bal B/F.
+      received: round2(Number(row.rawReceivedThisPeriod || 0)),
+      fromCredit: round2(Number(row.priorPeriodCashRecognizedThisPeriod || 0)),
+      priorPeriodAdjustment: round2(Number(row.priorPeriodAdjustment || 0)),
+      frozenBalanceBF: round2(Number(row.frozenBalanceBF ?? row.balanceBF ?? 0)),
+      managerChargesOwed: round2(Number(row.managerChargesOwed || 0)),
     })),
     totals: {
       perMonth: round2(filteredTenantRows.reduce((sum, row) => sum + row.perMonth, 0)),
       openingBalance: totalBalanceBF,
+      priorPeriodAdjustment: round2(filteredTenantRows.reduce((sum, row) => sum + Number(row.priorPeriodAdjustment || 0), 0)),
+      received: round2(filteredTenantRows.reduce((sum, row) => sum + Number(row.rawReceivedThisPeriod || 0), 0)),
+      fromCredit: round2(filteredTenantRows.reduce((sum, row) => sum + Number(row.priorPeriodCashRecognizedThisPeriod || 0), 0)),
       invoicedRent: totalRentInvoiced,
       invoicedGarbage: totalGarbageInvoiced,
       invoicedWater: totalWaterInvoiced,

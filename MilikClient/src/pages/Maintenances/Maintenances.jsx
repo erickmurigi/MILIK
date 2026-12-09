@@ -126,6 +126,9 @@ const Maintenances = () => {
   const canCreate = hasCompanyPermission(currentUser, currentCompany, "maintenances", "create", "propertyManagement");
   const canUpdate = hasCompanyPermission(currentUser, currentCompany, "maintenances", "update", "propertyManagement");
   const canDelete = hasCompanyPermission(currentUser, currentCompany, "maintenances", "delete", "propertyManagement");
+  // Recharging a repair raises a tenant invoice
+  const canRecharge = canUpdate && hasCompanyPermission(currentUser, currentCompany, "tenantInvoices", "create", "propertyManagement");
+  const [rechargeJob, setRechargeJob] = useState(null); // { job, amount, owner, description, saving }
 
   // Form-dropdown data — read from Redux so re-visiting the page hits no extra API calls
   const properties = useSelector(selectAllProperties);
@@ -345,6 +348,30 @@ const Maintenances = () => {
     }
   }, [canUpdate, currentCompany?._id, loadRequests]);
 
+  const openRecharge = useCallback((item) => {
+    setRechargeJob({ job: item, amount: item?.actualCost ? String(item.actualCost) : "", owner: "", description: `Repair recharge — ${item?.title || ""}`, saving: false });
+  }, []);
+
+  const submitRecharge = async () => {
+    if (!rechargeJob || rechargeJob.saving) return;
+    if (!(Number(rechargeJob.amount) > 0)) { toast.error("Enter the amount to recharge."); return; }
+    if (!rechargeJob.owner) { toast.error("Choose who paid for the repair."); return; }
+    setRechargeJob((prev) => ({ ...prev, saving: true }));
+    try {
+      const res = await adminRequests.post(`/maintenances/${rechargeJob.job._id}/recharge`, {
+        amount: Number(rechargeJob.amount),
+        owner: rechargeJob.owner,
+        description: rechargeJob.description,
+      });
+      toast.success(`Recharged to the tenant on ${res.data?.invoiceNumber}`);
+      setRechargeJob(null);
+      await loadRequests();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to recharge");
+      setRechargeJob((prev) => (prev ? { ...prev, saving: false } : prev));
+    }
+  };
+
   const handleDelete = useCallback(async (item) => {
     if (!canDelete) { toast.warning("You do not have permission to delete maintenance requests."); return; }
     if (!await confirm({ title: "Delete Maintenance Request", message: `Delete "${item?.title || "this request"}"?`, confirmText: "Delete", isDangerous: true })) return;
@@ -433,6 +460,11 @@ const Maintenances = () => {
         <td className="px-3 py-1 border-r border-gray-100">
           <p className="font-semibold text-slate-900">Est {money(item?.estimatedCost)}</p>
           <p className="text-[10px] text-slate-500 mt-0.5">Actual {money(item?.actualCost)}</p>
+          {item?.recharge?.invoiceNumber && (
+            <p className="mt-0.5 text-[10px] font-bold text-amber-700" title={`Billed to the tenant · belongs to the ${item.recharge.owner}`}>
+              Recharged {money(item.recharge.amount)} · {item.recharge.invoiceNumber}
+            </p>
+          )}
         </td>
         <td className="px-3 py-1 border-r border-gray-100">
           <p className="font-semibold text-slate-900">Sched. {fmtDate(item?.scheduledDate)}</p>
@@ -472,6 +504,15 @@ const Maintenances = () => {
             <FaEdit />
           </button>
         )}
+        {canRecharge && item?.tenant && item?.status !== "cancelled" && !item?.recharge?.invoiceNumber && (
+          <button
+            onClick={() => openRecharge(item)}
+            className="border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-black text-amber-800 hover:bg-amber-100"
+            title="Bill this repair back to the tenant"
+          >
+            Recharge
+          </button>
+        )}
         {canDelete && (
           <button
             onClick={() => handleDelete(item)}
@@ -482,7 +523,7 @@ const Maintenances = () => {
         )}
       </div>
     );
-  }, [updatingId, canUpdate, canDelete, quickUpdateStatus, openEditModal, handleDelete]);
+  }, [updatingId, canUpdate, canDelete, canRecharge, quickUpdateStatus, openEditModal, handleDelete, openRecharge]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -665,6 +706,56 @@ const Maintenances = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {rechargeJob && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-md border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2">
+              <span className="text-[11px] font-black uppercase tracking-wide text-slate-800">Recharge to tenant</span>
+              <button type="button" onClick={() => setRechargeJob(null)} className="text-slate-500 hover:text-slate-800" aria-label="Close">×</button>
+            </div>
+            <div className="space-y-3 p-4">
+              <p className="text-[11px] text-slate-600">
+                <strong className="text-slate-900">{rechargeJob.job?.title}</strong> · {rechargeJob.job?.tenant?.name || "Tenant"} · Unit {rechargeJob.job?.unit?.unitNumber || "—"}
+              </p>
+              <label className="block">
+                <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-500">Amount to bill (KES)</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={rechargeJob.amount}
+                  onChange={(e) => setRechargeJob((prev) => ({ ...prev, amount: e.target.value }))}
+                  className="h-7 w-full border border-slate-200 bg-white px-2 text-xs text-slate-900 outline-none focus:border-[#0B3B2E]"
+                />
+              </label>
+              <AppSelect
+                label="Who paid for the repair?"
+                value={rechargeJob.owner}
+                onChange={(v) => setRechargeJob((prev) => ({ ...prev, owner: v ?? "" }))}
+                options={[
+                  { value: "landlord", label: "Landlord — passed back to them in the statement when the tenant pays" },
+                  { value: "manager", label: "Manager — the company keeps it" },
+                ]}
+                placeholder="Select"
+                size="sm"
+              />
+              <label className="block">
+                <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-500">Invoice description</span>
+                <input
+                  value={rechargeJob.description}
+                  onChange={(e) => setRechargeJob((prev) => ({ ...prev, description: e.target.value }))}
+                  className="h-7 w-full border border-slate-200 bg-white px-2 text-xs text-slate-900 outline-none focus:border-[#0B3B2E]"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2">
+              <button type="button" onClick={() => setRechargeJob(null)} className="h-7 border border-slate-300 bg-white px-3 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={submitRecharge} disabled={rechargeJob.saving} className="h-7 bg-[#0B3B2E] px-3 text-[11px] font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
+                {rechargeJob.saving ? "Billing…" : "Bill tenant"}
+              </button>
+            </div>
           </div>
         </div>
       )}

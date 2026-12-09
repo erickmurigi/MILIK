@@ -12,7 +12,7 @@ import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList
 import { fmtMoney, fmtDate } from '../../../../utils/pmsFormat';
 import {
   Period, periodRange, invoiceStatusOf,
-  INVOICE_STATUS_LABEL, INVOICE_CATEGORY_LABEL, rowsOf,
+  INVOICE_STATUS_LABEL, invoiceCategoryLabel, rowsOf,
 } from '../../../../utils/pmsBilling';
 
 type Invoice = {
@@ -23,6 +23,7 @@ type Invoice = {
   dueDate?:        string;
   createdAt?:      string;
   category?:       string;
+  metadata?:       { billItemKey?: string; billItemLabel?: string } | null;
   amount:          number;
   adjustedAmount?: number;
   appliedAmount?:  number;
@@ -102,7 +103,7 @@ export default function InvoicesScreen() {
 
   const renderItem = ({ item }: { item: Invoice }) => {
     const st        = invoiceStatusOf(item);
-    const catLabel  = INVOICE_CATEGORY_LABEL[item.category ?? ''] ?? item.category ?? 'Invoice';
+    const catLabel  = invoiceCategoryLabel(item.category, item.metadata);
     const tenantObj = item.tenant && typeof item.tenant === 'object' ? item.tenant : null;
     const tenantName = tenantObj?.name || 'Unknown tenant';
     const propName  = item.property?.propertyName ?? item.property?.name ?? '';

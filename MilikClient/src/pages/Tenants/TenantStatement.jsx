@@ -37,11 +37,14 @@ import {
   updateLease,
   updateLeaseReviews,
   applyLeaseReviewNow,
+  getLeaseReviewArrears,
+  billLeaseReviewArrears,
   sendCommunicationMessage,
 } from "../../redux/apiCalls";
 import { deleteTenantInvoicesBatch } from "../../redux/invoiceApi";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import SingleBookingModal from "./SingleBookingModal";
+import TurnoverRentPanel from "./TurnoverRentPanel";
 import AppSelect from "../../components/common/AppSelect";
 import { toast } from "react-toastify";
 import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
@@ -344,6 +347,8 @@ const TenantStatement = () => {
     note: "",
   });
   const [pendingNoticeReview, setPendingNoticeReview] = useState(null);
+  // Backdated review: { leaseId, review, preview, loading, billing } for the arrears panel
+  const [arrearsPanel, setArrearsPanel] = useState(null);
   const [sendingNotice, setSendingNotice] = useState(false);
   const [sendingStatementSms, setSendingStatementSms] = useState(false);
   const [sendingStatementEmail, setSendingStatementEmail] = useState(false);
@@ -864,6 +869,39 @@ const TenantStatement = () => {
     }
   }, [tenantId]);
 
+  const openArrearsPanel = useCallback(async (leaseId, review, { quietIfNone = false } = {}) => {
+    if (!leaseId || !review?.id) return;
+    if (!quietIfNone) setArrearsPanel({ leaseId, review, preview: null, loading: true });
+    try {
+      const preview = await getLeaseReviewArrears(leaseId, review.id);
+      if (quietIfNone && (!preview?.lines?.length || preview.billed)) return;
+      setArrearsPanel({ leaseId, review, preview, loading: false });
+    } catch (error) {
+      if (!quietIfNone) {
+        setArrearsPanel(null);
+        toast.error(error?.response?.data?.message || "Could not work out the arrears");
+      }
+    }
+  }, []);
+
+  const confirmBillArrears = useCallback(async () => {
+    if (!arrearsPanel?.preview || arrearsPanel.billing) return;
+    setArrearsPanel((prev) => ({ ...prev, billing: true }));
+    try {
+      const result = await billLeaseReviewArrears(arrearsPanel.leaseId, arrearsPanel.review.id);
+      toast.success(`${result.total >= 0 ? "Arrears billed" : "Credit raised"}: ${(result.documents || []).join(", ")}`);
+      if (result.skipped?.length) toast.warning(`${result.skipped.length} paid invoice(s) had nothing left to credit — the tenant keeps that as credit.`);
+      setArrearsPanel(null);
+      if (currentCompany?._id) await getLeases(dispatch, currentCompany._id, null, tenantId);
+      await refreshAfterAllocation();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Could not bill the arrears");
+      setArrearsPanel((prev) => (prev ? { ...prev, billing: false } : prev));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrearsPanel, currentCompany?._id, dispatch, tenantId]);
+
+
   // useMemo: this panel builds ~200 lines of JSX from already-memoized trace data.
   // Previously rebuilt on every render; now only recomputed when trace data or selection changes.
   const allocationTracePanelJsx = useMemo(() => {
@@ -1127,12 +1165,23 @@ const TenantStatement = () => {
     // showed all 4 units' invoice numbers under each individual unit's period row).
     const SCHEDULE_CATEGORIES = new Set(["RENT_CHARGE", "UTILITY_CHARGE"]);
     const leaseUnitId = safeId(lease?.unit?._id || lease?.unit) || safeId(tenant?.unit?._id || tenant?.unit);
+    // Recurring charges from the company's charge types (service charge, parking...) are billed once
+    // per tenant with the main unit's rent
+    const isMainUnitLease = !leaseUnitId || leaseUnitId === safeId(tenant?.unit?._id || tenant?.unit);
+    const activeChargeCodes = new Set((companyTaxConfig?.chargeTypes || []).filter((t) => t?.isActive !== false).map((t) => String(t.code)));
+    const tenantChargeRows = isMainUnitLease
+      ? (Array.isArray(tenant?.recurringCharges) ? tenant.recurringCharges : []).filter((r) => Number(r?.amount) > 0 && activeChargeCodes.has(String(r?.chargeType)))
+      : [];
+    const chargesPerCycle = tenantChargeRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const chargeNames = tenantChargeRows.map((r) => r.label || r.chargeType);
     const invoicesByPeriodKey = new Map();
     const invoicesByPeriodDesc = new Map();
     tenantInvoices.forEach(inv => {
       const status = String(inv?.status || "").toLowerCase();
       if (["cancelled", "reversed"].includes(status)) return;
-      if (!SCHEDULE_CATEGORIES.has(String(inv?.category || "").toUpperCase())) return;
+      const isChargeTypeInvoice = String(inv?.category || "").toUpperCase() === "OTHER_CHARGE" && String(inv?.metadata?.billItemKey || "").startsWith("charge:");
+      if (!SCHEDULE_CATEGORIES.has(String(inv?.category || "").toUpperCase()) && !isChargeTypeInvoice) return;
+      if (["rent_review_arrears", "turnover_rent"].includes(String(inv?.metadata?.billItemKey || ""))) return; // a top-up, not a period's rent
       if (leaseUnitId && safeId(inv?.unit?._id || inv?.unit) !== leaseUnitId) return;
       const metaKey = String(inv?.metadata?.periodKey || "").trim();
       if (metaKey) {
@@ -1192,6 +1241,8 @@ const TenantStatement = () => {
         rent: resolvedRent,
         utility: resolvedUtility,
         utilityNames: resolvedUtilityNames.length > 0 ? resolvedUtilityNames : [],
+        charges: chargesPerCycle * selectedBillingPeriod.durationInMonths,
+        chargeNames,
         booked: hasCreatedInvoice ? "Yes" : "No",
         frozen: isFrozen ? "Yes" : "No",
         invoice: hasCreatedInvoice ? createdInvoiceNumber : "-",
@@ -1211,6 +1262,7 @@ const TenantStatement = () => {
 
     return scheduleData;
   }, [tenant, tenantUnitRecord, tenantInvoices, companyTaxConfig, scheduleExtensionMonths, tenancyEndedOn]);
+
 
   const billingScheduleData = useMemo(
     () => buildScheduleRows(tenantLease, billingScheduleAdjustmentsByPeriod),
@@ -1243,6 +1295,8 @@ const TenantStatement = () => {
             rent: 0,
             utility: 0,
             utilityNames: [],
+            charges: 0,
+            chargeNames: [],
             invoiceParts: [],
             invoiceLinks: [],
             bookedCount: 0,
@@ -1255,6 +1309,10 @@ const TenantStatement = () => {
         acc.utility += row.utility;
         row.utilityNames.forEach((name) => {
           if (!acc.utilityNames.includes(name)) acc.utilityNames.push(name);
+        });
+        acc.charges += row.charges || 0;
+        (row.chargeNames || []).forEach((name) => {
+          if (!acc.chargeNames.includes(name)) acc.chargeNames.push(name);
         });
         if (row.invoice && row.invoice !== "-") {
           row.invoice.split(",").map((n) => n.trim()).filter(Boolean).forEach((num) => {
@@ -1383,7 +1441,7 @@ const TenantStatement = () => {
     let totRent = 0, totUtil = 0, bookedCount = 0;
     for (const r of filteredBillingScheduleData) {
       totRent += r.rent || 0;
-      totUtil += r.utility || 0;
+      totUtil += (r.utility || 0) + (r.charges || 0);
       if (r.booked === "Yes") bookedCount++;
     }
     return { totRent, totUtil, totTotal: totRent + totUtil, bookedCount };
@@ -2405,7 +2463,9 @@ const TenantStatement = () => {
                 </tr>
               )}
               {filteredBillingScheduleData.map((row, index) => {
-                const total = row.rent + row.utility;
+                const recurring = (row.utility || 0) + (row.charges || 0);
+                const recurringNames = [...(row.utility ? row.utilityNames || [] : []), ...(row.charges ? row.chargeNames || [] : [])];
+                const total = row.rent + recurring;
                 const isSelected = selectedSchedules.includes(row.periodKey);
                 const status = row.booked === "Yes"
                   ? { label: "Booked", cls: "border-emerald-200 bg-emerald-50 text-emerald-700" }
@@ -2439,8 +2499,8 @@ const TenantStatement = () => {
                     </td>
                     <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-slate-900">{row.rent.toLocaleString()}</td>
                     <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-slate-900">
-                      {row.utility ? row.utility.toLocaleString() : <span className="text-slate-300">—</span>}
-                      {row.utility && row.utilityNames?.length ? <span className="ml-1 text-slate-500">· {row.utilityNames.join(", ")}</span> : null}
+                      {recurring ? recurring.toLocaleString() : <span className="text-slate-300">—</span>}
+                      {recurring && recurringNames.length ? <span className="ml-1 text-slate-500">· {recurringNames.join(", ")}</span> : null}
                     </td>
                     <td className="whitespace-nowrap px-3 py-1.5 text-right font-bold tabular-nums text-slate-900">{total.toLocaleString()}</td>
                     <td className="px-3 py-1.5">
@@ -2653,6 +2713,8 @@ const TenantStatement = () => {
             : "Review applied — rent updated"
         );
         setPendingNoticeReview({ ...target, status: "Applied" });
+        // A backdated review leaves periods already billed at the old rent: offer to bill the difference
+        openArrearsPanel(targetLeaseId, target, { quietIfNone: true });
       } catch (error) {
         toast.error(error?.response?.data?.message || error?.message || "Failed to apply review");
       } finally {
@@ -2754,6 +2816,66 @@ const TenantStatement = () => {
                 <FaTimes size={11} />
               </button>
             </div>
+          </div>
+        )}
+
+        {/* ── backdated review: bill the difference ── */}
+        {arrearsPanel && (
+          <div className="m-3 border border-amber-200 bg-white">
+            <div className="flex items-center justify-between border-b border-amber-200 bg-amber-50 px-3 py-1.5">
+              <span className="text-[11px] font-black uppercase tracking-wide text-amber-900">
+                Backdated review · {termRent.toLowerCase()} {fmtMoney(arrearsPanel.review.resultingRent)} from {fmtDate(arrearsPanel.review.effectiveDate)}
+              </span>
+              <button onClick={() => setArrearsPanel(null)} aria-label="Close" className="p-1 text-amber-800 hover:text-amber-950"><FaTimes size={11} /></button>
+            </div>
+            {arrearsPanel.loading ? (
+              <p className="px-3 py-3 text-[11px] text-slate-500">Working out the periods already billed…</p>
+            ) : !arrearsPanel.preview?.lines?.length ? (
+              <p className="px-3 py-3 text-[11px] text-slate-600">Nothing to bill — every period since {fmtDate(arrearsPanel.review.effectiveDate)} is already at the new {termRent.toLowerCase()}.</p>
+            ) : (
+              <>
+                <p className="px-3 pt-2 text-[11px] text-slate-600">
+                  These periods were billed at the old {termRent.toLowerCase()}.{" "}
+                  {arrearsPanel.preview.total >= 0
+                    ? "The shortfall is billed as one rent invoice (same tax and landlord treatment as rent)."
+                    : "Each over-billed invoice gets a credit note, up to what is still open on it."}
+                </p>
+                <table className="m-3 w-[calc(100%-1.5rem)] border border-slate-200 text-[11px]">
+                  <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-widest text-slate-600">
+                    <tr>
+                      <th className="px-2 py-1 text-left">Period</th>
+                      <th className="px-2 py-1 text-left">Invoice</th>
+                      <th className="px-2 py-1 text-right">Billed</th>
+                      <th className="px-2 py-1 text-right">At new {termRent.toLowerCase()}</th>
+                      <th className="px-2 py-1 text-right">Difference</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {arrearsPanel.preview.lines.map((line) => (
+                      <tr key={line.invoiceId} className="border-t border-slate-100">
+                        <td className="px-2 py-1 text-slate-900">{line.period}{line.months > 1 ? ` (${line.months} months)` : ""}</td>
+                        <td className="px-2 py-1 text-slate-600">{line.invoiceNumber}</td>
+                        <td className="px-2 py-1 text-right tabular-nums text-slate-600">{fmtMoney(line.billedRent)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums text-slate-900">{fmtMoney(line.expectedRent)}</td>
+                        <td className={`px-2 py-1 text-right font-bold tabular-nums ${line.difference < 0 ? "text-red-700" : "text-slate-900"}`}>{fmtMoney(line.difference)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-300 bg-slate-50">
+                      <td colSpan={4} className="px-2 py-1 font-bold text-slate-700">Total</td>
+                      <td className="px-2 py-1 text-right font-black tabular-nums text-slate-900">{fmtMoney(arrearsPanel.preview.total)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+                <div className="flex justify-end gap-2 border-t border-slate-200 px-3 py-2">
+                  <button onClick={() => setArrearsPanel(null)} className="h-7 border border-slate-300 bg-white px-3 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Not now</button>
+                  <button onClick={confirmBillArrears} disabled={arrearsPanel.billing} className="h-7 bg-[#0B3B2E] px-3 text-[11px] font-black text-white hover:bg-[#0B3B2E]/90 disabled:opacity-60">
+                    {arrearsPanel.billing ? "Billing…" : arrearsPanel.preview.total >= 0 ? `Bill ${fmtMoney(arrearsPanel.preview.total)}` : `Credit ${fmtMoney(Math.abs(arrearsPanel.preview.total))}`}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -2986,8 +3108,13 @@ const TenantStatement = () => {
                       <span className="mx-1 text-slate-400">→</span>
                       <span className="font-bold text-slate-900">{fmtMoney(record.resultingRent)}</span>
                     </td>
-                    <td className="px-3 py-1.5">
+                    <td className="whitespace-nowrap px-3 py-1.5">
                       <span className={`inline-flex border px-1.5 py-px text-[9.5px] font-bold ${status.cls}`}>{status.label}</span>
+                      {record.arrearsBilledAt && (
+                        <span className="ml-1 inline-flex border border-amber-200 bg-amber-50 px-1.5 py-px text-[9.5px] font-bold text-amber-800" title={`Billed ${fmtDate(record.arrearsBilledAt)}: ${(record.arrearsDocuments || []).join(", ")}`}>
+                          Arrears {fmtMoney(record.arrearsTotal)}
+                        </span>
+                      )}
                     </td>
                     <td className="max-w-0 truncate px-3 py-1.5 text-slate-500" title={record.note || ""}>{record.note || "—"}</td>
                     <td className="whitespace-nowrap px-2 py-1 text-right">
@@ -3000,6 +3127,11 @@ const TenantStatement = () => {
                         {!isApplied && (
                           <button onClick={() => handleEditReview(record)} className={iconBtn} title="Edit" aria-label="Edit">
                             <FaEdit size={12} />
+                          </button>
+                        )}
+                        {isApplied && !record.arrearsBilledAt && record.appliedAt && new Date(record.effectiveDate) < new Date(new Date(record.appliedAt).getFullYear(), new Date(record.appliedAt).getMonth(), 1) && (
+                          <button onClick={() => openArrearsPanel(safeId(tenantLease?._id), record)} className={iconBtn} title="Backdated — bill the difference for periods already billed" aria-label="Bill arrears">
+                            <FaFileInvoiceDollar size={12} />
                           </button>
                         )}
                         {isApplied && (
@@ -3023,6 +3155,16 @@ const TenantStatement = () => {
               })}
             </tbody>
           </table>
+        )}
+        {tenantLease?._id && (
+          <TurnoverRentPanel
+            key={safeId(tenantLease._id)}
+            lease={tenantLease}
+            onChanged={async () => {
+              if (currentCompany?._id) await getLeases(dispatch, currentCompany._id, null, tenantId);
+              await refreshAfterAllocation();
+            }}
+          />
         )}
         </div>
       </div>

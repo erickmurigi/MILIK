@@ -6,6 +6,7 @@ import SaleCommission     from "../models/SaleCommission.js";
 import SaleOffer          from "../models/SaleOffer.js";
 import SaleLead, { LEAD_STATUSES } from "../models/SaleLead.js";
 import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
+import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import { resolveActiveBusinessId } from "../services/businessScope.js";
 import { ownDealIds } from "../middleware/agentScope.js";
 import { advocateProjectFilter, ownAdvocateDealIds, ownListingIds } from "../middleware/advocateScope.js";
@@ -139,6 +140,241 @@ export const getDashboardStats = async (req, res, next) => {
       },
       recentDeals,
       recentListings: recentListings.map(withEffectiveAgent),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ── Dashboard overview ───────────────────────────────────────────────────────────────────────
+// One request for the Property Sales dashboard: monthly sales / expected / collected for a year, the
+// inventory by status with its value, what is owed and overdue, commissions, the top projects and
+// agents. Same agent/advocate scoping as every other report figure.
+//
+// Deposit-only deals (programme pays the price; the company only confirms the deposit): every MONEY
+// figure uses the deposit — expected = depositAmount (due in the month the deal is signed), collected
+// = non-void deposit confirmations (by confirmation date), owed = deposit not yet confirmed; the deal is
+// settled once its deposit is confirmed. Sales value (agreed price) stays the full price.
+const PAYMENT_PAID = "paid";
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+export const getSalesOverview = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const sc = await reportScope(req, business);
+    const bId = new mongoose.Types.ObjectId(String(business));
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const year = Number(req.query.year) || currentYear;
+    const yearStart = new Date(year, 0, 1);
+    const yearEnd = new Date(year + 1, 0, 1);
+    const boundaries = Array.from({ length: 13 }, (_, i) => new Date(year, i, 1));
+    const in30 = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const liveDeal = { business: bId, ...sc.deal, status: { $in: ["active", "closed"] } };
+    const isDepositOnly = { $eq: ["$collectionMode", "deposit_only"] };
+    const confirmedDeposit = { $sum: { $map: {
+      input: { $filter: { input: { $ifNull: ["$depositConfirmations", []] }, as: "c", cond: { $ne: ["$$c.voided", true] } } },
+      as: "c", in: "$$c.amount",
+    } } };
+    const openInstalment = { status: { $in: ["upcoming", "overdue"] } };
+
+    const bucket = (Model, match, dateField, sumField) => Model.aggregate([
+      { $match: match },
+      { $bucket: { groupBy: `$${dateField}`, boundaries, default: "out", output: { count: { $sum: 1 }, amount: { $sum: `$${sumField}` } } } },
+    ]);
+
+    const [
+      salesRows, collectedRows, dueRows, depositDueRows, depositConfirmedRows,
+      inventoryRows, dealTotals, paidByDeal, instalmentTotals,
+      offerTotals, commissionRows, projectRows, agentRows, firstDeal, agencyReceivableRows,
+    ] = await Promise.all([
+      bucket(SaleDeal, { ...liveDeal, dealDate: { $gte: yearStart, $lt: yearEnd } }, "dealDate", "agreedPrice"),
+      bucket(SalePayment, { business: bId, ...sc.dealChild, status: PAYMENT_PAID, paymentDate: { $gte: yearStart, $lt: yearEnd } }, "paymentDate", "amount"),
+      bucket(SalePaymentSchedule, { business: bId, ...sc.dealChild, status: { $ne: "waived" }, dueDate: { $gte: yearStart, $lt: yearEnd } }, "dueDate", "expectedAmount"),
+      // deposit-only: the deposit is expected in the month the deal is signed…
+      bucket(SaleDeal, { ...liveDeal, collectionMode: "deposit_only", dealDate: { $gte: yearStart, $lt: yearEnd } }, "dealDate", "depositAmount"),
+      // …and collected as each (non-void) confirmation lands
+      SaleDeal.aggregate([
+        { $match: { ...liveDeal, collectionMode: "deposit_only", "depositConfirmations.date": { $gte: yearStart, $lt: yearEnd } } },
+        { $unwind: "$depositConfirmations" },
+        { $match: { "depositConfirmations.voided": { $ne: true }, "depositConfirmations.date": { $gte: yearStart, $lt: yearEnd } } },
+        { $bucket: { groupBy: "$depositConfirmations.date", boundaries, default: "out", output: { count: { $sum: 1 }, amount: { $sum: "$depositConfirmations.amount" } } } },
+      ]),
+      SaleListing.aggregate([
+        { $match: { business: bId, ...sc.listing } },
+        { $group: { _id: "$status", count: { $sum: 1 }, value: { $sum: "$askingPrice" } } },
+      ]),
+      SaleDeal.aggregate([
+        { $match: liveDeal },
+        { $group: { _id: "$status", count: { $sum: 1 }, value: { $sum: "$agreedPrice" } } },
+      ]),
+      // per deal: what the company expects to collect and what it has, so "owed" never goes negative
+      // on an overpaid deal — full price + buyer payments, or the deposit + its confirmations
+      SaleDeal.aggregate([
+        { $match: liveDeal },
+        { $lookup: { from: "salepayments", let: { d: "$_id" }, pipeline: [
+          { $match: { $expr: { $eq: ["$deal", "$$d"] }, status: PAYMENT_PAID } },
+          { $group: { _id: null, paid: { $sum: "$amount" } } },
+        ], as: "p" } },
+        { $project: {
+          status: 1,
+          depositOnly: isDepositOnly,
+          expected: { $cond: [isDepositOnly, { $ifNull: ["$depositAmount", 0] }, "$agreedPrice"] },
+          collected: { $cond: [isDepositOnly, confirmedDeposit, { $ifNull: [{ $first: "$p.paid" }, 0] }] },
+        } },
+        { $group: {
+          _id: null,
+          expected: { $sum: "$expected" },
+          collected: { $sum: "$collected" },
+          owed: { $sum: { $max: [0, { $subtract: ["$expected", "$collected"] }] } },
+          // only full-price deals can be "closed with no payments": a deposit-only deal is paid by confirmation
+          closedNoPayments: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "closed"] }, { $not: ["$depositOnly"] }, { $lte: ["$collected", 0] }] }, 1, 0] } },
+          closedNoPaymentsValue: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "closed"] }, { $not: ["$depositOnly"] }, { $lte: ["$collected", 0] }] }, "$expected", 0] } },
+          depositsPending: { $sum: { $cond: [{ $and: ["$depositOnly", { $gt: [{ $subtract: ["$expected", "$collected"] }, 0.005] }] }, 1, 0] } },
+          depositsPendingAmount: { $sum: { $cond: ["$depositOnly", { $max: [0, { $subtract: ["$expected", "$collected"] }] }, 0] } },
+          depositOnlyDeals: { $sum: { $cond: ["$depositOnly", 1, 0] } },
+        } },
+      ]),
+      SalePaymentSchedule.aggregate([
+        { $match: { business: bId, ...sc.dealChild, ...openInstalment } },
+        { $project: { dueDate: 1, left: { $max: [0, { $subtract: ["$expectedAmount", { $ifNull: ["$amountPaid", 0] }] }] } } },
+        { $match: { left: { $gt: 0 } } },
+        { $group: {
+          _id: null,
+          overdueCount: { $sum: { $cond: [{ $lt: ["$dueDate", now] }, 1, 0] } },
+          overdueAmount: { $sum: { $cond: [{ $lt: ["$dueDate", now] }, "$left", 0] } },
+          next30Count: { $sum: { $cond: [{ $and: [{ $gte: ["$dueDate", now] }, { $lt: ["$dueDate", in30] }] }, 1, 0] } },
+          next30Amount: { $sum: { $cond: [{ $and: [{ $gte: ["$dueDate", now] }, { $lt: ["$dueDate", in30] }] }, "$left", 0] } },
+        } },
+      ]),
+      SaleOffer.aggregate([
+        { $match: { business: bId, ...sc.offer, status: { $in: ["pending", "negotiating"] } } },
+        { $group: { _id: null, count: { $sum: 1 }, value: { $sum: "$offerAmount" } } },
+      ]),
+      SaleCommission.aggregate([
+        { $match: { business: bId, ...sc.commission } },
+        { $group: { _id: "$status", amount: { $sum: "$commissionAmount" } } },
+      ]),
+      // projects: units by status and the value sold, via each unit's project
+      SaleListing.aggregate([
+        { $match: { business: bId, ...sc.listing, project: { $ne: null } } },
+        { $group: {
+          _id: "$project",
+          units: { $sum: 1 },
+          sold: { $sum: { $cond: [{ $in: ["$status", ["sold", "under_contract"]] }, 1, 0] } },
+          reserved: { $sum: { $cond: [{ $eq: ["$status", "reserved"] }, 1, 0] } },
+          available: { $sum: { $cond: [{ $eq: ["$status", "available"] }, 1, 0] } },
+          listingIds: { $push: "$_id" },
+        } },
+        { $lookup: { from: "saledeals", let: { ids: "$listingIds" }, pipeline: [
+          { $match: { $expr: { $in: ["$listing", "$$ids"] }, status: { $in: ["active", "closed"] } } },
+          { $group: {
+            _id: null,
+            value: { $sum: "$agreedPrice" },
+            expected: { $sum: { $cond: [isDepositOnly, { $ifNull: ["$depositAmount", 0] }, "$agreedPrice"] } },
+            confirmed: { $sum: { $cond: [isDepositOnly, confirmedDeposit, 0] } },
+            depositOnly: { $sum: { $cond: [isDepositOnly, 1, 0] } },
+            dealIds: { $push: "$_id" },
+          } },
+        ], as: "d" } },
+        { $lookup: { from: "saleprojects", localField: "_id", foreignField: "_id", as: "proj" } },
+        { $project: {
+          name: { $ifNull: [{ $first: "$proj.name" }, "Project"] },
+          units: 1, sold: 1, reserved: 1, available: 1,
+          salesValue: { $ifNull: [{ $first: "$d.value" }, 0] },
+          expected: { $ifNull: [{ $first: "$d.expected" }, 0] },
+          confirmed: { $ifNull: [{ $first: "$d.confirmed" }, 0] },
+          depositOnly: { $gt: [{ $ifNull: [{ $first: "$d.depositOnly" }, 0] }, 0] },
+          dealIds: { $ifNull: [{ $first: "$d.dealIds" }, []] },
+        } },
+        { $lookup: { from: "salepayments", let: { ids: "$dealIds" }, pipeline: [
+          { $match: { $expr: { $in: ["$deal", "$$ids"] }, status: PAYMENT_PAID } },
+          { $group: { _id: null, paid: { $sum: "$amount" } } },
+        ], as: "pay" } },
+        { $project: { name: 1, units: 1, sold: 1, reserved: 1, available: 1, salesValue: 1, expected: 1, depositOnly: 1, collected: { $add: ["$confirmed", { $ifNull: [{ $first: "$pay.paid" }, 0] }] } } },
+        { $sort: { salesValue: -1, units: -1 } },
+        { $limit: 6 },
+      ]),
+      // agents: sales signed this year
+      SaleDeal.aggregate([
+        { $match: { ...liveDeal, agent: { $ne: null }, dealDate: { $gte: yearStart, $lt: yearEnd } } },
+        { $group: { _id: "$agent", deals: { $sum: 1 }, value: { $sum: "$agreedPrice" } } },
+        { $sort: { value: -1 } },
+        { $limit: 5 },
+        { $lookup: { from: "saleagents", localField: "_id", foreignField: "_id", as: "a" } },
+        { $project: { deals: 1, value: 1, name: { $ifNull: [{ $first: "$a.fullName" }, "Agent"] } } },
+      ]),
+      SaleDeal.findOne({ business: bId, ...sc.deal }).sort({ dealDate: 1 }).select("dealDate").lean(),
+      // the agency's own money on deposit-only deals: earned commission the programme hasn't paid yet
+      SaleOwnerCommission.aggregate([
+        { $match: { business: bId, ...sc.dealChild, collectionMode: "deposit_only", status: "approved", collectionStatus: { $in: ["earned", "partly_paid"] } } },
+        { $group: {
+          _id: null,
+          count: { $sum: 1 },
+          amount: { $sum: { $max: [0, { $subtract: [{ $ifNull: ["$receivableAmount", 0] }, { $add: [{ $ifNull: ["$receivedAmount", 0] }, { $ifNull: ["$writtenOffAmount", 0] }] }] }] } },
+        } },
+      ]),
+    ]);
+
+    const months = Array.from({ length: 12 }, () => ({ salesValue: 0, salesCount: 0, collected: 0, due: 0, expected: 0 }));
+    const fill = (rows, apply) => rows.forEach((r) => {
+      const idx = r._id instanceof Date ? r._id.getMonth() : -1;
+      if (idx >= 0 && r._id.getFullYear() === year) apply(months[idx], r);
+    });
+    fill(salesRows, (m, r) => { m.salesValue = round2(r.amount); m.salesCount = r.count; });
+    fill(collectedRows, (m, r) => { m.collected = round2(r.amount); });
+    fill(dueRows, (m, r) => { m.due = round2(r.amount); });
+    fill(depositConfirmedRows, (m, r) => { m.collected = round2(m.collected + r.amount); });
+    fill(depositDueRows, (m, r) => { m.depositsDue = round2(r.amount); });
+    // what the company expects to collect that month: instalments due + deposits on deals signed
+    months.forEach((m) => { m.expected = round2(m.due + (m.depositsDue || 0)); });
+
+    const inv = Object.fromEntries(inventoryRows.map((r) => [r._id, { count: r.count, value: round2(r.value) }]));
+    const deals = Object.fromEntries(dealTotals.map((r) => [r._id, { count: r.count, value: round2(r.value) }]));
+    const pd = paidByDeal[0] || {};
+    const it = instalmentTotals[0] || {};
+    const com = Object.fromEntries(commissionRows.map((r) => [r._id, round2(r.amount)]));
+    const firstYear = firstDeal?.dealDate ? Math.min(new Date(firstDeal.dealDate).getFullYear(), currentYear) : currentYear;
+
+    res.status(200).json({
+      year, currentYear, firstYear, currentMonth: now.getMonth(),
+      months,
+      inventory: {
+        available: inv.available || { count: 0, value: 0 },
+        reserved: inv.reserved || { count: 0, value: 0 },
+        underContract: inv.under_contract || { count: 0, value: 0 },
+        sold: inv.sold || { count: 0, value: 0 },
+        blocked: inv.blocked || { count: 0, value: 0 },
+        total: Object.values(inv).reduce((t, v) => t + v.count, 0),
+      },
+      deals: {
+        active: deals.active || { count: 0, value: 0 },
+        closed: deals.closed || { count: 0, value: 0 },
+      },
+      money: {
+        contractValue: round2((deals.active?.value || 0) + (deals.closed?.value || 0)),
+        expected: round2(pd.expected || 0),
+        collected: round2(pd.collected || 0),
+        owed: round2(pd.owed || 0),
+        depositOnlyDeals: pd.depositOnlyDeals || 0,
+        depositsPending: pd.depositsPending || 0,
+        depositsPendingAmount: round2(pd.depositsPendingAmount || 0),
+        overdueAmount: round2(it.overdueAmount || 0),
+        overdueCount: it.overdueCount || 0,
+        next30Amount: round2(it.next30Amount || 0),
+        next30Count: it.next30Count || 0,
+        closedNoPayments: pd.closedNoPayments || 0,
+        closedNoPaymentsValue: round2(pd.closedNoPaymentsValue || 0),
+      },
+      offers: { count: offerTotals[0]?.count || 0, value: round2(offerTotals[0]?.value || 0) },
+      commissions: {
+        payable: round2((com.pending || 0) + (com.approved || 0)),
+        paid: round2(com.paid || 0),
+        agencyReceivable: round2(agencyReceivableRows[0]?.amount || 0),
+        agencyReceivableCount: agencyReceivableRows[0]?.count || 0,
+      },
+      projects: projectRows.map((p) => ({ _id: p._id, name: p.name, units: p.units, sold: p.sold, reserved: p.reserved, available: p.available, salesValue: round2(p.salesValue), expected: round2(p.expected), collected: round2(p.collected), depositOnly: Boolean(p.depositOnly) })),
+      agents: agentRows.map((a) => ({ _id: a._id, name: a.name, deals: a.deals, value: round2(a.value) })),
     });
   } catch (err) {
     next(err);

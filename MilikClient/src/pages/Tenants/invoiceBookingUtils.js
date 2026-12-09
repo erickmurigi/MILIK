@@ -261,6 +261,8 @@ const isUtilityConflictBucket = (bucket = "") =>
 export const getInvoiceConflictBucket = ({ category, metadata = {} } = {}) => {
   const normalizedCategory = String(category || "").trim().toUpperCase();
   if (normalizedCategory === "RENT_CHARGE") {
+    // a rent review arrears invoice is a one-off top-up, never a period's rent
+    if (["rent_review_arrears", "turnover_rent"].includes(String(metadata?.billItemKey || "").trim().toLowerCase())) return "";
     return String(metadata?.billItemKey || "").trim().toLowerCase() === "rent_utility:combined"
       ? "combined"
       : "rent";
@@ -361,3 +363,36 @@ export const getTenantDisplayName = (tenant) => {
   const fullName = `${tenant?.firstName || ""} ${tenant?.lastName || ""}`.trim();
   return fullName || tenant?.tenantName || tenant?.name || "N/A";
 };
+
+// ─── Company charge types (Settings → Charge Types) ───────────────────────────
+// A tenant's recurring charges (tenant.recurringCharges) are booked with rent as OTHER_CHARGE
+// invoices tagged "charge:<code>". The server applies each type's owner, statement, penalty and
+// tax behaviour, and keys a period's charge so it can only be billed once.
+export const chargeBillItemKey = (code = "") => `charge:${String(code || "").trim().toLowerCase()}`;
+
+export const getTenantRecurringChargeRows = (tenant = {}, chargeTypes = []) => {
+  const active = new Map(
+    (Array.isArray(chargeTypes) ? chargeTypes : [])
+      .filter((t) => t?.isActive !== false && t?.code)
+      .map((t) => [String(t.code).toLowerCase(), t])
+  );
+  return (Array.isArray(tenant?.recurringCharges) ? tenant.recurringCharges : [])
+    .map((row) => {
+      const type = active.get(String(row?.chargeType || "").toLowerCase());
+      const amount = Number(row?.amount || 0);
+      if (!type || !(amount > 0)) return null;
+      return { code: type.code, label: type.name, amount, billItemKey: chargeBillItemKey(type.code) };
+    })
+    .filter(Boolean);
+};
+
+export const hasChargeInvoiceForPeriod = ({ invoices = [], tenantId, unitId, billItemKey, periodKey } = {}) =>
+  Boolean(periodKey) &&
+  (Array.isArray(invoices) ? invoices : []).some((inv) => {
+    const status = String(inv?.status || "").toLowerCase();
+    if (status === "cancelled" || status === "reversed") return false;
+    if (String(inv?.category || "").toUpperCase() !== "OTHER_CHARGE") return false;
+    if (String(inv?.tenant?._id || inv?.tenant || "") !== String(tenantId || "")) return false;
+    if (unitId && String(inv?.unit?._id || inv?.unit || "") !== String(unitId)) return false;
+    return String(inv?.metadata?.billItemKey || "").toLowerCase() === billItemKey && String(inv?.metadata?.periodKey || "") === String(periodKey);
+  });

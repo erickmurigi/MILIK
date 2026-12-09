@@ -2,6 +2,7 @@
 import mongoose from "mongoose";
 import Maintenance from "../../models/Maintenance.js";
 import Unit from "../../models/Unit.js";
+import TenantInvoice from "../../models/TenantInvoice.js";
 import { emitToCompany } from "../../utils/socketManager.js";
 import { getPropertyScope, unitScopeMatch } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
@@ -260,9 +261,81 @@ export const deleteMaintenanceImage = async (req, res, next) => {
 };
 
 // Delete maintenance
+// ─── Repair recharge ────────────────────────────────────────────────────────────────────────
+// Bill a repair back to the tenant: one OTHER_CHARGE invoice (billItemKey "repair_recharge") per job.
+// `owner` says whose money it is once paid — the landlord when they paid for the repair (it is then
+// passed back to them in the statement when the tenant pays), the manager when the company did. That
+// rides the same chargeOwner seam move-out charges use (incomeOwnershipService, ledger owner key).
+export const REPAIR_RECHARGE_KEY = "repair_recharge";
+
+export const rechargeMaintenanceToTenant = async (req, res, next) => {
+  try {
+    const business = resolveBusinessId(req);
+    const job = await Maintenance.findOne(scopedMaintenanceQuery(req, req.params.id)).lean();
+    if (!job) return next(createError(404, "Maintenance request not found"));
+    if (job.status === "cancelled") return next(createError(400, "A cancelled job cannot be recharged."));
+    if (!job.tenant) return next(createError(400, "This job has no tenant to recharge."));
+
+    const amount = Math.round(Number(req.body?.amount ?? job.actualCost ?? 0) * 100) / 100;
+    if (!(amount > 0)) return next(createError(400, "Enter the amount to recharge."));
+    const owner = req.body?.owner === "manager" ? "manager" : req.body?.owner === "landlord" ? "landlord" : null;
+    if (!owner) return next(createError(400, "Choose who the recharge belongs to: landlord or manager."));
+
+    const jobInvoices = await TenantInvoice.find({ business, "metadata.maintenanceId": String(job._id) }).select("status invoiceNumber").lean();
+    const active = jobInvoices.find((inv) => !["cancelled", "reversed"].includes(String(inv.status)));
+    if (active) return next(createError(409, `This job is already recharged on ${active.invoiceNumber}.`));
+
+    const unit = await Unit.findById(job.unit).select("property unitNumber").lean();
+    if (!unit?.property) return next(createError(400, "The job's unit is not linked to a property."));
+
+    const now = new Date();
+    const dueDate = req.body?.dueDate ? new Date(req.body.dueDate) : now;
+    const { createTenantInvoiceRecord } = await import("./tenantInvoices.js");
+    const created = await createTenantInvoiceRecord({
+      req: { ...req, body: {} },
+      payload: {
+        business: String(business),
+        tenant: String(job.tenant),
+        unit: String(job.unit),
+        property: String(unit.property),
+        category: "OTHER_CHARGE",
+        amount,
+        description: String(req.body?.description || "").trim() || `Repair recharge — ${job.title}`,
+        invoiceDate: now,
+        bookingDate: now,
+        dueDate: dueDate < now ? now : dueDate,
+        // one live recharge per job; a cancelled one can be replaced
+        idempotencyKey: `repair_recharge:${job._id}:${jobInvoices.length}`,
+        metadata: {
+          billItemKey: REPAIR_RECHARGE_KEY,
+          billItemLabel: "Repair recharge",
+          maintenanceId: String(job._id),
+          chargeOwner: owner,
+          includeInLandlordStatement: false,
+          includeInCategoryTotals: false,
+        },
+      },
+    });
+    const invoice = created?.invoice || created;
+
+    const updated = await Maintenance.findOneAndUpdate(
+      { _id: job._id, business },
+      { $set: { recharge: { invoice: invoice._id, invoiceNumber: invoice.invoiceNumber, amount, owner, chargedAt: now } } },
+      { new: true }
+    ).lean();
+    emitToCompany(business, "maintenance:updated", updated);
+    res.status(201).json({ maintenance: updated, invoiceNumber: invoice.invoiceNumber, invoiceId: String(invoice._id) });
+  } catch (err) {
+    next(err.statusCode && !err.status ? createError(err.statusCode, err.message) : err);
+  }
+};
+
 export const deleteMaintenance = async (req, res, next) => {
   try {
     const query = scopedMaintenanceQuery(req, req.params.id);
+    const business = resolveBusinessId(req);
+    const liveRecharge = await TenantInvoice.exists({ business, "metadata.maintenanceId": String(req.params.id), status: { $nin: ["cancelled", "reversed"] } });
+    if (liveRecharge) return next(createError(400, "This job has been recharged to the tenant. Cancel the recharge invoice before deleting the job."));
     const deleted = await Maintenance.findOneAndDelete(query);
     if (!deleted) return next(createError(404, "Maintenance request not found"));
     res.status(200).json({ message: "Maintenance request deleted successfully" });

@@ -1,5 +1,6 @@
 import express from "express";
-import { listLandlordPayments, payLandlord, recordRecoveryFromLandlord, postCommission } from "../../controllers/propertyController/landlordPaymentController.js";
+import { listLandlordPayments, payLandlord, recordRecoveryFromLandlord,
+  reverseRecoveryFromLandlord, postCommission } from "../../controllers/propertyController/landlordPaymentController.js";
 import { requireCompanyPermission, verifyUser } from "../../controllers/verifyToken.js";
 import ProcessedStatement from "../../models/ProcessedStatement.js";
 import { scopeWrites, enforceBodyIdsScope } from "../../utils/propertyScope.js";
@@ -18,6 +19,7 @@ const canProcessPayments = requireCompanyPermission("landlordPayments", "process
 router.get("/", verifyUser, canViewPayments, listLandlordPayments);
 router.post("/pay", verifyUser, canProcessPayments, payLandlord);
 router.post("/record-recovery", verifyUser, canProcessPayments, recordRecoveryFromLandlord);
+router.post("/reverse-recovery", verifyUser, canProcessPayments, reverseRecoveryFromLandlord);
 router.post("/post-commission", verifyUser, canProcessCommission, postCommission);
 
 export default router;

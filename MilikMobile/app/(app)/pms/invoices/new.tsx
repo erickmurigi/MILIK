@@ -3,6 +3,8 @@ import {
   View, Text, StyleSheet, Pressable, ScrollView, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
+import { useSelector } from 'react-redux';
+import { RootState } from '../../../../redux/store';
 import api from '../../../../services/api';
 import {
   Screen, Section, TextField, FieldRow, FieldLabel, FormFooter, Button, theme,
@@ -17,7 +19,12 @@ const CATEGORIES = [
   { value: 'RENT_CHARGE',    label: 'Rent'    },
   { value: 'UTILITY_CHARGE', label: 'Utility' },
   { value: 'DEPOSIT_CHARGE', label: 'Deposit' },
-] as const;
+];
+
+// Company charge types (web: Settings → Charge Types) are offered as "charge:<code>" choices and booked
+// as OTHER_CHARGE tagged with that code; the server applies each type's owner, penalty and tax rules.
+type ChargeType = { code: string; name: string; defaultAmount?: number; isActive?: boolean };
+const CHARGE_PREFIX = 'charge:';
 
 /** Single-choice chips (local; candidate for the shared kit). */
 function ChoiceChips<K extends string>({ label, required, options, value, onChange }: {
@@ -87,6 +94,24 @@ const toTenantItem = (t: any): TenantItem => {
 export default function NewInvoiceScreen() {
   const router = useRouter();
   const { tenant: tenantParam } = useLocalSearchParams<{ tenant?: string }>();
+  const { user, company } = useSelector((s: RootState) => s.auth);
+  const companyId = String(company?._id || (user as any)?.company?._id || (user as any)?.company || '');
+  const [chargeTypes, setChargeTypes] = useState<ChargeType[]>([]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    api.get(`/company-settings/${companyId}`)
+      .then(({ data }) => {
+        const s = data?.data ?? data ?? {};
+        setChargeTypes((Array.isArray(s.chargeTypes) ? s.chargeTypes : []).filter((t: ChargeType) => t?.code && t.isActive !== false));
+      })
+      .catch(() => setChargeTypes([]));
+  }, [companyId]);
+
+  const categoryOptions = [
+    ...CATEGORIES,
+    ...chargeTypes.map(t => ({ value: `${CHARGE_PREFIX}${t.code}`, label: t.name })),
+  ];
 
   // ── Property dropdown ────────────────────────────────────────────────────
   const [properties,       setProperties]       = useState<DropdownItem[]>([]);
@@ -192,7 +217,9 @@ export default function NewInvoiceScreen() {
         tenant:      tenantId,
         unit:        unit._id,
         property:    unit.propertyId,
-        category,
+        ...(category.startsWith(CHARGE_PREFIX)
+          ? { category: 'OTHER_CHARGE', metadata: { billItemKey: category } }
+          : { category }),
         amount:      value,
         description: description.trim() || undefined,
         invoiceDate,
@@ -270,7 +297,17 @@ export default function NewInvoiceScreen() {
 
             <Section title="Charge">
               <View style={styles.body}>
-                <ChoiceChips label="Charge type" required options={CATEGORIES} value={category} onChange={setCategory} />
+                <ChoiceChips
+                  label="Charge type"
+                  required
+                  options={categoryOptions}
+                  value={category}
+                  onChange={(v) => {
+                    setCategory(v);
+                    const type = chargeTypes.find(t => `${CHARGE_PREFIX}${t.code}` === v);
+                    if (type && !amount && Number(type.defaultAmount) > 0) setAmount(String(type.defaultAmount));
+                  }}
+                />
                 <TextField
                   label="Amount"
                   required

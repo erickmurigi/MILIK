@@ -28,6 +28,17 @@ const tenantUtilitySchema = new mongoose.Schema(
   { _id: true }
 );
 
+// A recurring charge from the company's charge types (Settings → Charge Types), billed every cycle
+// with rent by auto billing and manual booking. `chargeType` is the charge type's code.
+const tenantRecurringChargeSchema = new mongoose.Schema(
+  {
+    chargeType: { type: String, trim: true, lowercase: true },
+    label: { type: String, trim: true },
+    amount: { type: Number, default: 0, min: 0 },
+  },
+  { _id: true }
+);
+
 // Mirrors Unit.deposits' shape (models/Unit.js's unitDepositSchema) — a snapshot, for this tenant, of
 // the unit's configured "other" deposit types (Key Deposit, Utility Deposit, ...), auto-picked when the
 // tenant is added and editable from there. Separate from depositAmount, which is the rent deposit only.
@@ -251,6 +262,11 @@ const TenantSchema = new mongoose.Schema(
 
     utilities: {
       type: [tenantUtilitySchema],
+      default: [],
+    },
+
+    recurringCharges: {
+      type: [tenantRecurringChargeSchema],
       default: [],
     },
 

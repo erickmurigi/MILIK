@@ -1169,6 +1169,13 @@ describe("generateLandlordStatement", () => {
       sourceStatement: approvedStatement._id, cutoffAt: approvedPeriodEnd, status: "paid",
     });
 
+    // The unpaid rent that snapshot carried — a snapshot always comes from real records, and
+    // since Dec 2026 Bal B/F is checked against them (prior-period adjustment if they differ)
+    await createTestInvoice({
+      leaseBundle, category: "RENT_CHARGE", amount: 13700,
+      invoiceDate: new Date(approvedPeriodStart.getTime() + 60 * 1000),
+      dueDate: new Date(approvedPeriodStart.getTime() + 7 * 24 * 60 * 60 * 1000),
+    });
     // This period's own rent invoice — deliberately left unpaid, so Bal C/F should be
     // exactly the carried balance plus this period's fresh invoice.
     await createTestInvoice({
@@ -1184,6 +1191,8 @@ describe("generateLandlordStatement", () => {
     const row = statement.metadata.rows.find((r) => String(r.unitId) === String(unit._id));
 
     expect(row.balanceBF).toBe(13700);
+    expect(row.frozenBalanceBF).toBe(13700);
+    expect(row.priorPeriodAdjustment).toBe(0);
     expect(row.closingBalance).toBe(13700 + 12000);
   }, 60000);
 
@@ -1285,6 +1294,14 @@ describe("generateLandlordStatement", () => {
       periodStart: approvedPeriodStart, periodEnd: approvedPeriodEnd,
       sourceStatement: approvedStatement._id, cutoffAt: approvedPeriodEnd, status: "paid",
     });
+    // The credit that snapshot carried: 1,250 paid in advance on the old unit
+    const creditPaidOn = new Date(approvedPeriodStart.getTime() + 2 * 24 * 60 * 60 * 1000);
+    const { receipt: creditReceipt } = await createTestReceipt({
+      invoiceBundle: { ...leaseBundle, unit: oldUnit, invoice: { _id: null, amount: 1250 } },
+      amount: 1250, allocate: false, paymentType: "rent", paymentDate: creditPaidOn,
+    });
+    // recorded back then, as a real receipt would be
+    await creditReceipt.collection.updateOne({ _id: creditReceipt._id }, { $set: { createdAt: creditPaidOn, updatedAt: creditPaidOn, confirmedAt: creditPaidOn, recordDate: creditPaidOn } });
 
     // By this period, the tenant has transferred: their `unit` field (from createTestLease)
     // already points at the NEW unit, and this period's only activity is a fresh invoice

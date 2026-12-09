@@ -190,3 +190,15 @@ export const backfillMissingLeases = async (business) => {
   const res = await adminRequests.post(`/tenants/backfill-leases`, { business });
   return res.data;
 };
+
+// Backdated rent review: what periods already billed at the old rent are short / over-billed
+export const getLeaseReviewArrears = async (id, reviewId) => {
+  const res = await adminRequests.get(`/leases/${id}/reviews/${reviewId}/arrears`);
+  return res.data;
+};
+
+// Bill that difference once — one rent invoice for an increase, credit notes for a decrease
+export const billLeaseReviewArrears = async (id, reviewId) => {
+  const res = await adminRequests.post(`/leases/${id}/reviews/${reviewId}/arrears`, {});
+  return res.data;
+};

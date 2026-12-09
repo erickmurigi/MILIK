@@ -95,6 +95,8 @@ import {
   resolveBookingDateOverride,
   getTenantDisplayName,
   getOrdinal,
+  getTenantRecurringChargeRows,
+  hasChargeInvoiceForPeriod,
 } from "./invoiceBookingUtils";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
@@ -1511,8 +1513,9 @@ const visibleInvoiceKeys = useMemo(
     throw new Error("Invalid invoice payload");
   }
 
-  const revenueAccountId = findRevenueAccountId(paymentType);
-  if (!revenueAccountId) {
+  const isChargeType = paymentType === "charge"; // company charge type: the server picks its income account
+  const revenueAccountId = isChargeType ? null : findRevenueAccountId(paymentType);
+  if (!revenueAccountId && !isChargeType) {
     throw new Error(
       `No income Chart of Account found for ${paymentType}. Ensure account 4100 / 4102 exists.`
     );
@@ -1604,14 +1607,14 @@ const visibleInvoiceKeys = useMemo(
     landlord: landlordId,
     tenant: targetTenant._id,
     unit: unitId,
-    category: categoryOverride || (paymentType === "utility" ? "UTILITY_CHARGE" : "RENT_CHARGE"),
+    category: categoryOverride || (isChargeType ? "OTHER_CHARGE" : paymentType === "utility" ? "UTILITY_CHARGE" : "RENT_CHARGE"),
     amount: numericAmount,
     description,
     invoiceDate: resolvedBillingPeriodDate,
     bookingDate: resolvedBookingDate,
     dueDate: resolvedDueDate,
     createdBy,
-    chartAccountId: revenueAccountId,
+    ...(revenueAccountId ? { chartAccountId: revenueAccountId } : {}),
     metadata: buildBookingMetadata({
       metadata:
         metadata && typeof metadata === "object"
@@ -1645,7 +1648,8 @@ const visibleInvoiceKeys = useMemo(
       bookingGroupId,
       billingMode,
     }),
-    ...resolveTaxSelectionPayload(taxSelection, normalizedTaxConfig),
+    // a charge type's tax comes from its own settings (server), not the rent tax selection
+    ...(isChargeType ? {} : resolveTaxSelectionPayload(taxSelection, normalizedTaxConfig)),
   };
 
   return invoicePayload;
@@ -1753,6 +1757,23 @@ const createInvoiceForTenant = async (
         dueDate: bookingPeriodContext.dueDate,
       },
     };
+
+    // Recurring charges (service charge, parking...) — booked once per tenant, on the main unit, with rent
+    if (unitContext === unitContexts[0] && normalizedBillingMode !== "utility") {
+      for (const charge of getTenantRecurringChargeRows(targetTenant, storedSettings?.chargeTypes)) {
+        if (hasChargeInvoiceForPeriod({ invoices: tenantInvoicesFromApi, tenantId: targetTenant._id, unitId: unitContext.unitId, billItemKey: charge.billItemKey, periodKey: bookingPeriodContext.periodKey })) {
+          encounteredBlockingInvoice = true;
+          continue;
+        }
+        const created = await createBackendInvoiceEntry({
+          targetTenant: targetTenantForUnit, month, year, dueDay, bookingDateOverride, bookingGroupId: effectiveBookingGroupId, billingMode: normalizedBillingMode,
+          amount: charge.amount, paymentType: "charge",
+          description: buildUtilityChargeDescription({ utilityLabel: charge.label, month, year }),
+          metadata: { billItemKey: charge.billItemKey, billItemLabel: charge.label },
+        });
+        createdInvoiceIds.push(created?.invoiceNumber || "AUTO");
+      }
+    }
 
     if (rentAmount <= 0 && utilityAmount <= 0) {
       continue;
@@ -2001,6 +2022,20 @@ const createInvoiceForTenant = async (
               dueDate: bookingPeriodContext.dueDate,
             },
           };
+
+          // Recurring charges (service charge, parking...) — booked once per tenant, on the main unit, with rent
+          if (unitContext === unitContexts[0] && normalizedBatchBillingMode !== "utility") {
+            for (const charge of getTenantRecurringChargeRows(tenant, storedSettings?.chargeTypes)) {
+              if (hasChargeInvoiceForPeriod({ invoices: tenantInvoicesFromApi, tenantId: tenant._id, unitId: unitContext.unitId, billItemKey: charge.billItemKey, periodKey: bookingPeriodContext.periodKey })) continue;
+              batchItems.push(buildInvoicePayloadForTenant({
+                targetTenant: targetTenantForUnit, month, year, dueDay, bookingDateOverride: batchBookingDateOverride, bookingGroupId: batchBookingGroupId, billingMode: normalizedBatchBillingMode,
+                amount: charge.amount, paymentType: "charge",
+                description: buildUtilityChargeDescription({ utilityLabel: charge.label, month, year }),
+                metadata: { billItemKey: charge.billItemKey, billItemLabel: charge.label },
+              }));
+              tenantHasBatchItems = true;
+            }
+          }
 
           if (rentAmount <= 0 && utilityAmount <= 0) {
             continue;

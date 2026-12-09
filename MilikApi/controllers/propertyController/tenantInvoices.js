@@ -45,6 +45,14 @@ import { COMPANY_OPERATING_MODES, normalizeCompanyOperatingMode } from "../../ut
 import LatePenaltyBatch from "../../models/LatePenaltyBatch.js";
 import { round2 } from "../../utils/math.js";
 import { createError } from "../../utils/error.js";
+import {
+  resolveChargeTypeForRequest,
+  buildChargeTypeMetadata,
+  chargeTypeTaxPayload,
+  isChargeTypeKey,
+  getChargeTypes,
+  findChargeTypeByKey,
+} from "../../services/chargeTypeService.js";
 import { enqueueJob, registerJob } from "../../services/jobQueue.js";
 
 const TENANT_INVOICE_NOTE_SOURCE_TYPE = "invoice_note";
@@ -298,7 +306,13 @@ const resolveInvoiceBillingPeriodKey = (metadata = {}) => canonicalizeBillingPer
 
 const shouldUseRecurringBillingDateAlignment = ({ category, metadata }) => {
   const normalizedCategory = String(category || "").toUpperCase();
+  // A company charge type booked for a billing period (auto billing / manual booking) is dated and
+  // due exactly like the rent it is billed with; a one-off charge keeps the dates it was given.
+  if (normalizedCategory === "OTHER_CHARGE") {
+    return isChargeTypeKey(metadata?.billItemKey) && Boolean(String(metadata?.periodKey || "").trim());
+  }
   if (!["RENT_CHARGE", "UTILITY_CHARGE"].includes(normalizedCategory)) return false;
+  if (isRentReviewArrearsMetadata(metadata)) return false; // one-off: keeps the dates it was given
 
   const sourceTransactionType = String(metadata?.sourceTransactionType || metadata?.source || metadata?.bookingSource || "")
     .trim()
@@ -397,10 +411,20 @@ const releaseMeterReadingLinkedToInvoice = async (invoice, actorUserId = null, r
 const isLegacyCombinedInvoiceMetadata = (metadata = {}) =>
   safeLower(metadata?.billItemKey) === "rent_utility:combined";
 
+export const RENT_REVIEW_ARREARS_KEY = "rent_review_arrears";
+export const TURNOVER_RENT_KEY = "turnover_rent";
+// One-off rent invoices (rent review arrears, turnover rent): rent money, but never a period's rent —
+// they don't block or duplicate-check against the period's normal rent invoice, keep their own dates,
+// and get no schedule period key.
+const ONE_OFF_RENT_KEYS = new Set([RENT_REVIEW_ARREARS_KEY, TURNOVER_RENT_KEY]);
+const isRentReviewArrearsMetadata = (metadata = {}) => ONE_OFF_RENT_KEYS.has(safeLower(metadata?.billItemKey));
+
 const getInvoiceDuplicateBucket = ({ category, metadata = {} } = {}) => {
   const normalizedCategory = String(category || "").toUpperCase();
 
   if (normalizedCategory === "RENT_CHARGE") {
+    // a rent review arrears invoice (rentReviewArrearsService.js) is a one-off top-up, never a period's rent
+    if (isRentReviewArrearsMetadata(metadata)) return "";
     return isLegacyCombinedInvoiceMetadata(metadata) ? "combined" : "rent";
   }
 
@@ -1308,6 +1332,14 @@ const buildInheritedInvoiceNoteMetadata = ({
 
   if (!inherited.sourceTransactionType) {
     inherited.sourceTransactionType = "invoice_note";
+  }
+
+  // A note on a company charge type (service charge, parking...) belongs to whoever the invoice
+  // belongs to — taken from the invoice itself, so a later settings change never splits the two.
+  if (isChargeTypeKey(sourceMetadata?.billItemKey)) {
+    ["billItemKey", "billItemLabel", "chargeTypeId", "chargeOwner", "lateFeeApplies", "includeInLandlordStatement", "includeInCategoryTotals"].forEach((key) => {
+      if (sourceMetadata[key] !== undefined) inherited[key] = sourceMetadata[key];
+    });
   }
 
   return inherited;
@@ -2981,6 +3013,52 @@ export const getTenantInvoiceById = async (req, res, next) => {
   }
 };
 
+// ── Standalone debit note tags ──────────────────────────────────────────────────────────────
+// The charge-type tags a standalone debit line may carry. Only these known keys are kept, and the
+// billItemKey must make sense for the line's category, so nothing can be relabelled into someone
+// else's money by a crafted request.
+const DEBIT_LINE_META_KEYS = ["billItemKey", "billItemLabel", "utilityType", "statementUtilityType", "rentPeriod", "rentMonth"];
+const BILL_ITEM_CATEGORY = {
+  lease_fee: "OTHER_CHARGE",
+  lease_agreement_fee: "OTHER_CHARGE",
+  other_charge: "OTHER_CHARGE",
+  late_payment: "LATE_PENALTY_CHARGE",
+  deposit: "DEPOSIT_CHARGE",
+  service_charge: "RENT_CHARGE",
+};
+const sanitizeDebitLineMetadata = (raw, category) => {
+  const meta = {};
+  if (!raw || typeof raw !== "object") return meta;
+  DEBIT_LINE_META_KEYS.forEach((key) => {
+    if (raw[key] !== undefined && raw[key] !== null && String(raw[key]).trim()) meta[key] = String(raw[key]).trim().slice(0, 120);
+  });
+  const bik = String(meta.billItemKey || "").toLowerCase();
+  const expected = bik.startsWith("utility:") ? "UTILITY_CHARGE" : bik.startsWith("rent:") ? "RENT_CHARGE" : BILL_ITEM_CATEGORY[bik];
+  if (bik && expected && expected !== category) {
+    // a key that doesn't fit the category is ignored rather than trusted
+    delete meta.billItemKey;
+    delete meta.billItemLabel;
+  }
+  if (meta.billItemKey) meta.billItemKey = meta.billItemKey.toLowerCase();
+  return meta;
+};
+
+// Whether a standalone debit note is landlord money comes from its charge type — never a blanket
+// "true" (which used to put lease fees and other charges on the landlord statement).
+const buildStandaloneDebitNoteMetadata = (meta = {}, category = "") => {
+  const bik = String(meta.billItemKey || "").toLowerCase();
+  const out = { noteSourceMode: "standalone", standaloneDebitNote: true, includeInCategoryTotals: true, ...meta };
+  if (bik === "lease_fee" || bik === "lease_agreement_fee" || bik === "other_charge" || (!bik && category === "OTHER_CHARGE")) {
+    out.includeInLandlordStatement = false;   // manager income (lease fee follows the company's lease-fee rule elsewhere)
+    out.includeInCategoryTotals = false;
+  } else if (bik === "late_payment" || category === "LATE_PENALTY_CHARGE") {
+    // left unset: the statement follows the company's late-penalty rule
+  } else {
+    out.includeInLandlordStatement = true;    // rent, service charge, utilities, deposits
+  }
+  return out;
+};
+
 const createMultiLineNote = async (req, res, next) => {
   try {
     const scopedBusinessId = resolveAuthorizedBusinessId(req);
@@ -3069,6 +3147,17 @@ const createMultiLineNote = async (req, res, next) => {
         return next(createError(400, "Invalid charge type on a note line."));
       }
 
+      // the charge type's own tags (lease fee, other charge, late payment, which utility / rent month);
+      // a company charge type (service charge, parking...) takes its behaviour from Settings
+      let lineMeta = noteType === "DEBIT_NOTE" ? sanitizeDebitLineMetadata(raw?.metadata, category) : {};
+      const lineChargeType = noteType === "DEBIT_NOTE"
+        ? await resolveChargeTypeForRequest({ businessId: resolvedBusinessId, category, metadata: lineMeta })
+        : null;
+      if (lineChargeType) {
+        lineMeta = buildChargeTypeMetadata(lineChargeType, lineMeta);
+        if (!chartAccountValue && lineChargeType.incomeAccount) chartAccountValue = String(lineChargeType.incomeAccount);
+      }
+
       let chartAccount;
       try {
         chartAccount = await resolveInvoiceIncomeAccount({ businessId: resolvedBusinessId, category, chartAccountValue });
@@ -3076,74 +3165,103 @@ const createMultiLineNote = async (req, res, next) => {
         accountError.statusCode = accountError.statusCode || 400;
         throw accountError;
       }
-      lines.push({ category, description: String(raw?.description || "").trim(), amount, sourceInvoice: sourceInvoiceId, chartAccount: chartAccount._id });
+      lines.push({
+        category,
+        description: String(raw?.description || "").trim(),
+        amount,
+        sourceInvoice: sourceInvoiceId,
+        chartAccount: chartAccount._id,
+        meta: lineMeta,
+      });
     }
 
-    const total = round2(lines.reduce((sum, line) => sum + line.amount, 0));
-    const noteNumber = await resolveNoteNumber(resolvedBusinessId, noteType, req.body.noteNumber);
-    const duplicate = await TenantInvoiceNote.findOne({
-      business: resolvedBusinessId,
-      noteNumber: { $regex: `^${escapeRegExp(noteNumber)}$`, $options: "i" },
-    }).lean();
-    if (duplicate) return next(createError(409, "Note number already exists for this business."));
+    // One note per charge type: every statement, report and receipt allocation treats a note as a
+    // single charge, so a debit with (say) water + a lease fee becomes two notes, each tagged right.
+    const groups = [];
+    if (noteType === "DEBIT_NOTE") {
+      const byKey = new Map();
+      lines.forEach((line) => {
+        const key = `${line.category}|${line.meta?.billItemKey || ""}`;
+        if (!byKey.has(key)) { byKey.set(key, []); groups.push(byKey.get(key)); }
+        byKey.get(key).push(line);
+      });
+    } else {
+      groups.push(lines);
+    }
 
-    const note = await TenantInvoiceNote.create({
-      business: resolvedBusinessId,
-      property: requestedPropertyId,
-      landlord: resolvedLandlordId,
-      tenant: requestedTenantId,
-      unit: resolvedUnitId,
-      sourceInvoice: null,
-      noteNumber,
-      noteType,
-      category: lines[0].category,
-      amount: total,
-      lines,
-      description: String(req.body.description || "").trim() || `${noteType === "CREDIT_NOTE" ? "Credit" : "Debit"} Note — ${noteNumber}`,
-      noteDate: normalizeDate(req.body.noteDate || new Date()),
-      status: "posted",
-      createdBy: actorUserId,
-      chartAccount: lines[0].chartAccount,
-      ledgerEntries: [],
-      postingStatus: "unposted",
-      postingError: null,
-      metadata: noteType === "CREDIT_NOTE"
-        ? { noteSourceMode: "invoice", multiInvoiceCredit: true }
-        : {
-            noteSourceMode: "standalone",
-            standaloneDebitNote: true,
-            includeInLandlordStatement: true,
-            includeInCategoryTotals: true,
-          },
-    });
+    const createdNotes = [];
+    for (let gi = 0; gi < groups.length; gi += 1) {
+      const groupLines = groups[gi];
+      const groupMeta = groupLines[0].meta || {};
+      const total = round2(groupLines.reduce((sum, line) => sum + line.amount, 0));
+      const noteNumber = await resolveNoteNumber(resolvedBusinessId, noteType, gi === 0 ? req.body.noteNumber : undefined);
+      const duplicate = await TenantInvoiceNote.findOne({
+        business: resolvedBusinessId,
+        noteNumber: { $regex: `^${escapeRegExp(noteNumber)}$`, $options: "i" },
+      }).lean();
+      if (duplicate) return next(createError(409, "Note number already exists for this business."));
 
-    const posting = await postInvoiceNoteJournal({
-      note,
-      createdBy: actorUserId,
-      sourceInvoice: null,
-      postingAccount: { _id: lines[0].chartAccount },
-    });
+      const note = await TenantInvoiceNote.create({
+        business: resolvedBusinessId,
+        property: requestedPropertyId,
+        landlord: resolvedLandlordId,
+        tenant: requestedTenantId,
+        unit: resolvedUnitId,
+        sourceInvoice: null,
+        noteNumber,
+        noteType,
+        category: groupLines[0].category,
+        amount: total,
+        lines: groupLines.map(({ meta, ...line }) => line),
+        description: String(req.body.description || "").trim()
+          || (groupLines.length === 1 && groupLines[0].description)
+          || `${noteType === "CREDIT_NOTE" ? "Credit" : "Debit"} Note — ${noteNumber}`,
+        noteDate: normalizeDate(req.body.noteDate || new Date()),
+        status: "posted",
+        createdBy: actorUserId,
+        chartAccount: groupLines[0].chartAccount,
+        ledgerEntries: [],
+        postingStatus: "unposted",
+        postingError: null,
+        metadata: noteType === "CREDIT_NOTE"
+          ? { noteSourceMode: "invoice", multiInvoiceCredit: true }
+          : isChargeTypeKey(groupMeta.billItemKey)
+          ? { noteSourceMode: "standalone", standaloneDebitNote: true, ...groupMeta }
+          : buildStandaloneDebitNoteMetadata(groupMeta, groupLines[0].category),
+      });
 
-    note.journalGroupId = posting.journalGroupId;
-    note.ledgerEntries = posting.entries.map((entry) => entry._id);
-    note.postingStatus = "posted";
-    note.postingError = null;
-    await note.save();
+      const posting = await postInvoiceNoteJournal({
+        note,
+        createdBy: actorUserId,
+        sourceInvoice: null,
+        postingAccount: { _id: groupLines[0].chartAccount },
+      });
 
-    await aggregateChartOfAccountBalances(
-      note.business,
-      posting.entries.map((entry) => entry.accountId)
-    );
+      note.journalGroupId = posting.journalGroupId;
+      note.ledgerEntries = posting.entries.map((entry) => entry._id);
+      note.postingStatus = "posted";
+      note.postingError = null;
+      await note.save();
 
-    await recomputeTenantFinancialState({ businessId: note.business, tenantId: note.tenant });
+      await aggregateChartOfAccountBalances(
+        note.business,
+        posting.entries.map((entry) => entry.accountId)
+      );
+      createdNotes.push(note);
+    }
 
-    const populated = await TenantInvoiceNote.findById(note._id)
+    await recomputeTenantFinancialState({ businessId: resolvedBusinessId, tenantId: requestedTenantId });
+
+    const populatedNotes = await TenantInvoiceNote.find({ _id: { $in: createdNotes.map((n) => n._id) } })
       .populate("chartAccount", "code name type")
       .populate("ledgerEntries")
       .populate("createdBy", "surname otherNames email profile")
       .lean();
-
-    return res.status(201).json(buildNoteStatementRow(populated));
+    const rows = createdNotes.map((n) => buildNoteStatementRow(populatedNotes.find((p) => String(p._id) === String(n._id))));
+    if (rows.length > 1) {
+      return res.status(201).json({ ...rows[0], notes: rows, message: `Created ${rows.length} notes, one per charge type: ${rows.map((r) => r.noteNumber || r.transactionCode || "").filter(Boolean).join(", ")}` });
+    }
+    return res.status(201).json(rows[0]);
   } catch (error) {
     if (error?.code === 11000) {
       return next(createError(409, "Note number already exists for this business. Please retry so a new number can be reserved safely."));
@@ -3356,6 +3474,12 @@ export const createTenantInvoiceNote = async (req, res, next) => {
       }
     }
 
+    // A standalone debit note for a company charge type takes its behaviour from Settings
+    const standaloneChargeType = !sourceInvoice && noteType === "DEBIT_NOTE"
+      ? await resolveChargeTypeForRequest({ businessId: resolvedBusinessId, category: requestedCategory, metadata: requestedMetadata })
+      : null;
+    if (standaloneChargeType) Object.assign(requestedMetadata, buildChargeTypeMetadata(standaloneChargeType, requestedMetadata));
+
     let postingAccount;
     try {
       postingAccount = await resolveInvoiceIncomeAccount({
@@ -3367,7 +3491,8 @@ export const createTenantInvoiceNote = async (req, res, next) => {
           req.body.chartAccountCode ||
           req.body.accountCode ||
           req.body.account ||
-          sourceInvoice?.chartAccount,
+          sourceInvoice?.chartAccount ||
+          (standaloneChargeType?.incomeAccount ? String(standaloneChargeType.incomeAccount) : null),
       });
     } catch (accountError) {
       accountError.statusCode = accountError.statusCode || 400;
@@ -3660,8 +3785,28 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
   }
 
   const normalizedCategory = String(category).toUpperCase();
-  const normalizedMetadata = metadata && typeof metadata === "object" ? metadata : {};
+  let normalizedMetadata = metadata && typeof metadata === "object" ? metadata : {};
   let normalizedIdempotencyKey = String(idempotencyKey || "").trim();
+
+  // A company charge type (service charge, parking...): owner, statement, penalty, tax and income
+  // account come from Settings → Charge Types, never from the request (chargeTypeService.js).
+  const chargeType = await resolveChargeTypeForRequest({ businessId, category: normalizedCategory, metadata: normalizedMetadata });
+  const chargeTypeTax = chargeType ? chargeTypeTaxPayload(chargeType) : {};
+  if (chargeType) {
+    normalizedMetadata = buildChargeTypeMetadata(chargeType, normalizedMetadata);
+    // One charge of a type per tenant, unit and billing period when it is booked as a recurring
+    // charge — the same key auto billing uses, so cron and manual booking can never both bill it.
+    const chargePeriodKey = normalizeSchedulePeriodKey(normalizedMetadata.periodKey);
+    if (!normalizedIdempotencyKey && chargePeriodKey) {
+      normalizedIdempotencyKey = buildRecurringChargeIdempotencyKey({
+        tenantId: tenant,
+        unitId: unit,
+        category: "OTHER_CHARGE",
+        utilityType: normalizedMetadata.billItemKey,
+        periodKey: chargePeriodKey,
+      });
+    }
+  }
 
   if (normalizedIdempotencyKey) {
     const existingInvoice = await findExistingInvoiceByIdempotencyKey(businessId, normalizedIdempotencyKey);
@@ -3806,6 +3951,7 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
 
   const requestedChartAccountValue =
     chartAccountId ||
+    (chargeType?.incomeAccount ? String(chargeType.incomeAccount) : null) ||
     payload?.chartAccount ||
     payload?.chartAccountCode ||
     payload?.accountCode ||
@@ -3827,7 +3973,8 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
   // double-booking incident). Callers that already send a key (e.g. the booking UI) keep theirs.
   if (
     !normalizeSchedulePeriodKey(normalizedMetadata?.periodKey) &&
-    ["RENT_CHARGE", "UTILITY_CHARGE", "DEPOSIT_CHARGE"].includes(normalizedCategory)
+    ["RENT_CHARGE", "UTILITY_CHARGE", "DEPOSIT_CHARGE"].includes(normalizedCategory) &&
+    !isRentReviewArrearsMetadata(normalizedMetadata)
   ) {
     // invoiceMonth is read with LOCAL getters, not UTC — for RENT_CHARGE/UTILITY_CHARGE,
     // normalizedInvoiceDate was just built by getMonthStart() above the call chain (see
@@ -4016,12 +4163,14 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
     amount: Math.abs(Number(amount)),
     category: normalizedCategory,
     companyTaxConfig,
-    requestedTaxCodeKey: payload?.taxCodeKey || req?.body?.taxCodeKey || null,
+    requestedTaxCodeKey: chargeTypeTax.taxCodeKey || payload?.taxCodeKey || req?.body?.taxCodeKey || null,
     requestedTaxMode: payload?.taxMode || req?.body?.taxMode || null,
     unitTaxSettings: unitDoc?.rentTaxSettings || null,
     overrides: {
       isTaxable:
-        typeof payload?.isTaxable === "boolean"
+        typeof chargeTypeTax.isTaxable === "boolean"
+          ? chargeTypeTax.isTaxable
+          : typeof payload?.isTaxable === "boolean"
           ? payload.isTaxable
           : typeof req?.body?.isTaxable === "boolean"
           ? req.body.isTaxable

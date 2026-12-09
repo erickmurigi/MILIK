@@ -18,6 +18,9 @@ export const OWNER_KEYS = ["company", "landlord", "by_account", "late_penalty", 
 const field = (name) => ({ $ifNull: [`$metadata.originalMetadata.${name}`, { $ifNull: [`$metadata.${name}`, ""] }] });
 const category = { $ifNull: ["$metadata.reversedEntryCategory", "$category"] };
 const is = (a, b) => ({ $eq: [a, b] });
+export const LEASE_FEE_KEYS = ["lease_fee", "lease_agreement_fee"];
+// company charge types are tagged billItemKey "charge:<code>" (chargeTypeService.js)
+export const CHARGE_PREFIX = "charge:";
 const landlordIf = (condition) => ({ $cond: [condition, "landlord", "company"] });
 
 /** The owner rules as a MongoDB expression; `latePenalty`, `leaseFee` and `none` are what those cases yield. */
@@ -31,12 +34,19 @@ export const ownerSwitch = ({ latePenalty, leaseFee, none }) => {
           then: "landlord",
         },
         { case: { $and: [from("invoice"), is(field("invoiceCategory"), "LATE_PENALTY_CHARGE")] }, then: latePenalty },
-        { case: { $and: [from("invoice"), is(field("billItemKey"), "lease_fee")] }, then: leaseFee },
+        // a lease fee is a lease fee however it was raised (Lease Fee page = "lease_fee", Add Tenant =
+        // "lease_agreement_fee"; invoice or debit note) and follows the company's lease-fee rule
+        { case: { $and: [{ $in: ["$sourceTransactionType", ["invoice", "invoice_note"]] }, { $in: [field("billItemKey"), LEASE_FEE_KEYS] }] }, then: leaseFee },
         { case: from("invoice"), then: landlordIf(is(field("chargeOwner"), "landlord")) },
         { case: { $and: [from("invoice_note"), is(field("billItemKey"), "late_payment")] }, then: latePenalty },
+        // a note on a company charge type (service charge, parking...) belongs to the charge's owner
+        {
+          case: { $and: [from("invoice_note"), is({ $substrCP: [{ $toString: field("billItemKey") }, 0, CHARGE_PREFIX.length] }, CHARGE_PREFIX)] },
+          then: landlordIf(is(field("chargeOwner"), "landlord")),
+        },
         {
           case: from("invoice_note"),
-          then: landlordIf({ $not: [{ $or: [{ $in: [field("billItemKey"), ["lease_fee", "other_charge"]] }, is(field("includeInLandlordStatement"), false)] }] }),
+          then: landlordIf({ $not: [{ $or: [{ $in: [field("billItemKey"), ["other_charge"]] }, is(field("includeInLandlordStatement"), false)] }] }),
         },
         { case: { $and: [from("payment_voucher"), is(field("voucherCategory"), "")] }, then: "by_account" }, // older vouchers
         { case: from("payment_voucher"), then: landlordIf({ $in: [field("voucherCategory"), LANDLORD_VOUCHERS] }) },
@@ -76,12 +86,15 @@ export const ledgerOwnerKey = (entry) => {
 
   if ((source === "invoice" || source === "invoice_note") && (cat === "RENT_INVOICE" || cat === "UTILITY_INVOICE")) return "landlord";
   if (source === "invoice" && read(entry, "invoiceCategory") === "LATE_PENALTY_CHARGE") return "late_penalty";
-  if (source === "invoice" && read(entry, "billItemKey") === "lease_fee") return "lease_fee";
+  if ((source === "invoice" || source === "invoice_note") && LEASE_FEE_KEYS.includes(read(entry, "billItemKey"))) return "lease_fee";
   if (source === "invoice") return landlordIfJs(read(entry, "chargeOwner") === "landlord");
   if (source === "invoice_note" && read(entry, "billItemKey") === "late_payment") return "late_penalty";
+  if (source === "invoice_note" && String(read(entry, "billItemKey")).startsWith(CHARGE_PREFIX)) {
+    return landlordIfJs(read(entry, "chargeOwner") === "landlord");
+  }
   if (source === "invoice_note") {
     const item = read(entry, "billItemKey");
-    return landlordIfJs(!(item === "lease_fee" || item === "other_charge" || read(entry, "includeInLandlordStatement") === false));
+    return landlordIfJs(!(item === "other_charge" || read(entry, "includeInLandlordStatement") === false));
   }
   if (source === "payment_voucher" && read(entry, "voucherCategory") === "") return "by_account";
   if (source === "payment_voucher") return landlordIfJs(LANDLORD_VOUCHERS.includes(read(entry, "voucherCategory")));

@@ -18,6 +18,7 @@ import {
 } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { hasCompanyPermission } from "../../utils/permissions";
+import { useConfirm } from "../../context/ConfirmContext";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import JournalEntriesDrawer from "../../components/Accounting/JournalEntriesDrawer";
 import { reverseStatement } from "../../redux/processedStatementsRedux";
@@ -302,6 +303,37 @@ const ProcessedStatements = () => {
       reloadStatements();
     } catch (error) {
       toast.error(error?.response?.data?.message || error.message || "Failed to record recovery");
+    }
+  };
+
+  const confirmDialog = useConfirm();
+
+  // Reverses one recovery: both its ledger legs, and its landlord receipt if it has one. The statement
+  // then shows the amount as outstanding again (and can be reversed itself if needed).
+  const handleReverseRecovery = async (statement, row) => {
+    if (!row?.entryId) {
+      toast.error("This recovery can't be reversed from here. Open it in Landlord Receipts.");
+      return;
+    }
+    const ok = await confirmDialog({
+      title: "Reverse this recovery?",
+      message: `This reverses the ${money(row.amount)} recovered on ${fmtDate(row.paymentDate)}${row.receiptNumber ? ` (landlord receipt ${row.receiptNumber})` : ""}. The statement will show it as outstanding again.`,
+      confirmText: "Reverse recovery",
+      cancelText: "Cancel",
+      isDangerous: true,
+    });
+    if (!ok) return;
+    try {
+      const response = await adminRequests.post(`/landlord-payments/reverse-recovery`, {
+        statementId: statement._id,
+        entryId: row.entryId,
+        reason: "Recovery reversed",
+        business: businessId,
+      });
+      toast.success(response?.data?.message || "Recovery reversed");
+      reloadStatements();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || error.message || "Failed to reverse the recovery");
     }
   };
 
@@ -637,7 +669,9 @@ const ProcessedStatements = () => {
                                   <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Method</th>
                                   <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Reference</th>
                                   <th className="px-3 py-1.5 text-right font-bold border-r border-white/10">Amount Recovered</th>
+                                  <th className="px-3 py-1.5 text-left font-bold border-r border-white/10">Receipt</th>
                                   <th className="px-3 py-1.5 text-left font-bold">Notes</th>
+                                  {canProcessLandlordPayments && statement.status !== "reversed" && <th className="px-3 py-1.5" />}
                                 </tr>
                               </thead>
                               <tbody>
@@ -647,7 +681,20 @@ const ProcessedStatements = () => {
                                     <td className="px-3 py-1.5 border-r border-red-100">{formatPaymentMethod(rh.paymentMethod)}</td>
                                     <td className="px-3 py-1.5 border-r border-red-100 font-mono text-slate-500">{rh.paymentReference || '—'}</td>
                                     <td className="px-3 py-1.5 border-r border-red-100 text-right font-semibold text-red-700">{displayMoney(rh.amount)}</td>
+                                    <td className="px-3 py-1.5 border-r border-red-100 font-mono text-slate-600">{rh.receiptNumber || '—'}</td>
                                     <td className="px-3 py-1.5 text-slate-500">{rh.notes || '—'}</td>
+                                    {canProcessLandlordPayments && statement.status !== "reversed" && (
+                                      <td className="px-2 py-1 text-right">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleReverseRecovery(statement, rh)}
+                                          className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[10px] font-bold text-red-700 hover:bg-red-50"
+                                          title="Reverse this recovery"
+                                        >
+                                          Reverse
+                                        </button>
+                                      </td>
+                                    )}
                                   </tr>
                                 ))}
                               </tbody>

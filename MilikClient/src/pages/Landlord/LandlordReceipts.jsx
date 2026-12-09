@@ -43,6 +43,14 @@ const CATEGORY_OPTIONS = [
   { value: "other_adjusted_receipt", label: "Other Adjusted Receipt", accountHint: "Cr 2110 Landlord Remittance Payable" },
 ];
 
+// Every category a receipt can carry. "Statement Recovery" is created by the system when a processed
+// statement's recovery is recorded (Processed Statements → Record Recovery), so it is shown and
+// filterable but never offered when creating a receipt by hand.
+const ALL_CATEGORY_OPTIONS = [
+  ...CATEGORY_OPTIONS,
+  { value: "statement_recovery", label: "Statement Recovery", accountHint: "Cr property control (recovery on a processed statement)" },
+];
+
 const PAYMENT_METHOD_OPTIONS = [
   { value: "bank_transfer", label: "Bank Transfer" },
   { value: "mobile_money", label: "Mobile Money / M-Pesa" },
@@ -262,7 +270,7 @@ const LandlordReceipts = () => {
     { label: "Receipt No", value: (r) => r.receiptNumber || "-" },
     { label: "Landlord", value: (r) => r?.landlord?.landlordName || "-" },
     { label: "Property", value: (r) => r?.property?.propertyName || "-" },
-    { label: "Category", value: (r) => CATEGORY_OPTIONS.find((item) => item.value === r?.category)?.label || r?.category || "-" },
+    { label: "Category", value: (r) => ALL_CATEGORY_OPTIONS.find((item) => item.value === r?.category)?.label || r?.category || "-" },
     { label: "Amount", align: "right", bold: true, value: (r) => formatMoney(r?.amount || 0) },
     { label: "Status", align: "center", value: (r) => String(r?.status || "draft").toUpperCase() },
   ];
@@ -443,7 +451,7 @@ const LandlordReceipts = () => {
   const handlePrint = useCallback((receipt) => {
     if (!receipt) return;
     const money = (v) => `KES ${formatPrintMoney(v)}`;
-    const categoryLabel = CATEGORY_OPTIONS.find((item) => item.value === receipt?.category)?.label || receipt?.category || "-";
+    const categoryLabel = ALL_CATEGORY_OPTIONS.find((item) => item.value === receipt?.category)?.label || receipt?.category || "-";
     const status = String(receipt?.status || "draft").toLowerCase();
     const preparedByName = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "Milik Admin";
     const printed = printDocument({
@@ -484,7 +492,7 @@ const LandlordReceipts = () => {
         {row?.landlord?.landlordCode && <span className="ml-1.5 font-normal text-slate-500">· {row.landlord.landlordCode}</span>}
       </td>
       <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">{row?.property?.propertyName || "-"}</td>
-      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{CATEGORY_OPTIONS.find((item) => item.value === row?.category)?.label || row?.category || "-"}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 text-slate-700">{ALL_CATEGORY_OPTIONS.find((item) => item.value === row?.category)?.label || row?.category || "-"}</td>
       <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums">{formatMoney(row?.amount || 0)}</td>
       <td className="px-3 py-1.5">
         <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase border ${row?.status === "posted" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : row?.status === "reversed" ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-amber-50 text-amber-700 border-amber-200"}`}>
@@ -535,7 +543,7 @@ const LandlordReceipts = () => {
             <AppSelect
               value={filters.category}
               onChange={(v) => { setCurrentPage(1); setFilters((prev) => ({ ...prev, category: v ?? "" })); }}
-              options={CATEGORY_OPTIONS}
+              options={ALL_CATEGORY_OPTIONS}
               placeholder="All Categories"
               clearable
               compact
@@ -777,7 +785,7 @@ const LandlordReceipts = () => {
                   </div>
                   <div className="border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800">
                     <div className="mb-0.5 font-black uppercase tracking-wide">Credit leg</div>
-                    {CATEGORY_OPTIONS.find((item) => item.value === activeReceipt?.category)?.accountHint || "Controlled category account"}
+                    {ALL_CATEGORY_OPTIONS.find((item) => item.value === activeReceipt?.category)?.accountHint || "Controlled category account"}
                   </div>
                 </div>
               </FormSection>
