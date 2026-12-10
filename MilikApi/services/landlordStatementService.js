@@ -835,10 +835,13 @@ const getReceiptAllocationRows = (receipt = {}) => {
     : [];
 };
 
+// One shared formatter: toLocaleDateString builds a new one per call, and this runs for every
+// receipt and bill on a statement. Same output.
+const MONTH_YEAR_FORMAT = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
 const formatStatementMonthYear = (value) => {
   const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  return MONTH_YEAR_FORMAT.format(date);
 };
 
 const uniqClean = (items = []) =>
@@ -3059,6 +3062,56 @@ const gatherStatementSourceData = async ({
 
   const receiptFields =
     "_id tenant unit amount paymentType paymentDate bookingDate paidDirectToLandlord description referenceNumber receiptNumber breakdown utilities allocations allocationSummary metadata depositHeldBy ledgerMode confirmedAt recordDate createdAt landlordStatement landlordMoves";
+  // LIVE opening balance (Dec 2026). Bal B/F used to be ONLY the frozen snapshot from the last
+  // processed statement, so anything that changed afterwards — money moved off a lease fee onto
+  // rent, unallocated credit, a later reallocation — never reached any later statement and every
+  // row drifted from the tenant's own records. When a snapshot is used, the full pre-period
+  // history is also read here and the statement's OWN rules are applied to it (see
+  // applyLiveOpeningBalances): Bal B/F then always agrees with the tenant's records, and the
+  // difference from the frozen figure is shown as a prior-period adjustment, never hidden.
+  const livePromise = snapshotDate
+    ? Promise.all([
+        TenantInvoice.find({
+          property: propertyObjectId,
+          business: businessObjectId,
+          ...buildInvoiceRecognitionDateQuery({ periodStart, lowerBound: null }),
+          status: { $nin: ["cancelled", "reversed"] },
+        })
+          .select("_id tenant unit category amount description invoiceDate bookingDate invoiceNumber landlord metadata depositHeldBy taxSnapshot createdAt updatedAt")
+          .lean(),
+        TenantInvoiceNote.find({
+          property: propertyObjectId,
+          business: businessObjectId,
+          status: { $nin: ["cancelled", "reversed"] },
+          postingStatus: { $nin: ["failed", "reversed"] },
+          $or: [{ noteDate: { $lt: periodStart } }, { createdAt: { $lt: periodStart } }],
+        })
+          .select("_id tenant unit category amount description noteDate noteNumber noteType metadata sourceInvoice createdAt updatedAt")
+          .lean(),
+        RentPayment.find({
+          business: businessObjectId,
+          unit: { $in: unitIds },
+          isConfirmed: true,
+          isCancelled: { $ne: true },
+          isReversed: { $ne: true },
+          reversalOf: null,
+          isCancellationEntry: { $ne: true },
+          paymentType: { $in: ["rent", "utility", "deposit"] },
+          $or: [
+            { bookingDate: { $lt: periodStart } },
+            { paymentDate: { $lt: periodStart } },
+            { confirmedAt: { $lt: periodStart } },
+            { recordDate: { $lt: periodStart } },
+            { createdAt: { $lt: periodStart } },
+          ],
+        })
+          // only what the opening balance reads: dates, allocations, passed-on markers, take-on flag
+          .select("_id tenant unit amount paymentType paymentDate bookingDate receiptNumber allocations allocationSummary metadata.isTakeOnBalance confirmedAt recordDate createdAt updatedAt landlordStatement landlordMoves")
+          .lean(),
+      ])
+    : Promise.resolve([null, null, null]);
+  livePromise.catch(() => {}); // read alongside the queries below; still awaited (and thrown) further down
+
   const [tenants, allPaymentsForStatementWindow, reversedReceipts] = await Promise.all([
     Tenant.find({
       unit: { $in: unitIds },
@@ -3099,53 +3152,7 @@ const gatherStatementSourceData = async ({
       : [],
   ]);
 
-  // LIVE opening balance (Dec 2026). Bal B/F used to be ONLY the frozen snapshot from the last
-  // processed statement, so anything that changed afterwards — money moved off a lease fee onto
-  // rent, unallocated credit, a later reallocation — never reached any later statement and every
-  // row drifted from the tenant's own records. When a snapshot is used, the full pre-period
-  // history is also read here and the statement's OWN rules are applied to it (see
-  // applyLiveOpeningBalances): Bal B/F then always agrees with the tenant's records, and the
-  // difference from the frozen figure is shown as a prior-period adjustment, never hidden.
-  const [liveInvoicesBefore, liveNotesBefore, livePaymentsBefore] = snapshotDate
-    ? await Promise.all([
-        TenantInvoice.find({
-          property: propertyObjectId,
-          business: businessObjectId,
-          ...buildInvoiceRecognitionDateQuery({ periodStart, lowerBound: null }),
-          status: { $nin: ["cancelled", "reversed"] },
-        })
-          .select("_id tenant unit category amount description invoiceDate bookingDate invoiceNumber landlord metadata depositHeldBy taxSnapshot createdAt updatedAt")
-          .lean(),
-        TenantInvoiceNote.find({
-          property: propertyObjectId,
-          business: businessObjectId,
-          status: { $nin: ["cancelled", "reversed"] },
-          postingStatus: { $nin: ["failed", "reversed"] },
-          $or: [{ noteDate: { $lt: periodStart } }, { createdAt: { $lt: periodStart } }],
-        })
-          .select("_id tenant unit category amount description noteDate noteNumber noteType metadata sourceInvoice createdAt updatedAt")
-          .lean(),
-        RentPayment.find({
-          business: businessObjectId,
-          unit: { $in: unitIds },
-          isConfirmed: true,
-          isCancelled: { $ne: true },
-          isReversed: { $ne: true },
-          reversalOf: null,
-          isCancellationEntry: { $ne: true },
-          paymentType: { $in: ["rent", "utility", "deposit"] },
-          $or: [
-            { bookingDate: { $lt: periodStart } },
-            { paymentDate: { $lt: periodStart } },
-            { confirmedAt: { $lt: periodStart } },
-            { recordDate: { $lt: periodStart } },
-            { createdAt: { $lt: periodStart } },
-          ],
-        })
-          .select(`${receiptFields} updatedAt`)
-          .lean(),
-      ])
-    : [null, null, null];
+  const [liveInvoicesBefore, liveNotesBefore, livePaymentsBefore] = await livePromise;
 
   const receiptTime = (receipt) => new Date(getReceiptStatementDate(receipt) || NaN).getTime();
   // Moved to other bills after the landlord was paid: the old use is taken back and the new one passed on

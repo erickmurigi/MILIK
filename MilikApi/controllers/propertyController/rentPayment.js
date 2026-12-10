@@ -2206,6 +2206,9 @@ export const autoApplyPrepayments = async ({ businessId, tenantId, invoice, acto
     isConfirmed: true,
     isReversed: { $ne: true },
     isCancelled: { $ne: true },
+    // a reversal entry copies its original's held-prepayment row: it is not money to apply (Dec 2026 —
+    // applying it released a bounced receipt's credit in the ledger a second time)
+    reversalOf: null,
     allocations: { $elemMatch: { invoice: null, isPrepayment: true, billItemKey } },
   }).sort({ paymentDate: 1, createdAt: 1 });
 

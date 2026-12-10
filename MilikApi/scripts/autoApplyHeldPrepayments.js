@@ -63,6 +63,9 @@ async function processCompany(company) {
     isConfirmed: true,
     isReversed: { $ne: true },
     isCancelled: { $ne: true },
+    // a reversal entry copies its original's held-prepayment row: it is not money to apply (Dec 2026 —
+    // applying it released a bounced receipt's credit in the ledger a second time)
+    reversalOf: null,
     allocations: { $elemMatch: { invoice: null, isPrepayment: true } },
   }).select("_id tenant allocations journalGroupId receiptNumber");
 

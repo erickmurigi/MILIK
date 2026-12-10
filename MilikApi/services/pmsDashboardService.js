@@ -73,7 +73,7 @@ const billedWithin = (range) => ({
 });
 
 // `outstanding` is the balance kept in step by every receipt/credit note; older rows may not have it yet.
-const outstandingExpr = {
+export const outstandingExpr = {
   $cond: [{ $eq: ["$status", "paid"] }, 0, { $max: [0, { $ifNull: ["$outstanding", "$amount"] }] }],
 };
 
@@ -104,7 +104,7 @@ const unwindNoteItems = [
 const LIVE_NOTE = { status: { $nin: ["draft", "cancelled", "reversed"] } };
 
 /** What receipts and credit notes have taken off bills that have no stored balance. */
-const loadSettledAmounts = async (business, ids) => {
+export const loadSettledAmounts = async (business, ids) => {
   const settled = new Map();
   if (!ids.length) return settled;
   const receipts = RentPayment.aggregate([
@@ -129,7 +129,7 @@ const loadSettledAmounts = async (business, ids) => {
 };
 
 // A multi-line debit note is several charges, each with its own balance.
-const chargesOfNote = (note) =>
+export const chargesOfNote = (note) =>
   note.lines?.length
     ? note.lines.map((line) => ({ ...note, _id: line._id, amount: line.amount, category: line.category, outstanding: null }))
     : [note];

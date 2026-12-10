@@ -4748,6 +4748,7 @@ export const createTenantInvoice = async (req, res, next) => {
             isConfirmed: true,
             isCancelled: { $ne: true },
             isReversed: { $ne: true },
+            reversalOf: null,
             "allocationSummary.unapplied": { $gt: 0 },
           },
         },

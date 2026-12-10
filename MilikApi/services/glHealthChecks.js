@@ -4,6 +4,8 @@
 //   - sub-ledgers that should equal their GL control account (petty cash, client receivables,
 //     client deferred revenue);
 //   - contra accounts, whose "wrong side" balance is correct and must not be flagged or zeroed.
+import { propertySaleReconciliations } from "../modules/propertySale/services/saleReconciliations.js";
+import { pmsReconciliations } from "./pmsReconciliations.js";
 import mongoose from "mongoose";
 import FinancialLedgerEntry from "../models/FinancialLedgerEntry.js";
 import ChartOfAccount from "../models/ChartOfAccount.js";
@@ -97,7 +99,7 @@ const glBalanceOf = async (bizId, accountIds) => {
 // Sub-ledger totals against the GL control account they feed. Only reported where the company uses
 // that sub-ledger. GL figures are debit minus credit, so a liability's balance is negated.
 const reconciliations = async (bizId) => {
-  const [pettyAccounts, controlAccounts, clientAr, deferred, pettyBalances] = await Promise.all([
+  const [pettyAccounts, controlAccounts, clientAr, deferred, pettyBalances, saleRecs, pmsRecs] = await Promise.all([
     PettyCashAccount.find({ business: bizId, glAccountId: { $ne: null } }).select("name glAccountId").lean(),
     ChartOfAccount.find({ business: bizId, code: { $in: ["1260", "2165"] } }).select("_id code name").lean(),
     ClientInvoice.aggregate([
@@ -122,6 +124,10 @@ const reconciliations = async (bizId) => {
       { $group: { _id: null, count: { $sum: 1 }, deferred: { $sum: { $subtract: ["$totalAmount", { $add: [{ $ifNull: ["$creditedAmount", 0] }, { $ifNull: ["$recognizedAmount", 0] }] }] } } } },
     ]),
     getPettyCashBalances(bizId),
+    // Property Sales control accounts (advocate trust, agency commission receivable)
+    propertySaleReconciliations(bizId).catch(() => []),
+    // PMS control accounts (tenant receivables, unallocated receipts, landlord payable 2110)
+    pmsReconciliations(bizId).catch(() => []),
   ]);
 
   const pettyGlIds = [...new Set(pettyAccounts.map((a) => String(a.glAccountId)))].map((id) => new mongoose.Types.ObjectId(id));
@@ -166,6 +172,7 @@ const reconciliations = async (bizId) => {
       difference: round2(glBalance - subledger), link: "/clients/revenue",
     });
   }
+  out.push(...pmsRecs, ...saleRecs);
   return out;
 };
 

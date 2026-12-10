@@ -1,7 +1,8 @@
 // A managing company's books from bill to landlord payout, through the real controllers. Rent belongs to the
 // landlord and deposits to the tenant, so the company's profit is only its own fees less its own costs, and once
 // everyone is paid the cash left is exactly that profit plus the deposits it still keeps.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
+import { pmsReconciliations } from "./pmsReconciliations.js";
 import { callController } from "../test/callController.js";
 import { routeHandler } from "../test/routeHandler.js";
 import chartRouter from "../routes/chartOfAccounts.js";
@@ -44,6 +45,10 @@ import { landlordFundsHeld, tenantDepositsHeld } from "./heldFundsService.js";
 
 const NOW = new Date();
 const day = (monthsAgo, date) => new Date(NOW.getFullYear(), NOW.getMonth() - monthsAgo, date, 10);
+
+// Every scenario must leave Ledger Diagnostics' PMS checks at zero: tenant receivables, unallocated
+// receipts and landlord payable (2110) agree with PMS's own records whatever happened in between.
+let lastCompany = null;
 
 const setup = async (depositHolder = "Management Company") => {
   const company = await createTestCompany({ companyMode: "property_manager" });
@@ -103,10 +108,18 @@ const setup = async (depositHolder = "Management Company") => {
     const balance = (code) => { const row = trial.rows.find((r) => r.code === code); return row ? row.netBalance : 0; };
     return { profit, cash: balance("1100"), owed: balance("2110"), assets: sheet.summary.totalAssets };
   };
+  lastCompany = company;
   return { company, user, scope, tenant, call, bill, receive, approveStatement, processStatement, statement, due, pay, report, books };
 };
 
 describe("a property manager's books", { timeout: 180000 }, () => {
+  afterEach(async (ctx) => {
+    if (!lastCompany || ctx.task.result?.state === "fail") return;
+    const recs = await pmsReconciliations(lastCompany._id);
+    if (process.env.REC_LOG) (await import("node:fs")).appendFileSync(process.env.REC_LOG, `${ctx.task.name}: ${recs.map((r) => `${r.key}=${r.gl}/${r.subledger}`).join(" ")}\n`);
+    expect(recs.map((r) => ({ key: r.key, difference: r.difference }))).toEqual(recs.map((r) => ({ key: r.key, difference: 0 })));
+    lastCompany = null;
+  });
   it("pays the landlord exactly what is owed, once, when last month's balance is carried forward", async () => {
     const c = await setup();
     await c.bill("RENT_CHARGE", 10000, 2);
