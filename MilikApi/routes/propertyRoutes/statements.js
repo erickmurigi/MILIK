@@ -13,6 +13,7 @@ import {
   getStatementSummary,
   adminMarkRevised,
   updateStatementNotes,
+  getCloseChecks,
 } from "../../controllers/propertyController/statementController.js";
 import { verifyToken, verifyCompanyScope, verifyAdmin, requireCompanyPermission } from "../../controllers/verifyToken.js";
 import LandlordStatement from "../../models/LandlordStatement.js";
@@ -87,6 +88,9 @@ router.delete("/:statementId", can("delete"), deleteDraft);
  * Validate statement audit integrity (header counts vs actual lines)
  */
 router.get("/:statementId/validate", can("view"), validateAudit);
+
+// GET /api/statements/:statementId/close-checks — warnings before approving (never blocks)
+router.get("/:statementId/close-checks", can("view"), getCloseChecks);
 
 /**
  * PATCH /api/statements/:statementId/notes

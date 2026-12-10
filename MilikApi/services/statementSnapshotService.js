@@ -440,6 +440,13 @@ export const approveStatement = async (statementId, userId, approvalNotes = "") 
   // period continuity — two trackers that could drift apart.
   statement.status = "approved";
   statement.approvedAt = new Date();
+  // Approving is what makes a statement final; the draft before it was a provisional preview
+  statement.metadata = {
+    ...(statement.metadata || {}),
+    statementType: "final",
+    workspace: { ...(statement.metadata?.workspace || {}), statementType: "final" },
+  };
+  statement.markModified("metadata");
   statement.approvedBy = mongoose.Types.ObjectId.isValid(String(userId || "")) ? userId : null;
   if (approvalNotes) {
     statement.notes = statement.notes ? `${statement.notes}\n\nApproval: ${approvalNotes}` : approvalNotes;

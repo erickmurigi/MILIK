@@ -7,6 +7,7 @@ import LandlordStatement from "../models/LandlordStatement.js";
 import LandlordStatementLine from "../models/LandlordStatementLine.js";
 import Company from "../models/Company.js";
 import { readCachedDocument, writeCachedDocument, hasCachedDocument } from "../utils/documentCache.js";
+import { statementTypeOf, statementTypeTitle } from "./statementType.js";
 
 // Module-level logo cache: URL → Base64 data URI.
 // Pre-fetching eliminates the outbound HTTP call Puppeteer would otherwise make per render.
@@ -66,6 +67,13 @@ const formatCurrency = (value) =>
 
 
 const formatDate = (value) => (value ? new Date(value).toLocaleDateString("en-GB") : "");
+const formatDateTime = (value) => {
+  if (!value) return "";
+  const d = new Date(value);
+  return `${d.toLocaleDateString("en-GB")} ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+};
+// Bump when the printed layout changes, so PDFs already rendered to the disk cache are redrawn
+const PDF_LAYOUT_VERSION = "2";
 
 const buildStatementPeriodLabel = (workspace = {}, statement = {}) => {
   const explicit =
@@ -346,7 +354,7 @@ export const buildStatementPdfCacheKey = (statement = {}, companyUpdatedAt = nul
     ? new Date(statement.generatedAt).getTime()
     : 0;
   const companyStamp = companyUpdatedAt ? new Date(companyUpdatedAt).getTime() : 0;
-  return `${String(statement?._id || "")}::${String(statement?.status || "")}::${updatedAt}::${companyStamp}`;
+  return `${String(statement?._id || "")}::${String(statement?.status || "")}::${updatedAt}::${companyStamp}::v${PDF_LAYOUT_VERSION}`;
 };
 
 const rememberPdfBuffer = (cacheKey, buffer) => {
@@ -1033,6 +1041,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
       )
       .join("");
 
+    const isProvisional = statementTypeOf(statement) === "provisional";
     const html = `<!DOCTYPE html>
     <html>
       <head>
@@ -1044,6 +1053,8 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
           * { box-sizing: border-box; }
           body { margin: 0; padding: 0; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #111827; background: #ffffff; font-size: 9px; }
           .sheet { width: 100%; max-width: 285mm; margin: 0 auto; }
+          .type-note { text-align: center; font-size: 8px; color: #64748b; margin: -2px 0 6px; }
+          .provisional-mark { position: fixed; top: 42%; left: 0; right: 0; text-align: center; transform: rotate(-24deg); font-size: 96px; font-weight: 800; letter-spacing: .12em; color: rgba(248, 90, 0, 0.08); pointer-events: none; z-index: 0; }
           .header-table, .statement-table, .simple-table, .summary-table { width: 100%; border-collapse: collapse; }
           .header-table td { vertical-align: top; }
           .brand-cell { width: 78px; padding-right: 10px; }
@@ -1123,7 +1134,11 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
             }
           )}
 
-          <div class="statement-title">${esc(String(statement?.metadata?.statementType || statement?.metadata?.workspace?.statementType || statement?.statementType || "Provisional Statement").toUpperCase())}</div>
+          ${isProvisional ? `<div class="provisional-mark">PROVISIONAL</div>` : ""}
+          <div class="statement-title">${esc(statementTypeTitle(statement).toUpperCase())}</div>
+          ${isProvisional
+            ? `<div class="type-note">As at ${esc(formatDateTime(statement.generatedAt || statement.updatedAt || new Date()))} · a preview, subject to change. Nothing has been paid or closed on it.</div>`
+            : `<div class="type-note">Covers everything recorded up to ${esc(formatDateTime(statement.periodEnd))}. Anything recorded after that appears on the next statement.</div>`}
           <div class="statement-subtitle">${isSelfManaged ? "Monthly income, expenses and occupancy record" : "Property management schedule and settlement summary"}</div>
 
           <table class="meta-table" style="margin-bottom:8px">

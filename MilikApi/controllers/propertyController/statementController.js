@@ -22,6 +22,7 @@ import { COMPANY_PRINT_FIELDS } from "../../utils/printCompanyFields.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { applyPropertyScope } from "../../utils/propertyScope.js";
 import { resolveBusinessId as resolveActiveBusinessId } from "../../utils/requestContext.js";
+import { statementCloseChecks } from "../../services/statementCloseChecks.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -761,6 +762,31 @@ export const deleteDraft = async (req, res, next) => {
  * Validate statement audit integrity.
  * Checks that header counts match actual frozen lines.
  */
+/**
+ * GET /api/statements/:statementId/close-checks
+ * Warnings to look at before approving (draft landlord vouchers, unbilled meter readings, tenant
+ * money not applied to open bills) plus the cut-off. Never blocks approving.
+ */
+export const getCloseChecks = async (req, res, next) => {
+  try {
+    const statement = await findStatementForAccess(req.params.statementId, req, {
+      lean: true,
+      fields: "_id business property landlord periodStart periodEnd status",
+    });
+    if (!statement) return next(createError(404, "Statement not found or access denied"));
+    const result = await statementCloseChecks({
+      businessId: statement.business,
+      propertyId: statement.property,
+      landlordId: statement.landlord,
+      periodStart: statement.periodStart,
+      periodEnd: statement.periodEnd,
+    });
+    res.status(200).json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const validateAudit = async (req, res, next) => {
   try {
     const { statementId } = req.params;

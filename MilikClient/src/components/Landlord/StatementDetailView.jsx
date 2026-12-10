@@ -131,12 +131,6 @@ const StatementDetailView = ({
     return line?.direction === "debit" ? -Math.abs(amount) : Math.abs(amount);
   };
 
-  const parseStatementType = (notes = "") => {
-    const lower = String(notes).toLowerCase();
-    if (lower.includes("statement type: final")) return "Final";
-    if (lower.includes("statement type: provisional")) return "Provisional";
-    return "Draft";
-  };
 
   const handleDownloadPdf = () => {
     if (onDownloadPdf) onDownloadPdf(statement);
@@ -289,7 +283,8 @@ const StatementDetailView = ({
   const landlordEmail = statement?.landlord?.email || "";
   const propertyName = statement?.property?.propertyName || statement?.property?.name || "N/A";
   const propertyAddress = [statement?.property?.address, statement?.property?.city].filter(Boolean).join(", ");
-  const statementTypeLabel = parseStatementType(statement?.notes);
+  // processed or approved = final; a draft is a provisional preview (type follows status, not a dropdown)
+  const statementTypeLabel = (statement?.sourceStatement || statement?.closedAt || ["approved", "sent", "revised"].includes(String(statement?.status || ""))) ? "Final" : "Provisional";
 
   const handlePrintAdvice = () => {
     const win = openPrintWindow();

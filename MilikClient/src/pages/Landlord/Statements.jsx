@@ -8,7 +8,7 @@ import { downloadStatementExcel, excelErrorMessage, filenameFrom, fetchDocumentB
 import StatementPdfPreviewModal from "../../components/Landlord/StatementPdfPreviewModal";
 import { toast } from "react-toastify";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
-import { fmtDate } from "../../utils/dates";
+import { fmtDate, fmtDateTime } from "../../utils/dates";
 import {
   approveStatement,
   createDraftStatement,
@@ -25,6 +25,7 @@ import useApprovalGuard from "../../hooks/useApprovalGuard";
 import ListToolbar from "../../components/common/ListToolbar";
 import AppSelect from "../../components/common/AppSelect";
 import HoverCard from "../../components/common/HoverCard";
+import Modal from "../../components/common/Modal";
 
 const _KES_FMT = new Intl.NumberFormat("en-KE", {
   style: "currency",
@@ -265,7 +266,6 @@ const buildStatementSelectionKey = ({
   companyId = "",
   propertyId = "",
   landlordId = "",
-  statementType = "provisional",
   periodStart = "",
   periodEnd = "",
 } = {}) =>
@@ -273,7 +273,8 @@ const buildStatementSelectionKey = ({
     String(companyId || "").trim(),
     normalizeId(propertyId),
     normalizeId(landlordId),
-    String(statementType || "provisional").trim().toLowerCase(),
+    // the type is no longer chosen: a draft is provisional and approving makes it final, so it
+    // must not decide whether the open statement matches the selection
     resolveDayKey(periodStart),
     resolveDayKey(periodEnd),
   ].join("|");
@@ -633,6 +634,7 @@ const Statements = () => {
     collapseAdditionalUnitRows: false,
   });
   const statementType = statementDraft.statementType || "provisional";
+  const [approveCheck, setApproveCheck] = useState(null);
   const setStatementType = (value) => setStatementDraft((prev) => ({ ...prev, statementType: typeof value === "function" ? value(prev.statementType || "provisional") : value }));
   const selectedPropertyId = statementDraft.selectedPropertyId || "";
   const setSelectedPropertyId = (value) => setStatementDraft((prev) => ({ ...prev, selectedPropertyId: typeof value === "function" ? value(prev.selectedPropertyId || "") : value }));
@@ -648,6 +650,8 @@ const Statements = () => {
   const setPeriodEndIsCustom = (value) => setStatementDraft((prev) => ({ ...prev, periodEndIsCustom: Boolean(value) }));
   const draftStatement = statementDraft.draftStatement || null;
   const setDraftStatement = (value) => setStatementDraft((prev) => ({ ...prev, draftStatement: typeof value === "function" ? value(prev.draftStatement || null) : value }));
+  // Provisional until approved: the type follows what was done to the statement, not a choice
+  const displayType = ["approved", "sent", "revised"].includes(String(draftStatement?.status || "")) ? "Final" : "Provisional";
   const approvalBlock = useApprovalGuard();
   // maker-checker: whoever first generated this draft can't approve it
   const statementSelfBlock = approvalBlock(draftStatement?.metadata?.generatedBy, "landlord statement");
@@ -1427,12 +1431,45 @@ const Statements = () => {
     selectedPropertyId,
   ]);
 
+  // Started when the pointer reaches Approve, so the confirmation usually opens already filled.
+  // Reused for 30s per version of the draft; fixing something elsewhere (vouchers, readings,
+  // receipts) doesn't change the draft, so older results are fetched again.
+  const closeChecksRef = useRef(null);
+  const prefetchCloseChecks = () => {
+    if (!draftStatement?._id) return null;
+    const key = `${draftStatement._id}:${draftStatement.updatedAt || ""}`;
+    if (closeChecksRef.current?.key !== key || Date.now() - closeChecksRef.current.at > 30000) {
+      const promise = adminRequests.get(`/statements/${draftStatement._id}/close-checks`).then(({ data }) => data?.data || {});
+      promise.catch(() => { if (closeChecksRef.current?.key === key) closeChecksRef.current = null; });
+      closeChecksRef.current = { key, promise, at: Date.now() };
+    }
+    return closeChecksRef.current.promise;
+  };
+
+  // Before approving: the cut-off and anything that would change this statement's payout if sorted
+  // out first. Warnings only — approving is never blocked.
+  const openApproveCheck = async () => {
+    if (!canApproveStatement) {
+      toast.warning("You do not have permission to approve landlord statements");
+      return;
+    }
+    if (!draftStatement?._id) return;
+    setApproveCheck({ loading: true, warnings: [], cutoffAt: draftStatement.periodEnd });
+    try {
+      setApproveCheck({ loading: false, ...(await prefetchCloseChecks()) });
+    } catch {
+      closeChecksRef.current = null; // let the next click try again
+      setApproveCheck({ loading: false, warnings: [], cutoffAt: draftStatement.periodEnd, failed: true });
+    }
+  };
+
   const handleApprove = async () => {
     if (!canApproveStatement) {
       toast.warning("You do not have permission to approve landlord statements");
       return;
     }
     if (!draftStatement?._id) return;
+    setApproveCheck(null);
     try {
       await dispatch(approveStatement(draftStatement._id, "Approved from landlord statement workspace"));
       const full = await dispatch(getStatement(draftStatement._id));
@@ -1565,18 +1602,6 @@ const Statements = () => {
         {/* ── TOP CONTROLS: filter/action row, then tabs + workspace summary row ── */}
         <div className="flex-none">
           <ListToolbar>
-            <div className="w-28">
-              <AppSelect
-                value={statementType}
-                onChange={setStatementType}
-                options={[
-                  { value: "provisional", label: "Provisional" },
-                  { value: "final", label: "Final" },
-                ]}
-                placeholder="Type"
-                compact
-              />
-            </div>
             <div className="w-56">
               <AppSelect
                 value={selectedPropertyId}
@@ -1647,7 +1672,7 @@ const Statements = () => {
                   draftStatement.status === "sent"     ? "border-sky-200 bg-sky-50 text-sky-700" :
                   "border-amber-200 bg-amber-50 text-amber-700"
                 }`}>
-                  {draftStatement.status}
+                  {displayType} · {draftStatement.status}
                 </span>
               )}
               <ListToolbar.Button
@@ -1681,7 +1706,8 @@ const Statements = () => {
               <ListToolbar.Button
                 icon={FaCheckCircle}
                 variant="outlineOk"
-                onClick={handleApprove}
+                onClick={openApproveCheck}
+                onMouseEnter={() => { if (canApproveStatement && draftStatement?.status !== "approved" && !statementSelfBlock) prefetchCloseChecks(); }}
                 disabled={!canApproveStatement || !draftStatement?._id || draftStatement?.status === "approved" || !!statementSelfBlock}
                 title={draftStatement?.status !== "approved" && statementSelfBlock ? statementSelfBlock : undefined}
               >
@@ -1838,7 +1864,7 @@ const Statements = () => {
                   </div>
                   <div className="flex items-center gap-3 text-[10px] text-slate-600">
                     <span>Period: <b className="text-slate-900">{statementPeriodLabel}</b></span>
-                    <span>Type: <b className="capitalize text-slate-900">{statementType}</b></span>
+                    <span title={displayType === "Provisional" ? "A preview as at now: nothing is posted or closed until it is approved and processed" : "Approved: this is the statement the landlord is paid on"}>Type: <b className="text-slate-900">{displayType}</b></span>
                   </div>
                 </div>
 
@@ -2520,6 +2546,57 @@ const Statements = () => {
           </>
         )}
       </div>
+
+      {approveCheck && (
+        <Modal
+          title="Approve statement"
+          icon={<FaCheckCircle />}
+          onClose={() => setApproveCheck(null)}
+          footer={(
+            <>
+              <button type="button" onClick={() => setApproveCheck(null)} className="h-8 border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={handleApprove} disabled={approveCheck.loading} className="h-8 bg-[#0B3B2E] px-3 text-xs font-bold text-white hover:bg-[#0e4a3a] disabled:opacity-50">
+                {approveCheck.warnings?.length ? "Approve anyway" : "Approve"}
+              </button>
+            </>
+          )}
+        >
+          <div className="space-y-3 text-xs text-slate-700">
+            <p>
+              Approving makes this the <b>final</b> statement. It covers everything recorded up to{" "}
+              <b>{fmtDateTime(approveCheck.cutoffAt || draftStatement?.periodEnd)}</b>; anything recorded after that appears on the next statement.
+            </p>
+            {approveCheck.loading ? (
+              <p className="text-slate-500">Checking for anything that would change this statement…</p>
+            ) : approveCheck.failed ? (
+              <p className="text-slate-500">The checks could not be run. You can still approve.</p>
+            ) : approveCheck.warnings?.length ? (
+              <div className="space-y-2">
+                <p className="font-semibold text-slate-900">Worth sorting out first (optional):</p>
+                {approveCheck.warnings.map((w) => (
+                  <div key={w.key} className="border-l-2 border-[#F85A00] bg-orange-50/60 px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-bold text-slate-900"><FaExclamationTriangle className="text-[#F85A00]" />{w.title}</span>
+                      <span className="whitespace-nowrap font-semibold tabular-nums">{kesWord(w.amount)}</span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-600">{w.detail}</p>
+                    {w.items?.length > 0 && (
+                      <ul className="mt-1 text-[11px] text-slate-600">
+                        {w.items.map((it, i) => (
+                          <li key={i} className="flex justify-between gap-2"><span className="truncate">{it.ref}{it.note ? ` · ${it.note}` : ""}</span><span className="tabular-nums">{kesWord(it.amount)}</span></li>
+                        ))}
+                      </ul>
+                    )}
+                    <button type="button" onClick={() => { setApproveCheck(null); closeChecksRef.current = null; navigate(w.link); }} className="mt-1 text-[11px] font-semibold text-[#F85A00] hover:underline">Open →</button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="flex items-center gap-1.5 text-emerald-700"><FaCheckCircle /> Nothing outstanding: no draft landlord vouchers, unbilled meter readings or unapplied tenant money.</p>
+            )}
+          </div>
+        </Modal>
+      )}
 
       <StatementPdfPreviewModal
         open={pdfPreviewOpen}

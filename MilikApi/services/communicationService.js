@@ -37,6 +37,7 @@ import {
   resolveCompanyMailSender,
 } from '../utils/smtpMailer.js';
 import { round2 } from '../utils/math.js';
+import { statementTypeOf } from './statementType.js';
 
 const normalizeText = (value = '') => String(value || '').trim();
 const safeLower = (value = '') => normalizeText(value).toLowerCase();
@@ -255,7 +256,7 @@ const buildProcessedStatementPayload = ({ statement, company, channel }) => ({
   statementPeriod: `${formatDate(statement?.periodStart)} to ${formatDate(statement?.periodEnd)}`,
   statementDate: formatDate(statement?.closedAt || statement?.createdAt),
   statementNumber: statement?.sourceStatementNumber || String(statement?._id || ''),
-  statementType: humanizeSnake(statement?.statementType || ''),
+  statementType: statementTypeOf(statement) === 'final' ? 'Final' : 'Provisional',
   netAmountDue: formatCurrency(statement?.netAmountDue || 0, company?.baseCurrency || 'KES'),
   amount: formatCurrency(statement?.netAmountDue || 0, company?.baseCurrency || 'KES'),
   totalRentInvoiced: formatCurrency(statement?.totalRentInvoiced || 0, company?.baseCurrency || 'KES'),

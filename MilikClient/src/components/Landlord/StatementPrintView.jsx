@@ -331,14 +331,9 @@ const StatementPrintView = ({ statement, lines = [], company = null, summary = {
   const propertyName = statement?.property?.propertyName || statement?.property?.name || "N/A";
   const propertyAddress = [statement?.property?.address, statement?.property?.city].filter(Boolean).join(", ");
 
-  const parseStatementType = (notes = "") => {
-    const lower = String(notes).toLowerCase();
-    if (lower.includes("statement type: final")) return "FINAL";
-    if (lower.includes("statement type: provisional")) return "PROVISIONAL";
-    return "INTERIM";
-  };
 
-  const statementType = parseStatementType(statement?.notes);
+  // processed or approved = final; a draft is a provisional preview (type follows status, not a dropdown)
+  const statementType = (statement?.sourceStatement || statement?.closedAt || ["approved", "sent", "revised"].includes(String(statement?.status || ""))) ? "FINAL" : "PROVISIONAL";
   const periodLabel = `${formatDate(statement?.periodStart)} - ${formatDate(statement?.periodEnd)}`;
 
   const workspaceSummary = summary && Object.keys(summary).length > 0 ? summary : workspace.summary || {};

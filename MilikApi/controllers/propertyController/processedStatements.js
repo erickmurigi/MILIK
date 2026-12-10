@@ -591,7 +591,7 @@ const buildStatementSnapshotPayload = (statement, payload = {}) => {
   const directToLandlordRows = workspace?.directToLandlordRows || [];
 
   return {
-    statementType: payload.statementType || "final",
+    statementType: "final", // processing closes the period: always final (see services/statementType.js)
     totalRentInvoiced: numberOrZero(payload.totalRentInvoiced ?? summary.rentInvoiced ?? totals.invoicedRent),
     // Rent only — NOT rent + utilities (the old fallback here added utilityPaid/paidGarbage/paidWater
     // on top of paidRent, silently inflating this field above what landlordStatementService's own
@@ -681,7 +681,7 @@ const buildStatementSnapshotPayload = (statement, payload = {}) => {
         totalReceived: numberOrZero(row?.paidRent) + resolveRowUtilityTotal(row, "paid"),
         closingBalance: numberOrZero(row?.closingBalance),
       })),
-    notes: payload.notes || `${payload.statementType || "final"} statement processed from live cut-off snapshot`,
+    notes: payload.notes || "final statement processed from live cut-off snapshot",
     managerDirectReceiptsCount: directToLandlordRows.length,
   };
 };
@@ -953,7 +953,7 @@ export const closeStatement = async (req, res, next) => {
             payload
           )
         : {
-            statementType: payload.statementType || "provisional",
+            statementType: "final",
             totalRentInvoiced: numberOrZero(payload.totalRentInvoiced),
             totalRentReceived: numberOrZero(payload.totalRentReceived),
             totalRentReceivedByManager: numberOrZero(payload.totalRentReceivedByManager),
@@ -1412,7 +1412,7 @@ export const reverseStatement = async (req, res, next) => {
       reopenDraftContext: {
         propertyId: statement?.property?._id || statement?.property || null,
         landlordId: statement?.landlord?._id || statement?.landlord || null,
-        statementType: statement?.statementType || "provisional",
+        statementType: "provisional", // reopened as a draft: a preview until approved again
         periodStart: statement?.periodStart || null,
         periodEnd: reversalTimestamp,
         statementStartAt: statement?.periodStart || null,

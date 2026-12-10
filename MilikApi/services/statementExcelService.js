@@ -13,6 +13,7 @@ import "../models/Unit.js";
 import { COMPANY_PRINT_FIELDS } from "../utils/printCompanyFields.js";
 import { buildStatementPrintModel, getRowStatementColumnAmount, buildStatementPdfCacheKey } from "./statementPdfService.js";
 import { getOrBuildDocument, documentEtag } from "../utils/documentCache.js";
+import { statementTypeTitle } from "./statementType.js";
 
 const GREEN = "FF0B3B2E";
 const LIGHT = "FFF0FAF5";
@@ -125,7 +126,7 @@ const buildStatementExcelBuffer = async (statementId, businessId) => {
   }
   r += 1;
   const docTitle = isSelfManaged ? "Property Performance Statement" : "Landlord Statement";
-  const statementType = String(statement?.metadata?.statementType || statement?.metadata?.workspace?.statementType || statement?.statementType || "Provisional Statement");
+  const statementType = statementTypeTitle(statement);
   ws.getCell(r, 1).value = `${docTitle.toUpperCase()} — ${statementType.toUpperCase()}`;
   ws.getCell(r, 1).font = { bold: true, size: 12 };
   merge(r, 1, totalCols);
