@@ -11,7 +11,8 @@ import { fmtKES, saleApi, todayISO } from "../../services/propertySaleApi";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
+import { useLocation } from "react-router-dom";
 import { useTerms } from "../../hooks/useTerm";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
@@ -533,6 +534,8 @@ const SalePayments = () => {
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const actionMenuBtnRef = useRef(null);
 
+  // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
+  useArrivalFilters("/sale/payments", useLocation().state?.listFilters, (f) => ({ dealFilter: "", typeFilter: "", methodFilter: "", statusFilter: f.status || "", search: "", dateFrom: f.dateFrom || "", dateTo: f.dateTo || "", page: 1 }));
   const [dealFilter,   setDealFilter]   = useTabState("/sale/payments:dealFilter", "");
   const [typeFilter,   setTypeFilter]   = useTabState("/sale/payments:typeFilter", "");
   const [methodFilter, setMethodFilter] = useTabState("/sale/payments:methodFilter", "");

@@ -22,7 +22,7 @@ describe("listAccountingDefaultTemplates", () => {
     const res = await call(listAccountingDefaultTemplates, {});
     expect(res.statusCode).toBe(200);
     const codes = res.payload.templates.map((t) => t.code);
-    expect(codes).toEqual(expect.arrayContaining(["1311", "2150", "2180", "4410", "4420", "4430", "2186", "1314"]));
+    expect(codes).toEqual(expect.arrayContaining(["1311", "2151", "2180", "4410", "4420", "4430", "2186", "1314"]));
     const commissionIncome = res.payload.templates.find((t) => t.code === "4430");
     expect(commissionIncome).toMatchObject({ name: "Commission Income — Agency Fees", type: "income" });
   });

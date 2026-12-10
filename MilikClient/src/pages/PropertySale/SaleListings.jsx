@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   FaBan, FaCamera, FaChevronLeft, FaChevronRight,
   FaEdit, FaEllipsisV, FaEye, FaFileImport, FaLock, FaPlus, FaPrint, FaRedoAlt,
@@ -17,7 +17,7 @@ import { saleApi, fmtKES } from "../../services/propertySaleApi";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTerms } from "../../hooks/useTerm";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
@@ -144,6 +144,8 @@ const SaleListings = () => {
 
   const [listingModal,   setListingModal]   = useState(null);   // { editingId, initial } while the create/edit modal is open
   const [showImportModal, setShowImportModal] = useState(false);
+  // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
+  useArrivalFilters("/sale/listings", useLocation().state?.listFilters, (f) => ({ search: "", statusFilt: f.status || "", typeFilt: "", scopeFilt: f.scope || "", agentFilt: "", blockFilt: "", floorFilt: "", page: 1 }));
   const [search,     setSearch]     = useTabState("/sale/listings:search", "");
   const [statusFilt, setStatusFilt] = useTabState("/sale/listings:statusFilt", "");
   const [typeFilt,   setTypeFilt]   = useTabState("/sale/listings:typeFilt", "");

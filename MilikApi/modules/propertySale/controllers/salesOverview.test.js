@@ -101,4 +101,27 @@ describe("sales dashboard overview", () => {
     expect(m.collected).toBe(58_000);
     expect(payload.projects[0]).toMatchObject({ name: "Kasarani Homes", depositOnly: true, salesValue: 1_600_000, expected: 80_000, collected: 58_000 });
   }, 60000);
+
+  it("projects plus other properties add up to the headline figures", async () => {
+    const company = await createTestCompany({ modules: { propertySale: true, accounts: true } });
+    const user = await createTestUser({ company });
+    const business = company._id;
+    const project = await SaleProject.create({ business, projectNumber: "PRJ-9", name: "Umoja One" });
+    const sell = async ({ inProject, price, paid }) => {
+      const n = ++seq;
+      const buyer = await SaleBuyer.create({ business, buyerNumber: `RB-${n}`, fullName: `R Buyer ${n}`, phone: `0722${n}` });
+      const listing = await SaleListing.create({ business, listingNumber: `RL-${n}`, title: `Unit ${n}`, unitNumber: String(n), askingPrice: price, status: "under_contract", ...(inProject ? { project: project._id } : {}) });
+      const d = await SaleDeal.create({ business, dealNumber: `RD-${n}`, listing: listing._id, buyer: buyer._id, agreedPrice: price, status: "active", dealDate: new Date() });
+      await SalePayment.create({ business, paymentNumber: `RP-${n}`, deal: d._id, amount: paid, status: "paid", paymentDate: new Date() });
+    };
+    await sell({ inProject: true, price: 1_000_000, paid: 300_000 });
+    await sell({ inProject: false, price: 2_000_000, paid: 700_000 }); // standalone property
+
+    const { payload } = await callController(getSalesOverview, { user, query: {} });
+    expect(payload.projects).toHaveLength(1);
+    expect(payload.otherProperties).toMatchObject({ units: 1, salesValue: 2_000_000, collected: 700_000 });
+    const rows = [...payload.projects, payload.otherProperties];
+    expect(rows.reduce((t, r) => t + r.collected, 0)).toBe(payload.money.collected);
+    expect(rows.reduce((t, r) => t + r.salesValue, 0)).toBe(payload.money.contractValue);
+  }, 60000);
 });

@@ -14,6 +14,7 @@ import SaleBuyer from "../models/SaleBuyer.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleCommission from "../models/SaleCommission.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
+import { propertySaleReconciliations } from "../services/saleReconciliations.js";
 import { createDeal } from "./dealsController.js";
 import { createPayment } from "./paymentsController.js";
 import { updateCommissionStatus } from "./commissionsController.js";
@@ -88,6 +89,9 @@ describe("commission payout via advocate trust — trust-balance guard", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.payload.payoutSource).toBe("advocate_trust");
+    // Ledger Diagnostics: 1314 equals what is still in trust (here nothing — it was all paid out)
+    const rec = (await propertySaleReconciliations(business)).find((r) => r.key === "sale-advocate-trust");
+    expect(rec).toMatchObject({ subledger: 0, difference: 0 });
   });
 });
 

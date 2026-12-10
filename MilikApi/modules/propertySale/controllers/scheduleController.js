@@ -244,7 +244,8 @@ export const listAllSchedule = async (req, res, next) => {
     const { page, limit, skip } = parsePagination(req, { defaultLimit: 100, maxLimit: 200 });
 
     const filter = { business };
-    if (status)  filter.status = status;
+    // "upcoming,overdue" = everything still owed (what the dashboard counts)
+    if (status)  filter.status = String(status).includes(",") ? { $in: String(status).split(",").map((x) => x.trim()).filter(Boolean) } : status;
     if (dealId)  filter.deal   = dealId;
     const ownDeals = req.saleAdvocateId ? await ownAdvocateDealIds(req, business) : await ownDealIds(req, business);
     if (ownDeals) filter.$and = [{ deal: { $in: ownDeals } }];

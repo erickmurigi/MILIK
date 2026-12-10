@@ -237,7 +237,9 @@ const CONTROL = {
   customerAdvances: ["2136", "2161", "2162"],
   saleOwners: ["2185"],
   saleCommissionInTrust: ["2186"],
-  saleBuyers: ["2150", "2160", "2165", "2181"],
+  // Property Sales' own buyer accounts (2151/2163/2166 since Dec 2026) plus the old shared codes, where
+  // only the Property Sales entries count (SALE_ONLY) until fixPropertySaleAccountCodes.js moves them
+  saleBuyers: ["2151", "2163", "2166", "2181", "2150", "2160", "2165"],
   saleTrust: ["1314"],
   agencyCommission: ["1315"],
 };

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { toast } from "react-toastify";
 import { FaBell, FaChevronDown, FaExternalLinkAlt, FaFilter, FaRedoAlt, FaTimes } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
@@ -9,7 +9,7 @@ import SaleFilterBar, { FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { useTerms } from "../../hooks/useTerm";
 import { fmtDate } from "../../utils/dates";
 import MilikTable from "../../components/common/MilikTable";
@@ -27,6 +27,7 @@ const STATUS_BADGE = {
 };
 
 const STATUS_OPTS = [
+  { value: "upcoming,overdue", label: "Still owed" },
   { value: "overdue",  label: "Overdue" },
   { value: "upcoming", label: "Upcoming" },
   { value: "paid",     label: "Paid" },
@@ -74,6 +75,8 @@ const SaleSchedule = () => {
   const currentCompany = useSelector((s) => s.company?.currentCompany);
   const biz            = currentCompany?._id;
 
+  // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
+  useArrivalFilters("/sale/schedule", useLocation().state?.listFilters, (f) => ({ status: f.status || "", dateFrom: f.dateFrom || "", dateTo: f.dateTo || "", page: 1 }));
   const [statusFilter, setStatusFilter] = useTabState("/sale/schedule:status", "");
   const [dateFrom,     setDateFrom]     = useTabState("/sale/schedule:dateFrom", "");
   const [dateTo,       setDateTo]       = useTabState("/sale/schedule:dateTo", "");

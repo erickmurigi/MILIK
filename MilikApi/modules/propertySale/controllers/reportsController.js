@@ -7,6 +7,7 @@ import SaleOffer          from "../models/SaleOffer.js";
 import SaleLead, { LEAD_STATUSES } from "../models/SaleLead.js";
 import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
 import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
+import SaleProject         from "../models/SaleProject.js";
 import { resolveActiveBusinessId } from "../services/businessScope.js";
 import { ownDealIds } from "../middleware/agentScope.js";
 import { advocateProjectFilter, ownAdvocateDealIds, ownListingIds } from "../middleware/advocateScope.js";
@@ -156,6 +157,8 @@ export const getDashboardStats = async (req, res, next) => {
 // = non-void deposit confirmations (by confirmation date), owed = deposit not yet confirmed; the deal is
 // settled once its deposit is confirmed. Sales value (agreed price) stays the full price.
 const PAYMENT_PAID = "paid";
+// what the dashboard needs from a deal to work out its money
+const DEAL_MONEY_FIELDS = "_id status listing agreedPrice depositAmount collectionMode depositConfirmations";
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 export const getSalesOverview = async (req, res, next) => {
@@ -171,11 +174,6 @@ export const getSalesOverview = async (req, res, next) => {
     const boundaries = Array.from({ length: 13 }, (_, i) => new Date(year, i, 1));
     const in30 = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
     const liveDeal = { business: bId, ...sc.deal, status: { $in: ["active", "closed"] } };
-    const isDepositOnly = { $eq: ["$collectionMode", "deposit_only"] };
-    const confirmedDeposit = { $sum: { $map: {
-      input: { $filter: { input: { $ifNull: ["$depositConfirmations", []] }, as: "c", cond: { $ne: ["$$c.voided", true] } } },
-      as: "c", in: "$$c.amount",
-    } } };
     const openInstalment = { status: { $in: ["upcoming", "overdue"] } };
 
     const bucket = (Model, match, dateField, sumField) => Model.aggregate([
@@ -185,8 +183,9 @@ export const getSalesOverview = async (req, res, next) => {
 
     const [
       salesRows, collectedRows, dueRows, depositDueRows, depositConfirmedRows,
-      inventoryRows, dealTotals, paidByDeal, instalmentTotals,
-      offerTotals, commissionRows, projectRows, agentRows, firstDeal, agencyReceivableRows,
+      inventoryRows, dealTotals, paidRows, instalmentTotals,
+      offerTotals, commissionRows, unitRows, agentRows, firstDeal, agencyReceivableRows,
+      liveDeals, projectDeals,
     ] = await Promise.all([
       bucket(SaleDeal, { ...liveDeal, dealDate: { $gte: yearStart, $lt: yearEnd } }, "dealDate", "agreedPrice"),
       bucket(SalePayment, { business: bId, ...sc.dealChild, status: PAYMENT_PAID, paymentDate: { $gte: yearStart, $lt: yearEnd } }, "paymentDate", "amount"),
@@ -208,32 +207,10 @@ export const getSalesOverview = async (req, res, next) => {
         { $match: liveDeal },
         { $group: { _id: "$status", count: { $sum: 1 }, value: { $sum: "$agreedPrice" } } },
       ]),
-      // per deal: what the company expects to collect and what it has, so "owed" never goes negative
-      // on an overpaid deal — full price + buyer payments, or the deposit + its confirmations
-      SaleDeal.aggregate([
-        { $match: liveDeal },
-        { $lookup: { from: "salepayments", let: { d: "$_id" }, pipeline: [
-          { $match: { $expr: { $eq: ["$deal", "$$d"] }, status: PAYMENT_PAID } },
-          { $group: { _id: null, paid: { $sum: "$amount" } } },
-        ], as: "p" } },
-        { $project: {
-          status: 1,
-          depositOnly: isDepositOnly,
-          expected: { $cond: [isDepositOnly, { $ifNull: ["$depositAmount", 0] }, "$agreedPrice"] },
-          collected: { $cond: [isDepositOnly, confirmedDeposit, { $ifNull: [{ $first: "$p.paid" }, 0] }] },
-        } },
-        { $group: {
-          _id: null,
-          expected: { $sum: "$expected" },
-          collected: { $sum: "$collected" },
-          owed: { $sum: { $max: [0, { $subtract: ["$expected", "$collected"] }] } },
-          // only full-price deals can be "closed with no payments": a deposit-only deal is paid by confirmation
-          closedNoPayments: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "closed"] }, { $not: ["$depositOnly"] }, { $lte: ["$collected", 0] }] }, 1, 0] } },
-          closedNoPaymentsValue: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "closed"] }, { $not: ["$depositOnly"] }, { $lte: ["$collected", 0] }] }, "$expected", 0] } },
-          depositsPending: { $sum: { $cond: [{ $and: ["$depositOnly", { $gt: [{ $subtract: ["$expected", "$collected"] }, 0.005] }] }, 1, 0] } },
-          depositsPendingAmount: { $sum: { $cond: ["$depositOnly", { $max: [0, { $subtract: ["$expected", "$collected"] }] }, 0] } },
-          depositOnlyDeals: { $sum: { $cond: ["$depositOnly", 1, 0] } },
-        } },
+      // per deal: what each has paid — ONE pass over payments, grouped by deal (was a sub-query per deal)
+      SalePayment.aggregate([
+        { $match: { business: bId, status: PAYMENT_PAID } },
+        { $group: { _id: "$deal", paid: { $sum: "$amount" } } },
       ]),
       SalePaymentSchedule.aggregate([
         { $match: { business: bId, ...sc.dealChild, ...openInstalment } },
@@ -255,46 +232,9 @@ export const getSalesOverview = async (req, res, next) => {
         { $match: { business: bId, ...sc.commission } },
         { $group: { _id: "$status", amount: { $sum: "$commissionAmount" } } },
       ]),
-      // projects: units by status and the value sold, via each unit's project
-      SaleListing.aggregate([
-        { $match: { business: bId, ...sc.listing, project: { $ne: null } } },
-        { $group: {
-          _id: "$project",
-          units: { $sum: 1 },
-          sold: { $sum: { $cond: [{ $in: ["$status", ["sold", "under_contract"]] }, 1, 0] } },
-          reserved: { $sum: { $cond: [{ $eq: ["$status", "reserved"] }, 1, 0] } },
-          available: { $sum: { $cond: [{ $eq: ["$status", "available"] }, 1, 0] } },
-          listingIds: { $push: "$_id" },
-        } },
-        { $lookup: { from: "saledeals", let: { ids: "$listingIds" }, pipeline: [
-          { $match: { $expr: { $in: ["$listing", "$$ids"] }, status: { $in: ["active", "closed"] } } },
-          { $group: {
-            _id: null,
-            value: { $sum: "$agreedPrice" },
-            expected: { $sum: { $cond: [isDepositOnly, { $ifNull: ["$depositAmount", 0] }, "$agreedPrice"] } },
-            confirmed: { $sum: { $cond: [isDepositOnly, confirmedDeposit, 0] } },
-            depositOnly: { $sum: { $cond: [isDepositOnly, 1, 0] } },
-            dealIds: { $push: "$_id" },
-          } },
-        ], as: "d" } },
-        { $lookup: { from: "saleprojects", localField: "_id", foreignField: "_id", as: "proj" } },
-        { $project: {
-          name: { $ifNull: [{ $first: "$proj.name" }, "Project"] },
-          units: 1, sold: 1, reserved: 1, available: 1,
-          salesValue: { $ifNull: [{ $first: "$d.value" }, 0] },
-          expected: { $ifNull: [{ $first: "$d.expected" }, 0] },
-          confirmed: { $ifNull: [{ $first: "$d.confirmed" }, 0] },
-          depositOnly: { $gt: [{ $ifNull: [{ $first: "$d.depositOnly" }, 0] }, 0] },
-          dealIds: { $ifNull: [{ $first: "$d.dealIds" }, []] },
-        } },
-        { $lookup: { from: "salepayments", let: { ids: "$dealIds" }, pipeline: [
-          { $match: { $expr: { $in: ["$deal", "$$ids"] }, status: PAYMENT_PAID } },
-          { $group: { _id: null, paid: { $sum: "$amount" } } },
-        ], as: "pay" } },
-        { $project: { name: 1, units: 1, sold: 1, reserved: 1, available: 1, salesValue: 1, expected: 1, depositOnly: 1, collected: { $add: ["$confirmed", { $ifNull: [{ $first: "$pay.paid" }, 0] }] } } },
-        { $sort: { salesValue: -1, units: -1 } },
-        { $limit: 6 },
-      ]),
+      // projects: every unit's project and status, and every live deal on a unit — read once and grouped
+      // below (was a scan of every deal and payment per project)
+      SaleListing.find({ business: bId, ...sc.listing }).select("_id project status").lean(),
       // agents: sales signed this year
       SaleDeal.aggregate([
         { $match: { ...liveDeal, agent: { $ne: null }, dealDate: { $gte: yearStart, $lt: yearEnd } } },
@@ -314,7 +254,64 @@ export const getSalesOverview = async (req, res, next) => {
           amount: { $sum: { $max: [0, { $subtract: [{ $ifNull: ["$receivableAmount", 0] }, { $add: [{ $ifNull: ["$receivedAmount", 0] }, { $ifNull: ["$writtenOffAmount", 0] }] }] }] } },
         } },
       ]),
+      // live deals in this user's scope (money totals) and, for the Projects table, every live deal on a
+      // unit (the table is scoped by unit, as before) — the same query when the user sees everything
+      SaleDeal.find(liveDeal).select(DEAL_MONEY_FIELDS).lean(),
+      Object.keys(sc.deal).length ? SaleDeal.find({ business: bId, status: { $in: ["active", "closed"] } }).select(DEAL_MONEY_FIELDS).lean() : null,
     ]);
+
+    // ── money and projects, from the deals/payments/units read once above ──
+    const paidByDealId = new Map(paidRows.map((r) => [String(r._id), Number(r.paid || 0)]));
+    const dealMoney = (d) => {
+      const depositOnly = d.collectionMode === "deposit_only";
+      const expected = depositOnly ? Number(d.depositAmount || 0) : Number(d.agreedPrice || 0);
+      const confirmed = depositOnly ? (d.depositConfirmations || []).filter((c) => !c.voided).reduce((t, c) => t + Number(c.amount || 0), 0) : 0;
+      const paid = paidByDealId.get(String(d._id)) || 0;
+      return { depositOnly, expected, confirmed, paid, collected: depositOnly ? confirmed : paid };
+    };
+    const pd = { expected: 0, collected: 0, owed: 0, closedNoPayments: 0, closedNoPaymentsValue: 0, depositsPending: 0, depositsPendingAmount: 0, depositOnlyDeals: 0 };
+    for (const d of liveDeals) {
+      const m = dealMoney(d);
+      const left = m.expected - m.collected;
+      pd.expected += m.expected;
+      pd.collected += m.collected;
+      pd.owed += Math.max(0, left);
+      // only full-price deals can be "closed with no payments": a deposit-only deal is paid by confirmation
+      if (d.status === "closed" && !m.depositOnly && m.collected <= 0) { pd.closedNoPayments += 1; pd.closedNoPaymentsValue += m.expected; }
+      if (m.depositOnly) {
+        pd.depositOnlyDeals += 1;
+        if (left > 0.005) pd.depositsPending += 1;
+        pd.depositsPendingAmount += Math.max(0, left);
+      }
+    }
+    const projectGroups = new Map(); // project id (or "" for none) -> row
+    const unitProject = new Map();
+    for (const u of unitRows) {
+      const key = u.project ? String(u.project) : "";
+      unitProject.set(String(u._id), key);
+      const g = projectGroups.get(key) || { _id: u.project || null, units: 0, sold: 0, reserved: 0, available: 0, salesValue: 0, expected: 0, collected: 0, depositOnly: false };
+      g.units += 1;
+      if (u.status === "sold" || u.status === "under_contract") g.sold += 1;
+      else if (u.status === "reserved") g.reserved += 1;
+      else if (u.status === "available") g.available += 1;
+      projectGroups.set(key, g);
+    }
+    for (const d of projectDeals || liveDeals) {
+      const key = unitProject.get(String(d.listing));
+      if (key === undefined) continue; // a deal on a unit outside this user's scope
+      const g = projectGroups.get(key);
+      const m = dealMoney(d);
+      g.salesValue += Number(d.agreedPrice || 0);
+      g.expected += m.expected;
+      g.collected += m.confirmed + m.paid; // as before: confirmations plus any buyer payments
+      if (m.depositOnly) g.depositOnly = true;
+    }
+    const projectIds = [...projectGroups.values()].map((g) => g._id).filter(Boolean);
+    const projectNames = new Map((projectIds.length ? await SaleProject.find({ _id: { $in: projectIds } }).select("name").lean() : []).map((p) => [String(p._id), p.name]));
+    const projectRows = [...projectGroups.values()]
+      .map((g) => ({ ...g, name: g._id ? projectNames.get(String(g._id)) || "Project" : null }))
+      .sort((a, b) => (b.salesValue - a.salesValue) || (b.units - a.units))
+      .slice(0, 60);
 
     const months = Array.from({ length: 12 }, () => ({ salesValue: 0, salesCount: 0, collected: 0, due: 0, expected: 0 }));
     const fill = (rows, apply) => rows.forEach((r) => {
@@ -331,7 +328,6 @@ export const getSalesOverview = async (req, res, next) => {
 
     const inv = Object.fromEntries(inventoryRows.map((r) => [r._id, { count: r.count, value: round2(r.value) }]));
     const deals = Object.fromEntries(dealTotals.map((r) => [r._id, { count: r.count, value: round2(r.value) }]));
-    const pd = paidByDeal[0] || {};
     const it = instalmentTotals[0] || {};
     const com = Object.fromEntries(commissionRows.map((r) => [r._id, round2(r.amount)]));
     const firstYear = firstDeal?.dealDate ? Math.min(new Date(firstDeal.dealDate).getFullYear(), currentYear) : currentYear;
@@ -373,7 +369,12 @@ export const getSalesOverview = async (req, res, next) => {
         agencyReceivable: round2(agencyReceivableRows[0]?.amount || 0),
         agencyReceivableCount: agencyReceivableRows[0]?.count || 0,
       },
-      projects: projectRows.map((p) => ({ _id: p._id, name: p.name, units: p.units, sold: p.sold, reserved: p.reserved, available: p.available, salesValue: round2(p.salesValue), expected: round2(p.expected), collected: round2(p.collected), depositOnly: Boolean(p.depositOnly) })),
+      projects: projectRows.filter((p) => p._id).map((p) => ({ _id: p._id, name: p.name, units: p.units, sold: p.sold, reserved: p.reserved, available: p.available, salesValue: round2(p.salesValue), expected: round2(p.expected), collected: round2(p.collected), depositOnly: Boolean(p.depositOnly) })),
+      // properties that belong to no project, as one row
+      otherProperties: (() => {
+        const p = projectRows.find((r) => !r._id);
+        return p ? { units: p.units, sold: p.sold, reserved: p.reserved, available: p.available, salesValue: round2(p.salesValue), expected: round2(p.expected), collected: round2(p.collected), depositOnly: Boolean(p.depositOnly) } : null;
+      })(),
       agents: agentRows.map((a) => ({ _id: a._id, name: a.name, deals: a.deals, value: round2(a.value) })),
     });
   } catch (err) {

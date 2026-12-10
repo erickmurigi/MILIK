@@ -12,7 +12,8 @@ import CurrencyInput from "../../components/common/CurrencyInput";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTerms, prefixedTerm } from "../../hooks/useTerm";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
+import { useLocation } from "react-router-dom";
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import { printLegalDocument } from "../../utils/legalDocKit";
@@ -47,10 +48,13 @@ const EMPTY_FORM = { listing: "", buyer: "", agent: "", offerAmount: "", additio
 const EMPTY_STATUS = { status: "", counterOfferAmount: "", negotiationNotes: "", reservationAmount: "", reservationExpiryDate: "", reservationPaymentStatus: "pending", specialConditions: "" };
 const LIMIT = 50;
 
-const OFFER_STATUS_FILTER_OPTIONS = ["pending", "negotiating", "accepted", "rejected", "expired", "withdrawn"].map((s) => ({
-  value: s,
-  label: s === "negotiating" ? "Counter Active" : s.charAt(0).toUpperCase() + s.slice(1),
-}));
+const OFFER_STATUS_FILTER_OPTIONS = [
+  { value: "pending,negotiating", label: "Open (awaiting a decision)" },
+  ...["pending", "negotiating", "accepted", "rejected", "expired", "withdrawn"].map((s) => ({
+    value: s,
+    label: s === "negotiating" ? "Counter Active" : s.charAt(0).toUpperCase() + s.slice(1),
+  })),
+];
 const offerStatusUpdateOptions = (T) => [
   { value: "negotiating", label: `Send Counter ${T.saleOffer}` },
   { value: "accepted",    label: `Accept ${T.saleOffer} / Counter` },
@@ -485,6 +489,8 @@ const SaleOffers = () => {
   const confirm = useConfirm();
   const queryClient = useQueryClient();
 
+  // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
+  useArrivalFilters("/sale/offers", useLocation().state?.listFilters, (f) => ({ search: "", statusFilter: f.status || "", listingFilt: "", buyerFilt: "", page: 1 }));
   const [search, setSearch] = useTabState("/sale/offers:search", "");
   const debouncedSearch = useDebounce(search, 400);
   const [statusFilter, setStatusFilter] = useTabState("/sale/offers:statusFilter", "");

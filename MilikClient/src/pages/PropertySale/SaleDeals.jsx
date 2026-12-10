@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   FaBalanceScale, FaBan, FaBuilding, FaCalendarAlt, FaCheck, FaCheckDouble, FaCoins, FaEdit, FaEllipsisV, FaEnvelope, FaEye, FaFileAlt, FaFileContract, FaFileInvoiceDollar, FaLink, FaMoneyBillWave,
   FaPaperclip, FaPlus, FaPrint, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTrash, FaUpload,
@@ -17,7 +17,7 @@ import { saleApi, fmtKES, todayISO } from "../../services/propertySaleApi";
 import { fmtDate } from "../../utils/dates";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { useConfirm } from "../../context/ConfirmContext";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { exportAfterFetch, exportToExcel, fetchAllPages, money, printAfterFetch, printNow, printSaleDocument, shortDate } from "./salePrint";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
@@ -851,6 +851,8 @@ const SaleDeals = () => {
   const [dealModal,      setDealModal]      = useState(null);   // { editingId, initial } while the deal form is open
   const [closingDeal,    setClosingDeal]    = useState(null);
   const [cancellingDeal, setCancellingDeal] = useState(null);
+  // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
+  useArrivalFilters("/sale/deals", useLocation().state?.listFilters, (f) => ({ search: "", appliedSearch: "", statusFilter: f.status || "", agentFilt: f.agent || "", buyerFilt: "", listingFilt: "", dateFrom: f.dateFrom || "", dateTo: f.dateTo || "", page: 1 }));
   const [search,         setSearch]         = useTabState("/sale/deals:search", "");
   const [appliedSearch,  setAppliedSearch]  = useTabState("/sale/deals:appliedSearch", "");
   const [statusFilter,   setStatusFilter]   = useTabState("/sale/deals:statusFilter", "");

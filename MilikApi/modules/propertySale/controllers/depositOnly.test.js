@@ -14,6 +14,15 @@ import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SaleAgent from "../models/SaleAgent.js";
 import SaleCommission from "../models/SaleCommission.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
+import { propertySaleReconciliations } from "../services/saleReconciliations.js";
+
+// Ledger Diagnostics: the 1315 control account must agree with what owners still owe, to the shilling
+const expectReceivableReconciles = async (business) => {
+  const recs = await propertySaleReconciliations(business);
+  const rec = recs.find((r) => r.key === "sale-agency-receivable");
+  expect(rec).toBeTruthy();
+  expect(rec.difference).toBe(0);
+};
 import { cancelDeal, closeDeal, createDeal, updateDeal } from "./dealsController.js";
 import { createPayment } from "./paymentsController.js";
 import { createProject, updateProject } from "./projectsController.js";
@@ -190,6 +199,7 @@ describe("deposit-only deals", () => {
     expect(net["1315"]).toBe(-1_000); // all 80,000 earned is cleared; the extra 1,000 is on account
     expect(net["1100"]).toBe(76_000);
     expect(net["1316"]).toBe(5_000);
+    await expectReceivableReconciles(business);
 
     const month = await call(commissionEarnedVsReceivedReport, { query: { year: "2026" } });
     expect(month.payload.totals).toMatchObject({ deals: 2, commissionEarned: 80_000, received: 76_000, wht: 5_000 });
@@ -197,7 +207,7 @@ describe("deposit-only deals", () => {
   });
 
   it("voiding a receipt reverses it and reopens the commissions it paid", async () => {
-    const { call, programme, cash, newDeal, confirm, commissionOf, balances } = await setup();
+    const { business, call, programme, cash, newDeal, confirm, commissionOf, balances } = await setup();
     const deal = await newDeal(); await confirm(deal, 100_000);
     const r = await call(createReceipt, { body: { owner: String(programme._id), date: "2026-11-10", amountReceived: 40_000, cashbook: String(cash._id) } });
     expect((await commissionOf(deal)).collectionStatus).toBe("paid");
@@ -207,6 +217,7 @@ describe("deposit-only deals", () => {
     expect(balanced).toBe(true);
     expect(net["1315"]).toBe(40_000);
     expect(net["1100"] || 0).toBe(0);
+    await expectReceivableReconciles(business);
   });
 
   it("cancelling before payment reverses the earned commission; after payment it is refused", async () => {
@@ -234,7 +245,7 @@ describe("deposit-only deals", () => {
   });
 
   it("writes off a commission that will never be paid, for the unpaid balance only", async () => {
-    const { call, programme, cash, newDeal, confirm, commissionOf, balances } = await setup();
+    const { business, call, programme, cash, newDeal, confirm, commissionOf, balances } = await setup();
     const deal = await newDeal(); await confirm(deal, 100_000);
     await call(createReceipt, { body: { owner: String(programme._id), date: "2026-11-10", amountReceived: 15_000, cashbook: String(cash._id) } });
     const c = await commissionOf(deal);
@@ -245,6 +256,7 @@ describe("deposit-only deals", () => {
     expect(balanced).toBe(true);
     expect(net["1315"] || 0).toBe(0);
     expect(net["5330"]).toBe(25_000);
+    await expectReceivableReconciles(business);
     await expect(call(writeOffOwnerCommission, { params: { id: String(c._id) }, body: { reason: "again" } })).rejects.toThrow(/already written off/);
   });
 

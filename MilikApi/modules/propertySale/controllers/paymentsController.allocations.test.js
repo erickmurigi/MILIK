@@ -72,7 +72,7 @@ describe("payment allocation — purchase price + additional charges", () => {
     const priceAcc = await ChartOfAccount.findById(priceCredit.accountId).lean();
     const chargeAcc = await ChartOfAccount.findById(chargeCredit.accountId).lean();
     expect(priceAcc.code).toBe("4410"); // Property Sale Revenue — installment, not "deposit" paymentType
-    expect(chargeAcc.code).toBe("2160"); // Other Customer Charges Held (deposit_liability treatment)
+    expect(chargeAcc.code).toBe("2163"); // Other Customer Charges Held (deposit_liability treatment)
 
     // The critical correctness check: totalPaid/balance (and anything derived from them, like
     // commission tiers) reflect ONLY the purchase_price slice — the water deposit is invisible to them.
@@ -201,7 +201,7 @@ describe("overpayment -> unapplied credit (instead of being rejected)", () => {
     const creditLeg = entries.find((e) => e.direction === "credit" && e.dimensions?.saleChargeType === "unapplied");
     expect(creditLeg.amount).toBe(200_000);
     const creditAcc = await ChartOfAccount.findById(creditLeg.accountId).lean();
-    expect(creditAcc.code).toBe("2165");
+    expect(creditAcc.code).toBe("2166");
   });
 
   it("explicit allocations may include 'unapplied' alongside the price and a real charge type", async () => {

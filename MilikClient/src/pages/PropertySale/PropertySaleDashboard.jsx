@@ -28,6 +28,8 @@ const SERIES = [
 ];
 const MONTH_OPTIONS = MONTHS.map((label, value) => ({ value, label }));
 const Money = ({ value }) => <span title={fullKES(value)}>{fmtKES(value)}</span>;
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const monthRange = (year, month) => ({ dateFrom: iso(new Date(year, month, 1)), dateTo: iso(new Date(year, month + 1, 0)) });
 const pct = (part, whole) => (whole > 0 ? Math.min(100, Math.max(0, (part / whole) * 100)) : null);
 
 const ChartTooltip = ({ active, payload, year }) => {
@@ -57,7 +59,7 @@ const Row = ({ label, note, value, tone, onClick }) => {
       onClick={onClick}
       className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left ${onClick ? "hover:bg-[#EBF5EF]" : ""}`}
     >
-      <span className="min-w-0 truncate text-xs font-bold text-slate-700">
+      <span className="min-w-0 truncate text-xs font-bold text-slate-700" title={typeof label === "string" ? `${label}${note ? ` · ${note}` : ""}` : undefined}>
         {label}{note ? <span className="ml-1 font-normal text-slate-400">· {note}</span> : null}
       </span>
       <span className={`shrink-0 text-right text-sm font-extrabold tabular-nums ${tone === "bad" ? "text-red-700" : tone === "warn" ? "text-amber-700" : tone === "good" ? "text-emerald-700" : "text-slate-900"}`}>
@@ -71,7 +73,10 @@ const PropertySaleDashboard = () => {
   const T = useTerms("saleListing", "saleListings", "saleBuyer", "saleBuyers", "saleAgent", "saleAgents", "saleOffers", "saleDeal", "saleDeals", "saleLeads");
   const navigate = useNavigate();
   const biz = useSelector((s) => s.company?.currentCompany?._id);
-  const go = (route, tabTitle) => () => navigate(route, tabTitle ? { state: { tabTitle } } : undefined);
+  // Every figure opens the list behind it, already filtered to exactly what it counts (the list
+  // applies state.listFilters on arrival — useArrivalFilters)
+  const go = (route, tabTitle, listFilters) => () =>
+    navigate(route, (tabTitle || listFilters) ? { state: { ...(tabTitle ? { tabTitle } : {}), ...(listFilters ? { listFilters } : {}) } } : undefined);
 
   // null = the current year / month
   const [year, setYear] = useTabState("/sale/dashboard:year", null);
@@ -122,49 +127,64 @@ const PropertySaleDashboard = () => {
   }, [o]);
   const yearSales = useMemo(() => (o?.months || []).reduce((t, r) => t + r.salesValue, 0), [o]);
 
+  // every project, then the properties in none, so the table adds up to the cards
+  const projectRows = useMemo(() => {
+    const rows = [...(o?.projects || [])];
+    if (o?.otherProperties?.units) rows.push({ ...o.otherProperties, _id: null, name: `Other ${T.saleListings.toLowerCase()} (no project)` });
+    return rows;
+  }, [o, T.saleListings]);
+  const projectTotals = useMemo(
+    () => projectRows.reduce((t, p) => ({ units: t.units + p.units, sold: t.sold + p.sold, salesValue: t.salesValue + p.salesValue, collected: t.collected + p.collected }), { units: 0, sold: 0, salesValue: 0, collected: 0 }),
+    [projectRows],
+  );
+
   const hasDepositOnly = (money.depositOnlyDeals || 0) > 0;
   const collectedPct = pct(money.collected, money.expected);
   const monthRate = pct(m.collected, m.expected);
   const period = `${MONTHS[month]} ${o?.year ?? ""}`;
 
   const cards = [
-    { label: `Available ${T.saleListings}`, value: v(inv.available?.count ?? 0), sub: loading ? "" : `${fmtKES(inv.available?.value)} stock value`, icon: FaBuilding, onClick: go("/sale/listings?status=available", T.saleListings) },
-    { label: `Active ${T.saleDeals}`, value: v(o?.deals?.active?.count ?? 0), sub: loading ? "" : `${fmtKES(o?.deals?.active?.value)} under contract`, icon: FaHandshake, onClick: go("/sale/deals?status=active", T.saleDeals) },
-    { label: "Collected from buyers", value: v(<Money value={money.collected} />), sub: loading ? "" : collectedPct === null ? "Nothing expected yet" : `${collectedPct.toFixed(0)}% of ${fmtKES(money.expected)} expected`, icon: FaMoneyBillWave, tone: "orange", onClick: go("/sale/payments", "Payments") },
-    { label: "Owed by buyers", value: v(<Money value={money.owed} />), sub: loading ? "" : money.overdueAmount > 0 ? `${fmtKES(money.overdueAmount)} overdue` : hasDepositOnly && money.depositsPending > 0 ? `${money.depositsPending} deposit(s) not yet confirmed` : "Nothing overdue", icon: FaExclamationTriangle, tone: money.overdueAmount > 0 ? "red" : "slate", onClick: go("/sale/reports", "Reports") },
-    { label: "Commissions payable", value: v(<Money value={o?.commissions?.payable} />), sub: loading ? "" : `${fmtKES(o?.commissions?.paid)} paid out`, icon: FaChartLine, onClick: go("/sale/commissions", "Commissions") },
-    { label: `Open ${T.saleOffers}`, value: v(o?.offers?.count ?? 0), sub: loading ? "" : `${fmtKES(o?.offers?.value)} on the table`, icon: FaTag, tone: "slate", onClick: go("/sale/offers", T.saleOffers) },
+    { label: `Available ${T.saleListings}`, value: v(inv.available?.count ?? 0), sub: loading ? "" : `${fmtKES(inv.available?.value)} stock value`, icon: FaBuilding, onClick: go("/sale/listings", `Available ${T.saleListings}`, { status: "available" }) },
+    { label: `Active ${T.saleDeals}`, value: v(o?.deals?.active?.count ?? 0), sub: loading ? "" : `${fmtKES(o?.deals?.active?.value)} under contract`, icon: FaHandshake, onClick: go("/sale/deals", `Active ${T.saleDeals}`, { status: "active" }) },
+    { label: "Collected from buyers · all time", value: v(<Money value={money.collected} />), sub: loading ? "" : collectedPct === null ? "Nothing expected yet" : `${collectedPct.toFixed(0)}% of ${fmtKES(money.expected)} expected`, icon: FaMoneyBillWave, tone: "orange", onClick: go("/sale/payments", "Payments received", { status: "paid" }) },
+    { label: "Owed by buyers · all time", value: v(<Money value={money.owed} />), sub: loading ? "" : money.overdueAmount > 0 ? `${fmtKES(money.overdueAmount)} overdue` : hasDepositOnly && money.depositsPending > 0 ? `${money.depositsPending} deposit(s) not yet confirmed` : "Nothing overdue", icon: FaExclamationTriangle, tone: money.overdueAmount > 0 ? "red" : "slate", onClick: go("/sale/schedule", "Instalments still owed", { status: "upcoming,overdue" }) },
+    { label: "Commissions payable", value: v(<Money value={o?.commissions?.payable} />), sub: loading ? "" : `${fmtKES(o?.commissions?.paid)} paid out`, icon: FaChartLine, onClick: go("/sale/commissions", "Commissions payable", { status: "pending,approved" }) },
+    { label: `Open ${T.saleOffers}`, value: v(o?.offers?.count ?? 0), sub: loading ? "" : `${fmtKES(o?.offers?.value)} on the table`, icon: FaTag, tone: "slate", onClick: go("/sale/offers", `Open ${T.saleOffers}`, { status: "pending,negotiating" }) },
   ];
 
+  const yearNow = o?.year ?? new Date().getFullYear();
+  const monthFilter = monthRange(yearNow, month);
+  const today = new Date();
+  const next30 = { dateFrom: iso(today), dateTo: iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30)) };
   const figures = [
-    { label: "Sales signed", value: m.salesValue, note: `${m.salesCount} ${m.salesCount === 1 ? T.saleDeal.toLowerCase() : T.saleDeals.toLowerCase()}`, hint: "Agreed price of deals signed this month (cancelled excluded)." },
-    { label: "Expected", value: m.expected, hint: hasDepositOnly ? "Instalments due this month, plus the deposit on deposit-only deals signed this month." : "Instalments falling due this month, paid or not." },
-    { label: "Collected", value: m.collected, hint: hasDepositOnly ? "Buyer payments received this month, plus deposits confirmed on deposit-only deals." : "Buyer payments received this month." },
+    { label: "Sales signed", onClick: go("/sale/deals", `${T.saleDeals} signed · ${period}`, monthFilter), value: m.salesValue, note: `${m.salesCount} ${m.salesCount === 1 ? T.saleDeal.toLowerCase() : T.saleDeals.toLowerCase()}`, hint: "Agreed price of deals signed this month (cancelled excluded)." },
+    { label: "Expected", onClick: go("/sale/schedule", `Due · ${period}`, monthFilter), value: m.expected, hint: hasDepositOnly ? "Instalments due this month, plus the deposit on deposit-only deals signed this month." : "Instalments falling due this month, paid or not." },
+    { label: "Collected", onClick: go("/sale/payments", `Payments · ${period}`, { status: "paid", ...monthFilter }), value: m.collected, hint: hasDepositOnly ? "Buyer payments received this month, plus deposits confirmed on deposit-only deals." : "Buyer payments received this month." },
     {
-      label: "Collection rate", text: monthRate === null ? "—" : `${monthRate.toFixed(0)}%`,
+      label: "Collection rate", onClick: go(`/sale/reports/monthly/${yearNow}/${month + 1}`, period), text: monthRate === null ? "—" : `${monthRate.toFixed(0)}%`,
       cls: monthRate === null ? "" : monthRate >= 80 ? "text-emerald-700" : monthRate >= 50 ? "text-amber-700" : "text-red-700",
       hint: "Collected ÷ Expected, this month.",
     },
-    { label: "Overdue (all time)", value: money.overdueAmount, cls: money.overdueAmount > 0 ? "text-red-700" : "", hint: "Unpaid instalments past their due date." },
-    { label: "Due next 30 days", value: money.next30Amount, hint: `${money.next30Count || 0} instalment(s) falling due in the next 30 days.` },
+    { label: "Overdue (all time)", onClick: go("/sale/schedule", "Overdue instalments", { status: "overdue" }), value: money.overdueAmount, cls: money.overdueAmount > 0 ? "text-red-700" : "", hint: "Unpaid instalments past their due date." },
+    { label: "Due next 30 days", onClick: go("/sale/schedule", "Due in the next 30 days", { status: "upcoming", ...next30 }), value: money.next30Amount, hint: `${money.next30Count || 0} instalment(s) falling due in the next 30 days.` },
   ];
 
   const inventoryRows = [
-    { key: "available", label: "Available", tone: "good", route: "/sale/listings?status=available" },
-    { key: "reserved", label: "Reserved", route: "/sale/listings?status=reserved" },
-    { key: "underContract", label: "Under contract", route: "/sale/listings?status=under_contract" },
-    { key: "sold", label: "Sold", route: "/sale/listings?status=sold" },
-    { key: "blocked", label: "Blocked", route: "/sale/listings?status=blocked" },
+    { key: "available", label: "Available", tone: "good", status: "available" },
+    { key: "reserved", label: "Reserved", status: "reserved" },
+    { key: "underContract", label: "Under contract", status: "under_contract" },
+    { key: "sold", label: "Sold", status: "sold" },
+    { key: "blocked", label: "Blocked", status: "blocked" },
   ];
 
   const attention = [
-    money.overdueCount > 0 && { label: "Overdue instalments", note: fmtKES(money.overdueAmount), value: money.overdueCount, tone: "bad", route: "/sale/reports" },
-    money.next30Count > 0 && { label: "Due in the next 30 days", note: fmtKES(money.next30Amount), value: money.next30Count, tone: "warn", route: "/sale/reports" },
-    money.closedNoPayments > 0 && { label: `Closed ${T.saleDeals.toLowerCase()} with no payments recorded`, note: fmtKES(money.closedNoPaymentsValue), value: money.closedNoPayments, tone: "warn", route: "/sale/deals?status=closed" },
-    hasDepositOnly && money.depositsPending > 0 && { label: "Deposits not yet confirmed", note: fmtKES(money.depositsPendingAmount), value: money.depositsPending, tone: "warn", route: "/sale/reports/deposits-pending" },
-    o?.commissions?.agencyReceivable > 0 && { label: "Agency commission not yet received", note: fmtKES(o.commissions.agencyReceivable), value: o.commissions.agencyReceivableCount, route: "/sale/reports/commission-receivable" },
-    leads.overdue > 0 && { label: "Follow-ups overdue", note: T.saleLeads.toLowerCase(), value: leads.overdue, tone: "warn", route: "/sale/crm/leads" },
-    o?.offers?.count > 0 && { label: `${T.saleOffers} awaiting a decision`, note: fmtKES(o.offers.value), value: o.offers.count, route: "/sale/offers" },
+    money.overdueCount > 0 && { label: "Overdue instalments", note: fmtKES(money.overdueAmount), value: money.overdueCount, tone: "bad", open: go("/sale/schedule", "Overdue instalments", { status: "overdue" }) },
+    money.next30Count > 0 && { label: "Due in the next 30 days", note: fmtKES(money.next30Amount), value: money.next30Count, tone: "warn", open: go("/sale/schedule", "Due in the next 30 days", { status: "upcoming", ...next30 }) },
+    money.closedNoPayments > 0 && { label: `Closed ${T.saleDeals.toLowerCase()} with no payments recorded`, note: fmtKES(money.closedNoPaymentsValue), value: money.closedNoPayments, tone: "warn", open: go("/sale/deals", `Closed ${T.saleDeals}`, { status: "closed" }) },
+    hasDepositOnly && money.depositsPending > 0 && { label: "Deposits not yet confirmed", note: fmtKES(money.depositsPendingAmount), value: money.depositsPending, tone: "warn", open: go("/sale/reports/deposits-pending", "Deposits pending") },
+    o?.commissions?.agencyReceivable > 0 && { label: "Agency commission not yet received", note: fmtKES(o.commissions.agencyReceivable), value: o.commissions.agencyReceivableCount, open: go("/sale/reports/commission-receivable", "Commission receivable") },
+    leads.overdue > 0 && { label: "Follow-ups overdue", note: T.saleLeads.toLowerCase(), value: leads.overdue, tone: "warn", open: go("/sale/crm/leads", T.saleLeads) },
+    o?.offers?.count > 0 && { label: `${T.saleOffers} awaiting a decision`, note: fmtKES(o.offers.value), value: o.offers.count, open: go("/sale/offers", `Open ${T.saleOffers}`, { status: "pending,negotiating" }) },
   ].filter(Boolean);
 
   return (
@@ -213,15 +233,21 @@ const PropertySaleDashboard = () => {
             >
               <div className="grid shrink-0 grid-cols-2 gap-px border-b border-slate-200 bg-slate-200 sm:grid-cols-3 lg:grid-cols-6">
                 {figures.map((f) => (
-                  <div key={f.label} className="min-w-0 bg-white px-3 py-1" title={f.text ? f.hint : `${fullKES(f.value)}\n${f.hint}`}>
+                  <button
+                    type="button"
+                    key={f.label}
+                    onClick={f.onClick}
+                    className="min-w-0 bg-white px-3 py-1 text-left hover:bg-[#EBF5EF]"
+                    title={`${f.text ? f.hint : `${fullKES(f.value)}\n${f.hint}`}\nClick to open the list.`}
+                  >
                     <p className="truncate text-[10px] font-semibold text-slate-500">
-                      {f.label}{f.label === "Sales signed" ? <span className="text-slate-400"> · {period}</span> : null}
+                      {f.label}{["Sales signed", "Expected", "Collected", "Collection rate"].includes(f.label) ? <span className="text-slate-400"> · {period}</span> : null}
                     </p>
                     <p className={`text-sm font-extrabold tabular-nums ${f.cls || "text-slate-900"}`}>
                       {loading ? "…" : f.text || fmtKES(f.value)}
                       {f.note && !loading ? <span className="ml-1 text-[10px] font-semibold text-slate-400">{f.note}</span> : null}
                     </p>
-                  </div>
+                  </button>
                 ))}
               </div>
               {(targets.monthlyRevenue > 0 || targets.annualRevenue > 0) && (
@@ -269,11 +295,16 @@ const PropertySaleDashboard = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {(o?.projects || []).map((p, i) => {
+                    {projectRows.map((p, i) => {
                       const soldPct = pct(p.sold, p.units) ?? 0;
                       const collPct = pct(p.collected, p.expected || p.salesValue);
                       return (
-                        <tr key={p._id} className={`border-b border-slate-100 ${i % 2 ? "bg-slate-50/50" : "bg-white"}`}>
+                        <tr
+                          key={p._id || "other"}
+                          onClick={p._id ? go(`/sale/projects/${p._id}`, p.name) : go("/sale/listings", `Standalone ${T.saleListings}`, { scope: "none" })}
+                          title={p._id ? "Open this project" : `${T.saleListings} that are not in any project`}
+                          className={`cursor-pointer border-b border-slate-100 hover:bg-[#EBF5EF] ${p._id ? (i % 2 ? "bg-slate-50/50" : "bg-white") : "bg-slate-50 italic"}`}
+                        >
                           <td className="max-w-[240px] truncate px-3 py-1.5 font-semibold text-slate-900" title={p.depositOnly ? "Deposit-only: collected is the deposits confirmed" : undefined}>
                             {p.name}
                             {p.depositOnly && <span className="ml-1.5 border border-slate-200 bg-slate-50 px-1 py-px text-[9px] font-bold uppercase text-slate-600">Deposit</span>}
@@ -298,7 +329,16 @@ const PropertySaleDashboard = () => {
                         </tr>
                       );
                     })}
-                    {!loading && !(o?.projects || []).length && (
+                    {projectRows.length > 0 && (
+                      <tr className="border-t-2 border-slate-300 bg-slate-100 font-bold">
+                        <td className="px-3 py-1.5 text-[11px] text-slate-900">Total</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-700">{projectTotals.units}</td>
+                        <td className="px-3 py-1.5 text-[10px] tabular-nums text-slate-600">{projectTotals.sold}/{projectTotals.units}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-900"><Money value={projectTotals.salesValue} /></td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-900"><Money value={projectTotals.collected} /></td>
+                      </tr>
+                    )}
+                    {!loading && !projectRows.length && (
                       <tr><td colSpan={5} className="px-3 py-8 text-center text-xs text-slate-500">No projects yet. Group your {T.saleListings.toLowerCase()} into projects to compare them here.</td></tr>
                     )}
                   </tbody>
@@ -312,7 +352,7 @@ const PropertySaleDashboard = () => {
             <DashboardCard title={attention.length ? "Needs attention" : "All clear"}>
               {attention.length ? (
                 <div className="divide-y divide-slate-100">
-                  {attention.map((a) => <Row key={a.label} label={a.label} note={a.note} value={a.value} tone={a.tone} onClick={go(a.route)} />)}
+                  {attention.map((a) => <Row key={a.label} label={a.label} note={a.note} value={a.value} tone={a.tone} onClick={a.open} />)}
                 </div>
               ) : (
                 <p className="px-3 py-3 text-xs text-slate-500">{loading ? "…" : "Nothing overdue and no open follow-ups."}</p>
@@ -320,7 +360,7 @@ const PropertySaleDashboard = () => {
               {overdueItems.length > 0 && (
                 <div className="border-t border-slate-200">
                   {overdueItems.slice(0, 3).map((item) => (
-                    <button key={item._id} type="button" onClick={go("/sale/deals")} className="flex w-full items-center justify-between gap-2 px-3 py-1 text-left text-[11px] hover:bg-[#EBF5EF]">
+                    <button key={item._id} type="button" title="Open this deal" onClick={item.deal?._id ? go(`/sale/deals/${item.deal._id}/summary`, item.deal.dealNumber) : go("/sale/schedule", "Overdue instalments", { status: "overdue" })} className="flex w-full items-center justify-between gap-2 px-3 py-1 text-left text-[11px] hover:bg-[#EBF5EF]">
                       <span className="min-w-0 truncate text-slate-600">
                         <span className="font-bold text-slate-800">{item.deal?.dealNumber || "—"}</span>
                         <span className="text-slate-400"> · due {item.dueDate ? new Date(item.dueDate).toLocaleDateString("en-KE", { day: "2-digit", month: "short" }) : "—"}</span>
@@ -344,7 +384,7 @@ const PropertySaleDashboard = () => {
                       note={cell.count ? fmtKES(cell.value) : null}
                       value={v(cell.count)}
                       tone={r.tone && cell.count ? r.tone : undefined}
-                      onClick={go(r.route, T.saleListings)}
+                      onClick={go("/sale/listings", `${r.label} ${T.saleListings}`, { status: r.status })}
                     />
                   );
                 })}
@@ -355,7 +395,13 @@ const PropertySaleDashboard = () => {
               {(o?.agents || []).length ? (
                 <div className="divide-y divide-slate-100">
                   {o.agents.map((a, i) => (
-                    <Row key={a._id} label={`${i + 1}. ${a.name}`} note={`${a.deals} ${a.deals === 1 ? T.saleDeal.toLowerCase() : T.saleDeals.toLowerCase()}`} value={<Money value={a.value} />} />
+                    <Row
+                      key={a._id}
+                      label={`${i + 1}. ${a.name}`}
+                      note={`${a.deals} ${a.deals === 1 ? T.saleDeal.toLowerCase() : T.saleDeals.toLowerCase()}`}
+                      value={<Money value={a.value} />}
+                      onClick={go("/sale/deals", `${a.name} · ${yearNow}`, { agent: a._id, dateFrom: `${yearNow}-01-01`, dateTo: `${yearNow}-12-31` })}
+                    />
                   ))}
                 </div>
               ) : (
@@ -371,7 +417,7 @@ const PropertySaleDashboard = () => {
                   const confirmedDep = isDep ? (d.depositConfirmations || []).filter((c) => !c.voided).reduce((t, c) => t + Number(c.amount || 0), 0) : 0;
                   const paidPct = (isDep ? pct(confirmedDep, d.depositAmount) : pct(d.totalPaid || 0, d.agreedPrice)) ?? 0;
                   return (
-                    <button key={d._id} type="button" onClick={go("/sale/deals", T.saleDeals)} className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-[#EBF5EF]">
+                    <button key={d._id} type="button" title="Open this deal" onClick={go(`/sale/deals/${d._id}/summary`, d.dealNumber)} className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-[#EBF5EF]">
                       <span className="min-w-0">
                         <span className="block truncate text-xs font-bold text-slate-900">
                           {d.dealNumber} <span className="font-normal text-slate-500">· {d.listing?.title || d.listing?.listingNumber || "—"}</span>

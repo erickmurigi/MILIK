@@ -296,39 +296,28 @@ export const getSalesRegister = async (req, res, next) => {
       filter.$or = [{ dealNumber: rx }, { buyer: { $in: buyers } }, { listing: { $in: listings } }];
     }
 
-    // Totals cover the whole filter, not just this page, and are worked out in the database: each deal's paid amount
-    // comes from an indexed lookup (business + deal + status), then deals are grouped by status. Paid money on a
-    // cancelled deal is not a receivable, so cancelled deals add to "paid" but not to "agreed" or "balance".
-    const [deals, total, totalsByStatus] = await Promise.all([
+    // Totals cover the whole filter, not just this page: every matching deal's status and price, and what
+    // each has paid in ONE grouped read (was a sub-query per deal). Paid money on a cancelled deal is not a
+    // receivable, so cancelled deals add to "paid" but not to "agreed" or "balance".
+    const [deals, total, allDeals] = await Promise.all([
       SaleDeal.find(filter).sort({ dealDate: -1, _id: -1 }).skip((page - 1) * limit).limit(limit)
         .select("dealNumber buyer listing agent agreedPrice dealDate status actualClosingDate titleTransferDate collectionMode").lean(),
       SaleDeal.countDocuments(filter),
-      SaleDeal.aggregate([
-        { $match: filter },
-        {
-          $lookup: {
-            from: SalePayment.collection.name,
-            let: { dealId: "$_id" },
-            pipeline: [
-              { $match: { business: oid(business), $expr: { $and: [{ $eq: ["$deal", "$$dealId"] }, { $eq: ["$status", "paid"] }] } } },
-              { $group: { _id: null, paid: { $sum: "$amount" } } },
-            ],
-            as: "pay",
-          },
-        },
-        { $addFields: { paidAmount: { $ifNull: [{ $arrayElemAt: ["$pay.paid", 0] }, 0] } } },
-        {
-          $group: {
-            _id: "$status",
-            deals: { $sum: 1 },
-            agreed: { $sum: "$agreedPrice" },
-            paid: { $sum: "$paidAmount" },
-            // a deposit-only deal's balance is paid to the programme, never owed to the company
-            balance: { $sum: { $cond: [{ $eq: ["$collectionMode", "deposit_only"] }, 0, { $max: [0, { $subtract: ["$agreedPrice", "$paidAmount"] }] }] } },
-          },
-        },
-      ]),
+      SaleDeal.find(filter).select("_id status agreedPrice collectionMode").lean(),
     ]);
+    const allPaid = await paidByDeal(business, allDeals.map((d) => d._id));
+    const statusTotals = new Map();
+    for (const d of allDeals) {
+      const paid = Number(allPaid.get(String(d._id)) || 0);
+      const row = statusTotals.get(d.status) || { _id: d.status, deals: 0, agreed: 0, paid: 0, balance: 0 };
+      row.deals += 1;
+      row.agreed += Number(d.agreedPrice || 0);
+      row.paid += paid;
+      // a deposit-only deal's balance is paid to the programme, never owed to the company
+      if (d.collectionMode !== "deposit_only") row.balance += Math.max(0, Number(d.agreedPrice || 0) - paid);
+      statusTotals.set(d.status, row);
+    }
+    const totalsByStatus = [...statusTotals.values()];
     const [pagePaid, names] = await Promise.all([paidByDeal(business, deals.map((d) => d._id)), loadNames(business, deals)]);
 
     const totalsC = { agreed: 0, paid: 0, balance: 0, cancelled: 0 };

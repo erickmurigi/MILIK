@@ -9,8 +9,8 @@
  * Accounts used:
  *   [cashbook]  — Actual bank/cash account chosen at payment time (Dr side for receipts)
  *   1311 — Property Sale Receipts Control   (asset)    fallback Dr when no cashbook provided
- *   2150 — Buyer Deposit Held               (liability) Dr/Cr for deposit staging on a NO-OWNER deal only;
- *          moves to 4410 on deal close. An owner-linked deal's buyer money never touches this or 4410 at
+ *   2151 — Buyer Deposit Held               (liability) Dr/Cr for deposit staging on a NO-OWNER deal only;
+ *          moves to 4410 on deal close. (Was 2150 until Dec 2026 — that code is PMS's Landlord Funds Held.) An owner-linked deal's buyer money never touches this or 4410 at
  *          all — see 2185 below, which is its credit side from the moment the payment is received.
  *   2180 — Agent Commission Payable          (liability) accrued commission owed to agents
  *   2141 — Withholding Tax Payable           (liability) tax held back from the commission at payout (Cr)
@@ -61,7 +61,7 @@ import { loadChargeTypesByCode } from "./chargeTypes.js";
 
 const PS_ACCOUNT_TEMPLATES = {
   "1311": { name: "Property Sale Receipts Control",  type: "asset",     group: "assets",      subGroup: "Current Assets" },
-  "2150": { name: "Buyer Deposit Held",              type: "liability", group: "liabilities", subGroup: "Buyer Deposits" },
+  "2151": { name: "Buyer Deposit Held",              type: "liability", group: "liabilities", subGroup: "Buyer Deposits" },
   "2180": { name: "Agent Commission Payable",         type: "liability", group: "liabilities", subGroup: "Agent Payables" },
   "4410": { name: "Property Sale Revenue",            type: "income",    group: "income",      subGroup: "Property Sales" },
   "4420": { name: "Forfeited Deposit Income",         type: "income",    group: "income",      subGroup: "Property Sales" },
@@ -85,13 +85,23 @@ const PS_ACCOUNT_TEMPLATES = {
   // dedicated ChartOfAccount per type (which saleChargeTypes being user-defined at runtime would
   // make impossible to pre-register here). The specific charge type is instead carried as the
   // ledger entry's dimensions.saleChargeType, same role costCentre/saleAgent already play.
-  "2160": { name: "Other Customer Charges Held", type: "liability", group: "liabilities", subGroup: "Buyer Deposits" },
+  "2163": { name: "Other Customer Charges Held", type: "liability", group: "liabilities", subGroup: "Buyer Deposits" },
   "4440": { name: "Other Sale Fee Income",       type: "income",    group: "income",      subGroup: "Property Sales" },
   // A payment that exceeds every current obligation on the deal (purchase price + all additional
   // charges) allocates the excess here instead of being blocked — a real liability (money held,
   // owed back or to be applied against a future charge), not revenue, until it's actually applied.
-  "2165": { name: "Buyer Advance / Unapplied Receipts", type: "liability", group: "liabilities", subGroup: "Buyer Deposits" },
+  "2166": { name: "Buyer Advance / Unapplied Receipts", type: "liability", group: "liabilities", subGroup: "Buyer Deposits" },
 };
+
+// Dec 2026: these three roles used codes other modules' standard charts also create (2150 PMS Landlord
+// Funds Held, 2160 Car Wash Staff Commissions Payable, 2165 Clients Deferred Revenue), so a company
+// running both modules mixed two kinds of money in one account. Each now has its own code. A company's
+// own Property Sales account still sitting under the old code (no other module ever posted to it) is
+// recoded in place the first time it is needed — its history stays attached; an account genuinely shared
+// with the other module is left alone (scripts/fixPropertySaleAccountCodes.js moves the Property Sales
+// entries off it). An accounting-default override saved under the old code keeps working.
+export const PS_LEGACY_CODES = { "2151": "2150", "2163": "2160", "2166": "2165" };
+const PS_SOURCE_PREFIX = /^property_sale/;
 
 
 // Tags revenue/commission ledger entries with the deal, listing and agent they belong to, so Profit by
@@ -181,7 +191,9 @@ export const resolvePSAccount = async (businessId, code) => {
   // Defaults) — same override-then-fallback shape as PMS's companyAccountingDefaultsService, but
   // reached through this single choke point so every account in the module picks it up uniformly.
   const settings = await SaleSettings.findOne({ business: businessId }).select("accountingDefaults").lean();
-  const overrideId = settings?.accountingDefaults?.get ? settings.accountingDefaults.get(code) : settings?.accountingDefaults?.[code];
+  const overrideFor = (key) => (settings?.accountingDefaults?.get ? settings.accountingDefaults.get(key) : settings?.accountingDefaults?.[key]);
+  const legacyCode = PS_LEGACY_CODES[code];
+  const overrideId = overrideFor(code) || (legacyCode ? overrideFor(legacyCode) : null);
   if (overrideId) {
     const overrideAcc = await ChartOfAccount.findOne({
       _id: overrideId, business: businessId, type: tpl.type, isPosting: { $ne: false }, isHeader: { $ne: true },
@@ -189,6 +201,14 @@ export const resolvePSAccount = async (businessId, code) => {
     if (overrideAcc) {
       accountIdCache.set(cacheKey, overrideAcc._id);
       return overrideAcc;
+    }
+  }
+
+  if (legacyCode && !(await ChartOfAccount.exists({ business: businessId, code }))) {
+    const legacy = await ChartOfAccount.findOne({ business: businessId, code: legacyCode, name: tpl.name }).select("_id").lean();
+    // Only Property Sales' own account moves: one another module ever posted to stays where it is
+    if (legacy && !(await FinancialLedgerEntry.exists({ business: businessId, accountId: legacy._id, sourceTransactionType: { $not: PS_SOURCE_PREFIX } }))) {
+      await ChartOfAccount.updateOne({ _id: legacy._id }, { $set: { code, moduleScopes: ["propertySale"] } });
     }
   }
 
@@ -366,16 +386,16 @@ export const postPropertySalePaymentLedger = async ({ businessId, payment, userI
       if (alloc.chargeType === "purchase_price") {
         creditAcc = ownerId
           ? await resolvePSAccount(businessId, "2185")
-          : await resolvePSAccount(businessId, isDeposit ? "2150" : "4410");
+          : await resolvePSAccount(businessId, isDeposit ? "2151" : "4410");
         notes = ownerId
           ? `Buyer ${typeLabel} collected on owner's behalf — ${ref}`
           : isDeposit ? `Buyer deposit held — ${ref}` : `Property sale ${typeLabel} revenue — ${ref}`;
       } else if (alloc.chargeType === "unapplied") {
-        creditAcc = await resolvePSAccount(businessId, "2165");
+        creditAcc = await resolvePSAccount(businessId, "2166");
         notes = `Unapplied / advance credit held — ${ref}`;
       } else {
         const def = chargeTypesByCode?.get(alloc.chargeType);
-        creditAcc = await resolvePSAccount(businessId, def?.treatment === "fee_income" ? "4440" : "2160");
+        creditAcc = await resolvePSAccount(businessId, def?.treatment === "fee_income" ? "4440" : "2163");
         notes = `${def?.name || alloc.chargeType} ${def?.treatment === "fee_income" ? "received" : "held"} — ${ref}`;
       }
       touchedAccountIds.add(String(creditAcc._id));
@@ -419,20 +439,32 @@ export const reversePropertySalePaymentLedger = async ({ businessId, payment, us
 // Skips silently if the deposit was posted to 4410 directly (pre-fix legacy entries).
 //   Dr 2150 Buyer Deposit Held / Cr 4410 Property Sale Revenue
 
+// The credit leg of a deposit payment on Buyer Deposit Held — the current 2151 account, or the old 2150
+// one where an un-migrated deposit still sits (only a credit leg on an account named Buyer Deposit Held or
+// the PMS-shared 2150 counts; a payment credited to 4410 has none).
+const findDepositHeldEntry = async (businessId, payment) => {
+  const current = await resolvePSAccount(businessId, "2151");
+  const legacy = await ChartOfAccount.findOne({ business: businessId, code: "2150" }).select("_id").lean();
+  return FinancialLedgerEntry.findOne({
+    business: businessId,
+    sourceTransactionType: "property_sale_payment",
+    sourceTransactionId: String(payment._id),
+    accountId: { $in: [current._id, legacy?._id].filter(Boolean) },
+    direction: "credit",
+    status: { $nin: ["reversed", "void"] },
+  }).lean();
+};
+
 export const transferDepositToRevenue = async ({ businessId, payment, userId }) => {
   const amount = round2(Number(payment.amount || 0));
   if (amount <= 0) return;
 
-  // Verify this deposit was actually posted to 2150 (not old-style 4410)
-  const depositHeldAcc = await resolvePSAccount(businessId, "2150");
-  const depositHeldEntry = await FinancialLedgerEntry.findOne({
-    business: businessId,
-    sourceTransactionType: "property_sale_payment",
-    sourceTransactionId: String(payment._id),
-    accountId: depositHeldAcc._id,
-    status: { $nin: ["reversed", "void"] },
-  }).lean();
+  // Verify this deposit was actually posted to Buyer Deposit Held (not old-style 4410). It may still sit
+  // on the pre-Dec-2026 code's account if that was shared with another module — the transfer then debits
+  // that same account, so the deposit always leaves the account it actually sits on.
+  const depositHeldEntry = await findDepositHeldEntry(businessId, payment);
   if (!depositHeldEntry) return; // legacy entry posted directly to 4410 — skip
+  const depositHeldAcc = { _id: depositHeldEntry.accountId };
 
   const existing = await FinancialLedgerEntry.countDocuments({
     business: businessId,
@@ -492,16 +524,10 @@ export const forfeitDepositIncome = async ({ businessId, payment, userId, reason
   const ownerId = await resolveDealOwnerId(businessId, payment.deal);
   if (ownerId) return;
 
-  // Only forfeit if the deposit was actually posted to 2150
-  const depositHeldAcc = await resolvePSAccount(businessId, "2150");
-  const depositHeldEntry = await FinancialLedgerEntry.findOne({
-    business: businessId,
-    sourceTransactionType: "property_sale_payment",
-    sourceTransactionId: String(payment._id),
-    accountId: depositHeldAcc._id,
-    status: { $nin: ["reversed", "void"] },
-  }).lean();
-  if (!depositHeldEntry) return; // legacy entry posted directly to 4410, or nothing posted to 2150 — skip
+  // Only forfeit if the deposit was actually posted to Buyer Deposit Held (wherever it sits — see transfer)
+  const depositHeldEntry = await findDepositHeldEntry(businessId, payment);
+  if (!depositHeldEntry) return; // legacy entry posted directly to 4410, or nothing posted to deposit held — skip
+  const depositHeldAcc = { _id: depositHeldEntry.accountId };
 
   const [existing, forfeitAcc] = await Promise.all([
     FinancialLedgerEntry.countDocuments({

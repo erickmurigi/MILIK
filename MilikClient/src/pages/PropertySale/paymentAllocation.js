@@ -7,7 +7,7 @@ export { round2 };
 
 // A payment that exceeds every real obligation above allocates the excess here instead of blocking —
 // tracked as a liability on the deal (see MilikApi's chargeTypes.js UNAPPLIED_CHARGE_TYPE_CODE /
-// propertySaleAccountingService.js's "2165" account), same idea as PMS's RentPayment "unapplied" bucket.
+// propertySaleAccountingService.js's "2166" account), same idea as PMS's RentPayment "unapplied" bucket.
 export const UNAPPLIED_CHARGE_TYPE = "unapplied";
 export const UNAPPLIED_LABEL = "Unapplied / Advance Credit";
 

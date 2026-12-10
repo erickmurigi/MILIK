@@ -137,6 +137,10 @@ describe("advocate trust balance", () => {
 
     const balance = await call(getAdvocateTrustBalance, { params: { advocateId: String(advocate._id) } });
     expect(balance.payload).toMatchObject({ collected: 300000, outstanding: 300000 });
+    // Ledger Diagnostics: 1314 equals the money still held in trust
+    const { propertySaleReconciliations } = await import("../services/saleReconciliations.js");
+    const rec = (await propertySaleReconciliations(business)).find((r) => r.key === "sale-advocate-trust");
+    expect(rec).toMatchObject({ gl: 300000, subledger: 300000, difference: 0 });
   });
 });
 

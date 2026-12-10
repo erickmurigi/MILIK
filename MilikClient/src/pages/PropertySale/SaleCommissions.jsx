@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
@@ -11,7 +11,7 @@ import PaginationBar from "../../components/PaginationBar";
 import { fmtKES, saleApi, todayISO } from "../../services/propertySaleApi";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
-import { useTabState } from "../../hooks/useTabState";
+import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { useTerms } from "../../hooks/useTerm";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import SalePrintButton from "./SalePrintButton";
@@ -87,8 +87,19 @@ const commissionCols = (T) => [
   { label: "Status", width: "16%" },
 ];
 
-const COMMISSION_STATUS_OPTIONS = ["pending", "approved", "paid", "cancelled", "reversed"]
-  .map((s) => ({ value: s, label: fmtLabel(s) }));
+const COMMISSION_STATUS_OPTIONS = [
+  { value: "pending,approved", label: "Payable (pending + approved)" },
+  ...["pending", "approved", "paid", "cancelled", "reversed"].map((s) => ({ value: s, label: fmtLabel(s) })),
+];
+
+// a combined status ("pending,approved") shows the sum of its parts
+const commissionStatFor = (stats, value) => {
+  const parts = String(value || "").split(",").filter(Boolean);
+  if (parts.length <= 1) return stats?.[value];
+  const found = parts.map((p) => stats?.[p]).filter(Boolean);
+  if (!found.length) return null;
+  return found.reduce((t, x) => ({ count: t.count + Number(x.count || 0), amount: t.amount + Number(x.amount || 0) }), { count: 0, amount: 0 });
+};
 
 const PAYOUT_METHOD_OPTIONS = PAYOUT_METHODS.map((m) => ({ value: m, label: fmtLabel(m) }));
 
@@ -419,6 +430,8 @@ const SaleCommissions = () => {
   const currentCompany = useSelector((s) => s.company?.currentCompany);
   const biz            = currentCompany?._id;
 
+  // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
+  useArrivalFilters("/sale/commissions", useLocation().state?.listFilters, (f) => ({ statusFilter: f.status || "", search: "", agentFilt: "", dealFilt: "", dateFrom: "", dateTo: "", page: 1 }));
   const [statusFilter, setStatusFilter] = useTabState("/sale/commissions:statusFilter", "");
   const [search,       setSearch]       = useTabState("/sale/commissions:search", "");
   const debouncedSearch = useDebounce(search, 400);
@@ -770,7 +783,9 @@ const SaleCommissions = () => {
               variant={statusFilter ? "dark" : "outline"}
               onClick={() => setShowStatusMenu((o) => !o)}
             >
-              {statusFilter ? `${fmtLabel(statusFilter)}: ${commStats?.[statusFilter]?.count ?? 0}` : "All Statuses"}
+              {statusFilter
+                ? `${COMMISSION_STATUS_OPTIONS.find((o) => o.value === statusFilter)?.label?.split(" (")[0] || fmtLabel(statusFilter)}: ${commissionStatFor(commStats, statusFilter)?.count ?? 0}`
+                : "All Statuses"}
               <FaChevronDown size={7} />
             </ListToolbar.Button>
             <ListToolbar.Menu open={showStatusMenu} onClose={() => setShowStatusMenu(false)} anchorRef={statusBtnRef} width="w-56">
@@ -778,7 +793,7 @@ const SaleCommissions = () => {
                 All Statuses
               </ListToolbar.MenuItem>
               {COMMISSION_STATUS_OPTIONS.map(({ value: s, label }) => {
-                const stat = commStats?.[s];
+                const stat = commissionStatFor(commStats, s);
                 const active = statusFilter === s;
                 return (
                   <ListToolbar.MenuItem

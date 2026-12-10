@@ -55,7 +55,8 @@ export const listOffers = async (req, res, next) => {
     const page = Math.max(Number(req.query.page || 1), 1);
     const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 200);
     const filter = { business, ...agentFilter(req) };
-    if (status) filter.status = status;
+    // "pending,negotiating" = open offers (what the dashboard counts)
+    if (status) filter.status = status.includes(",") ? { $in: status.split(",").map((x) => x.trim()).filter(Boolean) } : status;
     if (listingId) filter.listing = listingId;
     if (buyerId) filter.buyer = buyerId;
     if (search.trim()) {
