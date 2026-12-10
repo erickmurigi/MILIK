@@ -29,6 +29,15 @@ const getArg = (name) => {
 };
 const METHODS = ["bank_transfer", "mobile_money", "cash", "check", "credit_card"];
 
+// Posted ledger entries are immutable; the receipt number is a reference label only (no amount,
+// account or date changes), stamped through the sanctioned internal bypass.
+const stampLegs = (business, recoveryEntryId, receiptNumber) =>
+  FinancialLedgerEntry.updateMany(
+    { business, sourceTransactionType: "processed_statement_payment", sourceTransactionId: recoveryEntryId },
+    { $set: { "metadata.landlordReceiptNumber": receiptNumber } },
+    { _bypassImmutability: true }
+  );
+
 async function main() {
   const mongoUrl = process.env.MONGO_URL || process.env.MONGODB_URL;
   if (!mongoUrl) throw new Error("MONGO_URL is required.");
@@ -53,8 +62,21 @@ async function main() {
   for (const leg of cashLegs) {
     const recoveryEntryId = String(leg.sourceTransactionId);
     const statementId = String(leg.metadata?.processedStatementId || "");
-    const existing = await LandlordReceipt.exists({ business: leg.business, category: "statement_recovery", "metadata.recoveryEntryId": recoveryEntryId });
-    if (existing) { skipped += 1; continue; }
+    const existing = await LandlordReceipt.findOne({ business: leg.business, category: "statement_recovery", "metadata.recoveryEntryId": recoveryEntryId }).select("receiptNumber metadata").lean();
+    if (existing) {
+      // Created by an earlier run that stopped before stamping the ledger entries: finish it
+      if (!leg.metadata?.landlordReceiptNumber && existing.receiptNumber) {
+        console.log(`  finishing ${existing.receiptNumber} (receipt existed, ledger entries not yet stamped)`);
+        if (APPLY) {
+          await stampLegs(leg.business, recoveryEntryId, existing.receiptNumber);
+          if (existing.metadata?.processedStatementId) touchedStatements.add(`${leg.business}|${existing.metadata.processedStatementId}`);
+        }
+        created += 1;
+        continue;
+      }
+      skipped += 1;
+      continue;
+    }
     const statement = statementId ? await ProcessedStatement.findOne({ _id: statementId, business: leg.business }).lean() : null;
     if (!statement || statement.status === "reversed") { skipped += 1; continue; }
 
@@ -98,10 +120,7 @@ async function main() {
       metadata: { recoveryEntryId, processedStatementId: String(statement._id), backfilled: true },
       createdBy: leg.createdBy || null,
     });
-    await FinancialLedgerEntry.updateMany(
-      { business: leg.business, sourceTransactionType: "processed_statement_payment", sourceTransactionId: recoveryEntryId },
-      { $set: { "metadata.landlordReceiptNumber": receiptNumber } }
-    );
+    await stampLegs(leg.business, recoveryEntryId, receiptNumber);
     console.log(`    → created ${receiptNumber}`);
     touchedStatements.add(`${leg.business}|${statement._id}`);
     created += 1;

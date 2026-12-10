@@ -453,16 +453,22 @@ export const postCommissionAccrualForProcessedStatement = async ({ processedStat
 const reverseProcessedStatementLedgerEntries = async ({ statement, userId, reason }) => {
   if (!statement?._id || !userId) return [];
 
-  const { postReversal } = await import("../../services/ledgerPostingService.js");
+  const { postReversal, resolveVoidDate } = await import("../../services/ledgerPostingService.js");
   const originalEntries = await FinancialLedgerEntry.find({
     business: statement.business,
     sourceTransactionType: "processed_statement",
     sourceTransactionId: String(statement._id),
     $or: [{ reversalOf: { $exists: false } }, { reversalOf: null }],
     status: "approved",
-  }).select("_id accountId").lean();
+  }).select("_id accountId transactionDate").lean();
 
   if (!originalEntries.length) return [];
+
+  // Voided on the statement's own date while that accounting period is open, so reversing an
+  // October statement corrects October instead of showing negative income in the month reversed.
+  // One date for every leg keeps each month's books balanced.
+  const earliest = originalEntries.reduce((min, e) => (!min || new Date(e.transactionDate) < min ? new Date(e.transactionDate) : min), null);
+  const reversalDate = await resolveVoidDate({ businessId: statement.business, originalDate: earliest });
 
   const results = await Promise.all(
     originalEntries.map((entry) =>
@@ -470,6 +476,7 @@ const reverseProcessedStatementLedgerEntries = async ({ statement, userId, reaso
         entryId: entry._id,
         reason: reason || `Processed statement ${statement._id} reversed`,
         userId,
+        reversalDate,
       })
     )
   );

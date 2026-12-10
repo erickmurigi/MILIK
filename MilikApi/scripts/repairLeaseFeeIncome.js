@@ -15,8 +15,9 @@
 // the period (or open a posting window) and run again. Amounts, receipts and balances owed never change.
 //
 // Usage (preview writes nothing):
-//   node scripts/repairLeaseFeeIncome.js --company=<companyId>
-//   node scripts/repairLeaseFeeIncome.js --company=<companyId> --apply
+//   node scripts/repairLeaseFeeIncome.js --companyCode=GLR
+//   node scripts/repairLeaseFeeIncome.js --companyCode=GLR --apply
+//   (or --company=<companyId>)
 //   add --to-account=<code> to use an income account other than the one in Accounting Defaults
 import mongoose from "mongoose";
 import dotenv from "dotenv";
@@ -44,9 +45,21 @@ const kes = (n) => `KES ${Number(n || 0).toLocaleString("en-KE", { minimumFracti
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "-");
 
 async function main() {
-  const companyId = getArg("company");
-  if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) throw new Error("Pass --company=<companyId>");
   await mongoose.connect(process.env.MONGO_URL || process.env.MONGODB_URL);
+  const code = getArg("companyCode");
+  let companyId = getArg("company");
+  if (code) {
+    const byCode = await Company.findOne({ companyCode: new RegExp(`^${code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") }).select("_id").lean();
+    if (!byCode) throw new Error(`No company with code ${code}`);
+    companyId = String(byCode._id);
+  }
+  if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
+    const list = await Company.find({}).select("companyName companyCode").sort({ companyName: 1 }).lean();
+    console.log("Pass --companyCode=<code>. Companies:");
+    list.forEach((c) => console.log(`  ${String(c.companyCode || "-").padEnd(10)} ${c.companyName}`));
+    await mongoose.disconnect();
+    return;
+  }
   const business = new mongoose.Types.ObjectId(companyId);
 
   const company = await Company.findById(business).select("companyName").lean();

@@ -24,6 +24,7 @@ import useScopedSessionDraft, { buildScopedDraftKey } from "../../hooks/useScope
 import useApprovalGuard from "../../hooks/useApprovalGuard";
 import ListToolbar from "../../components/common/ListToolbar";
 import AppSelect from "../../components/common/AppSelect";
+import HoverCard from "../../components/common/HoverCard";
 
 const _KES_FMT = new Intl.NumberFormat("en-KE", {
   style: "currency",
@@ -512,6 +513,85 @@ const paidCellDisplay = (val, isVacant, isNoBill) => {
   // (net of any new receipts). Showing "—" hid it and made the row look unpaid.
   if (n < -0.005) return { text: `−${compactAmount(Math.abs(n))}`, cls: "text-amber-700 font-semibold", title: "Net of a receipt reversed this period after an earlier statement passed it on" };
   return { text: "—", cls: "text-slate-300" };
+};
+
+// ── Hover explanations (Dec 2026): how a row's balances are made up, in plain words ─────────────
+const kesWord = (n) => `KES ${Math.abs(Number(n || 0)).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
+const balanceWord = (n) => (Number(n) > 0.005 ? `${kesWord(n)} owing` : Number(n) < -0.005 ? `${kesWord(n)} credit` : "nil");
+const signedAmount = (n) => `${Number(n) < 0 ? "−" : "+"}${Math.abs(Number(n || 0)).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
+const ExplainLine = ({ label, value, strong = false, muted = false }) => (
+  <div className={`flex items-baseline justify-between gap-3 ${strong ? "border-t border-slate-200 pt-1 font-bold text-slate-900" : muted ? "text-slate-500" : ""}`}>
+    <span>{label}</span>
+    <span className="tabular-nums">{value}</span>
+  </div>
+);
+const SOURCE_TEXT = {
+  receipt_changed: (s) => `${s.ref} (paid ${fmtDate(s.date)}): money on it was moved on ${fmtDate(s.changedAt)}`,
+  late_receipt: (s) => `${s.ref} (paid ${fmtDate(s.date)}) was only recorded on ${fmtDate(s.changedAt)}`,
+  late_bill: (s) => `${s.ref} (dated ${fmtDate(s.date)}, ${kesWord(s.amount)}) was added on ${fmtDate(s.changedAt)}`,
+  late_credit: (s) => `${s.ref} credit (dated ${fmtDate(s.date)}, ${kesWord(s.amount)}) was added on ${fmtDate(s.changedAt)}`,
+};
+
+const OpeningBalanceExplain = ({ row }) => {
+  const adjustment = Number(row.priorPeriodAdjustment || 0);
+  const carried = Number(row.frozenBalanceBF || 0);
+  const now = Number(row.openingBalance ?? row.balanceBF ?? 0);
+  const sources = Array.isArray(row.adjustmentSources) ? row.adjustmentSources : [];
+  const closed = row.lastStatementClosedAt ? fmtDate(row.lastStatementClosedAt) : "the last statement closed";
+  return (
+    <div>
+      <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-wide text-slate-700">Opening balance (Bal B/F)</div>
+      <div className="space-y-1 px-3 py-2">
+        <ExplainLine label={`Last statement carried (closed ${closed})`} value={balanceWord(carried)} />
+        <ExplainLine label="Changes since then" value={signedAmount(adjustment)} />
+        <ExplainLine label="Bal B/F now" value={balanceWord(now)} strong />
+        <p className="pt-1 text-slate-600">
+          {adjustment < 0
+            ? <>The tenant has <strong>{kesWord(adjustment)} more credit</strong> than the last statement knew about.</>
+            : <>The tenant owes <strong>{kesWord(adjustment)} more</strong> than the last statement knew about.</>}
+        </p>
+        {sources.length > 0 ? (
+          <div className="pt-1">
+            <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">What changed after {closed}</div>
+            <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
+              {sources.map((src, i) => <li key={`${src.ref}-${i}`}>{(SOURCE_TEXT[src.kind] || (() => src.ref))(src)}</li>)}
+            </ul>
+          </div>
+        ) : (
+          <p className="text-slate-500">Usually money moved between bills after that statement closed (for example off a lease fee onto rent), or a payment or bill was entered late.</p>
+        )}
+        <p className="border-t border-slate-100 pt-1 text-[10px] text-slate-500">Bal B/F follows the tenant's own records, so it always matches their statement. The approved statement itself is not changed.</p>
+      </div>
+    </div>
+  );
+};
+
+const ClosingBalanceExplain = ({ row }) => {
+  const opening = Number(row.openingBalance ?? row.balanceBF ?? 0);
+  const invoiced = Number(row.invoicedRent || 0) + Number(row.totalUtilityInvoiced || 0) + Number(row.invoicedTax || 0);
+  const received = Number(row.received || 0);
+  const fromCredit = Number(row.fromCredit || 0);
+  const closing = Number(row.closingBalance ?? row.balanceCF ?? 0);
+  const managerOwed = Number(row.managerChargesOwed || 0);
+  return (
+    <div>
+      <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-wide text-slate-700">How Bal C/F is worked out</div>
+      <div className="space-y-1 px-3 py-2">
+        <ExplainLine label="Bal B/F" value={balanceWord(opening)} />
+        <ExplainLine label="+ Invoiced this period (rent & utilities)" value={invoiced.toLocaleString("en-KE", { maximumFractionDigits: 2 })} />
+        <ExplainLine label="− Received this period" value={received.toLocaleString("en-KE", { maximumFractionDigits: 2 })} />
+        <ExplainLine label="Bal C/F" value={balanceWord(closing)} strong />
+        {fromCredit > 0.005 && (
+          <p className="pt-1 text-slate-600">{kesWord(fromCredit)} of earlier credit also paid bills this period. It is in the Paid columns, but not subtracted again: it was already counted in Bal B/F.</p>
+        )}
+        {managerOwed > 0.005 && (
+          <p className="pt-1 text-amber-800">
+            <strong>+LF:</strong> the tenant also owes {kesWord(managerOwed)} on lease fees or charges that are the manager's, not the landlord's, so they are not on this statement. Their own statement shows {balanceWord(closing + managerOwed)}.
+          </p>
+        )}
+      </div>
+    </div>
+  );
 };
 
 const _TODAY = new Date();
@@ -1024,6 +1104,7 @@ const Statements = () => {
         "priorPeriodAdjustment",
         "frozenBalanceBF",
         "managerChargesOwed",
+        "totalUtilityInvoiced",
       ].forEach((field) => {
         existing[field] = Number(existing[field] || 0) + Number(row[field] || 0);
       });
@@ -2052,14 +2133,13 @@ const Statements = () => {
                                 )}
                               </td>
                               {/* Bal B/F — muted, context only */}
-                              <td
-                                className="px-2 py-0.5 text-right text-slate-400 text-[10px]"
-                                title={!isVacant && Math.abs(bfAdjustment) > 0.005
-                                  ? `The last processed statement carried ${compactAmount(row.frozenBalanceBF ?? 0)}. Since then the tenant's records changed by ${compactAmount(bfAdjustment)} (e.g. money moved off a lease fee, or a reallocation), so Bal B/F follows the records.`
-                                  : undefined}
-                              >
-                                {isVacant ? "—" : compactAmount(row.openingBalance ?? row.balanceBF ?? 0)}
-                                {!isVacant && Math.abs(bfAdjustment) > 0.005 && <span className="ml-0.5 font-bold text-amber-600">*</span>}
+                              <td className="px-2 py-0.5 text-right text-slate-400 text-[10px]">
+                                {isVacant ? "—" : Math.abs(bfAdjustment) > 0.005 ? (
+                                  <HoverCard content={<OpeningBalanceExplain row={row} />} className="cursor-help">
+                                    {compactAmount(row.openingBalance ?? row.balanceBF ?? 0)}
+                                    <span className="ml-0.5 font-bold text-amber-600">*</span>
+                                  </HoverCard>
+                                ) : compactAmount(row.openingBalance ?? row.balanceBF ?? 0)}
                               </td>
                               {/* ── INVOICED block ── */}
                               <td className={`border-l border-slate-100 px-2 py-0.5 text-right text-[11px] ${(isVacant || isNoBill) ? "text-slate-300" : "text-slate-700"}`}>
@@ -2093,12 +2173,13 @@ const Statements = () => {
                               <td className={`border-l border-slate-100 px-2 py-0.5 text-right text-[11px] font-semibold ${totalPaidCell.cls}`} title={totalPaidCell.title}>{totalPaidCell.text}</td>
                               <td className={`px-2 py-0.5 text-right text-[10px] ${fromCreditCell.text === "—" ? "text-slate-300" : "text-slate-500"}`}>{fromCreditCell.text}</td>
                               {/* Bal C/F — positive = arrears (red), negative = credit (green) */}
-                              <td
-                                className={`px-2 py-0.5 text-right text-[11px] ${balCls}`}
-                                title={!isVacant && managerOwed > 0.005 ? `Tenant also owes ${compactAmount(managerOwed)} on lease fees / charges that are not the landlord's, so their own statement shows ${compactAmount(closingBal + managerOwed)}.` : undefined}
-                              >
-                                {isVacant ? "—" : compactAmount(closingBal)}
-                                {!isVacant && managerOwed > 0.005 && <span className="ml-0.5 text-[9px] font-bold text-amber-600">+LF</span>}
+                              <td className={`px-2 py-0.5 text-right text-[11px] ${balCls}`}>
+                                {isVacant ? "—" : (
+                                  <HoverCard content={row.received !== undefined ? <ClosingBalanceExplain row={row} /> : null} className="cursor-help">
+                                    {compactAmount(closingBal)}
+                                    {managerOwed > 0.005 && <span className="ml-0.5 text-[9px] font-bold text-amber-600">+LF</span>}
+                                  </HoverCard>
+                                )}
                               </td>
                             </tr>
                           );

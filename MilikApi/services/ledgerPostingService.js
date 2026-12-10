@@ -240,7 +240,23 @@ export const postEntries = async (payloads = [], { session: externalSession = nu
   }
 };
 
-export const postReversal = async ({ entryId, reason, userId, session = null }) => {
+// The date to void a document on (Dec 2026, the QuickBooks/Xero "void" rule): its OWN date while
+// that accounting period is open — so reversing a mistake corrects the month it belongs to and
+// the month you reverse in doesn't show negative income — or today once the period is closed or
+// locked, which must never change. Callers decide which documents qualify: only ones no landlord
+// statement reads from the ledger (processed statements, tenant invoices/notes without VAT).
+export const resolveVoidDate = async ({ businessId, originalDate }) => {
+  const original = originalDate ? new Date(originalDate) : null;
+  if (!original || Number.isNaN(original.getTime()) || original > new Date()) return new Date();
+  try {
+    await assertPeriodOpen(String(businessId), original);
+    return original;
+  } catch {
+    return new Date();
+  }
+};
+
+export const postReversal = async ({ entryId, reason, userId, session = null, reversalDate: requestedReversalDate = null }) => {
   if (!entryId) {
     throw createError(400, "postReversal requires entryId");
   }
@@ -279,9 +295,9 @@ export const postReversal = async ({ entryId, reason, userId, session = null }) 
   // GL integrity report from treating the reversal as an orphan.
   const groupId = originalEntry.journalGroupId || new mongoose.Types.ObjectId();
 
-  // statementPeriod must reflect when the reversal is posted (today), not the original
-  // entry's period — otherwise period-based P&L reports will double-count the original period.
-  const reversalDate = new Date();
+  // Posted today unless the caller resolved a void date (resolveVoidDate). statementPeriod always
+  // follows the date actually used, so period reports count the reversal exactly once.
+  const reversalDate = requestedReversalDate ? new Date(requestedReversalDate) : new Date();
   const reversalPeriodStart = new Date(reversalDate.getFullYear(), reversalDate.getMonth(), 1, 0, 0, 0, 0);
   const reversalPeriodEnd   = new Date(reversalDate.getFullYear(), reversalDate.getMonth() + 1, 0, 23, 59, 59, 999);
 

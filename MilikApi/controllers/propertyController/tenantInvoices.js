@@ -27,7 +27,16 @@ import RentPayment from "../../models/RentPayment.js";
 import MeterReading from "../../models/MeterReading.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import SequenceCounter from "../../models/SequenceCounter.js";
-import { postEntry, postReversal } from "../../services/ledgerPostingService.js";
+import { postEntry, postReversal, resolveVoidDate } from "../../services/ledgerPostingService.js";
+
+// A tenant invoice / note is voided on its own date while that accounting period is open (landlord
+// statements read invoices from the documents, never from these ledger entries). One that carried
+// VAT keeps today's date: its VAT month may already be filed.
+const resolveDocumentVoidDate = async ({ businessId, entries = [], taxAmount = 0 }) => {
+  if (Math.abs(Number(taxAmount || 0)) > 0.005 || !entries.length) return new Date();
+  const earliest = entries.reduce((min, e) => (!min || new Date(e.transactionDate) < min ? new Date(e.transactionDate) : min), null);
+  return resolveVoidDate({ businessId, originalDate: earliest });
+};
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
 import { ensureSystemChartOfAccounts } from "../../services/chartOfAccountsService.js";
 import {
@@ -3653,12 +3662,13 @@ export const reverseTenantInvoiceNote = async (req, res, next) => {
 
     const ledgerEntryIds = Array.isArray(note.ledgerEntries) ? note.ledgerEntries.map((entry) => String(entry)) : [];
     const originalEntries = ledgerEntryIds.length
-      ? await FinancialLedgerEntry.find({ _id: { $in: ledgerEntryIds } }).lean().select("_id accountId status reversedByEntry")
+      ? await FinancialLedgerEntry.find({ _id: { $in: ledgerEntryIds } }).lean().select("_id accountId status reversedByEntry transactionDate")
       : [];
 
     const reversalReason = req.body?.reason || `Reversal of ${normalizedNoteType === "CREDIT_NOTE" ? "credit" : "debit"} note ${note.noteNumber}`;
+    const noteVoidDate = await resolveDocumentVoidDate({ businessId: note.business, entries: originalEntries, taxAmount: note?.taxSnapshot?.taxAmount });
     for (const entry of originalEntries.filter((e) => e?.status !== "reversed" && !e?.reversedByEntry)) {
-      await postReversal({ entryId: entry._id, userId: actorUserId, reason: reversalReason });
+      await postReversal({ entryId: entry._id, userId: actorUserId, reason: reversalReason, reversalDate: noteVoidDate });
     }
 
     note.status = "reversed";
@@ -5192,7 +5202,7 @@ export const deleteTenantInvoice = async (req, res, next) => {
         sourceTransactionId: String(invoice._id),
         status: "approved",
         category: { $ne: "REVERSAL" },
-      }).lean().select("_id accountId status reversedByEntry");
+      }).lean().select("_id accountId status reversedByEntry transactionDate");
 
       for (const entry of originalEntries) {
         if (entry?.accountId) touchedAccountIds.add(String(entry.accountId));
@@ -5200,6 +5210,7 @@ export const deleteTenantInvoice = async (req, res, next) => {
       const pendingEntries = originalEntries.filter(
         (entry) => !entry.reversedByEntry && entry.status !== "reversed"
       );
+      const invoiceVoidDate = await resolveDocumentVoidDate({ businessId: invoice.business, entries: pendingEntries, taxAmount: invoice?.taxSnapshot?.taxAmount });
 
       if (pendingEntries.length > 0) {
         // Reverse every leg inside one Mongo transaction. Without it, postEntry's save() can
@@ -5220,6 +5231,7 @@ export const deleteTenantInvoice = async (req, res, next) => {
                 reason: `Invoice ${invoice.invoiceNumber} deleted`,
                 userId: actorUserId,
                 session: reversalSession,
+                reversalDate: invoiceVoidDate,
               });
               if (reversal?.reversalEntry?.accountId) touchedAccountIds.add(String(reversal.reversalEntry.accountId));
             }

@@ -35,6 +35,10 @@ const authenticateRequest = (header = {}, config = {}) => {
   );
 };
 
+// Co-op's spec: a successful validation or payment reply carries statusCode "200". Anything else (we
+// sent "000") makes their side log the call as FAILED even though the body says success.
+const SUCCESS_CODE = "200";
+
 const buildResponse = (messageID, statusCode, statusDescription, response = null) => ({
   header:   { messageID: normalizeText(messageID), statusCode, statusDescription },
   response: response || null,
@@ -207,7 +211,7 @@ export const handleCoopValidation = async (req, res, next) => {
       return res.json(buildResponse(messageID, "001", "Account not found"));
     }
 
-    return res.json(buildResponse(messageID, "000", "Customer validated successfully", {
+    return res.json(buildResponse(messageID, SUCCESS_CODE, "Customer validated successfully", {
       TransactionReferenceCode: rawRef,
       TransactionDate:          normalizeText(request.TransactionDate),
       TotalAmount:              0,
@@ -260,7 +264,7 @@ export const handleCoopAdvise = async (req, res, next) => {
     }).lean();
 
     if (existing) {
-      return res.json(buildResponse(messageID, "000", "Payment already received", {
+      return res.json(buildResponse(messageID, SUCCESS_CODE, "Payment already received", {
         TransactionReferenceCode: txRef,
         TransactionDate:          normalizeText(request.TransactionDate),
         TransactionAmount:        String(amount),
@@ -310,7 +314,7 @@ export const handleCoopAdvise = async (req, res, next) => {
       await attemptAutoReceiptForCoop({ stored: { ...stored.toObject(), tenant }, config });
     }
 
-    return res.json(buildResponse(messageID, "000", "Payment successfully received", {
+    return res.json(buildResponse(messageID, SUCCESS_CODE, "Payment successfully received", {
       TransactionReferenceCode: txRef,
       TransactionDate:          normalizeText(request.TransactionDate),
       TransactionAmount:        String(amount),

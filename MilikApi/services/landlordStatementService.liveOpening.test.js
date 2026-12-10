@@ -56,6 +56,7 @@ it("money moved off a lease fee after the statement closed reaches the next stat
   await RentPayment.collection.updateOne({ _id: receipt._id }, { $set: {
     "allocations.1.appliedAmount": 400,
     allocationSummary: { rent: 9000, deposit: 0, utility: 0, latePenalty: 0, debitNote: 400, other: 0, unapplied: 600 },
+    updatedAt: new Date(), // as saving the reallocation in the app does
   } });
 
   // this month: rent 9,000, paid 9,000
@@ -73,6 +74,8 @@ it("money moved off a lease fee after the statement closed reaches the next stat
   expect(rowAddsUp(row)).toBe(true);
   expect(row.managerChargesOwed).toBe(600);      // the lease fee left unpaid, explained on the row
   expect(cur.metadata.totals.priorPeriodAdjustment).toBe(-600);
+  // the explanation names the receipt that changed after the statement closed
+  expect(row.adjustmentSources.some((src) => src.kind === "receipt_changed" && src.ref === receipt.receiptNumber)).toBe(true);
 }, 120000);
 
 it("no adjustment when nothing changed after the statement closed", async () => {

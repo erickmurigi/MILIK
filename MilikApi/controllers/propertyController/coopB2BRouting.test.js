@@ -40,9 +40,9 @@ describe("Co-op B2B Milik-wide endpoint", () => {
     const resA = await call(handleCoopValidation, { body: body(a.cfg, { AccountNumber: "TT0023" }) });
     const resB = await call(handleCoopValidation, { body: body(b.cfg, { AccountNumber: "tt0023" }) });
 
-    expect(resA.header.statusCode).toBe("000");
+    expect(resA.header.statusCode).toBe("200");
     expect(resA.response.AccountName).toBe("Alice A");
-    expect(resB.header.statusCode).toBe("000");
+    expect(resB.header.statusCode).toBe("200");
     expect(resB.response.AccountName).toBe("Bob B");
     expect(resB.response.InstitutionCode).toBe(b.cfg.institutionCode);
   });
@@ -65,8 +65,8 @@ describe("Co-op B2B Milik-wide endpoint", () => {
     const first = await call(handleCoopAdvise, { body: body(b.cfg, advice) });
     const again = await call(handleCoopAdvise, { body: body(b.cfg, advice) });
 
-    expect(first.header.statusCode).toBe("000");
-    expect(again.header.statusCode).toBe("000");
+    expect(first.header.statusCode).toBe("200");
+    expect(again.header.statusCode).toBe("200");
     const stored = await CoopCollection.find({ transactionReferenceCode: advice.TransactionReferenceCode }).lean();
     expect(stored).toHaveLength(1);
     expect(String(stored[0].business)).toBe(String(b.company._id));
@@ -76,7 +76,7 @@ describe("Co-op B2B Milik-wide endpoint", () => {
   it("keeps the legacy /:institutionCode URL working", async () => {
     const a = await mkClient("Alice A");
     const res = await call(handleCoopValidation, { params: { institutionCode: a.cfg.institutionCode }, body: body(a.cfg, { AccountNumber: "TT0023" }) });
-    expect(res.header.statusCode).toBe("000");
+    expect(res.header.statusCode).toBe("200");
     expect(res.response.AccountName).toBe("Alice A");
   });
 });

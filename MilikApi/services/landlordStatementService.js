@@ -1432,6 +1432,8 @@ const consolidateMultiUnitTenantRows = (rows) => {
       }
     }
     base.utilities = utilities;
+    base.adjustmentSources = group.flatMap((r) => r.adjustmentSources || []).slice(0, 6);
+    base.lastStatementClosedAt = group.find((r) => r.lastStatementClosedAt)?.lastStatementClosedAt || null;
 
     const deposits = {};
     for (const r of group) {
@@ -1616,6 +1618,43 @@ const applyLiveOpeningBalances = ({ liveHistory, rowsByTenantId, tenantMap, invo
     add(receipt.tenant, -accumulator.getReceiptRentLedgerCash(receipt));
   }
 
+  // What changed after the last statement closed, per tenant — shown on the B/F explanation so a
+  // user can see WHICH receipt or bill moved, not just that the figure differs.
+  const closedAt = liveHistory.snapshotDate ? new Date(liveHistory.snapshotDate).getTime() : null;
+  const sourcesByTenant = new Map();
+  const note = (tenantId, item) => {
+    const key = String(tenantId || "");
+    if (!key || closedAt === null) return;
+    if (!sourcesByTenant.has(key)) sourcesByTenant.set(key, []);
+    sourcesByTenant.get(key).push(item);
+  };
+  if (closedAt !== null) {
+    for (const receipt of liveHistory.receipts || []) {
+      const dated = new Date(getReceiptStatementDate(receipt) || 0).getTime();
+      const created = new Date(receipt.createdAt || 0).getTime();
+      const updated = new Date(receipt.updatedAt || 0).getTime();
+      if (created > closedAt && dated <= closedAt) {
+        note(receipt.tenant, { kind: "late_receipt", ref: receipt.receiptNumber || "", date: getReceiptStatementDate(receipt), changedAt: receipt.createdAt, amount: round2(accumulator.getReceiptRentLedgerCash(receipt)) });
+      } else if (updated > closedAt && dated <= closedAt) {
+        note(receipt.tenant, { kind: "receipt_changed", ref: receipt.receiptNumber || "", date: getReceiptStatementDate(receipt), changedAt: receipt.updatedAt, amount: round2(accumulator.getReceiptRentLedgerCash(receipt)) });
+      }
+    }
+    for (const invoice of liveHistory.invoices || []) {
+      if (!CARRY_FORWARD_CATEGORIES.has(invoice.category)) continue;
+      const dated = new Date(invoice.bookingDate || invoice.invoiceDate || 0).getTime();
+      if (new Date(invoice.createdAt || 0).getTime() > closedAt && dated <= closedAt) {
+        note(invoice.tenant, { kind: "late_bill", ref: invoice.invoiceNumber || "", date: invoice.bookingDate || invoice.invoiceDate, changedAt: invoice.createdAt, amount: round2(Number(invoice.amount || 0)) });
+      }
+    }
+    for (const n of liveHistory.notes || []) {
+      if (!CARRY_FORWARD_CATEGORIES.has(n.category)) continue;
+      const dated = new Date(getNoteStatementDate(n) || 0).getTime();
+      if (new Date(n.createdAt || 0).getTime() > closedAt && dated <= closedAt) {
+        note(n.tenant, { kind: String(n.noteType).toUpperCase() === "CREDIT_NOTE" ? "late_credit" : "late_bill", ref: n.noteNumber || "", date: getNoteStatementDate(n), changedAt: n.createdAt, amount: round2(getSignedNoteAmount(n)) });
+      }
+    }
+  }
+
   for (const [tenantId, rows] of rowsByTenantId.entries()) {
     const frozen = round2(rows.reduce((sum, row) => sum + Number(row.balanceBF || 0), 0));
     const adjustment = round2(Number(liveByTenant.get(tenantId) || 0) - frozen);
@@ -1623,6 +1662,10 @@ const applyLiveOpeningBalances = ({ liveHistory, rowsByTenantId, tenantMap, invo
     const currentUnitId = String(tenantMap.get(tenantId)?.unit || "");
     const row = rows.find((r) => String(r.unitId) === currentUnitId) || rows[0];
     row.priorPeriodAdjustment = adjustment;
+    row.adjustmentSources = (sourcesByTenant.get(tenantId) || [])
+      .sort((a, b) => new Date(b.changedAt || 0) - new Date(a.changedAt || 0))
+      .slice(0, 6);
+    row.lastStatementClosedAt = liveHistory.snapshotDate || null;
     row.balanceBF = round2(Number(row.balanceBF || 0) + adjustment);
     row.rawBalanceBF = round2(Number(row.rawBalanceBF || 0) + adjustment);
     row.balanceCF = round2(Number(row.balanceCF || 0) + adjustment);
@@ -3071,7 +3114,7 @@ const gatherStatementSourceData = async ({
           ...buildInvoiceRecognitionDateQuery({ periodStart, lowerBound: null }),
           status: { $nin: ["cancelled", "reversed"] },
         })
-          .select("_id tenant unit category amount description invoiceDate bookingDate invoiceNumber landlord metadata depositHeldBy taxSnapshot")
+          .select("_id tenant unit category amount description invoiceDate bookingDate invoiceNumber landlord metadata depositHeldBy taxSnapshot createdAt updatedAt")
           .lean(),
         TenantInvoiceNote.find({
           property: propertyObjectId,
@@ -3099,7 +3142,7 @@ const gatherStatementSourceData = async ({
             { createdAt: { $lt: periodStart } },
           ],
         })
-          .select(receiptFields)
+          .select(`${receiptFields} updatedAt`)
           .lean(),
       ])
     : [null, null, null];
@@ -3304,7 +3347,7 @@ const gatherStatementSourceData = async ({
 
   return {
     liveHistory: liveReceiptsBefore
-      ? { invoices: liveInvoicesBefore, notes: liveNotesBeforeInWindow, receipts: liveReceiptsBefore }
+      ? { invoices: liveInvoicesBefore, notes: liveNotesBeforeInWindow, receipts: liveReceiptsBefore, snapshotDate }
       : null,
     otherReceiptsInPeriod,
     returnedReceipts,

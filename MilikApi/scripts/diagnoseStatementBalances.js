@@ -74,7 +74,7 @@ async function main() {
     ? await LandlordStatement.findById(lastProcessed.sourceStatement).select("_id periodStart periodEnd statementNumber approvedAt").lean()
     : null;
   const snapshots = lastApproved ? await LandlordStatementTenantBalance.find({ statement: lastApproved._id }).select("tenantKey tenant unit balanceCF").lean() : [];
-  console.log(`Property ${property.propertyCode || ""} ${property.propertyName || ""} · period ${day(from)} → ${day(to)}`);
+  console.log(`Property ${property.propertyCode || ""} ${property.propertyName || ""} · period ${day(from)} → ${day(to)}   [diagnostic v3]`);
   console.log(lastApproved
     ? `B/F comes from approved statement ${lastApproved.statementNumber || lastApproved._id} (${day(lastApproved.periodStart)} → ${day(lastApproved.periodEnd)})`
     : "No earlier approved statement — B/F is worked out from all history");
@@ -153,6 +153,13 @@ async function main() {
       charges.filter((c) => c.bucket !== "rent/utilities" && new Date(c.date) <= to).forEach((c) => { others[c.bucket] = r2((others[c.bucket] || 0) + c.amount); });
       pays.filter((p) => new Date(p.date) <= to).forEach((p) => Object.entries(p.split).forEach(([k, v]) => { if (k !== "rent/utilities" && k !== "unallocated") others[k] = r2((others[k] || 0) - v); }));
       if (process.argv.includes("--receipts")) {
+        const appliedTo = new Map();
+        pays.forEach((p) => (p.raw.allocations || []).forEach((a) => { if (a?.invoice) appliedTo.set(String(a.invoice), r2((appliedTo.get(String(a.invoice)) || 0) + Number(a.appliedAmount || 0))); }));
+        console.log("  Every bill (date · amount · total allocated to it):");
+        charges.slice().sort((a, b) => new Date(a.date) - new Date(b.date)).forEach((c) => {
+          const got = appliedTo.get(c.id) || 0;
+          console.log(`      ${day(c.date)} ${String(c.ref).padEnd(10)} ${c.bucket.padEnd(15)} bill ${f(c.amount)}  allocated ${f(got)}${got > c.amount + 0.009 ? "   ⚠ OVER-ALLOCATED" : ""}`);
+        });
         console.log("  Every receipt (type · paid / booked / confirmed / recorded · where it went):");
         pays.forEach((p) => {
           const r = p.raw;
@@ -160,7 +167,8 @@ async function main() {
           for (const a of r.allocations || []) {
             if (!a?.invoice) continue;
             const state = targetState.get(String(a.invoice)) || "DELETED (no longer exists)";
-            if (state !== "live") console.log(`        ⚠ ${r2(a.appliedAmount)} sits on ${a.invoiceNumber || a.invoice} — ${state}: the statement ignores this money, the tenant statement counts it as received`);
+            const target = charges.find((c) => c.id === String(a.invoice));
+            console.log(`        · ${f(a.appliedAmount)} → ${String(a.invoiceNumber || a.invoice).padEnd(10)} ${target ? `${day(target.date)} ${target.bucket} (bill ${r2(target.amount)})` : ""}  [${a.priorityGroup || a.category || "-"}]${state === "live" ? "" : `   ⚠ ${state}`}`);
           }
           console.log(`      ${String(p.ref).padEnd(10)} ${f(p.amount)}  ${String(r.paymentType || "?").padEnd(8)} paid ${day(r.paymentDate)} / booked ${day(r.bookingDate)} / confirmed ${day(r.confirmedAt)} / recorded ${day(r.recordDate)}${r.paidDirectToLandlord ? " · direct to landlord" : ""}  → ${Object.entries(p.split).map(([k, v]) => `${k} ${r2(v)}`).join(", ")}${typeNote}`);
         });
