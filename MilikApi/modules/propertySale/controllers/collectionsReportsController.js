@@ -156,7 +156,7 @@ export const getReceivables = async (req, res, next) => {
       dealIds.length
         ? SalePaymentSchedule.aggregate([
             { $match: { business: oid(business), deal: { $in: dealIds }, status: { $in: OPEN_INSTALLMENT } } },
-            { $group: { _id: { deal: "$deal", bucket: bucketExpr(asOf) }, amount: { $sum: "$expectedAmount" }, oldest: { $min: "$dueDate" } } },
+            { $group: { _id: { deal: "$deal", bucket: bucketExpr(asOf) }, amount: { $sum: { $max: [{ $subtract: ["$expectedAmount", { $ifNull: ["$amountPaid", 0] }] }, 0] } }, oldest: { $min: "$dueDate" } } },
           ])
         : [],
     ]);
@@ -231,10 +231,10 @@ export const getOverdueInstallments = async (req, res, next) => {
     const [totalsRows, items] = await Promise.all([
       SalePaymentSchedule.aggregate([
         { $match: match },
-        { $group: { _id: bucketExpr(asOf), count: { $sum: 1 }, amount: { $sum: "$expectedAmount" } } },
+        { $group: { _id: bucketExpr(asOf), count: { $sum: 1 }, amount: { $sum: { $max: [{ $subtract: ["$expectedAmount", { $ifNull: ["$amountPaid", 0] }] }, 0] } } } },
       ]),
       SalePaymentSchedule.find(match).sort({ dueDate: 1, installmentNumber: 1 }).skip((page - 1) * limit).limit(limit)
-        .select("deal installmentNumber dueDate expectedAmount description").lean(),
+        .select("deal installmentNumber dueDate expectedAmount amountPaid description").lean(),
     ]);
 
     const deals = await SaleDeal.find({ business, _id: { $in: [...new Set(items.map((i) => String(i.deal)))] } })
@@ -253,7 +253,8 @@ export const getOverdueInstallments = async (req, res, next) => {
         dueDate: i.dueDate,
         daysLate,
         bucket: bucketOf(daysLate),
-        amount: i.expectedAmount,
+        // what is still owed on it: a part-paid instalment is only overdue for the unpaid part
+        amount: Math.max(Math.round((Number(i.expectedAmount || 0) - Number(i.amountPaid || 0)) * 100) / 100, 0),
       };
     });
 

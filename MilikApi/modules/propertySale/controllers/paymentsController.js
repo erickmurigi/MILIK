@@ -7,6 +7,7 @@ import SaleListing from "../models/SaleListing.js";
 import SaleProject from "../models/SaleProject.js";
 import SaleAdvocate from "../models/SaleAdvocate.js";
 import SaleSettings from "../models/SaleSettings.js";
+import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
 import { round2 } from "../../../utils/math.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { agentFilter, ownDealIds } from "../middleware/agentScope.js";
@@ -15,7 +16,7 @@ import {
   postPropertySalePaymentLedger,
   reversePropertySalePaymentLedger,
 } from "../services/propertySaleAccountingService.js";
-import { sumPaidForDeal, sumPaidByChargeType, percentPaid } from "../services/dealProgress.js";
+import { sumPaidForDeal, sumPaidByChargeType, percentPaid, dealAdvocateTrustBalance } from "../services/dealProgress.js";
 import { sanitizePaymentAllocations, chargeCapForDeal, chargeLabelForDeal } from "../services/chargeTypes.js";
 import { deleteDocumentFile } from "../middleware/dealDocumentUpload.js";
 import { applyTierCrossings } from "../services/commissionReleaseService.js";
@@ -593,6 +594,27 @@ export const updatePayment = async (req, res, next) => {
   }
 };
 
+const unlinkVoidedPaymentFromSchedule = async ({ business, payment, userId }) => {
+  const items = await SalePaymentSchedule.find({
+    business, deal: payment.deal, $or: [{ "linkedPayments.payment": payment._id }, { linkedPayment: payment._id }],
+  });
+  for (const item of items) {
+    const mine = item.linkedPayments.filter((l) => String(l.payment) === String(payment._id));
+    // a legacy link (single linkedPayment, no array entry) counted the whole payment, capped at the instalment
+    const removedAmount = mine.length
+      ? mine.reduce((sum, l) => sum + Number(l.amount || 0), 0)
+      : Math.min(Number(payment.amount || 0), Number(item.amountPaid || 0));
+    item.linkedPayments = item.linkedPayments.filter((l) => String(l.payment) !== String(payment._id));
+    item.amountPaid = round2(Math.max(0, Number(item.amountPaid || 0) - removedAmount));
+    item.linkedPayment = item.linkedPayments.length ? item.linkedPayments[item.linkedPayments.length - 1].payment : null;
+    if (item.status === "paid" && item.amountPaid < item.expectedAmount - 0.01) {
+      item.status = item.dueDate < new Date() ? "overdue" : "upcoming";
+    }
+    item.updatedBy = userId;
+    await item.save();
+  }
+};
+
 export const voidPayment = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
@@ -616,6 +638,13 @@ export const voidPayment = async (req, res, next) => {
       if (req.body.refundConfirmed !== true || !refundReference) {
         return next(createError(400, "Voiding an advocate-trust payment represents a real refund — confirm the advocate has refunded the buyer and provide a reference"));
       }
+      // The refund comes out of the money still held in trust; what was already paid out of it (owner,
+      // broker, agency) can't be handed back to the buyer as well.
+      const trust = await dealAdvocateTrustBalance(business, payment.deal);
+      const held = round2(trust?.available ?? 0);
+      if (round2(payment.amount) > held + 0.005) {
+        return next(createError(400, `Only KES ${held.toLocaleString()} of this deal is still held in trust, so this KES ${round2(payment.amount).toLocaleString()} payment can't be refunded. Reverse the payouts made from trust first.`));
+      }
       payment.refundReference = refundReference;
     }
 
@@ -631,6 +660,9 @@ export const voidPayment = async (req, res, next) => {
       await payment.save();
       return next(createError(422, `GL reversal failed: ${glErr.message}. Payment void has been rolled back.`));
     }
+
+    // A voided payment no longer pays any instalment it was linked to (same as unlinking it by hand).
+    await unlinkVoidedPaymentFromSchedule({ business, payment, userId });
 
     // Voided payments are corrections, not real transactions — free the reference for reuse.
     await releasePaymentReference({ business, reference: payment.reference, sourceModel: SOURCE_MODEL, sourceId: payment._id }).catch(() => {});

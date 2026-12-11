@@ -77,7 +77,7 @@ const receivablesReport = async (business, req) => {
     dealIds.length
       ? SalePaymentSchedule.aggregate([
           { $match: { business: oid(business), deal: { $in: dealIds }, status: { $in: OPEN_INSTALLMENT } } },
-          { $group: { _id: { deal: "$deal", bucket: bucketExpr(asOf) }, amount: { $sum: "$expectedAmount" }, oldest: { $min: "$dueDate" } } },
+          { $group: { _id: { deal: "$deal", bucket: bucketExpr(asOf) }, amount: { $sum: { $max: [{ $subtract: ["$expectedAmount", { $ifNull: ["$amountPaid", 0] }] }, 0] } }, oldest: { $min: "$dueDate" } } },
         ])
       : [],
   ]);

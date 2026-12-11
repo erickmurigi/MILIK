@@ -100,6 +100,7 @@ const SOURCE_TYPES = [
   "property_sale_commission_tier",
   "property_sale_owner_commission_tier",
   "property_sale_commission_clawback",
+  "property_sale_commission_cancel_clawback",
   "property_sale_owner_payout",
   "property_sale_advocate_recharge_remittance",
   "property_sale_agency_commission_payout",

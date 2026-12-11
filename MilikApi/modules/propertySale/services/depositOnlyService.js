@@ -368,6 +368,12 @@ export const voidCommissionReceipt = async ({ business, receiptId, reason, userI
   const receipt = await SaleCommissionReceipt.findOne({ _id: receiptId, business });
   if (!receipt) throw createError(404, "Receipt not found");
   if (receipt.status === "void") throw createError(400, "This receipt is already void");
+  // The rest of a commission this receipt paid was later written off: voiding it would make the
+  // received part owed again while the commission reads as written off, so nothing would show it.
+  const commissionIds = receipt.allocations.map((a) => a.ownerCommission).filter(Boolean);
+  if (commissionIds.length && (await SaleOwnerCommission.exists({ _id: { $in: commissionIds }, business, collectionStatus: "written_off" }))) {
+    throw createError(400, "This receipt paid a commission whose balance has since been written off, so it can't be voided.");
+  }
   await reverseCommissionReceipt({ businessId: business, receipt, userId, reason: `Commission receipt voided: ${reason}` });
   await Promise.all(receipt.allocations.map((a) => releaseFromCommission({ business, commissionId: a.ownerCommission, amount: a.amount })));
   Object.assign(receipt, { status: "void", voidedAt: new Date(), voidedBy: userId, voidReason: String(reason).trim().slice(0, 300) });

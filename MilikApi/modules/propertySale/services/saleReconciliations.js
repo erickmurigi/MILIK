@@ -48,7 +48,8 @@ export const propertySaleReconciliations = async (bizId) => {
   const out = [];
 
   if (trustAccount) {
-    const dealIds = await SalePayment.distinct("deal", { business, collectionMethod: "advocate_trust", status: "paid" });
+    // every deal that ever took trust money: one whose trust payments were all voided can still have payouts
+    const dealIds = await SalePayment.distinct("deal", { business, collectionMethod: "advocate_trust" });
     const [balances, gl] = await Promise.all([dealAdvocateTrustBalances(business, dealIds), glNet(business, trustAccount._id)]);
     if (dealIds.length || (await FinancialLedgerEntry.exists({ business, accountId: trustAccount._id }))) {
       const subledger = round2([...balances.values()].reduce((s, b) => s + Number(b.available || 0), 0));

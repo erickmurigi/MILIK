@@ -19,6 +19,7 @@ import {
   postPropertySaleCommissionAccrual,
   reversePropertySaleCommissionAccrual,
   reversePropertySaleCommissionTierRelease,
+  postPropertySaleCommissionTierRelease,
   reversePropertySaleOwnerCommissionTierRelease,
   postPropertySaleOwnerCommissionTierRelease,
   postPropertySaleCommissionClawbackOnCancellation,
@@ -846,40 +847,66 @@ export const cancelDeal = async (req, res, next) => {
     // cash went out, so reversing the FULL amount on top of that overdraws 2180 by exactly
     // paidOutAmount. postPropertySaleCommissionClawbackOnCancellation corrects exactly that gap.
     const clawbackCommissions = brokerCommissions.filter((c) => round2(Number(c.paidOutAmount || 0)) > 0);
+    // One at a time, clawbacks last: a failure part-way must not leave some accruals reversed on a deal
+    // that is put back to active. Every posting here skips what is already posted/reversed, so on failure
+    // the accruals are simply re-posted (restoring the books) and cancelling can be tried again.
+    const steps = [
+      ...brokerCommissions.flatMap((commission) => {
+        if (commission.releaseSchedule?.length) {
+          return commission.tierReleases.map((tierRelease) => () =>
+            reversePropertySaleCommissionTierRelease({ businessId: business, commission, tierRelease, userId, reason: cancellationReason })
+          );
+        }
+        if (commission.status === "approved") {
+          return [() => reversePropertySaleCommissionAccrual({ businessId: business, commission, userId, reason: cancellationReason })];
+        }
+        return []; // legacy "pending" commission never accrued — nothing to reverse
+      }),
+      // Reverse whatever is actually in tierReleases — not gated on releaseSchedule.length, since an
+      // owner commission created with no staged schedule still gets one synthetic 100% tier posted
+      // immediately (see createOwnerCommissionForDeal); this way both the genuinely-staged and the
+      // immediate-release case are covered the same way.
+      ...ownerCommissions.flatMap((ownerCommission) =>
+        (ownerCommission.tierReleases || []).map((tierRelease) => () =>
+          reversePropertySaleOwnerCommissionTierRelease({ businessId: business, ownerCommission, tierRelease, userId, reason: cancellationReason })
+        )
+      ),
+      // last: it is one posting, so if it fails nothing of it exists and only the reversals need restoring
+      ...clawbackCommissions.map((commission) => () =>
+        postPropertySaleCommissionClawbackOnCancellation({
+          businessId: business, commission, amount: commission.paidOutAmount, userId, reason: cancellationReason,
+        })
+      ),
+    ];
     try {
-      await Promise.all([
-        ...brokerCommissions.flatMap((commission) => {
-          if (commission.releaseSchedule?.length) {
-            return commission.tierReleases.map((tierRelease) =>
-              reversePropertySaleCommissionTierRelease({ businessId: business, commission, tierRelease, userId, reason: cancellationReason })
-            );
-          }
-          if (commission.status === "approved") {
-            return [reversePropertySaleCommissionAccrual({ businessId: business, commission, userId, reason: cancellationReason })];
-          }
-          return []; // legacy "pending" commission never accrued — nothing to reverse
-        }),
-        ...clawbackCommissions.map((commission) =>
-          postPropertySaleCommissionClawbackOnCancellation({
-            businessId: business, commission, amount: commission.paidOutAmount, userId, reason: cancellationReason,
-          })
-        ),
-        // Reverse whatever is actually in tierReleases — not gated on releaseSchedule.length, since an
-        // owner commission created with no staged schedule still gets one synthetic 100% tier posted
-        // immediately (see createOwnerCommissionForDeal); this way both the genuinely-staged and the
-        // immediate-release case are covered the same way.
-        ...ownerCommissions.flatMap((ownerCommission) =>
-          (ownerCommission.tierReleases || []).map((tierRelease) =>
-            reversePropertySaleOwnerCommissionTierRelease({ businessId: business, ownerCommission, tierRelease, userId, reason: cancellationReason })
-          )
-        ),
-      ]);
+      for (const step of steps) await step();
     } catch (glErr) {
+      let restored = true;
+      try {
+        for (const commission of brokerCommissions) {
+          if (commission.releaseSchedule?.length) {
+            for (const tierRelease of commission.tierReleases || []) {
+              await postPropertySaleCommissionTierRelease({ businessId: business, commission, tierRelease, userId });
+            }
+          } else if (commission.status === "approved") {
+            await postPropertySaleCommissionAccrual({ businessId: business, commission, userId });
+          }
+        }
+        for (const ownerCommission of ownerCommissions) {
+          for (const tierRelease of ownerCommission.tierReleases || []) {
+            await postPropertySaleOwnerCommissionTierRelease({ businessId: business, ownerCommission, tierRelease: { ...tierRelease }, userId });
+          }
+        }
+      } catch {
+        restored = false;
+      }
       deal.status = "active";
       deal.updatedBy = userId;
       await deal.save();
       await SaleListing.findByIdAndUpdate(deal.listing, { status: "under_contract" });
-      return next(createError(422, `GL reversal failed during deal cancellation: ${glErr.message}. Deal has been rolled back to active.`));
+      return next(createError(422, restored
+        ? `GL reversal failed during deal cancellation: ${glErr.message}. Deal has been rolled back to active and its commission postings restored; you can try cancelling again.`
+        : `GL reversal failed during deal cancellation: ${glErr.message}. Deal has been rolled back to active, but some commission postings could not be restored — check Ledger Diagnostics.`));
     }
     await Promise.all([
       SaleCommission.updateMany({ business, deal: deal._id, status: { $in: ["pending", "approved"] } }, { status: "cancelled" }),

@@ -58,7 +58,7 @@ export const generateOwnerStatementData = async ({ businessId, ownerId, projectI
     SalePayment.find({
       business: businessId, deal: { $in: dealIds }, status: "paid",
       paymentDate: { $gte: start, $lte: end },
-    }).select("amount paymentDate deal paymentNumber").lean(),
+    }).select("amount allocations paymentDate deal paymentNumber").lean(),
     // Deposit-only commissions are owed BY the owner (a receivable), never deducted from owner money we hold
     SaleOwnerCommission.find({ business: businessId, owner: ownerId, deal: { $in: dealIds }, collectionMode: { $ne: "deposit_only" } }).select("tierReleases commissionNumber commissionRate commissionType status deal").lean(),
     SaleCommission.find({ business: businessId, owner: ownerId, deal: { $in: dealIds } }).select("tierReleases commissionNumber commissionAmount commissionRate commissionType releaseSchedule status paidOutAmount updatedAt deal").lean(),
@@ -111,9 +111,16 @@ export const generateOwnerStatementData = async ({ businessId, ownerId, projectI
   // explanation without having to parse each category's own phrasing style.
   for (const payment of payments) {
     const deal = dealById.get(String(payment.deal));
+    // Only the purchase-price part is the owner's (it is what the ledger credits to 2185): extra charges
+    // and a buyer's unapplied overpayment are held separately and must never be paid out to the owner.
+    // No allocations = the whole payment is the price (same fallback as the ledger posting).
+    const pricePart = round2(payment.allocations?.length
+      ? payment.allocations.filter((a) => a.chargeType === "purchase_price").reduce((sum, a) => sum + Number(a.amount || 0), 0)
+      : payment.amount);
+    if (pricePart <= 0) continue;
     rawLines.push({
-      transactionDate: payment.paymentDate, category: "proceeds", direction: "credit", amount: round2(payment.amount),
-      description: `${listingLabelForDeal(payment.deal)} — Payment received from buyer · ${payment.paymentNumber || deal?.dealNumber || "—"}`,
+      transactionDate: payment.paymentDate, category: "proceeds", direction: "credit", amount: pricePart,
+      description: `${listingLabelForDeal(payment.deal)} — Payment received from buyer · ${payment.paymentNumber || deal?.dealNumber || "—"}${pricePart < round2(payment.amount) ? ` (price part of KES ${round2(payment.amount).toLocaleString()})` : ""}`,
       deal: payment.deal, project: projectForDeal(payment.deal),
       sourceTransactionType: "property_sale_payment", sourceTransactionId: String(payment._id),
     });
