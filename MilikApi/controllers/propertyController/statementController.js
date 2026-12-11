@@ -23,6 +23,7 @@ import { parsePagination } from "../../utils/pagination.js";
 import { applyPropertyScope } from "../../utils/propertyScope.js";
 import { resolveBusinessId as resolveActiveBusinessId } from "../../utils/requestContext.js";
 import { statementCloseChecks } from "../../services/statementCloseChecks.js";
+import { statementCloseReadiness } from "./processedStatements.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -766,22 +767,33 @@ export const deleteDraft = async (req, res, next) => {
  * GET /api/statements/:statementId/close-checks
  * Warnings to look at before approving (draft landlord vouchers, unbilled meter readings, tenant
  * money not applied to open bills) plus the cut-off. Never blocks approving.
+ * Also whether it can be closed in the same step, and — regenerated exactly as closing will —
+ * the figures closing would post next to the draft's (`readiness`). periodStart/periodEnd in the
+ * query are the period the page will close, as sent to POST /processed-statements.
  */
 export const getCloseChecks = async (req, res, next) => {
   try {
     const statement = await findStatementForAccess(req.params.statementId, req, {
       lean: true,
-      fields: "_id business property landlord periodStart periodEnd status",
+      fields: "_id business property landlord periodStart periodEnd status metadata.workspace.summary",
     });
     if (!statement) return next(createError(404, "Statement not found or access denied"));
-    const result = await statementCloseChecks({
-      businessId: statement.business,
-      propertyId: statement.property,
-      landlordId: statement.landlord,
-      periodStart: statement.periodStart,
-      periodEnd: statement.periodEnd,
-    });
-    res.status(200).json({ success: true, data: result });
+    const [result, readiness] = await Promise.all([
+      statementCloseChecks({
+        businessId: statement.business,
+        propertyId: statement.property,
+        landlordId: statement.landlord,
+        periodStart: statement.periodStart,
+        periodEnd: statement.periodEnd,
+      }),
+      statementCloseReadiness({
+        statement,
+        user: req.user,
+        periodStart: req.query?.periodStart || null,
+        periodEnd: req.query?.periodEnd || null,
+      }),
+    ]);
+    res.status(200).json({ success: true, data: { ...result, cutoffAt: readiness.cutoffAt || result.cutoffAt, readiness } });
   } catch (err) {
     next(err);
   }

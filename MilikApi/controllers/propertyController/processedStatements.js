@@ -24,6 +24,8 @@ import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
+import { isSystemAdminUser } from "../../utils/permissionControl.js";
+import { changedStatementFigures, statementFiguresOf } from "../../services/statementFigures.js";
 import { applyPropertyScope, getPropertyScope, propertyScopeMatch } from "../../utils/propertyScope.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
@@ -708,6 +710,75 @@ const normalizeProcessedStatementSnapshot = (snapshot = {}) => {
   };
 };
 
+// The period must start after the last processed statement's cut-off. Returns the 400 body, or null.
+const overlapWithPreviousStatement = (lastProcessed, start) => {
+  const lastCutoff = lastProcessed?.cutoffAt || lastProcessed?.closedAt || lastProcessed?.periodEnd;
+  if (!lastCutoff) return null;
+  const lastCutoffDate = new Date(lastCutoff);
+  const expectedStart = new Date(lastCutoffDate.getTime() + 1);
+  expectedStart.setHours(0, 0, 0, 0);
+  if (start.getTime() >= expectedStart.getTime()) return null;
+  const fmt = (d) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  return {
+    message: `Period start (${fmt(start)}) overlaps the previous statement which closed on ${fmt(lastCutoffDate)}. The next period must start on ${fmt(expectedStart)} or later.`,
+    expectedPeriodStart: expectedStart.toISOString(),
+  };
+};
+
+/**
+ * Can this statement be closed (processed) right now, and what would closing post? Used by the
+ * "Approve & close" confirmation. Mirrors closeStatement's own checks and regenerates the
+ * statement exactly as closing will, so `figures.now` is what gets posted and `changes` lists what
+ * moved since the draft was generated. Read-only.
+ */
+export const statementCloseReadiness = async ({ statement, user, periodStart, periodEnd }) => {
+  const start = startOfDay(periodStart || statement.periodStart);
+  const end = endOfDay(periodEnd || statement.periodEnd);
+  const cutoffAt = start && end ? resolveProcessedStatementCutoffAt(end) : null;
+  const blockers = [];
+
+  if (!user?.adminAccess && !isSystemAdminUser(user)) {
+    blockers.push("Closing posts to the books and needs admin access. You can approve; an admin then closes it from this page.");
+  }
+  if (!["draft", "reviewed", "approved", "sent"].includes(String(statement.status || ""))) {
+    blockers.push(`A ${statement.status} statement can't be closed.`);
+  }
+  if (!cutoffAt || start.getTime() > end.getTime()) {
+    blockers.push("The statement period is invalid.");
+  }
+
+  const [property, lastProcessed, alreadyClosed] = await Promise.all([
+    Property.findById(statement.property).select("letManage propertyName").lean(),
+    ProcessedStatement.findOne({ business: statement.business, landlord: statement.landlord, property: statement.property, status: { $ne: "reversed" } })
+      .sort({ cutoffAt: -1, closedAt: -1, periodEnd: -1 })
+      .select("cutoffAt closedAt periodEnd sourceStatement")
+      .lean(),
+    ProcessedStatement.exists({ business: statement.business, sourceStatement: statement._id, status: { $ne: "reversed" } }),
+  ]);
+  if (alreadyClosed) blockers.push("This statement has already been closed.");
+  if (String(property?.letManage || "").trim().toLowerCase() === "letting") {
+    blockers.push("Letting-only properties have no landlord statement to close.");
+  }
+  if (!alreadyClosed && start) {
+    const overlap = overlapWithPreviousStatement(lastProcessed, start);
+    if (overlap) blockers.push(overlap.message);
+  }
+
+  const result = { canClose: blockers.length === 0, blockers, cutoffAt };
+  if (!result.canClose) return result;
+
+  const generated = await generateLandlordStatement({
+    propertyId: statement.property,
+    landlordId: statement.landlord,
+    statementPeriodStart: start,
+    statementPeriodEnd: end,
+    cutoffAt,
+  });
+  const draft = statementFiguresOf(statement.metadata?.workspace?.summary);
+  const now = statementFiguresOf(generated?.metadata?.summary);
+  return { ...result, figures: { draft, now, changes: changedStatementFigures(draft, now) } };
+};
+
 export const closeStatement = async (req, res, next) => {
   try {
     const payload = req.body || {};
@@ -804,21 +875,9 @@ export const closeStatement = async (req, res, next) => {
       return next(createError(400, `Processed statements are not available for Letting-only properties (${propertyForModeCheck.propertyName || property}). Switch the property to Managing or Both mode to generate landlord disbursements.`));
     }
 
-    if (lastProcessed) {
-      const lastCutoff = lastProcessed.cutoffAt || lastProcessed.closedAt || lastProcessed.periodEnd;
-      if (lastCutoff) {
-        const lastCutoffDate = new Date(lastCutoff);
-        const expectedStart = new Date(lastCutoffDate.getTime() + 1);
-        expectedStart.setHours(0, 0, 0, 0);
-
-        if (start.getTime() < expectedStart.getTime()) {
-          const fmt = (d) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
-          return res.status(400).json({
-            message: `Period start (${fmt(start)}) overlaps the previous statement which closed on ${fmt(lastCutoffDate)}. The next period must start on ${fmt(expectedStart)} or later.`,
-            expectedPeriodStart: expectedStart.toISOString(),
-          });
-        }
-      }
+    const previousOverlap = overlapWithPreviousStatement(lastProcessed, start);
+    if (previousOverlap) {
+      return res.status(400).json(previousOverlap);
     }
 
     const processingCutoffAt = resolveProcessedStatementCutoffAt(
@@ -887,6 +946,21 @@ export const closeStatement = async (req, res, next) => {
         statementPeriodEnd: end,
         cutoffAt: processingCutoffAt,
       });
+
+      // "Approve & close" sends the figures the checker confirmed; if anything was recorded since,
+      // post nothing and hand back the new figures to confirm instead.
+      if (payload.expectedFigures && typeof payload.expectedFigures === "object") {
+        const figures = statementFiguresOf(generatedStatementData?.metadata?.summary);
+        const changes = changedStatementFigures(payload.expectedFigures, figures);
+        if (changes.length) {
+          return res.status(409).json({
+            code: "FIGURES_CHANGED",
+            message: "The statement figures changed since you reviewed them. Nothing was posted; confirm the new figures to close.",
+            figures,
+            changes,
+          });
+        }
+      }
     }
 
     const actualPeriodStart = generatedStatementData?.periodStart || start;

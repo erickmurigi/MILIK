@@ -1431,54 +1431,134 @@ const Statements = () => {
     selectedPropertyId,
   ]);
 
-  // Started when the pointer reaches Approve, so the confirmation usually opens already filled.
-  // Reused for 30s per version of the draft; fixing something elsewhere (vouchers, readings,
-  // receipts) doesn't change the draft, so older results are fetched again.
+  // Approve & close (Dec 2026): one confirmation does both. Approving no longer waits for a separate
+  // Process step, so what the checker approves is what gets posted. Closing regenerates the statement
+  // at its cut-off: the checks fetch those figures next to the draft's, and if anything changed the
+  // checker sees before/after first. The server refuses (409) if they move again before posting.
+  // An approved statement that was never closed (older ones, or one where closing failed) opens the
+  // same confirmation in "close" mode.
+  const isApprovedStatement = ["approved", "sent"].includes(String(draftStatement?.status || ""));
+  const isCompanyAdmin = Boolean(currentUser?.adminAccess || currentUser?.isSystemAdmin || currentUser?.superAdminAccess);
+
+  // Started when the pointer reaches the button, so the confirmation usually opens already filled.
+  // Reused for 30s per version of the draft and period; fixing something elsewhere (vouchers,
+  // readings, receipts) doesn't change the draft, so older results are fetched again.
   const closeChecksRef = useRef(null);
   const prefetchCloseChecks = () => {
     if (!draftStatement?._id) return null;
-    const key = `${draftStatement._id}:${draftStatement.updatedAt || ""}`;
+    const key = `${draftStatement._id}:${draftStatement.updatedAt || ""}:${draftStatement.status}:${periodStart}:${periodEnd}`;
     if (closeChecksRef.current?.key !== key || Date.now() - closeChecksRef.current.at > 30000) {
-      const promise = adminRequests.get(`/statements/${draftStatement._id}/close-checks`).then(({ data }) => data?.data || {});
+      const promise = adminRequests
+        .get(`/statements/${draftStatement._id}/close-checks`, { params: { periodStart, periodEnd } })
+        .then(({ data }) => data?.data || {});
       promise.catch(() => { if (closeChecksRef.current?.key === key) closeChecksRef.current = null; });
       closeChecksRef.current = { key, promise, at: Date.now() };
     }
     return closeChecksRef.current.promise;
   };
 
-  // Before approving: the cut-off and anything that would change this statement's payout if sorted
-  // out first. Warnings only — approving is never blocked.
+  // The cut-off, anything worth sorting out first (warnings only, never blocking), whether it can be
+  // closed now, and the figures closing would post.
   const openApproveCheck = async () => {
     if (!canApproveStatement) {
       toast.warning("You do not have permission to approve landlord statements");
       return;
     }
     if (!draftStatement?._id) return;
-    setApproveCheck({ loading: true, warnings: [], cutoffAt: draftStatement.periodEnd });
+    if (!hasValidPeriodSelection) {
+      toast.error("Select a valid statement period first");
+      return;
+    }
+    const mode = isApprovedStatement ? "close" : "approve";
+    setApproveCheck({ mode, loading: true, warnings: [], cutoffAt: draftStatement.periodEnd });
     try {
-      setApproveCheck({ loading: false, ...(await prefetchCloseChecks()) });
+      setApproveCheck({ mode, loading: false, ...(await prefetchCloseChecks()) });
     } catch {
       closeChecksRef.current = null; // let the next click try again
-      setApproveCheck({ loading: false, warnings: [], cutoffAt: draftStatement.periodEnd, failed: true });
+      setApproveCheck({ mode, loading: false, warnings: [], cutoffAt: draftStatement.periodEnd, failed: true });
     }
   };
 
-  const handleApprove = async () => {
+  const afterClosed = (processed) => {
+    toast.success("Statement closed and posted");
+    clearStatementDraft();
+    const isNegative = Boolean(processed?.isNegativeStatement) || Number(processed?.amountPayableByLandlordToManager || 0) > 0;
+    // A negative statement lands the manager straight on its Recoveries row instead of a
+    // plain list they'd have to search through to find the Record Recovery button.
+    navigate("/landlord/processed-statements", isNegative ? {
+      state: {
+        focusStatementId: String(processed?._id || ""),
+        focusStatementNumber: processed?.sourceStatementNumber || "",
+        tab: "recoveries",
+      },
+    } : undefined);
+  };
+
+  const handleConfirmCheck = async () => {
+    const check = approveCheck;
+    if (!check || !draftStatement?._id || processing) return;
     if (!canApproveStatement) {
       toast.warning("You do not have permission to approve landlord statements");
       return;
     }
-    if (!draftStatement?._id) return;
-    setApproveCheck(null);
+    const readiness = check.readiness || {};
+    // checks that failed to load: approve only, never post blind
+    const closing = Boolean(readiness.canClose && readiness.figures);
+    setProcessing(true);
     try {
-      await dispatch(approveStatement(draftStatement._id, "Approved from landlord statement workspace"));
-      const full = await dispatch(getStatement(draftStatement._id));
-      const approvedStatement = full?.statement || null;
-      setDraftStatement(approvedStatement);
-      setStatementNotes(approvedStatement?.notes || "");
-      toast.success("Statement approved successfully");
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to approve statement");
+      if (check.mode === "approve") {
+        try {
+          await dispatch(approveStatement(draftStatement._id, "Approved from landlord statement workspace"));
+        } catch (error) {
+          toast.error(error?.response?.data?.message || "Failed to approve statement");
+          return;
+        }
+        const full = await dispatch(getStatement(draftStatement._id)).catch(() => null);
+        if (full?.statement) {
+          setDraftStatement(full.statement);
+          setStatementNotes(full.statement.notes || "");
+        } else {
+          setDraftStatement((prev) => (prev ? { ...prev, status: "approved" } : prev));
+        }
+        closeChecksRef.current = null;
+        if (!closing) {
+          setApproveCheck(null);
+          toast.success(readiness.blockers?.length ? "Statement approved. It still needs closing." : "Statement approved");
+          return;
+        }
+      } else if (!closing) {
+        return;
+      }
+
+      try {
+        const { data } = await adminRequests.post("/processed-statements", {
+          statementId: draftStatement._id,
+          propertyId: selectedPropertyId,
+          businessId: currentCompany?._id,
+          periodStart,
+          periodEnd,
+          expectedFigures: readiness.figures.now,
+        });
+        setApproveCheck(null);
+        afterClosed(data?.statement);
+      } catch (error) {
+        const body = error?.response?.data;
+        if (error?.response?.status === 409 && body?.code === "FIGURES_CHANGED") {
+          // something was recorded in the last moments: show it and ask again; nothing was posted
+          setApproveCheck({
+            ...check,
+            mode: "close",
+            readiness: { ...readiness, figures: { draft: readiness.figures.now, now: body.figures, changes: body.changes || [] } },
+            changedAgain: true,
+          });
+          toast.warning(check.mode === "approve" ? "Approved, but the figures changed just now. Review them to close." : "The figures changed just now. Review them to close.");
+          return;
+        }
+        setApproveCheck(null);
+        toast.error(`${check.mode === "approve" ? "Approved, but not closed: " : ""}${body?.message || "Failed to close statement"}`);
+      }
+    } finally {
+      setProcessing(false);
     }
   };
 
@@ -1546,50 +1626,6 @@ const Statements = () => {
       toast.error(await excelErrorMessage(error));
     } finally {
       setDownloadingExcel(false);
-    }
-  };
-
-  const handleProcessStatement = async () => {
-    if (!canApproveStatement) {
-      toast.warning("You do not have permission to process landlord statements");
-      return;
-    }
-    if (!draftStatement?._id || !selectedPropertyId) {
-      toast.error("Generate a draft statement first");
-      return;
-    }
-
-    if (!hasValidPeriodSelection) {
-      toast.error("Select a valid statement period first");
-      return;
-    }
-
-    setProcessing(true);
-    try {
-      const { data } = await adminRequests.post("/processed-statements", {
-        statementId: draftStatement._id,
-        propertyId: selectedPropertyId,
-        businessId: currentCompany?._id,
-        periodStart,
-        periodEnd,
-      });
-      toast.success("Statement processed successfully");
-      clearStatementDraft();
-      const processed = data?.statement;
-      const isNegative = Boolean(processed?.isNegativeStatement) || Number(processed?.amountPayableByLandlordToManager || 0) > 0;
-      // A negative statement lands the manager straight on its Recoveries row instead of a
-      // plain list they'd have to search through to find the Record Recovery button.
-      navigate("/landlord/processed-statements", isNegative ? {
-        state: {
-          focusStatementId: String(processed?._id || ""),
-          focusStatementNumber: processed?.sourceStatementNumber || "",
-          tab: "recoveries",
-        },
-      } : undefined);
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to process statement");
-    } finally {
-      setProcessing(false);
     }
   };
 
@@ -1704,27 +1740,21 @@ const Statements = () => {
               </ListToolbar.Button>
               <ListToolbar.Divider />
               <ListToolbar.Button
-                icon={FaCheckCircle}
-                variant="outlineOk"
+                icon={isApprovedStatement ? FaFileAlt : FaCheckCircle}
+                variant={isApprovedStatement ? undefined : "outlineOk"}
                 onClick={openApproveCheck}
-                onMouseEnter={() => { if (canApproveStatement && draftStatement?.status !== "approved" && !statementSelfBlock) prefetchCloseChecks(); }}
-                disabled={!canApproveStatement || !draftStatement?._id || draftStatement?.status === "approved" || !!statementSelfBlock}
-                title={draftStatement?.status !== "approved" && statementSelfBlock ? statementSelfBlock : undefined}
-              >
-                {draftStatement?.status === "approved" ? "Approved ✓" : "Approve"}
-              </ListToolbar.Button>
-              <ListToolbar.Button
-                icon={FaFileAlt}
-                onClick={handleProcessStatement}
-                disabled={!canApproveStatement || !draftStatement?._id || processing || !hasValidPeriodSelection || draftStatement?.status !== "approved"}
+                onMouseEnter={() => { if (canApproveStatement && draftStatement?._id && (isApprovedStatement || !statementSelfBlock)) prefetchCloseChecks(); }}
+                disabled={!canApproveStatement || !draftStatement?._id || processing || !hasValidPeriodSelection || (!isApprovedStatement && !!statementSelfBlock) || !["draft", "reviewed", "approved", "sent"].includes(String(draftStatement?.status || ""))}
                 title={
                   !draftStatement?._id ? "Generate a draft first" :
-                  draftStatement?.status !== "approved" ? "Approve the statement first to enable processing" :
-                  !canApproveStatement ? "You do not have permission to process statements" :
-                  "Finalise and post this statement to the landlord account"
+                  !canApproveStatement ? "You do not have permission to approve statements" :
+                  !isApprovedStatement && statementSelfBlock ? statementSelfBlock :
+                  isApprovedStatement ? "Approved but not yet closed: post it to the landlord's account" :
+                  isCompanyAdmin ? "Approve this statement and post it to the landlord's account" :
+                  "Approve this statement; an admin then closes it"
                 }
               >
-                {processing ? "Processing…" : "Process"}
+                {processing ? "Working…" : isApprovedStatement ? "Close" : isCompanyAdmin ? "Approve & close" : "Approve"}
               </ListToolbar.Button>
             </div>
           </ListToolbar>
@@ -1805,9 +1835,9 @@ const Statements = () => {
             {settlement.isNegative && (
               <p className="mt-1 text-xs text-red-800">
                 For this period, the landlord owes the manager <strong>{currency(settlement.amount)}</strong>.{" "}
-                {draftStatement?.status === "approved"
-                  ? "Process this statement, then record the landlord's payment from Processed Statements."
-                  : "Approve and process this statement, then record the landlord's payment from Processed Statements."}
+                {isApprovedStatement
+                  ? "Close this statement, then record the landlord's payment from Processed Statements."
+                  : "Approve & close this statement, then record the landlord's payment from Processed Statements."}
               </p>
             )}
             {outstandingRecoveryStatement && (
@@ -2547,56 +2577,108 @@ const Statements = () => {
         )}
       </div>
 
-      {approveCheck && (
-        <Modal
-          title="Approve statement"
-          icon={<FaCheckCircle />}
-          onClose={() => setApproveCheck(null)}
-          footer={(
-            <>
-              <button type="button" onClick={() => setApproveCheck(null)} className="h-8 border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
-              <button type="button" onClick={handleApprove} disabled={approveCheck.loading} className="h-8 bg-[#0B3B2E] px-3 text-xs font-bold text-white hover:bg-[#0e4a3a] disabled:opacity-50">
-                {approveCheck.warnings?.length ? "Approve anyway" : "Approve"}
-              </button>
-            </>
-          )}
-        >
-          <div className="space-y-3 text-xs text-slate-700">
-            <p>
-              Approving makes this the <b>final</b> statement. It covers everything recorded up to{" "}
-              <b>{fmtDateTime(approveCheck.cutoffAt || draftStatement?.periodEnd)}</b>; anything recorded after that appears on the next statement.
-            </p>
-            {approveCheck.loading ? (
-              <p className="text-slate-500">Checking for anything that would change this statement…</p>
-            ) : approveCheck.failed ? (
-              <p className="text-slate-500">The checks could not be run. You can still approve.</p>
-            ) : approveCheck.warnings?.length ? (
-              <div className="space-y-2">
-                <p className="font-semibold text-slate-900">Worth sorting out first (optional):</p>
-                {approveCheck.warnings.map((w) => (
-                  <div key={w.key} className="border-l-2 border-[#F85A00] bg-orange-50/60 px-3 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 font-bold text-slate-900"><FaExclamationTriangle className="text-[#F85A00]" />{w.title}</span>
-                      <span className="whitespace-nowrap font-semibold tabular-nums">{kesWord(w.amount)}</span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-600">{w.detail}</p>
-                    {w.items?.length > 0 && (
-                      <ul className="mt-1 text-[11px] text-slate-600">
-                        {w.items.map((it, i) => (
-                          <li key={i} className="flex justify-between gap-2"><span className="truncate">{it.ref}{it.note ? ` · ${it.note}` : ""}</span><span className="tabular-nums">{kesWord(it.amount)}</span></li>
-                        ))}
-                      </ul>
-                    )}
-                    <button type="button" onClick={() => { setApproveCheck(null); closeChecksRef.current = null; navigate(w.link); }} className="mt-1 text-[11px] font-semibold text-[#F85A00] hover:underline">Open →</button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="flex items-center gap-1.5 text-emerald-700"><FaCheckCircle /> Nothing outstanding: no draft landlord vouchers, unbilled meter readings or unapplied tenant money.</p>
+      {approveCheck && (() => {
+        const readiness = approveCheck.readiness || {};
+        const closing = Boolean(readiness.canClose && readiness.figures);
+        const changes = readiness.figures?.changes || [];
+        const isClose = approveCheck.mode === "close";
+        const label = isClose
+          ? (changes.length ? "Close with new figures" : "Close")
+          : closing
+            ? (changes.length ? "Approve & close with new figures" : approveCheck.warnings?.length ? "Approve & close anyway" : "Approve & close")
+            : approveCheck.warnings?.length ? "Approve anyway" : "Approve";
+        return (
+          <Modal
+            title={isClose ? "Close statement" : closing || approveCheck.loading ? "Approve & close statement" : "Approve statement"}
+            icon={<FaCheckCircle />}
+            onClose={() => { if (!processing) setApproveCheck(null); }}
+            footer={(
+              <>
+                <button type="button" onClick={() => setApproveCheck(null)} disabled={processing} className="h-8 border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+                <button type="button" onClick={handleConfirmCheck} disabled={approveCheck.loading || processing || (isClose && !closing)} className="h-8 bg-[#0B3B2E] px-3 text-xs font-bold text-white hover:bg-[#0e4a3a] disabled:opacity-50">
+                  {processing ? "Working…" : label}
+                </button>
+              </>
             )}
-          </div>
-        </Modal>
-      )}
+          >
+            <div className="space-y-3 text-xs text-slate-700">
+              <p>
+                {isClose ? "Closing" : closing ? "Approving makes this the final statement and closing" : "Approving makes this the final statement. Closing"}{" "}
+                posts it to the landlord&apos;s account. It covers everything recorded up to{" "}
+                <b>{fmtDateTime(approveCheck.cutoffAt || draftStatement?.periodEnd)}</b>; anything recorded after that appears on the next statement.
+              </p>
+              {approveCheck.loading ? (
+                <p className="text-slate-500">Checking the statement and its figures…</p>
+              ) : approveCheck.failed ? (
+                <p className="text-slate-500">The checks could not be run. You can still approve; close it once the checks load.</p>
+              ) : (
+                <>
+                  {readiness.blockers?.length > 0 && (
+                    <div className="border-l-2 border-slate-400 bg-slate-50 px-3 py-2">
+                      <p className="font-bold text-slate-900">{isClose ? "It can't be closed yet" : "It will be approved but not closed"}</p>
+                      <ul className="mt-0.5 list-disc pl-4 text-[11px] text-slate-600">
+                        {readiness.blockers.map((b) => <li key={b}>{b}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  {changes.length > 0 && (
+                    <div className="border-l-2 border-[#F85A00] bg-orange-50/60 px-3 py-2">
+                      <p className="flex items-center gap-1.5 font-bold text-slate-900">
+                        <FaExclamationTriangle className="text-[#F85A00]" />
+                        {approveCheck.changedAgain ? "The figures changed again just now" : "The figures changed since this draft was generated"}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-600">Something was recorded in the meantime. Closing posts the new figures and the statement is updated to match.</p>
+                      <table className="mt-1 w-full text-[11px]">
+                        <thead>
+                          <tr className="text-slate-500"><th className="text-left font-semibold"></th><th className="text-right font-semibold">Was</th><th className="text-right font-semibold">Now</th></tr>
+                        </thead>
+                        <tbody>
+                          {changes.map((c) => (
+                            <tr key={c.key}>
+                              <td className="py-0.5 text-slate-700">{c.label}</td>
+                              <td className="py-0.5 text-right tabular-nums text-slate-500">{kesWord(c.before)}</td>
+                              <td className="py-0.5 text-right font-semibold tabular-nums text-slate-900">{kesWord(c.after)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {closing && changes.length === 0 && (
+                    <p className="text-[11px] text-slate-600">
+                      Net to landlord: <b className="tabular-nums text-slate-900">{kesWord(readiness.figures.now.netToLandlord)}</b> · the figures match the draft.
+                    </p>
+                  )}
+                  {approveCheck.warnings?.length ? (
+                    <div className="space-y-2">
+                      <p className="font-semibold text-slate-900">Worth sorting out first (optional):</p>
+                      {approveCheck.warnings.map((w) => (
+                        <div key={w.key} className="border-l-2 border-[#F85A00] bg-orange-50/60 px-3 py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 font-bold text-slate-900"><FaExclamationTriangle className="text-[#F85A00]" />{w.title}</span>
+                            <span className="whitespace-nowrap font-semibold tabular-nums">{kesWord(w.amount)}</span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-600">{w.detail}</p>
+                          {w.items?.length > 0 && (
+                            <ul className="mt-1 text-[11px] text-slate-600">
+                              {w.items.map((it, i) => (
+                                <li key={i} className="flex justify-between gap-2"><span className="truncate">{it.ref}{it.note ? ` · ${it.note}` : ""}</span><span className="tabular-nums">{kesWord(it.amount)}</span></li>
+                              ))}
+                            </ul>
+                          )}
+                          <button type="button" onClick={() => { setApproveCheck(null); closeChecksRef.current = null; navigate(w.link); }} className="mt-1 text-[11px] font-semibold text-[#F85A00] hover:underline">Open →</button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="flex items-center gap-1.5 text-emerald-700"><FaCheckCircle /> Nothing outstanding: no draft landlord vouchers, unbilled meter readings or unapplied tenant money.</p>
+                  )}
+                </>
+              )}
+            </div>
+          </Modal>
+        );
+      })()}
 
       <StatementPdfPreviewModal
         open={pdfPreviewOpen}
