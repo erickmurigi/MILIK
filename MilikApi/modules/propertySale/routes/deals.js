@@ -1,7 +1,7 @@
 import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import {
-  cancelDeal, closeDeal, createDeal, createDealFromOffer, deleteDeal, getDeal,
+  cancelDeal, closeDeal, retryPmsHandoff, createDeal, createDealFromOffer, deleteDeal, getDeal,
   listDeals, updateDeal, updateLegalStatus, sendDealSms, sendDealEmail,
   uploadDealDocument, deleteDealDocument,
 } from "../controllers/dealsController.js";
@@ -28,6 +28,7 @@ router.patch(
   updateLegalStatus
 );
 router.patch("/:id/close", requireCompanyPermission("sale-deals", "process", "propertySale"), closeDeal);
+router.post("/:id/pms-handoff", requireCompanyPermission("sale-deals", "process", "propertySale"), retryPmsHandoff);
 router.patch("/:id/cancel", requireCompanyPermission("sale-deals", "process", "propertySale"), cancelDeal);
 router.delete("/:id", requireCompanyPermission("sale-deals", "delete", "propertySale"), deleteDeal);
 // Deposit-only deals: the buyer pays the programme; the company confirms the deposit (no cash posting)

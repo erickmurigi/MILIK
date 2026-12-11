@@ -10,6 +10,7 @@ import SaleSettings from "../models/SaleSettings.js";
 import SaleProject from "../models/SaleProject.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleBuyer from "../models/SaleBuyer.js";
+import SaleDeal from "../models/SaleDeal.js";
 
 // Calls an Express-style controller `(req, res, next)` without an HTTP round trip — the same
 // idiom already used in production by invokeMeterReadingAction (controllers/propertyController/
@@ -49,9 +50,30 @@ const ensureUnitTypeRegistered = async (businessId, rawName) => {
   return name;
 };
 
-// Runs after closeDeal's GL posting has already succeeded — never throws into the caller;
-// closeDeal treats this as a best-effort side effect, same shape as its push-notification step.
+// Runs after closeDeal's GL posting has already succeeded. Never throws: the outcome is saved on the deal
+// (deal.pmsHandoff) and returned — { status: "linked" | "failed" | "skipped", message } — or null when
+// there was nothing to hand over (handoff off, project not linked to PMS, already linked). Safe to run
+// again (Retry on the deal): a unit already handed over is left alone.
 export const handlePmsHandoffOnDealClose = async ({ business, deal }) => {
+  let result;
+  try {
+    result = await runPmsHandoff({ business, deal });
+  } catch (err) {
+    result = { status: "failed", message: err?.message || "PMS handoff failed" };
+    await logAuditEvent({
+      req: { user: { isSystemAdmin: true, company: business }, body: {}, params: {} },
+      company: business, action: "deals.pmsHandoffFailed", category: "propertySale",
+      severity: "important", targetType: "SaleDeal", targetId: deal._id, targetName: deal.dealNumber,
+      message: `PMS handoff failed for deal ${deal.dealNumber}: ${result.message}`,
+    }).catch(() => {});
+  }
+  if (result) {
+    await SaleDeal.updateOne({ _id: deal._id, business }, { $set: { pmsHandoff: { ...result, at: new Date() } } }).catch(() => {});
+  }
+  return result;
+};
+
+const runPmsHandoff = async ({ business, deal }) => {
   const systemReq = { user: { isSystemAdmin: true, company: business }, body: {}, params: {} };
 
   const settings = await SaleSettings.findOne({ business }).select("pmsHandoffEnabled").lean();
@@ -65,7 +87,7 @@ export const handlePmsHandoffOnDealClose = async ({ business, deal }) => {
   if (!project?.pmsProperty) return; // not linked by an admin yet — nothing to do
 
   const property = await Property.findOne({ _id: project.pmsProperty, business }).select("_id").lean();
-  if (!property) return;
+  if (!property) return { status: "failed", message: "The PMS property this project is linked to no longer exists. Re-link the project, then retry." };
 
   const unitNumber = String(listing.unitNumber || "").trim();
   if (!unitNumber) {
@@ -74,7 +96,7 @@ export const handlePmsHandoffOnDealClose = async ({ business, deal }) => {
       severity: "important", targetType: "SaleDeal", targetId: deal._id, targetName: deal.dealNumber,
       message: `PMS handoff skipped for deal ${deal.dealNumber}: listing has no unit number`,
     }).catch(() => {});
-    return;
+    return { status: "skipped", message: "The unit has no unit number, so it couldn't be added to PMS. Add one to the listing, then retry." };
   }
 
   let unit = await Unit.findOne({
@@ -88,7 +110,7 @@ export const handlePmsHandoffOnDealClose = async ({ business, deal }) => {
       ...systemReq,
       body: { property: String(property._id), unitNumber, unitType, rent: 0, deposit: 0 },
     });
-    if (statusCode >= 400) throw new Error(payload?.message || "Failed to create PMS unit for handoff");
+    if (statusCode >= 400) throw new Error(`The unit couldn't be created in PMS: ${payload?.message || "unknown error"}`);
     unit = await Unit.findById(payload._id);
   } else if (!["vacant", "occupied"].includes(unit.status)) {
     await logAuditEvent({
@@ -96,12 +118,13 @@ export const handlePmsHandoffOnDealClose = async ({ business, deal }) => {
       severity: "important", targetType: "Unit", targetId: unit._id, targetName: unit.unitNumber,
       message: `PMS handoff skipped for deal ${deal.dealNumber}: unit ${unit.unitNumber} is ${unit.status}, not vacant`,
     }).catch(() => {});
-    return;
+    return { status: "skipped", message: `PMS unit ${unit.unitNumber} is ${unit.status}, not vacant, so the buyer wasn't added. Free the unit in PMS, then retry.` };
   }
 
   const buyer = await SaleBuyer.findOne({ _id: deal.buyer, business }).select("fullName phone email idNumber").lean();
-  if (!buyer) return;
+  if (!buyer) return { status: "failed", message: "The deal's buyer wasn't found." };
 
+  // createTenant reports a validation problem either as a 4xx response or by passing an error on
   const { statusCode, payload } = await invokeController(createTenant, {
     ...systemReq,
     body: {
@@ -115,8 +138,8 @@ export const handlePmsHandoffOnDealClose = async ({ business, deal }) => {
       idNumber: buyer.idNumber || "",
       moveInDate: deal.actualClosingDate || new Date(),
     },
-  });
-  if (statusCode >= 400) throw new Error(payload?.message || "Failed to create PMS tenant for handoff");
+  }).catch((err) => ({ statusCode: err?.status || 400, payload: { message: err?.message } }));
+  if (statusCode >= 400) throw new Error(`The buyer couldn't be added to PMS: ${payload?.message || "unknown error"}. Correct the buyer's details, then retry.`);
 
   const tenantId = payload?.data?._id;
 
@@ -140,4 +163,5 @@ export const handlePmsHandoffOnDealClose = async ({ business, deal }) => {
     message: `Linked deal ${deal.dealNumber} to PMS unit ${unit.unitNumber} and tenant ${tenantId}`,
     metadata: { unit: unit._id, tenant: tenantId },
   }).catch(() => {});
+  return { status: "linked", message: `Unit ${unit.unitNumber} added to PMS with the buyer as its occupant.` };
 };

@@ -36,6 +36,13 @@ const saleDealSchema = new mongoose.Schema(
     saleAgreementUrl: { type: String, trim: true, default: "" },
     titleTransferDate: { type: Date, default: null },
     handoverNotes: { type: String, trim: true, default: "" },
+    // Outcome of handing the sold unit over to PMS on close (when the project is linked to a PMS property):
+    // "linked", or "failed"/"skipped" with the reason, so a failure is shown on the deal and can be retried
+    pmsHandoff: {
+      status:  { type: String, enum: ["linked", "failed", "skipped", null], default: null },
+      message: { type: String, default: "" },
+      at:      { type: Date, default: null },
+    },
     stampDutyAmount: { type: Number, default: 0 },
     notes: { type: String, trim: true, default: "" },
     // Company-defined obligations beyond the purchase price (agreedPrice) — see

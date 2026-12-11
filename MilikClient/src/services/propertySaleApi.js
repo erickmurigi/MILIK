@@ -156,6 +156,7 @@ export const saleApi = {
   createDealFromOffer: async (offerId, payload) => unwrap(await adminRequests.post(`/sale/deals/from-offer/${offerId}`, payload)),
   updateDeal: async (id, payload) => unwrap(await adminRequests.put(`/sale/deals/${id}`, payload)),
   closeDeal: async (id, payload = {}) => unwrap(await adminRequests.patch(`/sale/deals/${id}/close`, payload)),
+  retryPmsHandoff: async (id) => unwrap(await adminRequests.post(`/sale/deals/${id}/pms-handoff`)),
   cancelDeal: async (id, payload = {}) => unwrap(await adminRequests.patch(`/sale/deals/${id}/cancel`, payload)),
   updateDealLegalStatus: async (id, payload) => unwrap(await adminRequests.patch(`/sale/deals/${id}/legal-status`, payload)),
   deleteDeal: async (id) => unwrap(await adminRequests.delete(`/sale/deals/${id}`)),

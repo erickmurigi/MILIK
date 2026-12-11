@@ -228,9 +228,29 @@ export const getSalesOverview = async (req, res, next) => {
         { $match: { business: bId, ...sc.offer, status: { $in: ["pending", "negotiating"] } } },
         { $group: { _id: null, count: { $sum: 1 }, value: { $sum: "$offerAmount" } } },
       ]),
+      // Payable = what is owed to agents now, the same figure as 2180 Commissions Payable: what has
+      // accrued (released tiers on a staged commission; the whole amount once a plain one is approved)
+      // less what has been paid out. Paid = what actually went out (partial payouts included).
       SaleCommission.aggregate([
-        { $match: { business: bId, ...sc.commission } },
-        { $group: { _id: "$status", amount: { $sum: "$commissionAmount" } } },
+        { $match: { business: bId, ...sc.commission, status: { $ne: "cancelled" } } },
+        { $project: {
+            // a commission marked paid before payouts were tracked has no paidOutAmount: it still owes nothing
+            paid: { $cond: [
+              { $eq: ["$status", "paid"] },
+              { $max: [{ $ifNull: ["$paidOutAmount", 0] }, { $ifNull: ["$commissionAmount", 0] }] },
+              { $ifNull: ["$paidOutAmount", 0] },
+            ] },
+            accrued: { $cond: [
+              { $gt: [{ $size: { $ifNull: ["$releaseSchedule", []] } }, 0] },
+              { $sum: { $map: { input: { $ifNull: ["$tierReleases", []] }, as: "t", in: { $ifNull: ["$$t.amount", 0] } } } },
+              { $cond: [{ $in: ["$status", ["approved", "paid"]] }, { $ifNull: ["$commissionAmount", 0] }, 0] },
+            ] },
+        } },
+        { $group: {
+            _id: null,
+            payable: { $sum: { $max: [{ $subtract: ["$accrued", "$paid"] }, 0] } },
+            paid: { $sum: "$paid" },
+        } },
       ]),
       // projects: every unit's project and status, and every live deal on a unit — read once and grouped
       // below (was a scan of every deal and payment per project)
@@ -329,7 +349,7 @@ export const getSalesOverview = async (req, res, next) => {
     const inv = Object.fromEntries(inventoryRows.map((r) => [r._id, { count: r.count, value: round2(r.value) }]));
     const deals = Object.fromEntries(dealTotals.map((r) => [r._id, { count: r.count, value: round2(r.value) }]));
     const it = instalmentTotals[0] || {};
-    const com = Object.fromEntries(commissionRows.map((r) => [r._id, round2(r.amount)]));
+    const com = commissionRows[0] || {};
     const firstYear = firstDeal?.dealDate ? Math.min(new Date(firstDeal.dealDate).getFullYear(), currentYear) : currentYear;
 
     res.status(200).json({
@@ -364,7 +384,7 @@ export const getSalesOverview = async (req, res, next) => {
       },
       offers: { count: offerTotals[0]?.count || 0, value: round2(offerTotals[0]?.value || 0) },
       commissions: {
-        payable: round2((com.pending || 0) + (com.approved || 0)),
+        payable: round2(com.payable || 0),
         paid: round2(com.paid || 0),
         agencyReceivable: round2(agencyReceivableRows[0]?.amount || 0),
         agencyReceivableCount: agencyReceivableRows[0]?.count || 0,

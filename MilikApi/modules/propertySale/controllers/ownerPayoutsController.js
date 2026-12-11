@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { agencyCommissionReservedByDeal } from "../services/agencyCommissionOutstanding.js";
 import { createError } from "../../../utils/error.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import SaleOwner from "../models/SaleOwner.js";
@@ -95,14 +96,19 @@ export const getAdvocateOwnerTrustSummary = async (req, res, next) => {
       ? await SaleDeal.find({ business, listing: { $in: listingIds }, ...dealScope }).select("_id dealNumber listing").lean()
       : [];
 
-    const balances = await dealAdvocateTrustBalances(business, deals.map((d) => d._id));
+    const dealIds = deals.map((d) => d._id);
+    const [balances, reservedByDeal] = await Promise.all([
+      dealAdvocateTrustBalances(business, dealIds),
+      agencyCommissionReservedByDeal(business, dealIds),
+    ]);
     const data = deals
       .map((d) => {
         const listing = listingById.get(String(d.listing));
         return {
           dealId: d._id, dealNumber: d.dealNumber,
           listingLabel: listing?.title || (listing?.unitNumber ? `Unit ${listing.unitNumber}` : d.dealNumber),
-          available: balances.get(String(d._id)).available,
+          // what can go to the owner: the agency's commission still to be paid over stays in trust
+          available: round2(balances.get(String(d._id)).available - (reservedByDeal.get(String(d._id)) || 0)),
         };
       })
       .filter((d) => d.available > 0.01);
@@ -220,7 +226,10 @@ export const createOwnerPayout = async (req, res, next) => {
           if (!dealById.has(id)) return next(createError(400, "One of the selected deals was not found"));
         }
 
-        const balanceByDeal = await dealAdvocateTrustBalances(business, dealIds);
+        const [balanceByDeal, reservedByDeal] = await Promise.all([
+          dealAdvocateTrustBalances(business, dealIds),
+          agencyCommissionReservedByDeal(business, dealIds),
+        ]);
 
         let allocatedTotal = 0;
         for (const a of rawAllocations) {
@@ -229,9 +238,10 @@ export const createOwnerPayout = async (req, res, next) => {
           if (!Number.isFinite(allocAmount) || allocAmount <= 0) {
             return next(createError(400, "Each allocation's amount must be a number greater than 0"));
           }
-          const avail = balanceByDeal.get(dealId).available;
+          const reserved = reservedByDeal.get(dealId) || 0;
+          const avail = round2(balanceByDeal.get(dealId).available - reserved);
           if (allocAmount > avail + 0.01) {
-            return next(createError(400, `Deal ${dealId}'s advocate trust balance is only KES ${avail.toLocaleString()} — cannot allocate KES ${allocAmount.toLocaleString()} to it.`));
+            return next(createError(400, `Deal ${dealId}'s advocate trust balance is only KES ${Math.max(avail, 0).toLocaleString()} for the owner${reserved > 0 ? ` (KES ${reserved.toLocaleString()} is the agency's commission still to be paid over)` : ""} — cannot allocate KES ${allocAmount.toLocaleString()} to it.`));
           }
           cleanAllocations.push({ deal: dealId, amount: allocAmount });
           allocatedTotal = round2(allocatedTotal + allocAmount);
@@ -245,9 +255,14 @@ export const createOwnerPayout = async (req, res, next) => {
         dealDoc = await SaleDeal.findOne({ _id: req.body.deal, business, ...dealScope }).select("_id").lean();
         if (!dealDoc) return next(createError(400, "Deal not found"));
 
-        const trust = await dealAdvocateTrustBalance(business, dealDoc._id);
-        if (totalClaim > trust.available + 0.01) {
-          return next(createError(400, `This deal's advocate trust balance is only KES ${trust.available.toLocaleString()} — cannot pay out KES ${totalClaim.toLocaleString()}${cgtAmount > 0 ? " (incl. CGT)" : ""}.`));
+        const [trust, reservedByDeal] = await Promise.all([
+          dealAdvocateTrustBalance(business, dealDoc._id),
+          agencyCommissionReservedByDeal(business, [dealDoc._id]),
+        ]);
+        const reserved = reservedByDeal.get(String(dealDoc._id)) || 0;
+        const ownerAvailable = round2(trust.available - reserved);
+        if (totalClaim > ownerAvailable + 0.01) {
+          return next(createError(400, `This deal's advocate trust balance is only KES ${Math.max(ownerAvailable, 0).toLocaleString()} for the owner${reserved > 0 ? ` (KES ${reserved.toLocaleString()} is the agency's commission still to be paid over)` : ""} — cannot pay out KES ${totalClaim.toLocaleString()}${cgtAmount > 0 ? " (incl. CGT)" : ""}.`));
         }
       }
 

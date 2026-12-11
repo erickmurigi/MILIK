@@ -19,6 +19,7 @@ import {
   reversePropertySaleCommissionTierRelease,
   reversePropertySaleCommissionPayout,
   postPropertySaleCommissionClawbackOnCancellation,
+  clawbackSplitOf,
   resolveWhtHandler,
 } from "../services/propertySaleAccountingService.js";
 import { round2 } from "../../../utils/math.js";
@@ -440,10 +441,11 @@ export const updateCommissionStatus = async (req, res, next) => {
       const cancelReason = `Commission ${oldCommission.commissionNumber} cancelled`;
       const paidOut = round2(Number(oldCommission.paidOutAmount || 0));
       try {
+        // one at a time (clawback last), so a failure can be undone by re-posting — see the catch
         if (oldCommission.releaseSchedule?.length) {
-          await Promise.all((oldCommission.tierReleases || []).map((tierRelease) =>
-            reversePropertySaleCommissionTierRelease({ businessId: business, commission: oldCommission, tierRelease, userId, reason: cancelReason })
-          ));
+          for (const tierRelease of oldCommission.tierReleases || []) {
+            await reversePropertySaleCommissionTierRelease({ businessId: business, commission: oldCommission, tierRelease, userId, reason: cancelReason });
+          }
         } else if (oldCommission.status === "approved" || oldCommission.status === "reversed") {
           // legacy lump accrual — a "pending" non-staged commission's accrual hasn't posted yet (it
           // posts lazily on manual approval, see the "approved" branch above), so there's nothing to
@@ -454,13 +456,24 @@ export const updateCommissionStatus = async (req, res, next) => {
           await postPropertySaleCommissionClawbackOnCancellation({ businessId: business, commission: oldCommission, amount: paidOut, userId, reason: cancelReason });
         }
       } catch (glErr) {
+        // re-post whatever was already reversed (each posting skips what is still on the books)
+        try {
+          if (oldCommission.releaseSchedule?.length) {
+            for (const tierRelease of oldCommission.tierReleases || []) {
+              await postPropertySaleCommissionTierRelease({ businessId: business, commission: oldCommission, tierRelease, userId });
+            }
+          } else if (oldCommission.status === "approved") {
+            await postPropertySaleCommissionAccrual({ businessId: business, commission: oldCommission, userId });
+          }
+        } catch { /* reported below */ }
         await SaleCommission.findByIdAndUpdate(req.params.id, { status: oldCommission.status, updatedBy: userId });
         return next(createError(422, `GL reversal failed: ${glErr.message}. Commission status not changed.`));
       }
       if (paidOut > 0) {
+        // the agent owes back what they received; WHT we withheld is reclaimed from KRA
         await SaleCommission.updateOne(
           { _id: oldCommission._id, business },
-          { clawbackReceivable: { amount: paidOut, createdAt: new Date(), settledAmount: 0, status: "outstanding" } }
+          { clawbackReceivable: { amount: clawbackSplitOf(oldCommission, paidOut).fromAgent, createdAt: new Date(), settledAmount: 0, status: "outstanding" } }
         );
       }
     }

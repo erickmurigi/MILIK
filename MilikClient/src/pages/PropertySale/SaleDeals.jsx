@@ -1199,12 +1199,28 @@ const SaleDeals = () => {
         payload.stampDutyAmount = Number(stampDutyAmount);
         if (stampDutyCashbook) payload.stampDutyCashbook = stampDutyCashbook;
       }
-      await saleApi.closeDeal(closingDeal._id, payload);
+      const closed = await saleApi.closeDeal(closingDeal._id, payload);
       await Promise.all([invalidate(), invalidateDeal(closingDeal._id)]);
       setClosingDeal(null);
       toast.success(`${T.saleDeal} closed`);
+      // closing never waits on PMS: if the unit couldn't be handed over, say so (the deal shows Retry)
+      if (closed?.pmsHandoff && closed.pmsHandoff.status !== "linked") toast.warning(`Not added to PMS: ${closed.pmsHandoff.message}`);
     } catch (err) {
       toast.error(err?.response?.data?.message || `Failed to close ${T.saleDeal.toLowerCase()}`);
+    } finally {
+      setActionKey("");
+    }
+  };
+
+  const handleRetryPmsHandoff = async (deal) => {
+    setActionKey(`pms-${deal._id}`);
+    try {
+      const { pmsHandoff } = await saleApi.retryPmsHandoff(deal._id);
+      await invalidateDeal(deal._id);
+      if (pmsHandoff?.status === "linked") toast.success(pmsHandoff.message);
+      else toast.warning(pmsHandoff?.message || "Still not added to PMS");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to add to PMS");
     } finally {
       setActionKey("");
     }
@@ -1731,6 +1747,23 @@ const SaleDeals = () => {
               {liveSelected.expectedClosingDate && <div><span className="text-slate-400">Expected Close: </span><span className="font-semibold text-slate-700">{fmtDate(liveSelected.expectedClosingDate)}</span></div>}
               {liveSelected.actualClosingDate && <div><span className="text-slate-400">Closed: </span><span className="font-semibold text-emerald-700">{fmtDate(liveSelected.actualClosingDate)}</span></div>}
               {liveSelected.titleTransferDate && <div><span className="text-slate-400">Title Transfer: </span><span className="font-semibold text-slate-700">{fmtDate(liveSelected.titleTransferDate)}</span></div>}
+            </div>
+          )}
+
+          {liveSelected.status === "closed" && ["failed", "skipped"].includes(liveSelected.pmsHandoff?.status) && (
+            <div className="flex-shrink-0 border-b border-slate-200 border-l-[3px] border-l-[#F85A00] bg-orange-50/60 px-4 py-2 text-[10px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-slate-900">Not added to PMS</span>
+                <button
+                  type="button"
+                  onClick={() => handleRetryPmsHandoff(liveSelected)}
+                  disabled={actionKey === `pms-${liveSelected._id}`}
+                  className="border border-[#F85A00] bg-white px-2 py-0.5 text-[10px] font-bold text-[#F85A00] hover:bg-orange-50 disabled:opacity-50"
+                >
+                  {actionKey === `pms-${liveSelected._id}` ? "Retrying…" : "Retry"}
+                </button>
+              </div>
+              <p className="mt-0.5 text-slate-600">{liveSelected.pmsHandoff.message}</p>
             </div>
           )}
 

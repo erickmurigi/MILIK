@@ -184,7 +184,8 @@ const setup = async () => {
 
     // WHT payable — withheld on commission payouts that still stand (a reversed commission undid its payouts)
     const whtEntry = await FinancialLedgerEntry.findOne({ business, "metadata.postingRole": "wht_payable" }).select("accountId").lean();
-    const whtSub = r2(commissions.filter((c) => c.status !== "reversed").reduce((s, c) => s + (c.payouts || []).reduce((t, p) => t + Number(p.whtAmount || 0), 0), 0));
+    const whtSub = r2(commissions.filter((c) => c.status !== "reversed" && c.status !== "cancelled") // a cancelled commission's WHT is reclaimed from KRA
+      .reduce((s, c) => s + (c.payouts || []).reduce((t, p) => t + Number(p.whtAmount || 0), 0), 0));
     expect.soft(whtSub, `${step}: WHT withheld vs WHT payable GL`).toBe(whtEntry ? r2(-(await glNet(whtEntry.accountId))) : 0);
 
     // 1314 / 1315 — Ledger Diagnostics' own Property Sales checks
@@ -486,9 +487,10 @@ describe("Property Sales — full-price sale, end to end, books checked after ev
     expect((await SaleListing.findById(listing._id).lean()).status).toBe("available");
     const cAfter = await SaleCommission.findById(commission._id).lean();
     expect(cAfter.status).toBe("cancelled");
-    expect(cAfter.clawbackReceivable).toMatchObject({ amount: 5_000, status: "outstanding" });
+    // the agent received 4,750 (5,000 less 250 WHT): that is what they owe back; the WHT is reclaimed from KRA
+    expect(cAfter.clawbackReceivable).toMatchObject({ amount: 4_750, status: "outstanding" });
     const b = await books("7. C cancelled");
     expect(b.commissionGl).toBe(0);
-    expect(await glByCode("1312")).toBe(5_000);
+    expect(await glByCode("1312")).toBe(4_750);
   });
 });

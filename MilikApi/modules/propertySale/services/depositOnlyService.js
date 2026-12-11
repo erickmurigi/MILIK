@@ -284,35 +284,45 @@ const parseMatching = (body) => {
   return { mode, requested };
 };
 
+// The payer's VAT rate on agency fees (0 when its terms charge none)
+const payerVatRate = (owner) => (owner?.commissionTerms?.vatApplies ? Number(owner.commissionTerms.vatRate ?? 16) : 0);
+
+// Withholding tax is charged on the fee before VAT. For a fee N with VAT v and WHT w (as fractions) the
+// payer owes N(1+v) and pays N(1+v-w), so from what was received R: N = R/(1+v-w), WHT = w·N.
+// With no VAT this is the plain "received is (100-w)% of the gross".
+export const whtOnReceipt = (received, whtPct, vatPct = 0) => {
+  const w = Number(whtPct || 0) / 100;
+  const v = Number(vatPct || 0) / 100;
+  if (!(w > 0) || !(received > 0)) return 0;
+  return round2((received / (1 + v - w)) * w);
+};
+
 export const createCommissionReceipt = async ({ business, body = {}, userId }) => {
   if (!mongoose.isValidObjectId(String(body.owner))) throw createError(400, "Choose who paid");
   const amountReceived = round2(Number(body.amountReceived));
   if (!(amountReceived > 0)) throw createError(400, "Enter the amount received");
-  // Tax withheld comes as a % of the gross (from Sale Settings / the payer, editable per receipt): what
-  // reached the bank is (100 - %) of the gross, so gross = received / (1 - %/100). An explicit whtAmount
-  // (older clients) is still accepted when no rate is sent.
   const hasRate = body.whtRate !== undefined && body.whtRate !== null && body.whtRate !== "";
   const whtRate = hasRate ? Number(body.whtRate) : 0;
   if (hasRate && (!Number.isFinite(whtRate) || whtRate < 0 || whtRate >= 100)) throw createError(400, "Tax withheld must be a percentage from 0 to below 100");
-  const whtAmount = hasRate
-    ? round2(amountReceived / (1 - whtRate / 100) - amountReceived)
-    : round2(Number(body.whtAmount || 0));
-  if (whtAmount < 0) throw createError(400, "Tax withheld can't be negative");
   const date = body.date ? new Date(body.date) : new Date();
   if (Number.isNaN(date.getTime())) throw createError(400, "Enter a valid payment date");
   if (!mongoose.isValidObjectId(String(body.cashbook))) throw createError(400, "Choose the cashbook the money went into");
 
   const [owner, cashbook] = await Promise.all([
-    SaleOwner.findOne({ _id: body.owner, business }).select("_id fullName").lean(),
+    SaleOwner.findOne({ _id: body.owner, business }).select("_id fullName commissionTerms").lean(),
     ChartOfAccount.findOne({ _id: body.cashbook, business, isPosting: { $ne: false }, isHeader: { $ne: true } }).select("_id").lean(),
   ]);
   if (!owner) throw createError(400, "Payer not found");
   if (!cashbook) throw createError(400, "Cashbook not found");
 
+  // Tax withheld is a % of the fee BEFORE VAT (from Sale Settings / the payer, editable per receipt). An
+  // explicit whtAmount (older clients) is still accepted when no rate is sent.
+  const whtAmount = hasRate ? whtOnReceipt(amountReceived, whtRate, payerVatRate(owner)) : round2(Number(body.whtAmount || 0));
+  if (whtAmount < 0) throw createError(400, "Tax withheld can't be negative");
   const grossAmount = round2(amountReceived + whtAmount);
   const receipt = new SaleCommissionReceipt({
     business, owner: owner._id, date, amountReceived, whtAmount, grossAmount, cashbook: cashbook._id,
-    whtRate: hasRate ? whtRate : grossAmount > 0 ? round2((whtAmount / grossAmount) * 100) : 0,
+    whtRate: hasRate ? whtRate : grossAmount > 0 ? round2((whtAmount / grossAmount) * 100) : 0, // with VAT, a % of the fee before VAT
     receiptNumber: await generateSequentialNumber(SaleCommissionReceipt, business, "CRC"),
     reference: String(body.reference ?? "").trim().slice(0, 120),
     notes: String(body.notes ?? "").trim().slice(0, 500),
@@ -383,7 +393,7 @@ export const voidCommissionReceipt = async ({ business, receiptId, reason, userI
 
 // ── Write-off ─────────────────────────────────────────────────────────────────
 
-export const writeOffCommission = async ({ business, commissionId, reason, userId }) => {
+export const writeOffCommission = async ({ business, commissionId, reason, userId, date = null }) => {
   if (!mongoose.isValidObjectId(String(commissionId))) throw createError(404, "Commission not found");
   if (!String(reason || "").trim()) throw createError(400, "Give a reason for writing this commission off");
   const commission = await SaleOwnerCommission.findOne({ _id: commissionId, business });
@@ -393,9 +403,15 @@ export const writeOffCommission = async ({ business, commissionId, reason, userI
   if (commission.collectionStatus === "written_off") throw createError(400, "This commission is already written off");
   const unpaid = commission.outstandingAmount;
   if (unpaid <= EPS) throw createError(400, "Nothing is left unpaid on this commission");
-  await postCommissionWriteOff({ businessId: business, ownerCommission: commission, amount: unpaid, userId, reason });
+  // the date it was decided the payer won't pay (defaults to today); never in the future or before it was earned
+  const writeOffDate = date ? new Date(date) : new Date();
+  if (Number.isNaN(writeOffDate.getTime())) throw createError(400, "Enter a valid write-off date");
+  if (writeOffDate.getTime() > Date.now() + 60_000) throw createError(400, "The write-off date can't be in the future");
+  const earnedAt = commission.tierReleases[0]?.accruedAt;
+  if (earnedAt && writeOffDate < new Date(new Date(earnedAt).setHours(0, 0, 0, 0))) throw createError(400, "The write-off date can't be before the commission was earned");
+  await postCommissionWriteOff({ businessId: business, ownerCommission: commission, amount: unpaid, userId, reason, date: writeOffDate });
   commission.writtenOffAmount = unpaid;
-  commission.writeOff = { at: new Date(), by: userId, reason: String(reason).trim().slice(0, 300) };
+  commission.writeOff = { at: writeOffDate, by: userId, reason: String(reason).trim().slice(0, 300) };
   commission.collectionStatus = "written_off";
   commission.updatedBy = userId;
   await commission.save();

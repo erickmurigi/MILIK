@@ -152,12 +152,12 @@ describe("A. deposit-only lifecycle keeps the books whole", { timeout: 240000 },
     expect(s.profit).toBe(80_000);
 
     // 5. receipt from the programme: 41,760 to the bank at 10% WHT → 46,400 gross (oldest first: deal 1)
-    const r1 = await call(createReceipt, { body: { owner: String(programme._id), date: "2026-11-20", amountReceived: 41_760, whtRate: 10, cashbook: String(cash._id), matchMode: "oldest" } });
-    expect(r1.payload).toMatchObject({ grossAmount: 46_400, whtAmount: 4_640, unallocatedAmount: 0 });
+    const r1 = await call(createReceipt, { body: { owner: String(programme._id), date: "2026-11-20", amountReceived: 42_400, whtRate: 10, cashbook: String(cash._id), matchMode: "oldest" } });
+    expect(r1.payload).toMatchObject({ grossAmount: 46_400, whtAmount: 4_000, unallocatedAmount: 0 });
     expect(await commissionOf(d1)).toMatchObject({ receivedAmount: 46_400, collectionStatus: "paid" });
     s = await books("receipt with WHT");
-    expect(s.gl["1100"]).toBe(41_760);
-    expect(s.gl["1316"]).toBe(4_640);
+    expect(s.gl["1100"]).toBe(42_400); // WHT is 10% of the 40,000 fee before VAT
+    expect(s.gl["1316"]).toBe(4_000);
     expect(s.gl["1315"]).toBe(46_400);
 
     // 6. part-payment on deal 2, then the rest is written off
@@ -168,8 +168,10 @@ describe("A. deposit-only lifecycle keeps the books whole", { timeout: 240000 },
     expect(await commissionOf(d2)).toMatchObject({ writtenOffAmount: 36_400, collectionStatus: "written_off" });
     s = await books("write-off");
     expect(s.gl["1315"]).toBe(0);
-    expect(s.gl["5330"]).toBe(36_400);
-    expect(s.profit).toBe(80_000 - 36_400);
+    // of the 36,400 written off, the VAT in it (36,400 × 6,400 / 46,400) is held as relief to claim, not expensed
+    expect(s.gl["1317"]).toBe(5_020.69);
+    expect(s.gl["5330"]).toBe(31_379.31);
+    expect(s.profit).toBe(80_000 - 31_379.31);
     const receivable = await call(commissionReceivableReport, { query: {} });
     expect(receivable.payload.totals.net ?? receivable.payload.totals.outstanding).toBe(s.gl["1315"]);
 
@@ -184,7 +186,7 @@ describe("A. deposit-only lifecycle keeps the books whole", { timeout: 240000 },
     expect((await commissionOf(d3)).status).toBe("cancelled");
     s = await books("deal 3 cancelled");
     expect(s.gl["1315"]).toBe(0);
-    expect(s.profit).toBe(80_000 - 36_400);
+    expect(s.profit).toBe(80_000 - 31_379.31);
 
     // 8. deal 4 is half-way (one live + one voided confirmation); deal 5 is cancelled with a partial deposit
     const d4 = await newDeal();

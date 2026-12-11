@@ -340,11 +340,11 @@ const SaleAgencyCommissions = () => {
     }
   };
 
-  const handleWriteOff = async (reason) => {
+  const handleWriteOff = async (reason, date) => {
     if (!writingOff) return;
     setWriteOffSaving(true);
     try {
-      await saleApi.writeOffOwnerCommission(writingOff._id, { reason });
+      await saleApi.writeOffOwnerCommission(writingOff._id, { reason, date });
       await Promise.all([
         invalidate(),
         queryClient.invalidateQueries({ queryKey: ["deal-detail-owner-commission"] }),
@@ -549,6 +549,7 @@ const SaleAgencyCommissions = () => {
           title={`Won't Be Paid — ${writingOff.commissionNumber}`}
           message={`Write off the ${fmtKES(commissionOutstanding(writingOff))} the ${T.saleOwner.toLowerCase()} still owes on this commission. Use this only when the programme will not pay it.`}
           confirmText="Write Off"
+          dateLabel="Write-off date"
           placeholder="e.g. programme rejected the claim"
           saving={writeOffSaving}
           onClose={() => setWritingOff(null)}

@@ -181,7 +181,7 @@ export const writeOffOwnerCommission = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const commission = await writeOffCommission({ business, commissionId: req.params.id, reason: req.body?.reason, userId });
+    const commission = await writeOffCommission({ business, commissionId: req.params.id, reason: req.body?.reason, date: req.body?.date || null, userId });
     logAuditEvent({
       req, company: business, actor: { id: userId }, action: "sale_owner_commissions.write_off", category: "propertySale",
       severity: "critical", targetType: "SaleOwnerCommission", targetId: commission._id, targetName: commission.commissionNumber,

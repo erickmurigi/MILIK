@@ -23,6 +23,7 @@ import {
   reversePropertySaleOwnerCommissionTierRelease,
   postPropertySaleOwnerCommissionTierRelease,
   postPropertySaleCommissionClawbackOnCancellation,
+  clawbackSplitOf,
   transferDepositToRevenue,
   forfeitDepositIncome,
   postStampDutyEntry,
@@ -751,13 +752,8 @@ export const closeDeal = async (req, res, next) => {
     }
     await SaleCommission.updateMany({ business, deal: deal._id, status: "pending" }, { status: "approved" });
 
-    handlePmsHandoffOnDealClose({ business, deal }).catch((handoffErr) => {
-      logAuditEvent({
-        req, company: business, action: "deals.pmsHandoffFailed", category: "propertySale",
-        severity: "important", targetType: "SaleDeal", targetId: deal._id, targetName: deal.dealNumber,
-        message: `PMS handoff failed for deal ${deal.dealNumber}: ${handoffErr.message}`,
-      }).catch(() => {});
-    });
+    // Awaited so the close can say if the PMS handover failed; it never throws and never undoes the close.
+    const pmsHandoff = await handlePmsHandoffOnDealClose({ business, deal }).catch(() => null);
 
     if (deal.agent) {
       SaleAgent.findById(deal.agent).select("userId").lean()
@@ -781,7 +777,23 @@ export const closeDeal = async (req, res, next) => {
       metadata: { agreedPrice: deal.agreedPrice, stampDutyAmount: deal.stampDutyAmount || 0 },
     });
 
-    res.status(200).json({ ...deal.toObject(), totalPaid, balance: 0 });
+    res.status(200).json({ ...deal.toObject(), totalPaid, balance: 0, pmsHandoff: pmsHandoff ? { ...pmsHandoff, at: new Date() } : deal.pmsHandoff });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// POST /deals/:id/pms-handoff — try the PMS handover again on a closed deal (after fixing what it reported)
+export const retryPmsHandoff = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const advocateScope = req.saleAdvocateId ? await advocateProjectFilter(req, business, "listing") : {};
+    const deal = await SaleDeal.findOne({ _id: req.params.id, business, ...agentFilter(req), ...advocateScope }).lean();
+    if (!deal) return next(createError(404, "Deal not found"));
+    if (deal.status !== "closed") return next(createError(400, "Only a closed deal is handed over to PMS"));
+    const result = await handlePmsHandoffOnDealClose({ business, deal });
+    if (!result) return next(createError(400, "Nothing to hand over: PMS handoff is off, the project isn't linked to a PMS property, or the unit is already in PMS"));
+    res.status(200).json({ pmsHandoff: { ...result, at: new Date() } });
   } catch (err) {
     next(err);
   }
@@ -916,7 +928,7 @@ export const cancelDeal = async (req, res, next) => {
       ...clawbackCommissions.map((commission) =>
         SaleCommission.updateOne(
           { _id: commission._id, business },
-          { clawbackReceivable: { amount: commission.paidOutAmount, createdAt: new Date(), settledAmount: 0, status: "outstanding" } }
+          { clawbackReceivable: { amount: clawbackSplitOf(commission).fromAgent, createdAt: new Date(), settledAmount: 0, status: "outstanding" } }
         )
       ),
     ]);

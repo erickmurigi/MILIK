@@ -79,6 +79,7 @@ const PS_ACCOUNT_TEMPLATES = {
   // income tax); 5330 = commission that will never be paid, written off.
   "1315": { name: "Agency Commission Receivable",      type: "asset",     group: "assets",      subGroup: "Current Assets" },
   "1316": { name: "WHT Recoverable — Agency Commission", type: "asset",   group: "assets",      subGroup: "Current Assets" },
+  "1317": { name: "VAT Bad-Debt Relief Claimable",     type: "asset",     group: "assets",      subGroup: "Current Assets" },
   "5330": { name: "Bad Debts — Agency Commission",     type: "expense",   group: "expenses",    subGroup: "Sale Costs" },
   // Shared control accounts for company-defined charge types beyond the purchase price (see
   // SaleSettings.saleChargeTypes) — one of these two per charge type's `treatment`, NOT a
@@ -919,7 +920,10 @@ export const postPropertySaleOwnerCommissionTierRelease = async ({ businessId, o
   // before any payment exists at all — there's nothing yet to check, and immediate-release's whole
   // defining behavior is recognizing eagerly regardless of payment status, so it keeps doing exactly
   // that rather than silently gaining a deferral it was never designed to have.
-  const isDeferred = Boolean(ownerCommission.releaseSchedule?.length) && (await dealAdvocateTrustBalance(businessId, ownerCommission.deal)).collected > 0;
+  // Deferred only while the advocate still holds enough of this deal's money in trust to pay it over.
+  // Money that came straight to the company (or trust already paid out to the owner) can never be
+  // handed over by the advocate, so deferring it would leave it stuck on 2186 with no way to recognise it.
+  const isDeferred = Boolean(ownerCommission.releaseSchedule?.length) && (await dealAdvocateTrustBalance(businessId, ownerCommission.deal)).available >= amount - 0.01;
   tierRelease.deferred = isDeferred;
 
   const sourceTransactionType = "property_sale_owner_commission_tier";
@@ -1043,7 +1047,14 @@ export const reverseCommissionReceipt = async ({ businessId, receipt, userId, re
   });
 
 // Commission that will never be paid:  Dr 5330 Bad Debts / Cr 1315 Receivable  [unpaid balance]
-export const postCommissionWriteOff = async ({ businessId, ownerCommission, amount, userId, reason }) => {
+// Writing off an agency commission the payer won't pay:
+//   Dr 5330 Bad debts                       [the unpaid fee, before VAT]
+//   Dr 1317 VAT Bad-Debt Relief Claimable    [the VAT in it]  — the output VAT stays owed until the relief
+//                                                                is claimed on a VAT return (Kenya: once the
+//                                                                debt is 3 years old); the claim is a journal
+//                                                                Dr Output VAT / Cr 1317
+//   Cr 1315 Agency Commission Receivable     [the unpaid amount]
+export const postCommissionWriteOff = async ({ businessId, ownerCommission, amount, userId, reason, date = new Date() }) => {
   const value = round2(Number(amount || 0));
   if (value <= 0) return;
   const sourceTransactionType = "property_sale_commission_write_off";
@@ -1053,11 +1064,14 @@ export const postCommissionWriteOff = async ({ businessId, ownerCommission, amou
     status: { $ne: "reversed" }, category: { $ne: "REVERSAL" },
   });
   if (existing > 0) return;
-  const [badDebtAcc, receivableAcc] = await Promise.all([
+  const receivable = Number(ownerCommission.receivableAmount || 0);
+  const vatPart = receivable > 0 ? round2((value * Number(ownerCommission.vatAmount || 0)) / receivable) : 0;
+  const [badDebtAcc, receivableAcc, reliefAcc] = await Promise.all([
     resolvePSAccount(businessId, "5330"),
     resolvePSAccount(businessId, "1315"),
+    vatPart > 0 ? resolvePSAccount(businessId, "1317") : null,
   ]);
-  const now = new Date();
+  const now = date;
   const { start, end } = dayRange(now);
   const ref = ownerCommission.commissionNumber || sourceTransactionId;
   const msg = `Agency commission written off — ${ref}${reason ? `: ${reason}` : ""}`;
@@ -1068,20 +1082,49 @@ export const postCommissionWriteOff = async ({ businessId, ownerCommission, amou
     dimensions: dealDimensions(ownerCommission),
   };
   await postEntries([
-    { ...base, accountId: badDebtAcc._id,    direction: "debit",  amount: value, notes: msg },
+    { ...base, accountId: badDebtAcc._id,    direction: "debit",  amount: round2(value - vatPart), notes: msg },
+    ...(vatPart > 0 ? [{ ...base, accountId: reliefAcc._id, direction: "debit", amount: vatPart, notes: `VAT in written-off commission, relief to claim — ${ref}` }] : []),
     { ...base, accountId: receivableAcc._id, direction: "credit", amount: value, notes: msg },
   ]);
-  await syncAccountBalances(businessId, [badDebtAcc._id, receivableAcc._id]);
+  await syncAccountBalances(businessId, [badDebtAcc._id, receivableAcc._id, reliefAcc?._id].filter(Boolean));
 };
 
-export const reversePropertySaleOwnerCommissionTierRelease = async ({ businessId, ownerCommission, tierRelease, userId, reason }) =>
-  reverseEntriesFor({
-    businessId,
-    sourceTransactionType: "property_sale_owner_commission_tier",
-    sourceTransactionId: `${ownerCommission._id}:tier:${tierRelease._id}`,
-    userId,
-    reason: reason || `Owner commission tier reversed — ${ownerCommission.commissionNumber || ownerCommission._id}`,
+export const reversePropertySaleOwnerCommissionTierRelease = async ({ businessId, ownerCommission, tierRelease, userId, reason }) => {
+  const sourceTransactionId = `${ownerCommission._id}:tier:${tierRelease._id}`;
+  const why = reason || `Owner commission tier reversed — ${ownerCommission.commissionNumber || ownerCommission._id}`;
+  // a deferred tier later recognised without a trust payout (recognizeDeferredAgencyTier) is undone first
+  await reverseEntriesFor({ businessId, sourceTransactionType: "property_sale_agency_commission_recognized", sourceTransactionId, userId, reason: why });
+  await reverseEntriesFor({ businessId, sourceTransactionType: "property_sale_owner_commission_tier", sourceTransactionId, userId, reason: why });
+};
+
+// A deferred agency-commission tier the advocate can no longer pay over (the deal's trust money was paid
+// out elsewhere, or the money came straight to the company): recognise it from money the company already
+// holds — Dr 2186 / Cr 4430, no cash moves. The caller sets tierRelease.deferred = false and saves.
+export const recognizeDeferredAgencyTier = async ({ businessId, ownerCommission, tierRelease, userId, date = new Date() }) => {
+  const amount = round2(Number(tierRelease.amount || 0));
+  if (amount <= 0) return;
+  const sourceTransactionType = "property_sale_agency_commission_recognized";
+  const sourceTransactionId = `${ownerCommission._id}:tier:${tierRelease._id}`;
+  const existing = await FinancialLedgerEntry.countDocuments({
+    business: businessId, sourceTransactionType, sourceTransactionId,
+    status: { $ne: "reversed" }, category: { $ne: "REVERSAL" },
   });
+  if (existing > 0) return;
+  const [deferredAcc, incomeAcc] = await Promise.all([resolvePSAccount(businessId, "2186"), resolvePSAccount(businessId, "4430")]);
+  const { start, end } = dayRange(date);
+  const ref = ownerCommission.commissionNumber || String(ownerCommission._id);
+  const base = {
+    business: businessId, sourceTransactionType, sourceTransactionId,
+    transactionDate: date, statementPeriodStart: start, statementPeriodEnd: end, journalGroupId: new mongoose.Types.ObjectId(),
+    category: "PROPERTY_SALE_AGENCY_COMMISSION_RECOGNIZED", createdBy: userId, allowUnscoped: true,
+    dimensions: dealDimensions(ownerCommission),
+  };
+  await postEntries([
+    { ...base, accountId: deferredAcc._id, direction: "debit",  amount, notes: `Agency commission payable cleared — not held in trust — ${ref}` },
+    { ...base, accountId: incomeAcc._id,   direction: "credit", amount, notes: `Commission income recognised — ${ref}` },
+  ]);
+  await syncAccountBalances(businessId, [deferredAcc._id, incomeAcc._id]);
+};
 
 // ─── Agency commission payout — the one event that finally recognizes deferred commission income ────
 //
@@ -1203,6 +1246,19 @@ export const postPropertySaleCommissionClawbackReceivable = async ({ businessId,
 // for paidOutAmount only — bringing 2180 back to zero and standing up the receivable to recover the cash
 // that physically left and can't be un-sent. Deliberately does NOT touch Expense (the full reversal above
 // already zeroed it out correctly on its own).
+// What a cancelled commission's agent must hand back: what they actually received. The WHT we withheld
+// and remit ourselves (posted to WHT payable at payout) is reclaimed from KRA instead, not from the agent;
+// WHT an advocate remitted under their own registration never touched our books, so it stays with the agent.
+export const clawbackSplitOf = (commission, amount = commission?.paidOutAmount) => {
+  const total = round2(Number(amount || 0));
+  const whtOurs = round2((commission?.payouts || [])
+    .filter((p) => !(p.source === "advocate_trust" && p.whtHandledBy === "advocate"))
+    .reduce((sum, p) => sum + Number(p.whtAmount || 0), 0));
+  const wht = Math.min(whtOurs, total);
+  return { total, wht, fromAgent: round2(total - wht) };
+};
+
+// Dr 1312 [what the agent received] + Dr WHT payable [WHT we withheld] / Cr 2180 [the gross paid out]
 export const postPropertySaleCommissionClawbackOnCancellation = async ({ businessId, commission, amount, userId, reason }) => {
   const clawbackAmount = round2(Number(amount || 0));
   if (clawbackAmount <= 0) return;
@@ -1218,9 +1274,11 @@ export const postPropertySaleCommissionClawbackOnCancellation = async ({ busines
 
   const { start, end } = dayRange(new Date());
   const journalGroupId = new mongoose.Types.ObjectId();
-  const [receivableAcc, payableAcc] = await Promise.all([
+  const { wht, fromAgent } = clawbackSplitOf(commission, clawbackAmount);
+  const [receivableAcc, payableAcc, whtAcc] = await Promise.all([
     resolvePSAccount(businessId, "1312"),
     resolvePSAccount(businessId, "2180"),
+    wht > 0 ? resolveWhtPayableAccount({ businessId }) : null,
   ]);
   const ref = commission.commissionNumber || String(commission._id);
   const msg = reason || `Commission clawed back — deal cancelled after payout — ${ref}`;
@@ -1233,10 +1291,11 @@ export const postPropertySaleCommissionClawbackOnCancellation = async ({ busines
   };
 
   await postEntries([
-    { ...base, accountId: receivableAcc._id, direction: "debit",  amount: clawbackAmount, notes: msg },
+    ...(fromAgent > 0 ? [{ ...base, accountId: receivableAcc._id, direction: "debit", amount: fromAgent, notes: msg }] : []),
+    ...(wht > 0 ? [{ ...base, accountId: whtAcc._id, direction: "debit", amount: wht, notes: `WHT on cancelled commission, reclaimed from KRA — ${ref}` }] : []),
     { ...base, accountId: payableAcc._id,    direction: "credit", amount: clawbackAmount, notes: msg },
   ]);
-  await syncAccountBalances(businessId, [receivableAcc._id, payableAcc._id]);
+  await syncAccountBalances(businessId, [receivableAcc._id, payableAcc._id, whtAcc?._id].filter(Boolean));
 };
 
 // ─── Advocate recharge remittance — direct cash settlement of 1313 Owner Expense Recoverable ────────

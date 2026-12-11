@@ -28,11 +28,14 @@ export function CollectionStatusChip({ status }) {
 }
 
 // In-page "why?" dialog — a required reason before a destructive action (no window.prompt).
-export function ReasonModal({ title, message, confirmText = "Confirm", placeholder = "Reason", saving, onClose, onConfirm }) {
+// `dateLabel` adds a date (default today, never in the future), passed as onConfirm's second argument
+export function ReasonModal({ title, message, confirmText = "Confirm", placeholder = "Reason", saving, onClose, onConfirm, dateLabel = "" }) {
   const [reason, setReason] = useState("");
+  const [date, setDate] = useState(todayISO());
   const submit = () => {
     if (!reason.trim()) return toast.warning("A reason is required");
-    onConfirm(reason.trim());
+    if (dateLabel && !date) return toast.warning(`Enter the ${dateLabel.toLowerCase()}`);
+    onConfirm(reason.trim(), dateLabel ? date : undefined);
   };
   return (
     <Modal
@@ -49,6 +52,12 @@ export function ReasonModal({ title, message, confirmText = "Confirm", placehold
       }
     >
       {message && <div className="mb-3 text-xs text-slate-600">{message}</div>}
+      {dateLabel && (
+        <div className="mb-2">
+          <label className={labelClass}>{dateLabel}<Required /></label>
+          <input type="date" max={todayISO()} value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} />
+        </div>
+      )}
       <label className={labelClass}>Reason<Required /></label>
       <textarea
         rows={3}

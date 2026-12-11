@@ -43,6 +43,9 @@ const saleOwnerCommissionSchema = new mongoose.Schema(
       // for a tier recognized immediately (the deal's proceeds were already in the company's own
       // cashbook, so there's nothing for an advocate to hand over).
       deferred: { type: Boolean, default: false },
+      // set when a deferred tier was recognised from money the company already holds, because the
+      // advocate's trust could no longer pay it over (recognizeDeferredAgencyTier)
+      recognizedAt: { type: Date, default: null },
     }],
     // ── Deposit-only deals: the commission is a RECEIVABLE from the owner (the programme), not a deduction
     // from owner money the company holds. Earned once the deal's deposit is complete (one 100% tier, posted

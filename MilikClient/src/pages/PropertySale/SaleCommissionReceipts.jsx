@@ -241,14 +241,16 @@ function RecordPaymentModal({ biz, owners, ownerOptions, cashbookOptions, initia
   // Default tax withheld %: the payer's own rate (Owners → Commission terms), else the company rate set in
   // Operational Settings → Commission Release. Typing a different % overrides it for this receipt only.
   const { data: saleSettings } = useQuery({ queryKey: ["sale-settings", biz], queryFn: () => saleApi.getSettings(), enabled: !!biz, staleTime: 5 * 60_000 });
-  const payerRate = owners.find((o) => o._id === form.owner)?.commissionTerms?.whtRate;
+  const payerTerms = owners.find((o) => o._id === form.owner)?.commissionTerms;
+  const payerRate = payerTerms?.whtRate;
+  const payerVat = payerTerms?.vatApplies ? Number(payerTerms.vatRate ?? 16) : 0;
   const defaultPct = payerRate != null ? Number(payerRate) : Number(saleSettings?.commissionReceiptDefaults?.whtRate ?? 0);
   const defaultSource = payerRate != null ? "payer's rate" : "company rate";
   const whtPct = whtPctInput ?? String(defaultPct);
   const pct = Math.min(Math.max(num(whtPct), 0), 99.99);
   const received = num(form.amountReceived);
-  // what reached the bank is (100 - %) of the gross
-  const whtAmount = pct > 0 && received > 0 ? round2(received / (1 - pct / 100) - received) : 0;
+  // tax withheld is a % of the fee before VAT: received = fee × (1 + VAT − WHT), same as the server
+  const whtAmount = pct > 0 && received > 0 ? round2((received / (1 + payerVat / 100 - pct / 100)) * (pct / 100)) : 0;
   const gross = round2(received + whtAmount);
 
   const submit = async () => {
