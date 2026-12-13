@@ -5,6 +5,7 @@ import { toObjectId } from "../../utils/db.js";
 import { resolveBusinessId, currentUserId } from "../../utils/requestContext.js";
 import { createError } from "../../utils/error.js";
 import { round2 } from "../../utils/math.js";
+import { dayStart, dayEnd } from "../../utils/fiscalPeriods.js";
 
 // Same status set every other GL report uses (financialReports.js, ledgerDiagnostics.js):
 // a reversal flips the original entry to "reversed" (keeping its original amount) and posts
@@ -27,8 +28,9 @@ const monthsInPeriod = (periodStart, periodEnd) => {
 const computeActuals = async (businessId, accountIds, periodStart, periodEnd) => {
   if (!accountIds.length) return new Map();
 
-  const end = new Date(periodEnd);
-  end.setHours(23, 59, 59, 999);
+  // whole Kenya days, as every other report: a stored "2026-01-01" is 03:00 EAT, which missed entries at 00:00
+  const start = dayStart(periodStart);
+  const end = dayEnd(periodEnd);
 
   // aggregate() does not auto-cast strings → ObjectId the way find() does — must cast explicitly.
   const businessOid = toObjectId(businessId);
@@ -39,7 +41,7 @@ const computeActuals = async (businessId, accountIds, periodStart, periodEnd) =>
         business:  businessOid,
         accountId: { $in: accountIds },
         status:    { $in: REPORT_LEDGER_STATUSES },
-        transactionDate: { $gte: new Date(periodStart), $lte: end },
+        transactionDate: { $gte: start, $lte: end },
       },
     },
     {
@@ -63,8 +65,9 @@ const computeActuals = async (businessId, accountIds, periodStart, periodEnd) =>
 const computeMonthlyActuals = async (businessId, accountIds, periodStart, periodEnd) => {
   if (!accountIds.length) return new Map();
 
-  const end = new Date(periodEnd);
-  end.setHours(23, 59, 59, 999);
+  // whole Kenya days, as every other report: a stored "2026-01-01" is 03:00 EAT, which missed entries at 00:00
+  const start = dayStart(periodStart);
+  const end = dayEnd(periodEnd);
   const businessOid = toObjectId(businessId);
 
   const results = await FinancialLedgerEntry.aggregate([
@@ -73,12 +76,12 @@ const computeMonthlyActuals = async (businessId, accountIds, periodStart, period
         business:  businessOid,
         accountId: { $in: accountIds },
         status:    { $in: REPORT_LEDGER_STATUSES },
-        transactionDate: { $gte: new Date(periodStart), $lte: end },
+        transactionDate: { $gte: start, $lte: end },
       },
     },
     {
       $group: {
-        _id: { accountId: "$accountId", month: { $dateToString: { format: "%Y-%m", date: "$transactionDate" } } },
+        _id: { accountId: "$accountId", month: { $dateToString: { format: "%Y-%m", date: "$transactionDate", timezone: "+03:00" } } },
         debit:  { $sum: { $cond: [{ $eq: ["$direction", "debit"]  }, { $ifNull: ["$amount", 0] }, 0] } },
         credit: { $sum: { $cond: [{ $eq: ["$direction", "credit"] }, { $ifNull: ["$amount", 0] }, 0] } },
       },

@@ -38,12 +38,21 @@ const aggregateWhtForPeriod = async (businessId, accountId, periodStart, periodE
         transactionDate: { $gte: periodStart, $lte: periodEnd },
       },
     },
-    { $group: { _id: "$direction", total: { $sum: "$amount" } } },
+    { $group: { _id: { direction: "$direction", reversal: { $gt: ["$reversalOf", null] } }, total: { $sum: "$amount" } } },
   ]).allowDiskUse(true);
 
-  const result = { credit: 0, debit: 0 };
-  rows.forEach((r) => { result[r._id] = round2(r.total); });
-  return result;
+  // A reversal leg undoes its original, so it nets against the side the original sat on (a reversed
+  // WHT deduction lowers "collected", a voided remittance lowers "remitted") instead of inflating the
+  // opposite side. The balance due is unchanged; only the collected/remitted split is now true.
+  const sums = { credit: 0, debit: 0, reversalCredit: 0, reversalDebit: 0 };
+  rows.forEach((r) => {
+    const key = r._id.reversal ? (r._id.direction === "credit" ? "reversalCredit" : "reversalDebit") : r._id.direction;
+    sums[key] = round2(sums[key] + r.total);
+  });
+  return {
+    credit: round2(sums.credit - sums.reversalDebit),
+    debit:  round2(sums.debit - sums.reversalCredit),
+  };
 };
 
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -204,6 +213,14 @@ export const remitWht = async (req, res, next) => {
     if (!whtAccount)      return next(createError(500, "WHT Payable account (2141) not found. Ensure chart of accounts is seeded."));
 
     const alreadyRemitted = round2(priorRemittances.reduce((s, r) => s + Number(r.amountRemitted || 0), 0));
+
+    // Never remit more WHT than the books say is owed (all periods to date): an over-remittance
+    // would push WHT Payable into a debit balance that no return can explain.
+    const owedToDate = await aggregateWhtForPeriod(businessId, whtAccount._id, new Date(0), new Date(8640000000000000));
+    const totalOwed  = round2(owedToDate.credit - owedToDate.debit);
+    if (amount > totalOwed + 0.01) {
+      return next(createError(400, `Amount exceeds the WHT owed. WHT Payable stands at KES ${totalOwed.toLocaleString("en-KE", { minimumFractionDigits: 2 })}.`));
+    }
     const periodLabel     = new Date(Number(year), Number(month) - 1, 1).toLocaleString("en-KE", { month: "long", year: "numeric" });
 
     let touchedAccountIds = [];

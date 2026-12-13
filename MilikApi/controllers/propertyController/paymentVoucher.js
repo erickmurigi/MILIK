@@ -1238,6 +1238,9 @@ const ensureVoucherAccrualPosting = async ({ voucher, actorUserId, statementDate
       const leg = await postEntry({
         ...accrualBase,
         property: group.property,
+        // each leg posts its own group's share: postEntry takes the posted figure from `amount`, so the
+        // voucher total in accrualBase must never reach a leg (it did, unbalancing multi-account vouchers)
+        amount: group.amount,
         direction: "debit",
         debit: group.amount,
         credit: 0,
@@ -1264,6 +1267,7 @@ const ensureVoucherAccrualPosting = async ({ voucher, actorUserId, statementDate
     for (const group of payableGroups) {
       const leg = await postEntry({
         ...accrualBase,
+        amount: group.amount,
         direction: "credit",
         debit: 0,
         credit: group.amount,
@@ -1587,6 +1591,12 @@ export const createPaymentVoucher = async (req, res, next) => {
       saleOwnerId: input.saleOwner || null,
       saleProjectId: input.saleProject || null,
     });
+
+    // A voucher raised from a requisition pays that requisition's vendor unless another is picked:
+    // without it the vendor's payable (posted on the requisition) was never cleared when paid.
+    if (!(input.serviceProvider && isValidObjectId(input.serviceProvider)) && sourceRequisition?.serviceProvider) {
+      input.serviceProvider = String(sourceRequisition.serviceProvider);
+    }
 
     const whtAmt = Math.max(0, Math.round(Number(input.whtAmount || 0) * 100) / 100);
     const payeeBank = await resolvePayeeBank({
@@ -2004,6 +2014,11 @@ const updatePaymentVoucherHandler = async (req, res, next) => {
     payload.landlord = accountingContext.landlordId || null;
     payload.sourceRequisition = sourceRequisition?._id || existing.sourceRequisition || null;
     payload.sourceInvoice = sourceInvoice?._id || existing.sourceInvoice || null;
+    const effectiveProvider = Object.prototype.hasOwnProperty.call(payload, "serviceProvider") ? payload.serviceProvider : existing.serviceProvider;
+    if (!effectiveProvider && sourceRequisition?.serviceProvider) {
+      payload.serviceProvider = sourceRequisition.serviceProvider;
+      payload.payeeName = "";
+    }
     payload.saleOwner = saleOwnerContext.saleOwnerId || null;
     payload.saleProject = saleOwnerContext.saleProjectId || null;
 

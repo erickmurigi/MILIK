@@ -2184,7 +2184,9 @@ export const getAPAgingReport = async (req, res, next) => {
     const [vouchers, vendorAging] = await Promise.all([
       PaymentVoucher.find({
         business: businessId,
-        status: { $in: ["draft", "approved"] },
+        // approved only: a draft has posted nothing, so it is not yet owed and would push the aging
+        // total above the AP control balance it must agree with
+        status: "approved",
         serviceProvider: null,
       })
         .populate("property", "propertyName")
@@ -2389,11 +2391,14 @@ export const getFinancialRatios = async (req, res, next) => {
     const asOfDate = normalizeDate(req.query.asOfDate, true);
 
     const [company, accounts] = await Promise.all([
-      Company.findById(businessId).select("companyMode").lean(),
+      Company.findById(businessId).select("fiscalStartMonth companyMode").lean(),
       ChartOfAccount.find({ business: businessId }).select("code name type subGroup").lean(),
     ]);
     const rules = await getProfitRules(businessId, company);
-    const ledgerMap = await buildLedgerMap({ businessId, asOfDate, rules, accounts });
+    // Profit ratios read this fiscal year only, as the Income Statement does; equity still takes
+    // every year's profit (retained earnings), as the Balance Sheet does.
+    const fiscalYear = fiscalYearOf(asOfDate, fiscalStartMonthIndex(company));
+    const ledgerMap = await buildLedgerMap({ businessId, asOfDate, splitAt: fiscalYear.startDate, rules, accounts });
 
     // Matched by exact sub-group name (see accountingClassificationService.js's SUBGROUP_OPTIONS_BY_TYPE
     // for the canonical list) — not a loose "contains the word current" substring check, which silently
@@ -2405,7 +2410,7 @@ export const getFinancialRatios = async (req, res, next) => {
     let currentAssets = 0, nonCurrentAssets = 0;
     let currentLiabilities = 0, nonCurrentLiabilities = 0;
     let totalEquity = 0, totalIncome = 0, totalExpenses = 0;
-    let totalRevenue = 0, costOfRevenue = 0, dueToLandlords = 0;
+    let totalRevenue = 0, costOfRevenue = 0, dueToLandlords = 0, lifetimeProfit = 0;
 
     for (const acc of accounts) {
       const totals = ledgerMap.get(String(acc._id));
@@ -2413,6 +2418,7 @@ export const getFinancialRatios = async (req, res, next) => {
       const isPnl = acc.type === "income" || acc.type === "expense";
       const own = isPnl && !rules.selfManaging ? totals.own : totals;
       const net = own.debit - own.credit;
+      const yearNet = own.year.debit - own.year.credit;
       // Landlords' money is a debt, as on the Balance Sheet
       if (!rules.selfManaging && isPassThroughAccount(acc)) { dueToLandlords -= net; continue; }
       if (isPnl) dueToLandlords += (totals.credit - totals.debit) + net;
@@ -2432,11 +2438,13 @@ export const getFinancialRatios = async (req, res, next) => {
         // none of them are literally named "Revenue" or "Sales", so a substring check against those
         // words matched nothing and left totalRevenue at 0 for every real company, which made Gross
         // Margin and Net Margin show "N/A" even when the company clearly had income.
-        totalIncome -= net;
-        totalRevenue -= net;
+        totalIncome -= yearNet;
+        totalRevenue -= yearNet;
+        lifetimeProfit -= net;
       } else if (acc.type === "expense") {
-        totalExpenses += net;
-        if (sg.includes("cost") || sg.includes("cogs")) costOfRevenue += net;
+        totalExpenses += yearNet;
+        if (sg.includes("cost") || sg.includes("cogs")) costOfRevenue += yearNet;
+        lifetimeProfit -= net;
       }
     }
 
@@ -2450,7 +2458,7 @@ export const getFinancialRatios = async (req, res, next) => {
     // so real equity-type accounts alone understate (often to ~0) what Equity actually is. Without
     // this, Debt-to-Equity shows "N/A" for most real companies even though the Balance Sheet — the
     // authoritative statement — reports a real, non-zero Total Equity for the exact same company.
-    totalEquity += netIncome;
+    totalEquity += lifetimeProfit;
 
     const ratios = {
       currentRatio: currentLiabilities > 0 ? +(currentAssets / currentLiabilities).toFixed(2) : null,

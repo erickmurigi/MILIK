@@ -6,8 +6,15 @@ import ChartOfAccount from "../../models/ChartOfAccount.js";
 import { callController } from "../../test/callController.js";
 import { createTestChartOfAccounts, createTestCompany, createTestUser } from "../../test/factories.js";
 
-const getCashbookAccount = async (businessId) =>
-  ChartOfAccount.findOne({ business: businessId, code: "1100" }).lean();
+const getCashbookAccount = async (businessId) => {
+  // WHT owed to remit: remitWht refuses to pay over more than WHT Payable holds
+  const wht = await ChartOfAccount.findOne({ business: businessId, code: "2141" }).lean();
+  await FinancialLedgerEntry.collection.insertOne({
+    business: businessId, accountId: wht._id, direction: "credit", amount: 50000, debit: 0, credit: 50000,
+    status: "approved", transactionDate: new Date(2026, 0, 10), sourceTransactionType: "test_seed", sourceTransactionId: "seed",
+  });
+  return ChartOfAccount.findOne({ business: businessId, code: "1100" }).lean();
+};
 
 describe("remitWht — GL posting atomicity", () => {
   it("posts Dr WHT Payable 2141 / Cr Cashbook and creates the remittance record", async () => {

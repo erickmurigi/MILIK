@@ -65,7 +65,7 @@ const normalizeDate = (value, edge = "start") => {
 
 const isTruthy = (value) => ["1", "true", "yes", "on"].includes(String(value || "").trim().toLowerCase());
 
-const buildLedgerActivityMatch = ({ business, accountId, start, end, direction, sourceTransactionType, property, includeReversed = false }) => {
+const buildLedgerActivityMatch = ({ business, accountId, start, end, direction, sourceTransactionType, property, includeReversed = false, reversedLater = [] }) => {
   const match = {
     business: toObjectId(business),
     accountId: toObjectId(accountId),
@@ -75,6 +75,12 @@ const buildLedgerActivityMatch = ({ business, accountId, start, end, direction, 
   if (!includeReversed) {
     match.reversalOf = null;
     match.category = { $ne: "REVERSAL" };
+    // an entry reversed only after the end date was still in force on it, as the trial balance says
+    if (reversedLater.length) {
+      const { status, reversalOf, category } = match;
+      delete match.status; delete match.reversalOf; delete match.category;
+      match.$or = [{ status, reversalOf, category }, { _id: { $in: reversedLater } }];
+    }
   }
 
   if (direction === "debit" || direction === "credit") {
@@ -235,9 +241,15 @@ router.get("/:id/activity", verifyUser, requireCompanyModule(GL_ACCESS_MODULES),
     const skip = (page - 1) * limit;
     const directionFilter = direction === "debit" || direction === "credit" ? direction : null;
 
+    const reversedLater = !shouldIncludeReversed && end
+      ? (await FinancialLedgerEntry.find({
+          business: toObjectId(business), accountId: toObjectId(id), reversalOf: { $ne: null }, transactionDate: { $gt: end },
+        }).select("reversalOf").lean()).map((r) => r.reversalOf)
+      : [];
+
     // everything up to the end date, so one pass yields both the opening and the period
-    const scopeMatch = buildLedgerActivityMatch({ business, accountId: id, start: null, end, direction: null, sourceTransactionType, property, includeReversed: shouldIncludeReversed });
-    const periodMatch = buildLedgerActivityMatch({ business, accountId: id, start, end, direction: null, sourceTransactionType, property, includeReversed: shouldIncludeReversed });
+    const scopeMatch = buildLedgerActivityMatch({ business, accountId: id, start: null, end, direction: null, sourceTransactionType, property, includeReversed: shouldIncludeReversed, reversedLater });
+    const periodMatch = buildLedgerActivityMatch({ business, accountId: id, start, end, direction: null, sourceTransactionType, property, includeReversed: shouldIncludeReversed, reversedLater });
     const rowMatch = directionFilter ? { ...periodMatch, direction: directionFilter } : periodMatch;
     const inPeriod = start ? { $gte: ["$transactionDate", start] } : true;
     const isShown = directionFilter ? { $and: [inPeriod, { $eq: ["$direction", directionFilter] }] } : inPeriod;

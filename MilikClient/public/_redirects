@@ -1,2 +1,9 @@
 /privacy-policy /privacy-policy.html 200
+/home / 301
+/demo /contact 301
+/property-management /products/property-management 301
+/car-wash /products/car-wash-management 301
+/human-resources /products/hr-payroll 301
+/inventory-pos /products/inventory-pos 301
+/property-sales /products/property-land-sales 301
 /* /index.html 200

@@ -576,7 +576,15 @@ export const updatePayment = async (req, res, next) => {
           userId,
           cashbookAccountId: old.cashbook || null,
         }).catch(() => {});
-        return next(createError(422, `GL re-posting failed: ${glErr.message}. Old GL has been restored.`));
+        // ...and the payment itself, so the record keeps agreeing with the books (a refused edit into a
+        // closed month used to keep its new date while its entries went back to the old one)
+        const restore = Object.fromEntries(Object.keys(updates).map((key) => [key, old[key] === undefined ? null : old[key]]));
+        await SalePayment.updateOne({ _id: old._id, business }, { $set: { ...restore, updatedBy: old.updatedBy ?? null } }).catch(() => {});
+        if (referenceChanged) {
+          await claimPaymentReference({ business, reference: old.reference, sourceModel: SOURCE_MODEL, sourceId: old._id }).catch(() => {});
+          await releasePaymentReference({ business, reference: newReference, sourceModel: SOURCE_MODEL, sourceId: old._id }).catch(() => {});
+        }
+        return next(createError(422, `GL re-posting failed: ${glErr.message}. The payment and its GL are unchanged.`));
       }
     }
 
