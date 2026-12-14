@@ -3,7 +3,6 @@ title: How to prepare a landlord statement landlords trust (with a worked exampl
 description: What a monthly landlord statement must show, how to work out the management fee, VAT and deductions, a full worked example, and the mistakes that make landlords doubt the figures.
 date: 2026-12-13
 product: property-management
-draft: true
 ---
 
 For a property manager, the monthly landlord statement is the product. The landlord never sees your M-Pesa reconciliation, your arrears follow-ups or your repair negotiations. They see one document that answers three questions: **how much rent came in, what did you take out and why, and how much did I get?**

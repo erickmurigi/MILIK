@@ -3,7 +3,6 @@ title: Rental income tax (MRI) in Kenya: how to work it out, with examples
 description: Who pays Monthly Rental Income tax, the 7.5% rate, what counts as rent, worked examples with vacancies, arrears and agent commission, and the mistakes that cost landlords.
 date: 2026-12-13
 product: property-management
-draft: true
 ---
 
 If you own residential property in Kenya and collect rent, you very likely owe **Monthly Rental Income tax (MRI)** every month. It is one of the simplest taxes to calculate, and one of the easiest to get wrong, because of what landlords and property managers *assume* they can deduct.

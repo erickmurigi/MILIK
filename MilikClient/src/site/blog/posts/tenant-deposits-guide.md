@@ -3,7 +3,6 @@ title: Tenant deposits: how to hold, deduct and refund them properly
 description: Why a rent deposit is never the landlord's income, how to record it, what can fairly be deducted when a tenant leaves, worked refund examples, and the tax point most people miss.
 date: 2026-12-13
 product: property-management
-draft: true
 ---
 
 Deposits cause more disputes between tenants, landlords and property managers than almost anything else. The tenant remembers paying it. The landlord sometimes treats it as rent received in advance. The manager is stuck in the middle when the tenant moves out and asks for it back.
