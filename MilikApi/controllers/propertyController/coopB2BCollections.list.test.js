@@ -39,4 +39,18 @@ describe("listCoopCollections company scope", () => {
     expect(result.statusCode).toBe(200);
     expect(result.payload.data.map((r) => r.transactionReferenceCode)).toEqual(["COOP-OWN-1"]);
   });
+
+  it("doesn't pass the account code or validated account name off as the payer", async () => {
+    const company = await createTestCompany();
+    await CoopCollection.create({
+      business: company._id, transactionReferenceCode: "COOP-PAYER-1", amount: 1, transactionDate: new Date(),
+      documentReferenceNumber: "TT0005", payerName: "TT0005", accountName: "AGNES WAIRIMU",
+      rawPayload: { header: { connectionPassword: "s3cret" }, request: { AccountName: "AGNES WAIRIMU" } },
+    });
+    const result = await callController(listCoopCollections, { query: {}, user: { company: company._id } });
+    const [row] = result.payload.data;
+    expect(row.payerName).toBe("");
+    expect(row.accountName).toBe("AGNES WAIRIMU");
+    expect(row.rawPayload.header.connectionPassword).toBe("[hidden]");
+  });
 });

@@ -354,7 +354,7 @@ export default function CoopCollections() {
         {item.tenantCode && <span className="ml-1.5 font-mono text-[10px] text-slate-400">↳ {item.tenantCode}</span>}
       </td>
       <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums">{formatMoney(item.amount)}</td>
-      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-700">{item.payerName || <span className="font-normal italic text-slate-400">—</span>}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-700">{item.payerName || <span className="font-normal italic text-slate-400" title="Co-op Bank doesn't send who paid — only the account it was paid to">—</span>}</td>
       <td className="px-3 py-1.5 border-r border-gray-100">
         {item.tenant ? (
           <>

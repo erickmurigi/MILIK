@@ -17,6 +17,14 @@ import { resolveBusinessId } from "../../utils/requestContext.js";
 const isValidObjectId = (v)  => mongoose.Types.ObjectId.isValid(String(v || ""));
 const normalizeText  = (v)   => String(v  || "").trim();
 const normalizeUpper = (v)   => normalizeText(v).toUpperCase();
+
+// See payerName in the advice handler: a value that only echoes the account code or the
+// validated account name isn't the payer.
+const coopPayerName = (request = {}, docRef = "") => {
+  const info = normalizeText(request.AdditionalInfo);
+  const echoes = [docRef, request.AccountNumber, request.AccountName].map(normalizeUpper);
+  return info && !echoes.includes(normalizeUpper(info)) ? info : "";
+};
 const safeLower      = (v)   => normalizeText(v).toLowerCase();
 const escapeRegExp   = (v)   => String(v || "").replace(/[|\\{}()\[\]^$+*?.]/g, "\\$&");
 
@@ -303,8 +311,10 @@ export const handleCoopAdvise = async (req, res, next) => {
       bankCode:                normalizeText(request.BankCode),
       branchCode:              normalizeText(request.BranchCode),
       paymentMode:             normalizeText(request.PaymentMode),
-      // Co-op puts the account code in AdditionalInfo; AccountName carries the name.
-      payerName:               normalizeText(request.AccountName || (normalizeUpper(request.AdditionalInfo) !== normalizeUpper(docRef) ? request.AdditionalInfo : "")),
+      // Co-op doesn't send who paid: AccountName (and sometimes AdditionalInfo) is the tenant name
+      // Milik itself returned at validation, and AdditionalInfo otherwise repeats the account code.
+      // Neither is the payer, so only a value that is neither is kept.
+      payerName:               coopPayerName(request, docRef),
       accountNumber:           normalizeText(request.AccountNumber || docRef),
       accountName:             normalizeText(request.AccountName),
       matchingStatus,
@@ -338,17 +348,13 @@ export const handleCoopAdvise = async (req, res, next) => {
 };
 
 // What the browser gets: bank credentials masked (Co-op sends header.connectionPassword on every
-// notification), and for rows stored before the payer fix, the account name instead of the code.
+// notification). Rows stored before the payer fix carry the account code as "payer" — blanked.
 const toClientRow = (row) => {
   if (!row) return row;
   const plain = typeof row.toObject === "function" ? row.toObject() : row;
-  const codeAsPayer = plain.payerName && [plain.documentReferenceNumber, plain.tenantCode, plain.accountNumber]
-    .some((ref) => ref && String(ref).toUpperCase() === String(plain.payerName).toUpperCase());
-  return {
-    ...plain,
-    payerName: codeAsPayer && plain.accountName ? plain.accountName : plain.payerName,
-    rawPayload: redactSecrets(plain.rawPayload),
-  };
+  const echoed = [plain.documentReferenceNumber, plain.tenantCode, plain.accountNumber, plain.accountName]
+    .some((v) => v && String(v).trim().toUpperCase() === String(plain.payerName || "").trim().toUpperCase());
+  return { ...plain, payerName: echoed ? "" : plain.payerName, rawPayload: redactSecrets(plain.rawPayload) };
 };
 
 // ─── Management (authenticated) ──────────────────────────────────────────────
