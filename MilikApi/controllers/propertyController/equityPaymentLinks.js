@@ -10,6 +10,7 @@ import { createAutoReceipt } from "./rentPayment.js";
 import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
+import { redactSecrets } from "../../utils/redactSecrets.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 import { getRawEquityB2BConfigs } from "../../utils/companyModules.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
@@ -163,10 +164,10 @@ export const createEquityPaymentLink = async (req, res, next) => {
       payerEmail:       normalizeText(tenant.email),
       expiryDate:       expiry,
       status:           "sent",
-      rawCreateResponse: jengaResponse,
+      rawCreateResponse: redactSecrets(jengaResponse),
     });
 
-    return res.json({ success: true, data: stored });
+    return res.json({ success: true, data: { ...stored.toObject(), rawCreateResponse: undefined } });
   } catch (err) {
     next(err);
   }
@@ -211,7 +212,7 @@ export const handleEquityIpn = async (req, res, next) => {
     }
 
     const txStatus = normalizeText(body?.transaction?.status).toUpperCase();
-    link.rawIpnPayload = body;
+    link.rawIpnPayload = redactSecrets(body);
 
     if (txStatus !== "SUCCESS") {
       link.status = "failed";
@@ -337,6 +338,7 @@ export const listEquityPaymentLinks = async (req, res, next) => {
         { $group: { _id: "$status", count: { $sum: 1 }, totalAmount: { $sum: "$amount" } } },
       ]),
       EquityPaymentLink.find(filters)
+        .select("-rawIpnPayload -rawCreateResponse") // bank payloads stay server-side; the page doesn't use them
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)

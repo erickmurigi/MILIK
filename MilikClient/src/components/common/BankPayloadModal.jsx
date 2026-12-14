@@ -2,6 +2,9 @@ import React, { useMemo } from "react";
 import { FaTimes } from "react-icons/fa";
 import { fmtDateTime } from "../../utils/dates";
 
+// Second line of defence — the server already masks these before storing/sending.
+const SECRET_KEY = /password|passwd|passphrase|secret|token|api[-_]?key|signature|credential|authori[sz]ation|^pin$/i;
+
 // Flattens the bank's notification into "path → value" rows so support can see exactly what the
 // bank sent (e.g. which field carries the payer's name) without reading raw JSON.
 const flatten = (value, prefix = "", out = []) => {
@@ -9,7 +12,11 @@ const flatten = (value, prefix = "", out = []) => {
   if (Array.isArray(value)) {
     value.forEach((v, i) => flatten(v, `${prefix}[${i}]`, out));
   } else if (typeof value === "object") {
-    Object.entries(value).forEach(([k, v]) => flatten(v, prefix ? `${prefix}.${k}` : k, out));
+    Object.entries(value).forEach(([k, v]) => {
+      const path = prefix ? `${prefix}.${k}` : k;
+      if (SECRET_KEY.test(k)) out.push([path, "[hidden]"]);
+      else flatten(v, path, out);
+    });
   } else {
     out.push([prefix, String(value)]);
   }

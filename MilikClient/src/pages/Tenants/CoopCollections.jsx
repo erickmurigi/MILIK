@@ -7,7 +7,13 @@ import {
   FaReceipt, FaUser, FaTrash, FaInfoCircle,
 } from "react-icons/fa";
 import { useConfirm } from "../../context/ConfirmContext";
-import { todayISO, fmtDateTime } from "../../utils/dates";
+import { todayISO, fmtDate, fmtDateTime } from "../../utils/dates";
+
+// Banks that send only a date (Co-op: "2026-12-14T00:00:00") would otherwise show a fake 00:00.
+const fmtWhen = (d) => {
+  const t = new Date(d);
+  return !Number.isNaN(t.getTime()) && t.getHours() === 0 && t.getMinutes() === 0 ? fmtDate(d) : fmtDateTime(d);
+};
 import { formatMoney } from "../../utils/money";
 import StatusBadge from "../../components/common/StatusBadge";
 import Spinner from "../../components/common/Spinner";
@@ -341,7 +347,7 @@ export default function CoopCollections() {
   // Row cells; navigate (stable) opens the linked receipt.
   const renderCoopRow = useCallback((item) => (
     <>
-      <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-[10px] text-slate-500">{fmtDateTime(item.paymentDate || item.transactionDate)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-[10px] text-slate-500">{fmtWhen(item.paymentDate || item.transactionDate)}</td>
       <td className="px-3 py-1.5 border-r border-gray-100 font-mono text-[11px] text-slate-700">{item.transactionReferenceCode || "—"}</td>
       <td className="px-3 py-1.5 border-r border-gray-100">
         <span className="font-bold text-slate-900">{item.documentReferenceNumber || "—"}</span>

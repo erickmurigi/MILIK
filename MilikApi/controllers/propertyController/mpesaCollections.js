@@ -13,6 +13,7 @@ import { autoMatchClientMpesaCollection } from "../../modules/clients/services/c
 import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
+import { redactSecrets } from "../../utils/redactSecrets.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { autoMatchAllowed } from "../../services/collectionReceiptLink.js";
@@ -224,7 +225,7 @@ const extractCallbackFields = (payload = {}) => {
     transType: normalizeText(top.TransType || top.TransactionType || top.BusinessShortCode || body?.MerchantRequestID || ""),
     transTimeRaw,
     transactionDate: parseDateFromText(transTimeRaw),
-    rawPayload: payload,
+    rawPayload: redactSecrets(payload),
   };
 };
 

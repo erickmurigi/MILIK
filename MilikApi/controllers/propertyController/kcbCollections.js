@@ -8,6 +8,7 @@ import { createAutoReceipt } from "./rentPayment.js";
 import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
+import { redactSecrets } from "../../utils/redactSecrets.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 import { getRawKcbB2BConfigs } from "../../utils/companyModules.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
@@ -219,7 +220,7 @@ export const handleKcbIpn = async (req, res, next) => {
       creditAccountIdentifier: normalizeText(body.creditAccountIdentifier),
       matchingStatus,
       tenant:                  tenant?._id || null,
-      rawPayload:              body,
+      rawPayload:              redactSecrets(body),
     });
 
     // Auto-post straight to a Receipt when the tenant was identified — mirrors Co-op/M-Pesa's
@@ -234,6 +235,13 @@ export const handleKcbIpn = async (req, res, next) => {
     console.error("KCB IPN error:", err);
     return res.json(buildResponse(normalizeText(req.body?.transactionReference), 1, "Internal error"));
   }
+};
+
+// What the browser gets: any credential-looking field in the bank's payload masked.
+const toClientRow = (row) => {
+  if (!row) return row;
+  const plain = typeof row.toObject === "function" ? row.toObject() : row;
+  return { ...plain, rawPayload: redactSecrets(plain.rawPayload) };
 };
 
 // ─── Management (authenticated) ──────────────────────────────────────────────
@@ -298,7 +306,7 @@ export const listKcbCollections = async (req, res, next) => {
 
     return res.json({
       success: true,
-      data:    rows,
+      data:    rows.map(toClientRow),
       summary,
       total,
       page,
@@ -343,7 +351,7 @@ export const assignTenantToKcbCollection = async (req, res, next) => {
     }
 
     const updated = await populateQuery(KcbCollection.findById(collection._id)).lean();
-    return res.json({ success: true, data: updated });
+    return res.json({ success: true, data: toClientRow(updated) });
   } catch (err) {
     next(err);
   }
@@ -360,7 +368,7 @@ export const ignoreKcbCollection = async (req, res, next) => {
     }
     collection.matchingStatus = "ignored";
     await collection.save();
-    return res.json({ success: true, data: collection });
+    return res.json({ success: true, data: toClientRow(collection) });
   } catch (err) {
     next(err);
   }
@@ -379,7 +387,7 @@ export const unignoreKcbCollection = async (req, res, next) => {
 
     collection.matchingStatus = tenant ? "matched_tenant" : "unmatched";
     await collection.save();
-    return res.json({ success: true, data: collection });
+    return res.json({ success: true, data: toClientRow(collection) });
   } catch (err) {
     next(err);
   }

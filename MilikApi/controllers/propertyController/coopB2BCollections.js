@@ -8,6 +8,7 @@ import { createAutoReceipt } from "./rentPayment.js";
 import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
+import { redactSecrets } from "../../utils/redactSecrets.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 import { decryptStoredSecret } from "../../utils/smtpMailer.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
@@ -302,12 +303,13 @@ export const handleCoopAdvise = async (req, res, next) => {
       bankCode:                normalizeText(request.BankCode),
       branchCode:              normalizeText(request.BranchCode),
       paymentMode:             normalizeText(request.PaymentMode),
-      payerName:               normalizeText(request.AdditionalInfo || request.AccountName),
+      // Co-op puts the account code in AdditionalInfo; AccountName carries the name.
+      payerName:               normalizeText(request.AccountName || (normalizeUpper(request.AdditionalInfo) !== normalizeUpper(docRef) ? request.AdditionalInfo : "")),
       accountNumber:           normalizeText(request.AccountNumber || docRef),
       accountName:             normalizeText(request.AccountName),
       matchingStatus,
       tenant:                  tenant?._id || null,
-      rawPayload:              req.body,
+      rawPayload:              redactSecrets(req.body),
     });
 
     // Auto-post straight to a Receipt when the tenant was identified — mirrors M-Pesa's
@@ -333,6 +335,20 @@ export const handleCoopAdvise = async (req, res, next) => {
     console.error("Co-op B2B advice error:", err);
     return res.json(buildResponse(messageID, "999", "Internal error"));
   }
+};
+
+// What the browser gets: bank credentials masked (Co-op sends header.connectionPassword on every
+// notification), and for rows stored before the payer fix, the account name instead of the code.
+const toClientRow = (row) => {
+  if (!row) return row;
+  const plain = typeof row.toObject === "function" ? row.toObject() : row;
+  const codeAsPayer = plain.payerName && [plain.documentReferenceNumber, plain.tenantCode, plain.accountNumber]
+    .some((ref) => ref && String(ref).toUpperCase() === String(plain.payerName).toUpperCase());
+  return {
+    ...plain,
+    payerName: codeAsPayer && plain.accountName ? plain.accountName : plain.payerName,
+    rawPayload: redactSecrets(plain.rawPayload),
+  };
 };
 
 // ─── Management (authenticated) ──────────────────────────────────────────────
@@ -404,7 +420,7 @@ export const listCoopCollections = async (req, res, next) => {
 
     return res.json({
       success: true,
-      data:    rows,
+      data:    rows.map(toClientRow),
       summary,
       total,
       page,
@@ -452,7 +468,7 @@ export const assignTenantToCoopCollection = async (req, res, next) => {
     }
 
     const updated = await populateQuery(CoopCollection.findById(collection._id)).lean();
-    return res.json({ success: true, data: updated });
+    return res.json({ success: true, data: toClientRow(updated) });
   } catch (err) {
     next(err);
   }
@@ -469,7 +485,7 @@ export const ignoreCoopCollection = async (req, res, next) => {
     }
     collection.matchingStatus = "ignored";
     await collection.save();
-    return res.json({ success: true, data: collection });
+    return res.json({ success: true, data: toClientRow(collection) });
   } catch (err) {
     next(err);
   }
@@ -488,7 +504,7 @@ export const unignoreCoopCollection = async (req, res, next) => {
 
     collection.matchingStatus = tenant ? "matched_tenant" : "unmatched";
     await collection.save();
-    return res.json({ success: true, data: collection });
+    return res.json({ success: true, data: toClientRow(collection) });
   } catch (err) {
     next(err);
   }
