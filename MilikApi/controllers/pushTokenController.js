@@ -1,5 +1,6 @@
 import PushToken from "../models/PushToken.js";
 import { createError } from "../utils/error.js";
+import { sendTestPush } from "../utils/pushNotify.js";
 
 export const registerPushToken = async (req, res, next) => {
   try {
@@ -28,6 +29,16 @@ export const unregisterPushToken = async (req, res, next) => {
     if (!token) return next(createError(400, "token is required"));
     await PushToken.deleteOne({ token });
     res.status(200).json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const testPush = async (req, res, next) => {
+  try {
+    const userId = req.user?.id || req.user?._id;
+    if (!userId) return next(createError(401, "You are not authenticated!"));
+    res.status(200).json({ success: true, ...(await sendTestPush(userId)) });
   } catch (err) {
     next(err);
   }

@@ -1,5 +1,8 @@
 import { ReactNode, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Switch, Alert, ActivityIndicator, StatusBar } from 'react-native';
+import { View, Text, StyleSheet, Switch, Alert, ActivityIndicator, StatusBar, Pressable, Linking } from 'react-native';
+import api from '../../../services/api';
+import { registerForPushNotificationsAsync } from '../../../services/pushNotifications';
+import { apiError } from '../../../utils/pmsFormat';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { theme } from '../../../components/milik';
@@ -28,6 +31,7 @@ export default function SettingsScreen() {
   const [hardwareReady,    setHardwareReady]    = useState(false);
   const [lockEnabled,      setLockEnabled]       = useState(false);
   const [toggling,         setToggling]          = useState(false);
+  const [testing,          setTesting]           = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -56,6 +60,35 @@ export default function SettingsScreen() {
       setLockEnabled(next);
     } finally {
       setToggling(false);
+    }
+  };
+
+  // Registers this phone again (asking for permission if needed), then asks the server to send a
+  // test and report what Expo/Google said, so a broken setup can be pinned down in seconds.
+  const sendTest = async () => {
+    if (testing) return;
+    setTesting(true);
+    try {
+      const token = await registerForPushNotificationsAsync();
+      if (!token) {
+        Alert.alert(
+          'Notifications are off',
+          'Milik is not allowed to show notifications on this phone. Turn them on in the phone settings, then try again.',
+          [{ text: 'Cancel', style: 'cancel' }, { text: 'Open settings', onPress: () => Linking.openSettings() }],
+        );
+        return;
+      }
+      const { data } = await api.post('/push/test');
+      if (data?.delivered > 0) {
+        Alert.alert('Test sent', 'A test notification was delivered to this phone. If you did not see it, check that Milik notifications are allowed and the phone is not on Do Not Disturb.');
+      } else {
+        const reason = (data?.errors || []).filter(Boolean).join(', ') || 'No delivery confirmation yet.';
+        Alert.alert('Not delivered', `${reason}\n\nPlease send this message to Milik support.`);
+      }
+    } catch (err) {
+      Alert.alert('Could not send test', apiError(err, 'The server could not send a test notification.'));
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -93,6 +126,20 @@ export default function SettingsScreen() {
               />
             )}
           </View>
+        </View>
+
+        <Text style={[styles.overline, { marginTop: space.md }]}>Notifications</Text>
+        <View style={styles.card}>
+          <Pressable style={styles.row} onPress={sendTest} disabled={testing} accessibilityRole="button">
+            <View style={styles.rowIcon}>
+              <Ionicons name="notifications-outline" size={17} color={theme.color.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>Send test notification</Text>
+              <Text style={styles.rowSub}>Check that payment alerts reach this phone</Text>
+            </View>
+            {testing ? <ActivityIndicator color={theme.color.primary} /> : <Ionicons name="chevron-forward" size={18} color={theme.color.textMuted} />}
+          </Pressable>
         </View>
       </View>
     </View>
