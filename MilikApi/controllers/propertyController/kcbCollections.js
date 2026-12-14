@@ -13,6 +13,7 @@ import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushN
 import { getRawKcbB2BConfigs } from "../../utils/companyModules.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
+import { resolveCollectionActor, manualAssignmentStamp, logCollectionAction } from "../../services/collectionAudit.js";
 
 const isValidObjectId = (v)  => mongoose.Types.ObjectId.isValid(String(v || ""));
 const normalizeText  = (v)   => String(v  || "").trim();
@@ -340,9 +341,13 @@ export const assignTenantToKcbCollection = async (req, res, next) => {
       ? await Tenant.findOne({ _id: tenantId, business: businessId }).select("name tenantCode phone unit business").lean()
       : null;
 
+    const actor = await resolveCollectionActor(req);
     collection.tenant         = tenant?._id  || null;
     collection.matchingStatus = tenant ? "matched_tenant" : "unmatched";
+    collection.metadata       = { ...(collection.metadata || {}), manualAssignment: manualAssignmentStamp(actor) };
+    collection.markModified("metadata");
     await collection.save();
+    await logCollectionAction({ req, business: businessId, channel: "KCB", action: tenant ? "assign" : "unassign", row: collection, reference: collection.transactionReference, tenant, actor });
 
     if (collection.matchingStatus === "matched_tenant") {
       const configCompany = await findCompanyByTill(collection.tillNumber);
@@ -368,6 +373,7 @@ export const ignoreKcbCollection = async (req, res, next) => {
     }
     collection.matchingStatus = "ignored";
     await collection.save();
+    await logCollectionAction({ req, business: businessId, channel: "KCB", action: "ignore", row: collection, reference: collection.transactionReference, actor: await resolveCollectionActor(req) });
     return res.json({ success: true, data: toClientRow(collection) });
   } catch (err) {
     next(err);
@@ -387,6 +393,7 @@ export const unignoreKcbCollection = async (req, res, next) => {
 
     collection.matchingStatus = tenant ? "matched_tenant" : "unmatched";
     await collection.save();
+    await logCollectionAction({ req, business: businessId, channel: "KCB", action: "restore", row: collection, reference: collection.transactionReference, actor: await resolveCollectionActor(req) });
     return res.json({ success: true, data: toClientRow(collection) });
   } catch (err) {
     next(err);

@@ -33,6 +33,7 @@ const ACTION_LABEL = {
 export default function BankPayloadModal({ title, row, onClose }) {
   const rows = useMemo(() => flatten(row?.rawPayload), [row]);
   const history = Array.isArray(row?.metadata?.releaseHistory) ? row.metadata.releaseHistory : [];
+  const manual = row?.metadata?.manualAssignment;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
@@ -43,6 +44,11 @@ export default function BankPayloadModal({ title, row, onClose }) {
         </div>
 
         <div className="overflow-y-auto">
+          {manual?.assignedByName && (
+            <p className="border-b border-slate-200 px-4 py-1.5 text-[11px] text-slate-700">
+              Assigned by hand by <strong>{manual.assignedByName}</strong>{manual.assignedAt ? <> · {fmtDateTime(manual.assignedAt)}</> : null}
+            </p>
+          )}
           {history.length > 0 && (
             <div className="border-b border-slate-200">
               <p className="bg-slate-50 px-4 py-1.5 text-[10px] font-black uppercase tracking-wide text-slate-500">Receipt history</p>

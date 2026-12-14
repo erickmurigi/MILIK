@@ -13,6 +13,7 @@ import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushN
 import { decryptStoredSecret } from "../../utils/smtpMailer.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
+import { resolveCollectionActor, manualAssignmentStamp, logCollectionAction } from "../../services/collectionAudit.js";
 
 const isValidObjectId = (v)  => mongoose.Types.ObjectId.isValid(String(v || ""));
 const normalizeText  = (v)   => String(v  || "").trim();
@@ -460,9 +461,13 @@ export const assignTenantToCoopCollection = async (req, res, next) => {
       ? await Tenant.findOne({ _id: tenantId, business: businessId }).select("name tenantCode phone unit business").lean()
       : null;
 
+    const actor = await resolveCollectionActor(req);
     collection.tenant         = tenant?._id  || null;
     collection.matchingStatus = tenant ? "matched_tenant" : "unmatched";
+    collection.metadata       = { ...(collection.metadata || {}), manualAssignment: manualAssignmentStamp(actor) };
+    collection.markModified("metadata");
     await collection.save();
+    await logCollectionAction({ req, business: businessId, channel: "Co-op", action: tenant ? "assign" : "unassign", row: collection, reference: collection.transactionReferenceCode, tenant, actor });
 
     // No receipt yet — attempt auto-receipt now that a tenant is known; if it fails the row
     // stays matched_tenant (tenant is stored) for a manual Record. Mirrors
@@ -491,6 +496,7 @@ export const ignoreCoopCollection = async (req, res, next) => {
     }
     collection.matchingStatus = "ignored";
     await collection.save();
+    await logCollectionAction({ req, business: businessId, channel: "Co-op", action: "ignore", row: collection, reference: collection.transactionReferenceCode, actor: await resolveCollectionActor(req) });
     return res.json({ success: true, data: toClientRow(collection) });
   } catch (err) {
     next(err);
@@ -510,6 +516,7 @@ export const unignoreCoopCollection = async (req, res, next) => {
 
     collection.matchingStatus = tenant ? "matched_tenant" : "unmatched";
     await collection.save();
+    await logCollectionAction({ req, business: businessId, channel: "Co-op", action: "restore", row: collection, reference: collection.transactionReferenceCode, actor: await resolveCollectionActor(req) });
     return res.json({ success: true, data: toClientRow(collection) });
   } catch (err) {
     next(err);

@@ -7,6 +7,11 @@
 // back to the tenant its account reference points at (usually the wrong one that caused the reversal).
 //
 // Cancelling the reversal links the row back, provided it is still open (not re-receipted meanwhile).
+//
+// ADDING A NEW BANK (ABSA, NCBA…): copy coopB2BCollections.js. Receipt only via createAutoReceipt,
+// add the model to COLLECTION_MODELS below and to createPayment's collectionId linking, use
+// services/collectionAudit.js on assign/ignore/restore, redactSecrets on stored payloads (and add
+// the model to scripts/scrubPaymentPayloadSecrets.js), resolveBusinessId for the business id.
 import MpesaCollection from "../models/MpesaCollection.js";
 import CoopCollection from "../models/CoopCollection.js";
 import KcbCollection from "../models/KcbCollection.js";

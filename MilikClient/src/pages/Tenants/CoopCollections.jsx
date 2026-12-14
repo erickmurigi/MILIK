@@ -363,6 +363,10 @@ export default function CoopCollections() {
             {item.tenant.unit?.unitNumber && (
               <span className="ml-1 text-[10px] text-slate-500">· {[item.tenant.unit.unitNumber, item.tenant.unit.property?.propertyName].filter(Boolean).join(", ")}</span>
             )}
+            {item.metadata?.manualAssignment?.assignedByName && (
+              <span title={`Assigned by hand${item.metadata.manualAssignment.assignedAt ? ` on ${new Date(item.metadata.manualAssignment.assignedAt).toLocaleString()}` : ""}`}
+                className="ml-1.5 border border-orange-300 bg-orange-50 px-1 py-px text-[9px] font-bold uppercase text-orange-700 whitespace-nowrap">✎ {item.metadata.manualAssignment.assignedByName}</span>
+            )}
           </>
         ) : <span className="italic text-[10px] text-slate-400">—</span>}
       </td>

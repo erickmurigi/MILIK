@@ -6,7 +6,6 @@ import MpesaCollection from "../../models/MpesaCollection.js";
 import RentPayment from "../../models/RentPayment.js";
 import Tenant from "../../models/Tenant.js";
 import { matchTenantIds, phoneSearchRegex } from "../../utils/listSearch.js";
-import User from "../../models/User.js";
 import { getRawMpesaPaybillConfigs, getPrimaryMpesaPaybillConfig } from "../../utils/companyModules.js";
 import { createAutoReceipt } from "./rentPayment.js";
 import { autoMatchClientMpesaCollection } from "../../modules/clients/services/clientMpesaMatchService.js";
@@ -16,6 +15,7 @@ import { round2 } from "../../utils/math.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
+import { resolveCollectionActor, manualAssignmentStamp, logCollectionAction } from "../../services/collectionAudit.js";
 import { autoMatchAllowed } from "../../services/collectionReceiptLink.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 
@@ -1131,30 +1131,17 @@ export const assignTenantToCollection = async (req, res, next) => {
     const matchedReceipt = await findReceiptMatch({ businessId, transactionCode: row.transactionCode, amount: row.amount });
     const nextStatus = deriveMatchingStatus({ tenant, matchedReceipt });
 
-    // Resolve assigning user's display name
-    let assignedByName = "Unknown";
-    const actorId = req.user?.id || req.user?._id;
-    if (req.user?.isSystemAdmin || req.user?.superAdminAccess) {
-      assignedByName = "MILIK ADMIN";
-    } else if (actorId) {
-      const actorUser = await User.findById(actorId).select("surname otherNames profile").lean().catch(() => null);
-      if (actorUser) {
-        assignedByName = [actorUser.otherNames, actorUser.surname].filter(Boolean).join(" ") || actorUser.profile || "User";
-      }
-    }
+    const actor = await resolveCollectionActor(req);
 
     await MpesaCollection.findByIdAndUpdate(row._id, {
       $set: {
         tenant: tenant._id,
         matchingStatus: nextStatus,
         matchedReceipt: matchedReceipt?._id || null,
-        "metadata.manualAssignment": {
-          assignedBy: actorId || null,
-          assignedByName,
-          assignedAt: new Date(),
-        },
+        "metadata.manualAssignment": manualAssignmentStamp(actor),
       },
     });
+    await logCollectionAction({ req, business: businessId, channel: "M-Pesa", action: "assign", row, reference: row.transactionCode, tenant, actor });
 
     // No existing receipt — attempt auto-receipt; if it fails the row stays unmatched (tenant is stored)
     if (nextStatus === "unmatched") {
@@ -1183,6 +1170,7 @@ export const ignoreCollection = async (req, res, next) => {
     await MpesaCollection.findByIdAndUpdate(row._id, {
       $set: { matchingStatus: "ignored", notes: [row.notes, notes].filter(Boolean).join(" | ") },
     });
+    await logCollectionAction({ req, business: businessId, channel: "M-Pesa", action: "ignore", row, reference: row.transactionCode, actor: await resolveCollectionActor(req) });
 
     const updated = await populateCollectionQuery(MpesaCollection.findById(row._id)).lean();
     return res.status(200).json({ success: true, message: "Collection marked as ignored", data: updated });
@@ -1208,6 +1196,7 @@ export const unignoreCollection = async (req, res, next) => {
     await MpesaCollection.findByIdAndUpdate(row._id, {
       $set: { matchingStatus: nextStatus, tenant: tenant?._id || null, matchedReceipt: matchedReceipt?._id || null },
     });
+    await logCollectionAction({ req, business: businessId, channel: "M-Pesa", action: "restore", row, reference: row.transactionCode, actor: await resolveCollectionActor(req) });
 
     const updated = await populateCollectionQuery(MpesaCollection.findById(row._id)).lean();
     return res.status(200).json({ success: true, message: "Collection restored", data: updated });
