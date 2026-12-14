@@ -78,7 +78,8 @@ function AssignTenantModal({ collection, businessId, onClose, onAssigned }) {
     setSearching(true); setSelected(null);
     try {
       const res  = await adminRequests.get("/tenants", { params: { business: businessId, search: term, limit: 20 } });
-      const list = Array.isArray(res?.data?.tenants) ? res.data.tenants : Array.isArray(res?.data) ? res.data : [];
+      // GET /tenants answers { success, data: [...] } (same read as PmsMpesaNotifications.jsx).
+      const list = Array.isArray(res?.data?.data) ? res.data.data : Array.isArray(res?.data) ? res.data : [];
       setTenants(list);
     } catch { toast.error("Tenant search failed"); }
     finally   { setSearching(false); }
