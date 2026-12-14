@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { useLocation } from "react-router-dom";
 import Header from "./Header";
 import Footer from "./Footer";
@@ -25,9 +25,16 @@ const ORG_LD = {
 
 // Shared chrome for every public website page. Scrolls to the top (or to a #section)
 // on navigation, since the router keeps the previous scroll position.
+// The finished HTML the build wrote for this page (scripts/prerenderSite.mjs) stays on screen until
+// the live page has rendered, then is swapped out before the browser paints, so there's no blank flash.
+// The reader may already have scrolled it, so the first scroll-to-top is skipped.
+let keepScroll = typeof document !== "undefined" && Boolean(document.getElementById("prerender"));
+
 export default function SiteLayout({ children }) {
   const { pathname, hash } = useLocation();
+  useLayoutEffect(() => { document.getElementById("prerender")?.remove(); }, []);
   useEffect(() => {
+    if (keepScroll) { keepScroll = false; return; }
     if (hash) {
       const el = document.getElementById(hash.slice(1));
       if (el) { el.scrollIntoView(); return; }

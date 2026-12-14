@@ -26,6 +26,7 @@ export default function Header() {
           </details>
           <Link href="/#solutions">Solutions</Link>
           <Link href="/pricing">Pricing</Link>
+          <Link href="/guides">Guides</Link>
           <Link href="/contact">Contact</Link>
         </nav>
         <div className="hdrCta">
@@ -41,6 +42,7 @@ export default function Header() {
             <hr />
             <Link href="/#solutions">Solutions</Link>
             <Link href="/pricing">Pricing</Link>
+            <Link href="/guides">Guides</Link>
             <Link href="/contact">Contact</Link>
             <Link href="/login">Sign in</Link>
             <Link href="/contact" className="btn">Book a demo</Link>

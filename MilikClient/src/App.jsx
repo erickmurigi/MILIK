@@ -55,6 +55,8 @@ const PrivacyPolicy     = lazy(() => import("./pages/Public/PrivacyPolicy"));
 // Module landing pages (public, SEO-indexed)
 const ProductPage       = lazy(() => import("./site/pages/Product"));
 const SolutionPage      = lazy(() => import("./site/pages/Solution"));
+const BlogIndex         = lazy(() => import("./site/pages/Blog"));
+const BlogPost          = lazy(() => import("./site/pages/BlogPost"));
 const Login             = lazy(() => import("./pages/Login/Login"));
 const FirstTimePassword = lazy(() => import("./pages/Login/FirstTimePassword"));
 
@@ -830,6 +832,8 @@ function App() {
               <Route path="/products/:slug" element={<ProductPage />} />
               <Route path="/solutions/:slug" element={<SolutionPage />} />
               <Route path="/pricing" element={<SitePricing />} />
+              <Route path="/guides" element={<BlogIndex />} />
+              <Route path="/guides/:slug" element={<BlogPost />} />
               <Route path="/contact" element={<SiteContact />} />
               <Route path="/demo" element={<Navigate to="/contact" replace />} />
               {/* Old module URLs — kept as redirects so nothing already indexed/linked 404s. */}

@@ -22,6 +22,10 @@ const queryClient = new QueryClient({
   },
 });
 
+// Safety net for the prerendered website HTML (see site/SiteLayout.jsx): if the app routes somewhere
+// that isn't a website page, the static copy must not keep the app hidden.
+setTimeout(() => document.getElementById('prerender')?.remove(), 6000);
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>

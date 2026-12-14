@@ -1,3 +1,5 @@
+# Only used by Netlify/Cloudflare-style hosts. The live site runs on Nginx: see deploy/nginx-website-rules.txt.
+/ /home.html 200
 /privacy-policy /privacy-policy.html 200
 /home / 301
 /demo /contact 301

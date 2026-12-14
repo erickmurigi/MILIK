@@ -23,6 +23,7 @@ export default function Footer() {
           <h2>Milik</h2>
           <ul>
             <li><Link href="/pricing">Pricing</Link></li>
+            <li><Link href="/guides">Guides</Link></li>
             <li><Link href="/contact">Book a demo</Link></li>
             <li><Link href="/login">Sign in</Link></li>
             <li><a href={LISTINGS_URL}>Milik Listings</a></li>

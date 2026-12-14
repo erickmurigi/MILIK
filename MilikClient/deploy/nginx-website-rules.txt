@@ -1,0 +1,35 @@
+# Milik website pages: Nginx rules on the Contabo VPS (server block for milikproperty.com, port 443).
+#
+# The build writes each website page as a finished file (home.html, pricing.html,
+# guides/<article>.html ...). These rules serve them at their clean addresses. index.html is still
+# the app, so every app address keeps working exactly as before. If a page file is missing, Nginx
+# falls back to index.html, i.e. the old behaviour.
+#
+# Never touch the /api/, /uploads and /socket.io/ blocks: M-Pesa callbacks and the mobile app use them.
+#
+# 1) ADD these lines just ABOVE the existing "location / {" line:
+
+    # Home page: the prerendered file (the app shell if it is missing)
+    location = / {
+        try_files /home.html /index.html;
+    }
+
+    # Old page addresses: permanent redirects to their new pages
+    location = /home                { return 301 /; }
+    location = /demo                { return 301 /contact; }
+    location = /property-management { return 301 /products/property-management; }
+    location = /car-wash            { return 301 /products/car-wash-management; }
+    location = /human-resources     { return 301 /products/hr-payroll; }
+    location = /inventory-pos       { return 301 /products/inventory-pos; }
+    location = /property-sales      { return 301 /products/property-land-sales; }
+    location ^~ /blog               { rewrite ^/blog/?(.*)$ /guides/$1 permanent; }
+
+# 2) INSIDE the existing "location / {" block, change
+#        try_files $uri $uri/ /index.html;
+#    to
+#        try_files $uri $uri.html /index.html;
+#    ($uri.html serves /pricing -> pricing.html. $uri/ is dropped: folders such as dist/guides/
+#    have no index file, so "/guides/" would otherwise return 403 instead of the page.)
+#
+# 3) Test, then reload (reload keeps live connections; if the test fails, nothing changes):
+#        sudo nginx -t && sudo systemctl reload nginx

@@ -7,6 +7,11 @@ import { setTitle, setDesc, setCanonical, setOg, setTw } from "../../utils/pageM
  * accurate for anyone who inspects/shares the page, without adding a
  * react-helmet-style dependency. */
 export default function useMarketingMeta({ title, description, path }) {
+  // At build time (scripts/prerenderSite.mjs renders each public page to HTML) effects never run,
+  // so the page's head is handed to the prerender script instead.
+  if (typeof document === "undefined" && globalThis.__MILIK_HEAD__) {
+    Object.assign(globalThis.__MILIK_HEAD__, { title: `${title} | Milik`, description, path });
+  }
   useEffect(() => {
     const fullTitle = `${title} | Milik`;
     setTitle(fullTitle);

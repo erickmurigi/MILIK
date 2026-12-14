@@ -13,8 +13,10 @@ const buildVersionFile = () => ({
   },
 });
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), buildVersionFile()],
+// isSsrBuild: the build-time website renderer (src/site/entry-server.jsx, see scripts/prerenderSite.mjs).
+// It runs in Node with dependencies left external, so the browser chunk layout below doesn't apply to it.
+export default defineConfig(({ isSsrBuild }) => ({
+  plugins: [react(), tailwindcss(), ...(isSsrBuild ? [] : [buildVersionFile()])],
 
   define: {
     "import.meta.env.VITE_APP_BUILD": JSON.stringify(BUILD_ID),
@@ -28,10 +30,13 @@ export default defineConfig({
   },
 
   build: {
+    // lists each page's chunks and CSS, so the prerendered website pages can link them up front
+    manifest: !isSsrBuild,
+
     // Raise the warning threshold — our lazy chunks will be small
     chunkSizeWarningLimit: 600,
 
-    rollupOptions: {
+    rollupOptions: isSsrBuild ? {} : {
       output: {
         manualChunks: {
           // Core React runtime — cached forever, changes almost never
@@ -94,4 +99,4 @@ export default defineConfig({
       "react-toastify",
     ],
   },
-});
+}));
