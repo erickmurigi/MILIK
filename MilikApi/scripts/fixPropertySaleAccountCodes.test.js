@@ -26,9 +26,11 @@ it("separates Property Sales money from shared accounts, recodes its own, and is
   const bank = await acct("1199", "Bank", "asset");
   const shared = await acct("2150", "Buyer Deposit Held"); // PS created it first, then PMS posted into it too
   const own = await acct("2165", "Buyer Advance / Unapplied Receipts");
+  const misnamed = await acct("2160", "Car Wash Staff Commissions Payable"); // CarWash chart made it, only PS posted to it
   await pair({ business, credit: shared._id, debitAccount: bank._id, amount: 40000, sourceTransactionType: "property_sale_payment" });
   await pair({ business, credit: shared._id, debitAccount: bank._id, amount: 300, sourceTransactionType: "landlord_receipt" });
   await pair({ business, credit: own._id, debitAccount: bank._id, amount: 700, sourceTransactionType: "property_sale_payment" });
+  await pair({ business, credit: misnamed._id, debitAccount: bank._id, amount: 15000, sourceTransactionType: "property_sale_payment" });
   await SaleSettings.create({ business, accountingDefaults: { 2160: bank._id } });
 
   const url = new URL(mongoose.connection.getClient().s.url);
@@ -54,7 +56,9 @@ it("separates Property Sales money from shared accounts, recodes its own, and is
   expect((await ChartOfAccount.findById(newDeposit._id).lean()).balance).toBe(40000);
   expect((await ChartOfAccount.findById(shared._id).lean()).balance).toBe(300);
   // Property Sales' own account just took the new code
-  expect((await ChartOfAccount.findById(own._id).lean()).code).toBe("2166");
+  expect(await ChartOfAccount.findById(own._id).lean()).toMatchObject({ code: "2166", name: "Buyer Advance / Unapplied Receipts" });
+  // a Property-Sales-only account that carried another module's name gets the right one
+  expect(await ChartOfAccount.findById(misnamed._id).lean()).toMatchObject({ code: "2163", name: "Other Customer Charges Held" });
   // the old-code override now answers to the new code too
   const settings = await SaleSettings.findOne({ business }).lean();
   expect(String(settings.accountingDefaults["2163"] || settings.accountingDefaults.get?.("2163"))).toBe(String(bank._id));

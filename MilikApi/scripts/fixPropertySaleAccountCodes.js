@@ -70,9 +70,11 @@ async function main() {
       const closedCount = psEntries.filter((e) => inClosed(e.transactionDate)).length;
 
       if (!otherCount && !existingNew) {
-        lines.push(`  RECODE ${oldCode} "${legacy.name}" → ${newCode}  (only Property Sales uses it: ${psEntries.length} entries, balance ${net})`);
+        // it holds only Property Sales money, so it also takes the Property Sales name if it carries another module's
+        const rename = legacy.name !== PS_NAME[oldCode] ? PS_NAME[oldCode] : null;
+        lines.push(`  RECODE ${oldCode} "${legacy.name}" → ${newCode}${rename ? ` "${rename}"` : ""}  (only Property Sales uses it: ${psEntries.length} entries, balance ${net})`);
         recoded += 1;
-        if (APPLY) await ChartOfAccount.updateOne({ _id: legacy._id }, { $set: { code: newCode, moduleScopes: ["propertySale"] } });
+        if (APPLY) await ChartOfAccount.updateOne({ _id: legacy._id }, { $set: { code: newCode, moduleScopes: ["propertySale"], ...(rename ? { name: rename } : {}) } });
         continue;
       }
       if (closedCount && !INCLUDE_CLOSED) {
