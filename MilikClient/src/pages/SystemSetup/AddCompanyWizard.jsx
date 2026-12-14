@@ -16,6 +16,7 @@ import {
   FaUsers,
 } from "react-icons/fa";
 import Spinner from "../../components/common/Spinner";
+import { adminRequests } from "../../utils/requestMethods";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import AppSelect from "../../components/common/AppSelect";
 import { createCompany, getCompany, updateCompany } from "../../redux/apiCalls";
@@ -202,8 +203,11 @@ const AddCompanyWizard = () => {
       setLoading(true);
       setErrors({});
       try {
-        const response = await dispatch(getCompany(id));
-        const company = response?.company || response;
+        // Read the company straight from the API. The redux getCompany makes it the ACTIVE company,
+        // which switched the admin's whole session into the company being edited and reloaded every
+        // tab (this page included), so Edit Company spun forever.
+        const res = await adminRequests.get(`/companies/${id}`);
+        const company = res.data?.company || res.data;
         if (active && company?._id) setFormData(mapCompanyToForm(company));
       } catch (err) {
         if (active) toast.error(err?.response?.data?.message || err?.message || "Failed to load company");

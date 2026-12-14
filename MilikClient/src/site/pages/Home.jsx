@@ -23,6 +23,31 @@ const POINTS = [
   { title: "Every report in one click", text: "Landlord statements, rental income tax, payroll returns, VAT and withholding tax. Ready when the landlord, the auditor or KRA asks." },
 ];
 
+// Real clients, logos supplied by Milik (public/clients). Quotes: wording approved by the named person.
+const CLIENTS = [
+  { name: "Great Lansba Realtors", logo: "great-lansba", w: 168, h: 160 },
+  { name: "Lex Car, Carpet & Sofa Cleaners", logo: "lex", w: 297, h: 118 },
+  // Sabaki Green Estate (Phileo): add back once they are live on Milik
+  // { name: "Sabaki Green Estate", logo: "sabaki-green-estate", w: 355, h: 160 },
+  { name: "Retro Agency", logo: "retro-agency", w: 148, h: 160 },
+  { name: "Pink House Management Limited", logo: "phm", w: 160, h: 160 },
+  { name: "Brighwoods Apartment Company", logo: "client-green-towers", w: 227, h: 160 },
+];
+
+// 4 copies: the strip moves by half its length (2 copies), which is wider than any screen
+const LOGO_LOOP = [...CLIENTS, ...CLIENTS, ...CLIENTS, ...CLIENTS];
+
+const QUOTES = [
+  {
+    text: "We look after properties for many landlords, and the monthly statements used to take us days. Now rent payments go to the right tenant on their own, and the statements are ready when we need them. Our landlords trust our numbers more than before.",
+    name: "Orocho Eugene", role: "CEO, Great Lansba Realtors", logo: "great-lansba",
+  },
+  {
+    text: "Before Milik, we wrote every job in a book and counted the money at night. Now every M-Pesa payment shows up on its own and the customer gets a message straight away. I can see the day's sales and what each worker has earned, even when I am not at the shop.",
+    name: "Alex Mwendwa", role: "CEO, Lex Car, Carpet & Sofa Cleaners", logo: "lex",
+  },
+];
+
 const FAQS = [
   { question: "What is Milik?", answer: "One business system: property management, property and land sales, car wash, HR and payroll, inventory and POS, and client billing, all sharing one set of accounting books." },
   { question: "Do I have to take every app?", answer: "No. Switch on only the apps your business needs. Accounting comes with every app, and Listings comes with Property Management." },
@@ -63,6 +88,23 @@ export default function Home() {
       </section>
       <div className="kikoi" role="presentation" />
 
+      <section className="trusted" aria-label="Businesses that run on Milik">
+        <div className="wrap">
+          <p className="trustedLabel">Businesses running on Milik</p>
+          {/* The list is repeated so the scrolling strip loops without a gap; only the first copy is
+              read out by screen readers. It stops on hover and for people who turn off motion. */}
+          <div className="marquee">
+            <ul className="logos">
+              {LOGO_LOOP.map((c, i) => (
+                <li key={i} aria-hidden={i >= CLIENTS.length || undefined}>
+                  <img src={`/clients/${c.logo}.webp`} alt={i < CLIENTS.length ? c.name : ""} title={c.name} width={c.w} height={c.h} loading="lazy" decoding="async" />
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+
       <section className="band">
         <div className="wrap">
           <div className="sectionHead">
@@ -85,6 +127,23 @@ export default function Home() {
                 <h3>{p.title}</h3>
                 <p>{p.text}</p>
               </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="band paper" aria-labelledby="quotesTitle">
+        <div className="wrap">
+          <div className="sectionHead"><h2 id="quotesTitle">In our clients' words.</h2></div>
+          <div className="quotes">
+            {QUOTES.map((q) => (
+              <figure key={q.name} className="quote">
+                <blockquote>{q.text}</blockquote>
+                <figcaption>
+                  <img src={`/clients/${q.logo}.webp`} alt="" width="56" height="56" loading="lazy" decoding="async" />
+                  <span><b>{q.name}</b>{q.role}</span>
+                </figcaption>
+              </figure>
             ))}
           </div>
         </div>

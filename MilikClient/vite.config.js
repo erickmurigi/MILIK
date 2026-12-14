@@ -13,6 +13,23 @@ const buildVersionFile = () => ({
   },
 });
 
+// package -> chunk; each chunk is cached by browsers until that package changes
+const VENDOR_CHUNK = {
+  // Core React runtime
+  react: "vendor-react", "react-dom": "vendor-react", "react-is": "vendor-react", scheduler: "vendor-react",
+  "react-router": "vendor-router", "react-router-dom": "vendor-router",
+  "@reduxjs/toolkit": "vendor-redux", "react-redux": "vendor-redux", "redux-persist": "vendor-redux",
+  "redux-thunk": "vendor-redux", redux: "vendor-redux", immer: "vendor-redux", reselect: "vendor-redux",
+  // Charts and spreadsheet export: large, only used inside the app
+  recharts: "vendor-charts",
+  xlsx: "vendor-xlsx",
+  "socket.io-client": "vendor-socket",
+  "use-sync-external-store": "vendor-redux",
+  // clsx is shared by react-toastify and recharts; unassigned, it was dragged into vendor-charts
+  "react-toastify": "vendor-ui", axios: "vendor-ui", "crypto-js": "vendor-ui", clsx: "vendor-ui",
+  "react-icons": "vendor-icons",
+};
+
 // isSsrBuild: the build-time website renderer (src/site/entry-server.jsx, see scripts/prerenderSite.mjs).
 // It runs in Node with dependencies left external, so the browser chunk layout below doesn't apply to it.
 export default defineConfig(({ isSsrBuild }) => ({
@@ -38,33 +55,17 @@ export default defineConfig(({ isSsrBuild }) => ({
 
     rollupOptions: isSsrBuild ? {} : {
       output: {
-        manualChunks: {
-          // Core React runtime — cached forever, changes almost never
-          "vendor-react": ["react", "react-dom", "react-is"],
-          // Routing
-          "vendor-router": ["react-router-dom"],
-          // State management
-          "vendor-redux": [
-            "@reduxjs/toolkit",
-            "react-redux",
-            "redux-persist",
-            "redux-thunk",
-          ],
-          // Charts — large, rarely changes
-          "vendor-charts": ["recharts"],
-          // Spreadsheet export — very large, only used on export pages
-          "vendor-xlsx": ["xlsx"],
-
-          // Real-time comms
-          "vendor-socket": ["socket.io-client"],
-          // UI utilities
-          "vendor-ui": [
-            "react-toastify",
-            "axios",
-            "crypto-js",
-          ],
-          // Icons — large but treeshaken; grouping reduces per-chunk duplication
-          "vendor-icons": ["react-icons"],
+        // A function, not the { chunk: [packages] } form: that form also pulls each listed package's
+        // dependencies (and Rollup's shared helpers) into the named chunk, so the startup code ended
+        // up importing vendor-charts (320 KB) for a tiny shared helper and every website visitor
+        // downloaded the chart library. Here only the named packages themselves are grouped.
+        manualChunks(id) {
+          // Rollup's CommonJS helper is shared by several packages; left alone it lands in whichever
+          // chunk claims it first (it was vendor-charts). React always loads, so it lives there.
+          if (id.includes("commonjsHelpers")) return "vendor-react";
+          const m = id.match(/[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/);
+          if (!m) return undefined;
+          return VENDOR_CHUNK[m[1].replace("\\", "/")];
         },
       },
     },

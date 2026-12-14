@@ -1,15 +1,22 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Alert } from 'react-native';
+import { useSelector } from 'react-redux';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
 import {
-  Screen, Segmented, StatStrip, Section, KeyValue, Notice, ErrorState, theme, tones,
+  Screen, Segmented, StatStrip, Section, KeyValue, Button, ErrorState, theme, tones,
 } from '../../../../../components/milik';
-import { fmtMoney, apiError } from '../../../../../utils/pmsFormat';
+import { fmtMoney, fmtDate, apiError } from '../../../../../utils/pmsFormat';
 import { fmtDayMonth, INVOICE_CATEGORY_LABEL } from '../../../../../utils/pmsBilling';
+import { shareHtmlPdf, printHtml } from '../../../../../utils/pdfActions';
+import { buildTenantStatementHtml } from '../../../../../utils/tenantStatementHtml';
+import type { RootState } from '../../../../../redux/store';
 
-type TenantInfo = { _id: string; name?: string; balance?: number };
+type TenantInfo = {
+  _id: string; name?: string; balance?: number; tenantCode?: string;
+  unit?: { unitNumber?: string; property?: { propertyName?: string; name?: string } | null } | null;
+};
 
 type RawInvoice = {
   _id:            string;
@@ -123,6 +130,8 @@ export default function TenantStatementScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error,      setError]      = useState<string | null>(null);
   const [period,     setPeriod]     = useState<Period>('6M');
+  const [pdfBusy,    setPdfBusy]    = useState<'share' | 'print' | null>(null);
+  const company = useSelector((s: RootState) => s.auth.company);
 
   const load = useCallback(async () => {
     try {
@@ -206,6 +215,44 @@ export default function TenantStatementScreen() {
   }, [invoices, notes, payments, period]);
 
   const accountBalance = Number(tenant?.balance ?? 0);
+
+  // The PDF is the statement exactly as shown: same period, opening balance, rows and totals.
+  const statementHtml = useCallback(() => {
+    const cutoff = cutoffDate(period);
+    const today = fmtDate(new Date());
+    const logo = company?.logo ? (String(company.logo).startsWith('http') ? company.logo : `https://milikproperty.com${company.logo}`) : null;
+    const unit = tenant?.unit;
+    return buildTenantStatementHtml({
+      companyName: company?.companyName || 'Milik',
+      logoUrl: logo,
+      tenantName: tenant?.name || 'Tenant',
+      tenantCode: tenant?.tenantCode,
+      unitLabel: [unit?.unitNumber && `Unit ${unit.unitNumber}`, unit?.property?.propertyName || unit?.property?.name].filter(Boolean).join(', '),
+      periodLabel: cutoff ? `${fmtDate(cutoff)} to ${today}` : `All transactions to ${today}`,
+      opening: openingBalance,
+      hasOpening: Math.abs(openingBalance) > 0.009,
+      rows,
+      totalCharged, totalPaid, closing: closingBalance,
+    });
+  }, [company, tenant, period, rows, openingBalance, closingBalance, totalCharged, totalPaid]);
+
+  const pdfName = `Statement-${(tenant?.tenantCode || tenant?.name || 'tenant').replace(/[^\w-]+/g, '_')}.pdf`;
+
+  const onShare = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('share');
+    try { await shareHtmlPdf(statementHtml(), pdfName); }
+    catch (err) { Alert.alert('Could not share statement', apiError(err, 'Failed to prepare the statement PDF.')); }
+    finally { setPdfBusy(null); }
+  }, [pdfBusy, statementHtml, pdfName]);
+
+  const onPrint = useCallback(async () => {
+    if (pdfBusy) return;
+    setPdfBusy('print');
+    try { await printHtml(statementHtml()); }
+    catch (err) { Alert.alert('Could not print statement', apiError(err, 'Failed to prepare the statement.')); }
+    finally { setPdfBusy(null); }
+  }, [pdfBusy, statementHtml]);
 
   if (loading) {
     return <><Stack.Screen options={{ title: 'Statement' }} /><Screen><MilikLoader fullscreen /></Screen></>;
@@ -311,7 +358,10 @@ export default function TenantStatementScreen() {
             </ScrollView>
           </Section>
 
-          <Notice tone="neutral" icon="share-outline" text="For a full PDF statement, use the web portal or ask your admin." />
+          <View style={styles.pdfRow}>
+            <Button title="Share" icon="share-outline" variant="outline" compact flex loading={pdfBusy === 'share'} disabled={!!pdfBusy} onPress={onShare} />
+            <Button title="Print" icon="print-outline" variant="outline" compact flex loading={pdfBusy === 'print'} disabled={!!pdfBusy} onPress={onPrint} />
+          </View>
         </ScrollView>
       </Screen>
     </>
@@ -348,4 +398,6 @@ const styles = StyleSheet.create({
 
   emptyWrap: { padding: 28, alignItems: 'center' },
   emptyText: { fontSize: 13, color: color.textMuted },
+
+  pdfRow: { flexDirection: 'row', gap: space.sm },
 });

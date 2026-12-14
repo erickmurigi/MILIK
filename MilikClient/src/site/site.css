@@ -305,4 +305,28 @@ legend { font-weight: 600; font-size: 14.5px; margin-bottom: 8px; }
 .prose th { background: var(--paper); font-weight: 700; }
 .prose td:last-child, .prose th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .prose tr:last-child td { border-bottom: 0; }
+
+/* Client logos + testimonials (home) */
+.trusted { padding: 28px 0 30px; border-bottom: 1px solid var(--line); }
+.trustedLabel { margin: 0 0 16px; text-align: center; font: 600 12px var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+.marquee { container-type: inline-size; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
+.logos { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; width: max-content; animation: mwLogos 60s linear infinite; }
+.logos li { flex: none; width: 25cqw; display: flex; justify-content: center; } /* 4 across; with 5+ clients no logo is on screen twice */
+.marquee:hover .logos { animation-play-state: paused; }
+.logos img { display: block; height: 66px; width: auto; max-width: min(190px, 80%); object-fit: contain; }
+@media (prefers-reduced-motion: reduce) { .logos { animation: none; flex-wrap: wrap; justify-content: center; width: auto; } .logos li[aria-hidden] { display: none; } }
+.quotes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.quote { margin: 0; background: #fff; border: 1px solid var(--line); border-top: 5px solid var(--orange); padding: 28px 28px 24px; display: flex; flex-direction: column; justify-content: space-between; gap: 22px; }
+.quote:nth-child(even) { border-top-color: var(--green); }
+.quote blockquote { margin: 0; font-size: 17px; line-height: 1.6; color: var(--ink); }
+.quote blockquote::before { content: "\201C"; display: block; font: 800 54px/0.6 var(--f-head); color: var(--orange); margin-bottom: 14px; }
+.quote:nth-child(even) blockquote::before { color: var(--green); }
+.quote figcaption { display: flex; align-items: center; gap: 14px; padding-top: 18px; border-top: 1px dashed var(--line); }
+.quote figcaption img { width: auto; height: 52px; max-width: 96px; object-fit: contain; flex: none; }
+.quote figcaption span { display: flex; flex-direction: column; font-size: 14px; color: var(--mute); line-height: 1.35; }
+.quote figcaption b { color: var(--ink); font-size: 15.5px; }
+@media (max-width: 760px) { .quotes { grid-template-columns: 1fr; } .logos li { width: 33.334cqw; } .logos img { height: 46px; max-width: 130px; } }
 }
+
+/* keyframes can't sit inside the .mw block above */
+@keyframes mwLogos { to { transform: translateX(-50%); } }

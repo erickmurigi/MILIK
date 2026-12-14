@@ -28,3 +28,24 @@ export const printPdf = async (path: string, filename: string): Promise<void> =>
   const uri = await downloadPdf(path, filename);
   await Print.printAsync({ uri });
 };
+
+// Documents built on the phone (the tenant statement, like the web app's printout) rather than
+// downloaded from the server: render the HTML to a PDF, give it a readable name, then share or print.
+const htmlToNamedPdf = async (html: string, filename: string): Promise<string> => {
+  const { uri } = await Print.printToFileAsync({ html, width: 595, height: 842 }); // A4
+  const named = new File(Paths.cache, filename);
+  if (named.exists) named.delete();
+  new File(uri).move(named);
+  return named.uri;
+};
+
+export const shareHtmlPdf = async (html: string, filename: string): Promise<void> => {
+  const uri = await htmlToNamedPdf(html, filename);
+  const available = await Sharing.isAvailableAsync();
+  if (!available) throw new Error('Sharing is not available on this device.');
+  await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: filename, UTI: 'com.adobe.pdf' });
+};
+
+export const printHtml = async (html: string): Promise<void> => {
+  await Print.printAsync({ html });
+};

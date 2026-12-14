@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { io } from 'socket.io-client';
+import { onSessionCleanup } from './sessionCleanup';
 
 const resolveSocketUrl = () => {
   const configuredApiUrl = String(import.meta.env.VITE_API_URL || '/api').trim();
@@ -78,6 +79,9 @@ export const disconnectSocket = () => {
     notifyListeners();
   }
 };
+
+// signing out closes the socket (sessionCleanup doesn't import this file, see the note there)
+onSessionCleanup(disconnectSocket);
 
 const useSocket = () => {
   useEffect(() => {
