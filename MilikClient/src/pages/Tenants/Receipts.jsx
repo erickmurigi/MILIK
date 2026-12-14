@@ -190,7 +190,8 @@ const getUnitName = (payment, tenantsById) => {
 };
 
 const getActorDisplayName = (user, receipt) => {
-  if (receipt?.metadata?.autoReceiptSource === "mpesa_c2b") {
+  // Any integration auto receipt (mpesa_c2b, coop_b2b, kcb_ipn, equity_link) shows the integration.
+  if (receipt?.metadata?.autoReceiptSource) {
     return receipt.metadata?.configName || "M-Pesa Paybill";
   }
   if (!user) return "-";
