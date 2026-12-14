@@ -11,6 +11,7 @@ import { round2 } from "../../utils/math.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 import { decryptStoredSecret } from "../../utils/smtpMailer.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
+import { resolveBusinessId } from "../../utils/requestContext.js";
 
 const isValidObjectId = (v)  => mongoose.Types.ObjectId.isValid(String(v || ""));
 const normalizeText  = (v)   => String(v  || "").trim();
@@ -147,6 +148,8 @@ const attemptAutoReceiptForCoop = async ({ stored, config }) => {
       cashbookAccountId,
       cashbookAccountName,
       configName: config?.name || "Co-op Bank B2B",
+      paymentMethod: "bank_transfer",
+      source: "coop_b2b",
       description: `Co-op Bank Auto – ${stored.transactionReferenceCode}${stored.payerName ? ` – ${stored.payerName}` : ""}`,
     });
     await CoopCollection.findByIdAndUpdate(stored._id, {
@@ -340,7 +343,9 @@ export const listCoopCollections = async (req, res, next) => {
     // authenticated user could list another company's Co-op B2B collections. Every
     // other function in this file already scopes by req.userCompany/req.user.company
     // alone (see assignTenantToCoopCollection etc. below); matched that.
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    // resolveBusinessId covers Milik admins (requireCompanyPermission skips them before
+    // req.userCompany is set); it honours ?business= only for users entitled to that company.
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     if (!isValidObjectId(businessId)) {
       return next(createError(400, "Valid business id is required"));
     }
@@ -388,10 +393,12 @@ export const listCoopCollections = async (req, res, next) => {
       ).lean(),
     ]);
 
-    const summary = { unmatched: 0, matched_tenant: 0, captured: 0, ignored: 0, totalAmount: 0 };
+    // amounts: KES per status, so the page can show money waiting, not just a count.
+    const summary = { unmatched: 0, matched_tenant: 0, captured: 0, ignored: 0, totalAmount: 0, amounts: {} };
     for (const row of summaryRows) {
       const key = row._id;
       if (key in summary) summary[key] = row.count;
+      if (key) summary.amounts[key] = round2(row.totalAmount || 0);
       summary.totalAmount += row.totalAmount || 0;
     }
 
@@ -415,7 +422,7 @@ export const assignTenantToCoopCollection = async (req, res, next) => {
     const { tenantId } = req.body || {};
     if (!isValidObjectId(id)) return next(createError(400, "Invalid collection id"));
 
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     const collection = await CoopCollection.findOne({ _id: id, business: businessId });
     if (!collection) return next(createError(404, "Collection not found"));
 
@@ -454,7 +461,7 @@ export const assignTenantToCoopCollection = async (req, res, next) => {
 export const ignoreCoopCollection = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     const collection = await CoopCollection.findOne({ _id: id, business: businessId });
     if (!collection) return next(createError(404, "Collection not found"));
     if (collection.matchingStatus === "captured") {
@@ -471,7 +478,7 @@ export const ignoreCoopCollection = async (req, res, next) => {
 export const unignoreCoopCollection = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     const collection = await CoopCollection.findOne({ _id: id, business: businessId });
     if (!collection) return next(createError(404, "Collection not found"));
 
@@ -490,7 +497,7 @@ export const unignoreCoopCollection = async (req, res, next) => {
 export const deleteCoopCollection = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     const collection = await CoopCollection.findOne({ _id: id, business: businessId });
     if (!collection) return next(createError(404, "Collection not found"));
     if (collection.matchingStatus === "captured") {

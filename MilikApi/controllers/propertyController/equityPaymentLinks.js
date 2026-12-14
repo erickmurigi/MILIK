@@ -278,6 +278,8 @@ const attemptAutoReceiptForEquity = async ({ link, config, business }) => {
       cashbookAccountId,
       cashbookAccountName,
       configName: config?.name || "Equity Bank",
+      paymentMethod: "bank_transfer",
+      source: "equity_link",
       description: `Equity Bank Auto – ${link.externalRef}${link.payerName ? ` – ${link.payerName}` : ""}`,
     });
     await EquityPaymentLink.findByIdAndUpdate(link._id, {

@@ -4,10 +4,10 @@ import { useSelector } from "react-redux";
 import {
   FaCheckCircle, FaExclamationTriangle, FaTimesCircle,
   FaSearch, FaRedoAlt, FaTimes, FaLink, FaBan, FaUndo,
-  FaReceipt, FaUser, FaTrash,
+  FaReceipt, FaUser, FaTrash, FaInfoCircle,
 } from "react-icons/fa";
 import { useConfirm } from "../../context/ConfirmContext";
-import { todayISO, fmtDate } from "../../utils/dates";
+import { todayISO, fmtDateTime } from "../../utils/dates";
 import { formatMoney } from "../../utils/money";
 import StatusBadge from "../../components/common/StatusBadge";
 import Spinner from "../../components/common/Spinner";
@@ -22,6 +22,7 @@ import { useTerms } from '../../hooks/useTerm';
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
+import BankPayloadModal from "../../components/common/BankPayloadModal";
 
 const DEFAULT_PAGE_SIZE = 50;
 const AUTO_RELOAD       = 30;
@@ -70,6 +71,14 @@ const STATUS_MAP = {
 // "Recorded" matches the verb on the Record button elsewhere — the raw backend value stays
 // "captured"; only the label shown to the user changes.
 const STATUS_LABEL = { captured: "Recorded", matched_tenant: "Matched", unmatched: "Unmatched", ignored: "Ignored" };
+
+// Last time this payment's receipt was reversed/deleted (services/collectionReceiptLink.js) — shown
+// while the payment waits to be assigned again.
+const lastRelease = (item) => {
+  const h = Array.isArray(item?.metadata?.releaseHistory) ? item.metadata.releaseHistory : [];
+  const last = h[h.length - 1];
+  return last && (last.action === "receipt_reversed" || last.action === "receipt_deleted") ? last : null;
+};
 
 const STATUS_CHIP_META = {
   captured:       { accent: "border-l-emerald-400", border: "border-emerald-200", bg: "bg-emerald-50", text: "text-emerald-700" },
@@ -133,7 +142,11 @@ function AssignTenantModal({ collection, businessId, onClose, onAssigned }) {
 
         <div className="border-b border-amber-100 bg-amber-50 px-4 py-2.5 text-[11px] text-amber-800">
           <FaExclamationTriangle className="mr-1.5 inline text-amber-500" size={11} />
-          {termTenant} code <strong className="font-mono">&ldquo;{collection.tenantCode || collection.documentReferenceNumber}&rdquo;</strong> was not auto-matched — search to find the correct {termTenant.toLowerCase()}.
+          {lastRelease(collection)
+            ? <>Receipt <strong className="font-mono">{lastRelease(collection).receiptNumber}</strong> for this payment was {lastRelease(collection).action === "receipt_deleted" ? "deleted" : "reversed"} — choose the right {termTenant.toLowerCase()}.</>
+            : collection.tenant
+              ? <>Currently matched to <strong>{collection.tenant.name}</strong> — choose a different {termTenant.toLowerCase()} if that is wrong.</>
+              : <>{termTenant} code <strong className="font-mono">&ldquo;{collection.tenantCode || collection.documentReferenceNumber}&rdquo;</strong> was not auto-matched — search to find the correct {termTenant.toLowerCase()}.</>}
         </div>
 
         <div className="px-4 pb-2 pt-3">
@@ -213,6 +226,7 @@ export default function CoopCollections() {
   const [dateTo,   setDateTo]   = useTabState("/receipts/coop-collections:dateTo", () => todayISO());
   const [assignTarget, setAssignTarget] = useState(null);
   const [ignoreTarget, setIgnoreTarget] = useState(null);
+  const [detailsTarget, setDetailsTarget] = useState(null);
   const [deletingId,   setDeletingId]   = useState(null);
   const [unignoringId, setUnignoringId] = useState(null);
   const fetchDataReqRef = useRef(0);
@@ -300,11 +314,12 @@ export default function CoopCollections() {
     fetchData(1);
   };
 
+  // amount: KES per status from the server, so money waiting is visible, not just a count.
   const SUMMARY_CHIPS = useMemo(() => [
-    { key: "captured",       value: summary.captured,       sub: formatMoney(summary.totalAmount) },
-    { key: "unmatched",      value: summary.unmatched,      sub: "pending action" },
-    { key: "matched_tenant", value: summary.matched_tenant, sub: "awaiting record" },
-    { key: "ignored",        value: summary.ignored,        sub: "excluded" },
+    { key: "captured",       value: summary.captured,       amount: summary.amounts?.captured },
+    { key: "unmatched",      value: summary.unmatched,      amount: summary.amounts?.unmatched },
+    { key: "matched_tenant", value: summary.matched_tenant, amount: summary.amounts?.matched_tenant },
+    { key: "ignored",        value: summary.ignored,        amount: summary.amounts?.ignored },
   ], [summary]);
 
   // ─── MilikTable props, stabilized ──────────────────────────────────────────
@@ -313,19 +328,19 @@ export default function CoopCollections() {
   // re-renders the whole component — none of that should re-render the table itself unless
   // its actual data changed.
   const tableColumns = useMemo(() => [
-    { label: "Date", width: "9%" },
-    { label: "Transaction Ref", width: "14%" },
-    { label: "Account Ref", width: "14%" },
-    { label: "Amount", align: "right", width: "11%" },
-    { label: "Payer", width: "14%" },
-    { label: termTenant, width: "16%" },
-    { label: "Status", width: "11%" },
+    { label: "Date", width: "11%" },
+    { label: "Transaction Ref", width: "13%" },
+    { label: "Account Ref", width: "11%" },
+    { label: "Amount", align: "right", width: "9%" },
+    { label: "Payer", width: "11%" },
+    { label: termTenant, width: "21%" },
+    { label: "Status", width: "16%" },
   ], [termTenant]);
 
-  // Pure function of its row argument — no external state captured.
+  // Row cells; navigate (stable) opens the linked receipt.
   const renderCoopRow = useCallback((item) => (
     <>
-      <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-[10px] text-slate-500">{fmtDate(item.paymentDate || item.transactionDate)}</td>
+      <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-[10px] text-slate-500">{fmtDateTime(item.paymentDate || item.transactionDate)}</td>
       <td className="px-3 py-1.5 border-r border-gray-100 font-mono text-[11px] text-slate-700">{item.transactionReferenceCode || "—"}</td>
       <td className="px-3 py-1.5 border-r border-gray-100">
         <span className="font-bold text-slate-900">{item.documentReferenceNumber || "—"}</span>
@@ -338,12 +353,31 @@ export default function CoopCollections() {
           <>
             <span className="font-bold text-[#0B3B2E]">{item.tenant.name}</span>
             <span className="ml-1.5 font-mono text-[10px] text-slate-500">{item.tenant.tenantCode}</span>
+            {item.tenant.unit?.unitNumber && (
+              <span className="ml-1 text-[10px] text-slate-500">· {[item.tenant.unit.unitNumber, item.tenant.unit.property?.propertyName].filter(Boolean).join(", ")}</span>
+            )}
           </>
         ) : <span className="italic text-[10px] text-slate-400">—</span>}
       </td>
-      <td className="px-3 py-1.5 border-r border-gray-100"><StatusBadge status={STATUS_LABEL[item.matchingStatus] || item.matchingStatus} map={STATUS_MAP} /></td>
+      <td className="px-3 py-1.5 border-r border-gray-100">
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <StatusBadge status={STATUS_LABEL[item.matchingStatus] || item.matchingStatus} map={STATUS_MAP} />
+          {item.matchedReceipt?._id ? (
+            <button type="button" onClick={() => navigate(`/receipts?receipt=${item.matchedReceipt._id}`)} title="Open receipt"
+              className="font-mono text-[10px] font-bold text-emerald-700 hover:underline">
+              {item.matchedReceipt.receiptNumber || item.matchedReceipt.referenceNumber || "Receipt"}
+            </button>
+          ) : lastRelease(item) ? (
+            <span className="text-[9px] font-bold text-amber-700" title={lastRelease(item).reason || ""}>
+              {lastRelease(item).receiptNumber} {lastRelease(item).action === "receipt_deleted" ? "deleted" : "reversed"}
+            </span>
+          ) : item.metadata?.autoReceiptSkipReason ? (
+            <span className="text-[9px] text-amber-600" title={item.metadata.autoReceiptSkipReason}>⚠ not receipted</span>
+          ) : null}
+        </span>
+      </td>
     </>
-  ), []);
+  ), [navigate]);
 
   // Closes over handleUnignore/handleDelete (both stable via their own useCallback above),
   // unignoringId/deletingId, coopConfigs and navigate. Mirrors PmsMpesaNotifications.jsx's
@@ -351,7 +385,8 @@ export default function CoopCollections() {
   // attached, Ignore while still open, Delete while not yet captured.
   const renderCoopActions = useCallback((item) => {
     const isUnmatched = item.matchingStatus === "unmatched" || item.matchingStatus === "matched_tenant";
-    const canAssign = isUnmatched && !item.tenant && !item.matchedReceipt;
+    // Assign stays available until a receipt exists, so a wrong match can be changed.
+    const canAssign = isUnmatched && !item.matchedReceipt;
     const canRecord = isUnmatched && !!item.tenant && !item.matchedReceipt;
     return (
       <div className="flex flex-nowrap items-center gap-1">
@@ -359,17 +394,19 @@ export default function CoopCollections() {
           <button onClick={() => handleUnignore(item)} disabled={unignoringId === item._id} className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><FaUndo size={9} /> {unignoringId === item._id ? "…" : "Restore"}</button>
         ) : item.matchingStatus !== "captured" ? (
           <>
-            {canAssign && <button onClick={() => setAssignTarget(item)} className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"><FaLink size={9} /> Assign</button>}
+            {canAssign && <button onClick={() => setAssignTarget(item)} className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"><FaLink size={9} /> {item.tenant ? "Change" : "Assign"}</button>}
             {canRecord && (
               <button type="button" onClick={() => {
                 const cfg = coopConfigs.find((c) => String(c.institutionCode || "") === String(item.institutionCode || "")) || coopConfigs[0];
                 const cbParam = cfg?.defaultCashbookAccountId ? `&cashbookAccountId=${cfg.defaultCashbookAccountId}` : "";
-                navigate(`/receipts/new?tenant=${item.tenant?._id}&amount=${item.amount}&reference=${item.transactionReferenceCode}&collectionId=${item._id}&paymentMethod=mobile_money&payerName=${encodeURIComponent(item.payerName || "")}${cbParam}`);
+                navigate(`/receipts/new?tenant=${item.tenant?._id}&amount=${item.amount}&reference=${item.transactionReferenceCode}&collectionId=${item._id}&paymentMethod=bank_transfer&payerName=${encodeURIComponent(item.payerName || "")}${cbParam}`);
               }} className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"><FaReceipt size={9} /> Record</button>
             )}
             <button onClick={() => setIgnoreTarget(item)} className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[10px] font-bold text-red-600 hover:bg-red-50"><FaBan size={9} /> Ignore</button>
           </>
         ) : null}
+        <button type="button" onClick={() => setDetailsTarget(item)} title="What the bank sent"
+          className="inline-flex h-6 items-center gap-1 border border-slate-300 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"><FaInfoCircle size={9} /></button>
         {item.matchingStatus !== "captured" && (
           <button onClick={() => handleDelete(item)} disabled={deletingId === item._id} className="inline-flex h-6 items-center gap-1 border border-red-300 bg-white px-2 text-[10px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50">
             {deletingId === item._id ? <Spinner size="sm" /> : <FaTrash size={9} />}
@@ -385,17 +422,18 @@ export default function CoopCollections() {
 
         {/* Filter bar — status chips (clickable quick-filters) and filters share one line */}
         <ListToolbar>
-          {SUMMARY_CHIPS.map(({ key, value, sub }) => {
+          {SUMMARY_CHIPS.map(({ key, value, amount }) => {
             const meta   = STATUS_CHIP_META[key];
             const active = statusFilter === key;
             return (
               <button key={key} type="button" onClick={() => quickFilter(key)}
-                title={`Filter by ${STATUS_LABEL[key]}${sub ? ` (${sub})` : ""}`}
+                title={`Filter by ${STATUS_LABEL[key]}`}
                 className={`inline-flex h-[22px] shrink-0 items-center gap-1 border-l-2 border border-r px-1 text-left transition-all whitespace-nowrap
                   ${meta.accent} ${meta.border}
                   ${active ? `${meta.bg} ring-1 ring-inset ring-[#0B3B2E]/25` : `bg-white hover:${meta.bg}`}`}>
                 <span className={`text-[10px] font-black tabular-nums ${meta.text}`}>{value}</span>
                 <span className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{STATUS_LABEL[key]}</span>
+                {amount > 0 && <span className="text-[9px] font-bold tabular-nums text-slate-600">· {formatMoney(amount)}</span>}
                 {active && <FaTimes size={7} className="shrink-0 text-slate-400" />}
               </button>
             );
@@ -442,7 +480,7 @@ export default function CoopCollections() {
           loading={loading}
           empty="No Co-op Bank B2B collections yet. Payments will appear here automatically."
           minWidth={1100}
-          actionsWidth="210px"
+          actionsWidth="250px"
           renderRow={renderCoopRow}
           renderActions={renderCoopActions}
         />
@@ -459,6 +497,14 @@ export default function CoopCollections() {
           label="collections"
         />
       </div>
+
+      {detailsTarget && (
+        <BankPayloadModal
+          title={`Co-op Bank payment · ${formatMoney(detailsTarget.amount)}`}
+          row={detailsTarget}
+          onClose={() => setDetailsTarget(null)}
+        />
+      )}
 
       {/* Assign Tenant Modal */}
       {assignTarget && (

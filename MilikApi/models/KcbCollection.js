@@ -37,6 +37,8 @@ const kcbCollectionSchema = new mongoose.Schema(
 
 kcbCollectionSchema.index({ business: 1, transactionReference: 1 }, { unique: true });
 kcbCollectionSchema.index({ business: 1, matchingStatus: 1 });
+// Finds the row a receipt came from when that receipt is reversed (services/collectionReceiptLink.js).
+kcbCollectionSchema.index({ business: 1, matchedReceipt: 1 });
 kcbCollectionSchema.index({ business: 1, createdAt: -1 });
 kcbCollectionSchema.index({ business: 1, tenantCode: 1 });
 kcbCollectionSchema.index({ business: 1, matchingStatus: 1, transactionDate: -1 });

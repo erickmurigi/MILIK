@@ -35,6 +35,8 @@ const coopCollectionSchema = new mongoose.Schema(
 
 coopCollectionSchema.index({ business: 1, transactionReferenceCode: 1 }, { unique: true });
 coopCollectionSchema.index({ business: 1, matchingStatus: 1 });
+// Finds the row a receipt came from when that receipt is reversed (services/collectionReceiptLink.js).
+coopCollectionSchema.index({ business: 1, matchedReceipt: 1 });
 coopCollectionSchema.index({ business: 1, createdAt: -1 });
 coopCollectionSchema.index({ business: 1, tenantCode: 1 });
 // listCoopCollections sorts by transactionDate (falling back to createdAt) — nothing above

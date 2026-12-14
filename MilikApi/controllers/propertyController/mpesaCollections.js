@@ -14,6 +14,8 @@ import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
+import { resolveBusinessId } from "../../utils/requestContext.js";
+import { autoMatchAllowed } from "../../services/collectionReceiptLink.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
@@ -440,7 +442,9 @@ const syncCollectionMatches = async (collection) => {
           .select("name tenantCode phone unit business")
           .populate({ path: "unit", select: "unitNumber property", populate: { path: "property", select: "propertyName" } })
           .lean()
-      : findTenantMatch({ businessId, accountReference: collection.accountReference, msisdn: collection.msisdn }),
+      : autoMatchAllowed(collection)
+        ? findTenantMatch({ businessId, accountReference: collection.accountReference, msisdn: collection.msisdn })
+        : null,
     collection?.matchedReceipt
       ? RentPayment.findById(collection.matchedReceipt)
           .select("receiptNumber referenceNumber amount paymentDate isConfirmed postingStatus tenant")
@@ -585,7 +589,7 @@ const tryRegisterC2BUrls = async (safaricomBase, version, accessToken, shortCode
 // everywhere in this file rather than trusting it.
 export const registerPmsPaybillUrls = async (req, res, next) => {
   try {
-    const businessId = String(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = String(req.userCompany || resolveBusinessId(req) || "");
     if (!isValidObjectId(businessId)) {
       return next(createError(400, "Valid business id is required"));
     }
@@ -687,7 +691,7 @@ export const registerPmsPaybillUrls = async (req, res, next) => {
 
 export const listMpesaCollections = async (req, res, next) => {
   try {
-    const businessId = String(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = String(req.userCompany || resolveBusinessId(req) || "");
     if (!isValidObjectId(businessId)) {
       return next(createError(400, "Valid business id is required"));
     }
@@ -797,7 +801,7 @@ export const listMpesaCollections = async (req, res, next) => {
     // individual findTenantMatch/findReceiptMatch round trips.
     const rowsNeedingTenantMatch = needsSync.filter((row) => {
       const existingTenantId = String(row.tenant?._id || row.tenant || "");
-      return !(existingTenantId && tenantById.has(existingTenantId));
+      return !(existingTenantId && tenantById.has(existingTenantId)) && autoMatchAllowed(row);
     });
     const rowsNeedingReceiptMatch = needsSync.filter((row) => {
       const existingReceiptId = String(row.matchedReceipt?._id || row.matchedReceipt || "");
@@ -821,7 +825,7 @@ export const listMpesaCollections = async (req, res, next) => {
 
         const tenant = existingTenantId && tenantById.has(existingTenantId)
           ? tenantById.get(existingTenantId)
-          : resolveTenantForRow(row);
+          : autoMatchAllowed(row) ? resolveTenantForRow(row) : null;
         const matchedReceipt = existingReceiptId && receiptById.has(existingReceiptId)
           ? receiptById.get(existingReceiptId)
           : resolveReceiptForRow(row);
@@ -884,7 +888,7 @@ export const listMpesaCollections = async (req, res, next) => {
 
 export const importMpesaBatch = async (req, res, next) => {
   try {
-    const businessId = String(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = String(req.userCompany || resolveBusinessId(req) || "");
     const rawText = String(req.body.rawText || "");
     const shortCode = normalizeText(req.body.shortCode || "");
 
@@ -1081,7 +1085,7 @@ export const mpesaConfirmationCallback = async (req, res, next) => {
 
 export const deleteMpesaCollection = async (req, res, next) => {
   try {
-    const businessId = String(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = String(req.userCompany || resolveBusinessId(req) || "");
     if (!isValidObjectId(businessId)) {
       return next(createError(400, "Valid business id is required"));
     }
@@ -1107,7 +1111,7 @@ export const deleteMpesaCollection = async (req, res, next) => {
 
 export const assignTenantToCollection = async (req, res, next) => {
   try {
-    const businessId = String(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = String(req.userCompany || resolveBusinessId(req) || "");
     if (!isValidObjectId(businessId)) return next(createError(400, "Valid business id is required"));
 
     const row = await MpesaCollection.findOne({ _id: req.params.id, business: businessId }).lean();
@@ -1167,7 +1171,7 @@ export const assignTenantToCollection = async (req, res, next) => {
 
 export const ignoreCollection = async (req, res, next) => {
   try {
-    const businessId = String(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = String(req.userCompany || resolveBusinessId(req) || "");
     if (!isValidObjectId(businessId)) return next(createError(400, "Valid business id is required"));
 
     const row = await MpesaCollection.findOne({ _id: req.params.id, business: businessId }).lean();
@@ -1188,13 +1192,15 @@ export const ignoreCollection = async (req, res, next) => {
 
 export const unignoreCollection = async (req, res, next) => {
   try {
-    const businessId = String(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = String(req.userCompany || resolveBusinessId(req) || "");
     if (!isValidObjectId(businessId)) return next(createError(400, "Valid business id is required"));
 
     const row = await MpesaCollection.findOne({ _id: req.params.id, business: businessId }).lean();
     if (!row) return next(createError(404, "M-Pesa collection not found"));
 
-    const tenant = row.tenant ? await Tenant.findById(row.tenant).select("_id").lean() : await findTenantMatch({ businessId, accountReference: row.accountReference, msisdn: row.msisdn });
+    const tenant = row.tenant
+      ? await Tenant.findById(row.tenant).select("_id").lean()
+      : autoMatchAllowed(row) ? await findTenantMatch({ businessId, accountReference: row.accountReference, msisdn: row.msisdn }) : null;
     const matchedReceipt = await findReceiptMatch({ businessId, transactionCode: row.transactionCode, amount: row.amount });
     const nextStatus = deriveMatchingStatus({ tenant, matchedReceipt });
 

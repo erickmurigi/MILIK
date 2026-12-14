@@ -41,6 +41,8 @@ equityPaymentLinkSchema.index({ business: 1, externalRef: 1 }, { unique: true })
 equityPaymentLinkSchema.index({ business: 1, status: 1 });
 equityPaymentLinkSchema.index({ business: 1, createdAt: -1 });
 equityPaymentLinkSchema.index({ business: 1, tenant: 1 });
+// Finds the link a receipt came from when that receipt is reversed (services/collectionReceiptLink.js).
+equityPaymentLinkSchema.index({ business: 1, matchedReceipt: 1 });
 
 const EquityPaymentLink = mongoose.model("EquityPaymentLink", equityPaymentLinkSchema);
 export default EquityPaymentLink;

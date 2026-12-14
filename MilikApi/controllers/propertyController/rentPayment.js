@@ -15,6 +15,8 @@ import ChartOfAccount from "../../models/ChartOfAccount.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import MpesaCollection from "../../models/MpesaCollection.js";
 import CoopCollection from "../../models/CoopCollection.js";
+import KcbCollection from "../../models/KcbCollection.js";
+import { releaseCollectionsForReversedReceipt, relinkCollectionsForRestoredReceipt } from "../../services/collectionReceiptLink.js";
 import { emitToCompany } from "../../utils/socketManager.js";
 import { postEntry, postReversal } from "../../services/ledgerPostingService.js";
 import { rememberPassedOnMoney } from "../../services/landlordPayableService.js";
@@ -499,6 +501,14 @@ const resolveCashbookAccount = async (businessId, payment) => {
   const cashbook = String(payment?.cashbook || "").trim();
   const paymentMethod = String(payment?.paymentMethod || "").trim();
 
+  // Auto receipts (M-Pesa / Co-op / KCB / Equity) record the exact account their integration posts to.
+  const configuredAccountId = String(metadata?.cashbookAccountId || "");
+  if (isValidObjectId(configuredAccountId)) {
+    const configured = await ChartOfAccount.findOne({ _id: configuredAccountId, business: businessId }).lean();
+    if (configured) return configured;
+  }
+
+  // Names aren't unique (a deactivated account can share one), so prefer the live account.
   const exactByCashbook = cashbook
     ? await ChartOfAccount.findOne({
         business: businessId,
@@ -506,7 +516,7 @@ const resolveCashbookAccount = async (businessId, payment) => {
           $regex: `^${cashbook.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
           $options: "i",
         },
-      }).lean()
+      }).sort({ deletedAt: 1, isActive: -1, createdAt: 1 }).lean()
     : null;
 
   if (exactByCashbook) return exactByCashbook;
@@ -2913,12 +2923,22 @@ export const createPayment = async (req, res, next) => {
         return null;
       });
 
-      if (!linkedMpesaCollection) {
-        await CoopCollection.findOneAndUpdate(
+      const linkedCoopCollection = linkedMpesaCollection ? null : await CoopCollection.findOneAndUpdate(
+        { _id: collectionId, business: businessId },
+        { $set: { matchingStatus: "captured", matchedReceipt: savedPayment._id } }
+      ).catch((err) => {
+        console.error("[createPayment] CoopCollection link failed id=%s: %s", collectionId, err.message);
+        return null;
+      });
+
+      // KCB rows were never linked here, so a recorded KCB payment kept its Record button and
+      // could be receipted twice.
+      if (!linkedMpesaCollection && !linkedCoopCollection) {
+        await KcbCollection.findOneAndUpdate(
           { _id: collectionId, business: businessId },
           { $set: { matchingStatus: "captured", matchedReceipt: savedPayment._id } }
         ).catch((err) =>
-          console.error("[createPayment] CoopCollection link failed id=%s: %s", collectionId, err.message)
+          console.error("[createPayment] KcbCollection link failed id=%s: %s", collectionId, err.message)
         );
       }
     }
@@ -4479,6 +4499,9 @@ export const deletePayment = async (req, res, next) => {
 
     await RentPayment.findByIdAndDelete(req.params.id);
     await releasePaymentReference({ business: payment.business, reference: payment.referenceNumber, sourceModel: "RentPayment", sourceId: payment._id }).catch(() => {});
+    // A payment recorded from the M-Pesa / Co-op / KCB page goes back to the queue with its receipt gone.
+    await releaseCollectionsForReversedReceipt({ business: payment.business, receipt: payment, reason: "Receipt deleted", action: "receipt_deleted" })
+      .catch((err) => console.error("[deletePayment] collection release failed id=%s: %s", payment._id, err.message));
     await recomputeInvoiceStatusesForTenant({
       businessId: payment.business,
       tenantId: payment.tenant,
@@ -4692,6 +4715,11 @@ export const reversePayment = async (req, res, next) => {
       return next(createError(500, `Receipt reversal failed because ledger reversal did not complete: ${reversalError.message}`));
     }
 
+    // The money is still in the paybill/bank: send its M-Pesa / Co-op / KCB row back to the
+    // unmatched queue so it can be assigned to the right tenant. Best-effort — the reversal stands.
+    await releaseCollectionsForReversedReceipt({ business: payment.business, receipt: payment, reversedBy, reason })
+      .catch((err) => console.error("[reversePayment] collection release failed id=%s: %s", payment._id, err.message));
+
     emitToCompany(businessId, "payment:reversed", {
       paymentId: payment._id,
       reversalId: reversalEntry._id,
@@ -4857,6 +4885,9 @@ export const cancelReversal = async (req, res, next) => {
       await aggregateChartOfAccountBalances(payment.business, touchedAccountIds);
     }
 
+    await relinkCollectionsForRestoredReceipt({ business: payment.business, receipt: payment, restoredBy: actorUserId })
+      .catch((err) => console.error("[cancelReversal] collection relink failed id=%s: %s", payment._id, err.message));
+
     emitToCompany(businessId, "payment:reversal_cancelled", { paymentId: payment._id });
 
     const populatedOriginal = await populateReceiptQuery(RentPayment.findById(payment._id));
@@ -4907,6 +4938,10 @@ export const createAutoReceipt = async ({
   cashbookAccountName,
   configName,
   description,
+  // Bank channels (Co-op, KCB, Equity) pass "bank_transfer" and their own source label; the
+  // defaults keep M-Pesa exactly as before.
+  paymentMethod = "mobile_money",
+  source = "mpesa_c2b",
 }) => {
   const receiptAmount = round2(Math.abs(Number(amount || 0)));
   if (receiptAmount <= 0) throw new Error("Amount must be greater than zero.");
@@ -4952,7 +4987,7 @@ export const createAutoReceipt = async ({
     referenceNumber,
     receiptNumber,
     description: `${description || `M-Pesa Auto – ${referenceNumber}`} → ${buildReceiptAllocationLabel(allocationData.allocationSummary)}`,
-    paymentMethod: "mobile_money",
+    paymentMethod,
     cashbook: cashbookAccountName || "M-Pesa",
     paidDirectToLandlord: false,
     ledgerType: "receipts",
@@ -4964,7 +4999,14 @@ export const createAutoReceipt = async ({
     confirmedAt: new Date(),
     postingStatus: "unposted",
     ledgerEntries: [],
-    metadata: { allocationMode: "auto", autoReceiptSource: "mpesa_c2b", configName: configName || "M-Pesa Paybill" },
+    // cashbookAccountId: the exact account the integration is configured to post to, so the GL never
+    // depends on the account name alone (names aren't unique — see resolveCashbookAccount).
+    metadata: {
+      allocationMode: "auto",
+      autoReceiptSource: source,
+      configName: configName || "M-Pesa Paybill",
+      ...(isValidObjectId(String(cashbookAccountId || "")) ? { cashbookAccountId: String(cashbookAccountId) } : {}),
+    },
   });
 
   const saved = await payment.save();

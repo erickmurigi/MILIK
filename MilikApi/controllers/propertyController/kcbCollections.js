@@ -11,6 +11,7 @@ import { round2 } from "../../utils/math.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 import { getRawKcbB2BConfigs } from "../../utils/companyModules.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
+import { resolveBusinessId } from "../../utils/requestContext.js";
 
 const isValidObjectId = (v)  => mongoose.Types.ObjectId.isValid(String(v || ""));
 const normalizeText  = (v)   => String(v  || "").trim();
@@ -118,6 +119,8 @@ const attemptAutoReceiptForKcb = async ({ stored, config }) => {
       cashbookAccountId,
       cashbookAccountName,
       configName: config?.name || "KCB Bank",
+      paymentMethod: "bank_transfer",
+      source: "kcb_ipn",
       description: `KCB Bank Auto – ${stored.transactionReference}${stored.payerName ? ` – ${stored.payerName}` : ""}`,
     });
     await KcbCollection.findByIdAndUpdate(stored._id, {
@@ -237,7 +240,7 @@ export const handleKcbIpn = async (req, res, next) => {
 
 export const listKcbCollections = async (req, res, next) => {
   try {
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     if (!isValidObjectId(businessId)) {
       return next(createError(400, "Valid business id is required"));
     }
@@ -284,10 +287,12 @@ export const listKcbCollections = async (req, res, next) => {
       ).lean(),
     ]);
 
-    const summary = { unmatched: 0, matched_tenant: 0, captured: 0, ignored: 0, totalAmount: 0 };
+    // amounts: KES per status, so the page can show money waiting, not just a count.
+    const summary = { unmatched: 0, matched_tenant: 0, captured: 0, ignored: 0, totalAmount: 0, amounts: {} };
     for (const row of summaryRows) {
       const key = row._id;
       if (key in summary) summary[key] = row.count;
+      if (key) summary.amounts[key] = round2(row.totalAmount || 0);
       summary.totalAmount += row.totalAmount || 0;
     }
 
@@ -311,7 +316,7 @@ export const assignTenantToKcbCollection = async (req, res, next) => {
     const { tenantId } = req.body || {};
     if (!isValidObjectId(id)) return next(createError(400, "Invalid collection id"));
 
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     const collection = await KcbCollection.findOne({ _id: id, business: businessId });
     if (!collection) return next(createError(404, "Collection not found"));
 
@@ -347,7 +352,7 @@ export const assignTenantToKcbCollection = async (req, res, next) => {
 export const ignoreKcbCollection = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     const collection = await KcbCollection.findOne({ _id: id, business: businessId });
     if (!collection) return next(createError(404, "Collection not found"));
     if (collection.matchingStatus === "captured") {
@@ -364,7 +369,7 @@ export const ignoreKcbCollection = async (req, res, next) => {
 export const unignoreKcbCollection = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     const collection = await KcbCollection.findOne({ _id: id, business: businessId });
     if (!collection) return next(createError(404, "Collection not found"));
 
@@ -383,7 +388,7 @@ export const unignoreKcbCollection = async (req, res, next) => {
 export const deleteKcbCollection = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const businessId = normalizeText(req.userCompany || req.user?.company?._id || req.user?.company || "");
+    const businessId = normalizeText(req.userCompany || resolveBusinessId(req) || "");
     const collection = await KcbCollection.findOne({ _id: id, business: businessId });
     if (!collection) return next(createError(404, "Collection not found"));
     if (collection.matchingStatus === "captured") {
