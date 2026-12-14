@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  Pressable, StatusBar, Image,
+  Pressable, StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,6 +10,7 @@ import { useSelector } from 'react-redux';
 import { RootState } from '../../../redux/store';
 import { theme } from '../../../constants/theme';
 import api from '../../../services/api';
+import { CompanyLogo } from '../../../components/milik';
 
 type Module = {
   key:      string;
@@ -88,10 +89,6 @@ export default function ModulesHomeScreen() {
     }, []),
   );
 
-  const logoUrl = company?.logo
-    ? company.logo.startsWith('http') ? company.logo : `https://milikproperty.com${company.logo}`
-    : null;
-
   const visibleModules = useMemo(() => {
     const enabled: string[] = company?.modules
       ? Object.entries(company.modules).filter(([, v]) => v).map(([k]) => k)
@@ -117,11 +114,7 @@ export default function ModulesHomeScreen() {
       {/* Brand band — the green bar carries identity, like the web navbar */}
       <SafeAreaView edges={['top']} style={styles.band}>
         <View style={styles.bandRow}>
-          <View style={styles.logoBox}>
-            {logoUrl
-              ? <Image source={{ uri: logoUrl }} style={styles.logo} resizeMode="contain" />
-              : <Text style={styles.logoInitial}>{String(company?.companyName || 'M').charAt(0).toUpperCase()}</Text>}
-          </View>
+          <CompanyLogo logo={company?.logo} name={company?.companyName} size={42} />
           <View style={{ flex: 1 }}>
             <Text style={styles.company} numberOfLines={1}>{company?.companyName || 'Milik'}</Text>
             <Text style={styles.greeting} numberOfLines={1}>{greeting()}{firstName ? `, ${firstName}` : ''}</Text>
@@ -173,9 +166,6 @@ const styles = StyleSheet.create({
   safe:   { flex: 1, backgroundColor: color.background },
   band:   { backgroundColor: color.primary },
   bandRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.lg },
-  logoBox: { width: 42, height: 42, borderRadius: radius.md, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  logo:    { width: 36, height: 36 },
-  logoInitial: { fontSize: 18, fontWeight: '800', color: color.primary },
   company:  { fontSize: 17, fontWeight: '800', color: '#fff', letterSpacing: -0.2 },
   greeting: { fontSize: 12.5, color: 'rgba(255,255,255,0.72)', marginTop: 1, fontWeight: '500' },
   bell:     { width: 40, height: 40, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },

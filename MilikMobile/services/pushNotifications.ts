@@ -57,6 +57,15 @@ export const registerForPushNotificationsAsync = async (): Promise<string | null
   }
 };
 
+// Whether the phone currently lets Milik show notifications (used to explain a failed test).
+export const notificationsAllowed = async (): Promise<boolean> => {
+  try {
+    return (await Notifications.getPermissionsAsync()).status === 'granted';
+  } catch {
+    return false;
+  }
+};
+
 export const unregisterPushNotifications = async (): Promise<void> => {
   try {
     const token = await AsyncStorage.getItem(STORAGE_KEYS.PUSH_TOKEN);

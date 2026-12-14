@@ -135,10 +135,21 @@ export const resolveCarwashRecipients = async (companyId, branchId) => {
 
 // "Send test notification" in the mobile app: sends to every device registered for this user and
 // waits for Expo's delivery receipts, so the app can say exactly what went wrong, if anything.
-export const sendTestPush = async (userId) => {
-  const tokens = await PushToken.find({ user: userId }).select("token platform updatedAt").lean();
+// When the app passes its own token, only that phone is tested, so "delivered" means this phone
+// (older app builds send none and test every phone on the account, as before).
+export const sendTestPush = async (userId, { token } = {}) => {
+  const onlyThisPhone = typeof token === "string" && token.length > 0;
+  const filter = onlyThisPhone ? { user: userId, token } : { user: userId };
+  const tokens = await PushToken.find(filter).select("token platform updatedAt").lean();
   const devices = tokens.filter((t) => Expo.isExpoPushToken(t.token));
-  if (!devices.length) return { devices: 0, sent: 0, delivered: 0, errors: ["This account has no phone registered for notifications."] };
+  if (!devices.length) {
+    return {
+      devices: 0, sent: 0, delivered: 0,
+      errors: [onlyThisPhone
+        ? "This phone is not registered for notifications on your account yet."
+        : "This account has no phone registered for notifications."],
+    };
+  }
 
   const messages = devices.map((d) => ({
     to: d.token, sound: "default", title: "Milik test notification",

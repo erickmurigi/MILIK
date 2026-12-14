@@ -15,7 +15,7 @@ import { refreshAuthToken } from '../services/api';
 import { registerForPushNotificationsAsync, attachNotificationResponseListener } from '../services/pushNotifications';
 import MilikLoader from '../components/ui/MilikLoader';
 import UpdateBanner from '../components/ui/UpdateBanner';
-import { isBiometricLockEnabled, authenticateWithBiometrics } from '../utils/biometricLock';
+import { isBiometricLockEnabled, isBiometricHardwareReady, authenticateWithBiometrics } from '../utils/biometricLock';
 import { isPlayStoreUpdateAvailable } from '../utils/appUpdates';
 
 // A short trip to the system camera/photo picker also fires a background->active
@@ -31,6 +31,9 @@ function BiometricGate({ children }: { children: React.ReactNode }) {
   const evaluate = useCallback(async () => {
     const enabled = await isBiometricLockEnabled();
     if (!enabled) { setState('unlocked'); return; }
+    // Fingerprint/face removed from the phone since the lock was turned on: the prompt could never
+    // succeed and the user would be stuck on the lock screen, so let them in (Settings shows it off).
+    if (!(await isBiometricHardwareReady())) { setState('unlocked'); return; }
     const [token, lpToken] = await Promise.all([
       AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN),
       AsyncStorage.getItem(STORAGE_KEYS.LANDLORD_PORTAL_TOKEN),

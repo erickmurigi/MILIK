@@ -38,7 +38,7 @@ export const testPush = async (req, res, next) => {
   try {
     const userId = req.user?.id || req.user?._id;
     if (!userId) return next(createError(401, "You are not authenticated!"));
-    res.status(200).json({ success: true, ...(await sendTestPush(userId)) });
+    res.status(200).json({ success: true, ...(await sendTestPush(userId, { token: req.body?.token })) });
   } catch (err) {
     next(err);
   }

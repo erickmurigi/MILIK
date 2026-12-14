@@ -9,6 +9,7 @@ import {
 } from '../../../components/milik';
 import type { Tone } from '../../../components/milik';
 import { apiError, fmtKES } from '../../../utils/pmsFormat';
+import { invoiceDetailRoute, isVoidedStatus } from '../../../utils/pmsBilling';
 
 type QuickAction = {
   icon:      string;
@@ -53,6 +54,9 @@ type OverdueInvoice = {
   adjustedAmount?: number;
   outstanding?:   number;
   computedStatus?: string;
+  status?:        string;
+  invoiceNumber?: string;
+  category?:      string;
   dueDate?:       string;
   createdAt?:     string;
 };
@@ -92,7 +96,9 @@ export default function PMSDashboard() {
       api.get('/dashboard/summary'),
       api.get('/maintenances',       { params: { status: 'pending',   limit: 1 } }),
       api.get('/mpesa-collections',  { params: { status: 'unmatched', limit: 1 } }),
-      api.get('/tenant-invoices',    { params: { status: 'Issued', limit: 40, includeSnapshots: 'true' } }),
+      // "Overdue" is the server's own rule (unpaid, past due + the company's grace days, never reversed
+      // or cancelled) — the same one behind the overdue count shown beside this list.
+      api.get('/tenant-invoices',    { params: { status: 'Overdue', limit: 40, includeSnapshots: 'true' } }),
       api.get('/inspections',        { params: { status: 'scheduled', limit: 1 } }),
     ]);
 
@@ -129,6 +135,7 @@ export default function PMSDashboard() {
       // Truly overdue only (due date passed, still owing), oldest first.
       setOverdueInvoices(
         rows
+          .filter(i => !isVoidedStatus(i.status) && !isVoidedStatus(i.computedStatus))
           .filter(i => i.dueDate && new Date(i.dueDate).getTime() < now && balance(i) > 0.009)
           .sort((a, b) => new Date(a.dueDate as string).getTime() - new Date(b.dueDate as string).getTime())
           .slice(0, 5),
@@ -231,7 +238,7 @@ export default function PMSDashboard() {
                       amount={fmtKES(Math.abs(inv.outstanding ?? inv.adjustedAmount ?? inv.amount ?? 0))}
                       amountTone="danger"
                       chevron
-                      onPress={() => router.push(`/pms/invoices/${inv._id}` as any)}
+                      onPress={() => router.push(invoiceDetailRoute(inv))}
                     />
                   </View>
                 );

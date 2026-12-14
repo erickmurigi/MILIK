@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Stack, useRouter, Href } from 'expo-router';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../redux/store';
+import { stackScreenOptions } from '../../constants/theme';
 
 export default function AppLayout() {
   const router  = useRouter();
@@ -26,6 +27,8 @@ export default function AppLayout() {
       <Stack.Screen name="hr"          options={{ headerShown: false }} />
       <Stack.Screen name="inventory"   options={{ headerShown: false }} />
       <Stack.Screen name="sales"       options={{ headerShown: false }} />
+      <Stack.Screen name="settings"    options={{ ...stackScreenOptions, headerShown: true, title: 'Settings' }} />
+      <Stack.Screen name="help"        options={{ ...stackScreenOptions, headerShown: true, title: 'Help & support' }} />
     </Stack>
   );
 }

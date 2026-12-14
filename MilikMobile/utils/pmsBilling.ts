@@ -95,3 +95,57 @@ export const rowsOf = <T,>(payload: unknown): T[] => {
   if (Array.isArray(p?.data)) return p!.data as T[];
   return [];
 };
+
+type InvoiceRouteRow = {
+  _id: string;
+  invoiceNumber?: string;
+  status?: string;
+  computedStatus?: string;
+  category?: string;
+  amount?: number;
+  adjustedAmount?: number;
+  appliedAmount?: number;
+  outstanding?: number;
+  invoiceDate?: string;
+  dueDate?: string;
+  description?: string;
+  tenant?: { _id?: string; name?: string } | string | null;
+  tenantName?: string;
+  unit?: { unitNumber?: string } | null;
+  property?: { propertyName?: string; name?: string } | null;
+};
+
+/**
+ * Route to an invoice's detail screen — one shape for every list that opens an invoice (PMS home,
+ * invoice list, tenant profile). Carries the tenant + number so the screen can find the record
+ * (debit notes included) and paint instantly from what the list already has.
+ */
+export const invoiceDetailRoute = (inv: InvoiceRouteRow, tenantIdOverride?: string) => {
+  const tenantObj = inv.tenant && typeof inv.tenant === 'object' ? inv.tenant : null;
+  const tenantId = tenantIdOverride || tenantObj?._id || (typeof inv.tenant === 'string' ? inv.tenant : '');
+  const total = Number(inv.adjustedAmount ?? inv.amount ?? 0);
+  return {
+    pathname: '/pms/invoices/[id]' as any,
+    params: {
+      id:            inv._id,
+      tenantId:      tenantId || '',
+      invoiceNumber: inv.invoiceNumber ?? '',
+      status:        invoiceStatusOf(inv),
+      category:      inv.category ?? '',
+      amount:        String(total),
+      outstanding:   inv.outstanding != null ? String(Number(inv.outstanding)) : '',
+      invoiceDate:   inv.invoiceDate ?? '',
+      dueDate:       inv.dueDate ?? '',
+      description:   inv.description ?? '',
+      tenantName:    tenantObj?.name || inv.tenantName || '',
+      unit:          inv.unit?.unitNumber ? `Unit ${inv.unit.unitNumber}` : '',
+      property:      inv.property?.propertyName ?? inv.property?.name ?? '',
+    },
+  };
+};
+
+/** Reversed/cancelled documents are kept for the record only: never counted as owing or overdue. */
+export const isVoidedStatus = (status?: string) => {
+  const s = String(status || '').toLowerCase();
+  return s === 'reversed' || s === 'cancelled';
+};

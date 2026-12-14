@@ -12,7 +12,7 @@ import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList
 import { fmtMoney, fmtDate } from '../../../../utils/pmsFormat';
 import {
   Period, periodRange, invoiceStatusOf,
-  INVOICE_STATUS_LABEL, invoiceCategoryLabel, rowsOf,
+  INVOICE_STATUS_LABEL, invoiceCategoryLabel, rowsOf, invoiceDetailRoute,
 } from '../../../../utils/pmsBilling';
 
 type Invoice = {
@@ -112,24 +112,7 @@ export default function InvoicesScreen() {
     const due       = Number(item.outstanding ?? 0);
     const docDate   = item.bookingDate || item.invoiceDate || item.createdAt;
 
-    const openDetail = () => router.push({
-      pathname: '/pms/invoices/[id]' as any,
-      params: {
-        id:            item._id,
-        tenantId:      tenantObj?._id ?? (typeof item.tenant === 'string' ? item.tenant : ''),
-        invoiceNumber: item.invoiceNumber ?? '',
-        status:        st,
-        category:      item.category ?? '',
-        amount:        String(total),
-        outstanding:   item.outstanding != null ? String(due) : '',
-        invoiceDate:   item.invoiceDate ?? '',
-        dueDate:       item.dueDate ?? '',
-        description:   item.description ?? '',
-        tenantName,
-        unit:          item.unit?.unitNumber ? `Unit ${item.unit.unitNumber}` : '',
-        property:      propName,
-      },
-    });
+    const openDetail = () => router.push(invoiceDetailRoute(item));
 
     return (
       <ListRow

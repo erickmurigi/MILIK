@@ -11,6 +11,7 @@ import { fmtMoney, fmtDate, apiError } from '../../../../../utils/pmsFormat';
 import { fmtDayMonth, INVOICE_CATEGORY_LABEL } from '../../../../../utils/pmsBilling';
 import { shareHtmlPdf, printHtml } from '../../../../../utils/pdfActions';
 import { buildTenantStatementHtml } from '../../../../../utils/tenantStatementHtml';
+import { companyLogoUri } from '../../../../../utils/companyLogo';
 import type { RootState } from '../../../../../redux/store';
 
 type TenantInfo = {
@@ -220,7 +221,7 @@ export default function TenantStatementScreen() {
   const statementHtml = useCallback(() => {
     const cutoff = cutoffDate(period);
     const today = fmtDate(new Date());
-    const logo = company?.logo ? (String(company.logo).startsWith('http') ? company.logo : `https://milikproperty.com${company.logo}`) : null;
+    const logo = companyLogoUri(company?.logo);
     const unit = tenant?.unit;
     return buildTenantStatementHtml({
       companyName: company?.companyName || 'Milik',

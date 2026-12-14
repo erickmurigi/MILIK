@@ -130,7 +130,8 @@ export default function InvoiceDetailScreen() {
     if (p.tenantId && p.invoiceNumber) {
       try {
         const { data } = await api.get('/tenant-invoices', {
-          params: { tenant: p.tenantId, invoiceNumber: p.invoiceNumber, includeSnapshots: 'true' },
+          // includeCancelled: a reversed/cancelled invoice must open (shown as reversed), not "not found"
+          params: { tenant: p.tenantId, invoiceNumber: p.invoiceNumber, includeSnapshots: 'true', includeCancelled: 'true' },
         });
         const hit = rowsOf<Record<string, any>>(data).find(r => String(r._id) === id);
         if (hit) found = fromServer(hit);

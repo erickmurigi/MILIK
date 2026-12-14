@@ -11,7 +11,7 @@ import {
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
-import { invoiceStatusOf, INVOICE_STATUS_LABEL, INVOICE_CATEGORY_LABEL, rowsOf } from '../../../../utils/pmsBilling';
+import { invoiceStatusOf, INVOICE_STATUS_LABEL, INVOICE_CATEGORY_LABEL, rowsOf, invoiceDetailRoute } from '../../../../utils/pmsBilling';
 
 type UnitRef = { _id: string; unitNumber?: string; property?: { _id?: string; propertyName?: string; propertyCode?: string } | null };
 
@@ -274,10 +274,7 @@ export default function TenantProfileScreen() {
                     amount={fmt(inv.adjustedAmount ?? inv.amount)}
                     statusLabel={INVOICE_STATUS_LABEL[st] ?? st}
                     statusTone={INV_STATUS_TONE[st] ?? 'neutral'}
-                    onPress={() => router.push({
-                      pathname: '/pms/invoices/[id]' as any,
-                      params: { id: inv._id, tenantId: String(id), invoiceNumber: inv.invoiceNumber ?? '' },
-                    })}
+                    onPress={() => router.push(invoiceDetailRoute(inv, String(id)))}
                   />
                 </View>
               );

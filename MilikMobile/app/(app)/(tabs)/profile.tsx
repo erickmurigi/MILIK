@@ -1,6 +1,6 @@
 import { ReactNode, useState } from 'react';
 import {
-  View, Text, StyleSheet, Pressable, Alert, Modal, FlatList, ActivityIndicator, Image, StatusBar, ScrollView,
+  View, Text, StyleSheet, Pressable, Alert, Modal, FlatList, ActivityIndicator, StatusBar, ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,7 +11,7 @@ import { clearCredentials, setCredentials } from '../../../redux/slices/authSlic
 import { RootState } from '../../../redux/store';
 import { STORAGE_KEYS } from '../../../constants';
 import api from '../../../services/api';
-import { IconButton, RowSeparator, theme, tones } from '../../../components/milik';
+import { CompanyLogo, IconButton, MenuGroup, MenuRow, RowSeparator, theme } from '../../../components/milik';
 
 /** Green identity band used as the header of a top-level tab (local; candidate for the shared kit). */
 function TabHeader({ title, right }: { title: string; right?: ReactNode }) {
@@ -91,12 +91,6 @@ export default function ProfileScreen() {
     }
   };
 
-  const rows = [
-    { icon: 'business-outline',        label: 'Switch company',         onPress: openSwitcher },
-    { icon: 'settings-outline',        label: 'Settings',               onPress: undefined },
-    { icon: 'help-circle-outline',     label: 'Help & support',         onPress: undefined },
-  ];
-
   return (
     <View style={styles.safe}>
       <TabHeader title="Profile" />
@@ -112,39 +106,18 @@ export default function ProfileScreen() {
             {user?.email ? <Text style={styles.email} numberOfLines={1}>{user.email}</Text> : null}
             <Text style={styles.company} numberOfLines={1}>{company?.companyName || 'No company selected'}</Text>
           </View>
+          {company ? <CompanyLogo logo={company.logo} name={company.companyName} size={40} /> : null}
         </View>
 
-        {/* Menu */}
-        <Text style={styles.overline}>Account</Text>
-        <View style={styles.menu}>
-          {rows.map((row, i) => (
-            <View key={row.label}>
-              {i > 0 ? <RowSeparator /> : null}
-              <Pressable
-                style={({ pressed }) => [styles.row, !row.onPress && styles.rowDisabled, pressed && styles.rowPressed]}
-                onPress={row.onPress}
-                disabled={!row.onPress}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !row.onPress }}
-              >
-                <View style={styles.rowIcon}><Ionicons name={row.icon as any} size={17} color={theme.color.primary} /></View>
-                <Text style={styles.rowLabel}>{row.label}</Text>
-                {row.onPress ? <Ionicons name="chevron-forward" size={15} color={theme.color.textFaint} /> : null}
-              </Pressable>
-            </View>
-          ))}
-        </View>
+        <MenuGroup title="Account">
+          <MenuRow icon="business-outline" label="Switch company" onPress={openSwitcher} />
+          <MenuRow icon="settings-outline" label="Settings" onPress={() => router.push('/settings' as any)} />
+          <MenuRow icon="help-circle-outline" label="Help & support" onPress={() => router.push('/help' as any)} />
+        </MenuGroup>
 
-        <View style={styles.menu}>
-          <Pressable
-            style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-            onPress={handleLogout}
-            accessibilityRole="button"
-          >
-            <View style={[styles.rowIcon, { backgroundColor: tones.danger.bg }]}><Ionicons name="log-out-outline" size={17} color={tones.danger.fg} /></View>
-            <Text style={[styles.rowLabel, { color: tones.danger.fg }]}>Sign out</Text>
-          </Pressable>
-        </View>
+        <MenuGroup>
+          <MenuRow icon="log-out-outline" label="Sign out" tone="danger" onPress={handleLogout} />
+        </MenuGroup>
       </ScrollView>
 
       {/* Company switcher sheet */}
@@ -167,9 +140,6 @@ export default function ProfileScreen() {
                 renderItem={({ item }) => {
                   const isActive  = item._id === company?._id;
                   const isBusy    = switching === item._id;
-                  const itemLogoUrl = item.logo
-                    ? item.logo.startsWith('http') ? item.logo : `https://milikproperty.com${item.logo}`
-                    : null;
                   return (
                     <Pressable
                       style={({ pressed }) => [styles.companyRow, isActive && styles.companyRowActive, pressed && !isActive && styles.rowPressed]}
@@ -178,11 +148,7 @@ export default function ProfileScreen() {
                       accessibilityRole="button"
                       accessibilityState={{ selected: isActive, busy: isBusy }}
                     >
-                      <View style={styles.companyIcon}>
-                        {itemLogoUrl
-                          ? <Image source={{ uri: itemLogoUrl }} style={styles.companyLogoImg} resizeMode="contain" />
-                          : <Ionicons name="business-outline" size={17} color={theme.color.primary} />}
-                      </View>
+                      <CompanyLogo logo={item.logo} name={item.companyName} size={34} />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={[styles.companyRowName, isActive && { color: theme.color.primary }]} numberOfLines={1}>
                           {item.companyName}
@@ -214,7 +180,6 @@ const styles = StyleSheet.create({
   bandTitle: { flex: 1, fontSize: 20, fontWeight: '800', color: '#fff', letterSpacing: -0.2 },
 
   scroll:   { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
-  overline: { ...theme.type.overline, marginTop: space.sm },
 
   card: {
     flexDirection: 'row', alignItems: 'center', gap: space.lg,
@@ -228,15 +193,7 @@ const styles = StyleSheet.create({
   email:      { fontSize: 13, color: color.textMuted },
   company:    { fontSize: 13, color: color.textSecondary, fontWeight: '600' },
 
-  menu: {
-    backgroundColor: color.surface, borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: color.border, overflow: 'hidden',
-  },
-  row:         { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, minHeight: 52 },
   rowPressed:  { backgroundColor: color.pressed },
-  rowDisabled: { opacity: 0.5 },
-  rowIcon:     { width: 32, height: 32, borderRadius: radius.sm, backgroundColor: color.primaryTint, alignItems: 'center', justifyContent: 'center' },
-  rowLabel:    { flex: 1, fontSize: 15, fontWeight: '600', color: color.text },
 
   modalOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
   modalSheet: {
@@ -253,8 +210,6 @@ const styles = StyleSheet.create({
 
   companyRow:       { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 12, minHeight: 56, backgroundColor: color.surface },
   companyRowActive: { backgroundColor: color.primaryTint },
-  companyIcon:      { width: 34, height: 34, borderRadius: radius.sm, backgroundColor: color.primaryTint, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  companyLogoImg:   { width: 28, height: 28 },
   companyRowName:   { fontSize: 14.5, fontWeight: '700', color: color.text },
   companyRowSub:    { fontSize: 12, color: color.textMuted, marginTop: 1 },
 });

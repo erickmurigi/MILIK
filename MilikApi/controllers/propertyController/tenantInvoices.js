@@ -1141,7 +1141,7 @@ const buildInvoiceStatusBulkOps = (invoiceSnapshots = []) =>
     .filter((snapshot) => snapshot._id && !isDebitNoteSnapshot(snapshot))
     .map((snapshot) => ({
       updateOne: {
-        filter: { _id: snapshot._id },
+        filter: { _id: snapshot._id, status: { $nin: ["cancelled", "reversed"] } },
         update: {
           $set: {
             status: snapshot.computedStatus || snapshot.status,
@@ -1163,7 +1163,7 @@ const buildDebitNoteStatusBulkOps = (invoiceSnapshots = []) =>
       const noteStatus = cs === "paid" ? "paid" : cs === "partially_paid" ? "partially_paid" : "posted";
       return {
         updateOne: {
-          filter: { _id: snapshot._id },
+          filter: { _id: snapshot._id, status: { $nin: ["cancelled", "reversed"] } },
           update: {
             $set: {
               status: noteStatus,
@@ -2908,14 +2908,26 @@ export const getTenantInvoicesList = async (req, res, next) => {
       // outstanding balances — we just need to surface them here.
       const matchedInvoiceIds = new Set(adjustedInvoices.map((inv) => String(inv._id)));
       const requestedCategory = String(req.query?.category || "").toUpperCase();
+      // Open debit notes are unpaid items: they belong only in lists of unpaid items. A Paid,
+      // Reversed or Cancelled list must not show them, and an Overdue list only once they are overdue.
+      const statusFilter = String(req.query?.status || "").trim();
+      const appendOpenNotes = !statusFilter || ["ACTIVE", "Issued", "Overdue", "pending", "partially_paid"].includes(statusFilter);
+      const noteDueBefore = statusFilter === "Overdue" ? (await getOverdueInvoiceMatch(businessId)).dueDate.$lt : null;
+      const numberSearch = String(req.query?.invoiceNumber || req.query?.invoiceNo || "").trim();
+      const numberRegex = numberSearch ? new RegExp(escapeRegExp(numberSearch), "i") : null;
       snapshotByInvoiceId.forEach((snap) => {
+        if (!appendOpenNotes) return;
         if (matchedInvoiceIds.has(String(snap._id))) return; // already a regular invoice
         if (String(snap?.metadata?.noteType || "").toUpperCase() !== "DEBIT_NOTE") return;
         if (requestedCategory && String(snap?.category || "").toUpperCase() !== requestedCategory) return;
+        if (numberRegex && !numberRegex.test(String(snap.invoiceNumber || ""))) return;
+        if (noteDueBefore && !(snap.dueDate && new Date(snap.dueDate) < noteDueBefore)) return;
         const amt = round2(Math.abs(Number(snap.amount || 0)));
         const outstanding = round2(Number(snap.outstanding || 0));
         if (amt <= 0 || outstanding <= 0) return; // skip zero-amount or fully-paid notes
         const applied = round2(Math.max(0, amt - outstanding));
+        if (statusFilter === "pending" && applied > 0.009) return;
+        if (statusFilter === "partially_paid" && applied <= 0.009) return;
         hydratedInvoices.push({
           _id: snap._id,
           noteType: "DEBIT_NOTE",
@@ -2993,7 +3005,14 @@ export const getTenantInvoiceById = async (req, res, next) => {
     const base = await TenantInvoice.findOne({ _id: id, business: businessId })
       .select("tenant invoiceNumber")
       .lean();
-    if (!base) return next(createError(404, "Invoice not found."));
+    // Debit notes are listed alongside invoices (open items) but live in TenantInvoiceNote: an app
+    // opening one by id used to get "Invoice not found".
+    const note = base ? null : await TenantInvoiceNote.findOne({ _id: id, business: businessId, noteType: "DEBIT_NOTE" })
+      .populate("tenant", "name tenantName firstName lastName")
+      .populate("unit", "unitNumber name unitName")
+      .populate("property", "propertyName name")
+      .lean();
+    if (!base && !note) return next(createError(404, "Invoice not found."));
 
     let captured = null;
     const innerRes = {
@@ -3005,9 +3024,12 @@ export const getTenantInvoiceById = async (req, res, next) => {
     Object.defineProperty(innerReq, "query", {
       value: {
         business: String(businessId),
-        tenant: String(base.tenant),
-        invoiceNumber: base.invoiceNumber,
+        tenant: String(base ? base.tenant : note.tenant?._id || note.tenant),
+        // a debit note is not matched by invoice number: it is appended from the tenant's open items
+        ...(base ? { invoiceNumber: base.invoiceNumber } : {}),
         includeSnapshots: "1",
+        // a reversed/cancelled invoice must still open (and show as reversed), not "not found"
+        includeCancelled: "true",
       },
     });
     await getTenantInvoicesList(innerReq, innerRes, next);
@@ -3015,8 +3037,29 @@ export const getTenantInvoiceById = async (req, res, next) => {
 
     const rows = Array.isArray(captured) ? captured : captured?.data || [];
     const invoice = rows.find((row) => String(row?._id) === String(id));
-    if (!invoice) return next(createError(404, "Invoice not found."));
-    return res.status(200).json(invoice);
+    if (invoice) return res.status(200).json(invoice);
+    if (!note) return next(createError(404, "Invoice not found."));
+    // a settled or reversed debit note is no longer an open item: return it as stored
+    const noteClosed = ["cancelled", "reversed"].includes(String(note.status || "").toLowerCase());
+    return res.status(200).json({
+      _id: note._id,
+      noteType: "DEBIT_NOTE",
+      category: "DEBIT_NOTE",
+      invoiceNumber: note.noteNumber || "",
+      status: note.status,
+      amount: round2(Number(note.amount || 0)),
+      adjustedAmount: round2(Number(note.amount || 0)),
+      outstanding: noteClosed ? 0 : round2(Number(note.outstanding ?? 0)),
+      description: note.description || "Debit Note",
+      invoiceDate: note.noteDate || note.createdAt || null,
+      bookingDate: note.bookingDate || null,
+      dueDate: note.noteDate || null,
+      tenant: note.tenant,
+      unit: note.unit,
+      property: note.property,
+      metadata: note.metadata || {},
+      ledgerMode: "invoice_note",
+    });
   } catch (err) {
     return next(err);
   }
