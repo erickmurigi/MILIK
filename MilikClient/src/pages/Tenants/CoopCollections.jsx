@@ -339,9 +339,10 @@ export default function CoopCollections() {
     { label: "Transaction Ref", width: "13%" },
     { label: "Account Ref", width: "11%" },
     { label: "Amount", align: "right", width: "9%" },
-    { label: "Payer", width: "11%" },
     { label: termTenant, width: "21%" },
-    { label: "Status", width: "16%" },
+    // Co-op sends no payer name, so the column the payer would take shows the receipt instead.
+    { label: "Receipt", width: "13%" },
+    { label: "Status", width: "9%" },
   ], [termTenant]);
 
   // Row cells; navigate (stable) opens the linked receipt.
@@ -354,7 +355,6 @@ export default function CoopCollections() {
         {item.tenantCode && <span className="ml-1.5 font-mono text-[10px] text-slate-400">↳ {item.tenantCode}</span>}
       </td>
       <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums">{formatMoney(item.amount)}</td>
-      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-700">{item.payerName || <span className="font-normal italic text-slate-400" title="Co-op Bank doesn't send who paid — only the account it was paid to">—</span>}</td>
       <td className="px-3 py-1.5 border-r border-gray-100">
         {item.tenant ? (
           <>
@@ -366,9 +366,7 @@ export default function CoopCollections() {
           </>
         ) : <span className="italic text-[10px] text-slate-400">—</span>}
       </td>
-      <td className="px-3 py-1.5 border-r border-gray-100">
-        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <StatusBadge status={STATUS_LABEL[item.matchingStatus] || item.matchingStatus} map={STATUS_MAP} />
+      <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap">
           {item.matchedReceipt?._id ? (
             <button type="button" onClick={() => navigate(`/receipts?receipt=${item.matchedReceipt._id}`)} title="Open receipt"
               className="font-mono text-[10px] font-bold text-emerald-700 hover:underline">
@@ -380,9 +378,9 @@ export default function CoopCollections() {
             </span>
           ) : item.metadata?.autoReceiptSkipReason ? (
             <span className="text-[9px] text-amber-600" title={item.metadata.autoReceiptSkipReason}>⚠ not receipted</span>
-          ) : null}
-        </span>
+          ) : <span className="text-[10px] italic text-slate-400">—</span>}
       </td>
+      <td className="px-3 py-1.5 border-r border-gray-100"><StatusBadge status={STATUS_LABEL[item.matchingStatus] || item.matchingStatus} map={STATUS_MAP} /></td>
     </>
   ), [navigate]);
 
@@ -468,7 +466,7 @@ export default function CoopCollections() {
             value={search}
             onChange={e => setSearch(e.target.value)}
             onKeyDown={e => e.key === "Enter" && fetchData(1)}
-            placeholder="Ref, tenant code, or payer"
+            placeholder="Ref or tenant code"
           />
           <span className="shrink-0 text-[10px] font-semibold text-slate-500">From</span>
           <ListToolbar.Input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
