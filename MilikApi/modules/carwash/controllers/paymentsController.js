@@ -107,7 +107,7 @@ export const listPayments = async (req, res, next) => {
       filter.paymentDate = { $gte: start, $lt: end };
     }
 
-    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 100);
+    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 1000);
     const page  = Math.max(Number(req.query.page || 1), 1);
     const skip  = (page - 1) * limit;
 
@@ -132,13 +132,21 @@ export const listPayments = async (req, res, next) => {
       CarWashPayment.countDocuments(filter),
       CarWashPayment.aggregate([
         { $match: aggFilter },
-        { $group: { _id: null, total: { $sum: "$amount" } } },
+        { $group: {
+          _id: null,
+          total: { $sum: "$amount" },
+          // missing status = pending (same default the page shows)
+          pending: { $sum: { $cond: [{ $in: [{ $ifNull: ["$reconciliationStatus", "pending"] }, ["pending"]] }, 1, 0] } },
+          flagged: { $sum: { $cond: [{ $eq: ["$reconciliationStatus", "flagged"] }, 1, 0] } },
+        } },
       ]).allowDiskUse(true),
     ]);
 
     const totalAmount = Math.round((totalAmountAgg[0]?.total || 0) * 100) / 100;
     const pagination  = { page, limit, total, pages: Math.max(Math.ceil(total / limit), 1), totalAmount };
-    res.status(200).json({ success: true, data: { payments, pagination }, payments, pagination });
+    // toolbar chips: totals for every payment matching the filters, not just this page
+    const summary = { count: total, amount: totalAmount, pending: totalAmountAgg[0]?.pending || 0, flagged: totalAmountAgg[0]?.flagged || 0 };
+    res.status(200).json({ success: true, data: { payments, pagination, summary }, payments, pagination, summary });
   } catch (error) {
     next(error);
   }

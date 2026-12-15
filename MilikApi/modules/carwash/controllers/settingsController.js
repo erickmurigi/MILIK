@@ -16,6 +16,8 @@ import CarWashStaffCommission from "../models/CarWashStaffCommission.js";
 import CarWashStaffSaving from "../models/CarWashStaffSaving.js";
 import { listCWAccountTemplates, validateCWAccountOverride, clearCWAccountCache, resolveCarWashAccount } from "../services/carwashAccountingService.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { CARWASH_PREFIX_DEFAULTS } from "../services/carwashNumbers.js";
+import { cleanPrefix } from "../../../utils/sequenceService.js";
 
 const METHODS = ["cash", "mpesa", "bank", "card", "other"];
 
@@ -78,8 +80,10 @@ export const getCarWashSettings = async (req, res, next) => {
     // A Mongoose Map serializes to a plain {code: accountId} object over .lean() + res.json() — already
     // exactly the shape the Accounting Defaults tab's form state reads/writes.
     const accountingDefaults = company?.carwashSettings?.accountingDefaults || {};
+    const savedPrefixes = company?.carwashSettings?.numberPrefixes || {};
+    const numberPrefixes = Object.fromEntries(Object.entries(CARWASH_PREFIX_DEFAULTS).map(([k, d]) => [k, cleanPrefix(savedPrefixes[k], d)]));
 
-    res.json({ success: true, data: { defaultCashbooks, savingsEnabled, savingsDeductionPerJob, smsTemplates, queueDisplayName, queueBgImage, discountMinJobPrice, discountMaxPercent, damageDeductionMode, damageDeductionValue, accountingDefaults } });
+    res.json({ success: true, data: { defaultCashbooks, savingsEnabled, savingsDeductionPerJob, smsTemplates, queueDisplayName, queueBgImage, discountMinJobPrice, discountMaxPercent, damageDeductionMode, damageDeductionValue, accountingDefaults, numberPrefixes } });
   } catch (err) {
     next(err);
   }
@@ -88,7 +92,7 @@ export const getCarWashSettings = async (req, res, next) => {
 export const updateCarWashSettings = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const { defaultCashbooks = {}, savingsEnabled, savingsDeductionPerJob, smsTemplates, queueDisplayName, queueBgImage, discountMinJobPrice, discountMaxPercent, damageDeductionMode, damageDeductionValue } = req.body;
+    const { defaultCashbooks = {}, savingsEnabled, savingsDeductionPerJob, smsTemplates, queueDisplayName, queueBgImage, discountMinJobPrice, discountMaxPercent, damageDeductionMode, damageDeductionValue, numberPrefixes } = req.body;
 
     const update = {};
 
@@ -207,6 +211,17 @@ export const updateCarWashSettings = async (req, res, next) => {
         update["carwashSettings.damageDeductionValue"] = Math.round(fixed * 100) / 100;
       } else {
         update["carwashSettings.damageDeductionValue"] = null;
+      }
+    }
+
+    // Number prefixes: letters/digits only, blank = default. The counters never embed the prefix, so a
+    // change only affects numbers issued from now on — numbering carries on, nothing collides.
+    if (numberPrefixes && typeof numberPrefixes === "object") {
+      for (const kind of Object.keys(CARWASH_PREFIX_DEFAULTS)) {
+        if (numberPrefixes[kind] === undefined) continue;
+        const raw = String(numberPrefixes[kind] || "").trim();
+        const clean = raw ? cleanPrefix(raw, CARWASH_PREFIX_DEFAULTS[kind]).slice(0, 10) : "";
+        update[`carwashSettings.numberPrefixes.${kind}`] = clean === CARWASH_PREFIX_DEFAULTS[kind] ? "" : clean;
       }
     }
 

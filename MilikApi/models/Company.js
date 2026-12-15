@@ -759,6 +759,16 @@ const companySchema = new mongoose.Schema(
       savingsDeductionPerJob: { type: Number,  default: 100, min: 0 },
       damageDeductionMode:    { type: String,  default: 'full', enum: ['full', 'percent', 'fixed'] },
       damageDeductionValue:   { type: Number,  default: null },
+      // Car Wash document-number prefixes (CWJ, CWD …); blank = default — see modules/carwash/services/carwashNumbers.js
+      numberPrefixes: {
+        job:              { type: String, default: "", trim: true, maxlength: 10 },
+        deposit:          { type: String, default: "", trim: true, maxlength: 10 },
+        expense:          { type: String, default: "", trim: true, maxlength: 10 },
+        commissionPayout: { type: String, default: "", trim: true, maxlength: 10 },
+        savingsPayout:    { type: String, default: "", trim: true, maxlength: 10 },
+        creditAccount:    { type: String, default: "", trim: true, maxlength: 10 },
+        statement:        { type: String, default: "", trim: true, maxlength: 10 },
+      },
       smsTemplates: [
         {
           key:         { type: String, required: true, trim: true },

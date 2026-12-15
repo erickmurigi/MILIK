@@ -4,6 +4,7 @@ import { useTerms } from "../../hooks/useTerm";
 import StatementLedgerTab from "../../components/common/StatementLedgerTab";
 import PortalMenu from "../../components/common/PortalMenu";
 import ReceiptAllocationWorkspace from "../../components/Receipts/ReceiptAllocationWorkspace";
+import { billTargetIds, buildBillTrace, isCreditNote, sumAppliedToBills } from "../../utils/allocationTrace";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { useTabState } from "../../hooks/useTabState";
 import { useEntityCache } from "../../hooks/useEntityCache";
@@ -763,7 +764,7 @@ const TenantStatement = () => {
         appliedAmount: round2(Math.abs(Number(row?.appliedAmount || 0))),
         afterOutstanding: round2(Math.abs(Number(row?.afterOutstanding || 0))),
       }));
-      const allocatedAmount = round2(allocations.reduce((sum, row) => sum + Number(row?.appliedAmount || 0), 0));
+      const allocatedAmount = sumAppliedToBills(allocations);
       const unappliedAmount = round2(Math.max(0, Math.abs(Number(
         receipt?.allocationSummary?.unapplied ?? Math.abs(Number(receipt?.amount || 0)) - allocatedAmount
       ))));
@@ -798,22 +799,15 @@ const TenantStatement = () => {
   }, [allocationReceiptRows]);
 
   const allocationTraceData = useMemo(() => {
-    const buildRow = (doc, numField) => {
-      const id = safeId(doc);
-      const receiptApplications = (appliedByInvoice.get(id) || []).sort(
-        (a, b) => new Date(a.receiptDate || 0) - new Date(b.receiptDate || 0)
-      );
-      return {
-        invoiceId: id,
-        invoiceNumber: doc?.[numField] || doc?.invoiceNumber || "-",
-        invoiceDate: doc?.invoiceDate || doc?.noteDate || doc?.createdAt || null,
-        categoryLabel: getInvoiceCategoryLabel(doc),
-        amount: round2(Math.abs(Number(doc?.amount || 0))),
-        appliedAmount: round2(receiptApplications.reduce((s, r) => s + Number(r?.appliedAmount || 0), 0)),
-        outstandingAmount: round2(Math.max(0, Math.abs(Number(doc?.balance || doc?.amount || 0)))),
-        receiptApplications,
-      };
-    };
+    const buildRow = (doc, numField) => ({
+      invoiceId: safeId(doc),
+      targetIds: billTargetIds(doc),
+      kind: !doc?.noteType ? "invoice" : isCreditNote(doc) ? "credit note" : "debit note",
+      invoiceNumber: doc?.[numField] || doc?.invoiceNumber || "-",
+      invoiceDate: doc?.invoiceDate || doc?.noteDate || doc?.createdAt || null,
+      categoryLabel: getInvoiceCategoryLabel(doc),
+      ...buildBillTrace(doc, appliedByInvoice),
+    });
 
     const invoiceRows = validTenantInvoices.map((inv) => buildRow(inv, "invoiceNumber"));
     const noteRows = tenantInvoiceNotes
@@ -825,7 +819,7 @@ const TenantStatement = () => {
       receipts: allocationReceiptRows,
       invoices: allRows,
       receiptMap: new Map(allocationReceiptRows.map((item) => [item.receiptId, item])),
-      invoiceMap: new Map(allRows.map((item) => [item.invoiceId, item])),
+      invoiceMap: new Map(allRows.flatMap((item) => item.targetIds.map((id) => [id, item]))),
       receiptCount: allocationReceiptRows.length,
       unappliedReceipts: allocationReceiptRows.filter((item) => item.unappliedAmount > 0),
       partiallyAllocatedReceipts: allocationReceiptRows.filter((item) => item.allocatedAmount > 0 || item.unappliedAmount > 0),
@@ -841,6 +835,11 @@ const TenantStatement = () => {
     }
     return null;
   }, [allocationTraceTarget, allocationTraceData]);
+
+  // The tenant's invoice list, filtered to one invoice (its route takes the tenant's id).
+  const openInvoice = useCallback((invoiceNo) => {
+    navigate(`/invoices/rental/${tenantId}`, { state: { listFilters: { invoiceNo } } });
+  }, [navigate, tenantId]);
 
   // Opens the allocation workspace over the statement. With no receipt given (e.g. "Allocate now"),
   // it opens the oldest receipt that still has money not allocated; failing that, the Receipts page.
@@ -909,7 +908,10 @@ const TenantStatement = () => {
     const trace = selectedAllocationTrace;
     const isReceipt = allocationTraceTarget.kind === "receipt";
     const kes = (n) => `KES ${Number(n || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    const openInvoice = (id) => { if (id) navigate(`/invoices/rental/${id}`); };
+    const openBill = (bill) => {
+      if (bill.kind === "invoice") openInvoice(bill.invoiceNumber);
+      else navigate(`/invoices/notes?type=${bill.kind === "credit note" ? "credit" : "debit"}`);
+    };
     const chip = (label, value, cls = "border-slate-200 bg-white text-slate-800") => (
       <span key={label} className={`flex items-baseline gap-1.5 border px-1.5 py-0.5 ${cls}`}>
         <span className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</span>
@@ -925,7 +927,7 @@ const TenantStatement = () => {
           {/* header */}
           <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-2">
             <div className="min-w-0 flex-1">
-              <p className="text-[9px] font-bold uppercase tracking-widest text-slate-500">{isReceipt ? "Receipt" : "Invoice"} · allocation</p>
+              <p className="text-[9px] font-bold uppercase tracking-widest text-slate-500">{isReceipt ? "Receipt" : trace?.kind || "Invoice"} · allocation</p>
               <p className="truncate text-[14px] font-black text-slate-900">{trace ? (isReceipt ? trace.receiptNumber : trace.invoiceNumber) : "Not found"}</p>
             </div>
             {isReceipt && trace && canReallocateReceipt && (
@@ -956,31 +958,32 @@ const TenantStatement = () => {
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {chip("Amount", kes(trace.amount))}
-                  {chip("Applied to invoices", kes(trace.allocatedAmount))}
+                  {chip("Applied to bills", kes(trace.allocatedAmount))}
                   {trace.unappliedAmount > 0.004
                     ? chip("Not allocated", kes(trace.unappliedAmount), "border-amber-200 bg-amber-50 text-amber-800")
                     : chip("Status", "Fully applied", "border-emerald-200 bg-emerald-50 text-emerald-700")}
                 </div>
                 {trace.allocations.length === 0 ? (
-                  <p className="border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-center text-[11px] text-slate-500">This receipt isn't applied to any invoice yet.</p>
+                  <p className="border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-center text-[11px] text-slate-500">This receipt isn't applied to any bill yet.</p>
                 ) : (
                   <table className="w-full border border-slate-200 text-[11px]">
                     <thead className="bg-[#0B3B2E] text-white">
                       <tr>
-                        <th className={`${th} text-left`}>Invoice</th>
-                        <th className={`${th} text-right`}>Applied</th>
-                        <th className={`${th} text-right`}>Invoice balance</th>
+                        <th className={`${th} text-left`}>Bill</th>
+                        <th className={`${th} text-right`}>Amount</th>
+                        <th className={`${th} text-right`}>Bill balance</th>
                       </tr>
                     </thead>
                     <tbody>
                       {trace.allocations.map((row) => {
-                        const num = row.invoiceNumber !== "-" ? row.invoiceNumber : allocationTraceData.invoiceMap.get(row.invoiceId)?.invoiceNumber || "";
+                        const bill = allocationTraceData.invoiceMap.get(row.invoiceId);
+                        const num = row.invoiceNumber !== "-" ? row.invoiceNumber : bill?.invoiceNumber || "";
                         return (
                           <tr key={`${trace.receiptId}-${row.invoiceId}-${row.label}`} className="border-b border-slate-100 last:border-0">
                             <td className="px-3 py-1.5">
-                              {num && row.invoiceId
-                                ? <button type="button" onClick={() => openInvoice(row.invoiceId)} className="font-bold text-[#0B3B2E] hover:underline">{num}</button>
-                                : <span className="font-bold text-slate-700">{num || "—"}</span>}
+                              {num && bill
+                                ? <button type="button" onClick={() => openBill(bill)} className="font-bold text-[#0B3B2E] hover:underline">{num}</button>
+                                : <span className="font-bold text-slate-700">{num || (row.invoiceId ? "—" : "Not allocated")}</span>}
                               <span className="text-slate-500"> · {row.label}</span>
                             </td>
                             <td className="whitespace-nowrap px-3 py-1.5 text-right font-semibold tabular-nums text-slate-900">{kes(row.appliedAmount)}</td>
@@ -999,17 +1002,19 @@ const TenantStatement = () => {
                 <p className="text-[11px] text-slate-600">
                   {[trace.categoryLabel, trace.invoiceDate ? fmtDate(trace.invoiceDate) : ""].filter(Boolean).join(" · ")}
                   {" · "}
-                  <button type="button" onClick={() => openInvoice(trace.invoiceId)} className="font-bold text-[#0B3B2E] hover:underline">Open invoice</button>
+                  <button type="button" onClick={() => openBill(trace)} className="font-bold text-[#0B3B2E] hover:underline">Open {trace.kind}</button>
                 </p>
                 <div className="flex flex-wrap gap-1.5">
-                  {chip("Invoice", kes(trace.amount))}
-                  {chip("Paid by receipts", kes(trace.appliedAmount))}
-                  {trace.outstandingAmount > 0.004
+                  {chip("Amount", kes(trace.amount))}
+                  {trace.kind !== "credit note" && chip("Paid by receipts", kes(trace.appliedAmount))}
+                  {trace.kind === "credit note"
+                    ? chip("Status", "Credited to tenant", "border-emerald-200 bg-emerald-50 text-emerald-700")
+                    : trace.outstandingAmount > 0.004
                     ? chip("Still owed", kes(trace.outstandingAmount), "border-red-200 bg-red-50 text-red-700")
                     : chip("Status", "Paid", "border-emerald-200 bg-emerald-50 text-emerald-700")}
                 </div>
                 {trace.receiptApplications.length === 0 ? (
-                  <p className="border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-center text-[11px] text-slate-500">No receipt has paid this invoice yet.</p>
+                  <p className="border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-center text-[11px] text-slate-500">{trace.kind === "credit note" ? "A credit note lowers what the tenant owes, so no receipt pays it." : `No receipt has paid this ${trace.kind} yet.`}</p>
                 ) : (
                   <table className="w-full border border-slate-200 text-[11px]">
                     <thead className="bg-[#0B3B2E] text-white">
@@ -2513,7 +2518,7 @@ const TenantStatement = () => {
                               {i > 0 ? <span className="text-slate-400">, </span> : null}
                               <button
                                 type="button"
-                                onClick={() => navigate(`/invoices/rental/${link.id}`)}
+                                onClick={() => openInvoice(link.number)}
                                 className="font-semibold text-[#0B3B2E] hover:underline"
                                 title={`Open ${link.number}`}
                               >{link.number}</button>

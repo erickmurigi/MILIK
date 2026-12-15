@@ -1,39 +1,39 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { selectCurrentCompany } from "../../redux/selectors";
-import { FaChevronDown, FaChevronRight, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTv } from "react-icons/fa";
+import { FaChevronDown, FaChevronRight, FaRedoAlt, FaSearch, FaSms, FaTv } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { carWashApi, formatMoney, getActiveBranchId, normalizeListPayload, todayISO } from "../../services/carWashApi";
+import { carWashApi, formatMoney, getActiveBranchId, normalizeListPayload } from "../../services/carWashApi";
 import CarWashShell from "./CarWashShell";
 import CwSmsModal from "./CwSmsModal";
 import AppSelect from "../../components/common/AppSelect";
 import ListToolbar from "../../components/common/ListToolbar";
-import useCarWashPermission from "../../hooks/useCarWashPermission";
+import MilikTable from "../../components/common/MilikTable";
+import RowSelect from "../../components/common/RowSelect";
+import StatusBadge from "../../components/common/StatusBadge";
 import PaginationBar from "../../components/PaginationBar";
-import { useTabState } from "../../hooks/useTabState";
-import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
+import useCarWashPermission from "../../hooks/useCarWashPermission";
+import useCarWashCashbooks from "../../hooks/useCarWashCashbooks";
+import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
+import { useIsDesktop } from "../../hooks/useIsDesktop";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import { fmtDateTime, todayISO, datePresetRanges, matchDatePreset, DATE_PRESET_OPTIONS } from "../../utils/dates";
 
-// ─── Date helpers ─────────────────────────────────────────────────────────────
-const isoDate = (d) => d.toISOString().slice(0, 10);
-
-const quickRanges = () => {
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-
-  const weekStart = new Date(today);
-  weekStart.setDate(today.getDate() - ((today.getDay() + 6) % 7)); // Monday
-
-  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-
-  return {
-    today:     { dateFrom: isoDate(today),      dateTo: isoDate(today) },
-    yesterday: { dateFrom: isoDate(yesterday),  dateTo: isoDate(yesterday) },
-    week:      { dateFrom: isoDate(weekStart),  dateTo: isoDate(today) },
-    month:     { dateFrom: isoDate(monthStart), dateTo: isoDate(today) },
-  };
+const NS = "/carwash/payments";
+const DEFAULT_PAGE_SIZE = 50;
+const RECONCILIATION_OPTIONS = [
+  { value: "pending", label: "Pending" },
+  { value: "reconciled", label: "Reconciled" },
+  { value: "flagged", label: "Flagged" },
+];
+const METHOD_OPTIONS = ["cash", "mpesa", "bank", "card", "other"].map((m) => ({ value: m, label: m === "mpesa" ? "M-Pesa" : m.charAt(0).toUpperCase() + m.slice(1) }));
+const methodLabel = (m) => METHOD_OPTIONS.find((o) => o.value === m)?.label || m || "-";
+const reconciliationBadgeClass = {
+  pending:    "border-orange-200 bg-orange-50 text-orange-700",
+  reconciled: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  flagged:    "border-red-200 bg-red-50 text-red-700",
 };
 
 const defaultFilters = () => {
@@ -41,172 +41,124 @@ const defaultFilters = () => {
   return { dateFrom: t, dateTo: t, method: "", cashbookAccount: "", reference: "", reconciliationStatus: "" };
 };
 
-// ─── Breakpoint hook (mirrors Tailwind's `sm:` breakpoint) ────────────────────
-// Mounts only ONE of the mobile/desktop layouts at a time, instead of mounting
-// both and toggling visibility with CSS.
-const useIsDesktop = () => {
-  const [isDesktop, setIsDesktop] = useState(
-    () => typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches
+const resolvePhone = (row) => row.receivedFromPhone || row.job?.phone || "";
+const cashbookLabel = (cb) => (cb ? `${cb.code} - ${cb.name}` : "-");
+const personName = (p) => p?.name || p?.username || p?.email || "-";
+
+const buildTemplates = (row) => {
+  const name   = row.job?.customerName || "Customer";
+  const amount = Number(row.amount || 0).toLocaleString();
+  const num    = row.job?.jobNumber || "";
+  const plate  = row.job?.plateNumber || "";
+  return [
+    { label: "Payment Confirmed", color: "green", body: `Hi ${name}! Payment of KES ${amount} received for ${plate || num} wash. Thank you!` },
+    { label: "Receipt",           color: "blue",  body: `Hi ${name}, your payment of KES ${amount} for car wash job ${num} has been received. Balance cleared. Thank you!` },
+    { label: "Partial Payment",   color: "amber", body: `Hi ${name}, we received KES ${amount} toward job ${num}. Please pay the remaining balance. Thank you!` },
+  ];
+};
+
+// Expanded detail — same content on the table and the mobile card.
+const PaymentDetails = ({ row, onSms }) => {
+  const phone = resolvePhone(row);
+  const item = (label, value) => (
+    <div><span className="font-extrabold uppercase text-slate-400">{label}</span><div className="mt-0.5 font-semibold">{value || "-"}</div></div>
   );
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 640px)");
-    const handler = (e) => setIsDesktop(e.matches);
-    mq.addEventListener("change", handler);
-    return () => mq.removeEventListener("change", handler);
-  }, []);
-  return isDesktop;
+  return (
+    <div className="grid gap-3 text-[11px] text-slate-600 sm:grid-cols-3 lg:grid-cols-5">
+      {item("Time", fmtDateTime(row.paymentDate))}
+      <div>
+        <span className="font-extrabold uppercase text-slate-400">Customer</span>
+        <div className="mt-0.5 flex items-center gap-2">
+          <span className="font-semibold">{row.job?.customerName || "-"}</span>
+          {phone && (
+            <button type="button" onClick={() => onSms(row)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-1.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+              <FaSms /> SMS
+            </button>
+          )}
+        </div>
+      </div>
+      {item("Service", row.job?.serviceName)}
+      {item("Job Status", row.job?.status)}
+      {item("Received By", personName(row.receivedBy))}
+      {item("Cashbook", cashbookLabel(row.cashbookAccount))}
+      {row.receivedFromPhone && item("M-Pesa Phone", row.receivedFromPhone)}
+      {item("Reviewed By", personName(row.reconciledBy))}
+      {item("Reviewed At", row.reconciledAt ? fmtDateTime(row.reconciledAt) : "-")}
+      {row.reconciliationNote && <div className="sm:col-span-3 lg:col-span-5">{item("Reconciliation Note", row.reconciliationNote)}</div>}
+    </div>
+  );
 };
 
-// ─── Constants ────────────────────────────────────────────────────────────────
-const DEFAULT_PAGE_SIZE = 50;
-const reconciliationStatuses = ["pending", "reconciled", "flagged"];
-const paymentMethods = ["cash", "mpesa", "bank", "card", "other"];
-
-const reconciliationBadgeClass = {
-  pending:    "border-orange-200 bg-orange-50 text-orange-700",
-  reconciled: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  flagged:    "border-red-200 bg-red-50 text-red-700",
-};
-
-// ─── Date range label ─────────────────────────────────────────────────────────
-const formatDateRange = (dateFrom, dateTo) => {
-  if (!dateFrom && !dateTo) return "All dates";
-  const fmt = (s) => s ? new Date(s + "T00:00:00").toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" }) : "?";
-  return dateFrom === dateTo ? fmt(dateFrom) : `${fmt(dateFrom)} → ${fmt(dateTo)}`;
-};
-
-// ─── Main component ───────────────────────────────────────────────────────────
 const CarWashPayments = () => {
-  const queryClient   = useQueryClient();
   const currentCompany = useSelector(selectCurrentCompany);
   const isConsolidated = !getActiveBranchId();
-  const canReconcile   = useCarWashPermission("carwash-payments", "record") // server: PATCH /:id/reconciliation needs carwash-payments.record;
-  const isDesktop       = useIsDesktop();
+  const canReconcile   = useCarWashPermission("carwash-payments", "record"); // server: PATCH /:id/reconciliation needs carwash-payments.record
+  const isDesktop      = useIsDesktop();
 
-  const [filters,        setFilters]        = useTabState("/carwash/payments:filters", defaultFilters);
-  const [appliedFilters, setAppliedFilters] = useTabState("/carwash/payments:appliedFilters", defaultFilters);
-  const [expandedIds,    setExpandedIds]    = useState([]);
-  const [page,           setPage]           = useTabState("/carwash/payments:page", 1);
-  const [pageSize,       setPageSize]       = useTabState("/carwash/payments:pageSize", DEFAULT_PAGE_SIZE);
+  const [filters,        setFilters]        = useTabState(`${NS}:filters`, defaultFilters);
+  const [appliedFilters, setAppliedFilters] = useTabState(`${NS}:appliedFilters`, defaultFilters);
+  const [page,           setPage]           = useTabState(`${NS}:page`, 1);
+  const [pageSize,       setPageSize]       = useTabState(`${NS}:pageSize`, DEFAULT_PAGE_SIZE);
+  const [expandedMobile, setExpandedMobile] = useState(null);
   const [smsTarget,      setSmsTarget]      = useState(null);
-  const [smsBody,        setSmsBody]        = useState("");
   const [smsSending,     setSmsSending]     = useState(false);
   const reconcilingRef = useRef(new Set());
 
-  // ── Payments query ────────────────────────────────────────────────────────
-  const { data: paymentsData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
-    queryKey: ["cw-payments", appliedFilters, page, pageSize],
-    queryFn:  () => carWashApi.listPayments({ ...appliedFilters, limit: pageSize, page }),
-    placeholderData: (prev) => prev,
-    staleTime: 30_000,
-  });
-
-  // ── Cashbooks reference query ─────────────────────────────────────────────
-  const { data: cashbooksRaw } = useQuery({
-    queryKey: ["cw-payment-cashbooks", currentCompany?._id],
-    queryFn:  async () => {
-      const accounts = await carWashApi.listChartOfAccounts({
-        business: currentCompany._id, type: "asset", moduleScope: "carwash", search: "Cashbooks",
-      });
-      return Array.isArray(accounts) ? accounts : [];
-    },
-    enabled:   !!currentCompany?._id,
-    staleTime: 5 * 60_000,
-  });
-
-  useEffect(() => { if (error) toast.error("Failed to load payments"); }, [error]);
-  useEffect(() => { setExpandedIds([]); }, [paymentsData]);
-
-  const rows       = useMemo(() => normalizeListPayload(paymentsData, "payments"), [paymentsData]);
-  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading, isPlaceholderData);
-  const pagination = paymentsData?.pagination || { page, limit: pageSize, total: rows.length, pages: 1, totalAmount: 0 };
-  const cashbooks  = cashbooksRaw ?? [];
-
-  // Page-level stats (current page only)
-  const pageStats = useMemo(() => {
-    let pageTotal = 0, pendingCount = 0, reconciledCount = 0, flaggedCount = 0;
-    for (const row of rows) {
-      pageTotal += Number(row.amount || 0);
-      const s = row.reconciliationStatus || "pending";
-      if (s === "pending")    pendingCount++;
-      else if (s === "reconciled") reconciledCount++;
-      else if (s === "flagged")    flaggedCount++;
-    }
-    return { pageTotal, pendingCount, reconciledCount, flaggedCount };
-  }, [rows]);
-
-  const periodTotal = pagination.totalAmount ?? 0;
-
-  // ── Filter helpers ────────────────────────────────────────────────────────
-  const setF = useCallback((key, val) => setFilters(prev => ({ ...prev, [key]: val })), []);
-
-  const applyQuickRange = useCallback((rangeKey) => {
-    const ranges = quickRanges();
-    const r = ranges[rangeKey];
-    setFilters(prev => ({ ...prev, ...r }));
-    setPage(1);
-    setAppliedFilters(prev => ({ ...prev, ...r }));
+  // ── List (shared loader: latest request wins, per-tab cache, hover prefetch) ──
+  const listBusiness = localStorage.getItem("milik_active_company_id") || currentCompany?._id || "";
+  const listParams = useMemo(() => (listBusiness ? {
+    business: listBusiness,
+    dateFrom: appliedFilters.dateFrom || undefined,
+    dateTo: appliedFilters.dateTo || undefined,
+    method: appliedFilters.method || undefined,
+    cashbookAccount: appliedFilters.cashbookAccount || undefined,
+    reconciliationStatus: appliedFilters.reconciliationStatus || undefined,
+    reference: appliedFilters.reference || undefined,
+    page,
+    limit: pageSize,
+  } : null), [listBusiness, appliedFilters, page, pageSize]);
+  const fetchPage = useCallback(async ({ business: _business, ...params }, opts) => {
+    const payload = await carWashApi.listPayments(params, opts);
+    return {
+      data: normalizeListPayload(payload, "payments"),
+      total: payload?.pagination?.total,
+      pages: payload?.pagination?.pages,
+      meta: payload?.summary ?? null,
+    };
   }, []);
+  const onListError = useCallback(() => toast.error("Failed to load payments"), []);
+  const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, listParams, fetchPage, { onError: onListError });
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading && !rows.length, loading && rows.length > 0);
 
-  const applyFilters = (e) => {
-    e.preventDefault();
-    setPage(1);
-    setAppliedFilters({ ...filters });
-  };
+  // ── Cashbooks (reference data) ──
+  const { cashbookOptions } = useCarWashCashbooks();
 
-  const resetFilters = () => {
-    const d = defaultFilters();
-    setFilters(d);
-    setPage(1);
-    setAppliedFilters(d);
-  };
+  // ── Filters ──
+  const setF = useCallback((key, val) => setFilters((prev) => ({ ...prev, [key]: val })), [setFilters]);
+  const dateRanges = useMemo(() => datePresetRanges(), []);
+  const quickPickActive = matchDatePreset(filters.dateFrom, filters.dateTo, dateRanges);
+  const applyFilters = (e) => { e.preventDefault(); setPage(1); setAppliedFilters({ ...filters }); };
+  const resetFilters = () => { const d = defaultFilters(); setFilters(d); setPage(1); setAppliedFilters(d); };
 
-  // ── Row interactions ──────────────────────────────────────────────────────
-  const toggleExpanded = useCallback((id) => {
-    setExpandedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
-  }, []);
-
-  const updateReconciliation = async (row, status) => {
+  // ── Row actions ──
+  const updateReconciliation = useCallback(async (row, status) => {
     const paymentId = row._id;
     if (reconcilingRef.current.has(paymentId)) return;
-    reconcilingRef.current.add(paymentId);
     const note = status === "flagged"
-      ? window.prompt("Reason for flagging this payment?", row.reconciliationNote || "") || ""
+      ? window.prompt("Reason for flagging this payment?", row.reconciliationNote || "")
       : row.reconciliationNote || "";
+    if (note === null) return; // cancelled the prompt
+    reconcilingRef.current.add(paymentId);
     try {
       await carWashApi.updatePaymentReconciliation(paymentId, { reconciliationStatus: status, reconciliationNote: note });
-      await queryClient.invalidateQueries({ queryKey: ["cw-payments"] });
+      await reload();
       toast.success("Reconciliation updated");
     } catch (err) {
       toast.error(err?.response?.data?.message || "Unable to update reconciliation");
     } finally {
       reconcilingRef.current.delete(paymentId);
     }
-  };
-
-  // ── SMS ───────────────────────────────────────────────────────────────────
-  const resolvePhone = (row) => row.receivedFromPhone || row.job?.phone || "";
-
-  const buildTemplates = useCallback((row) => {
-    const name   = row.job?.customerName || "Customer";
-    const amount = Number(row.amount || 0).toLocaleString();
-    const num    = row.job?.jobNumber || "";
-    const plate  = row.job?.plateNumber || "";
-    return [
-      { label: "Payment Confirmed", color: "green",  body: `Hi ${name}! Payment of KES ${amount} received for ${plate || num} wash. Thank you!` },
-      { label: "Receipt",           color: "blue",   body: `Hi ${name}, your payment of KES ${amount} for car wash job ${num} has been received. Balance cleared. Thank you!` },
-      { label: "Partial Payment",   color: "amber",  body: `Hi ${name}, we received KES ${amount} toward job ${num}. Please pay the remaining balance. Thank you!` },
-    ];
-  }, []);
-
-  const openSmsModal = useCallback((row) => {
-    setSmsTarget(row);
-    const name   = row.job?.customerName || "Customer";
-    const amount = Number(row.amount || 0).toLocaleString();
-    const plate  = row.job?.plateNumber || "";
-    const num    = row.job?.jobNumber || "";
-    setSmsBody(`Hi ${name}! Payment of KES ${amount} received for ${plate || num} wash. Thank you!`);
-  }, []);
+  }, [reload]);
 
   const sendSms = async (phone, body) => {
     if (!smsTarget) return;
@@ -223,377 +175,176 @@ const CarWashPayments = () => {
     }
   };
 
-  // ── Quick-pick active state ────────────────────────────────────────────────
-  const ranges = useMemo(quickRanges, []);
-  const activeQuick = useMemo(() => {
-    const { dateFrom: af, dateTo: at } = appliedFilters;
-    return Object.entries(ranges).find(([, r]) => r.dateFrom === af && r.dateTo === at)?.[0] || null;
-  }, [appliedFilters, ranges]);
-
-  const quickBtn = (key, label) => (
-    <button
-      key={key}
-      type="button"
-      onClick={() => applyQuickRange(key)}
-      className={`h-8 px-2.5 text-[11px] font-bold border transition ${
-        activeQuick === key
-          ? "border-[#0B3B2E] bg-[#0B3B2E] text-white"
-          : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
-      }`}
-    >
-      {label}
-    </button>
-  );
-
-  const colCount = isConsolidated ? 10 : 9;
-
-  // CarWashShell no longer renders its own header strip (showToolbar={false} below), so the
-  // "Queue Display" button it used to carry is duplicated here, same handler, inside our own toolbar.
   const openQueueDisplay = () => {
     const activeId = localStorage.getItem("milik_active_company_id");
-    if (!activeId) return;
-    window.open(`/display/carwash/${activeId}`, "_blank", "noopener,noreferrer");
+    if (activeId) window.open(`/display/carwash/${activeId}`, "_blank", "noopener,noreferrer");
   };
+
+  const reconciliationCell = useCallback((row, large = false) => {
+    const status = row.reconciliationStatus || "pending";
+    return canReconcile
+      ? <RowSelect value={status} onChange={(v) => updateReconciliation(row, v)} options={RECONCILIATION_OPTIONS} large={large} className="w-24" />
+      : <StatusBadge status={status} map={reconciliationBadgeClass} />;
+  }, [canReconcile, updateReconciliation]);
+
+  // ── Table ──
+  const cell = "px-3 py-1.5 border-r border-gray-100";
+  const columns = useMemo(() => [
+    // data columns ~76%, Vehicle · Customer absorbs the rest (column rule)
+    { label: "Date", width: "12%" },
+    { label: "Job", width: "11%" },
+    { label: "Vehicle · Customer" },
+    ...(isConsolidated ? [{ label: "Branch", width: "8%" }] : []),
+    { label: "Method · Reference", width: isConsolidated ? "13%" : "15%" },
+    { label: "Cashbook", width: isConsolidated ? "12%" : "14%" },
+    { label: "Reconciliation", width: "11%" },
+    { label: "Amount", align: "right", width: "9%" },
+  ], [isConsolidated]);
+
+  const renderRow = useCallback((row) => (
+    <>
+      <td className={`${cell} truncate text-slate-600`}>{fmtDateTime(row.paymentDate)}</td>
+      <td className={`${cell} truncate font-bold text-slate-900`}>{row.job?.jobNumber || "-"}</td>
+      <td className={`${cell} truncate`} title={[row.job?.plateNumber, row.job?.customerName].filter(Boolean).join(" · ")}>
+        <span className="font-bold text-slate-900">{row.job?.plateNumber || "-"}</span>
+        {row.job?.customerName && <span className="text-slate-500"> · {row.job.customerName}</span>}
+      </td>
+      {isConsolidated && <td className={`${cell} truncate text-slate-700`}>{row.branch?.name || "-"}</td>}
+      <td className={`${cell} truncate`} title={row.reference || ""}>
+        <span className="font-semibold text-slate-800">{methodLabel(row.method)}</span>
+        {row.reference && <span className="text-slate-500"> · {row.reference}</span>}
+      </td>
+      <td className={`${cell} truncate text-slate-700`} title={cashbookLabel(row.cashbookAccount)}>{cashbookLabel(row.cashbookAccount)}</td>
+      <td className="px-3 py-0 border-r border-gray-100">{reconciliationCell(row)}</td>
+      <td className={`${cell} text-right font-bold tabular-nums text-slate-900`}>{formatMoney(row.amount)}</td>
+    </>
+  ), [isConsolidated, reconciliationCell]);
+
+  const renderActions = useCallback((row) => (
+    <div className="flex items-center justify-end">
+      <button type="button" disabled={!resolvePhone(row)} onClick={() => setSmsTarget(row)} title="Send SMS"
+        className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40">
+        <FaSms size={12} />
+      </button>
+    </div>
+  ), []);
+
+  const renderExpanded = useCallback((row) => <PaymentDetails row={row} onSms={setSmsTarget} />, []);
 
   return (
     <CarWashShell showToolbar={false}>
-      <ListToolbar className="mb-1">
-        <ListToolbar.Button variant="outline" onClick={() => refetch()}>
-          <FaRedoAlt size={9} className={loading ? "animate-spin" : ""} /> Refresh
-        </ListToolbar.Button>
-        <ListToolbar.Button icon={FaTv} variant="outline" onClick={openQueueDisplay} title="Open customer queue display screen">
-          Queue Display
-        </ListToolbar.Button>
-      </ListToolbar>
-      {/* ── Filter bar ───────────────────────────────────────────────────── */}
-      <form
-        onSubmit={applyFilters}
-        className="mb-2 flex-shrink-0 space-y-1.5 border border-slate-200 bg-white p-2 shadow-sm"
-      >
-        {/* Row 1: date range + quick picks */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center gap-1">
-            <span className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500 whitespace-nowrap">From</span>
-            <input
-              type="date"
-              className="h-8 border border-slate-300 px-2 text-xs font-semibold text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
-              value={filters.dateFrom}
-              onChange={e => setF("dateFrom", e.target.value)}
-            />
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500 whitespace-nowrap">To</span>
-            <input
-              type="date"
-              className="h-8 border border-slate-300 px-2 text-xs font-semibold text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
-              value={filters.dateTo}
-              min={filters.dateFrom}
-              onChange={e => setF("dateTo", e.target.value)}
-            />
-          </div>
-          <div className="flex items-center gap-1">
-            {quickBtn("today",     "Today")}
-            {quickBtn("yesterday", "Yesterday")}
-            {quickBtn("week",      "This Week")}
-            {quickBtn("month",     "This Month")}
-          </div>
-          {(filters.dateFrom !== appliedFilters.dateFrom || filters.dateTo !== appliedFilters.dateTo) && (
-            <span className="text-[10px] font-semibold text-amber-600">— press Search to apply</span>
+      <form onSubmit={applyFilters}>
+        <ListToolbar className="mb-1">
+          {summary && (
+            <>
+              <ListToolbar.Stat label="Payments" value={summary.count} />
+              <ListToolbar.Stat label="Amount" value={`KES ${formatMoney(summary.amount)}`} title="Total of every payment matching the filters" />
+              <ListToolbar.Stat label="Pending" value={summary.pending} tone={summary.pending > 0 ? "warn" : "neutral"} title="Not yet reconciled" />
+              {summary.flagged > 0 && <ListToolbar.Stat label="Flagged" value={summary.flagged} tone="warn" />}
+              <ListToolbar.Divider />
+            </>
           )}
-        </div>
-
-        {/* Row 2: method, cashbook, reconciliation, reference, actions */}
-        <div className="flex flex-wrap items-center gap-1.5">
+          <ListToolbar.Input width="w-[150px]" placeholder="Reference / receipt code" value={filters.reference} onChange={(e) => setF("reference", e.target.value)} />
+          <AppSelect value={filters.method} onChange={(v) => setF("method", v ?? "")} options={METHOD_OPTIONS} placeholder="All Methods" clearable compact />
+          <AppSelect value={filters.cashbookAccount} onChange={(v) => setF("cashbookAccount", v ?? "")} options={cashbookOptions} placeholder="All Cashbooks" searchable clearable compact />
+          <AppSelect value={filters.reconciliationStatus} onChange={(v) => setF("reconciliationStatus", v ?? "")} options={RECONCILIATION_OPTIONS} placeholder="All Reconciliation" clearable compact />
           <AppSelect
-            size="sm"
+            value={quickPickActive}
+            onChange={(v) => { const r = dateRanges[v]; if (r) setFilters((p) => ({ ...p, dateFrom: r.from, dateTo: r.to })); }}
+            options={DATE_PRESET_OPTIONS}
+            placeholder="Quick pick…"
             clearable
-            placeholder="All methods"
-            value={filters.method}
-            onChange={(v) => setF("method", v ?? "")}
-            options={paymentMethods.map(m => ({ value: m, label: m.toUpperCase() }))}
+            compact
           />
-          <AppSelect
-            size="sm"
-            clearable
-            searchable
-            placeholder="All cashbooks"
-            value={filters.cashbookAccount}
-            onChange={(v) => setF("cashbookAccount", v ?? "")}
-            options={cashbooks.map(a => ({ value: a._id, label: `${a.code} - ${a.name}` }))}
-          />
-          <AppSelect
-            size="sm"
-            clearable
-            placeholder="All reconciliation"
-            value={filters.reconciliationStatus}
-            onChange={(v) => setF("reconciliationStatus", v ?? "")}
-            options={reconciliationStatuses.map(s => ({ value: s, label: s.toUpperCase() }))}
-          />
-          <input
-            className="h-8 flex-1 min-w-[140px] border border-slate-300 px-2 text-xs font-semibold text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
-            placeholder="Reference / receipt code"
-            value={filters.reference}
-            onChange={e => setF("reference", e.target.value)}
-          />
-          <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00] whitespace-nowrap">
-            <FaSearch /> Search
-          </button>
-          <button type="button" onClick={resetFilters} className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-bold text-white hover:bg-[#0A3127] whitespace-nowrap">
-            <FaTimes /> Reset
-          </button>
-        </div>
+          <ListToolbar.Input type="date" title="From" width="w-[110px]" value={filters.dateFrom} onChange={(e) => setF("dateFrom", e.target.value)} />
+          <span className="shrink-0 text-[10px] text-slate-400">—</span>
+          <ListToolbar.Input type="date" title="To" width="w-[110px]" value={filters.dateTo} min={filters.dateFrom} onChange={(e) => setF("dateTo", e.target.value)} />
+          <ListToolbar.Button type="submit" icon={FaSearch} variant="accent">Search</ListToolbar.Button>
+          <ListToolbar.Button type="button" onClick={resetFilters} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>
+          <ListToolbar.Divider />
+          <ListToolbar.Button type="button" onClick={reload} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+          <ListToolbar.Button type="button" onClick={openQueueDisplay} icon={FaTv} variant="outline" title="Open customer queue display screen">Queue Display</ListToolbar.Button>
+        </ListToolbar>
       </form>
 
       <div className="flex flex-col flex-1 min-h-0 border border-slate-200 bg-white shadow-sm">
-
-        {/* ── Info bar ─────────────────────────────────────────────────────── */}
-        <div className="flex-shrink-0 flex flex-wrap min-h-8 items-center gap-x-4 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-600">
-          <span>Showing: <strong className="text-[#0B3B2E]">{rows.length}</strong> / {pagination.total}</span>
-          <span>Page: <strong className="text-[#0B3B2E]">{pagination.page}</strong> / {pagination.pages}</span>
-          <span className="border-l border-slate-300 pl-4">
-            Page total: <strong className="text-[#0B3B2E]">{formatMoney(pageStats.pageTotal)}</strong>
-          </span>
-          {pagination.pages > 1 && (
-            <span>Period total: <strong className="text-emerald-700">{formatMoney(periodTotal)}</strong></span>
-          )}
-          <span className="border-l border-slate-300 pl-4">
-            Date: <strong className="normal-case text-slate-900">{formatDateRange(appliedFilters.dateFrom, appliedFilters.dateTo)}</strong>
-          </span>
-          <span className="ml-auto flex items-center gap-3">
-            {pageStats.pendingCount > 0    && <span>Pending: <strong className="text-[#F85A00]">{pageStats.pendingCount}</strong></span>}
-            {pageStats.reconciledCount > 0 && <span>Reconciled: <strong className="text-emerald-700">{pageStats.reconciledCount}</strong></span>}
-            {pageStats.flaggedCount > 0    && <span>Flagged: <strong className="text-red-700">{pageStats.flaggedCount}</strong></span>}
-          </span>
-        </div>
-
-        {/* ── Mobile list ───────────────────────────────────────────────────── */}
-        {!isDesktop && (
-        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
-          {stale && <TableProgressBar />}
-          <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
-          {showSpinner ? (
-            <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
-          ) : displayRows.length ? displayRows.map((row) => {
-            const expanded = expandedIds.includes(row._id);
-            const phone    = resolvePhone(row);
-            const status   = row.reconciliationStatus || "pending";
-            return (
-              <React.Fragment key={row._id}>
-                <div className="p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-extrabold text-slate-900">{row.job?.jobNumber || "-"}</span>
-                        <span className="font-bold uppercase text-slate-700">{row.method || "-"}</span>
-                        <span className={`inline-flex border px-1.5 py-0.5 text-[10px] font-bold uppercase ${reconciliationBadgeClass[status] || reconciliationBadgeClass.pending}`}>{status}</span>
+        {isDesktop ? (
+          <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+            <MilikTable
+              columns={columns}
+              rows={rows}
+              rowKey="_id"
+              loading={loading}
+              minWidth="1000px"
+              tableFixed
+              actionsWidth="60px"
+              empty="No payments found for the selected filters."
+              renderRow={renderRow}
+              renderActions={renderActions}
+              renderExpanded={renderExpanded}
+            />
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {stale && <TableProgressBar />}
+            <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
+              {showSpinner ? (
+                <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
+              ) : displayRows.length ? displayRows.map((row) => {
+                const expanded = expandedMobile === row._id;
+                return (
+                  <div key={row._id} className="p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-extrabold text-slate-900">{row.job?.jobNumber || "-"}</span>
+                          <span className="font-bold text-slate-700">{methodLabel(row.method)}</span>
+                        </div>
+                        <div className="mt-0.5 font-bold text-slate-800">{row.job?.plateNumber || "-"}{row.job?.customerName && <span className="font-normal text-slate-500"> · {row.job.customerName}</span>}</div>
+                        <div className="text-[10px] text-slate-400">{fmtDateTime(row.paymentDate)}</div>
                       </div>
-                      <div className="mt-0.5 font-bold uppercase text-slate-800">{row.job?.plateNumber || "-"}</div>
-                      {row.job?.customerName && <div className="text-xs text-slate-500">{row.job.customerName}</div>}
-                      {row.paymentDate && <div className="text-[10px] text-slate-400">{new Date(row.paymentDate).toLocaleDateString("en-GB")}</div>}
+                      <div className="flex-shrink-0 text-right">
+                        <div className="font-extrabold text-slate-900">{formatMoney(row.amount)}</div>
+                        <div className="mt-1">{reconciliationCell(row, true)}</div>
+                      </div>
                     </div>
-                    <div className="flex-shrink-0 text-right">
-                      <div className="font-extrabold text-slate-900">{formatMoney(row.amount)}</div>
-                      {canReconcile ? (
-                        <AppSelect
-                          size="sm"
-                          value={status}
-                          onChange={(v) => updateReconciliation(row, v ?? "pending")}
-                          className={`mt-1 ${reconciliationBadgeClass[status] || reconciliationBadgeClass.pending}`}
-                          options={reconciliationStatuses.map(s => ({ value: s, label: s.toUpperCase() }))}
-                        />
-                      ) : (
-                        <span className={`mt-1 inline-flex border px-1.5 py-0.5 text-[10px] font-bold uppercase ${reconciliationBadgeClass[status] || reconciliationBadgeClass.pending}`}>{status}</span>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {resolvePhone(row) && (
+                        <button type="button" onClick={() => setSmsTarget(row)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-xs font-bold text-[#0B3B2E]">
+                          <FaSms /> SMS
+                        </button>
                       )}
-                    </div>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    {phone && (
-                      <button type="button" onClick={() => openSmsModal(row)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-xs font-bold text-[#0B3B2E]">
-                        <FaSms /> SMS
+                      <button type="button" onClick={() => setExpandedMobile(expanded ? null : row._id)} className="inline-flex items-center gap-1 border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-500">
+                        {expanded ? <FaChevronDown className="text-[9px]" /> : <FaChevronRight className="text-[9px]" />} Details
                       </button>
-                    )}
-                    <button type="button" onClick={() => toggleExpanded(row._id)} className="inline-flex items-center gap-1 border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-500">
-                      {expanded ? <FaChevronDown className="text-[9px]" /> : <FaChevronRight className="text-[9px]" />} Details
-                    </button>
-                  </div>
-                  {expanded && (
-                    <div className="mt-2 space-y-1 rounded border border-slate-200 bg-[#F8FBF9] p-2 text-[11px] text-slate-600">
-                      <div><span className="font-extrabold uppercase text-slate-500">Time:</span> {row.paymentDate ? new Date(row.paymentDate).toLocaleString("en-KE") : "-"}</div>
-                      <div><span className="font-extrabold uppercase text-slate-500">Reference:</span> {row.reference || "-"}</div>
-                      <div><span className="font-extrabold uppercase text-slate-500">Cashbook:</span> {row.cashbookAccount ? `${row.cashbookAccount.code} - ${row.cashbookAccount.name}` : "-"}</div>
-                      {row.receivedFromPhone && <div><span className="font-extrabold uppercase text-slate-500">M-Pesa Phone:</span> {row.receivedFromPhone}</div>}
-                      {row.reconciliationNote && <div><span className="font-extrabold uppercase text-slate-500">Note:</span> {row.reconciliationNote}</div>}
                     </div>
-                  )}
-                </div>
-              </React.Fragment>
-            );
-          }) : (
-            <div className="py-10 text-center text-xs font-semibold text-slate-500">No payments found for the selected filters.</div>
-          )}
+                    {expanded && <div className="mt-2 border border-slate-200 bg-[#F8FBF9] p-2"><PaymentDetails row={row} onSms={setSmsTarget} /></div>}
+                  </div>
+                );
+              }) : (
+                <div className="py-10 text-center text-xs font-semibold text-slate-500">No payments found for the selected filters.</div>
+              )}
+            </div>
           </div>
-        </div>
-        )}
-
-        {/* ── Desktop table ─────────────────────────────────────────────────── */}
-        {isDesktop && (
-        <div className="hidden sm:flex sm:flex-col sm:flex-1 sm:min-h-0 sm:overflow-hidden">
-          <div className="flex-1 overflow-y-auto overflow-x-auto">
-            <table className="w-full min-w-[1100px] text-xs">
-              <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-                <tr>
-                  <th className="w-8 px-2 py-1.5 text-left" />
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Date</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Job</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Plate</th>
-                  {isConsolidated && <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Branch</th>}
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Method</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Cashbook</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Reference</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Reconciliation</th>
-                  <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">Amount</th>
-                </tr>
-                {stale && <TableProgressBar colSpan={colCount} />}
-              </thead>
-              <tbody className={stale ? STALE_BODY_CLASS : undefined}>
-                {showSpinner ? (
-                  <tr><td colSpan={colCount} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
-                ) : displayRows.length ? displayRows.map((row) => {
-                  const expanded = expandedIds.includes(row._id);
-                  const status   = row.reconciliationStatus || "pending";
-                  const phone    = resolvePhone(row);
-                  return (
-                    <React.Fragment key={row._id}>
-                      <tr className="border-b border-slate-200 hover:bg-slate-50">
-                        <td className="px-2 py-1">
-                          <button type="button" onClick={() => toggleExpanded(row._id)} className="text-[#0B3B2E] hover:text-[#F85A00]">
-                            {expanded ? <FaChevronDown /> : <FaChevronRight />}
-                          </button>
-                        </td>
-                        <td className="px-2 py-1 text-slate-700 whitespace-nowrap">
-                          {row.paymentDate ? new Date(row.paymentDate).toLocaleDateString("en-GB") : "-"}
-                        </td>
-                        <td className="px-2 py-1 font-extrabold text-slate-900">{row.job?.jobNumber || "-"}</td>
-                        <td className="px-2 py-1 font-bold uppercase text-slate-800">{row.job?.plateNumber || "-"}</td>
-                        {isConsolidated && (
-                          <td className="px-2 py-1 text-slate-600">{row.branch?.name || <span className="text-slate-400">—</span>}</td>
-                        )}
-                        <td className="px-2 py-1 font-bold text-slate-700">{row.method?.toUpperCase() || "-"}</td>
-                        <td className="px-2 py-1 font-semibold text-slate-700">{row.cashbookAccount ? `${row.cashbookAccount.code} - ${row.cashbookAccount.name}` : "-"}</td>
-                        <td className="px-2 py-1 text-slate-600">{row.reference || "-"}</td>
-                        <td className="px-2 py-1">
-                          {canReconcile ? (
-                            <AppSelect
-                              size="sm"
-                              value={status}
-                              onChange={(v) => updateReconciliation(row, v ?? "pending")}
-                              className={reconciliationBadgeClass[status] || reconciliationBadgeClass.pending}
-                              options={reconciliationStatuses.map(s => ({ value: s, label: s.toUpperCase() }))}
-                            />
-                          ) : (
-                            <span className={`inline-flex border px-2 py-0.5 text-[11px] font-bold uppercase ${reconciliationBadgeClass[status] || reconciliationBadgeClass.pending}`}>
-                              {status}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-2 py-1 text-right font-extrabold tabular-nums text-slate-900">{formatMoney(row.amount)}</td>
-                      </tr>
-
-                      {expanded && (
-                        <tr className="border-b border-slate-200 bg-[#F8FBF9]">
-                          <td colSpan={colCount} className="px-10 py-3 text-[11px] text-slate-600">
-                            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
-                              <div>
-                                <span className="font-extrabold uppercase text-slate-400">Time</span>
-                                <div className="mt-0.5 font-semibold">{row.paymentDate ? new Date(row.paymentDate).toLocaleString("en-KE") : "-"}</div>
-                              </div>
-                              <div>
-                                <span className="font-extrabold uppercase text-slate-400">Customer</span>
-                                <div className="mt-0.5 flex items-center gap-2">
-                                  <span className="font-semibold">{row.job?.customerName || "-"}</span>
-                                  {phone && (
-                                    <button
-                                      type="button"
-                                      onClick={() => openSmsModal(row)}
-                                      className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]"
-                                    >
-                                      <FaSms /> SMS
-                                      {row.receivedFromPhone && (
-                                        <span className="bg-emerald-100 px-1 text-[9px] font-black text-emerald-700">M-Pesa</span>
-                                      )}
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                              <div>
-                                <span className="font-extrabold uppercase text-slate-400">Service</span>
-                                <div className="mt-0.5 font-semibold">{row.job?.serviceName || "-"}</div>
-                              </div>
-                              <div>
-                                <span className="font-extrabold uppercase text-slate-400">Job Status</span>
-                                <div className="mt-0.5 font-semibold capitalize">{row.job?.status || "-"}</div>
-                              </div>
-                              <div>
-                                <span className="font-extrabold uppercase text-slate-400">Received By</span>
-                                <div className="mt-0.5 font-semibold">{row.receivedBy?.name || row.receivedBy?.username || row.receivedBy?.email || "-"}</div>
-                              </div>
-                              <div>
-                                <span className="font-extrabold uppercase text-slate-400">Cashbook</span>
-                                <div className="mt-0.5 font-semibold">{row.cashbookAccount ? `${row.cashbookAccount.code} - ${row.cashbookAccount.name}` : "-"}</div>
-                              </div>
-                              {row.receivedFromPhone && (
-                                <div>
-                                  <span className="font-extrabold uppercase text-slate-400">M-Pesa Phone</span>
-                                  <div className="mt-0.5 font-semibold">{row.receivedFromPhone}</div>
-                                </div>
-                              )}
-                              <div>
-                                <span className="font-extrabold uppercase text-slate-400">Reviewed By</span>
-                                <div className="mt-0.5 font-semibold">{row.reconciledBy?.name || row.reconciledBy?.username || row.reconciledBy?.email || "-"}</div>
-                              </div>
-                              <div>
-                                <span className="font-extrabold uppercase text-slate-400">Reviewed At</span>
-                                <div className="mt-0.5 font-semibold">{row.reconciledAt ? new Date(row.reconciledAt).toLocaleString("en-KE") : "-"}</div>
-                              </div>
-                              {row.reconciliationNote && (
-                                <div className="sm:col-span-3 lg:col-span-5">
-                                  <span className="font-extrabold uppercase text-slate-400">Reconciliation Note</span>
-                                  <div className="mt-0.5 font-semibold">{row.reconciliationNote}</div>
-                                </div>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                }) : (
-                  <tr>
-                    <td colSpan={colCount} className="px-3 py-10 text-center text-xs font-semibold text-slate-500">
-                      No payments found for the selected filters.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
         )}
 
         <PaginationBar
-          page={pagination.page}
-          pages={pagination.pages}
+          page={page}
+          pages={pages}
+          total={total}
+          label="payments"
           pageSize={pageSize}
           onPageChange={setPage}
           onPageSizeChange={setPageSize}
           loading={loading}
+          onPrefetch={prefetchPage}
         />
       </div>
 
       {smsTarget && (
         <CwSmsModal
           target={{ _id: smsTarget._id, name: smsTarget.job?.customerName, phone: resolvePhone(smsTarget) }}
-          defaultBody={smsBody}
+          defaultBody={buildTemplates(smsTarget)[0].body}
           templates={buildTemplates(smsTarget)}
           context={`Payment · ${smsTarget.job?.jobNumber || ""}${smsTarget.receivedFromPhone ? ` · M-Pesa: ${smsTarget.receivedFromPhone}` : ""}`}
           onSend={sendSms}

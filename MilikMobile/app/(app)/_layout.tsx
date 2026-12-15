@@ -3,6 +3,7 @@ import { Stack, useRouter, Href } from 'expo-router';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../redux/store';
 import { stackScreenOptions } from '../../constants/theme';
+import { useNotificationTap } from '../../hooks/useNotificationTap';
 
 export default function AppLayout() {
   const router  = useRouter();
@@ -10,6 +11,8 @@ export default function AppLayout() {
   const loading = useSelector((s: RootState) => s.auth.loading);
   const landlordPortalToken   = useSelector((s: RootState) => s.landlordPortalAuth.token);
   const landlordPortalLoading = useSelector((s: RootState) => s.landlordPortalAuth.loading);
+
+  useNotificationTap(!loading && !!token);
 
   useEffect(() => {
     if (loading || landlordPortalLoading || token) return;

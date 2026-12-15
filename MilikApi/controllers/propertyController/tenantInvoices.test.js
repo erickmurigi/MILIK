@@ -7,6 +7,8 @@ import {
   getTenantInvoicesList,
   getTenantInvoiceById,
   getTenantInvoiceNotes,
+  recomputeTenantFinancialState,
+  clearSnapshotBatchCache,
 } from "./tenantInvoices.js";
 import { callController } from "../../test/callController.js";
 import TenantInvoice from "../../models/TenantInvoice.js";
@@ -16,6 +18,7 @@ import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import Unit from "../../models/Unit.js";
 import Tenant from "../../models/Tenant.js";
+import { createTestReceipt } from "../../test/factories.landlord.js";
 import {
   createTestChartOfAccounts,
   createTestCompanySettings,
@@ -705,5 +708,50 @@ describe("createTenantInvoiceRecord — unit-level rent VAT override", () => {
 
     expect(invoice.taxSnapshot?.isTaxable).toBe(true);
     expect(invoice.taxSnapshot?.taxAmount).toBeGreaterThan(0);
+  });
+});
+
+// A receipt pays a debit note through its charge lines (the allocation holds the line's id), so the
+// note's own status and balance have to be added up from its lines.
+describe("debit notes with charge lines", () => {
+  it("moves the note from posted to partially paid to paid as its lines are paid", async () => {
+    const lease = await createTestLease({});
+    const { tenant, property, company } = lease;
+    await createTestChartOfAccounts(company._id);
+    const user = await createTestUser({ company });
+    await callController(createTenantInvoiceNote, {
+      body: {
+        noteType: "DEBIT_NOTE",
+        tenantId: String(tenant._id),
+        propertyId: String(property._id),
+        lines: [
+          { category: "RENT_CHARGE", amount: 1000, description: "Extra rent" },
+          { category: "RENT_CHARGE", amount: 500, description: "More rent" },
+        ],
+      },
+      user,
+    });
+    const readNote = () => TenantInvoiceNote.findOne({ tenant: tenant._id }).lean();
+    const open = async (note) => (await callController(getTenantInvoiceById, { params: { id: String(note._id) }, user })).payload;
+    const pay = async (line) => {
+      await createTestReceipt({ invoiceBundle: { ...lease, invoice: { ...line, invoiceNumber: "DN", save: async () => {} } }, amount: line.amount });
+      await recomputeTenantFinancialState({ businessId: company._id, tenantId: tenant._id });
+      clearSnapshotBatchCache(); // lists reuse snapshots for a few seconds
+    };
+
+    let note = await readNote();
+    expect(note.lines).toHaveLength(2);
+    expect(note).toMatchObject({ status: "posted", outstanding: 1500 });
+    expect((await open(note)).outstanding).toBe(1500);
+
+    await pay(note.lines[0]);
+    note = await readNote();
+    expect(note).toMatchObject({ status: "partially_paid", outstanding: 500 });
+    expect((await open(note)).outstanding).toBe(500);
+
+    await pay(note.lines[1]);
+    note = await readNote();
+    expect(note).toMatchObject({ status: "paid", outstanding: 0 });
+    expect((await open(note)).outstanding).toBe(0);
   });
 });

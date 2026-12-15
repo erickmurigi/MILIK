@@ -5,21 +5,12 @@ import CarWashDeposit from "../models/CarWashDeposit.js";
 import { currentUserId, escapeRegex, parseDateRange, resolveActiveBusinessId, resolveActiveBranchId } from "../services/businessScope.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { nextCarWashNumber } from "../services/carwashNumbers.js";
 
 const DESTINATIONS = new Set(["bank", "mpesa", "safe", "other"]);
 const STATUSES = new Set(["pending", "confirmed", "cancelled"]);
 
-const generateDepositNumber = async (business) => {
-  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const prefix = `CWD-${stamp}-`;
-  const latest = await CarWashDeposit.findOne(
-    { business, depositNumber: { $regex: `^${prefix}` } },
-    { depositNumber: 1 },
-    { sort: { depositNumber: -1 } }
-  ).lean();
-  const nextNum = latest ? parseInt(latest.depositNumber.slice(prefix.length), 10) + 1 : 1;
-  return `${prefix}${String(nextNum).padStart(4, "0")}`;
-};
+const generateDepositNumber = (business) => nextCarWashNumber(business, "deposit");
 
 const buildFilter = (req, business) => {
   const filter = { business };
@@ -31,7 +22,12 @@ const buildFilter = (req, business) => {
     filter.cashbookAccount = String(req.query.cashbookAccount);
   }
   if (req.query.reference) filter.reference = new RegExp(escapeRegex(String(req.query.reference).trim()), "i");
-  if (req.query.date) {
+  // dateFrom/dateTo range (web list); single `date` kept for older clients (mobile)
+  if (req.query.dateFrom || req.query.dateTo) {
+    filter.depositDate = {};
+    if (req.query.dateFrom) filter.depositDate.$gte = parseDateRange(req.query.dateFrom).start;
+    if (req.query.dateTo) filter.depositDate.$lt = parseDateRange(req.query.dateTo).end;
+  } else if (req.query.date) {
     const { start, end } = parseDateRange(req.query.date);
     filter.depositDate = { $gte: start, $lt: end };
   }
@@ -100,7 +96,7 @@ export const listDeposits = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const filter = buildFilter(req, business);
-    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 100);
+    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 1000);
     const page = Math.max(Number(req.query.page || 1), 1);
     const skip = (page - 1) * limit;
     const [deposits, total, summary] = await Promise.all([

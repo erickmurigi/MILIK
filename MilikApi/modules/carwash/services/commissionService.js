@@ -13,6 +13,7 @@ import {
   resolveCarWashAccount,
 } from "./carwashAccountingService.js";
 import { aggregateChartOfAccountBalances } from "../../../services/chartAccountAggregationService.js";
+import { nextCarWashNumber } from "./carwashNumbers.js";
 
 
 // 1-minute in-process cache for commission rules per business
@@ -357,17 +358,7 @@ export const cancelJobCommissions = async ({
   await cancelCarWashCommissionList({ req, businessId: business, commissions, reason });
 };
 
-export const generatePayoutNumber = async (business) => {
-  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const prefix = `CWP-${stamp}-`;
-  const latest = await CarWashCommissionPayout.findOne(
-    { business, payoutNumber: { $regex: `^${prefix}` } },
-    { payoutNumber: 1 },
-    { sort: { payoutNumber: -1 } }
-  ).lean();
-  const nextNum = latest ? parseInt(latest.payoutNumber.slice(prefix.length), 10) + 1 : 1;
-  return `${prefix}${String(nextNum).padStart(4, "0")}`;
-};
+export const generatePayoutNumber = (business) => nextCarWashNumber(business, "commissionPayout");
 
 // dayRange re-exported for any callers that imported it from here
 export { dayRange };

@@ -14,33 +14,15 @@ import { postCarWashTopupLedger, reverseCarWashTopupLedger, postCarWashPaymentLe
 import { resolveCarWashSmsBody } from "../services/carwashSmsService.js";
 import { accrueCommissionForJob, markJobCommissionsPayable } from "../services/commissionService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
+import { nextCarWashNumber } from "../services/carwashNumbers.js";
 
 
 // â”€â”€â”€ Number generators â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-const generateAccountNumber = async (business) => {
-  const today = new Date();
-  const ymd = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, "0")}${String(today.getDate()).padStart(2, "0")}`;
-  const prefix = `CWAC-${ymd}-`;
-  const last = await CarWashCreditAccount.findOne({ business, accountNumber: new RegExp(`^${prefix}`) })
-    .sort({ accountNumber: -1 }).select("accountNumber").lean();
-  const seq = last
-    ? Number(String(last.accountNumber).slice(prefix.length)) + 1
-    : 1;
-  return `${prefix}${String(seq).padStart(4, "0")}`;
-};
+const generateAccountNumber = (business) => nextCarWashNumber(business, "creditAccount");
 
-const generateStatementNumber = async (business, periodStart) => {
-  const d = new Date(periodStart);
-  const ym = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
-  const prefix = `CWST-${ym}-`;
-  const last = await CarWashAccountStatement.findOne({ business, statementNumber: new RegExp(`^${prefix}`) })
-    .sort({ statementNumber: -1 }).select("statementNumber").lean();
-  const seq = last
-    ? Number(String(last.statementNumber).slice(prefix.length)) + 1
-    : 1;
-  return `${prefix}${String(seq).padStart(3, "0")}`;
-};
+// the period is no longer part of the number (argument kept for existing callers)
+const generateStatementNumber = (business, _periodStart) => nextCarWashNumber(business, "statement");
 
 // â”€â”€â”€ Balance computation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 

@@ -59,6 +59,17 @@ import Spinner from "../../components/common/Spinner";
 const MILIK_GREEN = "#0B3B2E";
 const CW_METHODS = ["cash", "mpesa", "bank", "card", "other"];
 const CW_METHOD_LABELS = { cash: "Cash", mpesa: "M-Pesa (manual)", bank: "Bank Transfer", card: "Card / POS", other: "Other" };
+// Car Wash document-number prefixes — defaults match MilikApi modules/carwash/services/carwashNumbers.js
+const CW_PREFIX_DEFAULTS = { job: "CWJ", deposit: "CWD", expense: "CWE", commissionPayout: "CWP", savingsPayout: "CWS", creditAccount: "CWA", statement: "CWT" };
+const CW_NUMBERING_FIELDS = [
+  { key: "job", label: "Job" },
+  { key: "deposit", label: "Deposit" },
+  { key: "expense", label: "Expense" },
+  { key: "commissionPayout", label: "Commission Payout" },
+  { key: "savingsPayout", label: "Savings Payout" },
+  { key: "creditAccount", label: "Credit Account" },
+  { key: "statement", label: "Account Statement" },
+];
 
 // requiredModules: OR semantics — tab visible if company has ANY of the listed modules.
 const DEFAULT_RECEIPT_PRIORITY_ORDER = ["rent", "deposit", "utility", "late_penalty", "debit_note", "other"];
@@ -1497,6 +1508,7 @@ const CompanySettings = () => {
   const [cwBgUploading, setCwBgUploading] = useState(false);
   const [cwDiscountMinJobPrice, setCwDiscountMinJobPrice] = useState("");
   const [cwDiscountMaxPercent, setCwDiscountMaxPercent] = useState("");
+  const [cwNumberPrefixes, setCwNumberPrefixes] = useState(CW_PREFIX_DEFAULTS);
   const [cwDmgMode, setCwDmgMode] = useState("full");
   const [cwDmgValue, setCwDmgValue] = useState("");
   const [loadingCW, setLoadingCW] = useState(false);
@@ -1812,6 +1824,7 @@ const CompanySettings = () => {
       setCwDmgMode(s?.damageDeductionMode || "full");
       setCwDmgValue(s?.damageDeductionValue != null ? String(s.damageDeductionValue) : "");
       setCwAccountingDefaults(s?.accountingDefaults || {});
+      setCwNumberPrefixes({ ...CW_PREFIX_DEFAULTS, ...(s?.numberPrefixes || {}) });
       setDirtyCW(false);
     } catch { toast.error("Failed to load Car Wash settings"); }
     finally { setLoadingCW(false); }
@@ -1842,6 +1855,7 @@ const CompanySettings = () => {
         discountMaxPercent:  Number(cwDiscountMaxPercent)  || 0,
         damageDeductionMode:  cwDmgMode,
         damageDeductionValue: cwDmgMode !== "full" ? Number(cwDmgValue) || null : null,
+        numberPrefixes: cwNumberPrefixes,
       });
       toast.success("Car Wash settings saved.");
       setDirtyCW(false);
@@ -4469,6 +4483,18 @@ const CompanySettings = () => {
                   onChange={(e) => { setCwDiscountMaxPercent(e.target.value); setDirtyCW(true); }} placeholder="0" />
                 <p className="mt-0.5 text-[10px] text-slate-400">Staff can reduce it but not exceed this cap. Set to 0 for no cap.</p>
               </div>
+            </div>
+          </Card>
+
+          <Card title="Document Numbering" subtitle="Prefixes for new Car Wash numbers (e.g. CWJ00001). Changing one does not renumber past records; numbering continues from where it left off.">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {CW_NUMBERING_FIELDS.map(({ key, label }) => (
+                <div key={key}>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">{label}</label>
+                  <Input value={cwNumberPrefixes[key] || ""} placeholder={CW_PREFIX_DEFAULTS[key]} maxLength={10}
+                    onChange={(e) => { setCwNumberPrefixes((p) => ({ ...p, [key]: e.target.value.toUpperCase() })); setDirtyCW(true); }} />
+                </div>
+              ))}
             </div>
           </Card>
 

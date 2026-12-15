@@ -1036,6 +1036,7 @@ const buildDebitNoteAllocationSnapshots = (notes = []) =>
         return note.lines.map((line) => ({
           ...note,
           _id: line?._id,
+          noteId: note?._id,
           amount: line?.amount,
           category: line?.category || note?.category,
           description: [note?.noteNumber, line?.description].filter(Boolean).join(" · "),
@@ -1071,6 +1072,7 @@ const buildDebitNoteAllocationSnapshots = (notes = []) =>
           invoicePriorityCategory: "debit_note",
           noteType: "DEBIT_NOTE",
           noteNumber,
+          noteId: String(note?.noteId || note?._id || ""),
           sourceInvoice: sourceInvoiceId || null,
           sourceInvoiceNumber,
         },
@@ -1155,24 +1157,32 @@ const buildInvoiceStatusBulkOps = (invoiceSnapshots = []) =>
 //   "pending" → "posted"  (a posted but unpaid note — "pending" isn't in the note enum)
 //   "partially_paid" → "partially_paid"
 //   "paid" → "paid"
-const buildDebitNoteStatusBulkOps = (invoiceSnapshots = []) =>
-  invoiceSnapshots
-    .filter((snapshot) => snapshot._id && isDebitNoteSnapshot(snapshot))
-    .map((snapshot) => {
-      const cs = snapshot.computedStatus || snapshot.status;
-      const noteStatus = cs === "paid" ? "paid" : cs === "partially_paid" ? "partially_paid" : "posted";
-      return {
-        updateOne: {
-          filter: { _id: snapshot._id, status: { $nin: ["cancelled", "reversed"] } },
-          update: {
-            $set: {
-              status: noteStatus,
-              outstanding: round2(Math.max(0, snapshot.outstanding ?? 0)),
-            },
+// A note with charge lines has one snapshot per line (the snapshot's _id is the line's), so its
+// lines are added up and written to the note itself.
+const buildDebitNoteStatusBulkOps = (invoiceSnapshots = []) => {
+  const byNote = new Map();
+  invoiceSnapshots.filter((snapshot) => snapshot._id && isDebitNoteSnapshot(snapshot)).forEach((snapshot) => {
+    const noteId = String(snapshot.metadata?.noteId || snapshot._id);
+    byNote.set(noteId, [...(byNote.get(noteId) || []), snapshot]);
+  });
+  return [...byNote].map(([noteId, charges]) => {
+    const statuses = charges.map((charge) => charge.computedStatus || charge.status);
+    const noteStatus = statuses.every((status) => status === "paid")
+      ? "paid"
+      : statuses.some((status) => status === "paid" || status === "partially_paid") ? "partially_paid" : "posted";
+    return {
+      updateOne: {
+        filter: { _id: noteId, status: { $nin: ["cancelled", "reversed"] } },
+        update: {
+          $set: {
+            status: noteStatus,
+            outstanding: round2(charges.reduce((sum, charge) => sum + Math.max(0, charge.outstanding ?? 0), 0)),
           },
         },
-      };
-    });
+      },
+    };
+  });
+};
 
 const applyTenantBalanceAndStatus = async ({
   businessId,
@@ -3039,8 +3049,11 @@ export const getTenantInvoiceById = async (req, res, next) => {
     const invoice = rows.find((row) => String(row?._id) === String(id));
     if (invoice) return res.status(200).json(invoice);
     if (!note) return next(createError(404, "Invoice not found."));
-    // a settled or reversed debit note is no longer an open item: return it as stored
-    const noteClosed = ["cancelled", "reversed"].includes(String(note.status || "").toLowerCase());
+    // A note with charge lines is listed line by line, unpaid lines only: what is still listed is what
+    // is still owed. A settled or reversed note has nothing listed.
+    const noteOwed = rows
+      .filter((row) => String(row?.metadata?.noteId || "") === String(id))
+      .reduce((sum, row) => sum + Number(row.outstanding || 0), 0);
     return res.status(200).json({
       _id: note._id,
       noteType: "DEBIT_NOTE",
@@ -3049,7 +3062,7 @@ export const getTenantInvoiceById = async (req, res, next) => {
       status: note.status,
       amount: round2(Number(note.amount || 0)),
       adjustedAmount: round2(Number(note.amount || 0)),
-      outstanding: noteClosed ? 0 : round2(Number(note.outstanding ?? 0)),
+      outstanding: round2(noteOwed),
       description: note.description || "Debit Note",
       invoiceDate: note.noteDate || note.createdAt || null,
       bookingDate: note.bookingDate || null,

@@ -23,22 +23,12 @@ import CarWashLoyaltyCard from "../models/CarWashLoyaltyCard.js";
 import { sendAdHocSms, sendAdHocSmsToMasked } from "../../../services/communicationService.js";
 import { resolveCarWashSmsBody } from "../services/carwashSmsService.js";
 import { recomputeCustomerStats, recomputeCustomerStatsForPlates } from "../services/customerStatsService.js";
+import { nextCarWashNumber } from "../services/carwashNumbers.js";
 
 const JOB_STATUSES = new Set(["waiting", "washing", "drying", "ready", "done", "cancelled"]);
 const JOB_TYPES = new Set(["vehicle", "carpet", "balance_bf"]);
 
-const generateJobNumber = async (business) => {
-  const now = new Date();
-  const stamp = now.toISOString().slice(0, 10).replace(/-/g, "");
-  const prefix = `CW-${stamp}-`;
-  const latest = await CarWashJob.findOne(
-    { business, jobNumber: { $regex: `^${prefix}` } },
-    { jobNumber: 1 },
-    { sort: { jobNumber: -1 } }
-  ).lean();
-  const nextNum = latest ? parseInt(latest.jobNumber.slice(prefix.length), 10) + 1 : 1;
-  return `${prefix}${String(nextNum).padStart(4, "0")}`;
-};
+const generateJobNumber = (business) => nextCarWashNumber(business, "job");
 
 // Validate and resolve multi-service lines from request body
 const resolveServiceLines = async (business, rawLines, plateNumber = null) => {
@@ -256,7 +246,7 @@ export const listJobs = async (req, res, next) => {
       filter.$and = filter.$and ? [...filter.$and, { $or: searchOr }] : [{ $or: searchOr }];
     }
 
-    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 100);
+    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 1000);
     const page = Math.max(Number(req.query.page || 1), 1);
     const skip = (page - 1) * limit;
 
@@ -264,12 +254,26 @@ export const listJobs = async (req, res, next) => {
       .populate("service", "name category vehicleType defaultPrice")
       .populate("assignedStaff", "name phone role");
     if (!branchId) jobsQuery = jobsQuery.populate("branch", "name");
-    const [jobs, total] = await Promise.all([
+    // aggregate() doesn't cast like find() does, so the id fields are made ObjectIds for it
+    const toId = (v) => (v && mongoose.Types.ObjectId.isValid(String(v)) ? new mongoose.Types.ObjectId(String(v)) : v);
+    const summaryMatch = { ...filter, business: toId(business), ...(filter.branch ? { branch: toId(filter.branch) } : {}) };
+    const [jobs, total, summaryRows] = await Promise.all([
       jobsQuery.sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
       CarWashJob.countDocuments(filter),
+      // Toolbar totals for every job matching the filters (not just this page). Value is the price
+      // after discount; cancelled jobs count as jobs but carry no value and are never "unpaid".
+      CarWashJob.aggregate([
+        { $match: summaryMatch },
+        { $group: {
+          _id: null,
+          value: { $sum: { $cond: [{ $eq: ["$status", "cancelled"] }, 0, { $max: [0, { $subtract: [{ $ifNull: ["$price", 0] }, { $ifNull: ["$discountAmount", 0] }] }] }] } },
+          unpaid: { $sum: { $cond: [{ $and: [{ $ne: ["$paymentStatus", "paid"] }, { $ne: ["$status", "cancelled"] }] }, 1, 0] } },
+        } },
+      ]),
     ]);
     const pagination = { page, limit, total, pages: Math.max(Math.ceil(total / limit), 1) };
-    res.status(200).json({ success: true, data: { jobs, pagination }, jobs, pagination });
+    const summary = { count: total, value: round2(summaryRows?.[0]?.value || 0), unpaid: summaryRows?.[0]?.unpaid || 0 };
+    res.status(200).json({ success: true, data: { jobs, pagination, summary }, jobs, pagination, summary });
   } catch (error) {
     next(error);
   }

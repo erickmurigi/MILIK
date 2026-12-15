@@ -1,68 +1,78 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
-import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
-import TableProgressBar from "../../components/common/TableProgressBar";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { clearDraft, readDraft, writeDraft } from "../../hooks/useFormDraft";
 import { useSelector } from "react-redux";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
-import useCarWashPermission from "../../hooks/useCarWashPermission";
-import useApprovalGuard from "../../hooks/useApprovalGuard";
 import { FaChevronDown, FaChevronRight, FaCog, FaEdit, FaPlus, FaRedoAlt, FaSearch, FaTimes, FaTrashAlt, FaTv } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { carWashApi, formatMoney, getActiveBranchId, normalizeListPayload, todayISO } from "../../services/carWashApi";
+import { carWashApi, formatMoney, getActiveBranchId, normalizeListPayload } from "../../services/carWashApi";
 import CarWashShell from "./CarWashShell";
 import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
+import RowSelect from "../../components/common/RowSelect";
 import PaginationBar from "../../components/PaginationBar";
 import AppSelect from "../../components/common/AppSelect";
-import { fmtDate } from "../../utils/dates";
-import { useConfirm } from "../../context/ConfirmContext";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
+import TableProgressBar from "../../components/common/TableProgressBar";
+import { useConfirm } from "../../context/ConfirmContext";
+import useCarWashPermission from "../../hooks/useCarWashPermission";
+import useCarWashCashbooks, { cashbookLabel, preferredCashbook } from "../../hooks/useCarWashCashbooks";
+import useApprovalGuard from "../../hooks/useApprovalGuard";
+import { clearDraft, readDraft, writeDraft } from "../../hooks/useFormDraft";
+import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
+import { useIsDesktop } from "../../hooks/useIsDesktop";
+import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
+import { inputClass, labelClass } from "../../utils/formStyles";
+import { fmtDate, fmtDateTime, todayISO, datePresetRanges, matchDatePreset, DATE_PRESET_OPTIONS } from "../../utils/dates";
 
-const METHODS             = ["cash", "mpesa", "bank", "card", "other"];
-const STATUSES            = ["draft", "approved", "paid", "cancelled"];
-const DEFAULT_CATEGORIES  = ["Supplies", "Staff Wages", "Water and Utilities", "Equipment Repair", "Rent", "Other"];
-const DRAFT_KEY           = "cw-expenses-form";
-const PAGE_SIZES  = [25, 50, 100, 200];
-
-const defaultFilters = { date: todayISO(), status: "", category: "", method: "", cashbookAccount: "", search: "" };
-const emptyItem  = { description: "", amount: "" };
-const emptyForm  = {
-  expenseDate: todayISO(), payee: "", category: "Supplies", description: "",
-  method: "cash", cashbookAccount: "", reference: "", status: "paid", notes: "",
-  items: [{ ...emptyItem }], branch: "",
+const NS = "/carwash/expenses";
+const DRAFT_KEY = "cw-expenses-form";
+const DEFAULT_PAGE_SIZE = 50;
+const DEFAULT_CATEGORIES = ["Supplies", "Staff Wages", "Water and Utilities", "Equipment Repair", "Rent", "Other"];
+const METHOD_OPTIONS = [
+  { value: "cash", label: "Cash" },
+  { value: "mpesa", label: "M-Pesa" },
+  { value: "bank", label: "Bank" },
+  { value: "card", label: "Card" },
+  { value: "other", label: "Other" },
+];
+const STATUS_OPTIONS = [
+  { value: "draft", label: "Draft" },
+  { value: "approved", label: "Approved" },
+  { value: "paid", label: "Paid" },
+  { value: "cancelled", label: "Cancelled" },
+];
+// Only the allowed forward transitions from each status
+const NEXT_STATUSES = {
+  draft:     ["draft", "approved", "paid", "cancelled"],
+  approved:  ["approved", "paid", "cancelled"],
+  paid:      ["paid", "cancelled"],
+  cancelled: ["cancelled"],
 };
-
-const ic = "h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none";
-const lc = "mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500";
-
 const STATUS_MAP = {
   draft:     "border-slate-200 bg-slate-50 text-slate-700",
   approved:  "border-cyan-200 bg-cyan-50 text-cyan-700",
   paid:      "border-emerald-200 bg-emerald-50 text-emerald-700",
   cancelled: "border-red-200 bg-red-50 text-red-700",
 };
+const methodLabel = (m) => METHOD_OPTIONS.find((o) => o.value === m)?.label || m || "-";
+const personName = (p) => p?.name || p?.username || p?.email || "-";
+const canEditRow = (row) => ["draft", "approved"].includes(row.status);
 
-const preferredCashbook = (cashbooks = [], method = "cash") => {
-  const hay = (cb) => `${cb?.name || ""} ${cb?.code || ""}`.toLowerCase();
-  if (method === "mpesa") return cashbooks.find((cb) => /m-?pesa|mpesa/.test(hay(cb)))?._id || "";
-  if (method === "bank" || method === "card") return cashbooks.find((cb) => /bank/.test(hay(cb)))?._id || "";
-  return cashbooks.find((cb) => /cash|hand|safe/.test(hay(cb)))?._id || cashbooks[0]?._id || "";
+const defaultFilters = () => {
+  const t = todayISO();
+  return { dateFrom: t, dateTo: t, status: "", category: "", method: "", cashbookAccount: "", search: "" };
 };
-
-const statusOptionsFor = (current) => {
-  if (current === "cancelled") return ["cancelled"];
-  if (current === "paid")      return ["paid", "cancelled"];
-  if (current === "approved")  return ["approved", "paid", "cancelled"];
-  return STATUSES;
-};
-
-const userName = (u) => u?.name || u?.username || u?.email || "—";
-
+const emptyItem = { description: "", amount: "" };
+const emptyForm = () => ({
+  expenseDate: todayISO(), payee: "", category: "Supplies", description: "",
+  method: "cash", cashbookAccount: "", reference: "", status: "paid", notes: "",
+  items: [{ ...emptyItem }], branch: "",
+});
 
 // ── Expense form body (shared create / edit) ──────────────────────────────────
-const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches = [], isConsolidated = false, approvalBlocked = false }) => {
+const ExpenseForm = ({ form, setForm, cashbooks, cashbookOptions, categories, isEditing, branches = [], isConsolidated = false, approvalBlocked = false }) => {
   const itemsTotal = form.items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
   // maker-checker: a new expense can't be saved straight as approved/paid when someone else must approve it
   useEffect(() => {
@@ -79,7 +89,7 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
       {/* Branch picker — only in All Branches view */}
       {isConsolidated && !isEditing && (
         <div>
-          <label className={lc}>Branch <span className="text-red-500">*</span></label>
+          <label className={labelClass}>Branch <span className="text-red-500">*</span></label>
           <AppSelect
             value={form.branch}
             onChange={(v) => setForm((p) => ({ ...p, branch: v ?? "" }))}
@@ -95,17 +105,17 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
       {/* Row 1 */}
       <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
         <div>
-          <label className={lc}>Expense Date *</label>
-          <input type="date" className={ic} required value={form.expenseDate}
+          <label className={labelClass}>Expense Date *</label>
+          <input type="date" className={inputClass} required value={form.expenseDate}
             onChange={(e) => setForm((p) => ({ ...p, expenseDate: e.target.value }))} />
         </div>
         <div>
-          <label className={lc}>Payee</label>
-          <input className={ic} placeholder="Supplier, staff, utility…" value={form.payee}
+          <label className={labelClass}>Payee</label>
+          <input className={inputClass} placeholder="Supplier, staff, utility…" value={form.payee}
             onChange={(e) => setForm((p) => ({ ...p, payee: e.target.value }))} />
         </div>
         <div>
-          <label className={lc}>Category *</label>
+          <label className={labelClass}>Category *</label>
           <AppSelect
             value={form.category}
             onChange={(v) => setForm((p) => ({ ...p, category: v ?? "" }))}
@@ -118,17 +128,17 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
       {/* Row 2 */}
       <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
         <div>
-          <label className={lc}>Method</label>
+          <label className={labelClass}>Method</label>
           <AppSelect
             value={form.method}
             onChange={(v) => setForm((p) => ({ ...p, method: v ?? "cash", cashbookAccount: preferredCashbook(cashbooks, v ?? "cash") }))}
-            options={METHODS.map((m) => ({ value: m, label: m.toUpperCase() }))}
+            options={METHOD_OPTIONS}
             size="md"
           />
         </div>
         {!isEditing && (
           <div>
-            <label className={lc}>Status</label>
+            <label className={labelClass}>Status</label>
             <AppSelect
               value={form.status}
               onChange={(v) => setForm((p) => ({ ...p, status: v ?? "" }))}
@@ -143,11 +153,11 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
           </div>
         )}
         <div>
-          <label className={lc}>Cashbook {form.status === "paid" ? "*" : ""}</label>
+          <label className={labelClass}>Cashbook {form.status === "paid" ? "*" : ""}</label>
           <AppSelect
             value={form.cashbookAccount}
             onChange={(v) => setForm((p) => ({ ...p, cashbookAccount: v ?? "" }))}
-            options={cashbooks.map((cb) => ({ value: cb._id, label: `${cb.code} – ${cb.name}` }))}
+            options={cashbookOptions}
             placeholder="Select cashbook…"
             searchable
             clearable
@@ -155,8 +165,8 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
           />
         </div>
         <div>
-          <label className={lc}>Reference</label>
-          <input className={ic} placeholder="Receipt, M-Pesa code…" value={form.reference}
+          <label className={labelClass}>Reference</label>
+          <input className={inputClass} placeholder="Receipt, M-Pesa code…" value={form.reference}
             onChange={(e) => setForm((p) => ({ ...p, reference: e.target.value }))} />
         </div>
       </div>
@@ -164,7 +174,7 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
       {/* Expense Items */}
       <div>
         <div className="mb-1.5 flex items-center justify-between">
-          <span className={lc + " mb-0"}>Expense Items *</span>
+          <span className={labelClass + " mb-0"}>Expense Items *</span>
           <span className="text-[11px] font-extrabold text-[#0B3B2E]">
             Total: {formatMoney(itemsTotal)}
           </span>
@@ -222,13 +232,13 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
       {/* Description + Notes */}
       <div className="grid gap-3 md:grid-cols-2">
         <div>
-          <label className={lc}>Description</label>
-          <input className={ic} placeholder="What was this expense for?" value={form.description}
+          <label className={labelClass}>Description</label>
+          <input className={inputClass} placeholder="What was this expense for?" value={form.description}
             onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))} />
         </div>
         <div>
-          <label className={lc}>Notes</label>
-          <input className={ic} placeholder="Internal notes…" value={form.notes}
+          <label className={labelClass}>Notes</label>
+          <input className={inputClass} placeholder="Internal notes…" value={form.notes}
             onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
         </div>
       </div>
@@ -236,70 +246,158 @@ const ExpenseForm = ({ form, setForm, cashbooks, categories, isEditing, branches
   );
 };
 
-// ── Main component ────────────────────────────────────────────────────────────
+const ExpenseDetails = ({ row }) => {
+  const item = (label, value) => (
+    <div><span className="font-extrabold uppercase text-slate-400">{label}</span><div className="mt-0.5 font-semibold">{value || "-"}</div></div>
+  );
+  return (
+    <div className="grid gap-3 text-[11px] text-slate-600 sm:grid-cols-3 lg:grid-cols-6">
+      {item("Cashbook", cashbookLabel(row.cashbookAccount))}
+      {item("Reference", row.reference)}
+      {item("Created By", personName(row.createdBy))}
+      {item("Approved By", personName(row.approvedBy))}
+      {item("Paid By", personName(row.paidBy))}
+      {item("Paid At", row.paidAt ? fmtDateTime(row.paidAt) : "-")}
+      {row.description && <div className="sm:col-span-3">{item("Description", row.description)}</div>}
+      {row.notes && <div className="sm:col-span-3">{item("Notes", row.notes)}</div>}
+      {row.items?.length > 0 && (
+        <div className="max-w-xl sm:col-span-3 lg:col-span-6">
+          <span className="font-extrabold uppercase text-slate-400">Items</span>
+          <ul className="mt-0.5 divide-y divide-slate-200">
+            {row.items.map((it, i) => (
+              <li key={i} className="flex justify-between gap-4 py-0.5">
+                <span className="min-w-0 break-words">{it.description}</span>
+                <span className="font-semibold tabular-nums text-slate-800">{formatMoney(it.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const CategoriesModal = ({ categories, onClose, onSaved }) => {
+  const [list, setList] = useState(() => [...categories]);
+  const [input, setInput] = useState("");
+  const [saving, setSaving] = useState(false);
+  const add = () => {
+    const v = input.trim();
+    if (!v) return;
+    if (list.some((c) => c.toLowerCase() === v.toLowerCase())) { toast.error("That category already exists"); return; }
+    setList((p) => [...p, v]);
+    setInput("");
+  };
+  const save = async () => {
+    if (!list.length) { toast.error("At least one category is required"); return; }
+    setSaving(true);
+    try {
+      const res = await carWashApi.updateExpenseCategories(list);
+      toast.success("Categories saved");
+      onSaved(Array.isArray(res?.categories) ? res.categories : list);
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to save categories");
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal
+      title="Expense Categories"
+      size="sm"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
+          <button type="button" onClick={save} disabled={saving} className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127] disabled:opacity-60">{saving ? "Saving…" : "Save Categories"}</button>
+        </>
+      }
+    >
+      <div className="mb-3 flex gap-2">
+        <input className={inputClass} placeholder="New category name…" value={input} onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+        <button type="button" onClick={add} className="inline-flex items-center gap-1 bg-[#0B3B2E] px-3 text-xs font-bold text-white hover:bg-[#0A3127]"><FaPlus size={9} /> Add</button>
+      </div>
+      <ul className="divide-y divide-slate-200 border border-slate-200">
+        {list.map((cat) => (
+          <li key={cat} className="flex items-center justify-between px-3 py-1 text-xs font-semibold text-slate-800">
+            {cat}
+            <button type="button" title={`Remove ${cat}`} onClick={() => setList((p) => p.filter((c) => c !== cat))} className="p-1 text-slate-400 hover:text-red-500"><FaTimes size={10} /></button>
+          </li>
+        ))}
+        {!list.length && <li className="py-4 text-center text-xs text-slate-400">No categories. Add at least one.</li>}
+      </ul>
+    </Modal>
+  );
+};
+
 const CarWashExpenses = () => {
   const currentCompany = useSelector(selectCurrentCompany);
+  const currentUser = useSelector(selectCurrentUser);
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  // Derives from milik_user + milik_active_company_id, which only change on login or
-  // company switch — both navigate away from /carwash/* (see CarWashShell), unmounting
-  // this component. Safe to compute once.
-  const isConsolidated = useMemo(() => !getActiveBranchId(), []);
+  const isConsolidated = !getActiveBranchId();
+  const isDesktop = useIsDesktop();
   const canCreate = useCarWashPermission("carwash-expenses", "create");
   const canUpdate = useCarWashPermission("carwash-expenses", "update");
   const canDelete = useCarWashPermission("carwash-expenses", "delete");
   const canApprove = useCarWashPermission("carwash-expenses", "approve");
-  const currentUser = useSelector(selectCurrentUser);
   const approvalBlock = useApprovalGuard();
   const noApproveRight = canApprove ? "" : "You don't have the right to approve Car Wash expenses.";
   const createApprovalBlock = noApproveRight || approvalBlock(currentUser?._id || currentUser?.id, "expense");
-  // approving (or paying an unapproved expense) is blocked for its preparer — shown as disabled options with the reason
-  const rowStatusOptions = (row) => {
-    const block = row.approvedAt ? "" : (noApproveRight || approvalBlock(row.createdBy, "expense"));
-    return statusOptionsFor(row.status).map((s) => (block && s !== row.status && (s === "approved" || s === "paid")
-      ? { value: s, label: s.toUpperCase(), disabled: true, description: block }
-      : { value: s, label: s.toUpperCase() }));
-  };
 
-  const [filters,      setFilters]      = useTabState("/carwash/expenses:filters", defaultFilters);
-  const [applied,      setApplied]      = useTabState("/carwash/expenses:applied", defaultFilters);
-  const [expandedIds,  setExpandedIds]  = useState([]);
-  const [page,         setPage]         = useTabState("/carwash/expenses:page", 1);
-  const [pageSize,     setPageSize]     = useTabState("/carwash/expenses:pageSize", 50);
+  // ":range" keys: the filters moved from one date to a from–to range
+  const [filters, setFilters] = useTabState(`${NS}:rangeFilters`, defaultFilters);
+  const [appliedFilters, setAppliedFilters] = useTabState(`${NS}:rangeApplied`, defaultFilters);
+  const [page, setPage] = useTabState(`${NS}:page`, 1);
+  const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, DEFAULT_PAGE_SIZE);
+  const [form, setForm] = useState(() => readDraft(DRAFT_KEY) || emptyForm());
+  const [editingRow, setEditingRow] = useState(null); // null = new expense
+  const [showModal, setShowModal] = useState(false);
+  const [showCategories, setShowCategories] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [expandedMobile, setExpandedMobile] = useState(null);
 
-  // Modal state — editingRow=null means "create", otherwise "edit"
-  const [showModal,    setShowModal]    = useState(false);
-  const [editingRow,   setEditingRow]   = useState(null);
-  const [form,         setForm]         = useState(() => readDraft(DRAFT_KEY) || { ...emptyForm });
+  // ── List (shared loader) ──
+  const listBusiness = localStorage.getItem("milik_active_company_id") || currentCompany?._id || "";
+  const listParams = useMemo(() => (listBusiness ? {
+    business: listBusiness,
+    startDate: appliedFilters.dateFrom || undefined,
+    endDate: appliedFilters.dateTo || undefined,
+    status: appliedFilters.status || undefined,
+    category: appliedFilters.category || undefined,
+    method: appliedFilters.method || undefined,
+    cashbookAccount: appliedFilters.cashbookAccount || undefined,
+    search: appliedFilters.search || undefined,
+    page,
+    limit: pageSize,
+  } : null), [listBusiness, appliedFilters, page, pageSize]);
+  const fetchPage = useCallback(async ({ business: _business, ...params }, opts) => {
+    const payload = await carWashApi.listExpenses(params, opts);
+    return {
+      data: normalizeListPayload(payload, "expenses"),
+      total: payload?.pagination?.total,
+      pages: payload?.pagination?.pages,
+      meta: payload?.summary ?? null,
+    };
+  }, []);
+  const onListError = useCallback(() => toast.error("Failed to load Car Wash expenses"), []);
+  const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, listParams, fetchPage, { onError: onListError });
+  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading && !rows.length, loading && rows.length > 0);
 
-  // Category management modal
-  const [showCatModal, setShowCatModal] = useState(false);
-  const [catDraft,     setCatDraft]     = useState([]);
-  const [catInput,     setCatInput]     = useState("");
-
-  // Reference data — cached 5 min so navigating away and back is instant
-  const { data: cashbooksRaw } = useQuery({
-    queryKey: ["cw-expense-cashbooks", currentCompany?._id],
-    queryFn: async () => {
-      const res = await carWashApi.listChartOfAccounts({ business: currentCompany._id, type: "asset", moduleScope: "carwash", search: "Cashbooks" });
-      return (Array.isArray(res) ? res : []).filter((cb) => String(cb?.subGroup || "").toLowerCase().includes("cashbook") && cb.isPosting !== false);
-    },
-    enabled: !!currentCompany?._id,
-    staleTime: 5 * 60_000,
-  });
-  const cashbooks = cashbooksRaw ?? [];
-
+  // ── Reference data ──
+  const { cashbooks, cashbookOptions } = useCarWashCashbooks();
+  const categoriesKey = useMemo(() => ["cw-expense-categories", listBusiness], [listBusiness]);
   const { data: categoriesRaw } = useQuery({
-    queryKey: ["cw-expense-categories"],
+    queryKey: categoriesKey,
     queryFn: async () => {
       const res = await carWashApi.getExpenseCategories();
-      const list = Array.isArray(res?.categories) ? res.categories : (Array.isArray(res) ? res : DEFAULT_CATEGORIES);
-      return list.length > 0 ? list : DEFAULT_CATEGORIES;
+      const list = Array.isArray(res?.categories) ? res.categories : res;
+      return Array.isArray(list) && list.length ? list : DEFAULT_CATEGORIES;
     },
     staleTime: 5 * 60_000,
-    placeholderData: DEFAULT_CATEGORIES,
   });
   const categories = categoriesRaw ?? DEFAULT_CATEGORIES;
+  const categoryOptions = useMemo(() => categories.map((c) => ({ value: c, label: c })), [categories]);
 
   const { data: branchesRaw } = useQuery({
     queryKey: ["cw-branches-all"],
@@ -307,496 +405,310 @@ const CarWashExpenses = () => {
     enabled: isConsolidated,
     staleTime: 5 * 60_000,
   });
-  const branches = normalizeListPayload(branchesRaw, "branches");
+  const branches = useMemo(() => normalizeListPayload(branchesRaw, "branches"), [branchesRaw]);
 
-  // ── Expenses query ───────────────────────────────────────────────────────────
-  const expensesQueryKey = ["cw-expenses", applied, page, pageSize];
-  const { data: expensesData, isLoading: loading, error: expensesError, refetch, isPlaceholderData } = useQuery({
-    queryKey: expensesQueryKey,
-    queryFn: () => carWashApi.listExpenses({ ...applied, limit: pageSize, page }),
-    placeholderData: (prev) => prev,
-    staleTime: 30_000,
-  });
-  useEffect(() => { if (expensesError) toast.error("Failed to load expenses"); }, [expensesError]);
-  useEffect(() => { setExpandedIds([]); }, [expensesData]); // eslint-disable-line react-hooks/set-state-in-effect -- collapse rows on new data, same pattern as CarWashStaff.jsx
-
-  const rows       = useMemo(() => normalizeListPayload(expensesData, "expenses"), [expensesData]);
-  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading, isPlaceholderData);
-  const pagination = expensesData?.pagination || { page, limit: pageSize, total: 0, pages: 1 };
-  const summary    = expensesData?.summary || { draft: {}, approved: {}, paid: {}, cancelled: {}, totalAmount: 0 };
-
-  // Auto-select the best cashbook when cashbooks first arrive and form has none yet
+  // Pick a cashbook for a new expense as soon as the list arrives
   useEffect(() => {
-    if (!cashbooks.length) return;
-    setForm((p) => p.cashbookAccount ? p : { ...p, cashbookAccount: preferredCashbook(cashbooks, p.method) }); // eslint-disable-line react-hooks/set-state-in-effect -- pre-existing, guarded by the length check above
-  }, [cashbooks]);
+    if (!cashbooks.length || editingRow) return;
+    setForm((p) => (p.cashbookAccount ? p : { ...p, cashbookAccount: preferredCashbook(cashbooks, p.method) }));
+  }, [cashbooks, editingRow]);
 
-  // Auto-save draft for create form only
+  // Auto-save the draft of a new expense (never of an edit)
   useEffect(() => {
-    if (editingRow) return; // don't draft-save edit state
+    if (editingRow) return undefined;
     const dirty = form.items.some((i) => i.description || i.amount) || form.payee || form.description;
-    if (!dirty) { clearDraft(DRAFT_KEY); return; }
+    if (!dirty) { clearDraft(DRAFT_KEY); return undefined; }
     const t = setTimeout(() => writeDraft(DRAFT_KEY, form), 400);
     return () => clearTimeout(t);
   }, [form, editingRow]);
 
-  const pageTotal = useMemo(() => rows.reduce((s, r) => s + Number(r.amount || 0), 0), [rows]);
+  // ── Filters ──
+  const setF = useCallback((key, val) => setFilters((prev) => ({ ...prev, [key]: val })), [setFilters]);
+  const dateRanges = useMemo(() => datePresetRanges(), []);
+  const quickPickActive = matchDatePreset(filters.dateFrom, filters.dateTo, dateRanges);
+  const applyFilters = (e) => { e.preventDefault(); setPage(1); setAppliedFilters({ ...filters }); };
+  const resetFilters = () => { const d = defaultFilters(); setFilters(d); setPage(1); setAppliedFilters(d); };
 
-  // ── Category management ──────────────────────────────────────────────────────
-  const openCatModal = () => { setCatDraft([...categories]); setCatInput(""); setShowCatModal(true); };
-  const addCatItem   = () => {
-    const v = catInput.trim();
-    if (!v || catDraft.includes(v)) return;
-    setCatDraft((p) => [...p, v]);
-    setCatInput("");
-  };
-  const removeCat = (idx) => setCatDraft((p) => p.filter((_, i) => i !== idx));
-  const saveCats  = async () => {
-    if (catDraft.length === 0) { toast.error("At least one category is required"); return; }
-    try {
-      const res  = await carWashApi.updateExpenseCategories(catDraft);
-      const list = Array.isArray(res?.categories) ? res.categories : catDraft;
-      queryClient.setQueryData(["cw-expense-categories"], list);
-      setShowCatModal(false);
-      toast.success("Categories saved");
-    } catch { toast.error("Failed to save categories"); }
-  };
-
-  // ── Filter handlers ──────────────────────────────────────────────────────────
-  const applyFilters = (e) => { e.preventDefault(); setPage(1); setApplied({ ...filters }); };
-  const resetFilters = () => { setFilters(defaultFilters); setPage(1); setApplied(defaultFilters); };
-
-  // ── Modal handlers ───────────────────────────────────────────────────────────
-  const openCreate = () => {
-    setEditingRow(null);
-    setForm((p) => ({ ...p, cashbookAccount: p.cashbookAccount || preferredCashbook(cashbooks, p.method) }));
-    setShowModal(true);
-  };
-
-  const openEdit = (row) => {
+  // ── Form ──
+  const openEdit = useCallback((row) => {
     setEditingRow(row);
     setForm({
-      expenseDate:    (row.expenseDate || todayISO()).slice(0, 10),
-      payee:          row.payee        || "",
-      category:       row.category     || "Supplies",
-      description:    row.description  || "",
-      method:         row.method       || "cash",
+      expenseDate: (row.expenseDate || todayISO()).slice(0, 10),
+      payee: row.payee || "",
+      category: row.category || "Supplies",
+      description: row.description || "",
+      method: row.method || "cash",
       cashbookAccount: row.cashbookAccount?._id || row.cashbookAccount || "",
-      reference:      row.reference    || "",
-      status:         row.status       || "draft",
-      notes:          row.notes        || "",
-      items: row.items?.length > 0
+      reference: row.reference || "",
+      status: row.status || "draft",
+      notes: row.notes || "",
+      items: row.items?.length
         ? row.items.map((i) => ({ description: i.description, amount: String(i.amount) }))
         : [{ description: row.description || "", amount: String(row.amount || "") }],
     });
     setShowModal(true);
-  };
-
+  }, []);
   const closeModal = () => {
     if (!editingRow) clearDraft(DRAFT_KEY);
     setShowModal(false);
     setEditingRow(null);
-    setForm({ ...emptyForm, cashbookAccount: preferredCashbook(cashbooks, emptyForm.method) });
+    setForm({ ...emptyForm(), cashbookAccount: preferredCashbook(cashbooks, "cash") });
   };
-
-  const handleSubmit = async () => {
+  const saveExpense = async (event) => {
+    event.preventDefault();
+    if (saving) return;
     if (isConsolidated && !editingRow && !form.branch) { toast.error("Select a branch for this expense"); return; }
-    const validItems = form.items.filter((i) => String(i.description).trim() && Number(i.amount) > 0);
-    if (validItems.length === 0) { toast.error("Add at least one item with a description and amount"); return; }
-    const amount  = validItems.reduce((s, i) => s + Number(i.amount), 0);
+    const items = form.items
+      .map((i) => ({ description: String(i.description).trim(), amount: Number(i.amount) }))
+      .filter((i) => i.description && i.amount > 0);
+    if (!items.length) { toast.error("Add at least one item with a description and amount"); return; }
     if (form.status === "paid" && !form.cashbookAccount) { toast.error("Select the cashbook for this paid expense"); return; }
-    const payload = {
-      ...form, amount,
-      items: validItems.map((i) => ({ description: String(i.description).trim(), amount: Number(i.amount) })),
-      cashbookAccount: form.cashbookAccount || null,
-    };
+    const payload = { ...form, items, amount: items.reduce((s, i) => s + i.amount, 0), cashbookAccount: form.cashbookAccount || null };
+    setSaving(true);
     try {
-      if (editingRow) {
-        await carWashApi.updateExpense(editingRow._id, payload);
-        toast.success("Expense updated");
-      } else {
-        await carWashApi.createExpense(payload);
-        toast.success("Expense recorded");
-      }
+      if (editingRow) await carWashApi.updateExpense(editingRow._id, payload);
+      else await carWashApi.createExpense(payload);
+      toast.success(editingRow ? "Expense updated" : "Expense recorded");
       closeModal();
-      await queryClient.invalidateQueries({ queryKey: ["cw-expenses"] });
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Unable to save expense");
+      await reload();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Unable to save expense");
+    } finally {
+      setSaving(false);
     }
   };
 
-  // ── Row actions ──────────────────────────────────────────────────────────────
-  const updateStatus = async (row, status) => {
+  // ── Row actions ──
+  const updateStatus = useCallback(async (row, status) => {
     if (status === row.status) return;
-    let notes = row.notes || "";
-    if (status === "cancelled") {
-      const input = window.prompt(`Reason for cancelling ${row.expenseNumber}?`, notes);
-      if (input === null) return;
-      notes = input;
-    }
-    const cashbookAccount =
-      row.cashbookAccount?._id || row.cashbookAccount ||
-      (status === "paid" ? preferredCashbook(cashbooks, row.method) : null);
-    if (status === "paid" && !cashbookAccount) { toast.error("Select a cashbook before marking as paid"); return; }
+    const notes = status === "cancelled" ? window.prompt(`Reason for cancelling ${row.expenseNumber}?`, row.notes || "") : row.notes || "";
+    if (notes === null) return; // cancelled the prompt
+    const cashbookAccount = row.cashbookAccount?._id || row.cashbookAccount || (status === "paid" ? preferredCashbook(cashbooks, row.method) : null);
+    if (status === "paid" && !cashbookAccount) { toast.error("Edit the expense and select its cashbook before marking it as paid"); return; }
     try {
       await carWashApi.updateExpenseStatus(row._id, { status, notes, cashbookAccount });
-      await queryClient.invalidateQueries({ queryKey: ["cw-expenses"] });
-      toast.success("Expense updated");
-    } catch (err) { toast.error(err?.response?.data?.message || "Unable to update expense"); }
-  };
+      await reload();
+      toast.success("Expense status updated");
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Unable to update expense");
+    }
+  }, [cashbooks, reload]);
 
-  const handleDelete = async (row) => {
+  const deleteExpense = useCallback(async (row) => {
     if (!(await confirm(`Delete draft expense ${row.expenseNumber}? This cannot be undone.`))) return;
     try {
       await carWashApi.deleteExpense(row._id);
+      await reload();
       toast.success("Expense deleted");
-      await queryClient.invalidateQueries({ queryKey: ["cw-expenses"] });
-    } catch (err) { toast.error(err?.response?.data?.message || "Unable to delete expense"); }
-  };
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Unable to delete expense");
+    }
+  }, [confirm, reload]);
 
-  const toggleExpanded = (id) => setExpandedIds((p) => p.includes(id) ? p.filter((x) => x !== id) : [...p, id]);
-  const colSpan = isConsolidated ? 10 : 9;
-
-  // CarWashShell no longer renders its own header strip (showToolbar={false} below), so the
-  // "Queue Display" button it used to carry is duplicated here, same handler, inside our own toolbar.
   const openQueueDisplay = () => {
     const activeId = localStorage.getItem("milik_active_company_id");
-    if (!activeId) return;
-    window.open(`/display/carwash/${activeId}`, "_blank", "noopener,noreferrer");
+    if (activeId) window.open(`/display/carwash/${activeId}`, "_blank", "noopener,noreferrer");
   };
+
+  const statusCell = useCallback((row, large = false) => {
+    const status = row.status || "draft";
+    if (!canUpdate || status === "cancelled") return <StatusBadge status={status} map={STATUS_MAP} />;
+    // Approving (or paying an unapproved expense) is blocked for its preparer: shown disabled, reason on hover
+    const block = row.approvedAt ? "" : (noApproveRight || approvalBlock(row.createdBy, "expense"));
+    const options = STATUS_OPTIONS
+      .filter((o) => NEXT_STATUSES[status]?.includes(o.value))
+      .map((o) => (block && o.value !== status && ["approved", "paid"].includes(o.value) ? { ...o, disabled: true } : o));
+    return (
+      <RowSelect value={status} onChange={(v) => updateStatus(row, v)} large={large} className="w-24" options={options}
+        title={block ? (typeof block === "string" ? block : "A different person must approve this expense.") : undefined} />
+    );
+  }, [canUpdate, noApproveRight, approvalBlock, updateStatus]);
+
+  // ── Table ──
+  const cell = "px-3 py-1.5 border-r border-gray-100";
+  const columns = useMemo(() => [
+    { label: "Date", width: "9%" },
+    { label: "Expense", width: "10%" },
+    { label: "Payee · Category" },
+    { label: "Method", width: "7%" },
+    { label: "Cashbook", width: isConsolidated ? "14%" : "18%" },
+    ...(isConsolidated ? [{ label: "Branch", width: "9%" }] : []),
+    { label: "Status", width: "12%" },
+    { label: "Amount", align: "right", width: "9%" },
+  ], [isConsolidated]);
+
+  const renderRow = useCallback((row) => (
+    <>
+      <td className={`${cell} truncate text-slate-600`}>{fmtDate(row.expenseDate)}</td>
+      <td className={`${cell} truncate font-bold text-slate-900`}>{row.expenseNumber || "-"}</td>
+      <td className={`${cell} truncate`} title={[row.payee, row.category, row.description].filter(Boolean).join(" · ")}>
+        {row.payee && <span className="font-semibold text-slate-800">{row.payee} · </span>}
+        <span className={row.payee ? "text-slate-500" : "font-semibold text-slate-800"}>{row.category || "-"}</span>
+      </td>
+      <td className={`${cell} truncate text-slate-700`}>{methodLabel(row.method)}</td>
+      <td className={`${cell} truncate text-slate-700`} title={cashbookLabel(row.cashbookAccount)}>{cashbookLabel(row.cashbookAccount)}</td>
+      {isConsolidated && <td className={`${cell} truncate text-slate-700`}>{row.branch?.name || "-"}</td>}
+      <td className="px-3 py-0 border-r border-gray-100">{statusCell(row)}</td>
+      <td className={`${cell} text-right font-bold tabular-nums text-slate-900`}>{formatMoney(row.amount)}</td>
+    </>
+  ), [isConsolidated, statusCell]);
+
+  const renderActions = useCallback((row) => (
+    <div className="flex items-center justify-end gap-1">
+      {canUpdate && canEditRow(row) && (
+        <button type="button" onClick={() => openEdit(row)} title="Edit expense" className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"><FaEdit size={12} /></button>
+      )}
+      {canDelete && row.status === "draft" && (
+        <button type="button" onClick={() => deleteExpense(row)} title="Delete draft" className="p-1 text-red-500 hover:bg-red-50 hover:text-red-700"><FaTrashAlt size={11} /></button>
+      )}
+    </div>
+  ), [canUpdate, canDelete, openEdit, deleteExpense]);
+
+  const renderExpanded = useCallback((row) => <ExpenseDetails row={row} />, []);
+
+  const unpaid = (summary?.draft?.amount || 0) + (summary?.approved?.amount || 0);
+  const emptyText = "No Car Wash expenses found for the selected filters.";
 
   return (
     <CarWashShell showToolbar={false}>
-      <ListToolbar className="mb-1">
-        <ListToolbar.Button variant="outline" onClick={() => refetch()}>
-          <FaRedoAlt size={9} className={loading ? "animate-spin" : ""} /> Refresh
-        </ListToolbar.Button>
-        {canUpdate && (
-          <ListToolbar.Button icon={FaCog} variant="outline" onClick={openCatModal}>
-            Categories
-          </ListToolbar.Button>
-        )}
-        <ListToolbar.Button icon={FaTv} variant="outline" onClick={openQueueDisplay} title="Open customer queue display screen">
-          Queue Display
-        </ListToolbar.Button>
-        <ListToolbar.Divider />
-        {canCreate && (
-          <ListToolbar.Button icon={FaPlus} variant="accent" onClick={openCreate}>
-            New Expense
-          </ListToolbar.Button>
-        )}
-      </ListToolbar>
-      {/* Filters */}
-      <form onSubmit={applyFilters} className="mb-2 flex-shrink-0 grid gap-2 border border-slate-200 bg-white p-2 shadow-sm grid-cols-1 sm:grid-cols-2 xl:grid-cols-[160px_150px_200px_150px_220px_1fr_auto_auto]">
-        <input type="date" className="h-8 border border-slate-300 px-2 text-xs font-semibold text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
-          value={filters.date} onChange={(e) => setFilters((p) => ({ ...p, date: e.target.value }))} />
-        <AppSelect
-          value={filters.status}
-          onChange={(v) => setFilters((p) => ({ ...p, status: v ?? "" }))}
-          options={STATUSES.map((s) => ({ value: s, label: s.charAt(0).toUpperCase() + s.slice(1) }))}
-          placeholder="All status"
-          clearable
-          size="sm"
-        />
-        <AppSelect
-          value={filters.category}
-          onChange={(v) => setFilters((p) => ({ ...p, category: v ?? "" }))}
-          options={categories.map((c) => ({ value: c, label: c }))}
-          placeholder="All categories"
-          searchable
-          clearable
-          size="sm"
-        />
-        <AppSelect
-          value={filters.method}
-          onChange={(v) => setFilters((p) => ({ ...p, method: v ?? "" }))}
-          options={METHODS.map((m) => ({ value: m, label: m.toUpperCase() }))}
-          placeholder="All methods"
-          clearable
-          size="sm"
-        />
-        <AppSelect
-          value={filters.cashbookAccount}
-          onChange={(v) => setFilters((p) => ({ ...p, cashbookAccount: v ?? "" }))}
-          options={cashbooks.map((cb) => ({ value: cb._id, label: `${cb.code} – ${cb.name}` }))}
-          placeholder="All cashbooks"
-          searchable
-          clearable
-          size="sm"
-        />
-        <input className="h-8 border border-slate-300 px-2 text-xs text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
-          placeholder="Payee / ref / description"
-          value={filters.search} onChange={(e) => setFilters((p) => ({ ...p, search: e.target.value }))} />
-        <button type="submit" className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#D94E00]"><FaSearch /> Search</button>
-        <button type="button" onClick={resetFilters} className="inline-flex h-8 items-center justify-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-bold text-white hover:bg-[#0A3127]"><FaRedoAlt /> Reset</button>
+      <form onSubmit={applyFilters}>
+        <ListToolbar className="mb-1">
+          {summary && (
+            <>
+              <ListToolbar.Stat label="Expenses" value={summary.totalCount ?? 0} />
+              <ListToolbar.Stat label="Amount" value={`KES ${formatMoney(summary.totalAmount)}`} title="Draft + approved + paid (cancelled excluded)" />
+              <ListToolbar.Stat label="Unpaid" value={`KES ${formatMoney(unpaid)}`} tone={unpaid > 0 ? "warn" : "neutral"}
+                title={`${summary.draft?.count || 0} draft, ${summary.approved?.count || 0} approved but not paid`} />
+              <ListToolbar.Divider />
+            </>
+          )}
+          <ListToolbar.Input width="w-[150px]" placeholder="Payee / ref / description" value={filters.search} onChange={(e) => setF("search", e.target.value)} />
+          <AppSelect value={filters.status} onChange={(v) => setF("status", v ?? "")} options={STATUS_OPTIONS} placeholder="All Statuses" clearable compact />
+          <AppSelect value={filters.category} onChange={(v) => setF("category", v ?? "")} options={categoryOptions} placeholder="All Categories" searchable clearable compact />
+          <AppSelect value={filters.method} onChange={(v) => setF("method", v ?? "")} options={METHOD_OPTIONS} placeholder="All Methods" clearable compact />
+          <AppSelect value={filters.cashbookAccount} onChange={(v) => setF("cashbookAccount", v ?? "")} options={cashbookOptions} placeholder="All Cashbooks" searchable clearable compact />
+          <AppSelect
+            value={quickPickActive}
+            onChange={(v) => { const r = dateRanges[v]; if (r) setFilters((p) => ({ ...p, dateFrom: r.from, dateTo: r.to })); }}
+            options={DATE_PRESET_OPTIONS}
+            placeholder="Quick pick…"
+            clearable
+            compact
+          />
+          <ListToolbar.Input type="date" title="From" width="w-[110px]" value={filters.dateFrom} onChange={(e) => setF("dateFrom", e.target.value)} />
+          <span className="shrink-0 text-[10px] text-slate-400">—</span>
+          <ListToolbar.Input type="date" title="To" width="w-[110px]" value={filters.dateTo} min={filters.dateFrom} onChange={(e) => setF("dateTo", e.target.value)} />
+          <ListToolbar.Button type="submit" icon={FaSearch} variant="accent">Search</ListToolbar.Button>
+          <ListToolbar.Button type="button" onClick={resetFilters} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>
+          <ListToolbar.Divider />
+          <ListToolbar.Button type="button" onClick={reload} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+          {canUpdate && <ListToolbar.Button type="button" onClick={() => setShowCategories(true)} icon={FaCog} variant="outline">Categories</ListToolbar.Button>}
+          <ListToolbar.Button type="button" onClick={openQueueDisplay} icon={FaTv} variant="outline" title="Open customer queue display screen">Queue Display</ListToolbar.Button>
+          {canCreate && (
+            <>
+              <ListToolbar.Divider />
+              <ListToolbar.Button type="button" onClick={() => setShowModal(true)} icon={FaPlus} variant="primary">New Expense</ListToolbar.Button>
+            </>
+          )}
+        </ListToolbar>
       </form>
 
-      {/* Table container */}
       <div className="flex flex-col flex-1 min-h-0 border border-slate-200 bg-white shadow-sm">
-        {/* Summary bar */}
-        <div className="flex-shrink-0 flex min-h-8 flex-wrap items-center gap-x-5 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-600">
-          <span>Showing <strong className="text-[#0B3B2E]">{rows.length}</strong> / {pagination.total}</span>
-          <span>Page Total <strong className="text-[#0B3B2E]">{formatMoney(pageTotal)}</strong></span>
-          <span>Total <strong className="text-[#0B3B2E]">{formatMoney(summary?.totalAmount)}</strong></span>
-          <span>Paid <strong className="text-emerald-700">{formatMoney(summary?.paid?.amount)}</strong></span>
-          <span>Draft <strong>{summary?.draft?.count || 0}</strong></span>
-          <span>Approved <strong className="text-cyan-700">{summary?.approved?.count || 0}</strong></span>
-          <span>Cancelled <strong className="text-red-700">{summary?.cancelled?.count || 0}</strong></span>
-        </div>
-
-        {/* Mobile */}
-        <div className="sm:hidden flex-1 min-h-0 overflow-y-auto">
-          {stale && <TableProgressBar />}
-          <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
-          {showSpinner ? (
-            <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
-          ) : displayRows.length === 0 ? (
-            <div className="py-10 text-center text-xs font-semibold text-slate-500">No expenses found for the selected filters.</div>
-          ) : displayRows.map((row) => {
-            const expanded = expandedIds.includes(row._id);
-            return (
-              <div key={row._id} className="p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-extrabold text-slate-900">{row.expenseNumber || "—"}</span>
-                      <StatusBadge status={row.status} map={STATUS_MAP} />
+        {isDesktop ? (
+          <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+            <MilikTable
+              columns={columns}
+              rows={rows}
+              rowKey="_id"
+              loading={loading}
+              minWidth="1000px"
+              tableFixed
+              actionsWidth="70px"
+              empty={emptyText}
+              renderRow={renderRow}
+              renderActions={renderActions}
+              renderExpanded={renderExpanded}
+            />
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {stale && <TableProgressBar />}
+            <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
+              {showSpinner ? (
+                <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
+              ) : displayRows.length ? displayRows.map((row) => {
+                const expanded = expandedMobile === row._id;
+                return (
+                  <div key={row._id} className="p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-slate-900">{row.expenseNumber || "-"}</div>
+                        <div className="mt-0.5 font-bold text-slate-700">{row.payee || row.category || "-"}{row.payee && <span className="font-normal text-slate-500"> · {row.category}</span>}</div>
+                        <div className="text-[10px] text-slate-400">{fmtDate(row.expenseDate)} · {methodLabel(row.method)}</div>
+                      </div>
+                      <div className="flex-shrink-0 text-right">
+                        <div className="font-extrabold text-slate-900">{formatMoney(row.amount)}</div>
+                        <div className="mt-1">{statusCell(row, true)}</div>
+                      </div>
                     </div>
-                    <div className="mt-0.5 font-semibold text-slate-800">{row.payee || "—"}</div>
-                    <div className="text-[11px] text-slate-500">{row.category} · {row.method?.toUpperCase()}</div>
-                    <div className="text-[10px] text-slate-400">{fmtDate(row.expenseDate)}</div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <button type="button" onClick={() => setExpandedMobile(expanded ? null : row._id)} className="inline-flex items-center gap-1 border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-500">
+                        {expanded ? <FaChevronDown className="text-[9px]" /> : <FaChevronRight className="text-[9px]" />} Details
+                      </button>
+                      {renderActions(row)}
+                    </div>
+                    {expanded && <div className="mt-2 border border-slate-200 bg-[#F8FBF9] p-2"><ExpenseDetails row={row} /></div>}
                   </div>
-                  <div className="flex-shrink-0 text-right">
-                    <div className="font-extrabold text-slate-900">{formatMoney(row.amount)}</div>
-                    {!["cancelled"].includes(row.status) && (
-                      <AppSelect
-                        value={row.status}
-                        onChange={(v) => updateStatus(row, v ?? "")}
-                        options={rowStatusOptions(row)}
-                        size="sm"
-                      />
-                    )}
-                  </div>
-                </div>
-                <div className="mt-2 flex items-center gap-2">
-                  <button type="button" onClick={() => toggleExpanded(row._id)}
-                    className="inline-flex items-center gap-1 border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-500">
-                    {expanded ? <FaChevronDown size={9} /> : <FaChevronRight size={9} />} Details
-                  </button>
-                  {canUpdate && ["draft", "approved"].includes(row.status) && (
-                    <button type="button" onClick={() => openEdit(row)}
-                      className="inline-flex items-center gap-1 border border-slate-300 px-2.5 py-1 text-xs font-bold text-[#0B3B2E] hover:bg-slate-50">
-                      <FaEdit size={9} /> Edit
-                    </button>
-                  )}
-                  {canDelete && row.status === "draft" && (
-                    <button type="button" onClick={() => handleDelete(row)}
-                      className="inline-flex items-center gap-1 border border-red-200 px-2.5 py-1 text-xs font-bold text-red-500 hover:bg-red-50">
-                      <FaTrashAlt size={9} />
-                    </button>
-                  )}
-                </div>
-                {expanded && row.items?.length > 0 && (
-                  <ul className="mt-2 space-y-0.5 border border-slate-100 bg-slate-50 p-2 text-[11px] text-slate-700">
-                    {row.items.map((item, i) => (
-                      <li key={i} className="flex justify-between">
-                        <span>{item.description}</span>
-                        <span className="font-semibold">{formatMoney(item.amount)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
+                );
+              }) : (
+                <div className="py-10 text-center text-xs font-semibold text-slate-500">{emptyText}</div>
+              )}
+            </div>
           </div>
-        </div>
-
-        {/* Desktop table */}
-        <div className="hidden sm:flex sm:flex-col sm:flex-1 sm:min-h-0 sm:overflow-hidden">
-          <div className="flex-1 overflow-y-auto overflow-x-auto">
-            <table className="w-full min-w-[1080px] text-xs">
-              <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-                <tr>
-                  <th className="w-8 px-2 py-1.5" />
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Date</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Expense #</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Payee</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Category</th>
-                  {isConsolidated && <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Branch</th>}
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Method</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Cashbook</th>
-                  <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Status</th>
-                  <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">Amount</th>
-                </tr>
-                {stale && <TableProgressBar colSpan={colSpan} />}
-              </thead>
-              <tbody className={stale ? STALE_BODY_CLASS : undefined}>
-                {showSpinner ? (
-                  <tr><td colSpan={colSpan} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
-                ) : displayRows.length === 0 ? (
-                  <tr><td colSpan={colSpan} className="px-3 py-10 text-center text-xs font-semibold text-slate-500">No expenses found for the selected filters.</td></tr>
-                ) : displayRows.map((row) => {
-                  const expanded = expandedIds.includes(row._id);
-                  return (
-                    <React.Fragment key={row._id}>
-                      <tr className="border-b border-slate-200 hover:bg-slate-50">
-                        <td className="px-2 py-1">
-                          <button type="button" onClick={() => toggleExpanded(row._id)} className="text-[#0B3B2E] hover:text-[#F85A00]">
-                            {expanded ? <FaChevronDown /> : <FaChevronRight />}
-                          </button>
-                        </td>
-                        <td className="px-2 py-1 text-slate-700">{fmtDate(row.expenseDate)}</td>
-                        <td className="px-2 py-1 font-extrabold text-slate-900">{row.expenseNumber || "—"}</td>
-                        <td className="px-2 py-1 font-semibold text-slate-800">{row.payee || "—"}</td>
-                        <td className="px-2 py-1 text-slate-700">{row.category || "—"}</td>
-                        {isConsolidated && <td className="px-2 py-1 text-slate-600">{row.branch?.name || <span className="text-slate-400">—</span>}</td>}
-                        <td className="px-2 py-1 font-bold uppercase text-slate-700">{row.method || "—"}</td>
-                        <td className="px-2 py-1 text-slate-700">{row.cashbookAccount ? `${row.cashbookAccount.code || ""} ${row.cashbookAccount.name || ""}`.trim() : "—"}</td>
-                        <td className="px-2 py-1">
-                          <AppSelect
-                            value={row.status}
-                            onChange={(v) => updateStatus(row, v ?? "")}
-                            options={rowStatusOptions(row)}
-                            disabled={row.status === "cancelled"}
-                            size="sm"
-                          />
-                        </td>
-                        <td className="px-2 py-1 text-right font-extrabold text-slate-900">{formatMoney(row.amount)}</td>
-                      </tr>
-
-                      {expanded && (
-                        <tr className="border-b border-slate-200 bg-[#F8FBF9]">
-                          <td colSpan={colSpan} className="px-8 py-3">
-                            <div className="grid gap-3 text-[11px] text-slate-600 md:grid-cols-5">
-                              <div><span className="font-extrabold uppercase text-slate-500">Reference:</span> {row.reference || "—"}</div>
-                              <div><span className="font-extrabold uppercase text-slate-500">Created By:</span> {userName(row.createdBy)}</div>
-                              <div><span className="font-extrabold uppercase text-slate-500">Approved By:</span> {userName(row.approvedBy)}</div>
-                              <div><span className="font-extrabold uppercase text-slate-500">Paid By:</span> {userName(row.paidBy)}</div>
-                              <div><span className="font-extrabold uppercase text-slate-500">Paid At:</span> {row.paidAt ? new Date(row.paidAt).toLocaleString("en-KE") : "—"}</div>
-                              {row.description && <div className="md:col-span-3"><span className="font-extrabold uppercase text-slate-500">Description:</span> {row.description}</div>}
-                              {row.notes       && <div className="md:col-span-2"><span className="font-extrabold uppercase text-slate-500">Notes:</span> {row.notes}</div>}
-                              {row.items?.length > 0 && (
-                                <div className="md:col-span-5">
-                                  <span className="font-extrabold uppercase text-slate-500">Items:</span>
-                                  <div className="mt-1 overflow-x-auto">
-                                    <table className="min-w-[300px] text-[11px]">
-                                      <thead><tr className="border-b border-slate-200">
-                                        <th className="pb-1 pr-4 text-left font-extrabold uppercase text-slate-500">Description</th>
-                                        <th className="pb-1 text-right font-extrabold uppercase text-slate-500">Amount</th>
-                                      </tr></thead>
-                                      <tbody>
-                                        {row.items.map((item, i) => (
-                                          <tr key={i} className="border-b border-slate-100">
-                                            <td className="py-0.5 pr-4 text-slate-700">{item.description}</td>
-                                            <td className="py-0.5 text-right font-semibold tabular-nums text-slate-800">{formatMoney(item.amount)}</td>
-                                          </tr>
-                                        ))}
-                                        <tr>
-                                          <td className="pt-1 font-extrabold uppercase text-slate-500">Total</td>
-                                          <td className="pt-1 text-right font-extrabold text-slate-900">{formatMoney(row.amount)}</td>
-                                        </tr>
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                            {/* Row actions */}
-                            <div className="mt-3 flex items-center gap-2 border-t border-slate-200 pt-2">
-                              {canUpdate && ["draft", "approved"].includes(row.status) && (
-                                <button type="button" onClick={() => openEdit(row)}
-                                  className="inline-flex items-center gap-1.5 border border-slate-300 px-2.5 py-1 text-[11px] font-bold text-[#0B3B2E] hover:bg-slate-100">
-                                  <FaEdit size={9} /> Edit Expense
-                                </button>
-                              )}
-                              {canDelete && row.status === "draft" && (
-                                <button type="button" onClick={() => handleDelete(row)}
-                                  className="inline-flex items-center gap-1.5 border border-red-200 px-2.5 py-1 text-[11px] font-bold text-red-500 hover:bg-red-50">
-                                  <FaTrashAlt size={9} /> Delete Draft
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
+        )}
         <PaginationBar
-          page={pagination.page}
-          pages={pagination.pages}
+          page={page}
+          pages={pages}
+          total={total}
+          label="expenses"
           pageSize={pageSize}
           onPageChange={setPage}
           onPageSizeChange={setPageSize}
           loading={loading}
+          onPrefetch={prefetchPage}
         />
       </div>
 
-      {/* Create / Edit Modal */}
       {showModal && (
         <Modal
-          title={editingRow ? `Edit — ${editingRow.expenseNumber}` : "Record Expense"}
+          title={editingRow ? `Edit Expense ${editingRow.expenseNumber || ""}` : "Record Expense"}
           onClose={closeModal}
+          wide
           footer={
             <>
               <button type="button" onClick={closeModal} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
-              <button type="button" onClick={handleSubmit} className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127]">{editingRow ? "Save Changes" : "Save Expense"}</button>
+              <button type="submit" form="carwash-expense-form" disabled={saving} className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127] disabled:opacity-60">
+                {saving ? "Saving…" : editingRow ? "Save Changes" : "Save Expense"}
+              </button>
             </>
           }
-          wide
         >
-          <ExpenseForm form={form} setForm={setForm} cashbooks={cashbooks} categories={categories} isEditing={!!editingRow} branches={branches} isConsolidated={isConsolidated} approvalBlocked={createApprovalBlock || false} />
+          <form id="carwash-expense-form" onSubmit={saveExpense}>
+            {editingRow?.status === "approved" && (
+              <p className="mb-3 border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">Saving changes sends this approved expense back to draft, to be approved again.</p>
+            )}
+            <ExpenseForm form={form} setForm={setForm} cashbooks={cashbooks} cashbookOptions={cashbookOptions} categories={categories}
+              isEditing={!!editingRow} branches={branches} isConsolidated={isConsolidated} approvalBlocked={createApprovalBlock || false} />
+          </form>
         </Modal>
       )}
 
-      {/* Category Management Modal */}
-      {showCatModal && (
-        <div className="fixed inset-0 z-[130] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center sm:p-4">
-          <div className="flex w-full flex-col bg-white shadow-2xl sm:max-w-md sm:border sm:border-slate-200 max-h-[92dvh] sm:max-h-[80vh] rounded-t-2xl sm:rounded-none">
-            <div className="flex-shrink-0 flex items-center justify-between gap-3 border-b border-slate-200 bg-[#0B3B2E] px-4 py-3 text-white rounded-t-2xl sm:rounded-none">
-              <h2 className="text-sm font-extrabold uppercase tracking-wide">Manage Categories</h2>
-              <button type="button" onClick={() => setShowCatModal(false)} className="p-1 text-white/80 hover:bg-white/10"><FaTimes /></button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              <div className="flex gap-2">
-                <input
-                  className="h-8 flex-1 border border-slate-300 px-2 text-xs text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
-                  placeholder="New category name…"
-                  value={catInput}
-                  onChange={(e) => setCatInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCatItem(); } }}
-                />
-                <button type="button" onClick={addCatItem}
-                  className="inline-flex h-8 items-center gap-1 bg-[#0B3B2E] px-3 text-xs font-bold text-white hover:bg-[#0A3127]">
-                  <FaPlus size={9} /> Add
-                </button>
-              </div>
-              <ul className="space-y-1">
-                {catDraft.map((cat, idx) => (
-                  <li key={idx} className="flex items-center justify-between border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800">
-                    {cat}
-                    <button type="button" onClick={() => removeCat(idx)} className="text-slate-400 hover:text-red-500">
-                      <FaTimes size={10} />
-                    </button>
-                  </li>
-                ))}
-                {catDraft.length === 0 && (
-                  <li className="py-4 text-center text-xs text-slate-400">No categories. Add at least one.</li>
-                )}
-              </ul>
-            </div>
-            <div className="flex-shrink-0 flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
-              <button type="button" onClick={() => setShowCatModal(false)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
-              <button type="button" onClick={saveCats} className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127]">Save Categories</button>
-            </div>
-          </div>
-        </div>
+      {showCategories && (
+        <CategoriesModal
+          categories={categories}
+          onClose={() => setShowCategories(false)}
+          onSaved={(list) => { queryClient.setQueryData(categoriesKey, list); setShowCategories(false); }}
+        />
       )}
     </CarWashShell>
   );

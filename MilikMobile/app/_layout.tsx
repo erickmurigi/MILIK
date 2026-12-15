@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { AppState, Keyboard, Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -12,7 +12,7 @@ import { setLandlordPortalCredentials, clearLandlordPortalCredentials } from '..
 import { STORAGE_KEYS } from '../constants';
 import { Colors } from '../constants/colors';
 import { refreshAuthToken } from '../services/api';
-import { registerForPushNotificationsAsync, attachNotificationResponseListener } from '../services/pushNotifications';
+import { registerForPushNotificationsAsync } from '../services/pushNotifications';
 import MilikLoader from '../components/ui/MilikLoader';
 import UpdateBanner from '../components/ui/UpdateBanner';
 import { isBiometricLockEnabled, isBiometricHardwareReady, authenticateWithBiometrics } from '../utils/biometricLock';
@@ -23,6 +23,8 @@ import { isPlayStoreUpdateAvailable } from '../utils/appUpdates';
 // re-locking for; anything shorter is just a native picker sheet.
 const RELOCK_AFTER_BACKGROUND_MS = 60_000;
 
+// The lock covers the app instead of replacing it: removing the navigator while locked lost the
+// user's place and broke anything navigating at that moment, such as a tapped notification.
 function BiometricGate({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<'checking' | 'locked' | 'unlocked'>('checking');
   const backgroundedAt = useRef<number | null>(null);
@@ -66,13 +68,12 @@ function BiometricGate({ children }: { children: React.ReactNode }) {
   }, [evaluate]);
 
   useEffect(() => {
-    if (state === 'locked') tryUnlock();
+    if (state !== 'locked') return;
+    Keyboard.dismiss();
+    tryUnlock();
   }, [state, tryUnlock]);
 
-  if (state === 'checking') return <MilikLoader fullscreen />;
-
-  if (state === 'locked') {
-    return (
+  const lockScreen = (
       <View style={lockStyles.wrap}>
         <View style={lockStyles.iconCircle}>
           <Ionicons name="lock-closed" size={28} color={Colors.primary} />
@@ -84,13 +85,26 @@ function BiometricGate({ children }: { children: React.ReactNode }) {
           <Text style={lockStyles.btnText}>Unlock</Text>
         </TouchableOpacity>
       </View>
-    );
-  }
+  );
 
-  return <>{children}</>;
+  return (
+    <View style={{ flex: 1 }}>
+      {children}
+      {state !== 'unlocked' ? (
+        <View style={lockStyles.cover}>
+          {state === 'checking' ? <MilikLoader fullscreen /> : lockScreen}
+        </View>
+      ) : null}
+      {/* Also as a modal: covers any sheet that was open, and stops Back reaching the screens behind. */}
+      <Modal visible={state === 'locked'} animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => {}}>
+        {lockScreen}
+      </Modal>
+    </View>
+  );
 }
 
 const lockStyles = StyleSheet.create({
+  cover: { ...StyleSheet.absoluteFill, zIndex: 100, elevation: 100, backgroundColor: Colors.background },
   wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.background, gap: 6 },
   iconCircle: {
     width: 64, height: 64, borderRadius: 8, backgroundColor: Colors.primaryFaded,
@@ -164,11 +178,7 @@ function AuthRestorer() {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') refreshAuthToken();
     });
-    const removeNotificationListener = attachNotificationResponseListener();
-    return () => {
-      sub.remove();
-      removeNotificationListener();
-    };
+    return () => sub.remove();
   }, []);
 
   return null;

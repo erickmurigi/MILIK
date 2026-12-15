@@ -2,7 +2,6 @@ import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { router } from 'expo-router';
 import api from './api';
 import { STORAGE_KEYS } from '../constants';
 
@@ -78,10 +77,9 @@ export const unregisterPushNotifications = async (): Promise<void> => {
   }
 };
 
-// Routes a tapped notification to the relevant screen using its `data.type`. Falls back to
-// doing nothing (just opens the app) for a type this version doesn't recognize yet, so an
-// older client never crashes on a notification shape added later server-side.
-const routeForNotificationData = (data: Record<string, any> | undefined): string | null => {
+// The screen for a tapped notification, from its `data.type`. Null (the test notification, or a type
+// added server-side after this version) means the Notifications tab; see hooks/useNotificationTap.
+export const routeForNotificationData = (data: Record<string, any> | undefined): string | null => {
   switch (data?.type) {
     case 'rent_payment_received':
       return data.tenantId ? `/pms/tenants/${data.tenantId}` : '/pms/tenants';
@@ -93,6 +91,10 @@ const routeForNotificationData = (data: Record<string, any> | undefined): string
       return data.dealId ? `/sales/deals/${data.dealId}` : '/sales/deals';
     case 'lease_expiring':
       return '/pms/tenants';
+    case 'late_penalty_batch_completed':
+      return '/pms/penalties';
+    case 'maintenance_status_changed':
+      return data.maintenanceId ? `/pms/maintenance/${data.maintenanceId}` : '/pms/maintenance';
     case 'low_stock':
       return '/inventory';
     default:
@@ -100,21 +102,3 @@ const routeForNotificationData = (data: Record<string, any> | undefined): string
   }
 };
 
-export const attachNotificationResponseListener = () => {
-  const handleResponse = (response: Notifications.NotificationResponse) => {
-    const route = routeForNotificationData(response.notification.request.content.data as any);
-    if (route) {
-      try { router.push(route as any); } catch (_err) {}
-    }
-  };
-
-  const sub = Notifications.addNotificationResponseReceivedListener(handleResponse);
-
-  // Cold-launch tap: if the app was opened BY tapping a notification, the response above never
-  // fires because the listener attaches after the tap already happened.
-  Notifications.getLastNotificationResponseAsync?.()
-    .then((response) => { if (response) handleResponse(response); })
-    .catch(() => {});
-
-  return () => sub.remove();
-};

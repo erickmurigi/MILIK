@@ -14,6 +14,7 @@ import { voucherReferenceKey } from "../../../utils/voucherReference.js";
 import { enforceDifferentApprover } from "../../../utils/approvalControls.js";
 import { hasCompanyActionPermission } from "../../../utils/permissionControl.js";
 import Company from "../../../models/Company.js";
+import { nextCarWashNumber } from "../services/carwashNumbers.js";
 
 // Approving (or paying an unapproved expense, which approves it on the way) needs the approve right,
 // not just update.
@@ -84,17 +85,7 @@ const postCwExpenseLedger = async ({ business, expense, cashbookAccountId, userI
 };
 
 
-const generateExpenseNumber = async (business) => {
-  const stamp  = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const prefix = `CWE-${stamp}-`;
-  const latest = await CarWashExpense.findOne(
-    { business, expenseNumber: { $regex: `^${prefix}` } },
-    { expenseNumber: 1 },
-    { sort: { expenseNumber: -1 } }
-  ).lean();
-  const nextNum = latest ? parseInt(latest.expenseNumber.slice(prefix.length), 10) + 1 : 1;
-  return `${prefix}${String(nextNum).padStart(4, "0")}`;
-};
+const generateExpenseNumber = (business) => nextCarWashNumber(business, "expense");
 
 const resolveCashbookAccount = async (business, value, required = false) => {
   const accountId = String(value || "").trim();
@@ -192,7 +183,7 @@ export const listExpenses = async (req, res, next) => {
   try {
     const business  = resolveActiveBusinessId(req);
     const filter    = buildFilter(req, business);
-    const limit     = Math.min(Math.max(Number(req.query.limit || 30), 1), 100);
+    const limit     = Math.min(Math.max(Number(req.query.limit || 30), 1), 1000);
     const page      = Math.max(Number(req.query.page || 1), 1);
     const [expenses, total, summary] = await Promise.all([
       populateExpense(

@@ -29,6 +29,7 @@ import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import { postCarWashSavingsDisbursement } from "./carwashAccountingService.js";
 import { resolveActiveBranchId } from "./businessScope.js";
 import { round2 } from "../../../utils/math.js";
+import { nextCarWashNumber } from "./carwashNumbers.js";
 
 // UTC midnight for the current EAT calendar day.
 // Adding 3 h to UTC timestamp then reading the UTC date yields the EAT date.
@@ -49,17 +50,7 @@ export const getSavingsDeductionAmount = async (businessId) => {
 
 // ─── Payout number generator ──────────────────────────────────────────────────
 
-export const generateSavingsPayoutNumber = async (businessId) => {
-  const stamp  = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const prefix = `CWS-${stamp}-`;
-  const latest = await CarWashStaffSaving.findOne(
-    { business: businessId, savingsPayoutNumber: { $regex: `^${prefix}` } },
-    { savingsPayoutNumber: 1 },
-    { sort: { savingsPayoutNumber: -1 } }
-  ).lean();
-  const nextNum = latest ? parseInt(latest.savingsPayoutNumber.slice(prefix.length), 10) + 1 : 1;
-  return `${prefix}${String(nextNum).padStart(4, "0")}`;
-};
+export const generateSavingsPayoutNumber = (businessId) => nextCarWashNumber(businessId, "savingsPayout");
 
 // ─── Deduct savings at commission payout time ─────────────────────────────────
 

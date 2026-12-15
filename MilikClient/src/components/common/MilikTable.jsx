@@ -70,6 +70,17 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
   const hasExpand  = !!renderExpanded;
   const hasActions = !!renderActions;
 
+  // Column rule (fixed layout): percentage widths are of the WHOLE table, on top of the fixed
+  // checkbox/Details/Actions columns — so data columns must leave room (≤ ~85%), Actions needs a
+  // px width, and one main text column should have no width to absorb the rest. Breaking it makes
+  // the table overflow sideways and the last columns overlap. Dev-only warning, no runtime cost.
+  if (import.meta.env.DEV && tableFixed) {
+    const pct = columns.reduce((sum, c) => sum + (typeof c.width === "string" && c.width.endsWith("%") ? parseFloat(c.width) : 0), 0);
+    if (pct > 85 || (hasActions && !actionsWidth)) {
+      console.warn(`[MilikTable] column widths: ${pct}% in data columns${hasActions && !actionsWidth ? ", Actions has no actionsWidth" : ""} — table will overflow`, columns.map((c) => c.label));
+    }
+  }
+
   const colCount =
     (checkboxes ? 1 : 0) +
     (hasExpand  ? 1 : 0) +

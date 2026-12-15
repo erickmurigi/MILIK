@@ -32,11 +32,53 @@ export const fmtDateShort = (d) => {
 };
 
 /**
+ * A date as "YYYY-MM-DD" in the user's own time zone. toISOString() alone gives the UTC date,
+ * which in Kenya (UTC+3) is still yesterday until 3 am, and turns local midnight into the
+ * previous day (a "1 Dec" month start became "30 Nov").
+ */
+export const localISODate = (d = new Date()) => {
+  const dt = new Date(d);
+  dt.setMinutes(dt.getMinutes() - dt.getTimezoneOffset());
+  return dt.toISOString().slice(0, 10);
+};
+
+/**
  * Today's date as an ISO "YYYY-MM-DD" string (useful for date input defaults).
  */
-export const todayISO = () => new Date().toISOString().slice(0, 10);
+export const todayISO = () => localISODate();
 
 /**
  * Current month as "YYYY-MM" (useful for month picker defaults).
  */
-export const thisMonthISO = () => new Date().toISOString().slice(0, 7);
+export const thisMonthISO = () => localISODate().slice(0, 7);
+
+/**
+ * Quick-pick date ranges for list toolbars, as local "YYYY-MM-DD" { from, to } pairs.
+ * Weeks run Monday–Sunday. One source for every page's "Today / This week / This month" picker.
+ */
+export const DATE_PRESET_OPTIONS = [
+  { value: "today", label: "Today" },
+  { value: "yesterday", label: "Yesterday" },
+  { value: "thisWeek", label: "This Week" },
+  { value: "lastWeek", label: "Last Week" },
+  { value: "thisMonth", label: "This Month" },
+  { value: "lastMonth", label: "Last Month" },
+];
+
+export const datePresetRanges = (now = new Date()) => {
+  const day = (offset) => { const d = new Date(now); d.setDate(d.getDate() + offset); return localISODate(d); };
+  const monday = -((now.getDay() + 6) % 7);
+  const y = now.getFullYear(), m = now.getMonth();
+  return {
+    today:     { from: day(0), to: day(0) },
+    yesterday: { from: day(-1), to: day(-1) },
+    thisWeek:  { from: day(monday), to: day(monday + 6) },
+    lastWeek:  { from: day(monday - 7), to: day(monday - 1) },
+    thisMonth: { from: localISODate(new Date(y, m, 1)), to: day(0) },
+    lastMonth: { from: localISODate(new Date(y, m - 1, 1)), to: localISODate(new Date(y, m, 0)) },
+  };
+};
+
+/** Which preset (if any) a from/to pair matches — for showing the active quick pick. */
+export const matchDatePreset = (from, to, ranges = datePresetRanges()) =>
+  Object.keys(ranges).find((k) => ranges[k].from === from && ranges[k].to === to) || "";

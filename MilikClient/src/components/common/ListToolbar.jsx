@@ -27,6 +27,20 @@ ListToolbar.Divider = function Divider() {
   return <div className="h-3.5 w-px shrink-0 bg-slate-200" />;
 };
 
+// Neutral stat chip at the start of the toolbar ("Jobs 52", "Value KES 18,400"). Use `tone` only when
+// the number carries real status meaning (e.g. "warn" for unpaid/overdue counts above zero).
+const STAT_TONES = {
+  neutral: "border-slate-200 bg-white text-slate-700",
+  warn: "border-orange-200 bg-orange-50 text-orange-700",
+};
+ListToolbar.Stat = function Stat({ label, value, tone = "neutral", title }) {
+  return (
+    <span title={title} className={`shrink-0 whitespace-nowrap border px-1.5 py-0.5 text-[10px] font-bold ${STAT_TONES[tone] || STAT_TONES.neutral}`}>
+      {label} <span className="tabular-nums">{value}</span>
+    </span>
+  );
+};
+
 ListToolbar.Input = React.forwardRef(function Input({ className = "", width = "w-24", ...props }, ref) {
   return (
     <input

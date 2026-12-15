@@ -39,6 +39,36 @@ export const getPmsBillingSettings = async (businessId) => {
 };
 
 /**
+ * Next number in a no-separator family (CWJ00001, CWD0001 — same style as TT0001/REC00001).
+ * - one atomic counter per (business, key); the key never embeds the prefix, so a company can
+ *   change its prefix without restarting or colliding;
+ * - `seed()` (optional) runs only when the counter doesn't exist yet and starts it from there
+ *   (e.g. the number of records already created), so numbering carries on instead of restarting;
+ * - skips any number already taken in `Model.field` (a manually typed number) — never a duplicate.
+ * Padding is a minimum width, not a cap: after 99999 comes 100000.
+ */
+export const nextPrefixedNumber = async ({ business, key, prefix, pad = 4, Model = null, field = null, seed = null }) => {
+  if (seed && !(await SequenceCounter.exists({ business, key }))) {
+    const start = Math.max(0, Math.floor(Number(await seed()) || 0));
+    try {
+      await SequenceCounter.updateOne({ business, key }, { $max: { sequence: start } }, { upsert: true });
+    } catch (err) {
+      if (err?.code !== 11000) throw err; // another request created it first — fine
+    }
+  }
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const counter = await SequenceCounter.findOneAndUpdate(
+      { business, key },
+      { $inc: { sequence: 1 } },
+      { new: true, upsert: true },
+    );
+    const number = `${prefix}${String(counter.sequence).padStart(pad, "0")}`;
+    if (!Model || !field || !(await Model.exists({ business, [field]: number }))) return number;
+  }
+  throw new Error(`Could not find a free ${prefix} number — check for manually entered numbers`);
+};
+
+/**
  * Atomically increments the named counter and returns a formatted sequence string.
  * Safe under concurrent writes — uses findOneAndUpdate with upsert.
  * If the resulting number conflicts with an existing document, jumps past the

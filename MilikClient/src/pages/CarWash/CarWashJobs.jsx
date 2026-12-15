@@ -20,15 +20,17 @@ import PaginationBar from "../../components/PaginationBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
 import AppSelect from "../../components/common/AppSelect";
+import RowSelect from "../../components/common/RowSelect";
 import { inputClass, labelClass } from "../../utils/formStyles";
-import { fmtDateTime } from "../../utils/dates";
+import { fmtDateTime, datePresetRanges, matchDatePreset, DATE_PRESET_OPTIONS } from "../../utils/dates";
+import { usePagedList } from "../../hooks/usePagedList";
 
 const Lightbox = ({ src, onClose }) => (
   <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/90 p-4" onClick={onClose}>
-    <button type="button" onClick={onClose} className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20">
+    <button type="button" onClick={onClose} className="absolute right-4 top-4 bg-white/10 p-2 text-white hover:bg-white/20">
       <FaTimesCircle size={20} />
     </button>
-    <img src={src} alt="Carpet" className="max-h-[90vh] max-w-[90vw] rounded object-contain shadow-2xl" onClick={(e) => e.stopPropagation()} />
+    <img src={src} alt="Carpet" className="max-h-[90vh] max-w-[90vw] object-contain shadow-2xl" onClick={(e) => e.stopPropagation()} />
   </div>
 );
 
@@ -69,29 +71,6 @@ const filtersFromUrl = (search) => {
   return defaultFilters;
 };
 
-const getWeekBounds = (offset = 0) => {
-  const now = new Date();
-  const day = now.getDay(); // 0=Sun
-  const monday = new Date(now);
-  monday.setDate(now.getDate() - ((day + 6) % 7) + offset * 7);
-  monday.setHours(0, 0, 0, 0);
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-  return {
-    from: monday.toISOString().slice(0, 10),
-    to: sunday.toISOString().slice(0, 10),
-  };
-};
-
-const getMonthBounds = () => {
-  const now = new Date();
-  const first = new Date(now.getFullYear(), now.getMonth(), 1);
-  return {
-    from: first.toISOString().slice(0, 10),
-    to: now.toISOString().slice(0, 10),
-  };
-};
-
 const statuses = ["waiting", "washing", "drying", "ready", "done", "paid", "cancelled"];
 const paymentMethods = ["cash", "mpesa", "bank", "card", "other"];
 // Methods with a real external reference (M-Pesa code, bank ref, card auth code) require it — traceable
@@ -106,20 +85,13 @@ const PAYMENT_STATUS_FILTER_OPTIONS = [
   { value: "partial", label: "Partial" },
   { value: "paid", label: "Paid" },
   // Same dropdown also filters by HOW a job was paid — prefixed so it's a distinct
-  // axis from the status values above, parsed back out in loadJobs() below.
+  // axis from the status values above, parsed back out in jobListParams below.
   ...paymentMethods.map((method) => ({ value: `method:${method}`, label: `Via ${method.toUpperCase()}` })),
 ];
 const JOB_TYPE_FILTER_OPTIONS = [
   { value: "vehicle", label: "Vehicle" },
   { value: "carpet", label: "Carpet" },
 ];
-const QUICK_PICK_FILTER_OPTIONS = [
-  { value: "today", label: "Today" },
-  { value: "thisWeek", label: "This Week" },
-  { value: "lastWeek", label: "Last Week" },
-  { value: "month", label: "This Month" },
-];
-
 const statusLabels = {
   waiting:  "Waiting",
   washing:  "Washing",
@@ -138,6 +110,39 @@ const getJobStatusLabel = (status, jobType) => {
   }
   return statusLabels[status] || status;
 };
+
+// Next step in the wash flow, for the one-click "→" button.
+const NEXT_STATUS = { waiting: "washing", washing: "drying", drying: "ready", ready: "done" };
+const nextStepLabel = (next, jobType) => {
+  if (jobType === "carpet") return { washing: "Process", drying: "Dry", ready: "Ready", done: "Collect" }[next];
+  return { washing: "Wash", drying: "Dry", ready: "Ready", done: "Done" }[next];
+};
+const statusOptionsFor = (job) => statuses
+  .filter((s) => (job.status === "paid" ? s === "paid" : s !== "paid" || job.paymentStatus === "paid"))
+  .map((s) => ({ value: s, label: getJobStatusLabel(s, job.jobType) }));
+
+// One status control for the table row and the mobile card: a thin native select (keeps the row at
+// the standard one-line height) plus one neutral "→ next" button.
+const JobStatusControl = React.memo(({ job, onUpdateStatus, large = false }) => {
+  const next = NEXT_STATUS[job.status];
+  const h = large ? "h-7 text-xs" : "h-5 text-[11px]";
+  return (
+    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+      <RowSelect value={job.status} onChange={(v) => onUpdateStatus(job, v)} options={statusOptionsFor(job)} large={large} className="w-24" />
+      {next && (
+        <button
+          type="button"
+          title={`Move to ${getJobStatusLabel(next, job.jobType)}`}
+          onClick={() => onUpdateStatus(job, next)}
+          className={`${h} whitespace-nowrap border border-slate-300 bg-white px-1.5 font-bold normal-case text-[#0B3B2E] hover:bg-[#F1F6F3]`}
+        >
+          → {nextStepLabel(next, job.jobType)}
+        </button>
+      )}
+    </div>
+  );
+});
+JobStatusControl.displayName = "JobStatusControl";
 
 const paymentBadgeClass = {
   paid: "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -227,48 +232,7 @@ const MobileJobCard = React.memo(({
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <AppSelect
-          value={job.status}
-          onChange={(v) => onUpdateStatus(job, v ?? "")}
-          options={statuses.filter((s) => job.status === "paid" ? s === "paid" : s !== "paid").map((s) => ({ value: s, label: getJobStatusLabel(s, job.jobType) }))}
-          size="sm"
-        />
-        {job.status === "waiting" && (
-          <button
-            type="button"
-            onClick={() => onUpdateStatus(job, "washing")}
-            className="whitespace-nowrap border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-bold uppercase text-blue-700 hover:bg-blue-100"
-          >
-            → Wash
-          </button>
-        )}
-        {job.status === "washing" && (
-          <button
-            type="button"
-            onClick={() => onUpdateStatus(job, "drying")}
-            className="whitespace-nowrap border border-purple-200 bg-purple-50 px-2 py-1 text-[10px] font-bold uppercase text-purple-700 hover:bg-purple-100"
-          >
-            → Dry
-          </button>
-        )}
-        {job.status === "drying" && (
-          <button
-            type="button"
-            onClick={() => onUpdateStatus(job, "ready")}
-            className="whitespace-nowrap border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold uppercase text-emerald-700 hover:bg-emerald-100"
-          >
-            → Ready
-          </button>
-        )}
-        {job.status === "ready" && (
-          <button
-            type="button"
-            onClick={() => onUpdateStatus(job, "done")}
-            className="whitespace-nowrap border border-teal-200 bg-teal-50 px-2 py-1 text-[10px] font-bold uppercase text-teal-700 hover:bg-teal-100"
-          >
-            → Done
-          </button>
-        )}
+        <JobStatusControl job={job} onUpdateStatus={onUpdateStatus} large />
         {canUpdateJob && (
           <button type="button" onClick={() => onNavigateEdit(job._id)} disabled={job.status === "cancelled"} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-40">
             <FaEdit className="text-[9px]" /> Edit
@@ -300,7 +264,7 @@ const MobileJobCard = React.memo(({
         </button>
       </div>
       {expanded && (
-        <div className="mt-2 space-y-1 rounded border border-slate-200 bg-[#F8FBF9] p-2 text-[11px] text-slate-600">
+        <div className="mt-2 space-y-1 border border-slate-200 bg-[#F8FBF9] p-2 text-[11px] text-slate-600">
           <div><span className="font-extrabold uppercase text-slate-500">Time:</span> {job.createdAt ? new Date(job.createdAt).toLocaleString("en-KE") : "-"}</div>
           <div><span className="font-extrabold uppercase text-slate-500">Phone:</span>{" "}<PhoneDisplay phone={job.phone} maskedMsisdn={job.maskedMsisdn} /></div>
           {job.notes && <div><span className="font-extrabold uppercase text-slate-500">Notes:</span> {job.notes}</div>}
@@ -311,7 +275,7 @@ const MobileJobCard = React.memo(({
             {!jobPaymentsEntry?.loading && jobPaymentsEntry?.list?.length > 0 && (
               <div className="mt-1 space-y-1">
                 {jobPaymentsEntry.list.map((pmt) => (
-                  <div key={pmt._id} className="flex items-center justify-between rounded bg-white px-2 py-1">
+                  <div key={pmt._id} className="flex items-center justify-between bg-white px-2 py-1">
                     <span>{pmt.method?.toUpperCase()} · {pmt.paymentDate ? new Date(pmt.paymentDate).toLocaleDateString("en-KE") : "—"}</span>
                     <div className="flex items-center gap-2">
                       <span className="font-bold">{formatMoney(pmt.amount)}</span>
@@ -335,7 +299,6 @@ const CarWashJobs = () => {
   const confirm = useConfirm();
   const currentCompany = useSelector(selectCurrentCompany);
   const isConsolidated = useMemo(() => !getActiveBranchId(), []);
-  const [jobs, setJobs] = useState([]);
 
   // Reference data — cached across navigations; avoids refetch on every mount
   const { data: servicesRaw } = useQuery({
@@ -404,12 +367,53 @@ const CarWashJobs = () => {
   const [expandedIds, setExpandedIds] = useState([]);
   const [pageSize, setPageSize] = useTabState("/carwash/jobs:pageSize", DEFAULT_PAGE_SIZE);
   const [page, setPage] = useTabState("/carwash/jobs:page", 1);
-  const [pagination, setPagination] = useState({ page: 1, limit: DEFAULT_PAGE_SIZE, total: 0, pages: 1 });
-  // starts true so a (re)mount shows Loading rather than flashing "no jobs" before the first reply
-  const [loading, setLoading] = useState(true);
-  // which filter/page the rows on screen belong to: while another one loads they show faded, but a
-  // plain refresh of the same view keeps them live
-  const [loadedJobsKey, setLoadedJobsKey] = useState(null);
+
+  // Shared list loader (same as PMS/Financial lists): latest-request-wins, per-tab cache, hover prefetch.
+  // `business` only keys the cache per company — the API resolves the company from the session.
+  const listBusiness = localStorage.getItem("milik_active_company_id") || currentCompany?._id || "";
+  const jobListParams = useMemo(() => {
+    if (!listBusiness) return null;
+    const paymentFilter = appliedFilters.paymentStatus || "";
+    const isMethod = paymentFilter.startsWith("method:");
+    return {
+      business: listBusiness,
+      branch: appliedFilters.branch || undefined,
+      dateFrom: appliedFilters.dateFrom || undefined,
+      dateTo: appliedFilters.dateTo || undefined,
+      search: appliedFilters.search || undefined,
+      service: appliedFilters.service || undefined,
+      status: appliedFilters.status || undefined,
+      paymentStatus: !isMethod ? paymentFilter || undefined : undefined,
+      paymentMethod: isMethod ? paymentFilter.slice(7) : undefined,
+      jobType: appliedFilters.jobType || undefined,
+      page,
+      limit: pageSize,
+    };
+  }, [listBusiness, appliedFilters, page, pageSize]);
+  const fetchJobPage = useCallback(async ({ business: _business, ...params }, opts) => {
+    const payload = await carWashApi.listJobs(params, opts);
+    return {
+      data: normalizeListPayload(payload, "jobs"),
+      total: payload?.pagination?.total,
+      pages: payload?.pagination?.pages,
+      meta: payload?.summary ?? null,
+    };
+  }, []);
+  const onJobListError = useCallback(() => toast.error("Failed to load Car Wash jobs"), []);
+  const {
+    rows: jobRows, total: jobsTotal, pages: jobsPages, meta: jobsSummary, loading, reload: reloadJobs, prefetchPage,
+  } = usePagedList("/carwash/jobs", jobListParams, fetchJobPage, { onError: onJobListError });
+  // Optimistic status changes: applied on top of the loaded rows until the server copy catches up
+  // (an override only applies while the row still shows the status it was changed from).
+  const [statusOverrides, setStatusOverrides] = useState({});
+  const jobs = useMemo(() => {
+    const ids = Object.keys(statusOverrides);
+    if (!ids.length) return jobRows;
+    return jobRows.map((j) => {
+      const o = statusOverrides[j._id];
+      return o && j.status === o.from ? { ...j, status: o.to } : j;
+    });
+  }, [jobRows, statusOverrides]);
   const [modalUnpaidJobs, setModalUnpaidJobs] = useState([]);
   const [smsTarget, setSmsTarget] = useState(null);
   const [smsBody, setSmsBody] = useState("");
@@ -459,21 +463,8 @@ const CarWashJobs = () => {
     return Math.max(0, cap - jobDiscount);
   }, [settingsAndBranch, selectedPaymentJob]);
 
-  const dateBounds = useMemo(() => ({
-    today: todayISO(),
-    week:  getWeekBounds(0),
-    lweek: getWeekBounds(-1),
-    month: getMonthBounds(),
-  }), []);
-
-  const quickPickActive = useMemo(() => {
-    const { today, week, lweek, month } = dateBounds;
-    if (filters.dateFrom === today      && filters.dateTo === today)     return "today";
-    if (filters.dateFrom === week.from  && filters.dateTo === week.to)   return "thisWeek";
-    if (filters.dateFrom === lweek.from && filters.dateTo === lweek.to)  return "lastWeek";
-    if (filters.dateFrom === month.from && filters.dateTo === month.to)  return "month";
-    return "";
-  }, [filters.dateFrom, filters.dateTo, dateBounds]);
+  const dateRanges = useMemo(() => datePresetRanges(), []);
+  const quickPickActive = useMemo(() => matchDatePreset(filters.dateFrom, filters.dateTo, dateRanges), [filters.dateFrom, filters.dateTo, dateRanges]);
 
   // Refs let stable useCallback closures always read latest state without being re-created
   const jobsRef = useRef(jobs);
@@ -484,50 +475,9 @@ const CarWashJobs = () => {
   useEffect(() => { cashbooksRef.current = cashbooks; }, [cashbooks]);
   const cashbookDefaultsRef = useRef(cashbookDefaults);
   useEffect(() => { cashbookDefaultsRef.current = cashbookDefaults; }, [cashbookDefaults]);
-  const loadJobsRef = useRef(null);
   const updatingJobsRef = useRef(new Set());
-  const jobsRequestRef = useRef(0);
-  const jobsKey = useMemo(() => JSON.stringify([appliedFilters, page, pageSize]), [appliedFilters, page, pageSize]);
-  const jobsRefreshing = loading && loadedJobsKey !== jobsKey;
-  const { displayRows: jobsShown, stale: jobsStale, showSpinner: jobsSpinner, spinnerVisible: jobsSpinnerVisible } = useStaleRows(jobs, loading && !jobs.length, jobsRefreshing);
-
-  const loadJobs = useCallback(async () => {
-    // latest request wins: a slow reply for an older filter/page must not overwrite a newer one
-    const requestId = ++jobsRequestRef.current;
-    setLoading(true);
-    try {
-      const paymentFilter = appliedFilters.paymentStatus || "";
-      const isPaymentMethodFilter = paymentFilter.startsWith("method:");
-      const jobPayload = await carWashApi.listJobs({
-        dateFrom: appliedFilters.dateFrom || undefined,
-        dateTo: appliedFilters.dateTo || undefined,
-        search: appliedFilters.search || undefined,
-        service: appliedFilters.service || undefined,
-        branch: appliedFilters.branch || undefined,
-        status: appliedFilters.status || undefined,
-        paymentStatus: !isPaymentMethodFilter ? paymentFilter || undefined : undefined,
-        paymentMethod: isPaymentMethodFilter ? paymentFilter.slice(7) : undefined,
-        jobType: appliedFilters.jobType || undefined,
-        limit: pageSize,
-        page,
-      });
-      if (requestId !== jobsRequestRef.current) return;
-      setJobs(normalizeListPayload(jobPayload, "jobs"));
-      setLoadedJobsKey(jobsKey);
-      setPagination(jobPayload?.pagination || { page, limit: pageSize, total: normalizeListPayload(jobPayload, "jobs").length, pages: 1 });
-      setSelectedIds([]);
-      setExpandedIds([]);
-    } catch {
-      if (requestId === jobsRequestRef.current) toast.error("Failed to load Car Wash jobs");
-    } finally {
-      if (requestId === jobsRequestRef.current) setLoading(false);
-    }
-  }, [appliedFilters, page, pageSize, jobsKey]);
-  useEffect(() => { loadJobsRef.current = loadJobs; }, [loadJobs]);
-
-  const load = useCallback(() => loadJobsRef.current?.(), []);
-
-  useEffect(() => { loadJobs(); }, [loadJobs]);
+  const { displayRows: jobsShown, stale: jobsStale, showSpinner: jobsSpinner, spinnerVisible: jobsSpinnerVisible } = useStaleRows(jobs, loading && !jobs.length, loading && jobs.length > 0);
+  const load = reloadJobs;
 
   useEffect(() => {
     if (!selectedPaymentJob) return;
@@ -693,7 +643,7 @@ const CarWashJobs = () => {
       }
       setJobPayments((prev) => { const n = { ...prev }; delete n[paymentForm.job]; return n; });
       closePaymentModal();
-      await loadJobsRef.current?.();
+      await reloadJobs();
       toast.success("Payment recorded");
       if (print && res?.job) printJobReceipt(res.job);
     } catch (error) {
@@ -748,12 +698,11 @@ const CarWashJobs = () => {
   const updateStatus = useCallback(async (job, status) => {
     if (updatingJobsRef.current.has(job._id)) return;
     updatingJobsRef.current.add(job._id);
-    const previous = job.status;
-    setJobs((prev) => prev.map((j) => (j._id === job._id ? { ...j, status } : j)));
+    setStatusOverrides((prev) => ({ ...prev, [job._id]: { from: job.status, to: status } }));
     try {
       await carWashApi.updateJobStatus(job._id, status);
     } catch (error) {
-      setJobs((prev) => prev.map((j) => (j._id === job._id ? { ...j, status: previous } : j)));
+      setStatusOverrides((prev) => { const n = { ...prev }; if (n[job._id]?.to === status) delete n[job._id]; return n; });
       toast.error(error?.response?.data?.message || "Unable to update job status");
     } finally {
       updatingJobsRef.current.delete(job._id);
@@ -802,7 +751,7 @@ const CarWashJobs = () => {
     if (!confirmed) return;
     try {
       await carWashApi.deletePayment(paymentId);
-      await loadJobsRef.current?.();
+      await reloadJobs();
       setJobPayments((prev) => { const next = { ...prev }; delete next[jobId]; return next; });
       toast.success("Payment reversed");
     } catch (error) {
@@ -881,6 +830,7 @@ const CarWashJobs = () => {
 
   // MilikTable's expand toggle hands back a Set-updater (same contract as setState) rather than the
   // toggled id — diff old vs new to find it, so the "load payments on first expand" side effect still fires.
+  const expandedKeys = useMemo(() => new Set(expandedIds), [expandedIds]);
   const handleExpandedKeysChange = useCallback((updater) => {
     setExpandedIds((prevArr) => {
       const prevSet = new Set(prevArr);
@@ -890,91 +840,37 @@ const CarWashJobs = () => {
     });
   }, [loadJobPayments]);
 
-  const renderJobRow = useCallback((job) => (
-    <>
-      <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">
-        {job.jobNumber}
-        {job.jobType === "carpet" && (
-          <span className="ml-1.5 border border-amber-200 bg-amber-50 px-1 py-0.5 text-[9px] font-bold uppercase text-amber-700">Carpet</span>
-        )}
-      </td>
-      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900">
-        {job.jobType === "carpet"
-          ? <span className="font-semibold text-slate-700">{job.itemDescription || "-"}</span>
-          : job.plateNumber || "-"}
-      </td>
-      <td className="px-3 py-1.5 border-r border-gray-100 font-bold text-slate-900">{job.customerName || "-"}</td>
-      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-800">{getServiceDisplay(job)}</td>
-      <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-700">{getStaffDisplay(job)}</td>
-      {isConsolidated && <td className="px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-700">{job.branch?.name || <span className="text-slate-400">—</span>}</td>}
-      <td className="px-3 py-0.5 border-r border-gray-100" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-1">
-          <AppSelect
-            value={job.status}
-            onChange={(v) => updateStatus(job, v ?? "")}
-            options={statuses
-              .filter((status) => job.status === "paid" ? status === "paid" : status !== "paid" || job.paymentStatus === "paid")
-              .map((status) => ({ value: status, label: getJobStatusLabel(status, job.jobType) }))}
-            compact
-            className="w-28"
-          />
-          {job.status === "waiting" && (
-            <button
-              type="button"
-              title="Move to Washing"
-              onClick={() => updateStatus(job, "washing")}
-              className="whitespace-nowrap border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-blue-700 hover:bg-blue-100"
-            >
-              → Wash
-            </button>
-          )}
-          {job.status === "washing" && (
-            <button
-              type="button"
-              title="Move to Drying/Detailing"
-              onClick={() => updateStatus(job, "drying")}
-              className="whitespace-nowrap border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-purple-700 hover:bg-purple-100"
-            >
-              → Dry
-            </button>
-          )}
-          {job.status === "drying" && (
-            <button
-              type="button"
-              title="Mark as Ready"
-              onClick={() => updateStatus(job, "ready")}
-              className="whitespace-nowrap border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-700 hover:bg-emerald-100"
-            >
-              → Ready
-            </button>
-          )}
-          {job.status === "ready" && (
-            <button
-              type="button"
-              title="Mark as Done (Collected)"
-              onClick={() => updateStatus(job, "done")}
-              className="whitespace-nowrap border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-teal-700 hover:bg-teal-100"
-            >
-              → Done
-            </button>
-          )}
-        </div>
-      </td>
-      <td className="px-3 py-1.5 border-r border-gray-100">
-        <span className={`inline-flex border px-2 py-0.5 text-[11px] font-bold uppercase ${paymentBadgeClass[job.paymentStatus] || paymentBadgeClass.unpaid}`}>
-          {job.paymentStatus || "unpaid"}
-        </span>
-      </td>
-      <td className="px-3 py-1.5 border-r border-gray-100 text-right font-bold tabular-nums text-slate-900">
-        {Number(job.discountAmount) > 0 ? (
-          <span className="inline-flex items-baseline justify-end gap-1.5">
-            <span className="text-[10px] text-slate-400 line-through">{formatMoney(job.price)}</span>
-            <span>{formatMoney(Math.max(0, job.price - job.discountAmount))}</span>
+  const renderJobRow = useCallback((job) => {
+    const net = Math.max(0, Number(job.price || 0) - Number(job.discountAmount || 0));
+    return (
+      <>
+        <td className="px-3 py-1.5 border-r border-gray-100 truncate text-slate-600">{fmtDateTime(job.createdAt)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 truncate font-bold text-slate-900">
+          {job.jobNumber}
+          {job.jobType === "carpet" && <span className="ml-1.5 border border-amber-200 bg-amber-50 px-1 text-[9px] font-bold text-amber-700">Carpet</span>}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 truncate" title={[job.jobType === "carpet" ? job.itemDescription : job.plateNumber, job.customerName].filter(Boolean).join(" · ")}>
+          <span className="font-bold text-slate-900">{job.jobType === "carpet" ? (job.itemDescription || "-") : (job.plateNumber || "-")}</span>
+          {job.customerName && <span className="text-slate-500"> · {job.customerName}</span>}
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 truncate" title={`${getServiceDisplay(job)} · ${getStaffDisplay(job)}`}>
+          <span className="font-semibold text-slate-800">{getServiceDisplay(job)}</span>
+          <span className="text-slate-500"> · {getStaffDisplay(job)}</span>
+        </td>
+        {isConsolidated && <td className="px-3 py-1.5 border-r border-gray-100 truncate font-semibold text-slate-700">{job.branch?.name || "-"}</td>}
+        <td className="px-3 py-0 border-r border-gray-100"><JobStatusControl job={job} onUpdateStatus={updateStatus} /></td>
+        <td className="px-3 py-1.5 border-r border-gray-100">
+          <span className={`inline-flex border px-1.5 text-[10px] font-bold ${paymentBadgeClass[job.paymentStatus] || paymentBadgeClass.unpaid}`}>
+            {job.paymentStatus || "unpaid"}
           </span>
-        ) : formatMoney(job.price)}
-      </td>
-    </>
-  ), [isConsolidated, updateStatus]);
+        </td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right font-bold tabular-nums text-slate-900">
+          {Number(job.discountAmount) > 0 && <span className="mr-1.5 text-[10px] font-normal text-slate-400 line-through">{formatMoney(job.price)}</span>}
+          {formatMoney(Number(job.discountAmount) > 0 ? net : job.price)}
+        </td>
+      </>
+    );
+  }, [isConsolidated, updateStatus]);
 
   const renderJobActions = useCallback((job) => (
     <div className="flex items-center justify-end gap-1">
@@ -1097,7 +993,7 @@ const CarWashJobs = () => {
               <div className="mb-1.5 flex items-center gap-2">
                 <span className="font-extrabold uppercase text-slate-500">Carpet Photos:</span>
                 {photos.length < 5 && (
-                  <button type="button" onClick={() => setCameraJobId(job._id)} className="inline-flex items-center gap-1 rounded border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+                  <button type="button" onClick={() => setCameraJobId(job._id)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
                     <FaCamera size={8} /> Take Photo
                   </button>
                 )}
@@ -1113,11 +1009,11 @@ const CarWashJobs = () => {
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {photos.map((url) => (
-                    <div key={url} className="group relative h-20 w-20 overflow-hidden rounded border border-slate-200 bg-slate-100">
+                    <div key={url} className="group relative h-20 w-20 overflow-hidden border border-slate-200 bg-slate-100">
                       <img src={photoUrl(url)} alt="Carpet" className="h-full w-full cursor-pointer object-cover" onClick={() => setLightboxSrc(photoUrl(url))} />
                       <div className="absolute inset-0 flex items-center justify-center gap-1 bg-black/0 opacity-0 transition-all group-hover:bg-black/30 group-hover:opacity-100">
-                        <button type="button" onClick={() => setLightboxSrc(photoUrl(url))} className="rounded-full bg-white/80 p-1 text-slate-700"><FaExpand size={9} /></button>
-                        <button type="button" onClick={() => handleDelete(url)} className="rounded-full bg-red-500/90 p-1 text-white"><FaTimesCircle size={9} /></button>
+                        <button type="button" onClick={() => setLightboxSrc(photoUrl(url))} className="bg-white/80 p-1 text-slate-700"><FaExpand size={9} /></button>
+                        <button type="button" onClick={() => handleDelete(url)} className="bg-red-500/90 p-1 text-white"><FaTimesCircle size={9} /></button>
                       </div>
                     </div>
                   ))}
@@ -1219,6 +1115,14 @@ const CarWashJobs = () => {
     <CarWashShell showToolbar={false}>
       <form onSubmit={applyFilters}>
         <ListToolbar className="mb-1">
+          {jobsSummary && (
+            <>
+              <ListToolbar.Stat label="Jobs" value={jobsSummary.count} />
+              <ListToolbar.Stat label="Value" value={`KES ${formatMoney(jobsSummary.value)}`} title="Net of discounts, excluding cancelled jobs" />
+              <ListToolbar.Stat label="Unpaid" value={jobsSummary.unpaid} tone={jobsSummary.unpaid > 0 ? "warn" : "neutral"} title="Jobs not fully paid, excluding cancelled" />
+              <ListToolbar.Divider />
+            </>
+          )}
           <ListToolbar.Input
             width="w-[160px]"
             placeholder="Job / #Plt / Cus / phone / staff"
@@ -1271,14 +1175,8 @@ const CarWashJobs = () => {
           />
           <AppSelect
             value={quickPickActive}
-            onChange={(v) => {
-              const { today, week, lweek, month } = dateBounds;
-              if (v === "today")    setFilters((p) => ({ ...p, dateFrom: today,      dateTo: today     }));
-              if (v === "thisWeek") setFilters((p) => ({ ...p, dateFrom: week.from,  dateTo: week.to   }));
-              if (v === "lastWeek") setFilters((p) => ({ ...p, dateFrom: lweek.from, dateTo: lweek.to  }));
-              if (v === "month")    setFilters((p) => ({ ...p, dateFrom: month.from, dateTo: month.to  }));
-            }}
-            options={QUICK_PICK_FILTER_OPTIONS}
+            onChange={(v) => { const r = dateRanges[v]; if (r) setFilters((p) => ({ ...p, dateFrom: r.from, dateTo: r.to })); }}
+            options={DATE_PRESET_OPTIONS}
             placeholder="Quick pick…"
             clearable
             compact
@@ -1353,21 +1251,23 @@ const CarWashJobs = () => {
         <div className="hidden sm:flex sm:flex-col sm:flex-1 sm:min-h-0 sm:overflow-hidden">
           <MilikTable
             columns={[
-              { label: "Job" },
-              { label: "Plate / Item" },
-              { label: "Customer" },
-              { label: "Service" },
-              { label: "Staff" },
-              ...(isConsolidated ? [{ label: "Branch" }] : []),
-              { label: "Status" },
-              { label: "Payment" },
-              { label: "Price", align: "right" },
+              // fixed layout: data columns take ~75%, checkbox/Details/Actions are fixed px, and
+              // Vehicle · Customer has no width so it absorbs whatever is left — never overflows
+              { label: "Date", width: "11%" },
+              { label: "Job", width: "12%" },
+              { label: "Vehicle / Item · Customer" },
+              { label: "Service · Staff", width: isConsolidated ? "15%" : "18%" },
+              ...(isConsolidated ? [{ label: "Branch", width: "8%" }] : []),
+              { label: "Status", width: "14%" },
+              { label: "Payment", width: "6%" },
+              { label: "Price", align: "right", width: "8%" },
             ]}
             rows={jobs}
             rowKey="_id"
-            loading={loading && !jobs.length}
-            refreshing={jobsRefreshing}
-            minWidth="1120px"
+            loading={loading}
+            minWidth="1000px"
+            tableFixed
+            actionsWidth="140px"
             empty="No Car Wash jobs recorded for this date."
             checkboxes
             allChecked={safeVisibleJobIds.length > 0 && safeVisibleJobIds.every((id) => selectedIds.includes(id))}
@@ -1381,19 +1281,20 @@ const CarWashJobs = () => {
             renderRow={renderJobRow}
             renderActions={renderJobActions}
             renderExpanded={renderJobExpanded}
-            expandedKeys={new Set(expandedIds)}
+            expandedKeys={expandedKeys}
             onExpandedKeysChange={handleExpandedKeysChange}
           />
         </div>{/* end desktop table wrapper */}
         <PaginationBar
-          page={pagination.page}
-          pages={pagination.pages}
-          total={pagination.total}
+          page={page}
+          pages={jobsPages}
+          total={jobsTotal}
           label="jobs"
           pageSize={pageSize}
           onPageChange={setPage}
           onPageSizeChange={setPageSize}
           loading={loading}
+          onPrefetch={prefetchPage}
           leftExtra={selectedIds.length > 0 && (
             <span className="shrink-0 border border-[#0B3B2E] bg-[#F1F6F3] px-1.5 py-0.5 text-[10px] font-bold text-[#0B3B2E]">Selected {selectedIds.length}</span>
           )}
@@ -1425,7 +1326,7 @@ const CarWashJobs = () => {
         >
           {/* Balance strip */}
           {selectedPaymentJob && (
-            <div className="mb-3 grid grid-cols-3 divide-x divide-slate-200 rounded border border-slate-200 bg-slate-50 text-center text-[11px]">
+            <div className="mb-3 grid grid-cols-3 divide-x divide-slate-200 border border-slate-200 bg-slate-50 text-center text-[11px]">
               <div className="px-3 py-2">
                 <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Job Total</p>
                 {Number(selectedPaymentJob.discountAmount) > 0 ? (
@@ -1452,8 +1353,8 @@ const CarWashJobs = () => {
 
           {/* Customer credit notice — only shown when the plate has an active credit */}
           {plateCredit && plateCredit.creditBalance > 0.01 && (
-            <div className="mb-3 rounded border border-emerald-300 bg-emerald-50 px-3 py-2.5 flex items-start gap-2.5 text-xs">
-              <span className="text-emerald-600 mt-0.5 flex-shrink-0">💰</span>
+            <div className="mb-3 border border-emerald-300 bg-emerald-50 px-3 py-2.5 flex items-start gap-2.5 text-xs">
+              <FaMoneyBillWave className="mt-0.5 flex-shrink-0 text-emerald-600" size={12} />
               <div className="flex-1 min-w-0">
                 <p className="font-semibold text-emerald-800">
                   {plateCredit.customer?.name || "This customer"} has a credit of {formatMoney(plateCredit.creditBalance)}
@@ -1618,8 +1519,8 @@ const CarWashJobs = () => {
                   {(() => {
                     const jobPhone  = String(selectedPaymentJob?.phone || "").trim();
                     const formPhone = String(paymentForm.receivedFromPhone || "").trim();
-                    if (jobPhone && formPhone === jobPhone)  return <span className="text-[9px] font-semibold text-emerald-600 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">From job record</span>;
-                    if (formPhone && formPhone !== jobPhone) return <span className="text-[9px] font-semibold text-amber-600 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">Edited</span>;
+                    if (jobPhone && formPhone === jobPhone)  return <span className="text-[9px] font-semibold text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5">From job record</span>;
+                    if (formPhone && formPhone !== jobPhone) return <span className="text-[9px] font-semibold text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5">Edited</span>;
                     return null;
                   })()}
                 </div>
