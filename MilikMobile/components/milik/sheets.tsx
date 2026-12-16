@@ -4,6 +4,7 @@ import { View, Text, Modal, Pressable, KeyboardAvoidingView, Platform, StyleShee
 import { theme } from '../../constants/theme';
 import { Button, ButtonVariant } from './primitives';
 import { TextField } from './forms';
+import SheetFoot from '../ui/SheetFoot';
 
 const { color, radius, space } = theme;
 
@@ -42,6 +43,7 @@ export function ReasonSheet({ visible, title, message, required, confirmLabel, c
             <Button title="Back" variant="outline" flex onPress={onCancel} />
             <Button title={confirmLabel} variant={confirmVariant} flex disabled={blocked} onPress={() => onConfirm(text.trim())} />
           </View>
+          <SheetFoot />
         </View>
       </KeyboardAvoidingView>
     </Modal>

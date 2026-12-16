@@ -12,6 +12,7 @@ import { theme } from '../../../constants/theme';
 import api from '../../../services/api';
 import { CompanyLogo, KeyValue, Section, StatStrip } from '../../../components/milik';
 import type { Tone } from '../../../components/milik';
+import UpdateBanner from '../../../components/ui/UpdateBanner';
 import { savedSince } from '../../../services/memory';
 import { HomeFigures, HomeSnapshot, lastHomeFigures, loadHomeFigures } from '../../../services/homeFigures';
 import { fmtNumber } from '../../../utils/pmsFormat';
@@ -208,6 +209,7 @@ export default function ModulesHomeScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={theme.color.primary} />
         }
       >
+        <UpdateBanner />
         {offline ? (
           <Text style={styles.offline}>
             {snapshot ? `No connection. Figures from ${fmtTime(new Date(snapshot.at).toISOString())}.` : 'No connection. Pull down to try again.'}

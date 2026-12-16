@@ -1,5 +1,6 @@
 import Link from "./Link";
 import { Mark } from "./Brand";
+import { PlayBadge } from "./Blocks";
 import { APPS, SOLUTIONS, COMPANY, EMAIL, LISTINGS_URL, PHONE_DISPLAY, PHONE_TEL, WHATSAPP_URL } from "./config";
 
 export default function Footer() {
@@ -10,6 +11,7 @@ export default function Footer() {
           <Mark className="ftrMark" onDark title="Milik" />
           <p className="ftrTag">Own <em>every part</em> of your business.</p>
           <p>Property, sales, car wash, payroll, stock and billing on one set of books.</p>
+          <PlayBadge />
         </div>
         <div>
           <h2>Apps</h2>
@@ -39,7 +41,7 @@ export default function Footer() {
           </ul>
         </div>
       </div>
-      <p className="ftrBase">© {new Date().getFullYear()} {COMPANY}. M-Pesa is a trademark of Safaricom PLC.</p>
+      <p className="ftrBase">© {new Date().getFullYear()} {COMPANY}. M-Pesa is a trademark of Safaricom PLC. Google Play and the Google Play logo are trademarks of Google LLC.</p>
     </footer>
   );
 }

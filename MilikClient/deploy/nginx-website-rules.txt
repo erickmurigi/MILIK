@@ -70,3 +70,10 @@
 #
 #    Check: curl -sI -H "Accept-Encoding: gzip" https://milikproperty.com/assets/<any .js file>
 #    should show "Content-Encoding: gzip" and "Cache-Control: public, max-age=31536000, immutable".
+
+# 8) HTTP/2 (added 16 Dec 2026): lets a browser fetch many files at once over one connection.
+#    In the same server block, change   listen 443 ssl;   to   listen 443 ssl http2;
+#    (and the same for the [::]:443 line if there is one), then test and reload as in step 3.
+#
+# STATUS, checked 16 Dec 2026 against the live site: steps 4, 5, 6 and 8 are NOT in place yet. The app's
+# stylesheet still goes out at 327 KB instead of about 50 KB, and nothing is kept between visits.

@@ -18,6 +18,7 @@ import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, IconButton, StatusPill, Segmented, Notice,
   ErrorState, ReasonSheet, TextField, FieldLabel, theme, tones,
+  SheetFoot,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
@@ -868,6 +869,7 @@ export default function DealDetailScreen() {
                 <Button title="Save payment" icon="cash-outline" flex loading={saving} onPress={recordPayment} />
               </View>
             </ScrollView>
+            <SheetFoot />
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -893,6 +895,7 @@ export default function DealDetailScreen() {
               <Button title="Back" variant="outline" flex disabled={cancelling} onPress={() => setCancelModal(false)} />
               <Button title={`Cancel ${T.saleDeal.toLowerCase()}`} variant="danger" flex loading={cancelling} onPress={submitCancel} />
             </View>
+            <SheetFoot />
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -931,6 +934,7 @@ export default function DealDetailScreen() {
               <Button title="Back" variant="outline" flex disabled={voidingPayment} onPress={() => setVoidPaymentModal(null)} />
               <Button title="Void payment" variant="danger" flex loading={voidingPayment} onPress={submitVoidPayment} />
             </View>
+            <SheetFoot />
           </View>
         </KeyboardAvoidingView>
       </Modal>

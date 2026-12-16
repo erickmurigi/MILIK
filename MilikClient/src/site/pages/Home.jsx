@@ -2,9 +2,10 @@ import SiteLayout from "../SiteLayout";
 import useMarketingMeta from "../../marketing/hooks/useMarketingMeta";
 import Link from "../Link";
 import { AppIcon, Chain } from "../Brand";
-import { CtaBand, Faq, JsonLd } from "../Blocks";
+import { CtaBand, Faq, JsonLd, PlayBadge } from "../Blocks";
 import { faqLd } from "../ld";
 import { APPS, SOLUTIONS } from "../config";
+import appHome from "../img/app-home.webp";
 import { WHATSAPP_URL, SITE_URL } from "../config";
 
 
@@ -29,7 +30,7 @@ const CLIENTS = [
   { name: "Lex Car, Carpet & Sofa Cleaners", logo: "lex", w: 297, h: 118 },
   // Sabaki Green Estate (Phileo): add back once they are live on Milik
   // { name: "Sabaki Green Estate", logo: "sabaki-green-estate", w: 355, h: 160 },
-  { name: "Retro Agency", logo: "retro-agency", w: 148, h: 160 },
+  { name: "Retro Agency Nanyuki", logo: "retro-agency", w: 148, h: 160 },
   { name: "Pink House Management Limited", logo: "phm", w: 160, h: 160 },
   { name: "Brighwoods Apartment Company", logo: "client-green-towers", w: 227, h: 160 },
 ];
@@ -54,7 +55,7 @@ const FAQS = [
   { question: "Does Milik work with M-Pesa and my bank?", answer: "Yes. Milik works with M-Pesa and with banks. Equity, KCB and Co-op Bank are already connected, and we connect your bank as part of your setup. Every payment is matched to the right invoice and the receipt goes out on its own." },
   { question: "How is Milik priced?", answer: "A monthly subscription. Property Management is priced by the number of units you manage; the other apps are priced per business. Book a demo and we will quote for your size." },
   { question: "Can my whole team use it?", answer: "Yes. Each person gets their own login and role, with permissions set per app, and every action is recorded in the audit log." },
-  { question: "Is there a mobile app?", answer: "Yes. The Milik app for Android covers property management, car wash and accounting on the go." },
+  { question: "Is there a mobile app?", answer: "Yes. The Milik app for Android is free on Google Play and covers property management, property sales, car wash, accounting, HR and inventory. Your team signs in with the same Milik login they use on the computer." },
 ];
 
 export default function Home() {
@@ -97,7 +98,8 @@ export default function Home() {
             <ul className="logos">
               {LOGO_LOOP.map((c, i) => (
                 <li key={i} aria-hidden={i >= CLIENTS.length || undefined}>
-                  <img src={`/clients/${c.logo}.webp`} alt={i < CLIENTS.length ? c.name : ""} title={c.name} width={c.w} height={c.h} loading="lazy" decoding="async" />
+                  <img src={`/clients/${c.logo}.webp`} alt="" width={c.w} height={c.h} loading="lazy" decoding="async" />
+                  <span>{c.name}</span>
                 </li>
               ))}
             </ul>
@@ -159,6 +161,23 @@ export default function Home() {
               <Link key={s.slug} href={`/solutions/${s.slug}`} className="sol">{s.title}</Link>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section className="band paper" aria-labelledby="phoneTitle">
+        <div className="wrap phoneGrid">
+          <div>
+            <h2 id="phoneTitle">Your business, in your pocket.</h2>
+            <p className="lead">The Milik app for Android shows you the day the moment you open it, wherever you are.</p>
+            <ul>
+              <li>See what has been collected, what is owed and what needs attention.</li>
+              <li>Record a receipt, a car wash job or a meter reading on the spot.</li>
+              <li>Approve vouchers without going back to the office.</li>
+            </ul>
+            <PlayBadge />
+            <p className="phoneNote">Free with your Milik account. Sign in with the same login.</p>
+          </div>
+          <img className="phone" src={appHome} alt="The Milik app's home screen, showing its modules" width="600" height="1238" loading="lazy" decoding="async" />
         </div>
       </section>
 

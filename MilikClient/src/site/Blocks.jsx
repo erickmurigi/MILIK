@@ -1,9 +1,19 @@
 import Link from "./Link";
-import { WHATSAPP_URL } from "./config";
+import playBadge from "./img/google-play-badge.webp";
+import { PLAY_STORE_URL, WHATSAPP_URL } from "./config";
 
 export function JsonLd({ data }) {
   // Static, build-time data only; "<" escaped so a value can never close the tag.
   return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }} />;
+}
+
+// Google's own badge artwork, which its rules say must not be redrawn or recoloured.
+export function PlayBadge() {
+  return (
+    <a href={PLAY_STORE_URL} target="_blank" rel="noopener" className="playBadge">
+      <img src={playBadge} alt="Get it on Google Play" width="564" height="168" loading="lazy" decoding="async" />
+    </a>
+  );
 }
 
 export function Faq({ items }) {

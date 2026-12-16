@@ -2,6 +2,7 @@ import { useLocation } from "react-router-dom";
 import Link from "./Link";
 import { APPS } from "./config";
 import { AppIcon } from "./Brand";
+import logo from "./img/logo.webp";
 
 export default function Header() {
   // Re-keying the menus on navigation closes any open <details>.
@@ -10,7 +11,7 @@ export default function Header() {
     <header className="hdr">
       <div className="hdrIn">
         <Link href="/" className="brand" aria-label="Milik home">
-          <img src="/milik-logo-trim.png" alt="Milik System. Own every part of your business." width={920} height={197} />
+          <img src={logo} alt="Milik System. Own every part of your business." width={560} height={120} />
         </Link>
         <nav className="nav" aria-label="Main">
           <details className="appsMenu" key={`apps-${pathname}`}>

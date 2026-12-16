@@ -7,3 +7,4 @@ export type { Tone } from '../../constants/theme';
 export * from './sheets';
 export * from './brand';
 export * from './menu';
+export { default as SheetFoot } from '../ui/SheetFoot';

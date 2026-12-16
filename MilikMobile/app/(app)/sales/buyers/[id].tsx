@@ -12,6 +12,7 @@ import PhotoPicker from '../../../../components/ui/PhotoPicker';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, ListRow, RowSeparator, ErrorState, TextField, FieldRow, FieldLabel, theme,
+  SheetFoot,
 } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
@@ -377,6 +378,7 @@ function Sheet({ visible, busy, maxHeight, title, message, onClose, actions, chi
             {children}
             <View style={styles.sheetActions}>{actions}</View>
           </ScrollView>
+          <SheetFoot />
         </View>
       </KeyboardAvoidingView>
     </Modal>

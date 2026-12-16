@@ -7,6 +7,7 @@ import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ActionBar, Button, IconButton, TextField, FieldRow, ErrorState, theme,
+  SheetFoot,
 } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { cleanDecimal, fmtDate, fmtDateTime, fmtKES } from '../../../../utils/pmsFormat';
@@ -272,6 +273,7 @@ export default function PurchaseOrderDetailScreen() {
                 <Button title="Review and receive" variant="approve" flex loading={acting} onPress={submitReceive} />
               </View>
             </ScrollView>
+            <SheetFoot />
           </View>
         </KeyboardAvoidingView>
       </Modal>

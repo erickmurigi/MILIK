@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Modal, View, Text, TouchableOpacity, StyleSheet, FlatList, StyleProp, ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import SheetFoot from './SheetFoot';
 
 export type FilterOption = { key: string; label: string };
 
@@ -44,6 +45,7 @@ export default function DropdownFilter({
               )}
               ItemSeparatorComponent={() => <View style={styles.sep} />}
             />
+            <SheetFoot />
           </View>
         </TouchableOpacity>
       </Modal>

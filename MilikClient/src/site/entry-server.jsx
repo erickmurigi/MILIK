@@ -14,6 +14,8 @@ import BlogPost from "./pages/BlogPost";
 import { APPS, SOLUTIONS } from "./config";
 import { POSTS } from "./blog/posts";
 
+export { wireDemoForm } from "./wireDemoForm";
+
 // Every public page, with its sitemap weight. Product, solution and article pages come from the same
 // lists the site itself links to, so a new one is prerendered and added to the sitemap automatically.
 export const PAGES = [

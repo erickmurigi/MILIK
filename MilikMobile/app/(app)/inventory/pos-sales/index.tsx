@@ -10,6 +10,7 @@ import {
   Screen, SearchBar, FilterTabs, StatStrip, StatusPill, ListRow, RowSeparator, KeyValue, Notice, Button, IconButton, TextField,
   EmptyState, ErrorState, LoadingFooter, listStyles, theme,
   longList,
+  SheetFoot,
 } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
@@ -262,6 +263,7 @@ export default function POSSalesScreen() {
                   )
                 ) : null}
               </ScrollView>
+              <SheetFoot />
             </View>
           ) : null}
         </KeyboardAvoidingView>

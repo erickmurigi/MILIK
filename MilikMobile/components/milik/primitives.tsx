@@ -4,7 +4,7 @@ import { ReactNode } from 'react';
 import {
   View, Text, Pressable, ActivityIndicator, StyleSheet, StyleProp, ViewStyle, TextStyle,
 } from 'react-native';
-import { SafeAreaView, Edge } from 'react-native-safe-area-context';
+import { SafeAreaView, Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { theme, tones, Tone, toneForStatus, humanizeStatus } from '../../constants/theme';
 
@@ -153,12 +153,14 @@ export function ActionBar({ children, note }: { children?: ReactNode; note?: str
 /* ── Floating action button ─────────────────────────────────────────────── */
 
 export function Fab({ onPress, icon = 'add', label = 'New' }: { onPress: () => void; icon?: IconName; label?: string }) {
+  // Screen's own bottom spacing doesn't move something floating, so clear the phone's buttons here
+  const { bottom } = useSafeAreaInsets();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => [s.fab, pressed && { backgroundColor: color.primaryDark }]}
+      style={({ pressed }) => [s.fab, { bottom: space.xl + bottom }, pressed && { backgroundColor: color.primaryDark }]}
     >
       <Ionicons name={icon} size={24} color={color.textInverse} />
     </Pressable>
@@ -281,7 +283,7 @@ const s = StyleSheet.create({
   actionNote:    { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   actionNoteTxt: { flex: 1, fontSize: 12, lineHeight: 17, color: color.textMuted },
 
-  fab: { position: 'absolute', right: space.xl, bottom: space.xxl, width: 54, height: 54, borderRadius: radius.lg, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', ...theme.shadow.float },
+  fab: { position: 'absolute', right: space.xl, width: 54, height: 54, borderRadius: radius.lg, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', ...theme.shadow.float },
 
   notice:    { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, padding: space.md, borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth },
   noticeTxt: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '500' },

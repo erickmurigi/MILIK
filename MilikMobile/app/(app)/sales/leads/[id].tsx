@@ -12,6 +12,7 @@ import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, StatusPill, Notice, ListRow, RowSeparator,
   ErrorState, TextField, FieldLabel, theme, tones,
+  SheetFoot,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
@@ -433,6 +434,7 @@ function Sheet({ visible, busy, title, message, maxHeight, onClose, actions, chi
             {children}
             <View style={styles.sheetActions}>{actions}</View>
           </ScrollView>
+          <SheetFoot />
         </View>
       </KeyboardAvoidingView>
     </Modal>

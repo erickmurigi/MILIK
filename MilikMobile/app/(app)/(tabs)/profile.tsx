@@ -12,7 +12,7 @@ import { RootState } from '../../../redux/store';
 import { STORAGE_KEYS } from '../../../constants';
 import api from '../../../services/api';
 import { useSignOut } from '../../../hooks/useSignOut';
-import { CompanyLogo, IconButton, MenuGroup, MenuRow, RowSeparator, theme } from '../../../components/milik';
+import { CompanyLogo, IconButton, MenuGroup, MenuRow, RowSeparator, SheetFoot, theme } from '../../../components/milik';
 
 /** Green identity band used as the header of a top-level tab (local; candidate for the shared kit). */
 function TabHeader({ title, right }: { title: string; right?: ReactNode }) {
@@ -150,6 +150,7 @@ export default function ProfileScreen() {
                 }}
               />
             )}
+            <SheetFoot />
           </View>
         </View>
       </Modal>

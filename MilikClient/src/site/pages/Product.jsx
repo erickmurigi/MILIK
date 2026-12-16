@@ -3,9 +3,9 @@ import useMarketingMeta from "../../marketing/hooks/useMarketingMeta";
 import Link from "../Link";
 import { Navigate, useParams } from "react-router-dom";
 import { AppIcon, Chain } from "../Brand";
-import { CtaBand, Crumbs, Faq, JsonLd } from "../Blocks";
+import { CtaBand, Crumbs, Faq, JsonLd, PlayBadge } from "../Blocks";
 import { faqLd } from "../ld";
-import { APPS, PAGES, appByKey, appBySlug } from "../config";
+import { APPS, ON_MOBILE, PAGES, appByKey, appBySlug } from "../config";
 import { SITE_URL, WHATSAPP_URL } from "../config";
 
 export default function ProductPage() {
@@ -14,6 +14,7 @@ export default function ProductPage() {
   const page = PAGES[slug];
   useMarketingMeta({ title: app ? `${app.seo}: ${app.name}` : "Milik", description: page?.metaDescription, path: `/products/${slug}` });
   if (!app || !page) return <Navigate to="/" replace />;
+  const onMobile = ON_MOBILE.includes(app.key);
   const url = `${SITE_URL}/products/${slug}`;
   const related = (page.connectedModules || []).map((k) => appByKey[k]).filter(Boolean);
   const others = APPS.filter((a) => a.slug !== slug && !related.includes(a)).slice(0, 4);
@@ -32,7 +33,7 @@ export default function ProductPage() {
         "@type": "SoftwareApplication",
         name: `Milik ${app.name}`,
         applicationCategory: "BusinessApplication",
-        operatingSystem: "Web, Android",
+        operatingSystem: onMobile ? "Web, Android" : "Web",
         description: page.metaDescription,
         url,
         publisher: { "@id": `${SITE_URL}/#org` },
@@ -58,6 +59,7 @@ export default function ProductPage() {
               <Link href={`/contact?app=${app.key}`} className="btn">Book a free demo</Link>
               <a href={WHATSAPP_URL} className="btn ghost">Chat on WhatsApp</a>
             </div>
+            {onMobile ? <div className="alsoPhone"><PlayBadge /><span>Also on your Android phone.</span></div> : null}
           </div>
           <AppIcon glyph={app.glyph} size={300} className="heroMark" />
         </div>

@@ -10,6 +10,9 @@ export const LISTINGS_URL = import.meta.env.VITE_LISTINGS_URL || "https://milikl
 export const PHONE_DISPLAY = "0141 455 841";
 export const PHONE_TEL = "+254141455841";
 export const WHATSAPP_URL = "https://wa.me/254141455841?text=Hello%20Milik%2C%20I%27d%20like%20a%20demo.";
+export const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.milik.mobile";
+// Apps with screens in the Android app
+export const ON_MOBILE = ["property_management", "property_sales", "car_wash", "human_resources", "inventory_pos", "financial_accounting"];
 export const EMAIL = "miliksystem@gmail.com";
 export const COMPANY = "Milik Software Limited";
 

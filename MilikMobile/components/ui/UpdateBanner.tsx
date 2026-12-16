@@ -1,41 +1,50 @@
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { useEffect, useState } from 'react';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Colors } from '../../constants/colors';
-import { openPlayStoreListing } from '../../utils/appUpdates';
+import { theme } from '../../constants/theme';
+import { isPlayStoreUpdateAvailable, openPlayStoreListing } from '../../utils/appUpdates';
 
-export default function UpdateBanner({ visible, onDismiss }: { visible: boolean; onDismiss: () => void }) {
+// Asked once each time the app is opened, a moment after Home is up.
+let available = false;
+let asked = false;
+
+/** One line at the top of Home when Google Play has a newer version. Not floating: it used to sit on
+ *  top of the Home / Alerts / Profile tabs. */
+export default function UpdateBanner() {
+  const [visible, setVisible] = useState(available);
+
+  useEffect(() => {
+    if (asked) return;
+    const t = setTimeout(() => {
+      asked = true;
+      isPlayStoreUpdateAvailable().then((yes) => { available = yes; setVisible(yes); });
+    }, 2000);
+    return () => clearTimeout(t);
+  }, []);
+
   if (!visible) return null;
-
   return (
-    <View style={styles.wrap} pointerEvents="box-none">
-      <View style={styles.card}>
-        <Ionicons name="arrow-up-circle" size={20} color={Colors.white} />
-        <Text style={styles.text}>A new version of Milik is available</Text>
-        <TouchableOpacity onPress={openPlayStoreListing} activeOpacity={0.85} style={styles.updateBtn}>
-          <Text style={styles.updateBtnText}>Update</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onDismiss} activeOpacity={0.7} style={styles.dismissBtn}>
-          <Ionicons name="close" size={16} color={Colors.white} />
-        </TouchableOpacity>
-      </View>
+    <View style={styles.card}>
+      <Ionicons name="arrow-up-circle" size={18} color={theme.color.accent} />
+      <Text style={styles.text} numberOfLines={1}>New version available</Text>
+      <Pressable onPress={openPlayStoreListing} style={styles.update} accessibilityRole="button">
+        <Text style={styles.updateText}>Update</Text>
+      </Pressable>
+      <Pressable onPress={() => { available = false; setVisible(false); }} hitSlop={10} accessibilityRole="button" accessibilityLabel="Not now">
+        <Ionicons name="close" size={18} color={theme.color.textMuted} />
+      </Pressable>
     </View>
   );
 }
 
+const { color, radius, space } = theme;
+
 const styles = StyleSheet.create({
-  wrap: {
-    position: 'absolute', left: 0, right: 0, bottom: 0,
-    paddingHorizontal: 12, paddingBottom: 16,
-  },
   card: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.primary, borderRadius: 6,
-    paddingVertical: 10, paddingHorizontal: 12,
-    shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
+    flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 46, paddingHorizontal: space.md,
+    backgroundColor: color.accentTint, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: color.accent,
   },
-  text: { flex: 1, color: Colors.white, fontSize: 13, fontWeight: '600' },
-  updateBtn: { backgroundColor: Colors.accent, borderRadius: 4, paddingVertical: 6, paddingHorizontal: 12 },
-  updateBtnText: { color: Colors.white, fontSize: 13, fontWeight: '800' },
-  dismissBtn: { padding: 4 },
+  text: { flex: 1, fontSize: 13.5, fontWeight: '600', color: color.text },
+  update: { paddingHorizontal: space.md, height: 32, justifyContent: 'center', borderRadius: radius.sm, backgroundColor: color.accent },
+  updateText: { color: '#fff', fontSize: 13, fontWeight: '700' },
 });

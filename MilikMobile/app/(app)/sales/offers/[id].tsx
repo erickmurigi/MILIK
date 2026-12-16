@@ -10,6 +10,7 @@ import { DateField } from '../../../../components/ui/DateField';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, IconButton, ErrorState, ReasonSheet, TextField, theme,
+  SheetFoot,
 } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
@@ -403,6 +404,7 @@ function Sheet({ visible, busy, title, message, onClose, actions, children }: {
             {children}
             <View style={styles.sheetActions}>{actions}</View>
           </ScrollView>
+          <SheetFoot />
         </View>
       </KeyboardAvoidingView>
     </Modal>

@@ -12,9 +12,7 @@ import { refreshAuthToken } from '../services/api';
 import { openSession, shouldLock, Launch } from '../services/launch';
 import { registerForPushNotificationsAsync } from '../services/pushNotifications';
 import { stopPushNotifications } from '../services/pushSignOut';
-import UpdateBanner from '../components/ui/UpdateBanner';
 import { authenticateWithBiometrics } from '../utils/biometricLock';
-import { isPlayStoreUpdateAvailable } from '../utils/appUpdates';
 
 // The opening screen stays up while the saved session is read, so the first thing anyone sees is the
 // screen they need. Reading starts here, before React draws anything.
@@ -127,13 +125,12 @@ function OpeningScreen({ locked }: { locked: boolean }) {
 }
 
 /** Work that nobody is waiting to see, kept out of the way of the first screen. */
-function useAfterOpening(opened: boolean, onUpdateAvailable: (available: boolean) => void) {
+function useAfterOpening(opened: boolean) {
   useEffect(() => {
     if (!opened) return;
     const t = setTimeout(() => {
       if (store.getState().auth.token) registerForPushNotificationsAsync();
       else stopPushNotifications(); // finishes a sign-out whose request to the server didn't get through
-      isPlayStoreUpdateAvailable().then(onUpdateAvailable);
     }, 2000);
 
     // Keeps an active user's session alive indefinitely — re-check whenever they bring
@@ -144,15 +141,14 @@ function useAfterOpening(opened: boolean, onUpdateAvailable: (available: boolean
       if (nextState === 'active') refreshAuthToken();
     });
     return () => { clearTimeout(t); sub.remove(); };
-  }, [opened, onUpdateAvailable]);
+  }, [opened]);
 }
 
 export default function RootLayout() {
-  const [updateAvailable, setUpdateAvailable] = useState(false);
   const [launch, setLaunch] = useState<Launch | null>(null);
 
   useEffect(() => { opening.then(setLaunch); }, []);
-  useAfterOpening(!!launch, setUpdateAvailable);
+  useAfterOpening(!!launch);
 
   if (!launch) return null; // the opening screen is still up
 
@@ -167,7 +163,6 @@ export default function RootLayout() {
             <Stack.Screen name="(app)" />
             <Stack.Screen name="(landlord-portal)" />
           </Stack>
-          <UpdateBanner visible={updateAvailable} onDismiss={() => setUpdateAvailable(false)} />
         </BiometricGate>
       </Provider>
     </GestureHandlerRootView>

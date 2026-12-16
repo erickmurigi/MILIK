@@ -8,6 +8,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SummaryHeader, Section, KeyValue, StatStrip, Notice, ActionBar, Button, IconButton, Segmented, TextField, FieldLabel,
   ErrorState, theme, tones,
+  SheetFoot,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
@@ -260,6 +261,7 @@ export default function ProductDetailScreen() {
                 />
               </View>
             </ScrollView>
+            <SheetFoot />
           </View>
         </KeyboardAvoidingView>
       </Modal>

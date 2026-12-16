@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { View, Text, Modal, TouchableOpacity, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import SheetFoot from './SheetFoot';
 import { Colors } from '../../constants/colors';
 
 const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -107,6 +108,7 @@ export function DateField({ label, value, onChange, required, optional }: Props)
               Confirm — {day} {MONTHS_SHORT[month - 1]} {year}
             </Text>
           </TouchableOpacity>
+          <SheetFoot />
         </View>
       </Modal>
     </>
