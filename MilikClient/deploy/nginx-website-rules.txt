@@ -75,5 +75,8 @@
 #    In the same server block, change   listen 443 ssl;   to   listen 443 ssl http2;
 #    (and the same for the [::]:443 line if there is one), then test and reload as in step 3.
 #
-# STATUS, checked 16 Dec 2026 against the live site: steps 4, 5, 6 and 8 are NOT in place yet. The app's
-# stylesheet still goes out at 327 KB instead of about 50 KB, and nothing is kept between visits.
+# STATUS: steps 4, 5, 6 and 8 applied and checked on the live site, 16 Dec 2026. Where they live:
+#   /etc/nginx/conf.d/milik-speed.conf   compression, and the rule that pages are re-checked each visit
+#                                        (a map on the content type, used instead of step 6's add_header)
+#   /etc/nginx/sites-enabled/milik       "expires $milik_expires;", the /assets/ block, "443 ssl http2"
+#   ~/nginx-backup                       the settings as they were before

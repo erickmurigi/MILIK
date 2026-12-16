@@ -177,7 +177,7 @@ export default function Home() {
             <PlayBadge />
             <p className="phoneNote">Free with your Milik account. Sign in with the same login.</p>
           </div>
-          <img className="phone" src={appHome} alt="The Milik app's home screen, showing its modules" width="600" height="1238" loading="lazy" decoding="async" />
+          <img className="phone" src={appHome} alt="The Milik app's home screen, with sample figures" width="600" height="1300" loading="lazy" decoding="async" />
         </div>
       </section>
 
