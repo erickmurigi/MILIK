@@ -5,6 +5,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, Segmented, ListRow, RowSeparator, StatusPill, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
@@ -110,6 +111,7 @@ export default function MaintenanceScreen() {
           contentContainerStyle={listStyles.content}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
+          {...longList}
           onEndReached={list.loadMore}
           onEndReachedThreshold={0.3}
           ListHeaderComponent={list.error ? <ErrorBanner message={list.error} onRetry={list.reload} /> : null}

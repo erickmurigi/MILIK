@@ -26,7 +26,8 @@ export const registerPushToken = async (req, res, next) => {
 export const unregisterPushToken = async (req, res, next) => {
   try {
     const { token } = req.body || {};
-    if (!token) return next(createError(400, "token is required"));
+    // must be text: this route is open, and { $ne: null } would match every phone
+    if (!token || typeof token !== "string") return next(createError(400, "token is required"));
     await PushToken.deleteOne({ token });
     res.status(200).json({ success: true });
   } catch (err) {

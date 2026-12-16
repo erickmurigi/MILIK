@@ -2,15 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, Alert,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { getPropertyChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import DropdownFilter from '../../../../components/ui/DropdownFilter';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, FilterTabs, Segmented, StatusPill, Button, IconButton, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab,
   listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
@@ -67,10 +69,10 @@ export default function MetersScreen() {
   const [propId,     setPropId]     = useState('');
 
   useEffect(() => {
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) =>
+    getPropertyChoices()
+      .then((rows) =>
         setProperties(
-          (data.data ?? []).map((p: { _id: string; propertyName?: string }) => ({ key: p._id, label: p.propertyName ?? '' }))
+          rows.map((p: { _id: string; propertyName?: string }) => ({ key: p._id, label: p.propertyName ?? '' }))
         )
       )
       .catch(() => {});
@@ -244,6 +246,7 @@ export default function MetersScreen() {
           refreshControl={
             <RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />
           }
+          {...longList}
           onEndReached={list.loadMore}
           onEndReachedThreshold={0.3}
           ListHeaderComponent={list.error ? <ErrorBanner message={list.error} onRetry={list.reload} /> : null}

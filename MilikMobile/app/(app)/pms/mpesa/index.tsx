@@ -3,13 +3,14 @@ import {
   View, Text, TextInput, StyleSheet, FlatList, Pressable, ActivityIndicator, RefreshControl, Modal, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, Segmented, StatusPill, Button, IconButton, Notice, RowSeparator,
   EmptyState, ErrorState, LoadingFooter, listStyles, theme, tones,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { useDebounced, usePmsList } from '../../../../hooks/usePmsList';
@@ -353,6 +354,7 @@ export default function MpesaNotificationsScreen() {
           refreshControl={
             <RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />
           }
+          {...longList}
           onEndReached={list.loadMore}
           onEndReachedThreshold={0.3}
           ListHeaderComponent={list.error ? <ErrorBanner message={list.error} onRetry={list.reload} /> : null}

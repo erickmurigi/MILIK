@@ -5,6 +5,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
@@ -113,6 +114,7 @@ export default function ListingsScreen() {
             contentContainerStyle={listStyles.content}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={list.loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

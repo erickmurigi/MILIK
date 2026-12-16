@@ -2,10 +2,12 @@ import { useState, useCallback, useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl } from 'react-native';
 import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../services/api';
+import { getActivePropertyChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import DropdownFilter from '../../../../components/ui/DropdownFilter';
 import {
   Screen, SearchBar, FilterTabs, StatStrip, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
@@ -60,8 +62,8 @@ export default function TenantSearchScreen() {
 
   // Load properties once for the property filter
   useEffect(() => {
-    api.get('/properties', { params: { limit: 200, status: 'active' } })
-      .then(({ data }) => setProperties(Array.isArray(data?.data) ? data.data : []))
+    getActivePropertyChoices()
+      .then(setProperties)
       .catch(() => {});
   }, []);
 
@@ -91,7 +93,7 @@ export default function TenantSearchScreen() {
   }, [q, statusFilter, propertyFilter]);
 
   const { items: results, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Tenant>(fetchPage, `${q}|${statusFilter}|${propertyFilter}`);
+    usePagedList<Tenant>(fetchPage, `${q}|${statusFilter}|${propertyFilter}`, 'pms/tenants');
 
   // Property options; a property passed in from another screen stays selectable even if it
   // is not in the active list.
@@ -166,6 +168,7 @@ export default function TenantSearchScreen() {
             keyboardShouldPersistTaps="handled"
             ItemSeparatorComponent={RowSeparator}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { getPropertyChoices, getZoneChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import DropdownFilter from '../../../../components/ui/DropdownFilter';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
@@ -102,16 +103,16 @@ export default function DelinquencyScreen() {
   const [zoneFilter,      setZoneFilter]      = useState('');
 
   useEffect(() => {
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) =>
-        setProperties((data.data ?? []).map((p: { _id: string; propertyName?: string }) => ({
+    getPropertyChoices()
+      .then((rows) =>
+        setProperties(rows.map((p: { _id: string; propertyName?: string }) => ({
           key: p._id, label: p.propertyName ?? '',
         })))
       )
       .catch(() => {});
-    api.get('/zones', { params: { limit: 200, isActive: 'true' } })
-      .then(({ data }) =>
-        setZones((data.zones ?? []).map((z: { _id: string; name: string }) => ({
+    getZoneChoices()
+      .then((rows) =>
+        setZones(rows.map((z: { _id: string; name: string }) => ({
           key: z.name, label: z.name,
         })))
       )

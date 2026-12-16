@@ -6,6 +6,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SummaryHeader, Section, StatStrip, Segmented, FieldRow, ListRow, RowSeparator, Notice, EmptyState, ErrorState, LoadingFooter,
   listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { DateField } from '../../../../components/ui/DateField';
 import { fmtKES, fmtDate, apiError } from '../../../../utils/pmsFormat';
@@ -69,7 +70,7 @@ export default function ChartAccountActivityScreen() {
     [startDate, endDate, direction, includeReversed],
   );
 
-  const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } = usePagedList(fetchPage, resetKey);
+  const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } = usePagedList(fetchPage, resetKey, 'accounting/chart-of-accounts/[id]');
 
   const renderItem = useCallback(({ item }: { item: Entry }) => {
     const isDebit = item.debit > 0;
@@ -118,6 +119,7 @@ export default function ChartAccountActivityScreen() {
         onRefresh={refresh}
         refreshing={refreshing}
         onEndReachedThreshold={0.4}
+        {...longList}
         onEndReached={loadMore}
         contentContainerStyle={listStyles.contentNoFab}
         ListHeaderComponent={

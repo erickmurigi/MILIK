@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../../services/api';
+import { getPropertyChoices } from '../../../../../services/lookups';
 import { DateField } from '../../../../../components/ui/DateField';
 import { Dropdown, DropdownItem } from '../../../../../components/ui/Dropdown';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
@@ -80,9 +81,9 @@ export default function NewLandlordReceiptScreen() {
   const [openPicker, setOpenPicker] = useState<OpenPicker>(null);
 
   useEffect(() => {
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) => {
-        const rows = (data.data ?? []).map((p: any) => {
+    getPropertyChoices()
+      .then((choices) => {
+        const rows = choices.map((p: any) => {
           const primary = (p.landlords ?? []).find((l: any) => l.isPrimary) ?? (p.landlords ?? [])[0];
           return {
             _id: p._id,

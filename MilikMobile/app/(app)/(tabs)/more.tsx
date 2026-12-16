@@ -1,13 +1,10 @@
-import { View, Text, StyleSheet, Pressable, Alert, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
-import { useDispatch, useSelector } from 'react-redux';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { clearCredentials } from '../../../redux/slices/authSlice';
+import { useSelector } from 'react-redux';
 import { RootState } from '../../../redux/store';
-import { STORAGE_KEYS } from '../../../constants';
-import { unregisterPushNotifications } from '../../../services/pushNotifications';
+import { useSignOut } from '../../../hooks/useSignOut';
 import { RowSeparator, theme, tones } from '../../../components/milik';
 
 type MenuItem = {
@@ -19,27 +16,9 @@ type MenuItem = {
 
 export default function MoreScreen() {
   const router   = useRouter();
-  const dispatch = useDispatch();
   const { user, company } = useSelector((s: RootState) => s.auth);
 
-  const handleLogout = () => {
-    Alert.alert('Sign out', 'Are you sure you want to sign out?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out', style: 'destructive',
-        onPress: async () => {
-          await unregisterPushNotifications();
-          await Promise.all([
-            AsyncStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN),
-            AsyncStorage.removeItem(STORAGE_KEYS.USER),
-            AsyncStorage.removeItem(STORAGE_KEYS.COMPANY),
-          ]);
-          dispatch(clearCredentials());
-          router.replace('/(auth)/login');
-        },
-      },
-    ]);
-  };
+  const handleLogout = useSignOut();
 
   const menuItems: MenuItem[] = [
     { icon: 'notifications-outline', label: 'Notifications',    onPress: () => router.push('/notifications' as any) },

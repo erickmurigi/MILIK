@@ -33,6 +33,7 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
   renderFooter,     // () => just <td>s — a totals row, sticky to the bottom of the scroll area
 
   groupBy,          // (row) => string — group label
+  renderGroup,      // (items, key) => JSX — replaces the plain label and count on the group's heading line
 
   onRowClick,       // (row) => void
   isSelected,       // (row) => boolean
@@ -259,12 +260,16 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
                       <td colSpan={colCount} className="px-3 pt-2.5 pb-1 bg-white">
                         <div className="flex items-center gap-2.5">
                           <div className="h-4 w-1 rounded-full bg-[#F85A00] shrink-0" />
-                          <span className="text-[11px] font-black tracking-widest text-slate-800 uppercase">
-                            {key}
-                          </span>
-                          <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-500 tabular-nums">
-                            {items.length}
-                          </span>
+                          {renderGroup ? renderGroup(items, key) : (
+                            <>
+                              <span className="text-[11px] font-black tracking-widest text-slate-800 uppercase">
+                                {key}
+                              </span>
+                              <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-500 tabular-nums">
+                                {items.length}
+                              </span>
+                            </>
+                          )}
                         </div>
                         <div className="mt-1.5 h-px bg-gradient-to-r from-[#F85A00]/50 via-orange-200/60 to-transparent" />
                       </td>

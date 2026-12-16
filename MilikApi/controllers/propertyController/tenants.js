@@ -1308,7 +1308,7 @@ export const getTenants = async (req, res, next) => {
     // same cache entry and return the wrong page/total to whichever request lost the race.
     const sortCacheKey = JSON.stringify([
       String(businessId), status || "", unit || "", propertyId || "",
-      search, tenantName, tenantCode,
+      search, tenantName, tenantCode, req.query.hasBalance === "true",
       foPropertyIds === null ? null : foPropertyIds.map(String).sort(),
     ]);
     const cached = _tenantSortCache.get(sortCacheKey);

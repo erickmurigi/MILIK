@@ -1448,6 +1448,7 @@ const buildManualReceiptAllocationData = async ({ payment, requestedAllocations 
   return {
     ...summarized,
     allocations: rows,
+    unitIds: [...new Set([...mergedRequested.keys()].map((id) => invoiceOptionMap.get(id)?.unit).filter(Boolean))],
     workspace,
     requestedTotal,
   };
@@ -3747,6 +3748,7 @@ export const updatePaymentAllocations = async (req, res, next) => {
 
     const previousAllocations = Array.isArray(payment.allocations) ? payment.allocations : [];
     const previousSummary = payment.allocationSummary || {};
+    const previousUnit = payment.unit;
     const previousType = payment.paymentType || "rent";
     const previousBreakdown = payment.breakdown || {};
     const previousMetadata = payment.metadata && typeof payment.metadata === "object" ? { ...payment.metadata } : {};
@@ -3809,22 +3811,12 @@ export const updatePaymentAllocations = async (req, res, next) => {
       previousByInvoice.set(invoiceId, round2(Number(previousByInvoice.get(invoiceId) || 0) + Number(row?.appliedAmount || 0)));
     });
 
-    // Validate that invoice IDs in the new allocations actually exist — prevents
-    // phantom invoice references from triggering spurious GL release entries.
-    const candidateInvoiceIds = (Array.isArray(depositContext.allocations) ? depositContext.allocations : [])
-      .map((row) => String(row?.invoice || row?.invoiceId || "").trim())
-      .filter(Boolean);
-    const validInvoiceIdSet = candidateInvoiceIds.length > 0
-      ? new Set(
-          (await TenantInvoice.find({ _id: { $in: candidateInvoiceIds } }).select("_id").lean())
-            .map((inv) => String(inv._id))
-        )
-      : new Set();
-
+    // Every bill id here was checked against the tenant's open bills (invoices and debit note
+    // charges) by buildManualReceiptAllocationData above.
     const releaseRows = (Array.isArray(depositContext.allocations) ? depositContext.allocations : [])
       .map((row) => {
         const invoiceId = String(row?.invoice || row?.invoiceId || "").trim();
-        if (!invoiceId || !validInvoiceIdSet.has(invoiceId)) return null;
+        if (!invoiceId) return null;
         const previousAmount = round2(Number(previousByInvoice.get(invoiceId) || 0));
         const nextAmount = round2(Number(row?.appliedAmount || 0));
         const delta = round2(nextAmount - previousAmount);
@@ -3857,6 +3849,9 @@ export const updatePaymentAllocations = async (req, res, next) => {
       payment.breakdown = allocationData.breakdown;
       payment.paymentType = allocationData.primaryPaymentType;
       payment.metadata = depositContext.metadata;
+      // The landlord statement credits a receipt to the receipt's own unit, so when an admin moves all
+      // of it to another unit's bills the receipt follows. A split across units leaves it as it was.
+      if (adminOverride && allocationData.unitIds.length === 1) payment.unit = allocationData.unitIds[0];
     };
 
     const restorePreviousState = () => {
@@ -3866,6 +3861,7 @@ export const updatePaymentAllocations = async (req, res, next) => {
       payment.paymentType = previousType;
       payment.metadata = previousMetadata;
       payment.ledgerEntries = previousLedgerEntries;
+      payment.unit = previousUnit;
     };
 
     let releasePosting = { journalGroupId: null, entries: [], touchedAccountIds: [] };
@@ -3971,6 +3967,25 @@ export const updatePaymentAllocations = async (req, res, next) => {
     if (releasePosting.touchedAccountIds?.length > 0) {
       await aggregateChartOfAccountBalances(payment.business, releasePosting.touchedAccountIds);
     }
+
+    const auditRows = (rows) => rows.map((row) => ({ invoiceNumber: row.invoiceNumber || "", category: row.category || "", appliedAmount: round2(Number(row.appliedAmount || 0)) }));
+    await logAuditEvent({
+      req,
+      company: payment.business,
+      actor: req.user,
+      action: "payment_reallocated",
+      category: "finance",
+      severity: "important",
+      targetType: "RentPayment",
+      targetId: payment._id,
+      targetName: payment.receiptNumber || payment.referenceNumber || String(payment._id),
+      message: `Receipt reallocated: ${history[history.length - 1].reason}`,
+      metadata: {
+        reason: history[history.length - 1].reason,
+        previousAllocations: auditRows(previousAllocations),
+        newAllocations: auditRows(payment.allocations),
+      },
+    });
 
     const populated = await populateReceiptQuery(RentPayment.findById(payment._id));
     return res.status(200).json({

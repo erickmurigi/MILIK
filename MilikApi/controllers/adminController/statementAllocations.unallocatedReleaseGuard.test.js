@@ -4,16 +4,14 @@
 // ledger (e.g. a payment originally posted fully allocated to a real invoice, with zero 2130
 // activity, whose allocationSummary was later recalculated by a separate process without touching
 // the GL). Releasing against that stale field debited 2130 for money that was never actually
-// credited there, permanently distorting the account balance. The fix caps the release at what the
-// ledger itself shows is actually outstanding on 2130 for this payment. See
-// statementAllocations.js's "Step 4b" for the fix and full reasoning.
+// credited there, permanently distorting the account balance. The move now works from what the ledger
+// itself holds for the payment: see postReceiptAllocationMove in rentPayment.js.
 import { beforeAll, describe, it, expect } from "vitest";
 import mongoose from "mongoose";
 import { callController } from "../../test/callController.js";
 import { createTestLease, createTestUser, createTestChartOfAccounts } from "../../test/factories.js";
 import { createTestTenantInvoice } from "../../test/factories.payments.js";
-import { createPayment } from "../propertyController/rentPayment.js";
-import { reallocatePayment } from "./statementAllocations.js";
+import { createPayment, updatePaymentAllocations } from "../propertyController/rentPayment.js";
 import RentPayment from "../../models/RentPayment.js";
 import TenantInvoice from "../../models/TenantInvoice.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
@@ -22,7 +20,7 @@ import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 // A transaction fails while indexes are still being built
 beforeAll(() => Promise.allSettled(Object.values(mongoose.models).map((model) => model.init())), 60000);
 
-describe("reallocatePayment — Unallocated Receipts (2130) release guard", () => {
+describe("admin reallocation — Unallocated Receipts (2130) release guard", () => {
   it("does not debit 2130 when the stored unapplied field is stale and nothing was ever credited there", async () => {
     const { tenant, unit, property, company, landlord } = await createTestLease({});
     const user = await createTestUser({ company });
@@ -60,12 +58,12 @@ describe("reallocatePayment — Unallocated Receipts (2130) release guard", () =
     // a separate, not-yet-identified issue outside this test's scope.
     await RentPayment.findByIdAndUpdate(receiptPayload._id, { "allocationSummary.unapplied": 15000 });
 
-    const { statusCode, payload } = await callController(reallocatePayment, {
+    const { statusCode, payload } = await callController(updatePaymentAllocations, {
       user: admin,
-      headers: { "x-active-company-id": String(company._id) },
+      params: { id: String(receiptPayload._id) },
       body: {
-        paymentId: String(receiptPayload._id),
-        allocations: [{ invoiceId: String(invoiceB._id), amount: 15000 }],
+        adminOverride: true,
+        allocations: [{ invoiceId: String(invoiceB._id), appliedAmount: 15000 }],
         reason: "Regression test — stale unapplied field guard",
       },
     });

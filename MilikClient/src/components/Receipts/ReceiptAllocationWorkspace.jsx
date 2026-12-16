@@ -16,6 +16,7 @@
  *  tenantName, locationLabel – shown in the header line
  *  unitLookup           – Map(unitId → unit) for unit labels (optional)
  *  canReallocate, canMoveToPrepayment – the user's rights
+ *  startWithOverride    – open with the admin override already on (Milik Admin's Statement Allocations page)
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
@@ -33,6 +34,8 @@ const DEFAULT_PREPAY = [{ billItemKey: "rent", label: "Rent Prepayment" }];
 const EMPTY_LINE = { invoiceId: "", appliedAmount: 0 };
 
 const money = (n) => `KES ${Math.abs(Number(n || 0)).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// The labelled money that counts: a label with no amount yet is not a change
+const prepayKey = (rows) => JSON.stringify(rows.filter((r) => Number(r.amount) > 0).map((r) => [r.billItemKey, Number(r.amount)]));
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
 const getInvoiceChargeType = (invoice = {}) => {
@@ -94,6 +97,7 @@ export default function ReceiptAllocationWorkspace({
   unitLookup,
   canReallocate = false,
   canMoveToPrepayment = false,
+  startWithOverride = false,
 }) {
   const dispatch = useDispatch();
   const confirm = useConfirm();
@@ -104,6 +108,7 @@ export default function ReceiptAllocationWorkspace({
   const [options, setOptions] = useState([]);
   const [lines, setLines] = useState([EMPTY_LINE]);
   const [initialLines, setInitialLines] = useState([]);
+  const [initialPrepayKey, setInitialPrepayKey] = useState("[]");
   const [searchTerms, setSearchTerms] = useState({});
   const [dropdownOpen, setDropdownOpen] = useState({});
   const [dropdownPos, setDropdownPos] = useState({});
@@ -150,6 +155,7 @@ export default function ReceiptAllocationWorkspace({
       const existingPrepay = Array.isArray(workspace?.currentPrepaymentAllocations) ? workspace.currentPrepaymentAllocations : [];
       const nextPrepay = existingPrepay.map((r) => ({ billItemKey: r.billItemKey || "rent", label: r.prepaymentLabel || r.description || "Rent Prepayment", amount: Number(r.appliedAmount || 0) }));
       setPrepayLines(nextPrepay);
+      setInitialPrepayKey(prepayKey(nextPrepay));
 
       setSearchTerms({});
       setDropdownOpen({});
@@ -165,7 +171,7 @@ export default function ReceiptAllocationWorkspace({
   }, [onClose]);
 
   useEffect(() => {
-    if (receipt?._id) load(receipt);
+    if (receipt?._id) load(receipt, { override: startWithOverride });
   // only when a different receipt is opened
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [receipt?._id]);
@@ -258,10 +264,6 @@ export default function ReceiptAllocationWorkspace({
       ? "This would change the total on a locked receipt. Keep the total the same to move money between invoices, or use Admin override."
       : "";
 
-  const willPostGL =
-    Boolean(target?.isConfirmed) && String(target?.postingStatus || "").toLowerCase() === "posted" &&
-    computed.totalAdded > 0.009 && !computed.isOverAllocated;
-
   // What changes, invoice by invoice: old amount → new amount (only rows that differ).
   const changes = useMemo(() => {
     const before = new Map();
@@ -289,6 +291,11 @@ export default function ReceiptAllocationWorkspace({
     if (increased.length) return `Applied ${money(moved)} to ${increased.map((c) => c.label).join(", ")}`;
     return `Released ${money(reduced.reduce((s, c) => s + (c.from - c.to), 0))} from ${reduced.map((c) => c.label).join(", ")}`;
   }, [changes]);
+
+  // What saving does to the money held in advance: above 0 it is used on bills, below 0 it goes back
+  const ledgerMove = Boolean(target?.isConfirmed) && String(target?.postingStatus || "").toLowerCase() === "posted" && !computed.isOverAllocated
+    ? r2(changes.reduce((s, c) => s + c.to - c.from, 0))
+    : 0;
 
   const addLine = useCallback(() => setLines((prev) => [...prev, { ...EMPTY_LINE }]), []);
 
@@ -799,8 +806,8 @@ export default function ReceiptAllocationWorkspace({
                 {changeSummary && <p className="border-t border-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-700">{changeSummary}</p>}
               </div>
 
-              {willPostGL && (
-                <Notice tone="blue">Saving posts a journal entry moving <b>{money(computed.totalAdded)}</b> from Unapplied Receipts to the selected invoices.</Notice>
+              {Math.abs(ledgerMove) > 0.009 && (
+                <Notice tone="blue">Saving posts a journal entry moving <b>{money(ledgerMove)}</b> {ledgerMove > 0 ? "from Unallocated Receipts to these bills" : "off these bills and back to Unallocated Receipts"}.</Notice>
               )}
 
               <div className="border border-slate-200 bg-white p-3">
@@ -835,7 +842,7 @@ export default function ReceiptAllocationWorkspace({
             <button
               type="button"
               onClick={save}
-              disabled={loading || saving || Boolean(saveBlockReason) || (changes.length === 0 && !isDirty())}
+              disabled={loading || saving || Boolean(saveBlockReason) || (changes.length === 0 && prepayKey(prepayLines) === initialPrepayKey)}
               title={saveBlockReason || undefined}
               className="inline-flex h-8 items-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-black text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60"
             >

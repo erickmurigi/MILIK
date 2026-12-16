@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../services/api';
+import { getServiceProviderChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SummaryHeader, Section, KeyValue, TextField, FieldRow, FieldLabel, Button, ErrorState, theme,
@@ -195,9 +196,9 @@ export default function MaintenanceDetailScreen() {
     setEditingVendor(true);
     if (providers.length === 0 && providersAvailable) {
       setProvidersLoading(true);
-      api.get('/service-providers', { params: { active: 'true', limit: 200 } })
-        .then(({ data }) =>
-          setProviders((data.data ?? []).map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category })))
+      getServiceProviderChoices()
+        .then((rows) =>
+          setProviders(rows.map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category })))
         )
         .catch(() => { setProvidersAvailable(false); setVendorFreeText(true); })
         .finally(() => setProvidersLoading(false));

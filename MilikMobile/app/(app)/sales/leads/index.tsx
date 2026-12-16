@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, StyleSheet, FlatList, Pressable, RefreshControl } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme, tones,
+  longList,
 } from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
@@ -135,6 +136,7 @@ export default function LeadsScreen() {
             contentContainerStyle={listStyles.content}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={() => { list.refresh(); loadCounts(); }} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={list.loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

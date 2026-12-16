@@ -3,9 +3,10 @@ import {
   View, Text, StyleSheet, Pressable,
   ScrollView, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../services/api';
+import { getActivePropertyChoices, getAssetAccountChoices } from '../../../../services/lookups';
 import {
   Screen, Section, KeyValue, TextField, FieldLabel, FormFooter, Button, Notice, ListRow, RowSeparator, theme, tones,
 } from '../../../../components/milik';
@@ -171,10 +172,10 @@ export default function NewReceiptScreen() {
   // Load properties
   useEffect(() => {
     setPropsLoading(true);
-    api.get('/properties', { params: { limit: 200, status: 'active' } })
-      .then(({ data }) =>
+    getActivePropertyChoices()
+      .then((rows) =>
         setProperties(
-          (Array.isArray(data?.data) ? data.data : []).map((p: Record<string, any>) => ({
+          rows.map((p: Record<string, any>) => ({
             _id:      String(p._id ?? ''),
             label:    String((p.propertyName ?? p.name) ?? ''),
             sublabel: String(p.propertyCode ?? ''),
@@ -200,10 +201,9 @@ export default function NewReceiptScreen() {
   // Load cashbooks once (asset accounts that look like cashbooks — same rule as the web)
   useEffect(() => {
     setCashbooksLoading(true);
-    api.get('/chart-of-accounts', { params: { type: 'asset' } })
-      .then(({ data }) => {
-        const all: Record<string, any>[] = Array.isArray(data) ? data : [];
-        const banks: DropdownItem[] = all.filter(isCashbookAccount).map(a => ({
+    getAssetAccountChoices()
+      .then((rows) => {
+        const banks: DropdownItem[] = rows.filter(isCashbookAccount).map(a => ({
           _id:      String(a._id ?? ''),
           label:    String(a.name ?? a.accountName ?? ''),
           sublabel: String(a.code ?? ''),

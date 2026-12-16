@@ -2,6 +2,8 @@ import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, STORAGE_KEYS } from '../constants';
 import { store } from '../redux/store';
+import { stopPushNotifications } from './pushSignOut';
+import { noteSaved } from './memory';
 import { clearCredentials, setToken } from '../redux/slices/authSlice';
 
 const api = axios.create({
@@ -32,16 +34,22 @@ const AUTH_FAILURE_MESSAGES = new Set([
 ]);
 
 api.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    const { method = 'get', url = '' } = res.config;
+    if (method.toLowerCase() !== 'get' && !url.startsWith('/push/') && !url.startsWith('/auth/')) noteSaved();
+    return res;
+  },
   async (err) => {
     const status = err?.response?.status;
     const message = err?.response?.data?.message;
     const isAuthFailure = status === 401 || (status === 403 && AUTH_FAILURE_MESSAGES.has(message));
     if (isAuthFailure) {
+      stopPushNotifications();
       try {
         await AsyncStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
         await AsyncStorage.removeItem(STORAGE_KEYS.USER);
         await AsyncStorage.removeItem(STORAGE_KEYS.COMPANY);
+        await AsyncStorage.removeItem(STORAGE_KEYS.HOME_FIGURES);
       } catch (_) {}
       // Clearing storage alone only takes effect on the next app launch — the (app)
       // route guard redirects to login off Redux's live auth.token, so that has to be

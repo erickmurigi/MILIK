@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Stack, useRouter, Href } from 'expo-router';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../redux/store';
@@ -20,6 +20,12 @@ export default function AppLayout() {
     // in the landlord-portal tree on a cold launch, not get bounced to the staff login.
     router.replace((landlordPortalToken ? '/(landlord-portal)' : '/(auth)/login') as Href);
   }, [loading, token, landlordPortalLoading, landlordPortalToken]);
+
+  // Opened signed out: go straight to sign-in without drawing Home first. After a sign-out the screens
+  // stay until the sign-in page replaces them.
+  const wasSignedIn = useRef(false);
+  if (token) wasSignedIn.current = true;
+  if (!wasSignedIn.current) return null;
 
   return (
     <Stack screenOptions={{ headerShown: false }}>

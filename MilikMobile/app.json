@@ -2,16 +2,11 @@
   "expo": {
     "name": "Milik",
     "slug": "milik-mobile",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "scheme": "milik",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0B3B2E"
-    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.milik.mobile"
@@ -19,7 +14,7 @@
     "android": {
       "package": "com.milik.mobile",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 17,
+      "versionCode": 18,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
@@ -64,7 +59,15 @@
       ],
       "expo-font",
       "expo-sharing",
-      "expo-file-system"
+      "expo-file-system",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-mark.png",
+          "imageWidth": 120,
+          "backgroundColor": "#0B3B2E"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

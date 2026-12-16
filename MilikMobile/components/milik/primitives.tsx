@@ -5,7 +5,7 @@ import {
   View, Text, Pressable, ActivityIndicator, StyleSheet, StyleProp, ViewStyle, TextStyle,
 } from 'react-native';
 import { SafeAreaView, Edge } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { theme, tones, Tone, toneForStatus, humanizeStatus } from '../../constants/theme';
 
 const { color, radius, space, type } = theme;

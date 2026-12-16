@@ -1,0 +1,19 @@
+# What is sent to Expo when the mobile app is built: the mobile app and nothing else.
+# (With this file here Expo no longer reads the .gitignore files, so secrets are listed too.)
+/*
+!/MilikMobile
+node_modules/
+.git/
+.expo/
+/MilikMobile/android/
+/MilikMobile/ios/
+/MilikMobile/dist/
+*.log
+.env
+.env.*
+*service-account*.json
+*.jks
+*.keystore
+*.pem
+*.p12
+*.key

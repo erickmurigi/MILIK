@@ -5,6 +5,7 @@ import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, StatusPill, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
@@ -60,7 +61,7 @@ export default function RequisitionsScreen() {
   }, [statusFilter, q]);
 
   const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Requisition>(fetchPage, `${statusFilter}|${q}`);
+    usePagedList<Requisition>(fetchPage, `${statusFilter}|${q}`, 'accounting/requisitions');
 
   const renderItem = ({ item }: { item: Requisition }) => {
     const sc = REQUISITION_STATUS_CFG[item.status] ?? REQUISITION_STATUS_CFG.draft;
@@ -92,6 +93,7 @@ export default function RequisitionsScreen() {
           ItemSeparatorComponent={RowSeparator}
           contentContainerStyle={listStyles.content}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+          {...longList}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={

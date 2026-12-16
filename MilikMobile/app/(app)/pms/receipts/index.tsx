@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import api from '../../../../services/api';
+import { getPropertyChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import DropdownFilter from '../../../../components/ui/DropdownFilter';
 import {
   Screen, SearchBar, FilterTabs, Segmented, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
@@ -76,9 +78,9 @@ export default function ReceiptsScreen() {
   const [propId,       setPropId]       = useState('');
 
   useEffect(() => {
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) =>
-        setProperties((data.data ?? []).map((p: { _id: string; propertyName?: string }) => ({
+    getPropertyChoices()
+      .then((rows) =>
+        setProperties(rows.map((p: { _id: string; propertyName?: string }) => ({
           key: p._id, label: p.propertyName ?? '',
         })))
       )
@@ -102,7 +104,7 @@ export default function ReceiptsScreen() {
   }, [filter, period, q, tenantId, propId]);
 
   const { items: receipts, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Receipt>(fetchPage, `${filter}|${period}|${q}|${tenantId}|${propId}`);
+    usePagedList<Receipt>(fetchPage, `${filter}|${period}|${q}|${tenantId}|${propId}`, 'pms/receipts');
 
   const renderItem = ({ item }: { item: Receipt }) => {
     const sc         = resolveStatus(item);
@@ -166,6 +168,7 @@ export default function ReceiptsScreen() {
           contentContainerStyle={listStyles.content}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+          {...longList}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={

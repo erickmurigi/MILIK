@@ -5,6 +5,7 @@ import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtKES } from '../../../../utils/pmsFormat';
@@ -50,7 +51,7 @@ export default function LandlordsScreen() {
   }, [q, statusFilter]);
 
   const { items: results, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Landlord>(fetchPage, `${q}|${statusFilter}`);
+    usePagedList<Landlord>(fetchPage, `${q}|${statusFilter}`, 'pms/landlords');
 
   const renderItem = ({ item }: { item: Landlord }) => {
     const bal  = Number(item.balance || 0);
@@ -90,6 +91,7 @@ export default function LandlordsScreen() {
             contentContainerStyle={listStyles.content}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

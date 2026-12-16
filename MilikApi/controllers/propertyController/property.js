@@ -902,6 +902,18 @@ export const getProperties = async (req, res, next) => {
     if (lrNumber) query.lrNumber = { $regex: lrNumber, $options: "i" };
     if (landlord) query["landlords.landlordId"] = landlord;
 
+    // For pickers (the mobile app's forms and filters): only what a choice needs, without the ledger
+    // balances below, which are the slow part of this list
+    if (req.query.view === "picker") {
+      const choices = await Property.find(query)
+        .select("propertyCode propertyName status landlords utilityRates")
+        .limit(limitNumber)
+        .skip((pageNumber - 1) * limitNumber)
+        .sort({ createdAt: -1 })
+        .lean();
+      return res.json({ success: true, data: choices });
+    }
+
     const [properties, total, remittanceAcct] = await Promise.all([
       Property.find(query)
         .select(

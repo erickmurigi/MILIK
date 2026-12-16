@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import api from './api';
+import { pushSignOutDone } from './pushSignOut';
 import { STORAGE_KEYS } from '../constants';
 
 // Must be set before any notification arrives, or Android/iOS silently drop it while the
@@ -21,6 +22,7 @@ Notifications.setNotificationHandler({
 // is distributed anyway (EAS builds, never Expo Go for real users).
 export const registerForPushNotificationsAsync = async (): Promise<string | null> => {
   try {
+    await pushSignOutDone();
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
         name: 'Default',
@@ -40,6 +42,8 @@ export const registerForPushNotificationsAsync = async (): Promise<string | null
 
     const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
     if (!token) return null;
+    // Signed out while this was running
+    if (!(await AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN))) return null;
 
     const previousToken = await AsyncStorage.getItem(STORAGE_KEYS.PUSH_TOKEN);
     if (previousToken !== token) {
@@ -62,18 +66,6 @@ export const notificationsAllowed = async (): Promise<boolean> => {
     return (await Notifications.getPermissionsAsync()).status === 'granted';
   } catch {
     return false;
-  }
-};
-
-export const unregisterPushNotifications = async (): Promise<void> => {
-  try {
-    const token = await AsyncStorage.getItem(STORAGE_KEYS.PUSH_TOKEN);
-    if (!token) return;
-    await api.post('/push/unregister', { token }).catch(() => {});
-    await AsyncStorage.removeItem(STORAGE_KEYS.PUSH_TOKEN);
-  } catch (_err) {
-    // Non-fatal — a leftover token just means this device won't be deleted from the
-    // backend's list until its next failed delivery (handled server-side).
   }
 };
 

@@ -5,6 +5,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
@@ -71,6 +72,7 @@ export default function PurchaseOrdersScreen() {
             contentContainerStyle={listStyles.contentNoFab}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={list.loadMore}
             onEndReachedThreshold={0.4}
             ListEmptyComponent={

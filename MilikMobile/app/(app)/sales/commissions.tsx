@@ -4,6 +4,7 @@ import MilikLoader from '../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../components/ui/PmsStates';
 import {
   Screen, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Button, listStyles, theme,
+  longList,
 } from '../../../components/milik';
 import type { Tone } from '../../../components/milik';
 import { usePmsList, useReloadOnFocus } from '../../../hooks/usePmsList';
@@ -95,6 +96,7 @@ export default function CommissionsDueScreen() {
             ItemSeparatorComponent={RowSeparator}
             contentContainerStyle={listStyles.contentNoFab}
             refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={list.loadMore}
             onEndReachedThreshold={0.3}
             ListHeaderComponent={

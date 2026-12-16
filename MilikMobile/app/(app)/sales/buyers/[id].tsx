@@ -3,7 +3,7 @@ import {
   View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert, Modal, Linking, Image,
   KeyboardAvoidingView, Platform, useWindowDimensions,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSelector } from 'react-redux';
 import api from '../../../../services/api';

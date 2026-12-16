@@ -6,6 +6,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
@@ -41,7 +42,7 @@ export default function BuyersScreen() {
   }, [q, kycTab]);
 
   const { items: results, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<BuyerRow>(fetchPage, `${q}|${kycTab}`);
+    usePagedList<BuyerRow>(fetchPage, `${q}|${kycTab}`, 'sales/buyers');
 
   const renderItem = useCallback(({ item }: { item: BuyerRow }) => {
     const sc = KYC_STATUS_STYLE[item.kycStatus] ?? KYC_STATUS_STYLE.pending;
@@ -78,6 +79,7 @@ export default function BuyersScreen() {
             contentContainerStyle={listStyles.contentNoFab}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

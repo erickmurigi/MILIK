@@ -1,10 +1,11 @@
 import { useCallback, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, StatStrip, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { useDebounced, usePmsList } from '../../../../hooks/usePmsList';
 import { fmtDate, todayISO } from '../../../../utils/pmsFormat';
@@ -99,6 +100,7 @@ export default function AttendanceScreen() {
             contentContainerStyle={listStyles.contentNoFab}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={list.loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

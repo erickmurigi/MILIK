@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter, Stack } from 'expo-router';
 import api from '../../../services/api';
-import MilikLoader from '../../../components/ui/MilikLoader';
 import {
   Screen, Section, ListRow, RowSeparator, ErrorState, theme, tones,
 } from '../../../components/milik';
@@ -91,57 +90,43 @@ export default function PMSDashboard() {
   const [loadError,       setLoadError]       = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    // "Issued" = pending + partially paid; snapshots give the real outstanding balance per invoice.
-    const [summaryRes, maintRes, mpesaRes, invRes, inspectRes] = await Promise.allSettled([
-      api.get('/dashboard/summary'),
-      api.get('/maintenances',       { params: { status: 'pending',   limit: 1 } }),
-      api.get('/mpesa-collections',  { params: { status: 'unmatched', limit: 1 } }),
-      // "Overdue" is the server's own rule (unpaid, past due + the company's grace days, never reversed
-      // or cancelled) — the same one behind the overdue count shown beside this list.
-      api.get('/tenant-invoices',    { params: { status: 'Overdue', limit: 40, includeSnapshots: 'true' } }),
-      api.get('/inspections',        { params: { status: 'scheduled', limit: 1 } }),
-    ]);
-
-    // Every request failed -> show a real error instead of a dashboard full of zeros / dashes.
-    if ([summaryRes, maintRes, mpesaRes, invRes].every(r => r.status === 'rejected')) {
-      setLoadError(apiError((summaryRes as PromiseRejectedResult).reason, 'Could not load the dashboard.'));
-    } else {
-      setLoadError(null);
-    }
-
-    if (summaryRes.status === 'fulfilled') {
-      const d = summaryRes.value.data;
+    // Each part fills in as soon as it arrives, so one slow figure never holds up the page.
+    const summary = api.get('/dashboard/summary').then(({ data: d }) => {
       setKpi({
         occupancy: `${Math.min(100, Math.round(d.occupancyRate ?? 0))}%`,
         collected: d.collectedThisMonth == null ? '—' : fmtK(Number(d.collectedThisMonth)),
         arrears:   d.outstandingArrears == null ? '—' : fmtK(Number(d.outstandingArrears)),
       });
       setOverdueCount(Number(d.overdueInvoiceCount ?? 0));
-    }
-    if (maintRes.status === 'fulfilled') {
-      setMaintPending(maintRes.value.data?.total ?? 0);
-    }
-    if (mpesaRes.status === 'fulfilled') {
-      // /mpesa-collections reports its total under pagination.total (there is no top-level total)
-      setMpesaUnmatched(mpesaRes.value.data?.pagination?.total ?? 0);
-    }
-    if (inspectRes.status === 'fulfilled') {
-      setInspectScheduled(inspectRes.value.data?.total ?? 0);
-    }
-    if (invRes.status === 'fulfilled') {
-      const rows: OverdueInvoice[] = invRes.value.data?.data ?? [];
-      const now = Date.now();
-      const balance = (i: OverdueInvoice) => Number(i.outstanding ?? i.adjustedAmount ?? i.amount ?? 0);
-      // Truly overdue only (due date passed, still owing), oldest first.
-      setOverdueInvoices(
-        rows
-          .filter(i => !isVoidedStatus(i.status) && !isVoidedStatus(i.computedStatus))
-          .filter(i => i.dueDate && new Date(i.dueDate).getTime() < now && balance(i) > 0.009)
-          .sort((a, b) => new Date(a.dueDate as string).getTime() - new Date(b.dueDate as string).getTime())
-          .slice(0, 5),
-      );
-    }
+    });
+    const maintenance = api.get('/maintenances', { params: { status: 'pending', limit: 1 } })
+      .then(({ data }) => setMaintPending(data?.total ?? 0));
+    // /mpesa-collections reports its total under pagination.total (there is no top-level total)
+    const mpesa = api.get('/mpesa-collections', { params: { status: 'unmatched', limit: 1 } })
+      .then(({ data }) => setMpesaUnmatched(data?.pagination?.total ?? 0));
+    // "Overdue" is the server's own rule (unpaid, past due + the company's grace days, never reversed
+    // or cancelled) — the same one behind the overdue count shown beside this list.
+    const overdue = api.get('/tenant-invoices', { params: { status: 'Overdue', limit: 40, includeSnapshots: 'true' } })
+      .then(({ data }) => {
+        const rows: OverdueInvoice[] = data?.data ?? [];
+        const now = Date.now();
+        const balance = (i: OverdueInvoice) => Number(i.outstanding ?? i.adjustedAmount ?? i.amount ?? 0);
+        // Truly overdue only (due date passed, still owing), oldest first.
+        setOverdueInvoices(
+          rows
+            .filter(i => !isVoidedStatus(i.status) && !isVoidedStatus(i.computedStatus))
+            .filter(i => i.dueDate && new Date(i.dueDate).getTime() < now && balance(i) > 0.009)
+            .sort((a, b) => new Date(a.dueDate as string).getTime() - new Date(b.dueDate as string).getTime())
+            .slice(0, 5),
+        );
+      });
+    const inspections = api.get('/inspections', { params: { status: 'scheduled', limit: 1 } })
+      .then(({ data }) => setInspectScheduled(data?.total ?? 0));
 
+    const [first, ...rest] = await Promise.allSettled([summary, maintenance, mpesa, overdue, inspections]);
+    // Every request failed -> show a real error instead of a dashboard full of dashes.
+    setLoadError(first.status === 'rejected' && rest.every(r => r.status === 'rejected')
+      ? apiError(first.reason, 'Could not load the dashboard.') : null);
     setLoading(false);
     setRefreshing(false);
   }, []);
@@ -161,15 +146,12 @@ export default function PMSDashboard() {
     );
   }
 
-  if (loading) {
-    return <>{title}<Screen><MilikLoader fullscreen /></Screen></>;
-  }
-
   const badges: Record<string, number> = { maint: maintPending, mpesa: mpesaUnmatched, inspect: inspectScheduled };
+  const waiting = loading ? '…' : '—';
   const kpiItems = [
-    { label: 'Occupancy', value: kpi?.occupancy ?? '—' },
-    { label: 'Collected', value: kpi?.collected ?? '—', caption: 'this month' },
-    { label: 'Arrears',   value: kpi?.arrears   ?? '—', caption: 'outstanding' },
+    { label: 'Occupancy', value: kpi?.occupancy ?? waiting },
+    { label: 'Collected', value: kpi?.collected ?? waiting, caption: 'this month' },
+    { label: 'Arrears',   value: kpi?.arrears ?? waiting, caption: 'outstanding' },
   ];
 
   return (

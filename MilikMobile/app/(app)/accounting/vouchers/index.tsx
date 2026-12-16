@@ -5,6 +5,7 @@ import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
@@ -50,7 +51,7 @@ export default function VouchersScreen() {
   }, [statusFilter, q]);
 
   const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Voucher>(fetchPage, `${statusFilter}|${q}`);
+    usePagedList<Voucher>(fetchPage, `${statusFilter}|${q}`, 'accounting/vouchers');
 
   const getPayee = (v: Voucher) => v.serviceProvider?.name || v.payeeName || v.narration || 'Unknown payee';
 
@@ -85,6 +86,7 @@ export default function VouchersScreen() {
           ItemSeparatorComponent={RowSeparator}
           contentContainerStyle={listStyles.content}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+          {...longList}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../services/api';
-import MilikLoader from '../../../components/ui/MilikLoader';
+import { todayISO } from '../../../utils/pmsFormat';
 import { Screen, Section, StatStrip, StatusPill, ListRow, RowSeparator, theme, tones } from '../../../components/milik';
 
 const fmt = (n: number) =>
@@ -38,46 +38,35 @@ export default function AccountingDashboard() {
   const [refreshing,   setRefreshing]   = useState(false);
 
   const load = useCallback(async (isRefresh = false) => {
-    isRefresh ? setRefreshing(true) : setLoading(true);
-    try {
-      const today = new Date().toISOString().slice(0, 10);
-      const yearStart = `${new Date().getFullYear()}-01-01`;
-      const [perRes, isRes, jRes, vRes, rRes] = await Promise.allSettled([
-        api.get('/accounting-periods', { params: { status: 'open', limit: 1 } }),
-        api.get('/financial-reports/income-statement', { params: { startDate: yearStart, endDate: today } }),
-        api.get('/journals',              { params: { status: 'pending_review', limit: 1 } }),
-        api.get('/payment-vouchers',      { params: { status: 'draft',          limit: 1 } }),
-        api.get('/expense-requisitions',  { params: { status: 'submitted',      limit: 1 } }),
-      ]);
-
-      if (perRes.status === 'fulfilled') {
-        const raw  = perRes.value.data?.data ?? perRes.value.data;
+    if (isRefresh) setRefreshing(true); else setLoading(true);
+    const today = todayISO();
+    const yearStart = `${today.slice(0, 4)}-01-01`;
+    const waiting = (path: string, status: string, key: 'journals' | 'vouchers' | 'requisitions') =>
+      api.get(path, { params: { status, limit: 1 } }).then(({ data: d }) =>
+        setPendingCounts(c => ({ ...c, [key]: Number(d?.totalCount ?? d?.total ?? d?.count ?? 0) })));
+    // Each part fills in as soon as it arrives; the profit and loss is by far the slowest.
+    await Promise.allSettled([
+      api.get('/accounting-periods', { params: { status: 'open', limit: 1 } }).then(({ data }) => {
+        const raw  = data?.data ?? data;
         const list = Array.isArray(raw) ? raw : (raw?.periods ?? []);
         if (list.length) setPeriod(list[0]);
-      }
-      if (isRes.status === 'fulfilled') {
-        const d = isRes.value.data;
-        // API returns { summary: { totalIncome, totalExpenses, netProfit }, income: { total }, expenses: { total } }
+      }),
+      // { summary: { totalIncome, totalExpenses, netProfit }, income: { total }, expenses: { total } }
+      api.get('/financial-reports/income-statement', { params: { startDate: yearStart, endDate: today } }).then(({ data: d }) =>
         setSummary({
           totalIncome:   Number(d?.summary?.totalIncome   ?? d?.income?.total   ?? 0),
           totalExpenses: Number(d?.summary?.totalExpenses ?? d?.expenses?.total ?? 0),
           netIncome:     Number(d?.summary?.netProfit     ?? 0),
-        });
-      }
-      setPendingCounts({
-        journals:     extractCount(jRes),
-        vouchers:     extractCount(vRes),
-        requisitions: extractCount(rRes),
-      });
-    } catch {
-      Alert.alert('Not loaded', 'Could not load the dashboard.');
-    }
-    finally { setLoading(false); setRefreshing(false); }
+        })),
+      waiting('/journals', 'pending_review', 'journals'),
+      waiting('/payment-vouchers', 'draft', 'vouchers'),
+      waiting('/expense-requisitions', 'submitted', 'requisitions'),
+    ]);
+    setLoading(false);
+    setRefreshing(false);
   }, []);
 
   useEffect(() => { load(); }, [load]);
-
-  if (loading) return <MilikLoader fullscreen />;
 
   const income   = summary?.totalIncome   ?? 0;
   const expenses = summary?.totalExpenses ?? 0;
@@ -101,15 +90,17 @@ export default function AccountingDashboard() {
           right={period ? <StatusPill label={period.name} tone={period.status === 'open' ? 'success' : 'warning'} /> : undefined}
         >
           <View style={styles.body}>
-            <Text style={[theme.type.amount, net < 0 && { color: tones.danger.fg }]}>{net >= 0 ? '' : '−'}{fmt(Math.abs(net))}</Text>
+            <Text style={[theme.type.amount, net < 0 && { color: tones.danger.fg }]}>
+              {summary ? `${net >= 0 ? '' : '−'}${fmt(Math.abs(net))}` : loading ? '…' : '—'}
+            </Text>
             <Text style={styles.caption}>
-              Net {net >= 0 ? 'profit' : 'loss'}{period ? ` · ${fmtDate(period.startDate)} – ${fmtDate(period.endDate)}` : ''}
+              {summary || loading ? `Net ${net >= 0 ? 'profit' : 'loss'}` : 'Could not load the profit and loss. Pull down to retry.'}{period ? ` · ${fmtDate(period.startDate)} – ${fmtDate(period.endDate)}` : ''}
             </Text>
             <View style={{ marginTop: space.md }}>
               <StatStrip items={[
-                { label: 'Income', value: fmtShort(income), tone: 'success' },
-                { label: 'Expenses', value: fmtShort(expenses) },
-                { label: 'Net', value: fmtShort(net), tone: net >= 0 ? 'success' : 'danger' },
+                { label: 'Income', value: summary ? fmtShort(income) : '—', tone: 'success' },
+                { label: 'Expenses', value: summary ? fmtShort(expenses) : '—' },
+                { label: 'Net', value: summary ? fmtShort(net) : '—', tone: net >= 0 ? 'success' : 'danger' },
               ]} />
             </View>
           </View>
@@ -137,12 +128,6 @@ export default function AccountingDashboard() {
       </ScrollView>
     </Screen>
   );
-}
-
-function extractCount(res: PromiseSettledResult<any>): number {
-  if (res.status !== 'fulfilled') return 0;
-  const d = res.value.data;
-  return Number(d?.totalCount ?? d?.total ?? d?.count ?? 0);
 }
 
 function fmtDate(d: string) {

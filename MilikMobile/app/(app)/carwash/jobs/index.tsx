@@ -6,6 +6,7 @@ import DropdownFilter from '../../../../components/ui/DropdownFilter';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, Button, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { fmtDate, fmtKES, todayISO } from '../../../../utils/pmsFormat';
@@ -155,6 +156,7 @@ export default function CarWashJobsScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
+          {...longList}
           onEndReached={list.loadMore}
           onEndReachedThreshold={0.3}
           ListHeaderComponent={

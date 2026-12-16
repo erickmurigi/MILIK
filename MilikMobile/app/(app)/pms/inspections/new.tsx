@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { getPropertyChoices } from '../../../../services/lookups';
 import { Screen, Section, TextField, FormFooter, Button, theme } from '../../../../components/milik';
 import { Dropdown } from '../../../../components/ui/Dropdown';
 import { DateField } from '../../../../components/ui/DateField';
@@ -58,9 +59,9 @@ export default function NewInspectionScreen() {
 
   useEffect(() => {
     setPropsLoading(true);
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) =>
-        setProperties((data.data ?? []).map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode })))
+    getPropertyChoices()
+      .then((rows) =>
+        setProperties(rows.map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode })))
       )
       .catch((err) => Alert.alert('Could not load properties', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropsLoading(false));

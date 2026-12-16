@@ -134,6 +134,10 @@ const mapOutstandingInvoiceStatus = ({ rawStatus = "", outstanding = 0, paid = 0
 };
 
 
+// "number · description" on one line; debit notes already start their description with the number
+const billText = (number, text) =>
+  !number || String(text || "").startsWith(number) ? text || number : [number, text].filter(Boolean).join(" · ");
+
 const AddReceipt = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -982,6 +986,9 @@ const AddReceipt = () => {
   const prepayTotal = prepaymentLines.reduce((s, l) => s + (Number(l.amount) || 0), 0);
   const prepayDiff = parseFloat((allocationPreview.unappliedAmount - prepayTotal).toFixed(2));
 
+  // the description takes whatever is left of the booking date's row
+  const hasBankingDate = ["bank_transfer", "check", "standing_order", "rtgs", "pesalink"].includes(formData.paymentMethod);
+
   return (
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-50">
@@ -1202,7 +1209,7 @@ const AddReceipt = () => {
                   </div>
 
                   {/* Banking Date — only relevant for bank transfer / cheque */}
-                  {["bank_transfer", "check", "standing_order", "rtgs", "pesalink"].includes(formData.paymentMethod) && (
+                  {hasBankingDate && (
                     <div>
                       <label className={labelClass}>Banking / Clearance Date</label>
                       <input
@@ -1215,7 +1222,7 @@ const AddReceipt = () => {
                   )}
 
                   {/* Description — feeds the GL ledger narration */}
-                  <div className="col-span-2 md:col-span-4">
+                  <div className={hasBankingDate ? "col-span-2" : "md:col-span-3"}>
                     <label className={labelClass}>
                       Description <span className="font-normal text-slate-400">(appears in ledger narration)</span>
                     </label>
@@ -1381,8 +1388,10 @@ const AddReceipt = () => {
                             <tr>
                               <th className="w-8 px-2 py-1.5" />
                               <th className="px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Invoice / Bill</th>
-                              <th className="w-28 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Class</th>
-                              <th className="w-40 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Period / Dates</th>
+                              <th className="w-40 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Class</th>
+                              <th className="w-20 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Period</th>
+                              <th className="w-36 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Due</th>
+                              <th className="w-24 px-2 py-1.5 text-left text-[9px] font-black uppercase tracking-widest">Status</th>
                               <th className="w-24 px-2 py-1.5 text-right text-[9px] font-black uppercase tracking-widest">Invoiced</th>
                               <th className="w-24 px-2 py-1.5 text-right text-[9px] font-black uppercase tracking-widest">Paid</th>
                               <th className="w-28 px-2 py-1.5 text-right text-[9px] font-black uppercase tracking-widest">Outstanding</th>
@@ -1394,7 +1403,7 @@ const AddReceipt = () => {
                               const priorityIndex = getPriorityIndex(invoice.invoiceKey);
                               const isSelected = Boolean(priorityIndex);
                               // same one-line identifier as the allocation workspace: number · description · unit
-                              const invoiceLine = [invoice.invoiceNumber, invoice.narration || invoice.invoiceLabel || invoice.period, invoice.unitLabel ? `Unit ${invoice.unitLabel}` : ""]
+                              const invoiceLine = [billText(invoice.invoiceNumber, invoice.narration || invoice.invoiceLabel || invoice.period), invoice.unitLabel ? `Unit ${invoice.unitLabel}` : ""]
                                 .filter(Boolean)
                                 .join(" · ");
                               const isOverdue = Boolean(invoice.dueDate) && new Date(invoice.dueDate).getTime() < nowMs;
@@ -1412,38 +1421,23 @@ const AddReceipt = () => {
                                       checked={isSelected}
                                       onChange={() => togglePriorityInvoice(invoice.invoiceKey)}
                                       onClick={(e) => e.stopPropagation()}
-                                      className="h-3.5 w-3.5 rounded border-slate-300 text-[#0B3B2E] focus:ring-[#0B3B2E]"
+                                      className="block h-3.5 w-3.5 rounded border-slate-300 text-[#0B3B2E] focus:ring-[#0B3B2E]"
                                     />
                                   </td>
                                   <td className="max-w-0 px-2 py-1 align-middle" title={invoiceLine}>
                                     <p className="truncate font-semibold text-slate-800">{invoiceLine}</p>
                                   </td>
                                   <td className="px-2 py-1 align-middle">
-                                    <div className="flex flex-col gap-0.5">
-                                      <span className="inline-block w-fit rounded bg-slate-100 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                                        {getChargeTypeLabel(invoice.chargeType)}
-                                      </span>
-                                      {invoice.specificUtilityName ? (
-                                        <span className="inline-block w-fit rounded bg-teal-50 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-teal-700">
-                                          {invoice.specificUtilityName}
-                                        </span>
-                                      ) : null}
-                                    </div>
+                                    <span className="block max-w-[10rem] truncate font-semibold text-slate-600">
+                                      {[getChargeTypeLabel(invoice.chargeType), invoice.specificUtilityName].filter(Boolean).join(" · ")}
+                                    </span>
                                   </td>
-                                  <td className="px-2 py-1 align-middle text-[10px] text-slate-500">
-                                    <div className="space-y-0.5">
-                                      {invoice.period ? <div className="font-semibold text-slate-700">{invoice.period}</div> : null}
-                                      {invoice.dueDate ? (
-                                        <div className={isOverdue ? "font-bold text-red-600" : ""}>
-                                          {isOverdue ? "Overdue " : "Due "}{fmtDate(invoice.dueDate)}
-                                        </div>
-                                      ) : null}
-                                      <span className={`inline-block rounded px-1.5 py-px text-[9px] font-bold uppercase tracking-wide ${
-                                        invoice.status === "Partially Paid" ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"
-                                      }`}>
-                                        {invoice.status}
-                                      </span>
-                                    </div>
+                                  <td className="whitespace-nowrap px-2 py-1 align-middle text-slate-700">{invoice.period || "-"}</td>
+                                  <td className={`whitespace-nowrap px-2 py-1 align-middle ${isOverdue ? "font-bold text-red-600" : "text-slate-500"}`}>
+                                    {invoice.dueDate ? `${isOverdue ? "Overdue " : ""}${fmtDate(invoice.dueDate)}` : "-"}
+                                  </td>
+                                  <td className={`whitespace-nowrap px-2 py-1 align-middle font-semibold ${invoice.status === "Partially Paid" ? "text-blue-700" : "text-slate-600"}`}>
+                                    {invoice.status}
                                   </td>
                                   <td className="whitespace-nowrap px-2 py-1 text-right align-middle tabular-nums text-slate-500">
                                     Ksh {invoice.billedAmount.toLocaleString()}
@@ -1469,16 +1463,16 @@ const AddReceipt = () => {
                           </tbody>
                           <tfoot>
                             <tr className="border-t-2 border-slate-200 bg-slate-50">
-                              <td colSpan={4} className="px-3 py-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">
+                              <td colSpan={6} className="px-2 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">
                                 {outstandingInvoices.length} open invoice{outstandingInvoices.length !== 1 ? "s" : ""}
                               </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-right text-xs font-bold text-slate-600">
+                              <td className="whitespace-nowrap px-2 py-1 text-right text-[11px] tabular-nums font-bold text-slate-600">
                                 Ksh {totalInvoiced.toLocaleString()}
                               </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-right text-xs font-bold text-slate-600">
+                              <td className="whitespace-nowrap px-2 py-1 text-right text-[11px] tabular-nums font-bold text-slate-600">
                                 Ksh {totalPaid.toLocaleString()}
                               </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-right text-xs font-black text-[#0B3B2E]">
+                              <td className="whitespace-nowrap px-2 py-1 text-right text-[11px] tabular-nums font-black text-[#0B3B2E]">
                                 Ksh {totalOutstanding.toLocaleString()}
                               </td>
                               <td />
@@ -1495,30 +1489,32 @@ const AddReceipt = () => {
 
                   {/* Receipt allocation preview */}
                   <div className="border border-slate-200 bg-slate-50 px-2.5 py-1.5">
-                    <p className="mb-2 text-[11px] font-black uppercase tracking-wide text-slate-800">Receipt Allocation Preview</p>
+                    <p className="mb-1 text-[11px] font-black uppercase tracking-wide text-slate-800">Receipt Allocation Preview</p>
                     {Number(formData.amount) > 0 ? (
-                      <div className="space-y-1">
-                        {allocationPreview.lines.map((line, idx) =>
-                          line.apply > 0 ? (
-                            <div
-                              key={`${line.period}-${line.chargeType}-${idx}`}
-                              className="flex items-center justify-between gap-3 border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900"
-                            >
-                              <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
-                                <span className="truncate font-medium">
-                                  {line.narration || `${line.period} — ${line.chargeTypeLabel || line.chargeType}`}
-                                </span>
-                                {line.invoiceNumber && (
-                                  <span className="flex-shrink-0 text-[10px] text-slate-500">{line.invoiceNumber}</span>
-                                )}
-                              </span>
-                              <span className="flex-shrink-0 whitespace-nowrap pl-3 font-semibold">
-                                {line.invoiceId === PREPAYMENT_OPTION_KEY
-                                  ? `Hold Ksh ${line.apply.toLocaleString()} as prepayment`
-                                  : `Apply Ksh ${line.apply.toLocaleString()} · Remaining: Ksh ${line.afterOutstanding.toLocaleString()}`}
-                              </span>
-                            </div>
-                          ) : null
+                      <div>
+                        {allocationPreview.lines.some((line) => line.apply > 0) && (
+                          <div className="overflow-x-auto">
+                            <table className="w-full border-collapse border-t border-slate-200 bg-white text-[11px]">
+                              <tbody>
+                                {allocationPreview.lines.map((line, idx) => {
+                                  if (!(line.apply > 0)) return null;
+                                  const isHeld = line.invoiceId === PREPAYMENT_OPTION_KEY;
+                                  const text = isHeld
+                                    ? line.chargeTypeLabel || "Prepayment"
+                                    : billText(line.invoiceNumber, line.narration || `${line.period} — ${line.chargeTypeLabel || line.chargeType}`);
+                                  return (
+                                    <tr key={`${line.period}-${line.chargeType}-${idx}`} className="border-b border-gray-100">
+                                      <td className="max-w-0 px-2 py-1" title={text}><p className="truncate font-semibold text-slate-800">{text}</p></td>
+                                      <td className="w-48 whitespace-nowrap px-2 py-1 text-right tabular-nums text-slate-500">
+                                        {isHeld ? "Held as prepayment" : line.afterOutstanding > 0 ? `Ksh ${line.afterOutstanding.toLocaleString()} still owed` : "Clears the bill"}
+                                      </td>
+                                      <td className="w-32 whitespace-nowrap px-2 py-1 text-right font-black tabular-nums text-slate-900">Ksh {line.apply.toLocaleString()}</td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
                         )}
                         {allocationPreview.lines.every((l) => l.apply === 0) && (
                           <p className="text-xs text-slate-700">

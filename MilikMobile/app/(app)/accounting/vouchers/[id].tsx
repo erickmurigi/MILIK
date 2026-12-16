@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { View, ScrollView, Alert, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { getAccountChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import {
@@ -82,11 +83,9 @@ export default function VoucherDetailScreen() {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    api.get('/chart-of-accounts', { params: { limit: 500 } })
-      .then(({ data }) => {
-        const raw = data?.data ?? data;
-        const rows = Array.isArray(raw) ? raw : (raw?.accounts ?? []);
-        setAccounts(rows.map((a: any) => ({ _id: a._id, label: a.name, sublabel: a.code })));
+    getAccountChoices()
+      .then((choices) => {
+        setAccounts(choices.map((a: any) => ({ _id: a._id, label: a.name, sublabel: a.code })));
       })
       .catch(() => {});
   }, []);

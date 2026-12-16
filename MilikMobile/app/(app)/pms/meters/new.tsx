@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, Pressable, ScrollView, Alert, Switch, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { getPropertyChoices } from '../../../../services/lookups';
 import {
   Screen, Section, KeyValue, TextField, FieldRow, FieldLabel, FormFooter, Button, Notice, theme, tones,
 } from '../../../../components/milik';
@@ -73,10 +74,10 @@ export default function NewMeterReadingScreen() {
   // Load properties + company utility rates once
   useEffect(() => {
     setPropsLoading(true);
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) =>
+    getPropertyChoices()
+      .then((rows) =>
         setProperties(
-          (data.data ?? []).map((p: any) => ({
+          rows.map((p: any) => ({
             _id: p._id, label: p.propertyName, sublabel: p.propertyCode, rates: p.utilityRates ?? [],
           }))
         )

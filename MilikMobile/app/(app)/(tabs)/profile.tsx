@@ -3,14 +3,15 @@ import {
   View, Text, StyleSheet, Pressable, Alert, Modal, FlatList, ActivityIndicator, StatusBar, ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import { useDispatch, useSelector } from 'react-redux';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { clearCredentials, setCredentials } from '../../../redux/slices/authSlice';
+import { setCredentials } from '../../../redux/slices/authSlice';
 import { RootState } from '../../../redux/store';
 import { STORAGE_KEYS } from '../../../constants';
 import api from '../../../services/api';
+import { useSignOut } from '../../../hooks/useSignOut';
 import { CompanyLogo, IconButton, MenuGroup, MenuRow, RowSeparator, theme } from '../../../components/milik';
 
 /** Green identity band used as the header of a top-level tab (local; candidate for the shared kit). */
@@ -40,23 +41,7 @@ export default function ProfileScreen() {
     [user?.surname, user?.otherNames].filter(Boolean).join(' ') ||
     user?.name || 'User';
 
-  const handleLogout = () => {
-    Alert.alert('Sign out', 'Are you sure?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out', style: 'destructive',
-        onPress: async () => {
-          try {
-            await AsyncStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
-            await AsyncStorage.removeItem(STORAGE_KEYS.USER);
-            await AsyncStorage.removeItem(STORAGE_KEYS.COMPANY);
-          } catch (_) {}
-          dispatch(clearCredentials());
-          router.replace('/(auth)/login');
-        },
-      },
-    ]);
-  };
+  const handleLogout = useSignOut();
 
   const openSwitcher = async () => {
     setShowSwitcher(true);

@@ -6,6 +6,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, StatusPill, Button, EmptyState, ErrorState, LoadingFooter, Fab, ReasonSheet, RowSeparator, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
@@ -143,6 +144,7 @@ export default function LeaveScreen() {
             contentContainerStyle={listStyles.content}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={list.loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

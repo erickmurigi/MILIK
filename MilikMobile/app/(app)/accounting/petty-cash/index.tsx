@@ -10,6 +10,7 @@ import { DateField } from '../../../../components/ui/DateField';
 import {
   Screen, Segmented, ListRow, RowSeparator, StatusPill, Button, IconButton, Fab, EmptyState, ErrorState, LoadingFooter,
   Section, TextField, FieldLabel, FormFooter, formStyles, listStyles, theme, tones,
+  longList,
 } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { usePagedList, Page } from '../../../../hooks/usePagedList';
@@ -120,7 +121,7 @@ export default function PettyCashScreen() {
   const {
     items: disbursements, loading: disbLoading, refreshing: disbRefreshing, loadingMore: disbLoadingMore,
     error: disbError, refresh: refreshDisb, retry: retryDisb, loadMore: loadMoreDisb,
-  } = usePagedList<Disbursement>(fetchDisbPage, `${disbFilter}|${period}`);
+  } = usePagedList<Disbursement>(fetchDisbPage, `${disbFilter}|${period}`, 'accounting/petty-cash');
 
   const handleRefresh = () => {
     if (tab === 'accounts') loadAccounts(true);
@@ -227,6 +228,7 @@ export default function PettyCashScreen() {
             contentContainerStyle={canCreate ? listStyles.content : listStyles.contentNoFab}
             ItemSeparatorComponent={RowSeparator}
             refreshControl={<RefreshControl refreshing={disbRefreshing} onRefresh={handleRefresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMoreDisb}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

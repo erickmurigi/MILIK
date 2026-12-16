@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, Pressable, Modal, ScrollView, RefreshControl, Alert, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, StatStrip, StatusPill, ListRow, RowSeparator, KeyValue, Notice, Button, IconButton, TextField,
   EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
@@ -166,6 +167,7 @@ export default function POSSalesScreen() {
             contentContainerStyle={listStyles.contentNoFab}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={refreshAll} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={list.loadMore}
             onEndReachedThreshold={0.4}
             ListEmptyComponent={

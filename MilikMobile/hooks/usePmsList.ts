@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import api from '../services/api';
+import { listMemory, savedSince } from '../services/memory';
 import { apiError } from '../utils/pmsFormat';
 
 /** Debounce a fast-changing value (search boxes). */
@@ -24,15 +25,23 @@ type Options<T, X> = {
   parse: (data: any) => Parsed<T, X>;
 };
 
+type Remembered<T, X> = { rows: T[]; extra?: X; total: number };
+/** A reload brings back this many pages at most, so the place in a long list is kept. */
+const MAX_RELOAD_PAGES = 4;
+
 /**
  * Paginated list with race-safe loading, pull-to-refresh, infinite scroll and error state.
  * Only the newest request may touch state, so quick filter/search changes never show stale rows.
+ * A list seen before opens on its last rows (with the refresh spinner) while fresh ones load.
  */
 export function usePmsList<T extends { _id: string }, X = undefined>({ path, params, limit = 50, parse }: Options<T, X>) {
-  const [items, setItems] = useState<T[]>([]);
-  const [extra, setExtra] = useState<X | undefined>(undefined);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const paramsKey = JSON.stringify(params);
+  const memoryKey = listMemory.key(path, `${paramsKey}|${limit}`);
+  const [first] = useState(() => listMemory.read<Remembered<T, X>>(memoryKey));
+  const [items, setItems] = useState<T[]>(first?.rows ?? []);
+  const [extra, setExtra] = useState<X | undefined>(first?.extra);
+  const [total, setTotal] = useState(first?.total ?? 0);
+  const [loading, setLoading] = useState(!first);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,12 +52,15 @@ export function usePmsList<T extends { _id: string }, X = undefined>({ path, par
   const reqRef = useRef(0);
   const parseRef = useRef(parse);
   parseRef.current = parse;
-  const paramsKey = JSON.stringify(params);
 
   const fetchPage = useCallback(
     async (pg: number, mode: 'initial' | 'refresh' | 'more' | 'silent') => {
       const id = ++reqRef.current;
-      if (mode === 'initial') setLoading(true);
+      const remembered = mode === 'initial' ? listMemory.read<Remembered<T, X>>(memoryKey) : undefined;
+      if (remembered) {
+        setItems(remembered.rows); setExtra(remembered.extra); setTotal(remembered.total);
+        setLoading(false); setRefreshing(true);
+      } else if (mode === 'initial') setLoading(true);
       else if (mode === 'refresh') setRefreshing(true);
       else if (mode === 'more') { busyMoreRef.current = true; setLoadingMore(true); }
 
@@ -57,11 +69,17 @@ export function usePmsList<T extends { _id: string }, X = undefined>({ path, par
         Object.entries(JSON.parse(paramsKey) as Record<string, unknown>).forEach(([k, v]) => {
           if (v !== undefined && v !== null && v !== '') clean[k] = v as string | number | boolean;
         });
-        const { data } = await api.get(path, { params: { ...clean, page: pg, limit } });
+        const getPage = async (n: number) => (await api.get(path, { params: { ...clean, page: n, limit } })).data;
+        // After a save, every page already scrolled through comes back, not just the first
+        const upTo = mode === 'silent' ? Math.min(pageRef.current, MAX_RELOAD_PAGES) : pg;
+        const [data, ...others] = await Promise.all(Array.from({ length: upTo - pg + 1 }, (_, i) => getPage(pg + i)));
         if (id !== reqRef.current) return;
 
         const p = parseRef.current(data);
-        const rows = Array.isArray(p.rows) ? p.rows : [];
+        const found = new Map<string, T>();
+        [p, ...others.map((d) => parseRef.current(d))].forEach((part) => (Array.isArray(part.rows) ? part.rows : []).forEach((r) => found.set(r._id, r)));
+        const rows = [...found.values()];
+        if (pg === 1) listMemory.save(memoryKey, { rows: rows.slice(0, limit), extra: p.extra, total: p.total ?? rows.length });
         setItems((prev) => {
           if (pg === 1) return rows;
           const seen = new Set(prev.map((r) => r._id));
@@ -69,12 +87,14 @@ export function usePmsList<T extends { _id: string }, X = undefined>({ path, par
         });
         if (pg === 1 || p.extra !== undefined) setExtra(p.extra);
         setTotal(p.total ?? rows.length);
-        hasMoreRef.current = p.pages ? pg < p.pages : rows.length === limit;
-        pageRef.current = pg;
+        hasMoreRef.current = p.pages ? upTo < p.pages : rows.length === limit * (upTo - pg + 1);
+        pageRef.current = upTo;
         setError(null);
       } catch (err) {
         if (id !== reqRef.current) return;
         setError(apiError(err, 'Could not load data.'));
+        // old rows are never left up as if they were current
+        if (mode === 'initial') setItems([]);
       } finally {
         if (id === reqRef.current) {
           setLoading(false);
@@ -84,7 +104,7 @@ export function usePmsList<T extends { _id: string }, X = undefined>({ path, par
         }
       }
     },
-    [path, paramsKey, limit],
+    [path, paramsKey, limit, memoryKey],
   );
 
   useEffect(() => { fetchPage(1, 'initial'); }, [fetchPage]);
@@ -102,14 +122,21 @@ export function usePmsList<T extends { _id: string }, X = undefined>({ path, par
   };
 }
 
-/** Run `fn` every time the screen regains focus (e.g. after returning from a create form), skipping the first mount. */
+/**
+ * Run `fn` when the screen regains focus and there is a reason to: something was saved in the app since
+ * the last run, or a minute has passed. Coming straight back from looking at a record costs nothing.
+ */
 export function useReloadOnFocus(fn: () => void) {
-  const first = useRef(true);
+  const lastRun = useRef(0);
   const fnRef = useRef(fn);
   fnRef.current = fn;
   useFocusEffect(
     useCallback(() => {
-      if (first.current) { first.current = false; return; }
+      const now = Date.now();
+      const firstTime = lastRun.current === 0;
+      if (!firstTime && !savedSince(lastRun.current) && now - lastRun.current < 60_000) return;
+      lastRun.current = now;
+      if (firstTime) return; // the screen loads itself when it opens
       fnRef.current();
     }, []),
   );

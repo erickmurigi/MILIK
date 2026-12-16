@@ -4,6 +4,7 @@ import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SearchBar, FilterTabs, Segmented, StatusPill, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 
@@ -64,7 +65,7 @@ export default function ZonesScreen() {
   }, [q, type, active]);
 
   const { items: zones, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Zone>(fetchPage, `${q}|${type}|${active}`);
+    usePagedList<Zone>(fetchPage, `${q}|${type}|${active}`, 'pms/zones');
 
   const renderItem = ({ item }: { item: Zone }) => {
     const officers = item.fieldOfficers ?? [];
@@ -111,6 +112,7 @@ export default function ZonesScreen() {
           contentContainerStyle={listStyles.contentNoFab}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+          {...longList}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={

@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
 import {
   Screen, FilterTabs, StatusPill, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme, tones,
+  longList,
 } from '../../../../../components/milik';
 import { usePagedList, Page } from '../../../../../hooks/usePagedList';
 import { fmtKES, fmtDate } from '../../../../../utils/pmsFormat';
@@ -61,7 +62,7 @@ export default function LandlordStandingOrdersScreen() {
   }, [landlordParam, status]);
 
   const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<StandingOrder>(fetchPage, `${landlordParam ?? ''}|${status}`);
+    usePagedList<StandingOrder>(fetchPage, `${landlordParam ?? ''}|${status}`, 'pms/landlords/standing-orders');
 
   const renderItem = ({ item }: { item: StandingOrder }) => {
     const sc = STANDING_ORDER_STATUS_CFG[item.status] ?? STANDING_ORDER_STATUS_CFG.draft;
@@ -152,6 +153,7 @@ export default function LandlordStandingOrdersScreen() {
             ItemSeparatorComponent={RowSeparator}
             contentContainerStyle={listStyles.contentNoFab}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

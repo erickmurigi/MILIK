@@ -4,13 +4,14 @@ import {
   ActivityIndicator, Alert, Modal, Linking,
   KeyboardAvoidingView, Platform, useWindowDimensions,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import api from '../../../../services/api';
+import { getAssetAccountChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { DateField } from '../../../../components/ui/DateField';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
@@ -225,8 +226,7 @@ export default function DealDetailScreen() {
     setCashbooksLoading(true);
     setCashbooksErr(null);
     try {
-      const { data } = await api.get('/chart-of-accounts', { params: { type: 'asset' } });
-      const rows: Record<string, any>[] = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
+      const rows = await getAssetAccountChoices();
       setCashbooks(rows.filter(isCashbook).map(a => ({
         _id: String(a._id), code: a.code, name: String(a.name ?? a.accountName ?? ''), subGroup: a.subGroup,
       })));

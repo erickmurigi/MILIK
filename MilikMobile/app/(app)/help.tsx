@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ScrollView, View, Text, StyleSheet, Pressable, Linking, Alert, LayoutAnimation } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../redux/store';
 import { MenuGroup, MenuRow, theme } from '../../components/milik';

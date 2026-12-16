@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SearchBar, FilterTabs, Segmented, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
@@ -99,7 +100,7 @@ export default function InvoicesScreen() {
   }, [filter, period, q, tenantId]);
 
   const { items: invoices, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Invoice>(fetchPage, `${filter}|${period}|${q}|${tenantId}`);
+    usePagedList<Invoice>(fetchPage, `${filter}|${period}|${q}|${tenantId}`, 'pms/invoices');
 
   const renderItem = ({ item }: { item: Invoice }) => {
     const st        = invoiceStatusOf(item);
@@ -160,6 +161,7 @@ export default function InvoicesScreen() {
           contentContainerStyle={listStyles.content}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+          {...longList}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={

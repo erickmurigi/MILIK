@@ -7,6 +7,7 @@ import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../../hooks/usePagedList';
 import { fmtKES, fmtDate } from '../../../../../utils/pmsFormat';
@@ -54,7 +55,7 @@ export default function ProcessedStatementsListScreen() {
   }, [businessId, q, tab, landlordIdParam]);
 
   const { items: results, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Statement>(fetchPage, `${businessId}|${q}|${tab}|${landlordIdParam}`);
+    usePagedList<Statement>(fetchPage, `${businessId}|${q}|${tab}|${landlordIdParam}`, 'pms/landlords/statements');
 
   const renderItem = ({ item }: { item: Statement }) => {
     const sc = STATEMENT_STATUS_CFG[item.status] ?? STATEMENT_STATUS_CFG.unpaid;
@@ -96,6 +97,7 @@ export default function ProcessedStatementsListScreen() {
             contentContainerStyle={listStyles.contentNoFab}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

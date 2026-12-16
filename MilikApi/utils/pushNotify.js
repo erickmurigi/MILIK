@@ -40,7 +40,9 @@ export const sendPushToUsers = async (userIds, { title, body, data = {} } = {}) 
     const ids = [...new Set((userIds || []).filter(Boolean).map(String))];
     if (!ids.length || !title || !body) return;
 
-    const tokenDocs = await PushToken.find({ user: { $in: ids } }).select("token user").lean();
+    // A switched-off user's phone stays registered, but must not keep receiving company activity
+    const active = await User.find({ _id: { $in: ids }, isActive: { $ne: false } }).distinct("_id");
+    const tokenDocs = await PushToken.find({ user: { $in: active } }).select("token user").lean();
     if (!tokenDocs.length) return;
 
     const messages = [];

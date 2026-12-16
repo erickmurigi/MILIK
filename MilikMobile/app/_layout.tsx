@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Keyboard, Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { Stack } from 'expo-router';
+import { AppState, Image, Keyboard, Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Stack, useSegments } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { Provider, useDispatch } from 'react-redux';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { store } from '../redux/store';
-import { setCredentials, clearCredentials } from '../redux/slices/authSlice';
-import { setLandlordPortalCredentials, clearLandlordPortalCredentials } from '../redux/slices/landlordPortalAuthSlice';
-import { STORAGE_KEYS } from '../constants';
+import { Provider, useSelector } from 'react-redux';
+import { store, RootState } from '../redux/store';
 import { Colors } from '../constants/colors';
 import { refreshAuthToken } from '../services/api';
+import { openSession, shouldLock, Launch } from '../services/launch';
 import { registerForPushNotificationsAsync } from '../services/pushNotifications';
-import MilikLoader from '../components/ui/MilikLoader';
+import { stopPushNotifications } from '../services/pushSignOut';
 import UpdateBanner from '../components/ui/UpdateBanner';
-import { isBiometricLockEnabled, isBiometricHardwareReady, authenticateWithBiometrics } from '../utils/biometricLock';
+import { authenticateWithBiometrics } from '../utils/biometricLock';
 import { isPlayStoreUpdateAvailable } from '../utils/appUpdates';
+
+// The opening screen stays up while the saved session is read, so the first thing anyone sees is the
+// screen they need. Reading starts here, before React draws anything.
+SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.setOptions({ duration: 250, fade: true });
+const opening = openSession();
 
 // A short trip to the system camera/photo picker also fires a background->active
 // transition — only treat time away past this threshold as "left the app" worth
@@ -25,78 +29,62 @@ const RELOCK_AFTER_BACKGROUND_MS = 60_000;
 
 // The lock covers the app instead of replacing it: removing the navigator while locked lost the
 // user's place and broke anything navigating at that moment, such as a tapped notification.
-function BiometricGate({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<'checking' | 'locked' | 'unlocked'>('checking');
+function BiometricGate({ startLocked, children }: { startLocked: boolean; children: React.ReactNode }) {
+  const [locked, setLocked] = useState(startLocked);
   const backgroundedAt = useRef<number | null>(null);
   const authInFlight   = useRef(false);
-
-  const evaluate = useCallback(async () => {
-    const enabled = await isBiometricLockEnabled();
-    if (!enabled) { setState('unlocked'); return; }
-    // Fingerprint/face removed from the phone since the lock was turned on: the prompt could never
-    // succeed and the user would be stuck on the lock screen, so let them in (Settings shows it off).
-    if (!(await isBiometricHardwareReady())) { setState('unlocked'); return; }
-    const [token, lpToken] = await Promise.all([
-      AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN),
-      AsyncStorage.getItem(STORAGE_KEYS.LANDLORD_PORTAL_TOKEN),
-    ]);
-    setState(token || lpToken ? 'locked' : 'unlocked');
-  }, []);
 
   const tryUnlock = useCallback(async () => {
     if (authInFlight.current) return;
     authInFlight.current = true;
     try {
       const ok = await authenticateWithBiometrics();
-      if (ok) setState('unlocked');
+      if (ok) setLocked(false);
     } finally {
       authInFlight.current = false;
     }
   }, []);
 
   useEffect(() => {
-    evaluate();
     const sub = AppState.addEventListener('change', (next) => {
       if (next === 'background') {
         backgroundedAt.current = Date.now();
       } else if (next === 'active') {
         const awayMs = backgroundedAt.current ? Date.now() - backgroundedAt.current : 0;
-        if (awayMs > RELOCK_AFTER_BACKGROUND_MS) evaluate();
+        if (awayMs > RELOCK_AFTER_BACKGROUND_MS) {
+          const { auth, landlordPortalAuth } = store.getState();
+          shouldLock(!!auth.token || !!landlordPortalAuth.token).then(setLocked);
+        }
       }
     });
     return () => sub.remove();
-  }, [evaluate]);
+  }, []);
 
   useEffect(() => {
-    if (state !== 'locked') return;
+    if (!locked) return;
     Keyboard.dismiss();
     tryUnlock();
-  }, [state, tryUnlock]);
+  }, [locked, tryUnlock]);
 
   const lockScreen = (
       <View style={lockStyles.wrap}>
-        <View style={lockStyles.iconCircle}>
-          <Ionicons name="lock-closed" size={28} color={Colors.primary} />
+        <Image source={require('../assets/splash-mark.png')} style={lockStyles.mark} fadeDuration={0} />
+        <View style={lockStyles.foot}>
+          <Text style={lockStyles.title}>Milik is locked</Text>
+          <TouchableOpacity style={lockStyles.btn} onPress={tryUnlock} activeOpacity={0.85} accessibilityRole="button">
+            <Ionicons name="finger-print-outline" size={18} color={Colors.white} />
+            <Text style={lockStyles.btnText}>Unlock</Text>
+          </TouchableOpacity>
         </View>
-        <Text style={lockStyles.title}>Milik is locked</Text>
-        <Text style={lockStyles.sub}>Verify to continue</Text>
-        <TouchableOpacity style={lockStyles.btn} onPress={tryUnlock} activeOpacity={0.85}>
-          <Ionicons name="finger-print-outline" size={18} color={Colors.white} />
-          <Text style={lockStyles.btnText}>Unlock</Text>
-        </TouchableOpacity>
       </View>
   );
 
   return (
     <View style={{ flex: 1 }}>
       {children}
-      {state !== 'unlocked' ? (
-        <View style={lockStyles.cover}>
-          {state === 'checking' ? <MilikLoader fullscreen /> : lockScreen}
-        </View>
-      ) : null}
+      {locked ? <View style={lockStyles.cover}>{lockScreen}</View> : null}
       {/* Also as a modal: covers any sheet that was open, and stops Back reaching the screens behind. */}
-      <Modal visible={state === 'locked'} animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => {}}>
+      <Modal visible={locked} animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => {}}>
         {lockScreen}
       </Modal>
     </View>
@@ -104,99 +92,76 @@ function BiometricGate({ children }: { children: React.ReactNode }) {
 }
 
 const lockStyles = StyleSheet.create({
-  cover: { ...StyleSheet.absoluteFill, zIndex: 100, elevation: 100, backgroundColor: Colors.background },
-  wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.background, gap: 6 },
-  iconCircle: {
-    width: 64, height: 64, borderRadius: 8, backgroundColor: Colors.primaryFaded,
-    alignItems: 'center', justifyContent: 'center', marginBottom: 8,
-  },
-  title: { fontSize: 18, fontWeight: '800', color: Colors.text },
-  sub:   { fontSize: 13, color: Colors.textMuted, marginBottom: 20 },
+  cover: { ...StyleSheet.absoluteFill, zIndex: 100, elevation: 100, backgroundColor: Colors.primary },
+  // Same logo, size and place as the opening screen (app.json), so a locked launch doesn't jump.
+  wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primary },
+  mark: { width: 120, height: 120 },
+  foot: { position: 'absolute', left: 24, right: 24, bottom: 72, alignItems: 'center', gap: 16 },
+  title: { fontSize: 15, fontWeight: '700', color: Colors.white },
   btn: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.primary, paddingHorizontal: 24, height: 46,
-    borderRadius: 4,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, alignSelf: 'stretch',
+    backgroundColor: Colors.accent, height: 46, borderRadius: 4,
   },
   btnText: { color: Colors.white, fontSize: 15, fontWeight: '700' },
 });
 
-function AuthRestorer() {
-  const dispatch = useDispatch();
+/** Takes the opening screen down once the right first screen is there: Home, sign-in, the portal or the lock. */
+function OpeningScreen({ locked }: { locked: boolean }) {
+  const signedIn = useSelector((s: RootState) => !!s.auth.token);
+  const segments = useSegments() as string[];
+  const ready    = locked || signedIn || (segments.length > 0 && segments[0] !== '(app)');
 
   useEffect(() => {
-    (async () => {
-      try {
-        const [token, userRaw, companyRaw] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN),
-          AsyncStorage.getItem(STORAGE_KEYS.USER),
-          AsyncStorage.getItem(STORAGE_KEYS.COMPANY),
-        ]);
+    if (!ready) return;
+    const frame = requestAnimationFrame(() => SplashScreen.hide());
+    return () => cancelAnimationFrame(frame);
+  }, [ready]);
 
-        if (token && userRaw && companyRaw) {
-          dispatch(setCredentials({
-            token,
-            user:    JSON.parse(userRaw),
-            company: JSON.parse(companyRaw),
-          }));
-          refreshAuthToken();
-          registerForPushNotificationsAsync();
-        } else {
-          dispatch(clearCredentials());
-        }
-      } catch {
-        dispatch(clearCredentials());
-      }
-    })();
-
-    // Hydrated in parallel, independently of the staff session above — a device can have
-    // either, both, or neither logged in at once.
-    (async () => {
-      try {
-        const [lpToken, lpLandlordRaw, lpCompanyRaw] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEYS.LANDLORD_PORTAL_TOKEN),
-          AsyncStorage.getItem(STORAGE_KEYS.LANDLORD_PORTAL_LANDLORD),
-          AsyncStorage.getItem(STORAGE_KEYS.LANDLORD_PORTAL_COMPANY),
-        ]);
-
-        if (lpToken && lpLandlordRaw) {
-          dispatch(setLandlordPortalCredentials({
-            token:    lpToken,
-            landlord: JSON.parse(lpLandlordRaw),
-            company:  lpCompanyRaw ? JSON.parse(lpCompanyRaw) : null,
-          }));
-        } else {
-          dispatch(clearLandlordPortalCredentials());
-        }
-      } catch {
-        dispatch(clearLandlordPortalCredentials());
-      }
-    })();
-
-    // Keeps an active user's session alive indefinitely — re-check whenever they bring
-    // the app back to the foreground, not just on a fresh launch (the common case for a
-    // mobile app is resuming from background, not relaunching from a killed state).
-    const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') refreshAuthToken();
-    });
-    return () => sub.remove();
+  // Never leave anyone looking at the logo if something above goes wrong.
+  useEffect(() => {
+    const t = setTimeout(() => SplashScreen.hide(), 5000);
+    return () => clearTimeout(t);
   }, []);
 
   return null;
 }
 
+/** Work that nobody is waiting to see, kept out of the way of the first screen. */
+function useAfterOpening(opened: boolean, onUpdateAvailable: (available: boolean) => void) {
+  useEffect(() => {
+    if (!opened) return;
+    const t = setTimeout(() => {
+      if (store.getState().auth.token) registerForPushNotificationsAsync();
+      else stopPushNotifications(); // finishes a sign-out whose request to the server didn't get through
+      isPlayStoreUpdateAvailable().then(onUpdateAvailable);
+    }, 2000);
+
+    // Keeps an active user's session alive indefinitely — re-check whenever they bring
+    // the app back to the foreground, not just on a fresh launch (the common case for a
+    // mobile app is resuming from background, not relaunching from a killed state).
+    refreshAuthToken();
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') refreshAuthToken();
+    });
+    return () => { clearTimeout(t); sub.remove(); };
+  }, [opened, onUpdateAvailable]);
+}
+
 export default function RootLayout() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [launch, setLaunch] = useState<Launch | null>(null);
 
-  useEffect(() => {
-    isPlayStoreUpdateAvailable().then(setUpdateAvailable);
-  }, []);
+  useEffect(() => { opening.then(setLaunch); }, []);
+  useAfterOpening(!!launch, setUpdateAvailable);
+
+  if (!launch) return null; // the opening screen is still up
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <Provider store={store}>
-        <AuthRestorer />
+        <OpeningScreen locked={launch.locked} />
         <StatusBar style="light" />
-        <BiometricGate>
+        <BiometricGate startLocked={launch.locked}>
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="(auth)" />
             <Stack.Screen name="(app)" />

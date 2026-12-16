@@ -6,6 +6,7 @@ import { useRouter, useLocalSearchParams, Stack } from 'expo-router';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../../../redux/store';
 import api from '../../../../services/api';
+import { getActivePropertyChoices } from '../../../../services/lookups';
 import {
   Screen, Section, TextField, FieldRow, FieldLabel, FormFooter, Button, theme,
 } from '../../../../components/milik';
@@ -149,10 +150,10 @@ export default function NewInvoiceScreen() {
   // Load properties
   useEffect(() => {
     setPropsLoading(true);
-    api.get('/properties', { params: { limit: 200, status: 'active' } })
-      .then(({ data }) =>
+    getActivePropertyChoices()
+      .then((rows) =>
         setProperties(
-          (Array.isArray(data?.data) ? data.data : []).map((p: any) => ({
+          rows.map((p: any) => ({
             _id: String(p._id), label: p.propertyName, sublabel: p.propertyCode,
           }))
         )

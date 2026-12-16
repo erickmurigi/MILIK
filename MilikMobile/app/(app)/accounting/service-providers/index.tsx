@@ -5,6 +5,7 @@ import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtKES } from '../../../../utils/pmsFormat';
@@ -44,7 +45,7 @@ export default function ServiceProvidersScreen() {
   }, [activeFilter, q]);
 
   const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Provider>(fetchPage, `${activeFilter}|${q}`);
+    usePagedList<Provider>(fetchPage, `${activeFilter}|${q}`, 'accounting/service-providers');
 
   const renderItem = useCallback(({ item }: { item: Provider }) => {
     const owed = item.outstanding > 0.009;
@@ -78,6 +79,7 @@ export default function ServiceProvidersScreen() {
           contentContainerStyle={listStyles.contentNoFab}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+          {...longList}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={

@@ -1,9 +1,9 @@
 // List-screen pieces: search bar, filter tabs, stat strip and the standard row.
 // A list is a flat white sheet of thin rows divided by hairlines (the mobile twin of the web
 // MilikTable) — not a stack of floating rounded cards.
-import { ReactNode, memo } from 'react';
+import { ReactNode, memo, startTransition, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { theme, tones, Tone } from '../../constants/theme';
 import { StatusPill } from './primitives';
 
@@ -15,22 +15,33 @@ type IconName = keyof typeof Ionicons.glyphMap;
 export function SearchBar({ value, onChangeText, placeholder = 'Search', right }: {
   value: string; onChangeText: (v: string) => void; placeholder?: string; right?: ReactNode;
 }) {
+  // The letters show at once; the screen behind (a whole list) catches up when the phone has a moment.
+  const [text, setText] = useState(value);
+  const sent = useRef(value);
+  useEffect(() => {
+    if (value !== sent.current) { sent.current = value; setText(value); } // cleared or set by the screen
+  }, [value]);
+  const type = (next: string) => {
+    sent.current = next;
+    setText(next);
+    startTransition(() => onChangeText(next));
+  };
   return (
     <View style={s.searchRow}>
       <View style={s.search}>
         <Ionicons name="search" size={16} color={color.textFaint} />
         <TextInput
           style={s.searchInput}
-          value={value}
-          onChangeText={onChangeText}
+          value={text}
+          onChangeText={type}
           placeholder={placeholder}
           placeholderTextColor={color.placeholder}
           returnKeyType="search"
           autoCorrect={false}
           clearButtonMode="never"
         />
-        {value ? (
-          <Pressable hitSlop={10} onPress={() => onChangeText('')} accessibilityLabel="Clear search">
+        {text ? (
+          <Pressable hitSlop={10} onPress={() => type('')} accessibilityLabel="Clear search">
             <Ionicons name="close-circle" size={17} color={color.textFaint} />
           </Pressable>
         ) : null}
@@ -175,6 +186,9 @@ export const ListRow = memo(function ListRow({
 });
 
 export const RowSeparator = () => <View style={s.sep} />;
+
+/** Spread on every endless FlatList: renders about four screens either way instead of ten. */
+export const longList = { initialNumToRender: 12, maxToRenderPerBatch: 12, windowSize: 9 } as const;
 
 /** Wraps a FlatList's rows in a white sheet with top/bottom hairlines. Use as contentContainerStyle helpers. */
 export const listStyles = StyleSheet.create({

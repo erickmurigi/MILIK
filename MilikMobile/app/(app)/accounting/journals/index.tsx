@@ -5,6 +5,7 @@ import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SearchBar, FilterTabs, Segmented, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
@@ -90,7 +91,7 @@ export default function JournalsScreen() {
   }, [statusFilter, period, q]);
 
   const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Journal>(fetchPage, `${statusFilter}|${period}|${q}`);
+    usePagedList<Journal>(fetchPage, `${statusFilter}|${period}|${q}`, 'accounting/journals');
 
   const renderItem = ({ item }: { item: Journal }) => {
     const sc = (item.status === 'draft' && item.approvalStatus && APPROVAL_CFG[item.approvalStatus])
@@ -123,6 +124,7 @@ export default function JournalsScreen() {
           ItemSeparatorComponent={RowSeparator}
           contentContainerStyle={listStyles.content}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+          {...longList}
           onEndReached={loadMore}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={

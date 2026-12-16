@@ -1,13 +1,14 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../services/api';
 import MilikLoader from '../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../components/ui/PmsStates';
 import {
   FilterTabs, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme, tones,
+  longList,
 } from '../../../components/milik';
 import type { Tone } from '../../../components/milik';
 import { apiError, fmtDate as fmtAbsDate } from '../../../utils/pmsFormat';
@@ -227,6 +228,7 @@ export default function NotificationsScreen() {
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={() => { load(1, 'refresh'); loadUnreadTotal(); }} tintColor={theme.color.primary} />
           }
+          {...longList}
           onEndReached={() => { if (!loadingMore && hasMore) load(page + 1, 'more'); }}
           ListHeaderComponent={error ? <ErrorBanner message={error} onRetry={() => load(1, 'refresh')} /> : null}
           onEndReachedThreshold={0.3}

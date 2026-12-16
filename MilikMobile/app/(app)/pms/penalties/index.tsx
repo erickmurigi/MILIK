@@ -3,8 +3,9 @@ import {
   View, Text, StyleSheet, FlatList, Pressable, ActivityIndicator, RefreshControl, Modal, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import api from '../../../../services/api';
+import { getPropertyChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { DateField } from '../../../../components/ui/DateField';
 import DropdownFilter from '../../../../components/ui/DropdownFilter';
@@ -12,6 +13,7 @@ import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, Section, KeyValue, FilterTabs, Segmented, ListRow, RowSeparator, StatusPill, ActionBar, Button, IconButton, Fab,
   EmptyState, ErrorState, LoadingFooter, listStyles, theme, tones,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { apiError, fmtDate, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
@@ -187,9 +189,9 @@ export default function PenaltiesScreen() {
   useEffect(() => { loadRules(); }, [loadRules]);
 
   useEffect(() => {
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) =>
-        setProperties((data.data ?? []).map((p: { _id: string; propertyName?: string }) => ({
+    getPropertyChoices()
+      .then((rows) =>
+        setProperties(rows.map((p: { _id: string; propertyName?: string }) => ({
           key: p._id, label: p.propertyName ?? '',
         })))
       )
@@ -211,7 +213,7 @@ export default function PenaltiesScreen() {
 
   const {
     items: batches, loading, refreshing, loadingMore, error, refresh, retry, loadMore,
-  } = usePagedList<Batch>(fetchBatchesPage, `${statusFilter}|${ruleFilterId}|${propFilterId}|${period}`);
+  } = usePagedList<Batch>(fetchBatchesPage, `${statusFilter}|${ruleFilterId}|${propFilterId}|${period}`, 'pms/penalties');
 
   const ruleOptions = useMemo(() => [{ key: '', label: 'All rules' }, ...rules.map(r => ({ key: r._id, label: r.ruleName }))], [rules]);
   const propertyOptions = useMemo(() => [{ key: '', label: 'All properties' }, ...properties], [properties]);
@@ -488,6 +490,7 @@ export default function PenaltiesScreen() {
             ItemSeparatorComponent={RowSeparator}
             contentContainerStyle={listStyles.content}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListHeaderComponent={

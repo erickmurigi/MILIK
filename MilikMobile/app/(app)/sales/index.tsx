@@ -1,6 +1,6 @@
 import { Children, Fragment, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../services/api';
 import MilikLoader from '../../../components/ui/MilikLoader';
@@ -66,19 +66,17 @@ export default function SalesDashboardScreen() {
     if (mode === 'initial') setLoading(true);
     if (mode === 'refresh') setRefreshing(true);
     // The dashboard is the page; receivables / overdue need the "reports" permission, so they may be refused on their own.
+    const main = api.get('/sale/reports/dashboard').then((res) => {
+      if (id === reqRef.current) { setDash(res.data ?? {}); setError(null); setLoading(false); }
+    });
     const [d, r, o] = await Promise.allSettled([
-      api.get('/sale/reports/dashboard'),
+      main,
       api.get('/sale/reports/receivables', { params: { limit: 1 } }),
       api.get('/sale/reports/overdue-installments', { params: { limit: 5 } }),
     ]);
     if (id !== reqRef.current) return;
 
-    if (d.status === 'fulfilled') {
-      setDash(d.value.data ?? {});
-      setError(null);
-    } else {
-      setError(saleError(d.reason, 'Could not load the sales dashboard.'));
-    }
+    if (d.status === 'rejected') setError(saleError(d.reason, 'Could not load the sales dashboard.'));
     setReceivable(r.status === 'fulfilled' && r.value.data?.totals
       ? { balance: n(r.value.data.totals.balance), overdue: n(r.value.data.totals.overdue), deals: n(r.value.data.totals.deals) }
       : null);

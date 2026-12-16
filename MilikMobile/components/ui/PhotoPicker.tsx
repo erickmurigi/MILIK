@@ -2,7 +2,7 @@ import { useState } from 'react';
 import {
   View, Text, Image, TouchableOpacity, StyleSheet, Alert, ActivityIndicator,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../../constants/colors';
 

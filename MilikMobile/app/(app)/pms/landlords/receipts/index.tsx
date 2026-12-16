@@ -6,6 +6,7 @@ import MilikLoader from '../../../../../components/ui/MilikLoader';
 import DropdownFilter from '../../../../../components/ui/DropdownFilter';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+  longList,
 } from '../../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../../hooks/usePagedList';
 import { fmtKES, fmtDate } from '../../../../../utils/pmsFormat';
@@ -57,7 +58,7 @@ export default function LandlordReceiptsScreen() {
   }, [q, statusTab, categoryTab, landlordParam]);
 
   const { items: results, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<LandlordReceiptRow>(fetchPage, `${q}|${statusTab}|${categoryTab}|${landlordParam ?? ''}`);
+    usePagedList<LandlordReceiptRow>(fetchPage, `${q}|${statusTab}|${categoryTab}|${landlordParam ?? ''}`, 'pms/landlords/receipts');
 
   const renderItem = ({ item }: { item: LandlordReceiptRow }) => {
     const sc = RECEIPT_STATUS_CFG[item.status] ?? RECEIPT_STATUS_CFG.draft;
@@ -101,6 +102,7 @@ export default function LandlordReceiptsScreen() {
             contentContainerStyle={listStyles.content}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

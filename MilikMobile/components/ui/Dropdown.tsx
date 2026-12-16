@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView,
   ActivityIndicator, StyleSheet,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Colors } from '../../constants/colors';
 
 export type DropdownItem = { _id: string; label: string; sublabel?: string };
@@ -23,6 +23,9 @@ type Props = {
   emptyText?: string;
   maxListHeight?: number;
 };
+
+/** Rows drawn at a time; scrolling near the end draws the next lot. Drawing hundreds at once froze the form. */
+const STEP = 40;
 
 export function Dropdown({
   label,
@@ -50,6 +53,9 @@ export function Dropdown({
         (i.sublabel ?? '').toLowerCase().includes(q),
     );
   }, [items, query]);
+
+  const [shown, setShown] = useState(STEP);
+  useEffect(() => { setShown(STEP); }, [query, open, items]);
 
   const handleSelect = (item: DropdownItem) => {
     setQuery('');
@@ -129,6 +135,10 @@ export function Dropdown({
             keyboardShouldPersistTaps="handled"
             nestedScrollEnabled
             showsVerticalScrollIndicator={false}
+            scrollEventThrottle={100}
+            onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+              if (shown < filtered.length && contentOffset.y + layoutMeasurement.height > contentSize.height - 400) setShown(shown + STEP);
+            }}
           >
             {loading ? (
               <View style={styles.centerMsg}>
@@ -139,7 +149,7 @@ export function Dropdown({
                 <Text style={styles.emptyText}>{emptyText}</Text>
               </View>
             ) : (
-              filtered.map((item, idx) => {
+              filtered.slice(0, shown).map((item, idx) => {
                 const active = selectedId === item._id;
                 return (
                   <TouchableOpacity

@@ -6,6 +6,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
@@ -43,7 +44,7 @@ export default function OffersScreen() {
   }, [q, statusTab]);
 
   const { items: results, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<OfferRow>(fetchPage, `${q}|${statusTab}`);
+    usePagedList<OfferRow>(fetchPage, `${q}|${statusTab}`, 'sales/offers');
 
   const renderItem = useCallback(({ item }: { item: OfferRow }) => {
     const sc = OFFER_STATUS_STYLE[item.status] ?? OFFER_STATUS_STYLE.pending;
@@ -80,6 +81,7 @@ export default function OffersScreen() {
             contentContainerStyle={listStyles.content}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={

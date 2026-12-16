@@ -33,10 +33,9 @@ import { createLandlordStandingOrder, runLandlordStandingOrder } from "../contro
 import { payLandlord } from "../controllers/propertyController/landlordPaymentController.js";
 import { chargeVoucherToLandlord, createPaymentVoucher, updatePaymentVoucherStatus } from "../controllers/propertyController/paymentVoucher.js";
 import { closeStatement, reverseStatement } from "../controllers/propertyController/processedStatements.js";
-import { createPayment, reversePayment } from "../controllers/propertyController/rentPayment.js";
+import { createPayment, updatePaymentAllocations, reversePayment } from "../controllers/propertyController/rentPayment.js";
 import { approve, createDraft } from "../controllers/propertyController/statementController.js";
 import { createTenantInvoice, createTenantInvoiceNote } from "../controllers/propertyController/tenantInvoices.js";
-import { reallocatePayment } from "../controllers/adminController/statementAllocations.js";
 import RentPayment from "../models/RentPayment.js";
 import TenantInvoice from "../models/TenantInvoice.js";
 import { closeDoubleCountedBalances, findMissedLandlordMoney } from "./landlordPayableService.js";
@@ -457,7 +456,7 @@ describe("a property manager's books", { timeout: 180000 }, () => {
       await c.bill(charge, 10000, charge === "RENT_CHARGE" ? 1 : 2);
       const bill = await TenantInvoice.findOne({ business: c.company._id, category: charge }).sort({ createdAt: -1 }).lean();
       if (charge !== "RENT_CHARGE") await c.bill("RENT_CHARGE", 10000, 1);
-      await c.call(reallocatePayment, { paymentId: String(receipt._id), allocations: [{ invoiceId: String(bill._id), amount: 10000 }], reason: "Wrong bill" }, { headers: { "x-active-company-id": String(c.company._id) } });
+      await c.call(updatePaymentAllocations, { allocations: [{ invoiceId: String(bill._id), appliedAmount: 10000 }], reason: "Wrong bill", adminOverride: true }, { params: { id: String(receipt._id) } });
       return c;
     };
 

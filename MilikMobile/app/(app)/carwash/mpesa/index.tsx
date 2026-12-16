@@ -4,7 +4,7 @@ import {
   ActivityIndicator, RefreshControl, Modal, Alert, Platform, KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -13,6 +13,7 @@ import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   SearchBar, FilterTabs, StatStrip, StatusPill, Button, IconButton, EmptyState, ErrorState, LoadingFooter,
   RowSeparator, Screen, listStyles, theme, tones,
+  longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
@@ -422,6 +423,7 @@ export default function CarWashMpesaScreen() {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={list.loadMore}
             onEndReachedThreshold={0.3}
             ListHeaderComponent={list.error ? <ErrorBanner message={cwMessage(list.error)} onRetry={list.refresh} /> : null}

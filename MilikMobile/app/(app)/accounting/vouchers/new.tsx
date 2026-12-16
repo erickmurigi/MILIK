@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { getAccountChoices, getPropertyChoices, getServiceProviderChoices } from '../../../../services/lookups';
 import { DateField } from '../../../../components/ui/DateField';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import {
@@ -79,9 +80,9 @@ export default function NewVoucherScreen() {
 
   useEffect(() => {
     setPropertiesLoading(true);
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) => {
-        const rows: DropdownItem[] = (data.data ?? []).map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode }));
+    getPropertyChoices()
+      .then((choices) => {
+        const rows: DropdownItem[] = choices.map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode }));
         setProperties(rows);
         if (params.property) {
           const match = rows.find(r => r._id === params.property);
@@ -93,9 +94,9 @@ export default function NewVoucherScreen() {
 
     // Service Providers lives behind the Accounts module — degrade to free-text payee if it's
     // not reachable (same pattern as the mobile maintenance vendor picker).
-    api.get('/service-providers', { params: { active: 'true', limit: 200 } })
-      .then(({ data }) => {
-        const rows: DropdownItem[] = (data.data ?? []).map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category }));
+    getServiceProviderChoices()
+      .then((choices) => {
+        const rows: DropdownItem[] = choices.map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category }));
         setProviders(rows);
         if (params.serviceProvider) {
           const match = rows.find(r => r._id === params.serviceProvider);
@@ -106,11 +107,9 @@ export default function NewVoucherScreen() {
       .finally(() => setProvidersLoading(false));
 
     setAccountsLoading(true);
-    api.get('/chart-of-accounts', { params: { limit: 500 } })
-      .then(({ data }) => {
-        const raw = data?.data ?? data;
-        const rows = Array.isArray(raw) ? raw : (raw?.accounts ?? []);
-        setAccounts(rows.map((a: any) => ({ _id: a._id, label: a.name, sublabel: a.code })));
+    getAccountChoices()
+      .then((choices) => {
+        setAccounts(choices.map((a: any) => ({ _id: a._id, label: a.name, sublabel: a.code })));
       })
       .catch((err) => Alert.alert('Could not load chart of accounts', apiError(err, 'Failed to load accounts.')))
       .finally(() => setAccountsLoading(false));

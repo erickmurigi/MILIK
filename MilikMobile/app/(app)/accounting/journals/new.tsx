@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { View, Text, ScrollView, Alert, KeyboardAvoidingView, Platform, Pressable, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { getAccountChoices } from '../../../../services/lookups';
 import { DateField } from '../../../../components/ui/DateField';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import {
@@ -36,11 +37,9 @@ export default function NewJournalScreen() {
 
   useEffect(() => {
     setAcctLoading(true);
-    api.get('/chart-of-accounts', { params: { limit: 500 } })
-      .then(res => {
-        const raw = res.data?.data ?? res.data;
-        const rows = Array.isArray(raw) ? raw : (raw?.accounts ?? []);
-        setAccounts(rows.map((a: any) => ({ _id: a._id, label: a.name, sublabel: a.code })));
+    getAccountChoices()
+      .then((choices) => {
+        setAccounts(choices.map((a: any) => ({ _id: a._id, label: a.name, sublabel: a.code })));
       })
       .catch(() => {})
       .finally(() => setAcctLoading(false));

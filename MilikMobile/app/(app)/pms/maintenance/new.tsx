@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { getPropertyChoices, getServiceProviderChoices } from '../../../../services/lookups';
 import {
   Screen, Section, TextField, FieldRow, FormFooter, Button, Notice, theme,
 } from '../../../../components/milik';
@@ -79,16 +80,16 @@ export default function NewMaintenanceScreen() {
   // Load properties on mount (the server's default page size is 10, so ask for more)
   useEffect(() => {
     setPropsLoading(true);
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) =>
-        setProperties((data.data ?? []).map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode })))
+    getPropertyChoices()
+      .then((rows) =>
+        setProperties(rows.map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode })))
       )
       .catch((err) => Alert.alert('Not loaded', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropsLoading(false));
 
-    api.get('/service-providers', { params: { active: 'true', limit: 200 } })
-      .then(({ data }) =>
-        setProviders((data.data ?? []).map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category })))
+    getServiceProviderChoices()
+      .then((rows) =>
+        setProviders(rows.map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category })))
       )
       .catch(() => { setProvidersAvailable(false); setVendorFreeText(true); })
       .finally(() => setProvidersLoading(false));

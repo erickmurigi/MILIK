@@ -1,6 +1,6 @@
 import { ReactNode, Children, Fragment } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { theme, tones, Tone } from '../../constants/theme';
 import { RowSeparator } from './list';
 

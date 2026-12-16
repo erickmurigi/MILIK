@@ -1,21 +1,27 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  Pressable, StatusBar,
+  Pressable, RefreshControl, StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../../redux/store';
 import { theme } from '../../../constants/theme';
 import api from '../../../services/api';
-import { CompanyLogo } from '../../../components/milik';
+import { CompanyLogo, KeyValue, Section, StatStrip } from '../../../components/milik';
+import type { Tone } from '../../../components/milik';
+import { savedSince } from '../../../services/memory';
+import { HomeFigures, HomeSnapshot, lastHomeFigures, loadHomeFigures } from '../../../services/homeFigures';
+import { fmtNumber } from '../../../utils/pmsFormat';
+import { fmtTime } from '../../../utils/carwash';
+
+const REFRESH_AFTER_MS = 60_000;
 
 type Module = {
   key:      string;
   label:    string;
-  subtitle: string;
   icon:     string;
   route:    string;
   // optional: which companyModules value enables this
@@ -26,7 +32,6 @@ const ALL_MODULES: Module[] = [
   {
     key:       'pms',
     label:     'Property Management',
-    subtitle:  'Tenants · Invoices · Maintenance',
     icon:      'business-outline',
     route:     '/pms',
     moduleKey: 'propertyManagement',
@@ -34,7 +39,6 @@ const ALL_MODULES: Module[] = [
   {
     key:       'carwash',
     label:     'Car Wash',
-    subtitle:  'Jobs · Payments · Queue',
     icon:      'car-outline',
     route:     '/carwash',
     moduleKey: 'carwash',
@@ -42,7 +46,6 @@ const ALL_MODULES: Module[] = [
   {
     key:       'accounting',
     label:     'Accounting',
-    subtitle:  'Journals · Vouchers · Reports',
     icon:      'calculator-outline',
     route:     '/accounting',
     moduleKey: 'accounts',
@@ -50,7 +53,6 @@ const ALL_MODULES: Module[] = [
   {
     key:       'sales',
     label:     'Property Sales',
-    subtitle:  'Leads · Deals · Payments',
     icon:      'home-outline',
     route:     '/sales',
     moduleKey: 'propertySale',
@@ -58,7 +60,6 @@ const ALL_MODULES: Module[] = [
   {
     key:       'hr',
     label:     'Human Resources',
-    subtitle:  'Employees · Leave · Attendance',
     icon:      'people-circle-outline',
     route:     '/hr',
     moduleKey: 'hr',
@@ -66,17 +67,58 @@ const ALL_MODULES: Module[] = [
   {
     key:       'inventory',
     label:     'Inventory',
-    subtitle:  'Products · Stock · POS',
     icon:      'cube-outline',
     route:     '/inventory',
     moduleKey: 'inventory',
   },
 ];
 
+type Stat = { label: string; value: string; tone?: Tone };
+type Job  = { label: string; count: number; tone: Tone; to: string };
+
+const kes = (n: number) => `KES ${fmtNumber(n, 0)}`;
+const thisMonth = () => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][new Date().getMonth()];
+
+// Modules with figures to show. A figure this user may not see is undefined and is left out.
+const MODULE_STATS: Record<string, (f: HomeFigures) => (Stat | null)[]> = {
+  propertyManagement: ({ pms }) => [
+    pms?.collected !== undefined ? { label: `Collected in ${thisMonth()}`, value: kes(pms.collected) } : null,
+    pms?.arrears   !== undefined ? { label: 'Arrears', value: kes(pms.arrears), tone: pms.arrears > 0 ? 'danger' : undefined } : null,
+    // beside the two money figures there is only room for one more when they are hidden
+    pms?.occupancy !== undefined && pms.collected === undefined
+      ? { label: 'Occupancy', value: `${Math.min(100, Math.round(pms.occupancy))}%` } : null,
+  ],
+  carwash: ({ wash }) => [
+    wash?.revenue !== undefined ? { label: 'Takings today', value: kes(wash.revenue) } : null,
+    wash?.jobs    !== undefined ? { label: 'Jobs today', value: fmtNumber(wash.jobs) } : null,
+  ],
+  propertySale: ({ sales }) => [
+    sales?.listings !== undefined ? { label: 'Available to sell', value: fmtNumber(sales.listings) } : null,
+    sales?.deals    !== undefined ? { label: 'Active deals', value: fmtNumber(sales.deals) } : null,
+  ],
+};
+
+const waitingJobs = (f: HomeFigures): Job[] => ([
+  { label: 'M-Pesa payments to match',        count: f.pmsMpesa?.unmatched, tone: 'warning', to: '/pms/mpesa' },
+  { label: 'Car wash M-Pesa to match',        count: f.washMpesa?.unmatched, tone: 'warning', to: '/carwash/mpesa' },
+  { label: 'Overdue invoices',                count: f.pms?.overdue,        tone: 'danger',  to: '/pms/invoices?status=Issued' },
+  { label: 'Maintenance requests pending',   count: f.pms?.repairs,        tone: 'danger',  to: '/pms/maintenance' },
+  { label: 'Sales follow-ups overdue',        count: f.sales?.followUps,    tone: 'danger',  to: '/sales/leads?overdue=1' },
+] as (Omit<Job, 'count'> & { count?: number })[]).filter((job): job is Job => !!job.count && job.count > 0);
+
 export default function ModulesHomeScreen() {
   const router  = useRouter();
   const { user, company } = useSelector((s: RootState) => s.auth);
   const [unread, setUnread] = useState(0);
+
+  const visibleModules = useMemo(() => {
+    const enabled: string[] = company?.modules
+      ? Object.entries(company.modules).filter(([, v]) => v).map(([k]) => k)
+      : [];
+    return enabled.length === 0
+      ? ALL_MODULES
+      : ALL_MODULES.filter((m) => !m.moduleKey || enabled.includes(m.moduleKey));
+  }, [company?.modules]);
 
   // Real unread count for the bell (the dot used to be always on).
   useFocusEffect(
@@ -89,14 +131,41 @@ export default function ModulesHomeScreen() {
     }, []),
   );
 
-  const visibleModules = useMemo(() => {
-    const enabled: string[] = company?.modules
-      ? Object.entries(company.modules).filter(([, v]) => v).map(([k]) => k)
-      : [];
-    return enabled.length === 0
-      ? ALL_MODULES
-      : ALL_MODULES.filter((m) => !m.moduleKey || enabled.includes(m.moduleKey));
-  }, [company?.modules]);
+  // The last figures show at once; fresh ones replace them as they arrive.
+  const [snapshot,   setSnapshot]   = useState<HomeSnapshot | null>(lastHomeFigures);
+  const [loading,    setLoading]    = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [offline,    setOffline]    = useState(false);
+  const run = useRef(0);
+
+  const companyId = company?._id ?? company?.id;
+  const moduleKeys = useMemo(() => visibleModules.map((m) => m.moduleKey ?? ''), [visibleModules]);
+
+  const load = useCallback(async () => {
+    const id = ++run.current;
+    setLoading(true);
+    const ok = await loadHomeFigures(moduleKeys, (next) => { if (id === run.current) setSnapshot(next); });
+    if (id !== run.current) return;
+    setOffline(!ok);
+    setLoading(false);
+    setRefreshing(false);
+  }, [moduleKeys]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const last = lastHomeFigures(); // nothing after switching company, so the other one's figures go
+      setSnapshot(last);
+      if (!last || Date.now() - last.at > REFRESH_AFTER_MS || savedSince(last.at)) load();
+    }, [load, companyId]),
+  );
+
+  const figures = snapshot?.figures ?? {};
+  const firstLoad = loading && !snapshot;
+  const cards = visibleModules
+    .filter((m) => m.moduleKey && MODULE_STATS[m.moduleKey])
+    .map((m) => ({ ...m, stats: MODULE_STATS[m.moduleKey as string](figures).filter((s): s is Stat => !!s) }))
+    .filter((m) => m.stats.length > 0);
+  const waiting = waitingJobs(figures);
 
   const greeting = () => {
     const h = new Date().getHours();
@@ -132,7 +201,44 @@ export default function ModulesHomeScreen() {
         </View>
       </SafeAreaView>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={theme.color.primary} />
+        }
+      >
+        {offline ? (
+          <Text style={styles.offline}>
+            {snapshot ? `No connection. Figures from ${fmtTime(new Date(snapshot.at).toISOString())}.` : 'No connection. Pull down to try again.'}
+          </Text>
+        ) : null}
+
+        {firstLoad ? <View style={styles.placeholder} /> : null}
+        {cards.map((m) => (
+          <Pressable key={m.key} onPress={() => router.push(m.route as any)} accessibilityRole="button" accessibilityLabel={`Open ${m.label}`}>
+            <Section title={m.label} padded={false} right={<Ionicons name="chevron-forward" size={14} color={theme.color.textFaint} />}>
+              <StatStrip items={m.stats} />
+            </Section>
+          </Pressable>
+        ))}
+
+        {waiting.length > 0 ? (
+          <Section title="Needs attention">
+            {waiting.map((job, i) => (
+              <KeyValue
+                key={job.to}
+                label={job.label}
+                value={fmtNumber(job.count)}
+                tone={job.tone}
+                strong
+                last={i === waiting.length - 1}
+                onPress={() => router.push(job.to as any)}
+              />
+            ))}
+          </Section>
+        ) : null}
+
         <Text style={styles.sectionLabel}>Your modules</Text>
         <View style={styles.grid}>
           {visibleModules.map((mod) => (
@@ -144,14 +250,9 @@ export default function ModulesHomeScreen() {
               accessibilityLabel={mod.label}
             >
               <View style={styles.tileIcon}>
-                <Ionicons name={mod.icon as any} size={21} color="#fff" />
+                <Ionicons name={mod.icon as any} size={18} color="#fff" />
               </View>
               <Text style={styles.tileLabel} numberOfLines={2}>{mod.label}</Text>
-              <Text style={styles.tileSub} numberOfLines={2}>{mod.subtitle}</Text>
-              <View style={styles.tileFoot}>
-                <Text style={styles.tileOpen}>Open</Text>
-                <Ionicons name="arrow-forward" size={13} color={theme.color.accent} />
-              </View>
             </Pressable>
           ))}
         </View>
@@ -172,18 +273,17 @@ const styles = StyleSheet.create({
   badge:    { position: 'absolute', top: 3, right: 1, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: radius.sm, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: color.primary },
   badgeTxt: { fontSize: 9.5, fontWeight: '800', color: '#fff' },
 
-  scroll:       { padding: space.lg, paddingBottom: 40 },
-  sectionLabel: { ...theme.type.overline, marginBottom: space.md, marginTop: space.xs },
+  scroll:       { padding: space.lg, paddingBottom: 40, gap: space.md },
+  offline:      { ...theme.type.small, textAlign: 'center' },
+  placeholder:  { height: 92, borderRadius: radius.md, backgroundColor: color.border, opacity: 0.5 },
+  sectionLabel: { ...theme.type.overline, marginTop: space.xs },
   grid:         { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: space.md },
   tile: {
-    width: '48%', minHeight: 150, padding: space.lg, gap: 4,
-    backgroundColor: color.surface, borderRadius: radius.lg,
+    width: '48.5%', minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: space.md, paddingVertical: 10,
+    backgroundColor: color.surface, borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth, borderColor: color.border,
   },
   tilePressed: { backgroundColor: color.pressed, borderColor: '#C9DDD3' },
-  tileIcon:  { width: 40, height: 40, borderRadius: radius.md, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', marginBottom: space.sm },
-  tileLabel: { fontSize: 15, fontWeight: '700', color: color.text, lineHeight: 20 },
-  tileSub:   { fontSize: 11.5, color: color.textMuted, lineHeight: 16 },
-  tileFoot:  { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 'auto', paddingTop: space.sm },
-  tileOpen:  { fontSize: 12, fontWeight: '700', color: color.accent },
+  tileIcon:  { width: 34, height: 34, borderRadius: radius.sm, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center' },
+  tileLabel: { flex: 1, fontSize: 13.5, fontWeight: '700', color: color.text, lineHeight: 18 },
 });

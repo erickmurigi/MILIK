@@ -6,6 +6,7 @@ import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { fmtKES } from '../../../../utils/pmsFormat';
@@ -70,6 +71,7 @@ function AllProducts({ search, active, onOpen }: { search: string; active: Activ
         ItemSeparatorComponent={RowSeparator}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
+        {...longList}
         onEndReached={list.loadMore}
         onEndReachedThreshold={0.4}
         ListHeaderComponent={list.items.length ? <Text style={styles.count}>{list.total} product{list.total !== 1 ? 's' : ''}</Text> : null}

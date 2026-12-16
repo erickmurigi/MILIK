@@ -1063,6 +1063,7 @@ const buildDebitNoteAllocationSnapshots = (notes = []) =>
       return {
         _id: note?._id,
         tenant: note?.tenant,
+        unit: note?.unit || null,
         amount: round2(Math.abs(Number(note?.amount || 0))),
         invoiceNumber: noteNumber,
         category: note?.category || "DEBIT_NOTE",
@@ -1687,6 +1688,7 @@ const TENANT_SNAPSHOT_RECEIPT_FIELDS = [
 const TENANT_SNAPSHOT_NOTE_FIELDS = [
   "_id",
   "tenant",
+  "unit",
   "sourceInvoice",
   "lines",
   "noteNumber",

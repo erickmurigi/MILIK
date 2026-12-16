@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { View, StyleSheet, ScrollView, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
+import { getPropertyChoices, getServiceProviderChoices } from '../../../../services/lookups';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import {
   Screen, Section, TextField, FieldLabel, Segmented, FormFooter, Button, formStyles, theme,
@@ -39,13 +40,13 @@ export default function NewRequisitionScreen() {
 
   useEffect(() => {
     setPropertiesLoading(true);
-    api.get('/properties', { params: { limit: 500 } })
-      .then(({ data }) => setProperties((data.data ?? []).map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode }))))
+    getPropertyChoices()
+      .then((rows) => setProperties(rows.map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode }))))
       .catch((err) => Alert.alert('Could not load properties', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropertiesLoading(false));
 
-    api.get('/service-providers', { params: { active: 'true', limit: 200 } })
-      .then(({ data }) => setProviders((data.data ?? []).map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category }))))
+    getServiceProviderChoices()
+      .then((rows) => setProviders(rows.map((p: any) => ({ _id: p._id, label: p.name, sublabel: p.category }))))
       .catch(() => setProvidersAvailable(false))
       .finally(() => setProvidersLoading(false));
   }, []);

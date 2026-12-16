@@ -5,6 +5,7 @@ import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
 import {
   Screen, StatStrip, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  longList,
 } from '../../../../../components/milik';
 import { usePagedList, Page } from '../../../../../hooks/usePagedList';
 import { fmtKES } from '../../../../../utils/pmsFormat';
@@ -41,7 +42,7 @@ export default function LandlordAdvancementsScreen() {
   }, [landlordParam]);
 
   const { items, loading, refreshing, loadingMore, error, refresh, retry, loadMore } =
-    usePagedList<Advancement>(fetchPage, `${landlordParam ?? ''}`);
+    usePagedList<Advancement>(fetchPage, `${landlordParam ?? ''}`, 'pms/landlords/advancements');
 
   const totalOutstanding = useMemo(
     () => items.reduce((sum, a) => sum + (a.advanceType === 'future_recoverable' ? Number(a.balanceOutstanding || 0) : 0), 0),
@@ -88,6 +89,7 @@ export default function LandlordAdvancementsScreen() {
             ItemSeparatorComponent={RowSeparator}
             contentContainerStyle={listStyles.contentNoFab}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
+            {...longList}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListEmptyComponent={
