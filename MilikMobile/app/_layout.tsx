@@ -8,10 +8,11 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Provider, useSelector } from 'react-redux';
 import { store, RootState } from '../redux/store';
 import { Colors } from '../constants/colors';
-import { refreshAuthToken } from '../services/api';
+import { refreshSession } from '../services/api';
 import { openSession, shouldLock, Launch } from '../services/launch';
 import { registerForPushNotificationsAsync } from '../services/pushNotifications';
 import { stopPushNotifications } from '../services/pushSignOut';
+import { setAppLocked } from '../utils/appLock';
 import { authenticateWithBiometrics } from '../utils/biometricLock';
 
 // The opening screen stays up while the saved session is read, so the first thing anyone sees is the
@@ -57,6 +58,8 @@ function BiometricGate({ startLocked, children }: { startLocked: boolean; childr
     });
     return () => sub.remove();
   }, []);
+
+  useEffect(() => { setAppLocked(locked); }, [locked]);
 
   useEffect(() => {
     if (!locked) return;
@@ -136,9 +139,9 @@ function useAfterOpening(opened: boolean) {
     // Keeps an active user's session alive indefinitely — re-check whenever they bring
     // the app back to the foreground, not just on a fresh launch (the common case for a
     // mobile app is resuming from background, not relaunching from a killed state).
-    refreshAuthToken();
+    refreshSession();
     const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') refreshAuthToken();
+      if (nextState === 'active') refreshSession();
     });
     return () => { clearTimeout(t); sub.remove(); };
   }, [opened]);

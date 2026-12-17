@@ -249,7 +249,10 @@ const LicenceNotice = ({ licence }) => {
     const amount = Number(licence.overdueAmount || 0).toLocaleString("en-KE", { maximumFractionDigits: 2 });
     return (
       <div className="border-t border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-800">
-        Your Milik subscription payment of KES {amount} is overdue.{when ? ` Access will be suspended on ${when}` : " Access will be suspended soon"} unless it is paid.
+        {/* no date = a perpetual licence late on support fees, which is never suspended */}
+        {when
+          ? `Your Milik subscription payment of KES ${amount} is overdue. Access will be suspended on ${when} unless it is paid.`
+          : `Your Milik support payment of KES ${amount} is overdue.`}
       </div>
     );
   }

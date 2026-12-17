@@ -1,6 +1,7 @@
 // The tenant statement as a printable A4 page: the same rows, opening balance and totals the
 // statement screen shows for the chosen period. Rendered to PDF on the phone (utils/pdfActions).
 import { fmtMoney, fmtDate } from './pmsFormat';
+import { MILIK_STAMP_LOGO } from './milikStampLogo';
 
 export type StatementLine = {
   date: Date;
@@ -78,7 +79,11 @@ export const buildTenantStatementHtml = (d: StatementDoc): string => {
   .sum { margin-top: 12px; margin-left: auto; width: 55%; border: 1px solid #D9E1DC; }
   .sum div { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid #D9E1DC; }
   .sum div:last-child { border-bottom: 0; background: #0B3B2E; color: #fff; font-weight: 700; font-size: 12px; }
-  .foot { margin-top: 18px; color: #4B5D55; font-size: 9.5px; text-align: center; }
+  .foot { margin-top: 18px; padding-top: 8px; border-top: 1px solid #D9E1DC; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; color: #4B5D55; font-size: 9.5px; page-break-inside: avoid; }
+  /* The same "Powered by Milik" stamp as every web and server printout (MilikApi/utils/printKitCore.js) */
+  .pb { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 5px 11px 6px; border: 1px solid #d5dfda; border-radius: 8px; background: #fff; flex: none; }
+  .pb span { font-size: 6.5px; letter-spacing: .22em; text-transform: uppercase; color: #64748b; line-height: 1; }
+  .pb img { height: 17px; width: auto; display: block; }
 </style></head><body>
   <div class="top">
     <div class="co">${d.logoUrl ? `<img src="${esc(d.logoUrl)}" />` : ''}<b>${esc(d.companyName)}</b></div>
@@ -99,6 +104,9 @@ export const buildTenantStatementHtml = (d: StatementDoc): string => {
     <div><span>Received</span><span>KES ${fmtMoney(d.totalPaid)}</span></div>
     <div><span>Balance${d.closing > 0.009 ? ' owing' : d.closing < -0.009 ? ' in credit' : ''}</span><span>KES ${bal(d.closing)}</span></div>
   </div>
-  <p class="foot">DR = amount owed by the tenant · CR = tenant in credit · Generated ${esc(fmtDate(new Date()))}</p>
+  <div class="foot">
+    <span>DR = amount owed by the tenant · CR = tenant in credit · Generated ${esc(fmtDate(new Date()))}</span>
+    <div class="pb"><span>Powered by</span><img src="${MILIK_STAMP_LOGO}" alt="Milik" /></div>
+  </div>
 </body></html>`;
 };

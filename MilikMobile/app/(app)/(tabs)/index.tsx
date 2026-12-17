@@ -13,6 +13,7 @@ import api from '../../../services/api';
 import { CompanyLogo, KeyValue, Section, StatStrip } from '../../../components/milik';
 import type { Tone } from '../../../components/milik';
 import UpdateBanner from '../../../components/ui/UpdateBanner';
+import LicenceNotice from '../../../components/ui/LicenceNotice';
 import { savedSince } from '../../../services/memory';
 import { HomeFigures, HomeSnapshot, lastHomeFigures, loadHomeFigures } from '../../../services/homeFigures';
 import { fmtNumber } from '../../../utils/pmsFormat';
@@ -210,6 +211,7 @@ export default function ModulesHomeScreen() {
         }
       >
         <UpdateBanner />
+        <LicenceNotice licence={company?.licence} />
         {offline ? (
           <Text style={styles.offline}>
             {snapshot ? `No connection. Figures from ${fmtTime(new Date(snapshot.at).toISOString())}.` : 'No connection. Pull down to try again.'}

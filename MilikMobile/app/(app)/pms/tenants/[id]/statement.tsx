@@ -8,7 +8,8 @@ import {
   Screen, Segmented, StatStrip, Section, KeyValue, Button, ErrorState, theme, tones,
 } from '../../../../../components/milik';
 import { fmtMoney, fmtDate, apiError } from '../../../../../utils/pmsFormat';
-import { fmtDayMonth, INVOICE_CATEGORY_LABEL } from '../../../../../utils/pmsBilling';
+import { fmtDayMonth } from '../../../../../utils/pmsBilling';
+import { invoiceNarration, noteNarration, type NarrationMeta } from '../../../../../utils/invoiceNarration';
 import { shareHtmlPdf, printHtml } from '../../../../../utils/pdfActions';
 import { buildTenantStatementHtml } from '../../../../../utils/tenantStatementHtml';
 import { companyLogoUri } from '../../../../../utils/companyLogo';
@@ -28,7 +29,7 @@ type RawInvoice = {
   dueDate?:       string;
   createdAt?:     string;
   status?:        string;
-  metadata?:      { billItemLabel?: string } | null;
+  metadata?:      NarrationMeta;
 };
 
 type RawNote = {
@@ -41,6 +42,9 @@ type RawNote = {
   createdAt?:  string;
   status?:     string;
   description?: string;
+  sourceInvoiceNumber?: string;
+  lines?:      { description?: string }[];
+  metadata?:   NarrationMeta;
 };
 
 type RawPayment = {
@@ -88,23 +92,10 @@ const cutoffDate = (p: Period): Date | null => {
   return d;
 };
 
-const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
 const fmtAmt = (n: number): string => (n > 0.009 ? fmtMoney(n) : '—');
 const fmtBal = (n: number): string => fmtMoney(Math.abs(n));
 
 const TYPE_RANK: Record<EntryType, number> = { invoice: 0, debit_note: 1, credit_note: 2, payment: 3 };
-
-// Same narration style as the web statement: "Rent Charge – September 2026".
-const describeInvoice = (inv: RawInvoice, d: Date): string => {
-  const cat  = inv.category ?? '';
-  const base = inv.metadata?.billItemLabel
-    || (cat === 'RENT_CHARGE' ? 'Rent Charge'
-      : cat === 'UTILITY_CHARGE' ? 'Utility Charge'
-      : cat === 'DEPOSIT_CHARGE' ? 'Deposit Charge'
-      : INVOICE_CATEGORY_LABEL[cat] || 'Charge');
-  return `${base} – ${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
-};
 
 const dateOf = (...vals: (string | undefined)[]): Date => {
   for (const v of vals) {
@@ -163,7 +154,7 @@ export default function TenantStatementScreen() {
       all.push({
         id: inv._id, date: d, type: 'invoice',
         ref: inv.invoiceNumber || '',
-        description: describeInvoice(inv, d),
+        description: invoiceNarration(inv, d),
         debit: Number(inv.amount || 0), credit: 0,
       });
     }
@@ -176,7 +167,7 @@ export default function TenantStatementScreen() {
       all.push({
         id: n._id, date: dateOf(n.noteDate, n.createdAt), type: isCredit ? 'credit_note' : 'debit_note',
         ref: n.noteNumber || '',
-        description: n.description || (isCredit ? 'Credit Note' : 'Debit Note'),
+        description: noteNarration(n, isCredit),
         debit: isCredit ? 0 : amt, credit: isCredit ? amt : 0,
       });
     }

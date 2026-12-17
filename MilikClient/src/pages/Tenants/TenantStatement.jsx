@@ -15,9 +15,9 @@ import {
   formatStatementLongPeriod,
   cleanStatementPart,
   uniqueStatementParts,
-  extractUtilityNamesFromInvoice,
   getInvoiceCategoryLabel,
   buildInvoiceNarration,
+  buildNoteNarration,
 } from "../../utils/invoiceNarrationUtils";
 import { safeId } from "../../utils/idUtils";
 import { isActiveReceipt } from "../../utils/receiptUtils";
@@ -204,7 +204,9 @@ const round2 = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100
 const getReceiptAllocationRows = (payment) =>
   Array.isArray(payment?.allocations) ? payment.allocations : [];
 
-const getReceiptAllocationLabel = (row = {}) => {
+// bill: the invoice or note the row paid, when known — it names the charge ("Lease Fee", "Parking").
+const getReceiptAllocationLabel = (row = {}, bill = null) => {
+  const billItemLabel = row?.billItemLabel || bill?.metadata?.billItemLabel;
   const priority = String(row?.priorityGroup || "").toLowerCase();
   if (priority === "utility") {
     const utilityType = String(row?.utilityType || "").trim();
@@ -212,49 +214,11 @@ const getReceiptAllocationLabel = (row = {}) => {
   }
   if (priority === "deposit") return "Deposit";
   if (priority === "late_penalty") return "Late Penalty";
-  if (priority === "debit_note") return "Debit Note";
   if (priority === "rent") return "Rent";
-  return row?.category || "Other";
+  if (priority === "debit_note") return billItemLabel || "Debit Note";
+  return getInvoiceCategoryLabel({ category: row?.category || bill?.category, metadata: { ...(bill?.metadata || {}), billItemLabel } });
 };
 
-
-// Builds a human-readable description for a credit/debit note statement row.
-// Priority: specific utility name → category label → stored description → fallback.
-const buildNoteDescription = (note, isCredit) => {
-  const noteNum = note.noteNumber || note.invoiceNumber || "";
-  const category = String(note.category || "").toUpperCase();
-  const storedDesc = cleanStatementPart(note.description || "");
-  const sourceRef = note.sourceInvoiceNumber ? ` (against ${note.sourceInvoiceNumber})` : "";
-
-  if (category === "UTILITY_CHARGE") {
-    const utilityNames = extractUtilityNamesFromInvoice(note);
-    const utilityLabel = utilityNames.length > 0
-      ? uniqueStatementParts(utilityNames.map((u) => u.charAt(0).toUpperCase() + u.slice(1).toLowerCase())).slice(0, 2).join(" & ")
-      : "Utility";
-    const typeWord = isCredit ? "Credit" : "Charge";
-    return cleanStatementPart(`${utilityLabel} ${typeWord} – ${noteNum}${sourceRef}`);
-  }
-
-  if (category === "RENT_CHARGE") {
-    return cleanStatementPart(`${isCredit ? "Rent Credit" : "Rent Charge"} – ${noteNum}${sourceRef}`);
-  }
-
-  if (category === "DEPOSIT_CHARGE") {
-    return cleanStatementPart(`${isCredit ? "Deposit Refund" : "Deposit Charge"} – ${noteNum}${sourceRef}`);
-  }
-
-  if (category === "LATE_PENALTY_CHARGE") {
-    return cleanStatementPart(`${isCredit ? "Penalty Credit" : "Late Penalty"} – ${noteNum}${sourceRef}`);
-  }
-
-  // OTHER_CHARGE: use stored description if it's not just the generic "Debit/Credit Note DNXXXXX"
-  const isGenericDesc = /^(debit|credit)\s+note\s*/i.test(storedDesc);
-  if (storedDesc && !isGenericDesc) {
-    return cleanStatementPart(`${storedDesc}${noteNum ? ` – ${noteNum}` : ""}${sourceRef}`);
-  }
-
-  return cleanStatementPart(`${isCredit ? "Credit Note" : "Debit Note"} ${noteNum}${sourceRef}`);
-};
 
 const buildTenantStatementReceiptDescription = (payment = {}, invoiceMap = new Map()) => {
   const reference = cleanStatementPart(payment?.referenceNumber || "");
@@ -265,9 +229,9 @@ const buildTenantStatementReceiptDescription = (payment = {}, invoiceMap = new M
     const invoiceId = String(row?.invoice || row?.invoiceId || "");
     const invoice = invoiceMap.get(invoiceId) || null;
     const period = formatStatementLongPeriod(
-      invoice?.invoiceDate || invoice?.createdAt || row?.invoiceDate || payment?.paymentDate || payment?.createdAt
+      invoice?.invoiceDate || invoice?.noteDate || invoice?.createdAt || row?.invoiceDate || payment?.paymentDate || payment?.createdAt
     );
-    const rawLabel = cleanStatementPart(getReceiptAllocationLabel(row));
+    const rawLabel = cleanStatementPart(getReceiptAllocationLabel(row, invoice));
     const label = rawLabel.replace(/\s*·\s*/g, " ");
 
     if (label && period) {
@@ -300,8 +264,8 @@ const buildTenantStatementReceiptDetails = (payment = {}, invoiceMap = new Map()
   const lines = getReceiptAllocationRows(payment).map((row) => {
     const invoiceId = String(row?.invoice || row?.invoiceId || "");
     const invoice = invoiceMap.get(invoiceId) || null;
-    const period = formatStatementLongPeriod(invoice?.invoiceDate || invoice?.createdAt || row?.invoiceDate);
-    const label = cleanStatementPart(getReceiptAllocationLabel(row)).replace(/\s*·\s*/g, " ");
+    const period = formatStatementLongPeriod(invoice?.invoiceDate || invoice?.noteDate || invoice?.createdAt || row?.invoiceDate);
+    const label = cleanStatementPart(getReceiptAllocationLabel(row, invoice)).replace(/\s*·\s*/g, " ");
     return {
       label: [label, period].filter(Boolean).join(" · "),
       ref: row?.invoiceNumber || invoice?.invoiceNumber || invoice?.noteNumber || "",
@@ -651,7 +615,9 @@ const TenantStatement = () => {
     const transactions = [];
     let transactionId = 1;
 
-    const invoiceMap = new Map(validTenantInvoices.map((invoice) => [safeId(invoice), invoice]));
+    const invoiceMap = new Map(
+      [...tenantInvoiceNotes, ...validTenantInvoices].flatMap((doc) => billTargetIds(doc).map((id) => [id, doc]))
+    );
 
     validTenantInvoices.forEach((invoice) => {
       // invoice.unit may be a populated object {_id, unitNumber, name} from the API
@@ -687,7 +653,7 @@ const TenantStatement = () => {
         transactions.push({
           id: transactionId++,
           date: note.noteDate || note.invoiceDate || note.createdAt,
-          description: buildNoteDescription(note, isCredit),
+          description: buildNoteNarration(note, isCredit),
           type: isCredit ? "CREDIT_NOTE" : "DEBIT_NOTE",
           amount: isCredit ? -Math.abs(Number(note.amount || 0)) : Math.abs(Number(note.amount || 0)),
           transactionCode: note.noteNumber || note.invoiceNumber || `NT-${transactionId}`,
@@ -728,7 +694,7 @@ const TenantStatement = () => {
     });
     const { totalAllocatedReceipts, unappliedCredits } = activeTenantReceipts.reduce((acc, receipt) => {
       const summary = receipt?.allocationSummary || {};
-      const allocated = Number(summary?.rent || 0) + Number(summary?.utility || 0) + Number(summary?.deposit || 0) + Number(summary?.latePenalty || 0) + Number(summary?.debitNote || 0);
+      const allocated = Number(summary?.rent || 0) + Number(summary?.utility || 0) + Number(summary?.deposit || 0) + Number(summary?.latePenalty || 0) + Number(summary?.debitNote || 0) + Number(summary?.other || 0); // other = lease fees, parking and the like
       const absAllocated = Math.abs(allocated);
       acc.totalAllocatedReceipts += absAllocated;
       const direct = summary?.unapplied;

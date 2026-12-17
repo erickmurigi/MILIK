@@ -102,3 +102,46 @@ export const buildInvoiceNarration = (invoice = {}, unitLabel = "") => {
   const description = cleanStatementPart(period ? `${baseLabel} – ${period}` : baseLabel || "Charge");
   return unitLabel ? `${description} · ${unitLabel}` : description;
 };
+
+// What a note outside the fixed categories is for: the charge it was raised as ("Lease Fee",
+// "Parking"), plus whatever the user typed. "" when nothing was recorded.
+const getNoteChargeName = (note = {}) => {
+  const metadata = note?.metadata && typeof note.metadata === "object" ? note.metadata : {};
+  const isGeneric = (text) => !text || /^(debit|credit)\s+note\b/i.test(text);
+
+  const tagged = cleanStatementPart(getInvoiceCategoryLabel(note));
+  const isTagged = Boolean(cleanStatementPart(metadata.billItemLabel)) || tagged === "Lease Fee";
+  const typed = cleanStatementPart(note.description);
+  const lineNames = uniqueStatementParts(
+    (Array.isArray(note.lines) ? note.lines : []).map((line) => line?.description)
+  ).filter((text) => !isGeneric(text));
+
+  const detail = isGeneric(typed) ? lineNames.join(" + ") : typed;
+  if (!isTagged) return detail;
+  if (!detail || tagged.toLowerCase().includes(detail.toLowerCase())) return tagged;
+  if (tagged === "Other Charge" || detail.toLowerCase().includes(tagged.toLowerCase())) return detail;
+  return `${tagged} (${detail})`;
+};
+
+// Statement text for a debit / credit note: "Water Charge – DN00012", "Lease Fee – DN00020".
+// The mobile app mirrors this file in MilikMobile/utils/invoiceNarration.ts — change both together.
+export const buildNoteNarration = (note = {}, isCredit = false) => {
+  const noteNum = note.noteNumber || note.invoiceNumber || "";
+  const category = String(note.category || "").toUpperCase();
+  const tail = `${noteNum ? ` – ${noteNum}` : ""}${note.sourceInvoiceNumber ? ` (against ${note.sourceInvoiceNumber})` : ""}`;
+
+  if (category === "UTILITY_CHARGE") {
+    const utilityNames = uniqueStatementParts(
+      extractUtilityNamesFromInvoice(note).map((u) => u.charAt(0).toUpperCase() + u.slice(1).toLowerCase())
+    );
+    const utilityLabel = utilityNames.slice(0, 2).join(" & ") || "Utility";
+    return cleanStatementPart(`${utilityLabel} ${isCredit ? "Credit" : "Charge"}${tail}`);
+  }
+  if (category === "RENT_CHARGE") return cleanStatementPart(`${isCredit ? "Rent Credit" : "Rent Charge"}${tail}`);
+  if (category === "DEPOSIT_CHARGE") return cleanStatementPart(`${isCredit ? "Deposit Refund" : "Deposit Charge"}${tail}`);
+  if (category === "LATE_PENALTY_CHARGE") return cleanStatementPart(`${isCredit ? "Penalty Credit" : "Late Penalty"}${tail}`);
+
+  const chargeName = getNoteChargeName(note);
+  if (!chargeName) return cleanStatementPart(`${isCredit ? "Credit Note" : "Debit Note"}${tail}`);
+  return cleanStatementPart(`${chargeName}${isCredit && !/credit/i.test(chargeName) ? " Credit" : ""}${tail}`);
+};

@@ -157,6 +157,8 @@ const setCompanyMpesaConfigs = (company, configs = []) => {
   company.paymentIntegration = {
     ...currentIntegration,
     mpesaPaybills: sealSecrets(configs, MPESA_SECRET_FIELDS),
+    // the model rebuilds this single copy from the list; left in place, it restores a deleted last paybill
+    mpesaPaybill: {},
   };
 };
 
