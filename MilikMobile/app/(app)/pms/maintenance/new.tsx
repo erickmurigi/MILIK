@@ -1,7 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Switch, Pressable, Alert, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Switch, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { getPropertyChoices, getServiceProviderChoices } from '../../../../services/lookups';
@@ -14,6 +12,8 @@ import { DateField } from '../../../../components/ui/DateField';
 import PhotoPicker from '../../../../components/ui/PhotoPicker';
 import { apiError, cleanDecimal } from '../../../../utils/pmsFormat';
 import { uploadImages } from '../../../../utils/uploadImages';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms, currentTerms } from '../../../../utils/terms';
 
 type DropItem = { _id: string; label: string; sublabel?: string };
 type UnitOption = DropItem & { tenantId?: string; tenantName?: string };
@@ -34,6 +34,7 @@ const PRIORITIES = [
 ];
 
 export default function NewMaintenanceScreen() {
+  const T = useTerms();
   const router = useRouter();
 
   // Property dropdown
@@ -84,7 +85,7 @@ export default function NewMaintenanceScreen() {
       .then((rows) =>
         setProperties(rows.map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode })))
       )
-      .catch((err) => Alert.alert('Not loaded', apiError(err, 'Failed to load properties.')))
+      .catch((err) => milikAlert('Not loaded', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropsLoading(false));
 
     getServiceProviderChoices()
@@ -106,13 +107,13 @@ export default function NewMaintenanceScreen() {
         if (cancelled) return;
         setUnits((data.data ?? []).map((u: any) => ({
           _id:        u._id,
-          label:      `Unit ${u.unitNumber}`,
+          label:      `${currentTerms().unit} ${u.unitNumber}`,
           sublabel:   u.currentTenant?.name ?? 'Vacant',
           tenantId:   u.currentTenant?._id,
           tenantName: u.currentTenant?.name,
         })));
       })
-      .catch((err) => { if (!cancelled) Alert.alert('Not loaded', apiError(err, 'Failed to load units.')); })
+      .catch((err) => { if (!cancelled) milikAlert('Not loaded', apiError(err, 'Failed to load units.')); })
       .finally(() => { if (!cancelled) setUnitsLoading(false); });
     return () => { cancelled = true; };
   }, [selectedPropId]);
@@ -120,15 +121,15 @@ export default function NewMaintenanceScreen() {
   const handleSubmit = async () => {
     if (submittingRef.current) return;
     if (!selectedUnitId) {
-      Alert.alert('Required', 'Please select the property and unit the request is for.');
+      milikAlert('Required', 'Please select the property and unit the request is for.');
       return;
     }
     if (!title.trim()) {
-      Alert.alert('Required', 'Please enter a title for the maintenance request.');
+      milikAlert('Required', 'Please enter a title for the maintenance request.');
       return;
     }
     if (!description.trim()) {
-      Alert.alert('Required', 'Please describe the issue.');
+      milikAlert('Required', 'Please describe the issue.');
       return;
     }
     submittingRef.current = true;
@@ -150,12 +151,12 @@ export default function NewMaintenanceScreen() {
         try {
           await uploadImages(`/maintenances/${created._id}/images`, photos);
         } catch (uploadErr) {
-          Alert.alert('Request saved', apiError(uploadErr, 'Request was saved, but photos could not be uploaded.'));
+          milikAlert('Request saved', apiError(uploadErr, 'Request was saved, but photos could not be uploaded.'));
         }
       }
       router.back();
     } catch (err) {
-      Alert.alert('Not saved', apiError(err, 'Failed to submit request.'));
+      milikAlert('Not saved', apiError(err, 'Failed to submit request.'));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -175,7 +176,7 @@ export default function NewMaintenanceScreen() {
             <Section title="Location">
               <View style={styles.body}>
                 <Dropdown
-                  label="Property"
+                  label={T.property}
                   placeholder="Select property"
                   selectedId={selectedPropId}
                   selectedLabel={selectedPropLabel}
@@ -200,7 +201,7 @@ export default function NewMaintenanceScreen() {
                 />
 
                 <Dropdown
-                  label="Unit"
+                  label={T.unit}
                   placeholder={selectedPropId ? 'Select unit' : 'Select a property first'}
                   selectedId={selectedUnitId}
                   selectedLabel={selectedUnitLabel}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { getAccountChoices, getPropertyChoices, getServiceProviderChoices } from '../../../../services/lookups';
@@ -15,6 +15,7 @@ import {
   VOUCHER_CATEGORY_NEEDS_PROPERTY,
   VOUCHER_CATEGORY_IS_CONTROL,
 } from '../../../../constants/accounting';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type VoucherLine = {
   id:                string;
@@ -89,7 +90,7 @@ export default function NewVoucherScreen() {
           if (match) setPropertyLabel(match.label);
         }
       })
-      .catch((err) => Alert.alert('Could not load properties', apiError(err, 'Failed to load properties.')))
+      .catch((err) => milikAlert('Could not load properties', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropertiesLoading(false));
 
     // Service Providers lives behind the Accounts module — degrade to free-text payee if it's
@@ -111,7 +112,7 @@ export default function NewVoucherScreen() {
       .then((choices) => {
         setAccounts(choices.map((a: any) => ({ _id: a._id, label: a.name, sublabel: a.code })));
       })
-      .catch((err) => Alert.alert('Could not load chart of accounts', apiError(err, 'Failed to load accounts.')))
+      .catch((err) => milikAlert('Could not load chart of accounts', apiError(err, 'Failed to load accounts.')))
       .finally(() => setAccountsLoading(false));
   }, []);
 
@@ -133,16 +134,16 @@ export default function NewVoucherScreen() {
   const totalWht    = lines.reduce((s, l) => s + lineWht(l), 0);
 
   const handleSubmit = async () => {
-    if (!category) { Alert.alert('Category needed', 'Select a voucher category.'); return; }
-    if (needsProperty && !propertyId) { Alert.alert('Property needed', 'Select the property this voucher is for.'); return; }
-    if (!payeeFreeText && !serviceProviderId) { Alert.alert('Payee needed', 'Select a payee, or switch to entering a name.'); return; }
-    if (payeeFreeText && !payeeName.trim()) { Alert.alert('Payee needed', 'Enter the payee name.'); return; }
-    if (!dueDate) { Alert.alert('Due date needed', 'Select a due date.'); return; }
+    if (!category) { milikAlert('Category needed', 'Select a voucher category.'); return; }
+    if (needsProperty && !propertyId) { milikAlert('Property needed', 'Select the property this voucher is for.'); return; }
+    if (!payeeFreeText && !serviceProviderId) { milikAlert('Payee needed', 'Select a payee, or switch to entering a name.'); return; }
+    if (payeeFreeText && !payeeName.trim()) { milikAlert('Payee needed', 'Enter the payee name.'); return; }
+    if (!dueDate) { milikAlert('Due date needed', 'Select a due date.'); return; }
 
     const validLines = lines.filter(l => lineAmount(l) > 0);
-    if (validLines.length === 0) { Alert.alert('Amount needed', 'Add at least one line with an amount.'); return; }
+    if (validLines.length === 0) { milikAlert('Amount needed', 'Add at least one line with an amount.'); return; }
     if (needsLineAccounts && validLines.some(l => !l.expenseAccountId)) {
-      Alert.alert('Account needed', 'Choose an expense account for every line.');
+      milikAlert('Account needed', 'Choose an expense account for every line.');
       return;
     }
 
@@ -168,7 +169,7 @@ export default function NewVoucherScreen() {
       });
       router.back();
     } catch (err: unknown) {
-      Alert.alert('Not saved', apiError(err, 'Failed to create voucher.'));
+      milikAlert('Not saved', apiError(err, 'Failed to create voucher.'));
     } finally { setSubmitting(false); }
   };
 

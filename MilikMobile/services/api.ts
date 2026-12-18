@@ -1,11 +1,12 @@
 import axios from 'axios';
-import { Alert } from 'react-native';
+
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, STORAGE_KEYS } from '../constants';
 import { store } from '../redux/store';
 import { stopPushNotifications } from './pushSignOut';
 import { forgetEverything, noteSaved } from './memory';
 import { clearCredentials, setCredentials, setToken } from '../redux/slices/authSlice';
+import { milikAlert } from '../components/milik/dialog';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -73,7 +74,7 @@ api.interceptors.response.use(
     } else if (isCompanyLocked(err) && !endingLocked) {
       endingLocked = true;
       try { await endSession(); } finally { endingLocked = false; }
-      Alert.alert('Access suspended', message);
+      milikAlert('Access suspended', message);
     }
     return Promise.reject(err);
   }

@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert, RefreshControl, Linking,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, RefreshControl, Linking } from 'react-native';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import { getServiceProviderChoices } from '../../../../services/lookups';
@@ -14,6 +12,8 @@ import PhotoPicker from '../../../../components/ui/PhotoPicker';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { apiError, cleanDecimal, fmtDate, fmtDateTime, fmtMoney } from '../../../../utils/pmsFormat';
 import { uploadImages } from '../../../../utils/uploadImages';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms } from '../../../../utils/terms';
 
 type Maintenance = {
   _id:            string;
@@ -101,6 +101,7 @@ const chip = StyleSheet.create({
 
 
 export default function MaintenanceDetailScreen() {
+  const T = useTerms();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [item,       setItem]       = useState<Maintenance | null>(null);
   const [loading,    setLoading]    = useState(true);
@@ -146,7 +147,7 @@ export default function MaintenanceDetailScreen() {
       const images = await uploadImages(`/maintenances/${id}/images`, uris);
       setItem(prev => (prev ? { ...prev, images } : prev));
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to upload photos.'));
+      milikAlert('Not done', apiError(err, 'Failed to upload photos.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -160,7 +161,7 @@ export default function MaintenanceDetailScreen() {
       const { data } = await api.delete(`/maintenances/${id}/images`, { data: { url } });
       setItem(prev => (prev ? { ...prev, images: data?.images ?? prev.images } : prev));
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to remove photo.'));
+      milikAlert('Not done', apiError(err, 'Failed to remove photo.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -182,7 +183,7 @@ export default function MaintenanceDetailScreen() {
       setEditingCosts(false);
       await load('silent');
     } catch (err) {
-      Alert.alert('Not saved', apiError(err, 'Failed to update costs.'));
+      milikAlert('Not saved', apiError(err, 'Failed to update costs.'));
     } finally {
       setSavingCosts(false);
     }
@@ -216,14 +217,14 @@ export default function MaintenanceDetailScreen() {
       setEditingVendor(false);
       setVendorOpen(false);
     } catch (err) {
-      Alert.alert('Not saved', apiError(err, 'Failed to update vendor.'));
+      milikAlert('Not saved', apiError(err, 'Failed to update vendor.'));
     } finally {
       setSavingVendor(false);
     }
   };
 
   const updateStatus = (newStatus: string) => {
-    Alert.alert(
+    milikAlert(
       'Update status',
       newStatus === 'completed'
         ? 'Mark this request as completed? The completion date will be set to today.'
@@ -238,7 +239,7 @@ export default function MaintenanceDetailScreen() {
               await api.put(`/maintenances/status/${id}`, { status: newStatus });
               await load('silent');
             } catch (err: unknown) {
-              Alert.alert('Not done', apiError(err, 'Failed to update status.'));
+              milikAlert('Not done', apiError(err, 'Failed to update status.'));
             } finally { setUpdating(false); }
           },
         },
@@ -267,7 +268,7 @@ export default function MaintenanceDetailScreen() {
   const propName = item.unit?.property?.propertyName ?? item.unit?.property?.name ?? '';
   const hasCosts = (item.estimatedCost ?? 0) > 0 || (item.actualCost ?? 0) > 0;
   const priority = item.priority ?? 'medium';
-  const callTenant = () => Linking.openURL(`tel:${item.tenant?.phone}`).catch(() => Alert.alert('Cannot call', 'This device cannot place calls.'));
+  const callTenant = () => Linking.openURL(`tel:${item.tenant?.phone}`).catch(() => milikAlert('Cannot call', 'This device cannot place calls.'));
 
   return (
     <>
@@ -282,7 +283,7 @@ export default function MaintenanceDetailScreen() {
           <SummaryHeader
             overline={`${priority.charAt(0).toUpperCase() + priority.slice(1)} priority`}
             title={item.title || 'Untitled request'}
-            subtitle={[item.unit?.unitNumber && `Unit ${item.unit.unitNumber}`, propName].filter(Boolean).join(' · ') || undefined}
+            subtitle={[item.unit?.unitNumber && `${T.unit} ${item.unit.unitNumber}`, propName].filter(Boolean).join(' · ') || undefined}
             status={STATUS_LABEL(item.status ?? '')}
             statusTone={STATUS_TONE[item.status] ?? 'danger'}
             meta={[
@@ -293,8 +294,8 @@ export default function MaintenanceDetailScreen() {
 
           <Section title="Details">
             <KeyValue label="Priority" value={priority.charAt(0).toUpperCase() + priority.slice(1)} tone={PRIORITY_TONE[priority]} />
-            <KeyValue label="Tenant" value={item.tenant?.name} onPress={item.tenant?.phone ? callTenant : undefined} />
-            <KeyValue label="Tenant phone" value={item.tenant?.phone} onPress={item.tenant?.phone ? callTenant : undefined} />
+            <KeyValue label={T.tenant} value={item.tenant?.name} onPress={item.tenant?.phone ? callTenant : undefined} />
+            <KeyValue label={`${T.tenant} phone`} value={item.tenant?.phone} onPress={item.tenant?.phone ? callTenant : undefined} />
             <KeyValue
               label="Assigned to"
               value={item.serviceProvider?.name || item.assignedTo

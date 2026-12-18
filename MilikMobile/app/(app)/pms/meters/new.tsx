@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, Pressable, ScrollView, Alert, Switch, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView, Switch, KeyboardAvoidingView, Platform } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
@@ -12,6 +10,8 @@ import {
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { DateField } from '../../../../components/ui/DateField';
 import { apiError, cleanDecimal, fmtKES, fmtNumber, todayISO } from '../../../../utils/pmsFormat';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms, lower, currentTerms } from '../../../../utils/terms';
 
 const DEFAULT_UTILITIES = ['Water', 'Electricity', 'Gas'];
 
@@ -39,6 +39,7 @@ type PastReading = { billingPeriod?: string; readingDate?: string; currentReadin
 const eq = (a?: string, b?: string) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
 
 export default function NewMeterReadingScreen() {
+  const T = useTerms();
   const router = useRouter();
 
   // ── Property → unit ──────────────────────────────────────────────────────
@@ -82,7 +83,7 @@ export default function NewMeterReadingScreen() {
           }))
         )
       )
-      .catch((err) => Alert.alert('Could not load properties', apiError(err, 'Failed to load properties.')))
+      .catch((err) => milikAlert('Could not load properties', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropsLoading(false));
 
     api.get('/utilities').then(({ data }) => setCompanyUtilities(Array.isArray(data) ? data : [])).catch(() => {});
@@ -99,14 +100,14 @@ export default function NewMeterReadingScreen() {
         if (cancelled) return;
         setUnits((data.data ?? []).map((u: any) => ({
           _id:        u._id,
-          label:      `Unit ${u.unitNumber}`,
+          label:      `${currentTerms().unit} ${u.unitNumber}`,
           sublabel:   u.currentTenant?.name ?? 'Vacant',
           tenantId:   u.currentTenant?._id,
           tenantName: u.currentTenant?.name,
           utilities:  u.utilities ?? [],
         })));
       })
-      .catch((err) => { if (!cancelled) Alert.alert('Could not load units', apiError(err, 'Failed to load units.')); })
+      .catch((err) => { if (!cancelled) milikAlert('Could not load units', apiError(err, 'Failed to load units.')); })
       .finally(() => { if (!cancelled) setUnitsLoading(false); });
     return () => { cancelled = true; };
   }, [property]);
@@ -180,17 +181,17 @@ export default function NewMeterReadingScreen() {
 
   const save = async () => {
     if (submittingRef.current) return;
-    if (!property || !unit) { Alert.alert('Missing', 'Select a property and unit.'); return; }
-    if (currReading === '' || !Number.isFinite(currNum)) { Alert.alert('Missing', 'Enter the current meter reading.'); return; }
+    if (!property || !unit) { milikAlert('Missing', 'Select a property and unit.'); return; }
+    if (currReading === '' || !Number.isFinite(currNum)) { milikAlert('Missing', 'Enter the current meter reading.'); return; }
     if (lowerThanPrev) {
-      Alert.alert('Invalid reading', `The current reading is lower than the previous reading (${fmtNumber(effectivePrev)}). If the meter was replaced or reset, switch on "Meter reset".`);
+      milikAlert('Invalid reading', `The current reading is lower than the previous reading (${fmtNumber(effectivePrev)}). If the meter was replaced or reset, switch on "Meter reset".`);
       return;
     }
     if (duplicate) {
-      Alert.alert('Already recorded', `A ${utilityType} reading already exists for ${unit.label} in ${billingPeriod}.`);
+      milikAlert('Already recorded', `A ${utilityType} reading already exists for ${unit.label} in ${billingPeriod}.`);
       return;
     }
-    if (!Number.isFinite(rateNum) || rateNum <= 0) { Alert.alert('Missing', 'Enter the rate per unit.'); return; }
+    if (!Number.isFinite(rateNum) || rateNum <= 0) { milikAlert('Missing', 'Enter the rate per unit.'); return; }
 
     const doSave = async () => {
       submittingRef.current = true;
@@ -212,7 +213,7 @@ export default function NewMeterReadingScreen() {
         });
         savedId = data?._id;
       } catch (err) {
-        Alert.alert('Not saved', apiError(err, 'Failed to save reading.'));
+        milikAlert('Not saved', apiError(err, 'Failed to save reading.'));
         submittingRef.current = false;
         setSubmitting(false);
         return;
@@ -222,23 +223,23 @@ export default function NewMeterReadingScreen() {
         try {
           const { data } = await api.post(`/meter-readings/${savedId}/bill`, { invoiceDate: readingDate, dueDate: readingDate });
           const no = data?.invoice?.invoiceNumber;
-          Alert.alert('Saved and billed', no ? `Reading saved. Utility invoice ${no} created.` : 'Reading saved and invoiced.', [{ text: 'OK', onPress: () => router.back() }]);
+          milikAlert('Saved and billed', no ? `Reading saved. ${T.utility} ${lower(T.invoice)} ${no} created.` : 'Reading saved and invoiced.', [{ text: 'OK', onPress: () => router.back() }]);
         } catch (err) {
-          Alert.alert(
+          milikAlert(
             'Reading saved, not billed',
             `${apiError(err, 'The invoice could not be generated.')}\n\nYou can bill it later from the meter readings list.`,
             [{ text: 'OK', onPress: () => router.back() }],
           );
         }
       } else {
-        Alert.alert('Saved', 'Meter reading recorded as a draft.', [{ text: 'OK', onPress: () => router.back() }]);
+        milikAlert('Saved', `${T.meter} reading recorded as a draft.`, [{ text: 'OK', onPress: () => router.back() }]);
       }
       submittingRef.current = false;
       setSubmitting(false);
     };
 
     if (generateInvoice) {
-      Alert.alert(
+      milikAlert(
         'Save and bill',
         `Save the reading and generate a ${fmtKES(estimatedAmount)} utility invoice for ${unit.tenantName ?? 'the tenant'}?`,
         [{ text: 'Cancel', style: 'cancel' }, { text: 'Save & Bill', onPress: doSave }],
@@ -261,7 +262,7 @@ export default function NewMeterReadingScreen() {
           <Section title="Location">
             <View style={styles.body}>
               <Dropdown
-                label="Property"
+                label={T.property}
                 placeholder="Select property"
                 selectedId={property?._id}
                 selectedLabel={property?.label}
@@ -274,7 +275,7 @@ export default function NewMeterReadingScreen() {
                 required
               />
               <Dropdown
-                label="Unit"
+                label={T.unit}
                 placeholder={property ? 'Select unit' : 'Select a property first'}
                 selectedId={unit?._id}
                 selectedLabel={unit?.label}
@@ -303,7 +304,7 @@ export default function NewMeterReadingScreen() {
             <View style={styles.body}>
               {/* Utility type */}
               <View style={styles.field}>
-                <FieldLabel label="Utility type" required />
+                <FieldLabel label={`${T.utility} type`} required />
                 <View style={styles.pillRow}>
                   {utilityOptions.map(name => {
                     const on = eq(name, utilityType);
@@ -367,10 +368,10 @@ export default function NewMeterReadingScreen() {
 
               <View style={styles.switchRow}>
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={styles.switchLabel}>Meter reset / replaced</Text>
+                  <Text style={styles.switchLabel}>{T.meter} reset / replaced</Text>
                   <Text style={styles.switchSub}>Usage will equal the current reading</Text>
                 </View>
-                <Switch value={meterReset} onValueChange={setMeterReset} trackColor={switchTrack} thumbColor="#fff" accessibilityLabel="Meter reset or replaced" />
+                <Switch value={meterReset} onValueChange={setMeterReset} trackColor={switchTrack} thumbColor="#fff" accessibilityLabel={`${T.meter} reset or replaced`} />
               </View>
 
               <TextField

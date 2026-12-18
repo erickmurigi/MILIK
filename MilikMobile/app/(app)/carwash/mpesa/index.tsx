@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, Pressable, TextInput,
-  ActivityIndicator, RefreshControl, Modal, Alert, Platform, KeyboardAvoidingView,
-} from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, TextInput, ActivityIndicator, RefreshControl, Modal, Platform, KeyboardAvoidingView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack } from 'expo-router';
@@ -21,6 +18,7 @@ import { cleanDecimal, fmtDateTime, fmtKES } from '../../../../utils/pmsFormat';
 import {
   RANGE_CHIPS, cwError, cwMessage, listOf, normalizePlate, paginationOf, rangeParams, round2, type Range,
 } from '../../../../utils/carwash';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Notification = {
   _id:              string;
@@ -143,15 +141,15 @@ function AllocateModal({ notif, mode, onClose, onDone }: {
     const entries = Object.entries(amounts)
       .map(([jobId, v]) => ({ jobId, amount: parseFloat(v) || 0 }))
       .filter(a => a.amount > 0);
-    if (!entries.length) { Alert.alert('Nothing to allocate', 'Enter an amount against at least one job.'); return; }
-    if (isOver)          { Alert.alert('Too much', `The total is more than the ${fmtKES(available)} available.`); return; }
+    if (!entries.length) { milikAlert('Nothing to allocate', 'Enter an amount against at least one job.'); return; }
+    if (isOver)          { milikAlert('Too much', `The total is more than the ${fmtKES(available)} available.`); return; }
     const tooMuch = entries.find(a => a.amount > (jobs.find(j => j._id === a.jobId)?.outstanding ?? 0) + 0.009);
     if (tooMuch) {
       const j = jobs.find(x => x._id === tooMuch.jobId);
-      Alert.alert('Check the amount', `${j?.plateNumber || 'This job'} only owes ${fmtKES(j?.outstanding)}.`);
+      milikAlert('Check the amount', `${j?.plateNumber || 'This job'} only owes ${fmtKES(j?.outstanding)}.`);
       return;
     }
-    Alert.alert(
+    milikAlert(
       'Allocate payment',
       `Give ${fmtKES(total)} of ${notif.transactionCode || 'this payment'} to ${entries.length} job${entries.length > 1 ? 's' : ''}? Payments will be recorded and customers may get an SMS.`,
       [
@@ -165,7 +163,7 @@ function AllocateModal({ notif, mode, onClose, onDone }: {
               const { data } = await api.post(`/carwash/mpesa/notifications/${notif._id}/allocate`, { allocations: entries });
               onDone(data?.message || 'Payment allocated.');
             } catch (err) {
-              Alert.alert('Allocation failed', cwError(err, 'Could not allocate the payment.'));
+              milikAlert('Allocation failed', cwError(err, 'Could not allocate the payment.'));
               setSaving(false);
             }
           },
@@ -175,7 +173,7 @@ function AllocateModal({ notif, mode, onClose, onDone }: {
   };
 
   const assignTo = (job: UnpaidJob) =>
-    Alert.alert(
+    milikAlert(
       'Assign payment',
       `Assign ${notif.transactionCode || 'this payment'} (${fmtKES(notif.amount)}) to ${job.plateNumber || 'this job'}${job.jobNumber ? ` #${job.jobNumber}` : ''}? It records a payment of up to ${fmtKES(job.outstanding)}, what the job still owes.`,
       [
@@ -189,7 +187,7 @@ function AllocateModal({ notif, mode, onClose, onDone }: {
               await api.patch(`/carwash/mpesa/notifications/${notif._id}/reassign`, { jobId: job._id });
               onDone('Payment assigned.');
             } catch (err) {
-              Alert.alert('Could not assign the payment', cwError(err, 'Assigning the payment failed.'));
+              milikAlert('Could not assign the payment', cwError(err, 'Assigning the payment failed.'));
               setSaving(false);
             }
           },
@@ -446,7 +444,7 @@ export default function CarWashMpesaScreen() {
             onDone={message => {
               setTarget(null);
               list.reload();
-              Alert.alert('Done', message);
+              milikAlert('Done', message);
             }}
           />
         ) : null}

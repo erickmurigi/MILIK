@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, StyleSheet, ScrollView, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, StyleSheet, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { getPropertyChoices, getServiceProviderChoices } from '../../../../services/lookups';
@@ -9,6 +9,7 @@ import {
 } from '../../../../components/milik';
 import { apiError, cleanDecimal, fmtKES } from '../../../../utils/pmsFormat';
 import { REQUISITION_CATEGORY_OPTIONS, REQUISITION_PRIORITY_OPTIONS } from '../../../../constants/accounting';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 export default function NewRequisitionScreen() {
   const router = useRouter();
@@ -42,7 +43,7 @@ export default function NewRequisitionScreen() {
     setPropertiesLoading(true);
     getPropertyChoices()
       .then((rows) => setProperties(rows.map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode }))))
-      .catch((err) => Alert.alert('Could not load properties', apiError(err, 'Failed to load properties.')))
+      .catch((err) => milikAlert('Could not load properties', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropertiesLoading(false));
 
     getServiceProviderChoices()
@@ -52,10 +53,10 @@ export default function NewRequisitionScreen() {
   }, []);
 
   const handleSubmit = async () => {
-    if (!title.trim())            { Alert.alert('Title needed', 'Enter a title.');       return; }
-    if (!propertyId)               { Alert.alert('Property needed', 'Select the property.'); return; }
+    if (!title.trim())            { milikAlert('Title needed', 'Enter a title.');       return; }
+    if (!propertyId)               { milikAlert('Property needed', 'Select the property.'); return; }
     const amt = parseFloat(amount);
-    if (!Number.isFinite(amt) || amt <= 0) { Alert.alert('Amount needed', 'Enter an amount greater than zero.'); return; }
+    if (!Number.isFinite(amt) || amt <= 0) { milikAlert('Amount needed', 'Enter an amount greater than zero.'); return; }
 
     setSubmitting(true);
     try {
@@ -70,7 +71,7 @@ export default function NewRequisitionScreen() {
       });
       router.back();
     } catch (err: unknown) {
-      Alert.alert('Not saved', apiError(err, 'Failed to submit requisition.'));
+      milikAlert('Not saved', apiError(err, 'Failed to submit requisition.'));
     } finally { setSubmitting(false); }
   };
 

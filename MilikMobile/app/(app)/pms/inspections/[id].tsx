@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, Switch, ActivityIndicator, Alert, RefreshControl, Linking,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Switch, ActivityIndicator, RefreshControl, Linking } from 'react-native';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -13,6 +11,8 @@ import PhotoPicker from '../../../../components/ui/PhotoPicker';
 import { DateField } from '../../../../components/ui/DateField';
 import { apiError, cleanDecimal, fmtDate, fmtDateTime, todayISO } from '../../../../utils/pmsFormat';
 import { uploadImages } from '../../../../utils/uploadImages';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms } from '../../../../utils/terms';
 
 type Inspection = {
   _id:                string;
@@ -105,6 +105,7 @@ const chip = StyleSheet.create({
 
 
 export default function InspectionDetailScreen() {
+  const T = useTerms();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [item,       setItem]       = useState<Inspection | null>(null);
   const [loading,    setLoading]    = useState(true);
@@ -142,7 +143,7 @@ export default function InspectionDetailScreen() {
       const images = await uploadImages(`/inspections/${id}/images`, uris);
       setItem(prev => (prev ? { ...prev, images } : prev));
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to upload photos.'));
+      milikAlert('Not done', apiError(err, 'Failed to upload photos.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -156,7 +157,7 @@ export default function InspectionDetailScreen() {
       const { data } = await api.delete(`/inspections/${id}/images`, { data: { url } });
       setItem(prev => (prev ? { ...prev, images: data?.images ?? prev.images } : prev));
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to remove photo.'));
+      milikAlert('Not done', apiError(err, 'Failed to remove photo.'));
     } finally {
       setPhotoBusy(false);
     }
@@ -187,14 +188,14 @@ export default function InspectionDetailScreen() {
       setEditingResults(false);
       await load('silent');
     } catch (err) {
-      Alert.alert('Not saved', apiError(err, 'Failed to update inspection results.'));
+      milikAlert('Not saved', apiError(err, 'Failed to update inspection results.'));
     } finally {
       setSavingResults(false);
     }
   };
 
   const updateStatus = (newStatus: string) => {
-    Alert.alert(
+    milikAlert(
       'Update status',
       newStatus === 'completed'
         ? 'Mark this inspection as completed? The completion date will be set to today.'
@@ -212,7 +213,7 @@ export default function InspectionDetailScreen() {
               });
               await load('silent');
             } catch (err: unknown) {
-              Alert.alert('Not done', apiError(err, 'Failed to update status.'));
+              milikAlert('Not done', apiError(err, 'Failed to update status.'));
             } finally { setUpdating(false); }
           },
         },
@@ -241,7 +242,7 @@ export default function InspectionDetailScreen() {
   const propName = item.unit?.property?.propertyName ?? item.unit?.property?.name
     ?? item.property?.propertyName ?? item.property?.name ?? '';
   const hasResults = typeof item.score === 'number' || (item.issuesFound ?? 0) > 0 || !!item.recommendations;
-  const callTenant = () => Linking.openURL(`tel:${item.tenant?.phone}`).catch(() => Alert.alert('Cannot call', 'This device cannot place calls.'));
+  const callTenant = () => Linking.openURL(`tel:${item.tenant?.phone}`).catch(() => milikAlert('Cannot call', 'This device cannot place calls.'));
 
   return (
     <>
@@ -256,7 +257,7 @@ export default function InspectionDetailScreen() {
           <SummaryHeader
             overline={`${TYPE_LABELS[item.type] ?? item.type ?? ''} inspection`.trim()}
             title={item.inspectionNumber || 'Inspection'}
-            subtitle={[item.unit?.unitNumber && `Unit ${item.unit.unitNumber}`, propName].filter(Boolean).join(' · ') || undefined}
+            subtitle={[item.unit?.unitNumber && `${T.unit} ${item.unit.unitNumber}`, propName].filter(Boolean).join(' · ') || undefined}
             status={STATUS_LABEL(item.status ?? '')}
             statusTone={STATUS_TONE[item.status] ?? 'warning'}
             meta={[
@@ -268,8 +269,8 @@ export default function InspectionDetailScreen() {
           <Section title="Details">
             <KeyValue label="Type" value={TYPE_LABELS[item.type] ?? item.type} />
             <KeyValue label="Inspector" value={item.inspectorName} />
-            <KeyValue label="Tenant" value={item.tenant?.name} onPress={item.tenant?.phone ? callTenant : undefined} />
-            <KeyValue label="Tenant phone" value={item.tenant?.phone} onPress={item.tenant?.phone ? callTenant : undefined} />
+            <KeyValue label={T.tenant} value={item.tenant?.name} onPress={item.tenant?.phone ? callTenant : undefined} />
+            <KeyValue label={`${T.tenant} phone`} value={item.tenant?.phone} onPress={item.tenant?.phone ? callTenant : undefined} />
             <KeyValue label="Scheduled" value={item.scheduledDate ? fmtDate(item.scheduledDate) : ''} />
             <KeyValue label="Completed" value={item.completedDate ? fmtDate(item.completedDate) : ''} />
             <KeyValue label="Next inspection" value={item.nextInspectionDate ? fmtDate(item.nextInspectionDate) : ''} />
@@ -306,13 +307,13 @@ export default function InspectionDetailScreen() {
                 />
                 <DateField label="Next inspection date" value={nextInspectionDate} onChange={setNextInspectionDate} optional />
                 <View style={styles.switchRow}>
-                  <FieldLabel label="Tenant present" />
+                  <FieldLabel label={`${T.tenant} present`} />
                   <Switch
                     value={tenantPresent}
                     onValueChange={setTenantPresent}
                     trackColor={{ false: theme.color.border, true: theme.color.primary }}
                     thumbColor="#fff"
-                    accessibilityLabel="Tenant present"
+                    accessibilityLabel={`${T.tenant} present`}
                   />
                 </View>
                 <TextField
@@ -337,7 +338,7 @@ export default function InspectionDetailScreen() {
                     <KeyValue label="Issues found" value={String(item.issuesFound ?? 0)} tone={(item.issuesFound ?? 0) > 0 ? 'danger' : undefined} />
                   </>
                 ) : null}
-                <KeyValue label="Tenant present" value={item.tenantPresent ? 'Yes' : 'No'} last={!item.recommendations && !item.notes} />
+                <KeyValue label={`${T.tenant} present`} value={item.tenantPresent ? 'Yes' : 'No'} last={!item.recommendations && !item.notes} />
                 {item.recommendations ? (
                   <View style={[styles.block, !item.notes && styles.blockLast]}>
                     <Text style={styles.blockLabel}>Recommendations</Text>

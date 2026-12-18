@@ -1,7 +1,5 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert, Modal, Linking, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Modal, Linking, KeyboardAvoidingView, Platform } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
@@ -16,6 +14,7 @@ import { useApprovals } from '../../../../hooks/useApprovals';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { fmtDate, fmtKES, todayISO } from '../../../../utils/pmsFormat';
 import { refName, saleError, OFFER_STATUS_STYLE, OFFER_TRANSITIONS } from '../../../../utils/sales';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 const STATUS_STYLE = OFFER_STATUS_STYLE;
 
@@ -105,7 +104,7 @@ export default function OfferDetailScreen() {
       await api.patch(`/sale/offers/${id}/status`, { status, ...body });
       await load('silent');
     } catch (err) {
-      Alert.alert('Not updated', saleError(err, 'Failed to update this offer.'));
+      milikAlert('Not updated', saleError(err, 'Failed to update this offer.'));
     } finally {
       setActing(false);
     }
@@ -113,7 +112,7 @@ export default function OfferDetailScreen() {
 
   const confirmSimple = (status: string) => {
     const t = TRANSITION_LABEL[status];
-    Alert.alert(`${t?.label ?? status}?`, `Move this offer to "${STATUS_STYLE[status]?.label ?? status}"?`, [
+    milikAlert(`${t?.label ?? status}?`, `Move this offer to "${STATUS_STYLE[status]?.label ?? status}"?`, [
       { text: 'Cancel', style: 'cancel' },
       { text: t?.label ?? 'Confirm', onPress: () => applyStatus(status) },
     ]);
@@ -127,7 +126,7 @@ export default function OfferDetailScreen() {
 
   const submitCounter = async () => {
     const amt = Number(counterAmount);
-    if (!Number.isFinite(amt) || amt < 0) { Alert.alert('Amount needed', 'Enter a valid counter-offer amount.'); return; }
+    if (!Number.isFinite(amt) || amt < 0) { milikAlert('Amount needed', 'Enter a valid counter-offer amount.'); return; }
     setCounterModal(false);
     await applyStatus('negotiating', { counterOfferAmount: amt, negotiationNotes: counterNotes.trim() || undefined });
   };
@@ -135,14 +134,14 @@ export default function OfferDetailScreen() {
   const openDiscountModal = () => setDiscountModal(true);
 
   const submitDiscountApproval = async (discountReason: string) => {
-    if (!discountReason.trim()) { Alert.alert('Reason needed', 'Give a reason for approving this discount.'); return; }
+    if (!discountReason.trim()) { milikAlert('Reason needed', 'Give a reason for approving this discount.'); return; }
     setActing(true);
     try {
       await api.patch(`/sale/offers/${id}/approve-discount`, { reason: discountReason.trim() });
       setDiscountModal(false);
       await load('silent');
     } catch (err) {
-      Alert.alert('Not approved', saleError(err, 'Failed to approve the discount.'));
+      milikAlert('Not approved', saleError(err, 'Failed to approve the discount.'));
     } finally {
       setActing(false);
     }
@@ -155,7 +154,7 @@ export default function OfferDetailScreen() {
       await api.patch(`/sale/offers/${id}/reservation`, { outcome });
       await load('silent');
     } catch (err) {
-      Alert.alert('Not updated', saleError(err, 'Failed to update the reservation.'));
+      milikAlert('Not updated', saleError(err, 'Failed to update the reservation.'));
     } finally {
       setActing(false);
     }
@@ -181,14 +180,14 @@ export default function OfferDetailScreen() {
       setResModal(false);
       await load('silent');
     } catch (err) {
-      Alert.alert('Not updated', saleError(err, 'Failed to update the reservation details.'));
+      milikAlert('Not updated', saleError(err, 'Failed to update the reservation details.'));
     } finally {
       setActing(false);
     }
   };
 
   const convertToDeal = () => {
-    Alert.alert(`Create ${T.saleDeal}?`, `Create a ${T.saleDeal.toLowerCase()} from this accepted offer.`, [
+    milikAlert(`Create ${T.saleDeal}?`, `Create a ${T.saleDeal.toLowerCase()} from this accepted offer.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Create',
@@ -198,7 +197,7 @@ export default function OfferDetailScreen() {
             const { data } = await api.post(`/sale/deals/from-offer/${id}`, {});
             router.replace(`/sales/deals/${data._id}` as any);
           } catch (err) {
-            Alert.alert('Not created', saleError(err, `Failed to create the ${T.saleDeal.toLowerCase()}.`));
+            milikAlert('Not created', saleError(err, `Failed to create the ${T.saleDeal.toLowerCase()}.`));
           } finally {
             setActing(false);
           }
@@ -208,7 +207,7 @@ export default function OfferDetailScreen() {
   };
 
   const deleteOffer = () => {
-    Alert.alert('Delete offer?', 'This cannot be undone.', [
+    milikAlert('Delete offer?', 'This cannot be undone.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
@@ -218,7 +217,7 @@ export default function OfferDetailScreen() {
             await api.delete(`/sale/offers/${id}`);
             router.back();
           } catch (err) {
-            Alert.alert('Not deleted', saleError(err, 'Failed to delete this offer.'));
+            milikAlert('Not deleted', saleError(err, 'Failed to delete this offer.'));
             setActing(false);
           }
         },
@@ -250,7 +249,7 @@ export default function OfferDetailScreen() {
   const primary = statusActions.filter(st => st === 'accepted' || st === 'negotiating' || st === 'rejected');
   const secondary = statusActions.filter(st => !(primary as string[]).includes(st));
   const showSecondaryInline = primary.length === 0;
-  const openMore = () => Alert.alert('More actions', undefined, [
+  const openMore = () => milikAlert('More actions', undefined, [
     ...secondary.map(st => ({ text: TRANSITION_LABEL[st].label, onPress: () => confirmSimple(st) })),
     { text: 'Back', style: 'cancel' as const },
   ]);

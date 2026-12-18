@@ -1,7 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Switch, Alert, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Switch, KeyboardAvoidingView, Platform } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { getPropertyChoices } from '../../../../services/lookups';
@@ -11,6 +9,8 @@ import { DateField } from '../../../../components/ui/DateField';
 import PhotoPicker from '../../../../components/ui/PhotoPicker';
 import { apiError } from '../../../../utils/pmsFormat';
 import { uploadImages } from '../../../../utils/uploadImages';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms, currentTerms } from '../../../../utils/terms';
 
 type DropItem = { _id: string; label: string; sublabel?: string };
 type UnitOption = DropItem & { tenantId?: string; tenantName?: string };
@@ -25,6 +25,7 @@ const TYPES = [
 ];
 
 export default function NewInspectionScreen() {
+  const T = useTerms();
   const router = useRouter();
 
   // Property dropdown
@@ -63,7 +64,7 @@ export default function NewInspectionScreen() {
       .then((rows) =>
         setProperties(rows.map((p: any) => ({ _id: p._id, label: p.propertyName, sublabel: p.propertyCode })))
       )
-      .catch((err) => Alert.alert('Could not load properties', apiError(err, 'Failed to load properties.')))
+      .catch((err) => milikAlert('Could not load properties', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropsLoading(false));
   }, []);
 
@@ -78,13 +79,13 @@ export default function NewInspectionScreen() {
         if (cancelled) return;
         setUnits((data.data ?? []).map((u: any) => ({
           _id:        u._id,
-          label:      `Unit ${u.unitNumber}`,
+          label:      `${currentTerms().unit} ${u.unitNumber}`,
           sublabel:   u.currentTenant?.name ?? 'Vacant',
           tenantId:   u.currentTenant?._id,
           tenantName: u.currentTenant?.name,
         })));
       })
-      .catch((err) => { if (!cancelled) Alert.alert('Could not load units', apiError(err, 'Failed to load units.')); })
+      .catch((err) => { if (!cancelled) milikAlert('Could not load units', apiError(err, 'Failed to load units.')); })
       .finally(() => { if (!cancelled) setUnitsLoading(false); });
     return () => { cancelled = true; };
   }, [selectedPropId]);
@@ -92,15 +93,15 @@ export default function NewInspectionScreen() {
   const handleSubmit = async () => {
     if (submittingRef.current) return;
     if (!selectedPropId) {
-      Alert.alert('Required', 'Please select the property being inspected.');
+      milikAlert('Required', 'Please select the property being inspected.');
       return;
     }
     if (!inspectorName.trim()) {
-      Alert.alert('Required', 'Please enter the inspector’s name.');
+      milikAlert('Required', 'Please enter the inspector’s name.');
       return;
     }
     if (!scheduledDate) {
-      Alert.alert('Required', 'Please select a scheduled date.');
+      milikAlert('Required', 'Please select a scheduled date.');
       return;
     }
     submittingRef.current = true;
@@ -121,12 +122,12 @@ export default function NewInspectionScreen() {
         try {
           await uploadImages(`/inspections/${created._id}/images`, photos);
         } catch (uploadErr) {
-          Alert.alert('Inspection saved', apiError(uploadErr, 'Inspection was saved, but photos could not be uploaded.'));
+          milikAlert('Inspection saved', apiError(uploadErr, 'Inspection was saved, but photos could not be uploaded.'));
         }
       }
       router.back();
     } catch (err) {
-      Alert.alert('Not saved', apiError(err, 'Failed to schedule inspection.'));
+      milikAlert('Not saved', apiError(err, 'Failed to schedule inspection.'));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -148,7 +149,7 @@ export default function NewInspectionScreen() {
             <Section title="Location">
               <View style={styles.body}>
                 <Dropdown
-                  label="Property"
+                  label={T.property}
                   placeholder="Select property"
                   selectedId={selectedPropId}
                   selectedLabel={selectedPropLabel}
@@ -174,7 +175,7 @@ export default function NewInspectionScreen() {
 
                 {/* Unit (optional — a whole-property inspection can skip it) */}
                 <Dropdown
-                  label="Unit (optional)"
+                  label={`${T.unit} (optional)`}
                   placeholder={selectedPropId ? 'Select unit, or leave blank for whole property' : 'Select a property first'}
                   selectedId={selectedUnitId}
                   selectedLabel={selectedUnitLabel}
@@ -250,8 +251,8 @@ export default function NewInspectionScreen() {
                 />
                 <DateField label="Scheduled date" value={scheduledDate} onChange={setScheduledDate} required />
                 <View style={styles.switchRow}>
-                  <Text style={[styles.switchLabel, { flex: 1 }]}>Tenant present</Text>
-                  <Switch value={tenantPresent} onValueChange={setTenantPresent} trackColor={switchTrack} thumbColor="#fff" accessibilityLabel="Tenant present" />
+                  <Text style={[styles.switchLabel, { flex: 1 }]}>{T.tenant} present</Text>
+                  <Switch value={tenantPresent} onValueChange={setTenantPresent} trackColor={switchTrack} thumbColor="#fff" accessibilityLabel={`${T.tenant} present`} />
                 </View>
                 <TextField
                   label="Notes"

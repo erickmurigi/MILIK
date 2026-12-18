@@ -8,6 +8,7 @@ import {
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { fmtMoney, apiError } from '../../../../utils/pmsFormat';
+import { useTerms } from '../../../../utils/terms';
 
 type LandlordRef = {
   isPrimary?:  boolean;
@@ -73,6 +74,7 @@ const landlordLine = (list?: LandlordRef[]) => {
 const UNIT_LIMIT = 50;
 
 export default function PropertyDetailScreen() {
+  const T = useTerms();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
 
@@ -113,7 +115,7 @@ export default function PropertyDetailScreen() {
   if (loading) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Property' }} />
+        <Stack.Screen options={{ title: T.property }} />
         <MilikLoader fullscreen />
       </Screen>
     );
@@ -122,8 +124,8 @@ export default function PropertyDetailScreen() {
   if (!property) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Property' }} />
-        <ErrorState message={error ?? 'Property not found'} onRetry={() => { setLoading(true); load(); }} />
+        <Stack.Screen options={{ title: T.property }} />
+        <ErrorState message={error ?? `${T.property} not found`} onRetry={() => { setLoading(true); load(); }} />
       </Screen>
     );
   }
@@ -140,7 +142,7 @@ export default function PropertyDetailScreen() {
     { label: 'Specification', value: property.specification || '—' },
     { label: 'Zone / region', value: property.zoneRegion || '—' },
     { label: 'Floors',        value: property.numberOfFloors ? String(property.numberOfFloors) : '—' },
-    { label: 'Landlord(s)',   value: owner || '—' },
+    { label: `${T.landlord}(s)`,   value: owner || '—' },
   ];
 
   return (
@@ -169,7 +171,7 @@ export default function PropertyDetailScreen() {
             <Section title="Occupancy">
               <View style={styles.statsGrid}>
                 {[
-                  { label: 'Units', value: total, color: theme.color.text },
+                  { label: T.units, value: total, color: theme.color.text },
                   { label: 'Occupied', value: occupied, color: theme.color.text },
                   { label: 'Vacant', value: vacant, color: vacant > 0 ? tones.warning.fg : theme.color.textMuted },
                 ].map((st, i) => (
@@ -197,14 +199,14 @@ export default function PropertyDetailScreen() {
             ))}
           </Section>
 
-          <Section title={`Units${unitsTotal ? ` · ${unitsTotal}` : ''}`} padded={false}>
+          <Section title={`${T.units}${unitsTotal ? ` · ${unitsTotal}` : ''}`} padded={false}>
             {units.length === 0 ? (
               <Text style={styles.emptyText}>No units recorded for this property</Text>
             ) : units.map((u, i) => (
               <View key={u._id}>
                 {i > 0 ? <RowSeparator /> : null}
                 <ListRow
-                  title={`Unit ${u.unitNumber}`}
+                  title={`${T.unit} ${u.unitNumber}`}
                   subtitle={u.unitType || null}
                   amount={`KES ${fmtMoney(u.rent)}`}
                   status={u.status ?? 'vacant'}

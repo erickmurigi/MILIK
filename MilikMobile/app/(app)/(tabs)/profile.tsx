@@ -1,7 +1,5 @@
 import { ReactNode, useState } from 'react';
-import {
-  View, Text, StyleSheet, Pressable, Alert, Modal, FlatList, ActivityIndicator, StatusBar, ScrollView,
-} from 'react-native';
+import { View, Text, StyleSheet, Pressable, Modal, FlatList, ActivityIndicator, StatusBar, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
@@ -13,6 +11,7 @@ import { STORAGE_KEYS } from '../../../constants';
 import api from '../../../services/api';
 import { useSignOut } from '../../../hooks/useSignOut';
 import { CompanyLogo, IconButton, MenuGroup, MenuRow, RowSeparator, SheetFoot, theme } from '../../../components/milik';
+import { milikAlert } from '../../../components/milik/dialog';
 
 /** Green identity band used as the header of a top-level tab (local; candidate for the shared kit). */
 function TabHeader({ title, right }: { title: string; right?: ReactNode }) {
@@ -50,7 +49,7 @@ export default function ProfileScreen() {
       const { data } = await api.get('/auth/accessible-companies');
       setCompanies(data?.companies || []);
     } catch {
-      Alert.alert('Not done', 'Could not load companies.');
+      milikAlert('Not done', 'Could not load companies.');
       setShowSwitcher(false);
     } finally {
       setLoadingList(false);
@@ -70,7 +69,7 @@ export default function ProfileScreen() {
       setShowSwitcher(false);
       router.replace('/(app)/(tabs)');
     } catch (err: any) {
-      Alert.alert('Not done', err?.response?.data?.message || 'Failed to switch company.');
+      milikAlert('Not done', err?.response?.data?.message || 'Failed to switch company.');
     } finally {
       setSwitching(null);
     }

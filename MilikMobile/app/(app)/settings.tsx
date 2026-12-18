@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Alert, Linking, Text } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Linking, Text } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSelector } from 'react-redux';
 import api from '../../services/api';
@@ -14,6 +14,7 @@ import {
   setBiometricLockEnabled,
   authenticateWithBiometrics,
 } from '../../utils/biometricLock';
+import { milikAlert } from '../../components/milik/dialog';
 
 export default function SettingsScreen() {
   const router  = useRouter();
@@ -48,7 +49,7 @@ export default function SettingsScreen() {
       // holding an unlocked phone from removing the lock.
       const confirmed = await authenticateWithBiometrics();
       if (!confirmed) {
-        Alert.alert(
+        milikAlert(
           next ? 'Not turned on' : 'Not turned off',
           `The fingerprint / Face ID check did not pass, so the lock was left ${next ? 'off' : 'on'}.`,
         );
@@ -70,13 +71,13 @@ export default function SettingsScreen() {
       const token = await registerForPushNotificationsAsync();
       if (!token) {
         if (!(await notificationsAllowed())) {
-          Alert.alert(
+          milikAlert(
             'Notifications are off',
             'Milik is not allowed to show notifications on this phone. Turn them on in the phone settings, then try again.',
             [{ text: 'Cancel', style: 'cancel' }, { text: 'Open settings', onPress: () => Linking.openSettings() }],
           );
         } else {
-          Alert.alert('Could not set up notifications', 'This phone could not get a notification address. Check the internet connection and try again.');
+          milikAlert('Could not set up notifications', 'This phone could not get a notification address. Check the internet connection and try again.');
         }
         return;
       }
@@ -84,14 +85,14 @@ export default function SettingsScreen() {
       const { data } = await api.post('/push/test', { token });
       const errors = (data?.errors || []).filter(Boolean);
       if (data?.delivered > 0) {
-        Alert.alert('Test sent', 'A test notification was delivered to this phone. If you did not see it, check that Milik notifications are allowed and the phone is not on Do Not Disturb.');
+        milikAlert('Test sent', 'A test notification was delivered to this phone. If you did not see it, check that Milik notifications are allowed and the phone is not on Do Not Disturb.');
       } else if (data?.sent > 0 && !errors.length) {
-        Alert.alert('Test sent', 'The test is on its way and should arrive in a few seconds. If it does not, check that Milik notifications are allowed and the phone is not on Do Not Disturb.');
+        milikAlert('Test sent', 'The test is on its way and should arrive in a few seconds. If it does not, check that Milik notifications are allowed and the phone is not on Do Not Disturb.');
       } else {
-        Alert.alert('Not delivered', `${errors.join(', ') || 'The notification service did not accept the test.'}\n\nPlease send this message to Milik support.`);
+        milikAlert('Not delivered', `${errors.join(', ') || 'The notification service did not accept the test.'}\n\nPlease send this message to Milik support.`);
       }
     } catch (err) {
-      Alert.alert('Could not send test', apiError(err, 'The server could not send a test notification.'));
+      milikAlert('Could not send test', apiError(err, 'The server could not send a test notification.'));
     } finally {
       setTesting(false);
     }

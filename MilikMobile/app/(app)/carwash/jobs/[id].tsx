@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable,
-  ActivityIndicator, Alert, RefreshControl, Linking, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, RefreshControl, Linking, KeyboardAvoidingView, Platform } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import api from '../../../../services/api';
@@ -17,6 +14,7 @@ import {
   cwError, jobNet, jobStatusLabel, listOf, preferredCashbook, round2, toMsisdn,
   type Cashbook, type PayMethod,
 } from '../../../../utils/carwash';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Job = {
   _id:             string;
@@ -191,7 +189,7 @@ export default function JobDetailScreen() {
   useEffect(() => { if (job?.phone) setPayPhone(p => p || job.phone || ''); }, [job?.phone]);
 
   const confirm = (title: string, message: string, okText: string, onOk: () => void, destructive = false) =>
-    Alert.alert(title, message, [
+    milikAlert(title, message, [
       { text: 'Back', style: 'cancel' },
       { text: okText, style: destructive ? 'destructive' : 'default', onPress: onOk },
     ]);
@@ -204,7 +202,7 @@ export default function JobDetailScreen() {
       await api.patch(`/carwash/jobs/${id}/status`, { status: next });
       await load('silent');
     } catch (err) {
-      Alert.alert('Could not update the job', cwError(err, 'Failed to update the status.'));
+      milikAlert('Could not update the job', cwError(err, 'Failed to update the status.'));
     } finally { setUpdating(false); }
   };
 
@@ -243,14 +241,14 @@ export default function JobDetailScreen() {
       setPayRef('');
       await load('silent');
     } catch (err) {
-      Alert.alert('Payment not recorded', cwError(err, 'Could not record the payment.'));
+      milikAlert('Payment not recorded', cwError(err, 'Could not record the payment.'));
     } finally { payLock.current = false; setPaying(false); }
   };
 
   const recordPayment = () => {
     if (payLock.current) return;
     const problem = validatePayment();
-    if (problem) { Alert.alert('Check the payment', problem); return; }
+    if (problem) { milikAlert('Check the payment', problem); return; }
     const cb = cashbooks.find(c => c._id === cashbookId);
     confirm(
       'Record payment',
@@ -270,7 +268,7 @@ export default function JobDetailScreen() {
           await api.delete(`/carwash/payments/${p._id}`);
           await load('silent');
         } catch (err) {
-          Alert.alert('Could not reverse the payment', cwError(err, 'Failed to reverse the payment.'));
+          milikAlert('Could not reverse the payment', cwError(err, 'Failed to reverse the payment.'));
         }
       },
       true,
@@ -304,9 +302,9 @@ export default function JobDetailScreen() {
   const sendStk = () => {
     if (stk.state === 'sending' || stk.state === 'waiting') return;
     const msisdn = toMsisdn(payPhone);
-    if (!msisdn)          { Alert.alert('Phone number needed', "Enter the customer's M-Pesa number (07XXXXXXXX)."); return; }
-    if (amountNum <= 0)   { Alert.alert('Amount needed', 'Enter the amount to request.'); return; }
-    if (amountNum > balance + 0.009) { Alert.alert('Check the amount', `The amount is more than the balance of ${fmtKES(balance)}.`); return; }
+    if (!msisdn)          { milikAlert('Phone number needed', "Enter the customer's M-Pesa number (07XXXXXXXX)."); return; }
+    if (amountNum <= 0)   { milikAlert('Amount needed', 'Enter the amount to request.'); return; }
+    if (amountNum > balance + 0.009) { milikAlert('Check the amount', `The amount is more than the balance of ${fmtKES(balance)}.`); return; }
     confirm('Send M-Pesa prompt', `Ask ${payPhone.trim()} to pay ${fmtKES(Math.ceil(amountNum))} by M-Pesa?`, 'Send', async () => {
       setStk({ state: 'sending' });
       try {

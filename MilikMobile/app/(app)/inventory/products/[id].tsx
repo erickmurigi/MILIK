@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, Modal, Alert, RefreshControl, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Modal, RefreshControl, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -17,6 +15,7 @@ import {
   MANUAL_TYPES, MANUAL_TYPE_HELP, fmtQty, invError, isLowStock, marginPct, nameOf, priceInclVat,
   stockEntryBody, toNum, type ManualType, type Product,
 } from '../../../../utils/inventory';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 const TYPE_LABEL: Record<ManualType, string> = { adjustment: 'Adjustment', writeoff: 'Write-off' };
 
@@ -88,15 +87,15 @@ export default function ProductDetailScreen() {
 
   const submit = async () => {
     if (savingRef.current) return;
-    if (!selectedLoc) { Alert.alert('Location needed', 'Pick the location whose stock you are changing.'); return; }
-    if (!(qty > 0)) { Alert.alert('Quantity needed', 'Enter a quantity greater than zero.'); return; }
-    if (!reason.trim()) { Alert.alert('Reason needed', 'A reason is required for the audit trail (count date, cause of loss...).'); return; }
+    if (!selectedLoc) { milikAlert('Location needed', 'Pick the location whose stock you are changing.'); return; }
+    if (!(qty > 0)) { milikAlert('Quantity needed', 'Enter a quantity greater than zero.'); return; }
+    if (!reason.trim()) { milikAlert('Reason needed', 'A reason is required for the audit trail (count date, cause of loss...).'); return; }
     if (newBalance < 0) {
-      Alert.alert('Not enough stock', `${selectedLoc.locationName} has only ${fmtQty(balance)} ${uom}.`);
+      milikAlert('Not enough stock', `${selectedLoc.locationName} has only ${fmtQty(balance)} ${uom}.`);
       return;
     }
     const what = delta > 0 ? `add ${fmtQty(qty)}` : `remove ${fmtQty(qty)}`;
-    Alert.alert(
+    milikAlert(
       `Confirm ${TYPE_LABEL[type].toLowerCase()}`,
       `${product.name}: ${what} ${uom} at ${selectedLoc.locationName}.\nBalance ${fmtQty(balance)} → ${fmtQty(newBalance)}.\nThis changes stock and the ledger and cannot be undone (only offset by another entry).`,
       [
@@ -114,7 +113,7 @@ export default function ProductDetailScreen() {
               setAdjOpen(false);
               await load('silent');
             } catch (e) {
-              Alert.alert('Not saved', invError(e, 'The stock entry was not saved.'));
+              milikAlert('Not saved', invError(e, 'The stock entry was not saved.'));
             } finally { savingRef.current = false; setSaving(false); }
           },
         },

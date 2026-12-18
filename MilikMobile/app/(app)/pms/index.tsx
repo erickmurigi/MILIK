@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter, Stack } from 'expo-router';
@@ -9,6 +9,7 @@ import {
 import type { Tone } from '../../../components/milik';
 import { apiError, fmtKES } from '../../../utils/pmsFormat';
 import { invoiceDetailRoute, isVoidedStatus } from '../../../utils/pmsBilling';
+import { useTerms, type Terms } from '../../../utils/terms';
 
 type QuickAction = {
   icon:      string;
@@ -17,16 +18,17 @@ type QuickAction = {
   badgeKey?: 'maint' | 'mpesa' | 'inspect';
 };
 
-const QUICK_ACTIONS: QuickAction[] = [
-  { icon: 'business-outline',       label: 'Properties',     route: '/pms/properties'  },
-  { icon: 'home-outline',           label: 'Landlords',      route: '/pms/landlords'   },
-  { icon: 'people-outline',         label: 'Tenants',        route: '/pms/tenants'     },
-  { icon: 'receipt-outline',        label: 'Invoices',       route: '/pms/invoices'    },
-  { icon: 'cash-outline',           label: 'Receipts',       route: '/pms/receipts'    },
+// The company's own words (Operational Settings → Terminology) name the sections.
+const quickActions = (T: Terms): QuickAction[] => [
+  { icon: 'business-outline',       label: T.properties,    route: '/pms/properties'  },
+  { icon: 'home-outline',           label: T.landlords,     route: '/pms/landlords'   },
+  { icon: 'people-outline',         label: T.tenants,       route: '/pms/tenants'     },
+  { icon: 'receipt-outline',        label: T.invoices,      route: '/pms/invoices'    },
+  { icon: 'cash-outline',           label: T.receipts,      route: '/pms/receipts'    },
   { icon: 'phone-portrait-outline', label: 'M-Pesa',         route: '/pms/mpesa',        badgeKey: 'mpesa' },
   { icon: 'construct-outline',      label: 'Maintenance',    route: '/pms/maintenance',  badgeKey: 'maint' },
   { icon: 'clipboard-outline',      label: 'Inspections',    route: '/pms/inspections',  badgeKey: 'inspect' },
-  { icon: 'speedometer-outline',    label: 'Meter readings', route: '/pms/meters'      },
+  { icon: 'speedometer-outline',    label: `${T.meter} readings`, route: '/pms/meters'      },
   { icon: 'alert-circle-outline',   label: 'Delinquency',    route: '/pms/delinquency' },
   { icon: 'warning-outline',        label: 'Penalties',      route: '/pms/penalties'   },
   { icon: 'map-outline',            label: 'Zones',          route: '/pms/zones'       },
@@ -77,6 +79,8 @@ function AlertLink({ icon, text, tone, onPress }: { icon: string; text: string; 
 }
 
 export default function PMSDashboard() {
+  const T = useTerms();
+  const actions = useMemo(() => quickActions(T), [T]);
   const router = useRouter();
 
   const [loading,         setLoading]         = useState(true);
@@ -208,8 +212,8 @@ export default function PMSDashboard() {
               {overdueInvoices.map((inv, i) => {
                 const tenantName =
                   inv.tenant && typeof inv.tenant === 'object'
-                    ? (inv.tenant.name ?? 'Tenant')
-                    : (inv.tenantName ?? 'Tenant');
+                    ? (inv.tenant.name ?? T.tenant)
+                    : (inv.tenantName ?? T.tenant);
                 const age = ageInDays(inv.dueDate || inv.createdAt);
                 return (
                   <View key={inv._id}>
@@ -230,7 +234,7 @@ export default function PMSDashboard() {
 
           <Text style={styles.sectionLabel}>Quick access</Text>
           <View style={styles.grid}>
-            {QUICK_ACTIONS.map((action, i) => {
+            {actions.map((action, i) => {
               const count = action.badgeKey ? (badges[action.badgeKey] ?? 0) : 0;
               return (
                 <Pressable

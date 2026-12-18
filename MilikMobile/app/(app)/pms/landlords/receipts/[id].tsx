@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, ScrollView, Alert } from 'react-native';
+import { StyleSheet, ScrollView } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect, Stack } from 'expo-router';
 import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
@@ -8,6 +8,8 @@ import {
   Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, Notice, ReasonSheet, theme,
 } from '../../../../../components/milik';
 import { RECEIPT_STATUS_CFG, RECEIPT_CATEGORY_OPTIONS, RECEIPT_PAYMENT_METHOD_OPTIONS } from '../../../../../constants/landlordReceipt';
+import { milikAlert } from '../../../../../components/milik/dialog';
+import { useTerms } from '../../../../../utils/terms';
 
 const CATEGORY_LABEL = Object.fromEntries(RECEIPT_CATEGORY_OPTIONS.map(c => [c.key, c.label]));
 const METHOD_LABEL   = Object.fromEntries(RECEIPT_PAYMENT_METHOD_OPTIONS.map(m => [m.key, m.label]));
@@ -39,6 +41,7 @@ type LandlordReceipt = {
 const personName = (p?: Person) => (p ? [p.otherNames, p.surname].filter(Boolean).join(' ') : '');
 
 export default function LandlordReceiptDetailScreen() {
+  const T = useTerms();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
 
@@ -52,7 +55,7 @@ export default function LandlordReceiptDetailScreen() {
       const { data } = await api.get(`/landlord-receipts/${id}`);
       setReceipt(data?.data ?? data);
     } catch (err) {
-      Alert.alert('Not loaded', apiError(err, 'Could not load this receipt.'));
+      milikAlert('Not loaded', apiError(err, 'Could not load this receipt.'));
       router.back();
     } finally { setLoading(false); }
   }, [id]);
@@ -62,7 +65,7 @@ export default function LandlordReceiptDetailScreen() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const doDelete = () => {
-    Alert.alert('Delete receipt?', 'This draft landlord receipt will be permanently removed.', [
+    milikAlert('Delete receipt?', 'This draft landlord receipt will be permanently removed.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
@@ -72,7 +75,7 @@ export default function LandlordReceiptDetailScreen() {
             await api.delete(`/landlord-receipts/${id}`);
             router.back();
           } catch (err) {
-            Alert.alert('Not done', apiError(err, 'Failed to delete receipt.'));
+            milikAlert('Not done', apiError(err, 'Failed to delete receipt.'));
           } finally { setActing(false); }
         },
       },
@@ -80,7 +83,7 @@ export default function LandlordReceiptDetailScreen() {
   };
 
   const doPost = () => {
-    Alert.alert('Post receipt?', 'This posts the receipt to the ledger and cannot be undone except by reversal.', [
+    milikAlert('Post receipt?', 'This posts the receipt to the ledger and cannot be undone except by reversal.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Post',
@@ -90,7 +93,7 @@ export default function LandlordReceiptDetailScreen() {
             await api.put(`/landlord-receipts/post/${id}`);
             await load();
           } catch (err) {
-            Alert.alert('Not done', apiError(err, 'Failed to post receipt.'));
+            milikAlert('Not done', apiError(err, 'Failed to post receipt.'));
           } finally { setActing(false); }
         },
       },
@@ -104,7 +107,7 @@ export default function LandlordReceiptDetailScreen() {
       await api.put(`/landlord-receipts/reverse/${id}`, { reason: reason.trim() || undefined });
       await load();
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to reverse receipt.'));
+      milikAlert('Not done', apiError(err, 'Failed to reverse receipt.'));
     } finally { setActing(false); }
   };
 
@@ -116,7 +119,7 @@ export default function LandlordReceiptDetailScreen() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: receipt.receiptNumber || 'Landlord Receipt' }} />
+      <Stack.Screen options={{ title: receipt.receiptNumber || `${T.landlord} ${T.receipt}` }} />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <SummaryHeader
           overline={receipt.receiptNumber}
@@ -140,7 +143,7 @@ export default function LandlordReceiptDetailScreen() {
           <KeyValue label="Payment method" value={METHOD_LABEL[receipt.paymentMethod] ?? receipt.paymentMethod} />
           <KeyValue label="Cashbook" value={receipt.cashbook} />
           <KeyValue label="Reference no." value={receipt.referenceNumber} />
-          <KeyValue label="Receipt date" value={fmtDate(receipt.receiptDate)} last={!receipt.narration} />
+          <KeyValue label={`${T.receipt} date`} value={fmtDate(receipt.receiptDate)} last={!receipt.narration} />
           {receipt.narration ? <KeyValue label="Narration" value={receipt.narration} last /> : null}
         </Section>
 

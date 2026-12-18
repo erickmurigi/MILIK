@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Alert, Switch, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Switch, KeyboardAvoidingView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { Screen, Section, TextField, FieldRow, FormFooter, Button, formStyles, theme } from '../../../../components/milik';
 import { cleanDecimal } from '../../../../utils/pmsFormat';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { saleError } from '../../../../utils/sales';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 // A new listing may only start as available/withdrawn — reserved/under_contract/sold are
 // driven server-side by the offers + deals workflow (listingsController.js's CREATE_STATUSES).
@@ -50,9 +51,9 @@ export default function NewListingScreen() {
   const handleSubmit = async () => {
     if (savingRef.current) return;
     const name = title.trim();
-    if (!name) { Alert.alert('Title needed', `Enter a title for this ${T.saleListing.toLowerCase()}.`); return; }
+    if (!name) { milikAlert('Title needed', `Enter a title for this ${T.saleListing.toLowerCase()}.`); return; }
     const price = askingPrice ? parseFloat(askingPrice) : 0;
-    if (!price || price <= 0) { Alert.alert('Asking price needed', 'Enter an asking price greater than zero.'); return; }
+    if (!price || price <= 0) { milikAlert('Asking price needed', 'Enter an asking price greater than zero.'); return; }
 
     savingRef.current = true; setSaving(true);
     try {
@@ -74,7 +75,7 @@ export default function NewListingScreen() {
       });
       router.replace(`/sales/listings/${created._id}` as any);
     } catch (err) {
-      Alert.alert('Not saved', saleError(err, `Failed to create the ${T.saleListing.toLowerCase()}.`));
+      milikAlert('Not saved', saleError(err, `Failed to create the ${T.saleListing.toLowerCase()}.`));
     } finally { savingRef.current = false; setSaving(false); }
   };
 

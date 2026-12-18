@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -10,6 +10,8 @@ import type { Tone } from '../../../../components/milik';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
 import { invoiceStatusOf, INVOICE_STATUS_LABEL, invoiceCategoryLabel, rowsOf } from '../../../../utils/pmsBilling';
 import { sharePdf, printPdf } from '../../../../utils/pdfActions';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms, currentTerms } from '../../../../utils/terms';
 
 type Note = {
   _id:            string;
@@ -63,6 +65,7 @@ const STATUS_TONE: Record<string, Tone> = {
 
 // Server list rows -> the flat shape this screen renders.
 const fromServer = (raw: Record<string, any>): InvoiceDetail => {
+  const T = currentTerms();
   const t = raw.tenant && typeof raw.tenant === 'object' ? raw.tenant : null;
   return {
     _id:             String(raw._id),
@@ -83,13 +86,14 @@ const fromServer = (raw: Record<string, any>): InvoiceDetail => {
     description:     raw.description,
     tenantId:        t?._id ?? (typeof raw.tenant === 'string' ? raw.tenant : undefined),
     tenantName:      t?.name,
-    unit:            raw.unit?.unitNumber ? `Unit ${raw.unit.unitNumber}` : undefined,
+    unit:            raw.unit?.unitNumber ? `${T.unit} ${raw.unit.unitNumber}` : undefined,
     property:        raw.property?.propertyName ?? raw.property?.name,
     receiptApplications: Array.isArray(raw.receiptApplications) ? raw.receiptApplications : undefined,
   };
 };
 
 export default function InvoiceDetailScreen() {
+  const T = useTerms();
   const router = useRouter();
   const p = useLocalSearchParams<Record<string, string>>();
   const id = String(p.id ?? '');
@@ -190,7 +194,7 @@ export default function InvoiceDetailScreen() {
     try {
       await sharePdf(`/tenant-invoices/${id}/pdf`, pdfFilename);
     } catch (err) {
-      Alert.alert('Could not share invoice', apiError(err, 'Failed to prepare the invoice PDF.'));
+      milikAlert('Could not share invoice', apiError(err, 'Failed to prepare the invoice PDF.'));
     } finally { setPdfBusy(null); }
   }, [id, pdfBusy, pdfFilename]);
 
@@ -200,14 +204,14 @@ export default function InvoiceDetailScreen() {
     try {
       await printPdf(`/tenant-invoices/${id}/pdf`, pdfFilename);
     } catch (err) {
-      Alert.alert('Could not print invoice', apiError(err, 'Failed to prepare the invoice PDF.'));
+      milikAlert('Could not print invoice', apiError(err, 'Failed to prepare the invoice PDF.'));
     } finally { setPdfBusy(null); }
   }, [id, pdfBusy, pdfFilename]);
 
   if (loading && !invoice) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: p.invoiceNumber || 'Invoice' }} />
+        <Stack.Screen options={{ title: p.invoiceNumber || T.invoice }} />
         <MilikLoader fullscreen />
       </Screen>
     );
@@ -216,7 +220,7 @@ export default function InvoiceDetailScreen() {
   if (!invoice) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Invoice' }} />
+        <Stack.Screen options={{ title: T.invoice }} />
         <ErrorState message={error ?? 'Invoice not found'} onRetry={() => { setLoading(true); loadAll(); }} />
       </Screen>
     );
@@ -242,7 +246,7 @@ export default function InvoiceDetailScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: invoice.invoiceNumber ?? 'Invoice' }} />
+      <Stack.Screen options={{ title: invoice.invoiceNumber ?? T.invoice }} />
       <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
@@ -277,15 +281,15 @@ export default function InvoiceDetailScreen() {
             <Button title="Print" icon="print-outline" variant="outline" compact flex loading={pdfBusy === 'print'} disabled={!!pdfBusy} onPress={onPrint} />
           </View>
 
-          <Section title="Invoice details">
+          <Section title={`${T.invoice} details`}>
             <KeyValue
-              label="Tenant"
+              label={T.tenant}
               value={invoice.tenantName || 'Unknown tenant'}
               onPress={invoice.tenantId ? () => router.push(`/pms/tenants/${invoice.tenantId}` as never) : undefined}
             />
             <KeyValue label="Status" value={INVOICE_STATUS_LABEL[st] ?? st} />
             <KeyValue label="Category" value={invoiceCategoryLabel(invoice.category, invoice.metadata)} />
-            <KeyValue label="Invoice date" value={fmtDate(invoice.invoiceDate)} />
+            <KeyValue label={`${T.invoice} date`} value={fmtDate(invoice.invoiceDate)} />
             {invoice.bookingDate && fmtDate(invoice.bookingDate) !== fmtDate(invoice.invoiceDate)
               ? <KeyValue label="Booking date" value={fmtDate(invoice.bookingDate)} /> : null}
             <KeyValue label="Due date" value={invoice.dueDate ? fmtDate(invoice.dueDate) : ''} last={!invoice.description} />
@@ -315,7 +319,7 @@ export default function InvoiceDetailScreen() {
                 {i > 0 ? <RowSeparator /> : null}
                 <ListRow
                   leadingIcon="receipt-outline"
-                  title={a.receiptNumber || 'Receipt'}
+                  title={a.receiptNumber || T.receipt}
                   subtitle={fmtDate(a.receiptDate)}
                   amount={`KES ${fmtMoney(a.appliedAmount)}`}
                   amountTone="success"

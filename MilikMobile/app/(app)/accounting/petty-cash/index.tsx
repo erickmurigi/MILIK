@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, Pressable, RefreshControl, Alert, Modal, ScrollView, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl, Modal, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -15,6 +13,7 @@ import {
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { usePagedList, Page } from '../../../../hooks/usePagedList';
 import { apiError } from '../../../../utils/pmsFormat';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 const fmt = (n: number) =>
   `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -129,9 +128,9 @@ export default function PettyCashScreen() {
   };
 
   const handleDisburse = async () => {
-    if (!dAccount)        { Alert.alert('Account needed', 'Select an account.');      return; }
-    if (!dDesc.trim())    { Alert.alert('Description needed', 'Enter a description.'); return; }
-    if (!parseFloat(dAmount) || parseFloat(dAmount) <= 0) { Alert.alert('Amount needed', 'Enter an amount greater than zero.'); return; }
+    if (!dAccount)        { milikAlert('Account needed', 'Select an account.');      return; }
+    if (!dDesc.trim())    { milikAlert('Description needed', 'Enter a description.'); return; }
+    if (!parseFloat(dAmount) || parseFloat(dAmount) <= 0) { milikAlert('Amount needed', 'Enter an amount greater than zero.'); return; }
     setSaving(true);
     try {
       await api.post('/petty-cash/disbursements', {
@@ -146,18 +145,18 @@ export default function PettyCashScreen() {
       loadAccounts(true);
       refreshDisb();
     } catch (err: any) {
-      Alert.alert('Not saved', err?.response?.data?.message ?? 'Could not record the disbursement.');
+      milikAlert('Not saved', err?.response?.data?.message ?? 'Could not record the disbursement.');
     } finally { setSaving(false); }
   };
 
   const voidDisb = (id: string, desc: string) => {
-    Alert.alert('Void disbursement?', `Void "${desc}"?`, [
+    milikAlert('Void disbursement?', `Void "${desc}"?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Void', style: 'destructive',
         onPress: async () => {
           try { await api.put(`/petty-cash/disbursements/${id}/void`); refreshDisb(); loadAccounts(true); }
-          catch (err: any) { Alert.alert('Not done', err?.response?.data?.message ?? 'Could not void the disbursement.'); }
+          catch (err: any) { milikAlert('Not done', err?.response?.data?.message ?? 'Could not void the disbursement.'); }
         },
       },
     ]);

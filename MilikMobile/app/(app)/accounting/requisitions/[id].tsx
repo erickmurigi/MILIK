@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { View, Text, ScrollView, Alert, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -9,6 +9,7 @@ import {
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { apiError, fmtDate, fmtKES } from '../../../../utils/pmsFormat';
 import { REQUISITION_PRIORITY_OPTIONS, REQUISITION_STATUS_CFG } from '../../../../constants/accounting';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Person = { _id?: string; surname?: string; otherNames?: string; firstName?: string; lastName?: string; username?: string; email?: string };
 const personName = (p?: Person | null) => {
@@ -72,12 +73,12 @@ export default function RequisitionDetailScreen() {
       await api.put(`/expense-requisitions/${id}/status`, { status, ...body });
       await load();
     } catch (err: unknown) {
-      Alert.alert('Not done', apiError(err, 'Could not update this requisition.'));
+      milikAlert('Not done', apiError(err, 'Could not update this requisition.'));
     } finally { setActing(null); }
   };
 
   const confirm = (status: string, label: string, message: string) =>
-    Alert.alert(label, message, [
+    milikAlert(label, message, [
       { text: 'Cancel', style: 'cancel' },
       { text: label, onPress: () => applyStatus(status) },
     ]);

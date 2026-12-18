@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ScrollView, View, Text, StyleSheet, Pressable, Linking, Alert, LayoutAnimation } from 'react-native';
+import { ScrollView, View, Text, StyleSheet, Pressable, Linking, LayoutAnimation } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../redux/store';
@@ -8,6 +8,7 @@ import {
   SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_PHONE_DISPLAY, SUPPORT_WHATSAPP,
   appVersionLabel, deviceLabel,
 } from '../../utils/appInfo';
+import { milikAlert } from '../../components/milik/dialog';
 
 const FAQ: { q: string; a: string }[] = [
   {
@@ -41,7 +42,7 @@ const FAQ: { q: string; a: string }[] = [
 ];
 
 function openUrl(url: string, fallback: string) {
-  Linking.openURL(url).catch(() => Alert.alert('Could not open', fallback));
+  Linking.openURL(url).catch(() => milikAlert('Could not open', fallback));
 }
 
 function FaqItem({ q, a, open, onToggle }: { q: string; a: string; open: boolean; onToggle: () => void }) {

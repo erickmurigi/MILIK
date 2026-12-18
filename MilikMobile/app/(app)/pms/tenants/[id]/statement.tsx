@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { useSelector } from 'react-redux';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../../services/api';
@@ -14,6 +14,8 @@ import { shareHtmlPdf, printHtml } from '../../../../../utils/pdfActions';
 import { buildTenantStatementHtml } from '../../../../../utils/tenantStatementHtml';
 import { companyLogoUri } from '../../../../../utils/companyLogo';
 import type { RootState } from '../../../../../redux/store';
+import { milikAlert } from '../../../../../components/milik/dialog';
+import { useTerms, currentTerms } from '../../../../../utils/terms';
 
 type TenantInfo = {
   _id: string; name?: string; balance?: number; tenantCode?: string;
@@ -112,6 +114,7 @@ const isActiveReceipt = (p: RawPayment) =>
   String(p.postingStatus || '').toLowerCase() !== 'reversed';
 
 export default function TenantStatementScreen() {
+  const T = useTerms();
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const [tenant,     setTenant]     = useState<TenantInfo | null>(null);
@@ -217,9 +220,9 @@ export default function TenantStatementScreen() {
     return buildTenantStatementHtml({
       companyName: company?.companyName || 'Milik',
       logoUrl: logo,
-      tenantName: tenant?.name || 'Tenant',
+      tenantName: tenant?.name || currentTerms().tenant,
       tenantCode: tenant?.tenantCode,
-      unitLabel: [unit?.unitNumber && `Unit ${unit.unitNumber}`, unit?.property?.propertyName || unit?.property?.name].filter(Boolean).join(', '),
+      unitLabel: [unit?.unitNumber && `${currentTerms().unit} ${unit.unitNumber}`, unit?.property?.propertyName || unit?.property?.name].filter(Boolean).join(', '),
       periodLabel: cutoff ? `${fmtDate(cutoff)} to ${today}` : `All transactions to ${today}`,
       opening: openingBalance,
       hasOpening: Math.abs(openingBalance) > 0.009,
@@ -234,7 +237,7 @@ export default function TenantStatementScreen() {
     if (pdfBusy) return;
     setPdfBusy('share');
     try { await shareHtmlPdf(statementHtml(), pdfName); }
-    catch (err) { Alert.alert('Could not share statement', apiError(err, 'Failed to prepare the statement PDF.')); }
+    catch (err) { milikAlert('Could not share statement', apiError(err, 'Failed to prepare the statement PDF.')); }
     finally { setPdfBusy(null); }
   }, [pdfBusy, statementHtml, pdfName]);
 
@@ -242,7 +245,7 @@ export default function TenantStatementScreen() {
     if (pdfBusy) return;
     setPdfBusy('print');
     try { await printHtml(statementHtml()); }
-    catch (err) { Alert.alert('Could not print statement', apiError(err, 'Failed to prepare the statement.')); }
+    catch (err) { milikAlert('Could not print statement', apiError(err, 'Failed to prepare the statement.')); }
     finally { setPdfBusy(null); }
   }, [pdfBusy, statementHtml]);
 

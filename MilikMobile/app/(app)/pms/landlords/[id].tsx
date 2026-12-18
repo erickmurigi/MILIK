@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, Linking, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Linking } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -7,6 +7,8 @@ import {
   Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ActionBar, Button, ErrorState, theme,
 } from '../../../../components/milik';
 import { apiError } from '../../../../utils/pmsFormat';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms } from '../../../../utils/terms';
 
 type Landlord = {
   _id:            string;
@@ -42,6 +44,7 @@ function KVList({ rows }: { rows: { label: string; value?: string | null }[] }) 
 }
 
 export default function LandlordDetailScreen() {
+  const T = useTerms();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const [landlord,   setLandlord]   = useState<Landlord | null>(null);
@@ -70,7 +73,7 @@ export default function LandlordDetailScreen() {
   if (loading) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Landlord' }} />
+        <Stack.Screen options={{ title: T.landlord }} />
         <MilikLoader fullscreen />
       </Screen>
     );
@@ -79,8 +82,8 @@ export default function LandlordDetailScreen() {
   if (!landlord) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Landlord' }} />
-        <ErrorState message={error ?? 'Landlord not found'} onRetry={() => load()} />
+        <Stack.Screen options={{ title: T.landlord }} />
+        <ErrorState message={error ?? `${T.landlord} not found`} onRetry={() => load()} />
       </Screen>
     );
   }
@@ -88,7 +91,7 @@ export default function LandlordDetailScreen() {
   const hasBankDetails = !!(landlord.bankName || landlord.accountName || landlord.accountNumber);
   const nameParam = encodeURIComponent(landlord.landlordName || '');
   const links = [
-    { icon: 'cash-outline',          title: 'Receipts',        route: `/pms/landlords/receipts?landlord=${id}&landlordName=${nameParam}` },
+    { icon: 'cash-outline',          title: T.receipts,      route: `/pms/landlords/receipts?landlord=${id}&landlordName=${nameParam}` },
     { icon: 'document-text-outline', title: 'Statements',      route: `/pms/landlords/statements?landlordId=${id}&landlordName=${nameParam}` },
     // Read-only visibility only — see the Landlord Module plan's Phase 5 note on why
     // create/disburse/run/recover/reverse stay web-only for these two features.
@@ -98,7 +101,7 @@ export default function LandlordDetailScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: landlord.landlordName || 'Landlord' }} />
+      <Stack.Screen options={{ title: landlord.landlordName || T.landlord }} />
       <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
@@ -122,7 +125,7 @@ export default function LandlordDetailScreen() {
               <View style={styles.statsGrid}>
                 {[
                   { label: 'Active properties', value: String(stats.activeProperties) },
-                  { label: 'Units', value: String(stats.totalUnits) },
+                  { label: T.units, value: String(stats.totalUnits) },
                   { label: 'Occupancy', value: `${stats.occupancyRate}%` },
                 ].map((st, i) => (
                   <View key={st.label} style={[styles.statCell, i > 0 && styles.statCellBorder]}>
@@ -175,7 +178,7 @@ export default function LandlordDetailScreen() {
               icon="call-outline"
               variant="outline"
               flex
-              onPress={() => Linking.openURL(`tel:${landlord.phoneNumber}`).catch(() => Alert.alert('Cannot call', 'This device cannot place calls.'))}
+              onPress={() => Linking.openURL(`tel:${landlord.phoneNumber}`).catch(() => milikAlert('Cannot call', 'This device cannot place calls.'))}
             />
           ) : null}
           <Button title="Edit landlord" icon="create-outline" flex onPress={() => router.push(`/pms/landlords/new?editId=${id}` as any)} />

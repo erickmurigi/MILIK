@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, RefreshControl,
-  ActivityIndicator, Alert, Modal, Linking,
-  KeyboardAvoidingView, Platform, useWindowDimensions,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, ActivityIndicator, Modal, Linking, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -31,6 +27,7 @@ import {
   DEAL_STATUS_STYLE, LEGAL_STATUSES, LEGAL_STATUS_LABEL, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, PAYMENT_TYPES,
   dealBalance, dealPct, humanize, refName, saleError,
 } from '../../../../utils/sales';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type ScheduleItem = {
   _id:               string;
@@ -261,15 +258,15 @@ export default function DealDetailScreen() {
   const recordPayment = () => {
     if (savingRef.current || !deal) return;
     const amt = round2(parseFloat(payAmount));
-    if (!Number.isFinite(amt) || amt <= 0) { Alert.alert('Amount needed', 'Enter the amount received.'); return; }
+    if (!Number.isFinite(amt) || amt <= 0) { milikAlert('Amount needed', 'Enter the amount received.'); return; }
     if (amt > balance + 0.01) {
-      Alert.alert('Too much', `The balance on this ${T.saleDeal.toLowerCase()} is ${fmtKES(balance)}. A payment cannot be more than that.`);
+      milikAlert('Too much', `The balance on this ${T.saleDeal.toLowerCase()} is ${fmtKES(balance)}. A payment cannot be more than that.`);
       return;
     }
-    if (cashbooks.length > 0 && !cashbookId) { Alert.alert('Cashbook needed', 'Choose the cashbook this payment goes into.'); return; }
+    if (cashbooks.length > 0 && !cashbookId) { milikAlert('Cashbook needed', 'Choose the cashbook this payment goes into.'); return; }
     const cb = cashbooks.find(c => c._id === cashbookId);
 
-    Alert.alert(
+    milikAlert(
       'Record payment?',
       `${fmtKES(amt)} ${humanize(payType).toLowerCase()} by ${PAYMENT_METHOD_LABEL[payMethod] || payMethod}` +
       `${cb ? ` into ${cb.name}` : ''}, dated ${fmtDate(payDate)}.\n\nThis posts to the accounts.`,
@@ -295,7 +292,7 @@ export default function DealDetailScreen() {
               setTab('payments');
               await load('silent');
             } catch (err) {
-              Alert.alert('Payment not recorded', saleError(err, 'Failed to record the payment.'));
+              milikAlert('Payment not recorded', saleError(err, 'Failed to record the payment.'));
             } finally { savingRef.current = false; setSaving(false); }
           },
         },
@@ -305,7 +302,7 @@ export default function DealDetailScreen() {
 
   const closeDeal = () => {
     if (!deal || closing) return;
-    Alert.alert(
+    milikAlert(
       `Close ${T.saleDeal.toLowerCase()}?`,
       `${deal.dealNumber || 'This'} is fully paid. Closing marks the ${T.saleListing.toLowerCase()} as sold, approves the ${T.saleAgent.toLowerCase()}'s commission and posts to the accounts. This cannot be undone here.`,
       [
@@ -318,7 +315,7 @@ export default function DealDetailScreen() {
               await api.patch(`/sale/deals/${id}/close`, {});
               await load('silent');
             } catch (err) {
-              Alert.alert('Could not close', saleError(err, `Failed to close the ${T.saleDeal.toLowerCase()}.`));
+              milikAlert('Could not close', saleError(err, `Failed to close the ${T.saleDeal.toLowerCase()}.`));
             } finally { setClosing(false); }
           },
         },
@@ -341,7 +338,7 @@ export default function DealDetailScreen() {
       setCancelModal(false);
       await load('silent');
     } catch (err) {
-      Alert.alert(`Could not cancel`, saleError(err, `Failed to cancel the ${T.saleDeal.toLowerCase()}.`));
+      milikAlert(`Could not cancel`, saleError(err, `Failed to cancel the ${T.saleDeal.toLowerCase()}.`));
     } finally { setCancelling(false); }
   };
 
@@ -353,13 +350,13 @@ export default function DealDetailScreen() {
       await api.patch(`/sale/deals/${id}/legal-status`, { status });
       await load('silent');
     } catch (err) {
-      Alert.alert('Not updated', saleError(err, 'Failed to update the legal status.'));
+      milikAlert('Not updated', saleError(err, 'Failed to update the legal status.'));
     } finally { setLegalSaving(false); }
   };
 
   const attachDocument = () => {
     if (docUploading) return;
-    Alert.alert('Attach Document', 'Documents are attached as photos (e.g. a scan of a signed page).', [
+    milikAlert('Attach Document', 'Documents are attached as photos (e.g. a scan of a signed page).', [
       { text: 'Take Photo', onPress: () => pickDocument('camera') },
       { text: 'Choose from Library', onPress: () => pickDocument('library') },
       { text: 'Cancel', style: 'cancel' },
@@ -371,7 +368,7 @@ export default function DealDetailScreen() {
       ? await ImagePicker.requestCameraPermissionsAsync()
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert('Permission needed', `Allow access to your ${source === 'camera' ? 'camera' : 'photos'} to attach a document.`);
+      milikAlert('Permission needed', `Allow access to your ${source === 'camera' ? 'camera' : 'photos'} to attach a document.`);
       return;
     }
     const result = source === 'camera'
@@ -383,7 +380,7 @@ export default function DealDetailScreen() {
       await uploadDocument(`/sale/deals/${id}/documents`, result.assets[0].uri, { fieldName: 'document' });
       await load('silent');
     } catch (err) {
-      Alert.alert('Not uploaded', saleError(err, 'Failed to attach the document.'));
+      milikAlert('Not uploaded', saleError(err, 'Failed to attach the document.'));
     } finally { setDocUploading(false); }
   };
 
@@ -402,12 +399,12 @@ export default function DealDetailScreen() {
       if (!available) throw new Error('Sharing is not available on this device.');
       await Sharing.shareAsync(file.uri, { dialogTitle: doc.label || doc.originalName || doc.filename });
     } catch (err) {
-      Alert.alert('Could not open', saleError(err, 'Failed to open this document.'));
+      milikAlert('Could not open', saleError(err, 'Failed to open this document.'));
     } finally { setDocOpeningId(null); }
   };
 
   const deleteDocument = (doc: DealDocument) => {
-    Alert.alert('Remove document?', doc.label || doc.originalName || 'This document', [
+    milikAlert('Remove document?', doc.label || doc.originalName || 'This document', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove', style: 'destructive',
@@ -416,7 +413,7 @@ export default function DealDetailScreen() {
             await api.delete(`/sale/deals/${id}/documents/${doc._id}`);
             await load('silent');
           } catch (err) {
-            Alert.alert('Not removed', saleError(err, 'Failed to remove this document.'));
+            milikAlert('Not removed', saleError(err, 'Failed to remove this document.'));
           }
         },
       },
@@ -426,7 +423,7 @@ export default function DealDetailScreen() {
   const submitDepositConfirmation = async () => {
     if (!deal || depositConfirming) return;
     const amt = round2(parseFloat(depositAmountInput));
-    if (!Number.isFinite(amt) || amt <= 0) { Alert.alert('Amount needed', 'Enter the deposit amount confirmed.'); return; }
+    if (!Number.isFinite(amt) || amt <= 0) { milikAlert('Amount needed', 'Enter the deposit amount confirmed.'); return; }
     setDepositConfirming(true);
     try {
       await api.post(`/sale/deals/${id}/deposit-confirmations`, {
@@ -438,13 +435,13 @@ export default function DealDetailScreen() {
       setDepositAmountInput(''); setDepositRef(''); setDepositNotes(''); setDepositDate(todayISO());
       await load('silent');
     } catch (err) {
-      Alert.alert('Not confirmed', saleError(err, 'Failed to confirm the deposit.'));
+      milikAlert('Not confirmed', saleError(err, 'Failed to confirm the deposit.'));
     } finally { setDepositConfirming(false); }
   };
 
   const submitVoidConfirmation = async (voidReason: string) => {
     if (!voidConfirmModal || voiding) return;
-    if (!voidReason.trim()) { Alert.alert('Reason needed', 'Give a reason for voiding this confirmation.'); return; }
+    if (!voidReason.trim()) { milikAlert('Reason needed', 'Give a reason for voiding this confirmation.'); return; }
     setVoiding(true);
     try {
       await api.post(`/sale/deals/${id}/deposit-confirmations/${voidConfirmModal.confirmationId}/void`, {
@@ -453,7 +450,7 @@ export default function DealDetailScreen() {
       setVoidConfirmModal(null);
       await load('silent');
     } catch (err) {
-      Alert.alert('Not voided', saleError(err, 'Failed to void this confirmation.'));
+      milikAlert('Not voided', saleError(err, 'Failed to void this confirmation.'));
     } finally { setVoiding(false); }
   };
 
@@ -465,7 +462,7 @@ export default function DealDetailScreen() {
     if (!voidPaymentModal || voidingPayment) return;
     const trust = voidPaymentModal.collectionMethod === 'advocate_trust';
     if (trust && (!voidRefundConfirmed || !voidRefundRef.trim())) {
-      Alert.alert('Refund details needed', 'Confirm the advocate refunded the buyer and give a reference.');
+      milikAlert('Refund details needed', 'Confirm the advocate refunded the buyer and give a reference.');
       return;
     }
     setVoidingPayment(true);
@@ -477,13 +474,13 @@ export default function DealDetailScreen() {
       setVoidPaymentModal(null);
       await load('silent');
     } catch (err) {
-      Alert.alert('Not voided', saleError(err, 'Failed to void this payment.'));
+      milikAlert('Not voided', saleError(err, 'Failed to void this payment.'));
     } finally { setVoidingPayment(false); }
   };
 
   const confirmPendingPayment = (p: Payment) => {
     if (confirmingPaymentId) return;
-    Alert.alert('Confirm payment?', `Confirm ${fmtKES(p.amount)} as received. This posts it to the accounts.`, [
+    milikAlert('Confirm payment?', `Confirm ${fmtKES(p.amount)} as received. This posts it to the accounts.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Confirm',
@@ -493,7 +490,7 @@ export default function DealDetailScreen() {
             await api.patch(`/sale/payments/${p._id}/confirm`, {});
             await load('silent');
           } catch (err) {
-            Alert.alert('Not confirmed', saleError(err, 'Failed to confirm this payment.'));
+            milikAlert('Not confirmed', saleError(err, 'Failed to confirm this payment.'));
           } finally { setConfirmingPaymentId(null); }
         },
       },
@@ -502,7 +499,7 @@ export default function DealDetailScreen() {
 
   const attachEvidence = (p: Payment) => {
     if (evidenceUploadingId) return;
-    Alert.alert('Attach Evidence', 'Attach a photo of the M-Pesa message or bank slip.', [
+    milikAlert('Attach Evidence', 'Attach a photo of the M-Pesa message or bank slip.', [
       { text: 'Take Photo', onPress: () => pickEvidence(p, 'camera') },
       { text: 'Choose from Library', onPress: () => pickEvidence(p, 'library') },
       { text: 'Cancel', style: 'cancel' },
@@ -514,7 +511,7 @@ export default function DealDetailScreen() {
       ? await ImagePicker.requestCameraPermissionsAsync()
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert('Permission needed', `Allow access to your ${source === 'camera' ? 'camera' : 'photos'} to attach evidence.`);
+      milikAlert('Permission needed', `Allow access to your ${source === 'camera' ? 'camera' : 'photos'} to attach evidence.`);
       return;
     }
     const result = source === 'camera'
@@ -526,7 +523,7 @@ export default function DealDetailScreen() {
       await uploadDocument(`/sale/payments/${p._id}/evidence`, result.assets[0].uri, { fieldName: 'document' });
       await load('silent');
     } catch (err) {
-      Alert.alert('Not uploaded', saleError(err, 'Failed to attach evidence.'));
+      milikAlert('Not uploaded', saleError(err, 'Failed to attach evidence.'));
     } finally { setEvidenceUploadingId(null); }
   };
 
@@ -545,12 +542,12 @@ export default function DealDetailScreen() {
       if (!available) throw new Error('Sharing is not available on this device.');
       await Sharing.shareAsync(file.uri, { dialogTitle: att.label || att.originalName || att.filename });
     } catch (err) {
-      Alert.alert('Could not open', saleError(err, 'Failed to open this file.'));
+      milikAlert('Could not open', saleError(err, 'Failed to open this file.'));
     } finally { setEvidenceOpeningId(null); }
   };
 
   const deleteEvidence = (p: Payment, att: PaymentAttachment) => {
-    Alert.alert('Remove evidence?', att.label || att.originalName || 'This file', [
+    milikAlert('Remove evidence?', att.label || att.originalName || 'This file', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove', style: 'destructive',
@@ -559,7 +556,7 @@ export default function DealDetailScreen() {
             await api.delete(`/sale/payments/${p._id}/evidence/${att._id}`);
             await load('silent');
           } catch (err) {
-            Alert.alert('Not removed', saleError(err, 'Failed to remove this file.'));
+            milikAlert('Not removed', saleError(err, 'Failed to remove this file.'));
           }
         },
       },

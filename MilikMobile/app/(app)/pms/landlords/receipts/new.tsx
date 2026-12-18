@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, Alert, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../../services/api';
 import { getPropertyChoices } from '../../../../../services/lookups';
@@ -13,6 +11,8 @@ import {
 } from '../../../../../components/milik';
 import { apiError, cleanDecimal, todayISO } from '../../../../../utils/pmsFormat';
 import { RECEIPT_CATEGORY_OPTIONS, RECEIPT_PAYMENT_METHOD_OPTIONS } from '../../../../../constants/landlordReceipt';
+import { milikAlert } from '../../../../../components/milik/dialog';
+import { useTerms, lower } from '../../../../../utils/terms';
 
 
 /** Single-choice chips (local; candidate for the shared kit). */
@@ -56,6 +56,7 @@ type PropertyOption = DropdownItem & { landlordId?: string; landlordName?: strin
 type OpenPicker = 'property' | 'category' | null;
 
 export default function NewLandlordReceiptScreen() {
+  const T = useTerms();
   const router = useRouter();
   const params = useLocalSearchParams<{ landlord?: string; landlordName?: string; edit?: string }>();
   const editId = params.edit;
@@ -106,7 +107,7 @@ export default function NewLandlordReceiptScreen() {
           }
         }
       })
-      .catch((err) => Alert.alert('Not loaded', apiError(err, 'Failed to load properties.')))
+      .catch((err) => milikAlert('Not loaded', apiError(err, 'Failed to load properties.')))
       .finally(() => setPropertiesLoading(false));
   }, []);
 
@@ -129,18 +130,18 @@ export default function NewLandlordReceiptScreen() {
         setReceiptDate(r.receiptDate ? String(r.receiptDate).slice(0, 10) : todayISO());
         setNarration(r.narration ?? '');
       })
-      .catch((err) => { Alert.alert('Not loaded', apiError(err, 'Could not load this receipt.')); router.back(); })
+      .catch((err) => { milikAlert('Not loaded', apiError(err, 'Could not load this receipt.')); router.back(); })
       .finally(() => setLoadingExisting(false));
   }, [editId]);
 
   const handleSubmit = async () => {
-    if (!propertyId) { Alert.alert('Required', 'Select the property this receipt is for.'); return; }
-    if (!category) { Alert.alert('Required', 'Select a receipt category.'); return; }
+    if (!propertyId) { milikAlert('Required', 'Select the property this receipt is for.'); return; }
+    if (!category) { milikAlert('Required', 'Select a receipt category.'); return; }
     const amt = parseFloat(amount) || 0;
-    if (amt <= 0) { Alert.alert('Required', 'Enter a valid receipt amount.'); return; }
-    if (!cashbook.trim()) { Alert.alert('Required', 'Enter the cashbook this receipt was collected into.'); return; }
-    if (!referenceNumber.trim()) { Alert.alert('Required', 'Enter a reference number.'); return; }
-    if (!receiptDate) { Alert.alert('Required', 'Select a receipt date.'); return; }
+    if (amt <= 0) { milikAlert('Required', 'Enter a valid receipt amount.'); return; }
+    if (!cashbook.trim()) { milikAlert('Required', 'Enter the cashbook this receipt was collected into.'); return; }
+    if (!referenceNumber.trim()) { milikAlert('Required', 'Enter a reference number.'); return; }
+    if (!receiptDate) { milikAlert('Required', 'Select a receipt date.'); return; }
 
     const payload = {
       property: propertyId,
@@ -159,14 +160,14 @@ export default function NewLandlordReceiptScreen() {
       else await api.post('/landlord-receipts', payload);
       router.back();
     } catch (err: unknown) {
-      Alert.alert('Not saved', apiError(err, `Failed to ${editId ? 'update' : 'create'} landlord receipt.`));
+      milikAlert('Not saved', apiError(err, `Failed to ${editId ? 'update' : 'create'} landlord receipt.`));
     } finally { setSubmitting(false); }
   };
 
   if (loadingExisting) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Edit Landlord Receipt' }} />
+        <Stack.Screen options={{ title: `Edit ${T.landlord} ${T.receipt}` }} />
         <MilikLoader fullscreen />
       </Screen>
     );
@@ -174,13 +175,13 @@ export default function NewLandlordReceiptScreen() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: editId ? 'Edit Landlord Receipt' : 'New Landlord Receipt' }} />
+      <Stack.Screen options={{ title: editId ? `Edit ${T.landlord} ${T.receipt}` : `New ${T.landlord} ${T.receipt}` }} />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <Section title="Receipt">
+          <Section title={T.receipt}>
             <View style={styles.body}>
               <Dropdown
-                label="Property"
+                label={T.property}
                 placeholder="Select property"
                 selectedId={propertyId}
                 selectedLabel={propertyLabel}
@@ -201,7 +202,7 @@ export default function NewLandlordReceiptScreen() {
                 <Notice
                   tone={resolvedLandlord ? 'neutral' : 'warning'}
                   icon="person-outline"
-                  text={resolvedLandlord ? `Landlord: ${resolvedLandlord}` : 'No landlord linked to this property yet'}
+                  text={resolvedLandlord ? `${T.landlord}: ${resolvedLandlord}` : `No ${lower(T.landlord)} linked to this ${lower(T.property)} yet`}
                 />
               ) : null}
 
@@ -232,7 +233,7 @@ export default function NewLandlordReceiptScreen() {
                   placeholder="0.00"
                 />
                 <View style={{ flex: 1 }}>
-                  <DateField label="Receipt date" value={receiptDate} onChange={setReceiptDate} required />
+                  <DateField label={`${T.receipt} date`} value={receiptDate} onChange={setReceiptDate} required />
                 </View>
               </FieldRow>
 

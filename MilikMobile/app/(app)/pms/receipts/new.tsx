@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, Pressable,
-  ScrollView, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../services/api';
@@ -15,6 +12,8 @@ import { DateField } from '../../../../components/ui/DateField';
 import { useDebounced } from '../../../../hooks/usePagedList';
 import { apiError, cleanDecimal, fmtDate, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
 import { INVOICE_CATEGORY_LABEL, rowsOf } from '../../../../utils/pmsBilling';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms, currentTerms } from '../../../../utils/terms';
 
 type TenantOption = {
   _id:       string;
@@ -120,6 +119,7 @@ function parseTenant(t: Record<string, any>): TenantOption {
 }
 
 export default function NewReceiptScreen() {
+  const T = useTerms();
   const router = useRouter();
   const {
     tenant:     prefilledTenantId,
@@ -189,7 +189,7 @@ export default function NewReceiptScreen() {
   // Pre-fill from params on mount
   useEffect(() => {
     if (!prefilledTenantId) return;
-    setSelectedTenant({ _id: prefilledTenantId, name: prefilledTenantName || 'Tenant' });
+    setSelectedTenant({ _id: prefilledTenantId, name: prefilledTenantName || currentTerms().tenant });
     api.get(`/tenants/${prefilledTenantId}`)
       .then(({ data }) => {
         const t = data?.data ?? data;
@@ -331,12 +331,12 @@ export default function NewReceiptScreen() {
     if (submittingRef.current) return;
     const value = Number(amount);
 
-    if (!selectedTenant)                        { Alert.alert('Select a tenant', 'Choose the tenant who paid.'); return; }
-    if (!selectedTenant.unitId)                 { Alert.alert('No unit', 'This tenant has no unit assigned, so a receipt cannot be recorded.'); return; }
-    if (!Number.isFinite(value) || value <= 0)  { Alert.alert('Enter an amount', 'The amount must be greater than zero.'); return; }
-    if (!refNumber.trim())                      { Alert.alert('Reference required', `Enter the ${method.refLabel.toLowerCase()}.`); return; }
-    if (!paymentDate)                           { Alert.alert('Select a date', 'Choose the payment date.'); return; }
-    if (!directToLandlord && !cashbookId)       { Alert.alert('Select a cashbook', 'Choose the cashbook that received the money, or tick "Paid directly to landlord".'); return; }
+    if (!selectedTenant)                        { milikAlert('Select a tenant', 'Choose the tenant who paid.'); return; }
+    if (!selectedTenant.unitId)                 { milikAlert('No unit', 'This tenant has no unit assigned, so a receipt cannot be recorded.'); return; }
+    if (!Number.isFinite(value) || value <= 0)  { milikAlert('Enter an amount', 'The amount must be greater than zero.'); return; }
+    if (!refNumber.trim())                      { milikAlert('Reference required', `Enter the ${method.refLabel.toLowerCase()}.`); return; }
+    if (!paymentDate)                           { milikAlert('Select a date', 'Choose the payment date.'); return; }
+    if (!directToLandlord && !cashbookId)       { milikAlert('Select a cashbook', 'Choose the cashbook that received the money, or tick "Paid directly to landlord".'); return; }
 
     const post = async () => {
       submittingRef.current = true;
@@ -377,16 +377,16 @@ export default function NewReceiptScreen() {
         const { data } = await api.post('/rent-payments', body);
         const label = data?.receiptNumber || data?.referenceNumber || '';
         const posted = data?.isConfirmed === true;
-        Alert.alert(
+        milikAlert(
           'Receipt recorded',
-          `${label ? `Receipt ${label} ` : 'Receipt '}was saved${posted ? ' and posted to the ledger.' : ' and is pending confirmation.'}`,
+          `${label ? `${T.receipt} ${label} ` : `${T.receipt} `}was saved${posted ? ' and posted to the ledger.' : ' and is pending confirmation.'}`,
           [
             { text: 'Done', onPress: () => router.back() },
             ...(data?._id ? [{ text: 'View receipt', onPress: () => router.replace(`/pms/receipts/${data._id}` as any) }] : []),
           ],
         );
       } catch (err) {
-        Alert.alert('Not saved', apiError(err, 'Failed to record receipt.'));
+        milikAlert('Not saved', apiError(err, 'Failed to record receipt.'));
       } finally {
         submittingRef.current = false;
         setSubmitting(false);
@@ -394,7 +394,7 @@ export default function NewReceiptScreen() {
     };
 
     if (preview.excess > 0.009) {
-      Alert.alert(
+      milikAlert(
         'Amount is more than owed',
         `KES ${fmtMoney(preview.excess)} is above the ${preview.chosen.length ? 'selected' : 'open'} invoices (KES ${fmtMoney(preview.scopeTotal)}). The excess will be kept as a rent prepayment on the tenant's account.`,
         [{ text: 'Cancel', style: 'cancel' }, { text: 'Record anyway', onPress: post }],
@@ -414,12 +414,12 @@ export default function NewReceiptScreen() {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <Section title="Tenant">
+            <Section title={T.tenant}>
               <View style={styles.body}>
                 {/* Property filter */}
                 {!prefilledTenantId && !selectedTenant && (
                   <Dropdown
-                    label="Property"
+                    label={T.property}
                     placeholder="All properties"
                     selectedId={selectedPropId}
                     selectedLabel={selectedPropLabel}
@@ -445,14 +445,14 @@ export default function NewReceiptScreen() {
 
                 {selectedTenant ? (
                   <View style={{ gap: 6 }}>
-                    <FieldLabel label="Tenant" required />
+                    <FieldLabel label={T.tenant} required />
                     <View style={styles.tenantChip}>
                       <Ionicons name="person-outline" size={16} color={theme.color.primary} />
                       <View style={{ flex: 1 }}>
                         <Text style={styles.tenantChipName} numberOfLines={1}>{selectedTenant.name}</Text>
                         {(selectedTenant.unitNum || selectedTenant.propName) ? (
                           <Text style={styles.tenantChipSub} numberOfLines={1}>
-                            {[selectedTenant.unitNum && `Unit ${selectedTenant.unitNum}`, selectedTenant.propName].filter(Boolean).join(' · ')}
+                            {[selectedTenant.unitNum && `${T.unit} ${selectedTenant.unitNum}`, selectedTenant.propName].filter(Boolean).join(' · ')}
                           </Text>
                         ) : null}
                       </View>
@@ -466,7 +466,7 @@ export default function NewReceiptScreen() {
                 ) : (
                   <>
                     <TextField
-                      label="Tenant"
+                      label={T.tenant}
                       required
                       placeholder="Search name, phone or unit"
                       value={tenantSearch}
@@ -487,7 +487,7 @@ export default function NewReceiptScreen() {
                             {i > 0 ? <RowSeparator /> : null}
                             <ListRow
                               title={t.name}
-                              subtitle={[t.unitNum && `Unit ${t.unitNum}`, t.propName].filter(Boolean).join(' · ') || null}
+                              subtitle={[t.unitNum && `${T.unit} ${t.unitNum}`, t.propName].filter(Boolean).join(' · ') || null}
                               chevron
                               onPress={() => selectTenant(t)}
                             />
@@ -508,7 +508,7 @@ export default function NewReceiptScreen() {
 
             {/* Tenant balance (when selected) */}
             {selectedTenant && (
-              <Section title="Tenant balance">
+              <Section title={`${T.tenant} balance`}>
                 {balanceLoading ? (
                   <ActivityIndicator size="small" color={theme.color.primary} style={{ marginVertical: theme.space.md }} />
                 ) : balance ? (
@@ -546,7 +546,7 @@ export default function NewReceiptScreen() {
                         >
                           <Tick on={on} />
                           <View style={{ flex: 1, minWidth: 0 }}>
-                            <Text style={styles.openInvNum} numberOfLines={1}>{inv.invoiceNumber || 'Invoice'}</Text>
+                            <Text style={styles.openInvNum} numberOfLines={1}>{inv.invoiceNumber || T.invoice}</Text>
                             <Text style={styles.openInvCat} numberOfLines={1}>
                               {INVOICE_CATEGORY_LABEL[inv.category] ?? inv.category}
                               {inv.dueDate ? ` · Due ${fmtDate(inv.dueDate)}` : ''}

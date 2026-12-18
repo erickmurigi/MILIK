@@ -8,3 +8,4 @@ export * from './sheets';
 export * from './brand';
 export * from './menu';
 export { default as SheetFoot } from '../ui/SheetFoot';
+export * from './dialog';

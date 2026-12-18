@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, Modal, Alert, RefreshControl, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Modal, RefreshControl, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -15,6 +13,7 @@ import {
   PO_STATUS, canCancelPO, canReceivePO, canSendPO, fmtQty, invError, markSentBody,
   nameOf, outstanding, receiveBody, round2, toNum, userName, type POLine, type PurchaseOrder,
 } from '../../../../utils/inventory';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Row = { qty: string; cost: string };
 
@@ -61,7 +60,7 @@ export default function PurchaseOrderDetailScreen() {
       await call();
       after?.();
     } catch (e) {
-      Alert.alert('Not done', invError(e, failMsg));
+      milikAlert('Not done', invError(e, failMsg));
     } finally {
       actingRef.current = false; setActing(false);
       load('silent');
@@ -78,7 +77,7 @@ export default function PurchaseOrderDetailScreen() {
 
   // ── actions ──────────────────────────────────────────────────────────────────
   const openReceive = () => {
-    if (!openLines.length) { Alert.alert('Nothing to receive', 'Every line has already been received.'); return; }
+    if (!openLines.length) { milikAlert('Nothing to receive', 'Every line has already been received.'); return; }
     const init: Record<string, Row> = {};
     openLines.forEach(l => { init[l._id] = { qty: String(outstanding(l)), cost: String(l.unitCost ?? 0) }; });
     setRows(init); setGrnRef(''); setRecvOpen(true);
@@ -91,16 +90,16 @@ export default function PurchaseOrderDetailScreen() {
     const entries = openLines.map(l => ({ line: l, qty: toNum(rows[l._id]?.qty ?? ''), unitCost: toNum(rows[l._id]?.cost ?? '') }));
     const over = entries.find(e => e.qty > outstanding(e.line) + 1e-9);
     if (over) {
-      Alert.alert('Too many', `${nameOf(over.line.product) || 'A line'}: only ${fmtQty(outstanding(over.line))} still outstanding.`);
+      milikAlert('Too many', `${nameOf(over.line.product) || 'A line'}: only ${fmtQty(outstanding(over.line))} still outstanding.`);
       return;
     }
     const body = receiveBody(
       entries.map(e => ({ lineId: e.line._id, qty: e.qty, unitCost: e.unitCost })),
       grnRef,
     );
-    if (!body.lines.length) { Alert.alert('Nothing to receive', 'Enter a quantity above zero for at least one line.'); return; }
+    if (!body.lines.length) { milikAlert('Nothing to receive', 'Enter a quantity above zero for at least one line.'); return; }
     const units = body.lines.reduce((s, l) => s + l.qtyReceived, 0);
-    Alert.alert(
+    milikAlert(
       'Receive goods',
       `Receive ${fmtQty(units)} unit${units !== 1 ? 's' : ''} across ${body.lines.length} line${body.lines.length !== 1 ? 's' : ''} into ${nameOf(po.location) || 'the receiving location'}?\n\nThis adds stock, sets each product's cost to the unit cost entered and posts to the accounts.`,
       [
@@ -118,14 +117,14 @@ export default function PurchaseOrderDetailScreen() {
   };
 
   const markSent = () => {
-    Alert.alert('Mark as sent', `Mark ${po.poNumber} as sent to ${nameOf(supplier) || 'the supplier'}?`, [
+    milikAlert('Mark as sent', `Mark ${po.poNumber} as sent to ${nameOf(supplier) || 'the supplier'}?`, [
       { text: 'Not yet', style: 'cancel' },
       { text: 'Mark sent', onPress: () => act(() => api.put(`/inventory/purchase-orders/${po._id}`, markSentBody()), 'Could not mark as sent.') },
     ]);
   };
 
   const cancelPO = () => {
-    Alert.alert('Cancel purchase order', `Cancel ${po.poNumber}? This cannot be undone.`, [
+    milikAlert('Cancel purchase order', `Cancel ${po.poNumber}? This cannot be undone.`, [
       { text: 'Keep it', style: 'cancel' },
       { text: 'Cancel PO', style: 'destructive', onPress: () => act(() => api.post(`/inventory/purchase-orders/${po._id}/cancel`), 'Could not cancel the order.') },
     ]);

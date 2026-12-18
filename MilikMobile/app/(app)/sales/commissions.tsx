@@ -1,5 +1,5 @@
 import { useMemo, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, FlatList, RefreshControl, Alert } from 'react-native';
+import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import MilikLoader from '../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../components/ui/PmsStates';
 import {
@@ -11,6 +11,7 @@ import { usePmsList, useReloadOnFocus } from '../../../hooks/usePmsList';
 import { fmtDate, fmtKES, apiError } from '../../../utils/pmsFormat';
 import { pageOf, refName } from '../../../utils/sales';
 import { sharePdf, printPdf } from '../../../utils/pdfActions';
+import { milikAlert } from '../../../components/milik/dialog';
 
 type Commission = {
   _id: string;
@@ -55,14 +56,14 @@ export default function CommissionsDueScreen() {
     if (pdfBusy) return;
     setPdfBusy('share');
     try { await sharePdf('/sale/reports/pdf/commissions', 'commissions.pdf'); }
-    catch (err) { Alert.alert('Could not share report', apiError(err, 'Failed to prepare the PDF.')); }
+    catch (err) { milikAlert('Could not share report', apiError(err, 'Failed to prepare the PDF.')); }
     finally { setPdfBusy(null); }
   }, [pdfBusy]);
   const onPrint = useCallback(async () => {
     if (pdfBusy) return;
     setPdfBusy('print');
     try { await printPdf('/sale/reports/pdf/commissions', 'commissions.pdf'); }
-    catch (err) { Alert.alert('Could not print report', apiError(err, 'Failed to prepare the PDF.')); }
+    catch (err) { milikAlert('Could not print report', apiError(err, 'Failed to prepare the PDF.')); }
     finally { setPdfBusy(null); }
   }, [pdfBusy]);
 

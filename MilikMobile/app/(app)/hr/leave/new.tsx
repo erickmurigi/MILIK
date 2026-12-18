@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, Alert, Modal, FlatList, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Modal, FlatList, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
@@ -18,6 +16,7 @@ import {
   employeesOf, hrError, leaveRequestBody, leaveTypesOf, personName, refLabel, workingDays,
   type HrEmployee, type LeaveType,
 } from '../../../../utils/hr';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Balance = { entitlement: number; used: number; pending: number; remaining: number };
 
@@ -79,10 +78,10 @@ export default function NewLeaveScreen() {
 
   const submit = async () => {
     if (submittingRef.current) return;
-    if (!employee)        { Alert.alert('Employee needed', 'Select an employee.'); return; }
-    if (!leaveType)       { Alert.alert('Leave type needed', 'Select a leave type.'); return; }
-    if (!startDate || !endDate) { Alert.alert('Dates needed', 'Choose the start and end dates.'); return; }
-    if (days <= 0)        { Alert.alert('Invalid dates', 'The end date must be on or after the start date.'); return; }
+    if (!employee)        { milikAlert('Employee needed', 'Select an employee.'); return; }
+    if (!leaveType)       { milikAlert('Leave type needed', 'Select a leave type.'); return; }
+    if (!startDate || !endDate) { milikAlert('Dates needed', 'Choose the start and end dates.'); return; }
+    if (days <= 0)        { milikAlert('Invalid dates', 'The end date must be on or after the start date.'); return; }
 
     const send = async () => {
       if (submittingRef.current) return;
@@ -93,18 +92,18 @@ export default function NewLeaveScreen() {
           employeeId: employee._id, leaveTypeId: leaveType._id, startDate, endDate, reason,
         }));
         const auto = data?.status === 'Approved';
-        Alert.alert(
+        milikAlert(
           auto ? 'Leave recorded' : 'Application submitted',
           auto ? `${leaveType.name} does not need approval, so it is already approved.` : 'It is now pending approval.',
           [{ text: 'OK', onPress: () => router.back() }],
         );
       } catch (err) {
-        Alert.alert('Not saved', hrError(err, 'Failed to submit the leave application.'));
+        milikAlert('Not saved', hrError(err, 'Failed to submit the leave application.'));
       } finally { submittingRef.current = false; setSubmitting(false); }
     };
 
     if (overdrawn && balance) {
-      Alert.alert(
+      milikAlert(
         'Over the balance',
         `${personName(employee)} has ${dayLabel(balance.remaining)} of ${leaveType.name} left this year, and this request is for ${dayLabel(days)}. Submit anyway?`,
         [{ text: 'Cancel', style: 'cancel' }, { text: 'Submit', onPress: send }],

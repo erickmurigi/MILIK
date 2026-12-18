@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import api from '../services/api';
+import { loadCompanySettings } from '../utils/companySettings';
 import type { RootState } from '../redux/store';
 import {
   DEFAULT_LEAD_SOURCES, DEFAULT_LEAD_STAGES, humanize, nameToValue, resolveTerms, type SaleTerms,
@@ -42,7 +43,7 @@ async function fetchSettings(companyId: string): Promise<{ data: SaleSettingsDat
   // Each request fails on its own (a user without company-settings access still gets the pipeline / sources)
   const [sale, company] = await Promise.allSettled([
     api.get('/sale/settings'),
-    companyId ? api.get(`/company-settings/${companyId}`) : Promise.reject(new Error('no company')),
+    loadCompanySettings(companyId),
   ]);
   const s = sale.status === 'fulfilled' ? sale.value.data?.settings : null;
   const stages  = activeChoices(s?.pipelineStages, true);
@@ -52,7 +53,7 @@ async function fetchSettings(companyId: string): Promise<{ data: SaleSettingsDat
     data: {
       stages:  stages.length  ? stages  : FALLBACK.stages,
       sources: sources.length ? sources : FALLBACK.sources,
-      terms:   resolveTerms(company.status === 'fulfilled' ? company.value.data?.terminology : null),
+      terms:   resolveTerms(company.status === 'fulfilled' ? company.value?.terminology : null),
       paymentConfirmation: s?.paymentConfirmation === 'on_review' ? 'on_review' : 'on_save',
     },
   };

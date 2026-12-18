@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, Text, ScrollView, Alert, KeyboardAvoidingView, Platform, Pressable, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, KeyboardAvoidingView, Platform, Pressable, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
@@ -11,6 +11,7 @@ import {
 } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { apiError, fmtMoney } from '../../../../utils/pmsFormat';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Line = { id: string; accountId: string; accountName: string; description: string; debit: string; credit: string };
 
@@ -58,12 +59,12 @@ export default function NewJournalScreen() {
   const secondLabel = canPost ? 'Save & post' : 'Save & submit';
 
   const handleSubmit = async (second: boolean) => {
-    if (!narration.trim()) { Alert.alert('Narration needed', 'Describe what this journal is for.'); return; }
+    if (!narration.trim()) { milikAlert('Narration needed', 'Describe what this journal is for.'); return; }
     if (lines.some(l => !l.accountId && (parseFloat(l.debit) > 0 || parseFloat(l.credit) > 0))) {
-      Alert.alert('Account needed', 'Choose an account for every line that has an amount.'); return;
+      milikAlert('Account needed', 'Choose an account for every line that has an amount.'); return;
     }
     if (!balanced) {
-      Alert.alert('Not balanced', `Debits ${fmtMoney(totalDebit)} and credits ${fmtMoney(totalCredit)} must be equal.`); return;
+      milikAlert('Not balanced', `Debits ${fmtMoney(totalDebit)} and credits ${fmtMoney(totalCredit)} must be equal.`); return;
     }
 
     const validLines = lines.filter(l => l.accountId && (parseFloat(l.debit) > 0 || parseFloat(l.credit) > 0));
@@ -84,7 +85,7 @@ export default function NewJournalScreen() {
       createdId = res.data?.data?._id ?? res.data?._id ?? null;
     } catch (err) {
       setSubmitting(null);
-      Alert.alert('Not saved', apiError(err, 'Could not save this journal.'));
+      milikAlert('Not saved', apiError(err, 'Could not save this journal.'));
       return;
     }
 
@@ -97,7 +98,7 @@ export default function NewJournalScreen() {
     } catch (err) {
       // The journal is saved; open it instead of leaving the form up (a second tap would duplicate it).
       setSubmitting(null);
-      Alert.alert(
+      milikAlert(
         'Saved as draft',
         `${apiError(err, canPost ? 'It could not be posted.' : 'It could not be submitted.')}\n\nThe journal is saved as a draft.`,
       );

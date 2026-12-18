@@ -11,6 +11,7 @@ import {
 import { usePagedList, useDebounced, Page } from '../../../../../hooks/usePagedList';
 import { fmtKES, fmtDate } from '../../../../../utils/pmsFormat';
 import { RECEIPT_STATUS_CFG, RECEIPT_CATEGORY_OPTIONS } from '../../../../../constants/landlordReceipt';
+import { useTerms } from '../../../../../utils/terms';
 
 type LandlordReceiptRow = {
   _id:              string;
@@ -34,6 +35,7 @@ const CATEGORY_ITEMS = [{ key: 'all', label: 'All categories' }, ...RECEIPT_CATE
 const LIMIT = 30;
 
 export default function LandlordReceiptsScreen() {
+  const T = useTerms();
   const router = useRouter();
   const { landlord: landlordParam, landlordName } = useLocalSearchParams<{ landlord?: string; landlordName?: string }>();
 
@@ -81,12 +83,12 @@ export default function LandlordReceiptsScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: landlordName ? `Receipts · ${landlordName}` : 'Landlord Receipts' }} />
+      <Stack.Screen options={{ title: landlordName ? `${T.receipts} · ${landlordName}` : `${T.landlord} ${T.receipts}` }} />
       <Screen>
         <SearchBar
           value={query}
           onChangeText={setQuery}
-          placeholder="Receipt no., reference, narration"
+          placeholder={`${T.receipt} no., reference, narration`}
           right={<DropdownFilter title="Category" value={categoryTab} options={CATEGORY_ITEMS} onChange={setCategoryTab} style={styles.filter} />}
         />
         <FilterTabs items={STATUS_ITEMS} value={statusTab} onChange={k => setStatusTab(k as StatusTab)} />

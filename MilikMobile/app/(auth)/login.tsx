@@ -1,8 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  View, Text, TextInput, Pressable, StyleSheet,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Image, Alert, ScrollView, Share,
-} from 'react-native';
+import { View, Text, TextInput, Pressable, StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Image, ScrollView, Share } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import type { Href } from 'expo-router';
@@ -15,6 +12,7 @@ import { STORAGE_KEYS } from '../../constants';
 import api from '../../services/api';
 import landlordPortalApi from '../../services/landlordPortalApi';
 import { registerForPushNotificationsAsync } from '../../services/pushNotifications';
+import { milikAlert } from '../../components/milik/dialog';
 
 // A Milik admin's trusted-device token (30 days without a 2FA code), one per email — same
 // storage key shape as the web app's `milik_2fa_device:<email>` for consistency, though the
@@ -68,7 +66,7 @@ export default function LoginScreen() {
       .then(({ data }) => { if (alive) setSetupData({ secret: data.secret, qrDataUrl: data.qrDataUrl }); })
       .catch((err) => {
         if (!alive) return;
-        Alert.alert('Could not start setup', err?.response?.data?.message || 'Sign in again.');
+        milikAlert('Could not start setup', err?.response?.data?.message || 'Sign in again.');
         setTwoFactor(null);
       });
     return () => { alive = false; };
@@ -109,7 +107,7 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert('Required', 'Please enter your email and password.');
+      milikAlert('Required', 'Please enter your email and password.');
       return;
     }
     setLoading(true);
@@ -139,7 +137,7 @@ export default function LoginScreen() {
         : status
           ? `Server error ${status}`
           : 'Network error. Check your connection and try again.';
-      Alert.alert('Sign-in failed', msg);
+      milikAlert('Sign-in failed', msg);
     } finally {
       setLoading(false);
     }
@@ -173,7 +171,7 @@ export default function LoginScreen() {
       }
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'That code did not work.';
-      Alert.alert('Incorrect code', msg);
+      milikAlert('Incorrect code', msg);
       setTfCode('');
     } finally {
       setTfBusy(false);
@@ -193,7 +191,7 @@ export default function LoginScreen() {
 
   const handleLandlordLogin = async () => {
     if (!companyCode.trim() || !landlordCode.trim() || !landlordPassword.trim()) {
-      Alert.alert('Required', 'Please enter the company code, landlord code, and password.');
+      milikAlert('Required', 'Please enter the company code, landlord code, and password.');
       return;
     }
     setLoading(true);
@@ -210,7 +208,7 @@ export default function LoginScreen() {
       router.replace('/(landlord-portal)' as Href);
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'Login failed. Please check your credentials.';
-      Alert.alert('Sign-in failed', msg);
+      milikAlert('Sign-in failed', msg);
     } finally {
       setLoading(false);
     }

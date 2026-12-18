@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, Pressable, Modal, ScrollView, RefreshControl, Alert, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, Modal, ScrollView, RefreshControl, KeyboardAvoidingView, Platform } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -21,6 +19,7 @@ import {
   SALE_FILTERS, dayParams, fmtQty, invError, normalizeSummary, payLabel, saleCustomer, shiftDay,
   userName, voidBody, type PosSale, type SalesSummary,
 } from '../../../../utils/inventory';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 const parse = (data: any) => pageOf<PosSale>(data);
 
@@ -72,8 +71,8 @@ export default function POSSalesScreen() {
 
   const confirmVoid = () => {
     if (!selected || busyRef.current) return;
-    if (!reason.trim()) { Alert.alert('Reason needed', 'Say why this sale is being voided.'); return; }
-    Alert.alert(
+    if (!reason.trim()) { milikAlert('Reason needed', 'Say why this sale is being voided.'); return; }
+    milikAlert(
       'Void sale',
       `Void ${selected.receiptNumber} (${fmtKES(selected.grandTotal)})?\n\nThe stock is returned to ${selected.location?.name ?? 'the location'} and the sale is reversed in the accounts. This cannot be undone.`,
       [
@@ -89,7 +88,7 @@ export default function POSSalesScreen() {
               busyRef.current = false; setBusy(false);
               setSelected(null); setVoiding(false); setReason('');
             } catch (e) {
-              Alert.alert('Not done', invError(e, 'The sale was not voided.'));
+              milikAlert('Not done', invError(e, 'The sale was not voided.'));
             } finally {
               busyRef.current = false; setBusy(false);
               list.reload(); loadSummary();   // it may already have been voided elsewhere

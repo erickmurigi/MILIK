@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, ScrollView, Alert, RefreshControl, Pressable, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, RefreshControl, Pressable, StyleSheet } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -9,6 +9,7 @@ import {
 import type { Tone } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { apiError, fmtDate, fmtKES } from '../../../../utils/pmsFormat';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Person = { _id?: string; surname?: string; otherNames?: string } | null;
 type Acct = { _id: string; name: string; code?: string };
@@ -85,11 +86,11 @@ export default function JournalDetailScreen() {
         await api.post(`/journals/${id}/${endpoint}`, {});
         await load(true);
       } catch (err) {
-        Alert.alert('Not done', apiError(err, `Could not ${label.toLowerCase()} this journal.`));
+        milikAlert('Not done', apiError(err, `Could not ${label.toLowerCase()} this journal.`));
       } finally { setActing(null); }
     };
     if (!confirm) return go();
-    Alert.alert(label, confirm, [
+    milikAlert(label, confirm, [
       { text: 'Cancel', style: 'cancel' },
       { text: label, style: destructive ? 'destructive' : 'default', onPress: go },
     ]);

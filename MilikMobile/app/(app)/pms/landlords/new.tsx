@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Alert, Switch, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Switch, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import {
@@ -10,6 +8,8 @@ import {
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { Dropdown } from '../../../../components/ui/Dropdown';
 import { apiError } from '../../../../utils/pmsFormat';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms } from '../../../../utils/terms';
 
 const LANDLORD_TYPES = [
   { _id: 'Individual',  label: 'Individual'  },
@@ -24,6 +24,7 @@ const STATUS_OPTIONS = [
 ];
 
 export default function LandlordFormScreen() {
+  const T = useTerms();
   const router = useRouter();
   const { editId } = useLocalSearchParams<{ editId?: string }>();
   const isEdit = !!editId;
@@ -72,19 +73,19 @@ export default function LandlordFormScreen() {
         setAccountName(l.accountName || '');
         setAccountNumber(l.accountNumber || '');
       })
-      .catch((err) => Alert.alert('Not loaded', apiError(err, 'Failed to load landlord.')))
+      .catch((err) => milikAlert('Not loaded', apiError(err, 'Failed to load landlord.')))
       .finally(() => setLoadingExisting(false));
   }, [isEdit, editId]);
 
   const handleSubmit = async () => {
     if (!landlordName.trim()) {
-      Alert.alert('Required', 'Enter the landlord’s name.');
+      milikAlert('Required', 'Enter the landlord’s name.');
       return;
     }
     // The backend requires email unless the landlord genuinely has none, in which case it
     // expects the literal placeholder "-" (never an empty string) — matches its own convention.
     if (!noEmail && !email.trim()) {
-      Alert.alert('Required', 'Enter an email address, or toggle "No email".');
+      milikAlert('Required', 'Enter an email address, or toggle "No email".');
       return;
     }
 
@@ -108,14 +109,14 @@ export default function LandlordFormScreen() {
       else await api.post('/landlords', payload);
       router.back();
     } catch (err) {
-      Alert.alert('Not saved', apiError(err, `Failed to ${isEdit ? 'update' : 'create'} landlord.`));
+      milikAlert('Not saved', apiError(err, `Failed to ${isEdit ? 'update' : 'create'} landlord.`));
     } finally { setSubmitting(false); }
   };
 
   if (loadingExisting) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Edit Landlord' }} />
+        <Stack.Screen options={{ title: `Edit ${T.landlord}` }} />
         <MilikLoader fullscreen />
       </Screen>
     );
@@ -123,14 +124,14 @@ export default function LandlordFormScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: isEdit ? 'Edit Landlord' : 'New Landlord' }} />
+      <Stack.Screen options={{ title: isEdit ? `Edit ${T.landlord}` : `New ${T.landlord}` }} />
       <Screen>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <Section title="Landlord">
+            <Section title={T.landlord}>
               <View style={styles.body}>
                 <TextField
-                  label="Landlord name"
+                  label={`${T.landlord} name`}
                   required
                   placeholder="e.g. John Mwangi"
                   value={landlordName}
@@ -139,7 +140,7 @@ export default function LandlordFormScreen() {
                 />
 
                 <Dropdown
-                  label="Landlord type"
+                  label={`${T.landlord} type`}
                   selectedId={landlordType}
                   selectedLabel={landlordTypeLbl}
                   items={LANDLORD_TYPES}
@@ -176,7 +177,7 @@ export default function LandlordFormScreen() {
                         onValueChange={setNoEmail}
                         trackColor={{ false: theme.color.border, true: theme.color.primary }}
                         thumbColor="#fff"
-                        accessibilityLabel="Landlord has no email"
+                        accessibilityLabel={`${T.landlord} has no email`}
                       />
                     </View>
                   </View>

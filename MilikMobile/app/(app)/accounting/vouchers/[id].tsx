@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
-import { View, ScrollView, Alert, StyleSheet } from 'react-native';
+import { View, ScrollView, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { getAccountChoices } from '../../../../services/lookups';
@@ -11,6 +11,7 @@ import {
 import { useApprovals } from '../../../../hooks/useApprovals';
 import { apiError, fmtDate, fmtKES } from '../../../../utils/pmsFormat';
 import { PAYMENT_METHOD_OPTIONS, VOUCHER_STATUS_CFG } from '../../../../constants/accounting';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Person = { _id?: string; surname?: string; otherNames?: string } | null;
 type Account = { _id?: string; name?: string; code?: string } | null;
@@ -91,7 +92,7 @@ export default function VoucherDetailScreen() {
   }, []);
 
   const setStatus = (status: string, label: string, body: Record<string, unknown> = {}) => {
-    Alert.alert(label, `${label} this voucher?`, [
+    milikAlert(label, `${label} this voucher?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: label,
@@ -103,7 +104,7 @@ export default function VoucherDetailScreen() {
             setPaying(false);
             await load();
           } catch (err: unknown) {
-            Alert.alert('Not done', apiError(err, `Failed to ${label.toLowerCase()}.`));
+            milikAlert('Not done', apiError(err, `Failed to ${label.toLowerCase()}.`));
           } finally { setActing(false); }
         },
       },
@@ -112,7 +113,7 @@ export default function VoucherDetailScreen() {
 
   const confirmPaid = () => {
     if (!voucher?.settlementAccount && !settleId) {
-      Alert.alert('Settlement account needed', 'Choose the cashbook or bank account this payment is made from.');
+      milikAlert('Settlement account needed', 'Choose the cashbook or bank account this payment is made from.');
       return;
     }
     setStatus('paid', 'Mark as Paid', settleId ? { settlementAccount: settleId } : {});

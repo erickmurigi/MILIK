@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
@@ -8,6 +8,7 @@ import { Screen, Section, TextField, FieldRow, FormFooter, Button, formStyles, t
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { cleanDecimal, fmtKES, todayISO } from '../../../../utils/pmsFormat';
 import { saleError } from '../../../../utils/sales';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type AgentOpt = { _id: string; fullName: string };
 
@@ -72,10 +73,10 @@ export default function NewOfferScreen() {
 
   const handleSubmit = async () => {
     if (savingRef.current) return;
-    if (!listingId) { Alert.alert(`${T.saleListing} needed`, `Choose the ${T.saleListing.toLowerCase()} being offered on.`); return; }
-    if (!buyerId)   { Alert.alert(`${T.saleBuyer} needed`, `Choose the ${T.saleBuyer.toLowerCase()}.`); return; }
+    if (!listingId) { milikAlert(`${T.saleListing} needed`, `Choose the ${T.saleListing.toLowerCase()} being offered on.`); return; }
+    if (!buyerId)   { milikAlert(`${T.saleBuyer} needed`, `Choose the ${T.saleBuyer.toLowerCase()}.`); return; }
     const amount = parseFloat(offerAmount);
-    if (!Number.isFinite(amount) || amount <= 0) { Alert.alert('Amount needed', 'Enter the offer amount.'); return; }
+    if (!Number.isFinite(amount) || amount <= 0) { milikAlert('Amount needed', 'Enter the offer amount.'); return; }
 
     savingRef.current = true; setSaving(true);
     try {
@@ -90,7 +91,7 @@ export default function NewOfferScreen() {
       });
       router.replace(`/sales/offers/${data._id}` as any);
     } catch (err) {
-      Alert.alert('Not saved', saleError(err, `Failed to create the ${T.saleOffer.toLowerCase()}.`));
+      milikAlert('Not saved', saleError(err, `Failed to create the ${T.saleOffer.toLowerCase()}.`));
     } finally { savingRef.current = false; setSaving(false); }
   };
 

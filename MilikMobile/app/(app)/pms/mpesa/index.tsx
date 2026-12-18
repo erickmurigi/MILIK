@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  View, Text, TextInput, StyleSheet, FlatList, Pressable, ActivityIndicator, RefreshControl, Modal, Alert,
-} from 'react-native';
+import { View, Text, TextInput, StyleSheet, FlatList, Pressable, ActivityIndicator, RefreshControl, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import api from '../../../../services/api';
@@ -16,6 +14,8 @@ import type { Tone } from '../../../../components/milik';
 import { useDebounced, usePmsList } from '../../../../hooks/usePmsList';
 import { apiError, fmtDateTime, fmtKES } from '../../../../utils/pmsFormat';
 import { Period, periodRange } from '../../../../utils/pmsBilling';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms, currentTerms } from '../../../../utils/terms';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Collection = {
@@ -67,8 +67,8 @@ const PERIOD_TABS: { key: Period; label: string }[] = [
 const INACTIVE_TENANT = ['terminated', 'moved_out', 'inactive', 'evicted'];
 
 const isPending  = (c: Collection) => c.matchingStatus === 'unmatched' || c.matchingStatus === 'matched_tenant';
-const tenantUnit = (t: TenantOption) =>
-  [t.unit?.unitNumber ? `Unit ${t.unit.unitNumber}` : '', t.unit?.property?.propertyName].filter(Boolean).join(' · ');
+const tenantUnit = (t: TenantOption, unitWord: string) =>
+  [t.unit?.unitNumber ? `${unitWord} ${t.unit.unitNumber}` : '', t.unit?.property?.propertyName].filter(Boolean).join(' · ');
 
 const parseCollections = (d: any) => ({
   rows:  (d?.data ?? []) as Collection[],
@@ -79,6 +79,7 @@ const parseCollections = (d: any) => ({
 
 // ── Screen ───────────────────────────────────────────────────────────────────
 export default function MpesaNotificationsScreen() {
+  const T = useTerms();
   const [filter, setFilter] = useState<FilterTab>('all');
   const [period, setPeriod] = useState<Period>('All');
   const [search, setSearch] = useState('');
@@ -127,7 +128,7 @@ export default function MpesaNotificationsScreen() {
     } catch (err) {
       if (id !== tenantReq.current) return;
       setTenantResults([]);
-      setTenantError(apiError(err, 'Tenant search failed.'));
+      setTenantError(apiError(err, `${currentTerms().tenant} search failed.`));
     } finally {
       if (id === tenantReq.current) setTenantSearching(false);
     }
@@ -169,10 +170,10 @@ export default function MpesaNotificationsScreen() {
       setTenantResults([]);
       reload();
       if (captured) {
-        Alert.alert('Receipt recorded', `${fmtKES(item.amount)} was receipted to ${tenant.name}.`);
+        milikAlert('Receipt recorded', `${fmtKES(item.amount)} was receipted to ${tenant.name}.`);
       } else {
         const reason = updated?.metadata?.autoReceiptSkipReason;
-        Alert.alert(
+        milikAlert(
           `Assigned to ${tenant.name}`,
           reason
             ? `No receipt was recorded yet: ${reason}.`
@@ -180,7 +181,7 @@ export default function MpesaNotificationsScreen() {
         );
       }
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to assign tenant.'));
+      milikAlert('Not done', apiError(err, 'Failed to assign tenant.'));
     } finally {
       setAssigning(false);
       setBusyId(null);
@@ -191,7 +192,7 @@ export default function MpesaNotificationsScreen() {
     if (!assignTarget || assigning) return;
     const item = assignTarget;
     const inactive = !!tenant.status && INACTIVE_TENANT.includes(tenant.status);
-    Alert.alert(
+    milikAlert(
       'Assign payment',
       `Assign ${fmtKES(item.amount)} (${item.transactionCode || 'M-Pesa'}) to ${tenant.name}?\n\n` +
         'A receipt will be recorded against this tenant.' +
@@ -206,7 +207,7 @@ export default function MpesaNotificationsScreen() {
   const retryReceipt = (item: Collection) => {
     if (!item.tenant?._id || busyId) return;
     const tenant = { _id: item.tenant._id, name: item.tenant.name || 'tenant' };
-    Alert.alert(
+    milikAlert(
       'Record receipt',
       `Record ${fmtKES(item.amount)} (${item.transactionCode || 'M-Pesa'}) as a receipt for ${tenant.name}?`,
       [
@@ -217,7 +218,7 @@ export default function MpesaNotificationsScreen() {
   };
 
   const doIgnore = (item: Collection) => {
-    Alert.alert('Ignore transaction', `Ignore ${fmtKES(item.amount)} from ${item.payerName || item.msisdn || 'this payer'}? You can restore it later.`, [
+    milikAlert('Ignore transaction', `Ignore ${fmtKES(item.amount)} from ${item.payerName || item.msisdn || 'this payer'}? You can restore it later.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Ignore', style: 'destructive',
@@ -227,7 +228,7 @@ export default function MpesaNotificationsScreen() {
             await api.post(`/mpesa-collections/${item._id}/ignore`, {});
             reload();
           } catch (err) {
-            Alert.alert('Not done', apiError(err, 'Failed to ignore.'));
+            milikAlert('Not done', apiError(err, 'Failed to ignore.'));
           } finally { setBusyId(null); }
         },
       },
@@ -241,7 +242,7 @@ export default function MpesaNotificationsScreen() {
       await api.post(`/mpesa-collections/${item._id}/unignore`, {});
       reload();
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to restore.'));
+      milikAlert('Not done', apiError(err, 'Failed to restore.'));
     } finally { setBusyId(null); }
   };
 
@@ -406,7 +407,7 @@ export default function MpesaNotificationsScreen() {
               <Ionicons name="search" size={16} color={theme.color.textFaint} />
               <TextInput
                 style={styles.modalSearchInput}
-                placeholder="Tenant name, code, phone or ID"
+                placeholder={`${T.tenant} name, code, phone or ID`}
                 placeholderTextColor={theme.color.placeholder}
                 value={tenantSearch}
                 onChangeText={setTenantSearch}
@@ -431,7 +432,7 @@ export default function MpesaNotificationsScreen() {
               contentContainerStyle={listStyles.contentNoFab}
               renderItem={({ item }: { item: TenantOption }) => {
                 const inactive = !!item.status && INACTIVE_TENANT.includes(item.status);
-                const sub = [tenantUnit(item), item.phone].filter(Boolean).join(' · ');
+                const sub = [tenantUnit(item, T.unit), item.phone].filter(Boolean).join(' · ');
                 return (
                   <Pressable
                     style={({ pressed }) => [styles.tenantRow, pressed && styles.tenantRowPressed]}

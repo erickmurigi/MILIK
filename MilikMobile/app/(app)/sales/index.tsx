@@ -1,5 +1,5 @@
 import { Children, Fragment, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../services/api';
@@ -13,6 +13,7 @@ import { useSaleSettings } from '../../../hooks/useSaleSettings';
 import { fmtDate, fmtKES, apiError } from '../../../utils/pmsFormat';
 import { DEAL_STATUS_STYLE, humanize, refName, saleError } from '../../../utils/sales';
 import { sharePdf, printPdf } from '../../../utils/pdfActions';
+import { milikAlert } from '../../../components/milik/dialog';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -97,14 +98,14 @@ export default function SalesDashboardScreen() {
     if (pdfBusy) return;
     setPdfBusy('share');
     try { await sharePdf('/sale/reports/pdf/receivables', 'receivables-aging.pdf'); }
-    catch (err) { Alert.alert('Could not share report', apiError(err, 'Failed to prepare the PDF.')); }
+    catch (err) { milikAlert('Could not share report', apiError(err, 'Failed to prepare the PDF.')); }
     finally { setPdfBusy(null); }
   }, [pdfBusy]);
   const onPrintPdf = useCallback(async () => {
     if (pdfBusy) return;
     setPdfBusy('print');
     try { await printPdf('/sale/reports/pdf/receivables', 'receivables-aging.pdf'); }
-    catch (err) { Alert.alert('Could not print report', apiError(err, 'Failed to prepare the PDF.')); }
+    catch (err) { milikAlert('Could not print report', apiError(err, 'Failed to prepare the PDF.')); }
     finally { setPdfBusy(null); }
   }, [pdfBusy]);
 

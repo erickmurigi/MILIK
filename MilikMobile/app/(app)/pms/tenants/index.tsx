@@ -12,6 +12,7 @@ import {
 import type { Tone } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtMoney, fmtKES } from '../../../../utils/pmsFormat';
+import { useTerms, lower } from '../../../../utils/terms';
 
 type Tenant = {
   _id:         string;
@@ -48,6 +49,7 @@ type FilterKey = typeof FILTER_TABS[number]['key'];
 const LIMIT = 30;
 
 export default function TenantSearchScreen() {
+  const T = useTerms();
   const router = useRouter();
   const { property: propertyParam, propertyName: propertyNameParam } =
     useLocalSearchParams<{ property?: string; propertyName?: string }>();
@@ -130,14 +132,14 @@ export default function TenantSearchScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Tenants' }} />
+      <Stack.Screen options={{ title: T.tenants }} />
       <Screen>
         <SearchBar
           value={query}
           onChangeText={setQuery}
           placeholder="Name, phone, unit, code or ID no."
           right={propertyOptions.length > 1 ? (
-            <DropdownFilter title="Property" value={propertyFilter} options={propertyOptions} onChange={setPropertyFilter} style={styles.propFilter} />
+            <DropdownFilter title={T.property} value={propertyFilter} options={propertyOptions} onChange={setPropertyFilter} style={styles.propFilter} />
           ) : null}
         />
         <FilterTabs items={FILTER_TABS} value={statusFilter} onChange={k => setStatusFilter(k as FilterKey)} />
@@ -174,7 +176,7 @@ export default function TenantSearchScreen() {
             ListEmptyComponent={
               error
                 ? <ErrorState message={error} onRetry={retry} />
-                : <EmptyState icon="people-outline" title="No tenants found" message={filtered ? 'Nothing matches this search or filter.' : 'Tenants you add on the web will appear here.'} />
+                : <EmptyState icon="people-outline" title={`No ${lower(T.tenants)} found`} message={filtered ? 'Nothing matches this search or filter.' : 'Tenants you add on the web will appear here.'} />
             }
             ListFooterComponent={<LoadingFooter visible={loadingMore} />}
           />

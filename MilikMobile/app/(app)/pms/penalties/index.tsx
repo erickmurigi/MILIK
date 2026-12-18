@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, Pressable, ActivityIndicator, RefreshControl, Modal, Alert,
-} from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, ActivityIndicator, RefreshControl, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import api from '../../../../services/api';
@@ -19,6 +17,8 @@ import type { Tone } from '../../../../components/milik';
 import { apiError, fmtDate, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
 import { Period, periodRange } from '../../../../utils/pmsBilling';
 import { usePagedList, Page } from '../../../../hooks/usePagedList';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms } from '../../../../utils/terms';
 
 // ── Types (shapes as returned by /late-penalties/*) ───────────────────────────
 type Rule = {
@@ -148,6 +148,7 @@ const PERIOD_TABS: { key: Period; label: string }[] = [
 const BATCH_LIMIT = 20;
 
 export default function PenaltiesScreen() {
+  const T = useTerms();
   const [rules,      setRules]      = useState<Rule[]>([]);
   const [rulesError, setRulesError] = useState<string | null>(null);
   const reqRef = useRef(0);
@@ -234,9 +235,9 @@ export default function PenaltiesScreen() {
 
   const runPreview = async () => {
     if (!selectedRule || previewing) return;
-    if (runDate > todayISO()) { Alert.alert('Invalid date', 'The run date cannot be in the future.'); return; }
+    if (runDate > todayISO()) { milikAlert('Invalid date', 'The run date cannot be in the future.'); return; }
     if (selectedRule.effectiveFrom && runDate < selectedRule.effectiveFrom.slice(0, 10)) {
-      Alert.alert('Invalid date', `This rule only becomes effective on ${fmtDate(selectedRule.effectiveFrom)}.`);
+      milikAlert('Invalid date', `This rule only becomes effective on ${fmtDate(selectedRule.effectiveFrom)}.`);
       return;
     }
     setPreviewing(true);
@@ -247,7 +248,7 @@ export default function PenaltiesScreen() {
       setSelected(new Set(p.rows.filter(r => !r.skippedReason && r.calculatedPenalty > 0).map(r => r.sourceInvoiceId)));
       setShowSkipped(false);
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Could not generate preview.'));
+      milikAlert('Not done', apiError(err, 'Could not generate preview.'));
     } finally { setPreviewing(false); }
   };
 
@@ -274,8 +275,8 @@ export default function PenaltiesScreen() {
 
   const applyPenalties = () => {
     if (!selectedRule || !preview || processing) return;
-    if (selected.size === 0) { Alert.alert('Nothing selected', 'Select at least one tenant to charge.'); return; }
-    Alert.alert(
+    if (selected.size === 0) { milikAlert('Nothing selected', 'Select at least one tenant to charge.'); return; }
+    milikAlert(
       'Apply late penalties',
       `Create ${selected.size} penalty invoice${selected.size === 1 ? '' : 's'} totalling KES ${fmtMoney(selectedTotal)} ` +
         `using "${selectedRule.ruleName}" as at ${fmtDate(runDate)}?\n\nThese are posted to the ledger. You can reverse them later from the batch.`,
@@ -301,9 +302,9 @@ export default function PenaltiesScreen() {
               const parts = [`${s.processedCount ?? 0} penalty invoice(s) created`];
               if (s.duplicateCount) parts.push(`${s.duplicateCount} already existed`);
               if (s.failedCount) parts.push(`${s.failedCount} failed`);
-              Alert.alert(s.failedCount ? 'Processed with issues' : 'Done', `${parts.join(', ')}. Total KES ${fmtMoney(s.totalPenaltyAmount)}.`);
+              milikAlert(s.failedCount ? 'Processed with issues' : 'Done', `${parts.join(', ')}. Total KES ${fmtMoney(s.totalPenaltyAmount)}.`);
             } catch (err) {
-              Alert.alert('Not done', apiError(err, 'Failed to apply penalties.'));
+              milikAlert('Not done', apiError(err, 'Failed to apply penalties.'));
             } finally { setProcessing(false); }
           },
         },
@@ -314,7 +315,7 @@ export default function PenaltiesScreen() {
   // ── Batch actions ────────────────────────────────────────────────────────
   const reverseItem = (batch: Batch, item: BatchItem) => {
     if (batchBusy) return;
-    Alert.alert(
+    milikAlert(
       'Reverse penalty',
       `Reverse the KES ${fmtMoney(item.calculatedPenalty)} penalty for ${item.tenant?.name ?? 'this tenant'}? ` +
         `The penalty invoice${item.penaltyInvoice?.invoiceNumber ? ` ${item.penaltyInvoice.invoiceNumber}` : ''} will be reversed in the ledger.`,
@@ -329,7 +330,7 @@ export default function PenaltiesScreen() {
               await api.post('/late-penalties/reverse', { itemIds: [item._id], reason: 'Reversed from mobile app' });
               retry();
             } catch (err) {
-              Alert.alert('Not done', apiError(err, 'Failed to reverse penalty.'));
+              milikAlert('Not done', apiError(err, 'Failed to reverse penalty.'));
             } finally { setBatchBusy(null); }
           },
         },
@@ -340,10 +341,10 @@ export default function PenaltiesScreen() {
   const deleteBatch = (batch: Batch) => {
     if (batchBusy) return;
     if (!batch.canDeleteBatch) {
-      Alert.alert('Cannot delete', 'Reverse every active penalty invoice in this batch first.');
+      milikAlert('Cannot delete', 'Reverse every active penalty invoice in this batch first.');
       return;
     }
-    Alert.alert('Delete batch', `Delete "${batch.batchName || 'this batch'}"? All its penalty invoices are already cleared, so only the batch record is removed.`, [
+    milikAlert('Delete batch', `Delete "${batch.batchName || 'this batch'}"? All its penalty invoices are already cleared, so only the batch record is removed.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -355,7 +356,7 @@ export default function PenaltiesScreen() {
             setDetailId(null);
             retry();
           } catch (err) {
-            Alert.alert('Not done', apiError(err, 'Failed to delete batch.'));
+            milikAlert('Not done', apiError(err, 'Failed to delete batch.'));
           } finally { setBatchBusy(null); }
         },
       },
@@ -478,7 +479,7 @@ export default function PenaltiesScreen() {
         <>
           <View style={styles.toolbar}>
             <DropdownFilter title="Rule" value={ruleFilterId} options={ruleOptions} onChange={setRuleFilterId} style={styles.toolbarFilter} />
-            <DropdownFilter title="Property" value={propFilterId} options={propertyOptions} onChange={setPropFilterId} style={styles.toolbarFilter} />
+            <DropdownFilter title={T.property} value={propFilterId} options={propertyOptions} onChange={setPropFilterId} style={styles.toolbarFilter} />
           </View>
           <FilterTabs items={STATUS_TABS} value={statusFilter} onChange={setStatusFilter} />
           <Segmented items={PERIOD_TABS} value={period} onChange={setPeriod} icon="calendar-outline" />
@@ -596,7 +597,7 @@ export default function PenaltiesScreen() {
                 <View style={styles.lineRow}>
                   <View style={styles.rowMain}>
                     <Text style={styles.lineTitle} numberOfLines={1}>
-                      {item.tenant?.name ?? 'Tenant'}{item.unit?.unitNumber ? ` · ${item.unit.unitNumber}` : ''}
+                      {item.tenant?.name ?? T.tenant}{item.unit?.unitNumber ? ` · ${item.unit.unitNumber}` : ''}
                     </Text>
                     <Text style={styles.lineSub} numberOfLines={1}>
                       {[item.property?.propertyName, item.sourceInvoiceNumber, item.penaltyInvoice?.invoiceNumber].filter(Boolean).join(' · ')}

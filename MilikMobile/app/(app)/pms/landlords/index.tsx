@@ -9,6 +9,7 @@ import {
 } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtKES } from '../../../../utils/pmsFormat';
+import { useTerms, lower } from '../../../../utils/terms';
 
 type Landlord = {
   _id:                 string;
@@ -33,6 +34,7 @@ type FilterKey = typeof FILTER_TABS[number]['key'];
 const LIMIT = 30;
 
 export default function LandlordsScreen() {
+  const T = useTerms();
   const router = useRouter();
 
   const [query,        setQuery]        = useState('');
@@ -75,7 +77,7 @@ export default function LandlordsScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Landlords' }} />
+      <Stack.Screen options={{ title: T.landlords }} />
       <Screen>
         <SearchBar value={query} onChangeText={setQuery} placeholder="Name, code, email or phone" />
         <FilterTabs items={FILTER_TABS} value={statusFilter} onChange={k => setStatusFilter(k as FilterKey)} />
@@ -97,7 +99,7 @@ export default function LandlordsScreen() {
             ListEmptyComponent={
               error
                 ? <ErrorState message={error} onRetry={retry} />
-                : <EmptyState icon="home-outline" title="No landlords found" message={q || statusFilter ? 'Nothing matches this search or filter.' : 'Landlords you add will appear here.'} />
+                : <EmptyState icon="home-outline" title={`No ${lower(T.landlords)} found`} message={q || statusFilter ? 'Nothing matches this search or filter.' : 'Landlords you add will appear here.'} />
             }
             ListFooterComponent={<LoadingFooter visible={loadingMore} />}
           />

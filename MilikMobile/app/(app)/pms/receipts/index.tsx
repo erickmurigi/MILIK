@@ -14,6 +14,7 @@ import type { Tone } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtMoney, fmtDate } from '../../../../utils/pmsFormat';
 import { Period, periodRange, PAYMENT_METHOD_LABEL, rowsOf } from '../../../../utils/pmsBilling';
+import { useTerms, lower } from '../../../../utils/terms';
 
 type Receipt = {
   _id:              string;
@@ -64,6 +65,7 @@ const resolveStatus = (r: Receipt): { label: string; tone: Tone } => {
 const LIMIT = 30;
 
 export default function ReceiptsScreen() {
+  const T = useTerms();
   const router = useRouter();
   const { tenant: tenantParam, tenantName: tenantNameParam } =
     useLocalSearchParams<{ tenant?: string; tenantName?: string }>();
@@ -136,10 +138,10 @@ export default function ReceiptsScreen() {
       <SearchBar
         value={search}
         onChangeText={setSearch}
-        placeholder="Receipt no., reference, tenant or unit"
+        placeholder={`${T.receipt} no., reference, ${lower(T.tenant)} or ${lower(T.unit)}`}
         right={!tenantId && properties.length > 0 ? (
           // Property filter (hidden once scoped to one tenant)
-          <DropdownFilter title="Property" value={propId} options={propertyOptions} onChange={setPropId} style={styles.propFilter} />
+          <DropdownFilter title={T.property} value={propId} options={propertyOptions} onChange={setPropId} style={styles.propFilter} />
         ) : null}
       />
 

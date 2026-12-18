@@ -3,6 +3,7 @@
 
 import { apiError, todayISO } from './pmsFormat';
 import { cwMessage, toneCfg, type ToneCfg } from './carwash';
+import { resolveAllTerms } from './terms';
 
 export const SC  = '#0B3B2E';   // Milik green (was a module-specific brown)
 export const SCL = '#EAF2EE';
@@ -40,36 +41,19 @@ export const refName = (ref: unknown, ...keys: string[]): string => {
 
 // ─── Terminology (companies can rename Deal / Buyer / Listing ...; same keys + defaults as the web's useTerm) ───
 
-export const TERM_DEFAULTS = {
-  saleModule: 'Property Sales',
-  saleListing: 'Listing',  saleListings: 'Listings',
-  saleProject: 'Project',  saleProjects: 'Projects',
-  saleUnit: 'Unit',        saleUnits: 'Units',
-  saleBuyer: 'Buyer',      saleBuyers: 'Buyers',
-  saleLead: 'Lead',        saleLeads: 'Leads',
-  saleOffer: 'Offer',      saleOffers: 'Offers',
-  saleDeal: 'Deal',        saleDeals: 'Deals',
-  saleAgent: 'Agent',      saleAgents: 'Agents',
-} as const;
+const SALE_TERM_KEYS = [
+  'saleModule', 'saleListing', 'saleListings', 'saleProject', 'saleProjects', 'saleUnit', 'saleUnits',
+  'saleBuyer', 'saleBuyers', 'saleLead', 'saleLeads', 'saleOffer', 'saleOffers', 'saleDeal', 'saleDeals',
+  'saleAgent', 'saleAgents',
+] as const;
 
-export type SaleTerms = Record<keyof typeof TERM_DEFAULTS, string>;
+export type SaleTerms = Record<(typeof SALE_TERM_KEYS)[number], string>;
 
-const PLURAL_OF: Record<string, keyof typeof TERM_DEFAULTS> = {
-  saleListings: 'saleListing', saleProjects: 'saleProject', saleUnits: 'saleUnit', saleBuyers: 'saleBuyer',
-  saleLeads: 'saleLead', saleOffers: 'saleOffer', saleDeals: 'saleDeal', saleAgents: 'saleAgent',
-};
-
-/** A renamed singular ("Vehicle") gives the regular plural ("Vehicles") when the plural itself was not renamed. */
+/** The Sales words, from the app-wide terminology (utils/terms.ts). */
 export const resolveTerms = (terminology?: Record<string, unknown> | null): SaleTerms => {
-  const custom = (k: string) => {
-    const v = terminology?.[k];
-    return typeof v === 'string' && v.trim() ? v.trim() : '';
-  };
+  const all = resolveAllTerms(terminology);
   const out = {} as SaleTerms;
-  (Object.keys(TERM_DEFAULTS) as (keyof typeof TERM_DEFAULTS)[]).forEach(k => {
-    const singular = PLURAL_OF[k];
-    out[k] = custom(k) || (singular && custom(singular) ? `${custom(singular)}s` : TERM_DEFAULTS[k]);
-  });
+  SALE_TERM_KEYS.forEach((k) => { out[k] = all[k]; });
   return out;
 };
 

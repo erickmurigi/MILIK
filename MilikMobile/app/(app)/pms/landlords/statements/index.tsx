@@ -12,6 +12,7 @@ import {
 import { usePagedList, useDebounced, Page } from '../../../../../hooks/usePagedList';
 import { fmtKES, fmtDate } from '../../../../../utils/pmsFormat';
 import { STATEMENT_STATUS_CFG, STATEMENT_TABS } from '../../../../../constants/processedStatement';
+import { useTerms, lower } from '../../../../../utils/terms';
 
 type Statement = {
   _id:                string;
@@ -32,6 +33,7 @@ const LIMIT = 30;
 type TabKey = typeof STATEMENT_TABS[number]['key'];
 
 export default function ProcessedStatementsListScreen() {
+  const T = useTerms();
   const router = useRouter();
   const { company } = useSelector((s: RootState) => s.auth);
   const { landlordId: landlordIdParam, landlordName } =
@@ -69,7 +71,7 @@ export default function ProcessedStatementsListScreen() {
       <ListRow
         title={item.landlord?.landlordName || 'Unknown landlord'}
         subtitle={[propName, item.periodStart ? `${fmtDate(item.periodStart)} – ${fmtDate(item.periodEnd)}` : null].filter(Boolean).join(' · ') || null}
-        meta={isNegative ? 'Landlord owes' : amount > 0.009 ? 'Balance due' : null}
+        meta={isNegative ? `${T.landlord} owes` : amount > 0.009 ? 'Balance due' : null}
         amount={fmtKES(amount < 0 ? 0 : amount)}
         amountTone={isNegative || amount > 0.009 ? 'danger' : 'success'}
         statusLabel={sc.label}
@@ -81,9 +83,9 @@ export default function ProcessedStatementsListScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: landlordName ? `Statements · ${landlordName}` : 'Landlord Statements' }} />
+      <Stack.Screen options={{ title: landlordName ? `Statements · ${landlordName}` : `${T.landlord} Statements` }} />
       <Screen>
-        <SearchBar value={query} onChangeText={setQuery} placeholder="Landlord, property, invoice no." />
+        <SearchBar value={query} onChangeText={setQuery} placeholder={`${T.landlord}, ${lower(T.property)}, ${lower(T.invoice)} no.`} />
         <FilterTabs items={STATEMENT_TABS} value={tab} onChange={k => setTab(k as TabKey)} />
 
         {loading ? (

@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TextInput, Pressable, Alert, KeyboardAvoidingView, Platform, Switch,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, Pressable, KeyboardAvoidingView, Platform, Switch } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack, useRouter } from 'expo-router';
 import api from '../../../../services/api';
@@ -11,6 +9,7 @@ import {
 } from '../../../../components/milik';
 import { cleanDecimal, fmtKES, todayISO } from '../../../../utils/pmsFormat';
 import { cwError, listOf, normalizePlate, round2, toMsisdn } from '../../../../utils/carwash';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 const VEHICLE_TYPES = [
   { label: 'Sedan / Saloon',       icon: 'car-outline'       },
@@ -166,7 +165,7 @@ export default function NewCarWashJobScreen() {
   const toggleStaff = (id: string) =>
     setSelectedStaff(prev => {
       if (prev.includes(id)) return prev.filter(s => s !== id);
-      if (prev.length >= MAX_STAFF) { Alert.alert('Staff limit', `A job can have at most ${MAX_STAFF} staff.`); return prev; }
+      if (prev.length >= MAX_STAFF) { milikAlert('Staff limit', `A job can have at most ${MAX_STAFF} staff.`); return prev; }
       return [...prev, id];
     });
 
@@ -211,7 +210,7 @@ export default function NewCarWashJobScreen() {
       // Open the new job so it can be moved along / paid straight away.
       if (job?._id) router.replace(`/carwash/jobs/${job._id}` as any); else router.back();
     } catch (err) {
-      Alert.alert('Could not create job', cwError(err, 'Failed to create the job.'));
+      milikAlert('Could not create job', cwError(err, 'Failed to create the job.'));
     } finally {
       release();
     }
@@ -220,21 +219,21 @@ export default function NewCarWashJobScreen() {
   const handleSubmit = async () => {
     if (submitLock.current) return;
     const p = normalizePlate(plate);
-    if (!p)                    { Alert.alert('Required', 'Enter the plate number.'); return; }
-    if (chosen.length === 0)   { Alert.alert('Required', 'Select at least one service.'); return; }
+    if (!p)                    { milikAlert('Required', 'Enter the plate number.'); return; }
+    if (chosen.length === 0)   { milikAlert('Required', 'Select at least one service.'); return; }
     if (needsVehicleType.length) {
-      Alert.alert('Choose the vehicle type', `${needsVehicleType.map(s => s.name).join(', ')} ${needsVehicleType.length > 1 ? 'are' : 'is'} priced by vehicle type.`);
+      milikAlert('Choose the vehicle type', `${needsVehicleType.map(s => s.name).join(', ')} ${needsVehicleType.length > 1 ? 'are' : 'is'} priced by vehicle type.`);
       return;
     }
-    if (gross <= 0)            { Alert.alert('Invalid price', 'The total price must be greater than zero.'); return; }
+    if (gross <= 0)            { milikAlert('Invalid price', 'The total price must be greater than zero.'); return; }
     if (customerPhone.trim() && !toMsisdn(customerPhone)) {
-      Alert.alert('Check the phone number', 'Enter a valid Kenyan number (07XXXXXXXX) or leave it blank.');
+      milikAlert('Check the phone number', 'Enter a valid Kenyan number (07XXXXXXXX) or leave it blank.');
       return;
     }
     if (discountOn && discountNum > 0) {
-      if (!discountEligible) { Alert.alert('Discount not allowed', `Discounts are only allowed on jobs above ${fmtKES(discountCfg.minPrice)}.`); return; }
+      if (!discountEligible) { milikAlert('Discount not allowed', `Discounts are only allowed on jobs above ${fmtKES(discountCfg.minPrice)}.`); return; }
       if (discountNum > discountMax + 0.009) {
-        Alert.alert('Discount too high', discountCfg.maxPct > 0 ? `The maximum discount is ${discountCfg.maxPct}% (${fmtKES(discountMax)}).` : 'The discount cannot exceed the job price.');
+        milikAlert('Discount too high', discountCfg.maxPct > 0 ? `The maximum discount is ${discountCfg.maxPct}% (${fmtKES(discountMax)}).` : 'The discount cannot exceed the job price.');
         return;
       }
     }
@@ -246,7 +245,7 @@ export default function NewCarWashJobScreen() {
       const { data } = await api.get('/carwash/jobs', { params: { search: p, date: todayISO(), limit: 1 } });
       const existing = listOf<{ jobNumber?: string; status?: string }>(data, 'jobs')[0];
       if (existing) {
-        Alert.alert(
+        milikAlert(
           'Plate already booked today',
           `${p} already has job ${existing.jobNumber || ''} today (${existing.status || 'open'}). Create another job only if this is a separate visit.`,
           [

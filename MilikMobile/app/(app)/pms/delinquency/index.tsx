@@ -11,6 +11,7 @@ import {
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { apiError, fmtDate, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
+import { useTerms, lower } from '../../../../utils/terms';
 
 // Same source as the web "Arrears Aged Analysis" report: GET /financial-reports/ar-aging.
 // Outstanding amounts come from the server's receipt-allocation engine, so they match the web exactly.
@@ -87,6 +88,7 @@ function AgingTabs({ items, value, onChange }: {
 }
 
 export default function DelinquencyScreen() {
+  const T = useTerms();
   const router = useRouter();
   const [report,     setReport]     = useState<Report | null>(null);
   const [loading,    setLoading]    = useState(true);
@@ -212,15 +214,15 @@ export default function DelinquencyScreen() {
 
   return (
     <Screen>
-      <SearchBar value={search} onChangeText={setSearch} placeholder="Tenant, unit or property" />
+      <SearchBar value={search} onChangeText={setSearch} placeholder={`${T.tenant}, ${lower(T.unit)} or ${lower(T.property)}`} />
       <View style={styles.toolbar}>
-        <DropdownFilter title="Property" value={propFilterId} options={propertyOptions} onChange={pickProperty} style={styles.toolbarFilter} />
+        <DropdownFilter title={T.property} value={propFilterId} options={propertyOptions} onChange={pickProperty} style={styles.toolbarFilter} />
         <DropdownFilter title="Zone" value={zoneFilter} options={zoneOptions} onChange={pickZone} style={styles.toolbarFilter} />
       </View>
       <StatStrip
         items={[
           { label: 'Total arrears', value: `KES ${fmtMoney(shownTotal)}`, tone: shownTotal > 0 ? 'danger' : undefined },
-          { label: 'Tenants', value: String(visible.length) },
+          { label: T.tenants, value: String(visible.length) },
           ...(report?.asOf ? [{ label: 'As of', value: fmtDate(report.asOf) }] : []),
         ]}
       />

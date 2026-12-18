@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -10,6 +10,8 @@ import type { Tone } from '../../../../components/milik';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
 import { INVOICE_CATEGORY_LABEL, PAYMENT_METHOD_LABEL } from '../../../../utils/pmsBilling';
 import { sharePdf, printPdf } from '../../../../utils/pdfActions';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms } from '../../../../utils/terms';
 
 type Allocation = {
   invoiceNumber?:   string;
@@ -52,6 +54,7 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 export default function ReceiptDetailScreen() {
+  const T = useTerms();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const [receipt,    setReceipt]    = useState<Receipt | null>(null);
@@ -90,9 +93,9 @@ export default function ReceiptDetailScreen() {
       await api.put(`/rent-payments/confirm/${id}`);
       const updated = await fetchReceipt();
       setReceipt(updated);
-      Alert.alert('Confirmed', 'Receipt has been confirmed and posted to the ledger.');
+      milikAlert('Confirmed', 'Receipt has been confirmed and posted to the ledger.');
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to confirm receipt.'));
+      milikAlert('Not done', apiError(err, 'Failed to confirm receipt.'));
       // A failed posting is recorded on the receipt; reload so the reason is visible.
       fetchReceipt().then(setReceipt).catch(() => {});
     } finally { setConfirming(false); }
@@ -100,7 +103,7 @@ export default function ReceiptDetailScreen() {
 
   const confirm = useCallback(() => {
     if (confirming) return;
-    Alert.alert(
+    milikAlert(
       'Confirm receipt?',
       'Confirming posts this receipt to the ledger and reduces the tenant balance.',
       [
@@ -118,7 +121,7 @@ export default function ReceiptDetailScreen() {
     try {
       await sharePdf(`/rent-payments/${id}/pdf`, pdfFilename);
     } catch (err) {
-      Alert.alert('Could not share receipt', apiError(err, 'Failed to prepare the receipt PDF.'));
+      milikAlert('Could not share receipt', apiError(err, 'Failed to prepare the receipt PDF.'));
     } finally { setPdfBusy(null); }
   }, [id, pdfBusy, pdfFilename]);
 
@@ -128,14 +131,14 @@ export default function ReceiptDetailScreen() {
     try {
       await printPdf(`/rent-payments/${id}/pdf`, pdfFilename);
     } catch (err) {
-      Alert.alert('Could not print receipt', apiError(err, 'Failed to prepare the receipt PDF.'));
+      milikAlert('Could not print receipt', apiError(err, 'Failed to prepare the receipt PDF.'));
     } finally { setPdfBusy(null); }
   }, [id, pdfBusy, pdfFilename]);
 
   if (loading) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Receipt' }} />
+        <Stack.Screen options={{ title: T.receipt }} />
         <MilikLoader fullscreen />
       </Screen>
     );
@@ -144,7 +147,7 @@ export default function ReceiptDetailScreen() {
   if (!receipt) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Receipt' }} />
+        <Stack.Screen options={{ title: T.receipt }} />
         <ErrorState message={error ?? 'Receipt not found'} onRetry={loadInitial} />
       </Screen>
     );
@@ -170,7 +173,7 @@ export default function ReceiptDetailScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: receipt.receiptNumber ?? 'Receipt' }} />
+      <Stack.Screen options={{ title: receipt.receiptNumber ?? T.receipt }} />
       <Screen>
         <ScrollView
           contentContainerStyle={styles.scroll}
@@ -194,7 +197,7 @@ export default function ReceiptDetailScreen() {
           <SummaryHeader
             overline={receipt.receiptNumber || receipt.referenceNumber || undefined}
             title={receipt.tenant?.name ?? 'Unknown tenant'}
-            subtitle={[receipt.unit?.unitNumber && `Unit ${receipt.unit.unitNumber}`, propName].filter(Boolean).join(' · ') || undefined}
+            subtitle={[receipt.unit?.unitNumber && `${T.unit} ${receipt.unit.unitNumber}`, propName].filter(Boolean).join(' · ') || undefined}
             status={statusLabel}
             statusTone={statusTone}
             amount={`KES ${fmtMoney(receipt.amount)}`}
@@ -210,9 +213,9 @@ export default function ReceiptDetailScreen() {
             <Button title="Print" icon="print-outline" variant="outline" compact flex loading={pdfBusy === 'print'} disabled={!!pdfBusy} onPress={onPrint} />
           </View>
 
-          <Section title="Receipt details">
+          <Section title={`${T.receipt} details`}>
             <KeyValue
-              label="Tenant"
+              label={T.tenant}
               value={receipt.tenant?.name ?? 'Unknown tenant'}
               onPress={receipt.tenant?._id ? () => router.push(`/pms/tenants/${receipt.tenant!._id}` as never) : undefined}
             />

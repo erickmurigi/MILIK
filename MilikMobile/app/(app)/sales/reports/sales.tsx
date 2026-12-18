@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
@@ -11,6 +11,7 @@ import {
 import { fmtKES, apiError } from '../../../../utils/pmsFormat';
 import { saleError } from '../../../../utils/sales';
 import { sharePdf, printPdf } from '../../../../utils/pdfActions';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Month = { month: number; monthName: string; listings: number; offers: number; dealsActive: number; dealsClosed: number; revenue: number; commissionsApproved: number };
 type Resp = { year: number; months: Month[]; totals: Record<string, number> };
@@ -48,7 +49,7 @@ export default function SalesRegisterReportScreen() {
     if (pdfBusy) return;
     setPdfBusy('share');
     try { await sharePdf('/sale/reports/pdf/register', `sales-register-${year}.pdf`); }
-    catch (err) { Alert.alert('Could not share report', apiError(err, 'Failed to prepare the PDF.')); }
+    catch (err) { milikAlert('Could not share report', apiError(err, 'Failed to prepare the PDF.')); }
     finally { setPdfBusy(null); }
   }, [pdfBusy, year]);
 
@@ -56,7 +57,7 @@ export default function SalesRegisterReportScreen() {
     if (pdfBusy) return;
     setPdfBusy('print');
     try { await printPdf('/sale/reports/pdf/register', `sales-register-${year}.pdf`); }
-    catch (err) { Alert.alert('Could not print report', apiError(err, 'Failed to prepare the PDF.')); }
+    catch (err) { milikAlert('Could not print report', apiError(err, 'Failed to prepare the PDF.')); }
     finally { setPdfBusy(null); }
   }, [pdfBusy, year]);
 

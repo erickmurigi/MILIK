@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, Pressable, Image, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Pressable, Image } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSelector } from 'react-redux';
@@ -15,6 +15,7 @@ import { fmtDate, fmtKES, fmtNumber } from '../../../../utils/pmsFormat';
 import { LISTING_STATUS_STYLE, humanize, refName, saleError } from '../../../../utils/sales';
 import { API_BASE_URL } from '../../../../constants';
 import type { RootState } from '../../../../redux/store';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Listing = {
   _id:            string;
@@ -83,7 +84,7 @@ export default function ListingDetailScreen() {
       const images = await uploadImages(`/sale/listings/${id}/images`, uris);
       setListing(prev => (prev ? { ...prev, images } : prev));
     } catch (err) {
-      Alert.alert('Not uploaded', saleError(err, 'Failed to upload photos.'));
+      milikAlert('Not uploaded', saleError(err, 'Failed to upload photos.'));
     } finally { setPhotoBusy(false); }
   };
 
@@ -93,7 +94,7 @@ export default function ListingDetailScreen() {
       const { data } = await api.delete(`/sale/listings/${id}/images`, { data: { url } });
       setListing(prev => (prev ? { ...prev, images: Array.isArray(data?.images) ? data.images : prev.images } : prev));
     } catch (err) {
-      Alert.alert('Not removed', saleError(err, 'Failed to remove this photo.'));
+      milikAlert('Not removed', saleError(err, 'Failed to remove this photo.'));
     } finally { setPhotoBusy(false); }
   };
 

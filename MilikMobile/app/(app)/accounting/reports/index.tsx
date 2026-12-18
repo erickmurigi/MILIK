@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, ActivityIndicator } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
@@ -9,6 +9,7 @@ import {
   Screen, Section as Panel, StatStrip, StatusPill, Notice, ListRow, RowSeparator, FieldRow, LoadingFooter, theme, tones,
 } from '../../../../components/milik';
 import { fmtKES } from '../../../../utils/pmsFormat';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 const fmt = fmtKES;
 
@@ -137,7 +138,7 @@ export default function FinancialReportsScreen() {
       const res = apiData?.data ?? apiData;
       setData(prev => ({ ...prev, [report]: res }));
     } catch (e: any) {
-      Alert.alert('Not loaded', e?.response?.data?.message ?? 'Failed to load report.');
+      milikAlert('Not loaded', e?.response?.data?.message ?? 'Failed to load report.');
     }
     // llLoading is cleared here too: a failed subledger load used to leave its spinner running for good.
     finally { setLoading(false); setRefreshing(false); setLlLoading(false); }
@@ -149,7 +150,7 @@ export default function FinancialReportsScreen() {
       setLlLoading(true);
       api.get('/financial-reports/liability-subledger', { params: { tab, asOf: endDate } })
         .then(({ data: apiData }) => setLlData(prev => ({ ...prev, [tab]: apiData })))
-        .catch((e: any) => Alert.alert('Not loaded', e?.response?.data?.message ?? 'Failed to load liability subledger.'))
+        .catch((e: any) => milikAlert('Not loaded', e?.response?.data?.message ?? 'Failed to load liability subledger.'))
         .finally(() => setLlLoading(false));
     }
   };

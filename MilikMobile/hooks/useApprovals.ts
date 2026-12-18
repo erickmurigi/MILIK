@@ -3,40 +3,26 @@
 //  - selfBlock(preparers, label): why the user can't approve a document they prepared ("" if they can).
 //    Only applies when the company enforces a different approver (setting on, more than one user).
 //  - requireJournalApproval: journals must be approved before posting.
-// Company settings are fetched once per company and reused for 5 minutes.
+// Company settings come from the shared loader (utils/companySettings.ts).
 import { useCallback, useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '../redux/store';
-import api from '../services/api';
+import { loadCompanySettings } from '../utils/companySettings';
 import { hasCompanyPermission } from '../utils/permissions';
 
 type ApprovalSettings = { differentApproverEnforced: boolean; requireJournalApproval: boolean };
 
-const TTL = 5 * 60_000;
-const cache = new Map<string, { at: number; data: ApprovalSettings }>();
-const inflight = new Map<string, Promise<ApprovalSettings>>();
+const cache = new Map<string, ApprovalSettings>();
 const DEFAULTS: ApprovalSettings = { differentApproverEnforced: false, requireJournalApproval: false };
 
-function loadApprovalSettings(companyId: string): Promise<ApprovalSettings> {
-  const hit = cache.get(companyId);
-  if (hit && Date.now() - hit.at < TTL) return Promise.resolve(hit.data);
-  const pending = inflight.get(companyId);
-  if (pending) return pending;
-  const p = api.get(`/company-settings/${companyId}`)
-    .then(({ data }) => {
-      const s = data?.data ?? data ?? {};
-      const out: ApprovalSettings = {
-        differentApproverEnforced: s.differentApproverEnforced === true,
-        requireJournalApproval: s.requireJournalApproval === true,
-      };
-      cache.set(companyId, { at: Date.now(), data: out });
-      return out;
-    })
-    .catch(() => DEFAULTS) // no settings access: fall back to showing actions; the server still decides
-    .finally(() => inflight.delete(companyId));
-  inflight.set(companyId, p);
-  return p;
-}
+// No settings access: fall back to showing actions; the server still decides.
+const loadApprovalSettings = (companyId: string): Promise<ApprovalSettings> =>
+  loadCompanySettings(companyId).then((s) => {
+    if (!s) return DEFAULTS;
+    const out = { differentApproverEnforced: s.differentApproverEnforced === true, requireJournalApproval: s.requireJournalApproval === true };
+    cache.set(companyId, out);
+    return out;
+  });
 
 export const selfApprovalReason = (label = 'document') =>
   `You prepared this ${label}, so a different person must approve it.`;
@@ -44,7 +30,7 @@ export const selfApprovalReason = (label = 'document') =>
 export function useApprovals() {
   const { user, company } = useSelector((s: RootState) => s.auth);
   const companyId = String(company?._id || user?.company?._id || user?.company || '');
-  const [settings, setSettings] = useState<ApprovalSettings>(() => cache.get(companyId)?.data ?? DEFAULTS);
+  const [settings, setSettings] = useState<ApprovalSettings>(() => cache.get(companyId) ?? DEFAULTS);
 
   useEffect(() => {
     if (!companyId) return;

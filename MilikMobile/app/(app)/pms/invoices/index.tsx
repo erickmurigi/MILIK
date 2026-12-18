@@ -15,6 +15,7 @@ import {
   Period, periodRange, invoiceStatusOf,
   INVOICE_STATUS_LABEL, invoiceCategoryLabel, rowsOf, invoiceDetailRoute,
 } from '../../../../utils/pmsBilling';
+import { useTerms, lower } from '../../../../utils/terms';
 
 type Invoice = {
   _id:             string;
@@ -68,6 +69,7 @@ const PERIOD_TABS: { key: Period; label: string }[] = [
 const LIMIT = 30;
 
 export default function InvoicesScreen() {
+  const T = useTerms();
   const router = useRouter();
   const { tenant: tenantParam, tenantName: tenantNameParam, status: statusParam } =
     useLocalSearchParams<{ tenant?: string; tenantName?: string; status?: string }>();
@@ -134,7 +136,7 @@ export default function InvoicesScreen() {
 
   return (
     <Screen>
-      <SearchBar value={search} onChangeText={setSearch} placeholder="Invoice no., tenant, unit or property" />
+      <SearchBar value={search} onChangeText={setSearch} placeholder={`${T.invoice} no., ${lower(T.tenant)}, ${lower(T.unit)} or ${lower(T.property)}`} />
 
       {/* Single-tenant scope (coming from a tenant profile) */}
       {tenantId ? (
@@ -167,7 +169,7 @@ export default function InvoicesScreen() {
           ListEmptyComponent={
             error
               ? <ErrorState message={error} onRetry={retry} />
-              : <EmptyState icon="receipt-outline" title="No invoices found" message={filtered ? 'Nothing matches this search or filter.' : 'Invoices you book will appear here.'} />
+              : <EmptyState icon="receipt-outline" title={`No ${lower(T.invoices)} found`} message={filtered ? 'Nothing matches this search or filter.' : 'Invoices you book will appear here.'} />
           }
           ListFooterComponent={<LoadingFooter visible={loadingMore} />}
         />

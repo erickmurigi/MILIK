@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, RefreshControl, Alert } from 'react-native';
+import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -13,6 +13,7 @@ import { useApprovals } from '../../../../hooks/useApprovals';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { fmtDate } from '../../../../utils/pmsFormat';
 import { LEAVE_STATUSES, applicationsOf, hrError, personName, type LeaveApp } from '../../../../utils/hr';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 const STATUS_TONE: Record<string, Tone> = {
   Pending: 'warning', Approved: 'success', Rejected: 'danger', Cancelled: 'neutral', Draft: 'info',
@@ -55,7 +56,7 @@ export default function LeaveScreen() {
     if (acting) return;
     if (action === 'approve') {
       const who = `${personName(app.employee)}'s ${typeof app.leaveType === 'object' ? app.leaveType?.name ?? 'leave' : 'leave'} (${app.days} day${app.days !== 1 ? 's' : ''})`;
-      Alert.alert('Approve leave', `Approve ${who}?`, [
+      milikAlert('Approve leave', `Approve ${who}?`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Approve', onPress: () => run(app, 'approve', '') },
       ]);
@@ -72,7 +73,7 @@ export default function LeaveScreen() {
       await api.patch(`/hr/leave-applications/${app._id}/${action}`, body);
       list.reload();
     } catch (err) {
-      Alert.alert('Not done', hrError(err, `Could not ${action} this application.`));
+      milikAlert('Not done', hrError(err, `Could not ${action} this application.`));
       list.reload(); // it may already have been handled by someone else
     } finally { setActing(null); }
   };

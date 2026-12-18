@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, Alert,
-} from 'react-native';
+import { View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
@@ -17,6 +15,8 @@ import {
 import type { Tone } from '../../../../components/milik';
 import { usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { apiError, fmtDate, fmtKES, fmtMoney, fmtNumber } from '../../../../utils/pmsFormat';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms, lower, currentTerms } from '../../../../utils/terms';
 
 // Field names follow the MeterReading model: unitsConsumed / rate (not consumption / ratePerUnit).
 type MeterReading = {
@@ -60,6 +60,7 @@ const STATUS_ITEMS = FILTER_TABS.map(f => ({ key: f, label: cap(f) }));
 const UTILITY_ITEMS = UTILITY_TABS.map(u => ({ key: u, label: u === 'all' ? 'All' : cap(u) }));
 
 export default function MetersScreen() {
+  const T = useTerms();
   const router = useRouter();
   const [filter,    setFilter]    = useState<FilterTab>('draft');
   const [utility,   setUtility]   = useState<UtilityTab>('all');
@@ -91,7 +92,7 @@ export default function MetersScreen() {
   useReloadOnFocus(list.reload);
 
   const handleBill = useCallback((item: MeterReading) => {
-    Alert.alert(
+    milikAlert(
       'Generate utility invoice',
       `Bill ${fmtKES(item.amount)} to ${item.tenant?.name ?? "the unit's active tenant"} for ${item.utilityType} · ${item.billingPeriod}?\n\nThis posts a utility invoice to the tenant's account.`,
       [
@@ -107,10 +108,10 @@ export default function MetersScreen() {
                 dueDate:     item.readingDate,
               });
               const no = data?.invoice?.invoiceNumber;
-              Alert.alert('Invoice generated', no ? `Utility invoice ${no} created.` : 'Utility invoice created.');
+              milikAlert('Invoice generated', no ? `${currentTerms().utility} ${lower(currentTerms().invoice)} ${no} created.` : `${currentTerms().utility} ${lower(currentTerms().invoice)} created.`);
               list.reload();
             } catch (err) {
-              Alert.alert('Not done', apiError(err, 'Failed to generate invoice.'));
+              milikAlert('Not done', apiError(err, 'Failed to generate invoice.'));
               list.reload();
             } finally { setBusyId(null); }
           },
@@ -120,7 +121,7 @@ export default function MetersScreen() {
   }, [list]);
 
   const handleVoid = useCallback((item: MeterReading) => {
-    Alert.alert('Void reading', `Void this ${item.utilityType} reading for ${item.billingPeriod}? It will no longer count as the previous reading or block a new one for the period.`, [
+    milikAlert('Void reading', `Void this ${item.utilityType} reading for ${item.billingPeriod}? It will no longer count as the previous reading or block a new one for the period.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Void', style: 'destructive',
@@ -130,7 +131,7 @@ export default function MetersScreen() {
             await api.patch(`/meter-readings/${item._id}/void`, {});
             list.reload();
           } catch (err) {
-            Alert.alert('Not done', apiError(err, 'Failed to void reading.'));
+            milikAlert('Not done', apiError(err, 'Failed to void reading.'));
           } finally { setBusyId(null); }
         },
       },
@@ -138,7 +139,7 @@ export default function MetersScreen() {
   }, [list]);
 
   const handleDelete = useCallback((item: MeterReading) => {
-    Alert.alert('Delete reading', `Delete this ${item.status} reading (${item.utilityType} · ${item.billingPeriod})? This cannot be undone.`, [
+    milikAlert('Delete reading', `Delete this ${item.status} reading (${item.utilityType} · ${item.billingPeriod})? This cannot be undone.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
@@ -148,7 +149,7 @@ export default function MetersScreen() {
             await api.delete(`/meter-readings/${item._id}`);
             list.reload();
           } catch (err) {
-            Alert.alert('Not done', apiError(err, 'Failed to delete reading.'));
+            milikAlert('Not done', apiError(err, 'Failed to delete reading.'));
           } finally { setBusyId(null); }
         },
       },
@@ -169,7 +170,7 @@ export default function MetersScreen() {
           </View>
           <View style={styles.rowMain}>
             <Text style={styles.overline} numberOfLines={1}>
-              {cap(item.utilityType ?? 'Utility')} · {item.billingPeriod ?? ''}
+              {cap(item.utilityType ?? T.utility)} · {item.billingPeriod ?? ''}
             </Text>
             <Text style={styles.title} numberOfLines={1}>{item.tenant?.name ?? 'No tenant linked'}</Text>
             <Text style={styles.sub} numberOfLines={1}>
@@ -198,7 +199,7 @@ export default function MetersScreen() {
             {[
               fmtDate(item.readingDate),
               item.status === 'billed' && item.billedInvoice?.invoiceNumber ? `Invoice ${item.billedInvoice.invoiceNumber}` : null,
-              item.isMeterReset ? 'Meter reset' : null,
+              item.isMeterReset ? `${T.meter} reset` : null,
             ].filter(Boolean).join(' · ')}
           </Text>
           {busy ? (
@@ -226,7 +227,7 @@ export default function MetersScreen() {
   return (
     <Screen>
       <View style={styles.toolbar}>
-        <DropdownFilter title="Property" value={propId} options={propertyOptions} onChange={setPropId} style={styles.propFilter} />
+        <DropdownFilter title={T.property} value={propId} options={propertyOptions} onChange={setPropId} style={styles.propFilter} />
       </View>
       <FilterTabs items={STATUS_ITEMS} value={filter} onChange={k => setFilter(k as FilterTab)} />
       <Segmented items={UTILITY_ITEMS} value={utility} onChange={k => setUtility(k as UtilityTab)} icon="speedometer-outline" />

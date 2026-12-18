@@ -11,6 +11,7 @@ import {
 import type { Tone } from '../../../../components/milik';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { fmtDate } from '../../../../utils/pmsFormat';
+import { useTerms } from '../../../../utils/terms';
 
 type InspectionItem = {
   _id:              string;
@@ -59,6 +60,7 @@ const STATUS_ITEMS = FILTER_TABS.map(f => ({ key: f, label: f === 'all' ? 'All' 
 const TYPE_ITEMS = TYPE_TABS.map(t => ({ key: t as string, label: t === 'all' ? 'All types' : (TYPE_LABELS[t] ?? t) }));
 
 export default function InspectionsScreen() {
+  const T = useTerms();
   const router = useRouter();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterTab>('scheduled');
@@ -83,7 +85,7 @@ export default function InspectionsScreen() {
     return (
       <ListRow
         overline={item.inspectionNumber || 'Inspection'}
-        title={[item.unit?.unitNumber ? `Unit ${item.unit.unitNumber}` : null, prop].filter(Boolean).join(' · ') || (TYPE_LABELS[item.type] ?? item.type)}
+        title={[item.unit?.unitNumber ? `${T.unit} ${item.unit.unitNumber}` : null, prop].filter(Boolean).join(' · ') || (TYPE_LABELS[item.type] ?? item.type)}
         subtitle={[TYPE_LABELS[item.type] ?? item.type, item.inspectorName].filter(Boolean).join(' · ')}
         meta={item.status === 'completed' && item.completedDate ? `Completed ${fmtDate(item.completedDate)}` : `Scheduled ${fmtDate(item.scheduledDate)}`}
         amount={typeof item.score === 'number' ? `Score ${item.score}` : undefined}

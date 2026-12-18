@@ -13,6 +13,7 @@ import { openSession, shouldLock, Launch } from '../services/launch';
 import { registerForPushNotificationsAsync } from '../services/pushNotifications';
 import { stopPushNotifications } from '../services/pushSignOut';
 import { setAppLocked } from '../utils/appLock';
+import { DialogHost } from '../components/milik/dialog';
 import { authenticateWithBiometrics } from '../utils/biometricLock';
 
 // The opening screen stays up while the saved session is read, so the first thing anyone sees is the
@@ -167,6 +168,7 @@ export default function RootLayout() {
             <Stack.Screen name="(landlord-portal)" />
           </Stack>
         </BiometricGate>
+        <DialogHost />
       </Provider>
     </GestureHandlerRootView>
   );

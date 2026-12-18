@@ -1,8 +1,5 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert, Modal, Linking, Image,
-  KeyboardAvoidingView, Platform, useWindowDimensions,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Modal, Linking, Image, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSelector } from 'react-redux';
@@ -21,6 +18,7 @@ import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
 import { DEAL_STATUS_STYLE, KYC_STATUSES, KYC_STATUS_STYLE, OFFER_STATUS_STYLE, humanize, refName, saleError } from '../../../../utils/sales';
 import { API_BASE_URL } from '../../../../constants';
 import type { RootState } from '../../../../redux/store';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type KycFile = { url: string; name?: string; size?: number; uploadedAt?: string };
 
@@ -132,7 +130,7 @@ export default function BuyerDetailScreen() {
 
   const saveEdit = async () => {
     if (busyRef.current || !buyer) return;
-    if (!fFullName.trim()) { Alert.alert('Missing name', 'Full name is required.'); return; }
+    if (!fFullName.trim()) { milikAlert('Missing name', 'Full name is required.'); return; }
     busyRef.current = true; setSaving(true);
     try {
       const body: Record<string, unknown> = {
@@ -148,7 +146,7 @@ export default function BuyerDetailScreen() {
       setEditModal(false);
       await load('silent');
     } catch (err) {
-      Alert.alert('Not saved', saleError(err, `Failed to update this ${T.saleBuyer.toLowerCase()}.`));
+      milikAlert('Not saved', saleError(err, `Failed to update this ${T.saleBuyer.toLowerCase()}.`));
     } finally { busyRef.current = false; setSaving(false); }
   };
 
@@ -164,7 +162,7 @@ export default function BuyerDetailScreen() {
         }
       }
     } catch (err) {
-      Alert.alert('Not uploaded', saleError(err, 'Failed to upload the document.'));
+      milikAlert('Not uploaded', saleError(err, 'Failed to upload the document.'));
     } finally { setDocBusy(false); }
   };
 
@@ -174,7 +172,7 @@ export default function BuyerDetailScreen() {
       const { data } = await api.delete(`/sale/buyers/${id}/documents`, { data: { url } });
       setBuyer(prev => (prev ? { ...prev, kycFiles: Array.isArray(data?.documents) ? data.documents : prev.kycFiles } : prev));
     } catch (err) {
-      Alert.alert('Not removed', saleError(err, 'Failed to remove this document.'));
+      milikAlert('Not removed', saleError(err, 'Failed to remove this document.'));
     } finally { setDocBusy(false); }
   };
 
@@ -184,9 +182,9 @@ export default function BuyerDetailScreen() {
     try {
       await api.post(`/sale/buyers/${id}/sms`, { body: smsBody.trim() });
       setSmsModal(false); setSmsBody('');
-      Alert.alert('Sent', 'SMS sent.');
+      milikAlert('Sent', 'SMS sent.');
     } catch (err) {
-      Alert.alert('Not sent', saleError(err, 'Failed to send the SMS.'));
+      milikAlert('Not sent', saleError(err, 'Failed to send the SMS.'));
     } finally { busyRef.current = false; setSendingSms(false); }
   };
 
@@ -196,9 +194,9 @@ export default function BuyerDetailScreen() {
     try {
       await api.post(`/sale/buyers/${id}/email`, { subject: emailSubject.trim(), body: emailBody.trim() });
       setEmailModal(false); setEmailSubject(''); setEmailBody('');
-      Alert.alert('Sent', 'Email sent.');
+      milikAlert('Sent', 'Email sent.');
     } catch (err) {
-      Alert.alert('Not sent', saleError(err, 'Failed to send the email.'));
+      milikAlert('Not sent', saleError(err, 'Failed to send the email.'));
     } finally { busyRef.current = false; setSendingEmail(false); }
   };
 

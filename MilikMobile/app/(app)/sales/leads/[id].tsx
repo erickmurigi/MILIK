@@ -1,8 +1,5 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Alert, Modal, Linking,
-  KeyboardAvoidingView, Platform, useWindowDimensions,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, Modal, Linking, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
@@ -20,6 +17,7 @@ import { fmtDate, fmtMoney, todayISO } from '../../../../utils/pmsFormat';
 import {
   ACTIVITY_OUTCOMES, ACTIVITY_TYPES, activityDate, followUpOverdue, humanize, leadStatusStyle, refName, saleError,
 } from '../../../../utils/sales';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type Icon = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -155,7 +153,7 @@ export default function LeadDetailScreen() {
       setStatusModal(false);
       await load('silent');
     } catch (err) {
-      Alert.alert('Not updated', saleError(err, 'Failed to update the status.'));
+      milikAlert('Not updated', saleError(err, 'Failed to update the status.'));
     } finally { busyRef.current = false; setSavingStatus(false); }
   };
 
@@ -168,7 +166,7 @@ export default function LeadDetailScreen() {
       setIdNumber('');
       await load('silent');
     } catch (err) {
-      Alert.alert('Not converted', saleError(err, `Failed to convert the ${T.saleLead.toLowerCase()}.`));
+      milikAlert('Not converted', saleError(err, `Failed to convert the ${T.saleLead.toLowerCase()}.`));
     } finally { busyRef.current = false; setConverting(false); }
   };
 
@@ -197,7 +195,7 @@ export default function LeadDetailScreen() {
       if (offerId) router.push(`/sales/offers/${offerId}` as any);
       else await load('silent');
     } catch (err) {
-      Alert.alert('Not converted', saleError(err, `Failed to create an ${T.saleOffer.toLowerCase()}.`));
+      milikAlert('Not converted', saleError(err, `Failed to create an ${T.saleOffer.toLowerCase()}.`));
     } finally { busyRef.current = false; setConvertingOffer(false); }
   };
 
@@ -224,7 +222,7 @@ export default function LeadDetailScreen() {
       setActModal(false);
       await load('silent');
     } catch (err) {
-      Alert.alert('Not saved', saleError(err, 'Failed to log the activity.'));
+      milikAlert('Not saved', saleError(err, 'Failed to log the activity.'));
     } finally { busyRef.current = false; setSavingAct(false); }
   };
 

@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert, RefreshControl, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, RefreshControl, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import api from '../../../../../services/api';
 import MilikLoader from '../../../../../components/ui/MilikLoader';
@@ -12,6 +10,8 @@ import { DateField } from '../../../../../components/ui/DateField';
 import { fmtKES, fmtDate, apiError, cleanDecimal, todayISO } from '../../../../../utils/pmsFormat';
 import { sharePdf, printPdf } from '../../../../../utils/pdfActions';
 import { STATEMENT_STATUS_CFG, STATEMENT_PAYMENT_METHOD_OPTIONS } from '../../../../../constants/processedStatement';
+import { milikAlert } from '../../../../../components/milik/dialog';
+import { useTerms } from '../../../../../utils/terms';
 
 type HistoryEntry = {
   amount: number;
@@ -103,6 +103,7 @@ const chip = StyleSheet.create({
 type ActionMode = null | 'pay' | 'recover';
 
 export default function ProcessedStatementDetailScreen() {
+  const T = useTerms();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [statement,  setStatement]  = useState<Statement | null>(null);
   const [loading,    setLoading]    = useState(true);
@@ -151,10 +152,10 @@ export default function ProcessedStatementDetailScreen() {
   const submitAction = async () => {
     if (!statement) return;
     const amt = parseFloat(amount) || 0;
-    if (amt <= 0) { Alert.alert('Required', 'Enter a valid amount.'); return; }
+    if (amt <= 0) { milikAlert('Required', 'Enter a valid amount.'); return; }
     const cap = actionMode === 'pay' ? outstandingBalance : outstandingRecovery;
     if (amt > cap + 0.009) {
-      Alert.alert('Too much', `Amount cannot exceed the outstanding ${actionMode === 'pay' ? 'balance' : 'recovery'} of ${fmtKES(cap)}.`);
+      milikAlert('Too much', `Amount cannot exceed the outstanding ${actionMode === 'pay' ? 'balance' : 'recovery'} of ${fmtKES(cap)}.`);
       return;
     }
     setSubmitting(true);
@@ -175,9 +176,9 @@ export default function ProcessedStatementDetailScreen() {
       if (updated) setStatement(updated);
       else await load('refresh');
       setActionMode(null);
-      Alert.alert('Done', data?.message || 'Recorded successfully.');
+      milikAlert('Done', data?.message || 'Recorded successfully.');
     } catch (err) {
-      Alert.alert('Not saved', apiError(err, 'Failed to record this action.'));
+      milikAlert('Not saved', apiError(err, 'Failed to record this action.'));
     } finally { setSubmitting(false); }
   };
 
@@ -189,7 +190,7 @@ export default function ProcessedStatementDetailScreen() {
       const path = `/processed-statements/${statement._id}/management-fee-invoice-pdf`;
       if (mode === 'share') await sharePdf(path, filename); else await printPdf(path, filename);
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to prepare the management fee invoice.'));
+      milikAlert('Not done', apiError(err, 'Failed to prepare the management fee invoice.'));
     } finally { setPdfBusy(null); }
   };
 
@@ -204,7 +205,7 @@ export default function ProcessedStatementDetailScreen() {
       const path = `/statements/${sourceId}/pdf`;
       if (mode === 'share') await sharePdf(path, filename); else await printPdf(path, filename);
     } catch (err) {
-      Alert.alert('Not done', apiError(err, 'Failed to prepare the statement PDF.'));
+      milikAlert('Not done', apiError(err, 'Failed to prepare the statement PDF.'));
     } finally { setPdfBusy(null); }
   };
 
@@ -264,8 +265,8 @@ export default function ProcessedStatementDetailScreen() {
             ) : null}
 
             <Section title="Financial summary">
-              <KeyValue label="Rent invoiced" value={fmtKES(statement.totalRentInvoiced ?? 0)} />
-              <KeyValue label="Rent received" value={fmtKES(statement.totalRentReceived ?? 0)} />
+              <KeyValue label={`${T.rent} invoiced`} value={fmtKES(statement.totalRentInvoiced ?? 0)} />
+              <KeyValue label={`${T.rent} received`} value={fmtKES(statement.totalRentReceived ?? 0)} />
               {Number(statement.totalExpenses ?? 0) > 0.009 ? (
                 <KeyValue label="Expenses" value={`− ${fmtKES(statement.totalExpenses)}`} tone="danger" />
               ) : null}
@@ -278,7 +279,7 @@ export default function ProcessedStatementDetailScreen() {
               ) : null}
               {isNegative ? (
                 <>
-                  <KeyValue label="Landlord owes" value={fmtKES(statement.amountPayableByLandlordToManager ?? 0)} tone="danger" />
+                  <KeyValue label={`${T.landlord} owes`} value={fmtKES(statement.amountPayableByLandlordToManager ?? 0)} tone="danger" />
                   <KeyValue label="Recovered" value={fmtKES(statement.amountRecovered ?? 0)} tone="success" />
                   <KeyValue label="Recovery balance" value={fmtKES(outstandingRecovery)} tone={outstandingRecovery > 0.009 ? 'danger' : 'success'} strong last />
                 </>

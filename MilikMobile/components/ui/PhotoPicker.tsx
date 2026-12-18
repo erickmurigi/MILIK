@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import {
-  View, Text, Image, TouchableOpacity, StyleSheet, Alert, ActivityIndicator,
-} from 'react-native';
+import { View, Text, Image, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../../constants/colors';
+import { milikAlert } from '../milik/dialog';
 
 type Props = {
   images:    string[];    // local file uris (staged) or remote https urls (already uploaded) — both just render as thumbnails
@@ -21,14 +20,14 @@ export default function PhotoPicker({ images, onAdd, onRemove, max = 10, label =
 
   const pickFrom = async (source: 'camera' | 'library') => {
     if (remaining <= 0) {
-      Alert.alert('Limit reached', `You can attach up to ${max} photos.`);
+      milikAlert('Limit reached', `You can attach up to ${max} photos.`);
       return;
     }
     const perm = source === 'camera'
       ? await ImagePicker.requestCameraPermissionsAsync()
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert('Permission needed', `Allow access to your ${source === 'camera' ? 'camera' : 'photos'} to attach pictures.`);
+      milikAlert('Permission needed', `Allow access to your ${source === 'camera' ? 'camera' : 'photos'} to attach pictures.`);
       return;
     }
     setPicking(true);
@@ -42,14 +41,14 @@ export default function PhotoPicker({ images, onAdd, onRemove, max = 10, label =
         await onAdd(result.assets.slice(0, remaining).map(a => a.uri));
       }
     } catch (_) {
-      Alert.alert('Error', 'Could not open the picker.');
+      milikAlert('Error', 'Could not open the picker.');
     } finally {
       setPicking(false);
     }
   };
 
   const choose = () => {
-    Alert.alert('Add Photo', undefined, [
+    milikAlert('Add Photo', undefined, [
       { text: 'Take Photo', onPress: () => pickFrom('camera') },
       { text: 'Choose from Library', onPress: () => pickFrom('library') },
       { text: 'Cancel', style: 'cancel' },

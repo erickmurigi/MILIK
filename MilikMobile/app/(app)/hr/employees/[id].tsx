@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, StyleSheet, ScrollView, RefreshControl, Linking, Alert } from 'react-native';
+import { View, StyleSheet, ScrollView, RefreshControl, Linking } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -9,6 +9,7 @@ import {
 } from '../../../../components/milik';
 import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
 import { EMPLOYEE_STATUS_TONE, grossSalary, hrError, personName, refLabel, type HrEmployee } from '../../../../utils/hr';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 const dateOrUndef = (d?: string | null) => (d ? fmtDate(d) : undefined);
 
@@ -39,7 +40,7 @@ export default function EmployeeProfileScreen() {
 
   useEffect(() => { load(); }, [load]);
 
-  const dial = (url: string) => Linking.openURL(url).catch(() => Alert.alert('Not available', 'This device cannot open that link.'));
+  const dial = (url: string) => Linking.openURL(url).catch(() => milikAlert('Not available', 'This device cannot open that link.'));
 
   if (loading) return <MilikLoader fullscreen />;
   if (!emp) return <Screen><ErrorState message={error ?? 'Employee not found.'} onRetry={() => load()} /></Screen>;

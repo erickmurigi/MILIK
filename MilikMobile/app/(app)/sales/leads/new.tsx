@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import { DateField } from '../../../../components/ui/DateField';
@@ -7,6 +7,7 @@ import { Screen, Section, TextField, FieldRow, FormFooter, Button, formStyles, t
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
 import { cleanDecimal } from '../../../../utils/pmsFormat';
 import { saleError } from '../../../../utils/sales';
+import { milikAlert } from '../../../../components/milik/dialog';
 
 type AgentOpt = { _id: string; fullName: string };
 
@@ -46,12 +47,12 @@ export default function NewLeadScreen() {
   const handleSubmit = async () => {
     if (savingRef.current) return;
     const name = fullName.trim();
-    if (!name) { Alert.alert('Name needed', `Enter the ${T.saleLead.toLowerCase()}'s full name.`); return; }
-    if (phone.trim() && phone.replace(/\D/g, '').length < 7) { Alert.alert('Check the phone number', 'That phone number looks too short.'); return; }
-    if (email.trim() && !EMAIL_RE.test(email.trim())) { Alert.alert('Check the email', 'That email address does not look right.'); return; }
+    if (!name) { milikAlert('Name needed', `Enter the ${T.saleLead.toLowerCase()}'s full name.`); return; }
+    if (phone.trim() && phone.replace(/\D/g, '').length < 7) { milikAlert('Check the phone number', 'That phone number looks too short.'); return; }
+    if (email.trim() && !EMAIL_RE.test(email.trim())) { milikAlert('Check the email', 'That email address does not look right.'); return; }
     const min = budgetMin ? parseFloat(budgetMin) : 0;
     const max = budgetMax ? parseFloat(budgetMax) : 0;
-    if (min && max && min > max) { Alert.alert('Check the budget', 'The minimum budget is more than the maximum.'); return; }
+    if (min && max && min > max) { milikAlert('Check the budget', 'The minimum budget is more than the maximum.'); return; }
 
     savingRef.current = true; setSaving(true);
     try {
@@ -69,7 +70,7 @@ export default function NewLeadScreen() {
       });
       router.back();
     } catch (err) {
-      Alert.alert('Not saved', saleError(err, `Failed to create the ${T.saleLead.toLowerCase()}.`));
+      milikAlert('Not saved', saleError(err, `Failed to create the ${T.saleLead.toLowerCase()}.`));
     } finally { savingRef.current = false; setSaving(false); }
   };
 

@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, Pressable,
-  Linking, Alert, RefreshControl, Platform,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Linking, RefreshControl, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -12,6 +9,8 @@ import {
 import type { Tone } from '../../../../components/milik';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
 import { invoiceStatusOf, INVOICE_STATUS_LABEL, INVOICE_CATEGORY_LABEL, rowsOf, invoiceDetailRoute } from '../../../../utils/pmsBilling';
+import { milikAlert } from '../../../../components/milik/dialog';
+import { useTerms } from '../../../../utils/terms';
 
 type UnitRef = { _id: string; unitNumber?: string; property?: { _id?: string; propertyName?: string; propertyCode?: string } | null };
 
@@ -82,6 +81,7 @@ function SeeAll({ onPress }: { onPress: () => void }) {
 const cap = (s?: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : '—');
 
 export default function TenantProfileScreen() {
+  const T = useTerms();
   const { id }   = useLocalSearchParams<{ id: string }>();
   const router   = useRouter();
 
@@ -124,13 +124,13 @@ export default function TenantProfileScreen() {
 
   const callTenant = () => {
     if (!tenant?.phone) return;
-    Linking.openURL(`tel:${tenant.phone}`).catch(() => Alert.alert('Call', 'Could not start the call.'));
+    Linking.openURL(`tel:${tenant.phone}`).catch(() => milikAlert('Call', 'Could not start the call.'));
   };
 
   if (loading) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Tenant Profile' }} />
+        <Stack.Screen options={{ title: `${T.tenant} Profile` }} />
         <MilikLoader fullscreen />
       </Screen>
     );
@@ -139,9 +139,9 @@ export default function TenantProfileScreen() {
   if (!tenant) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Tenant' }} />
+        <Stack.Screen options={{ title: T.tenant }} />
         <ErrorState
-          message={loadError ?? 'Tenant not found'}
+          message={loadError ?? `${T.tenant} not found`}
           onRetry={() => { setLoading(true); loadAll(); }}
         />
       </Screen>
@@ -164,7 +164,7 @@ export default function TenantProfileScreen() {
   // isn't set up for this company, a plain default is used instead so the buttons always work.
   const buildReminderMessage = async (): Promise<{ phone: string; body: string }> => {
     let phone = tenant!.phone!;
-    let body = `Dear ${tenantName}, your balance for Unit ${unitNumber}${propertyName ? ` (${propertyName})` : ''} is ${owes ? fmt(currentBalance) : 'settled'}. - ${tenant!.tenantCode || ''}`.trim();
+    let body = `Dear ${tenantName}, your balance for ${T.unit} ${unitNumber}${propertyName ? ` (${propertyName})` : ''} is ${owes ? fmt(currentBalance) : 'settled'}. - ${tenant!.tenantCode || ''}`.trim();
     try {
       const { data } = await api.post('/communications/preview', {
         contextType: 'tenant_bulk',
@@ -189,7 +189,7 @@ export default function TenantProfileScreen() {
     const digits = phone.replace(/[^\d+]/g, '');
     const sep = Platform.OS === 'ios' ? '&' : '?';
     Linking.openURL(`sms:${digits}${sep}body=${encodeURIComponent(body)}`)
-      .catch(() => Alert.alert('SMS', 'Could not open the messaging app.'));
+      .catch(() => milikAlert('SMS', 'Could not open the messaging app.'));
   };
 
   const openWhatsApp = async () => {
@@ -201,7 +201,7 @@ export default function TenantProfileScreen() {
     // Kenya numbers: normalise 07xx / 01xx to international format
     const intl = digits.startsWith('0') ? `254${digits.slice(1)}` : digits;
     Linking.openURL(`https://wa.me/${intl}?text=${encodeURIComponent(body)}`)
-      .catch(() => Alert.alert('WhatsApp', 'Could not open WhatsApp.'));
+      .catch(() => milikAlert('WhatsApp', 'Could not open WhatsApp.'));
   };
 
   const tenantPath = `?tenant=${id}&tenantName=${encodeURIComponent(tenantName)}`;
@@ -218,7 +218,7 @@ export default function TenantProfileScreen() {
           <SummaryHeader
             overline={tenant.tenantCode}
             title={tenantName}
-            subtitle={`Unit ${unitNumber}${propertyName ? ` · ${propertyName}` : ''}`}
+            subtitle={`${T.unit} ${unitNumber}${propertyName ? ` · ${propertyName}` : ''}`}
             status={tenant.status}
             amount={owes || hasCredit ? fmt(currentBalance) : 'Settled'}
             amountCaption={hasCredit ? 'Credit' : owes ? 'Balance due' : undefined}
@@ -252,7 +252,7 @@ export default function TenantProfileScreen() {
             <KeyValue label="Phone" value={tenant.phone || '—'} />
             <KeyValue label="Email" value={tenant.email || '—'} />
             <KeyValue label="Move-in" value={fmtDate(tenant.moveInDate)} />
-            <KeyValue label="Rent (p.m.)" value={tenant.rent ? fmt(tenant.rent) : '—'} />
+            <KeyValue label={`${T.rent} (p.m.)`} value={tenant.rent ? fmt(tenant.rent) : '—'} />
             <KeyValue label="Status" value={cap(tenant.status)} last />
           </Section>
 
@@ -269,7 +269,7 @@ export default function TenantProfileScreen() {
                 <View key={inv._id}>
                   {i > 0 ? <RowSeparator /> : null}
                   <ListRow
-                    title={inv.invoiceNumber || INVOICE_CATEGORY_LABEL[inv.category ?? ''] || 'Invoice'}
+                    title={inv.invoiceNumber || INVOICE_CATEGORY_LABEL[inv.category ?? ''] || T.invoice}
                     subtitle={[INVOICE_CATEGORY_LABEL[inv.category ?? ''], fmtDate(inv.invoiceDate || inv.dueDate || inv.createdAt)].filter(Boolean).join(' · ')}
                     amount={fmt(inv.adjustedAmount ?? inv.amount)}
                     statusLabel={INVOICE_STATUS_LABEL[st] ?? st}
