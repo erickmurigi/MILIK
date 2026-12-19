@@ -15,6 +15,10 @@ export const getPropertyChoices = () => remember('properties', async () =>
 export const getActivePropertyChoices = async () =>
   (await getPropertyChoices()).filter((p) => p.status === 'active');
 
+// Light picker view: names only, no balances (GET /landlords?view=picker).
+export const getLandlordChoices = () => remember('landlords', async () =>
+  rowsOf((await api.get('/landlords', { params: { view: 'picker', limit: 500 } })).data));
+
 export const getZoneChoices = () => remember('zones', async () =>
   rowsOf((await api.get('/zones', { params: { limit: 200, isActive: 'true' } })).data, 'zones'));
 

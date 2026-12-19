@@ -1,16 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, Linking, RefreshControl, Platform } from 'react-native';
-import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
+import { useLocalSearchParams, useRouter, Stack, useFocusEffect } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
-  Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ActionBar, Button, ErrorState, theme,
+  Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ActionBar, Button, ErrorState, MenuGroup, MenuRow, theme,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { fmtMoney, fmtDate, apiError } from '../../../../utils/pmsFormat';
 import { invoiceStatusOf, INVOICE_STATUS_LABEL, INVOICE_CATEGORY_LABEL, rowsOf, invoiceDetailRoute } from '../../../../utils/pmsBilling';
 import { milikAlert } from '../../../../components/milik/dialog';
 import { useTerms } from '../../../../utils/terms';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../../../../redux/store';
+import { CHANNELS, collectionChannels } from '../../../../services/collections';
+import { hasCompanyPermission } from '../../../../utils/permissions';
 
 type UnitRef = { _id: string; unitNumber?: string; property?: { _id?: string; propertyName?: string; propertyCode?: string } | null };
 
@@ -33,6 +37,7 @@ type BalanceData = {
   totalPaid:      number;
   depositAmount:  number;
   depositHeldBy?: string;
+  depositAvailable?: number;
 };
 
 type Invoice = {
@@ -87,6 +92,15 @@ export default function TenantProfileScreen() {
 
   const [tenant,     setTenant]     = useState<TenantDetail | null>(null);
   const [balance,    setBalance]    = useState<BalanceData | null>(null);
+  // Equity payment link: only when the company uses Equity and this user may send links
+  const { user, company } = useSelector((st: RootState) => st.auth);
+  const [equityLinks, setEquityLinks] = useState(false);
+  useEffect(() => {
+    if (!hasCompanyPermission(user, company, CHANNELS.equity.resource, 'create', 'propertyManagement')) return;
+    let alive = true;
+    collectionChannels().then((list) => { if (alive) setEquityLinks(list.includes('equity')); });
+    return () => { alive = false; };
+  }, [user, company]);
   const [invoices,   setInvoices]   = useState<Invoice[]>([]);
   const [payments,   setPayments]   = useState<Payment[]>([]);
   const [loading,    setLoading]    = useState(true);
@@ -94,6 +108,12 @@ export default function TenantProfileScreen() {
   const [loadError,  setLoadError]  = useState<string | null>(null);
   const [smsLoading, setSmsLoading] = useState(false);
   const [waLoading,  setWaLoading]  = useState(false);
+  const [restoring,  setRestoring]  = useState(false);
+
+  // Same gates as the web Tenants page; move-out needs the separate "terminate" right the server asks for.
+  const canUpdate   = hasCompanyPermission(user, company, 'tenants', 'update', 'propertyManagement');
+  const canMoveOut  = hasCompanyPermission(user, company, 'tenants', 'terminate', 'propertyManagement');
+  const canDeposits = hasCompanyPermission(user, company, 'deposits', 'view', 'propertyManagement');
 
   const loadAll = useCallback(async () => {
     // The tenant itself is essential; balance / invoices / receipts degrade gracefully on their own.
@@ -121,6 +141,39 @@ export default function TenantProfileScreen() {
   useEffect(() => { loadAll(); }, [loadAll]);
 
   const onRefresh = () => { setRefreshing(true); loadAll(); };
+
+  // Re-read when coming back from Move out / Settle deposit / Edit so status and deposit are current.
+  const firstFocus = useRef(true);
+  useFocusEffect(useCallback(() => {
+    if (firstFocus.current) { firstFocus.current = false; return; }
+    loadAll();
+  }, [loadAll]));
+
+  const restoreTenant = () => {
+    if (!tenant || restoring) return;
+    milikAlert(
+      `Restore ${tenant.name || T.tenant}?`,
+      `Re-activating restores their occupancy and restarts billing. The ${T.unit.toLowerCase()} must still be vacant.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Restore',
+          onPress: async () => {
+            setRestoring(true);
+            try {
+              const { data } = await api.put(`/tenants/status/${id}`, { business: company?._id, status: 'active' });
+              milikAlert('Restored', data?.message || `${T.tenant} restored successfully`);
+              await loadAll();
+            } catch (err) {
+              milikAlert('Not restored', apiError(err, `Failed to restore ${T.tenant.toLowerCase()}.`));
+            } finally {
+              setRestoring(false);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   const callTenant = () => {
     if (!tenant?.phone) return;
@@ -204,6 +257,13 @@ export default function TenantProfileScreen() {
       .catch(() => milikAlert('WhatsApp', 'Could not open WhatsApp.'));
   };
 
+  const status       = String(tenant.status || 'active').toLowerCase();
+  const isActive     = !['terminated', 'moved_out', 'inactive', 'evicted'].includes(status);
+  const isTerminated = status === 'terminated' || status === 'moved_out';
+  const depositHeld  = Number(balance?.depositAvailable ?? 0);
+  const showSettle   = canDeposits && (isTerminated || (!isActive && depositHeld > 0.009));
+  const showManage   = canUpdate || (isActive && canMoveOut) || showSettle;
+
   const tenantPath = `?tenant=${id}&tenantName=${encodeURIComponent(tenantName)}`;
 
   return (
@@ -245,8 +305,41 @@ export default function TenantProfileScreen() {
             />
             <KeyValue label="Total paid" value={fmt(balance?.totalPaid ?? 0)} />
             <KeyValue label="Deposit" value={fmt(balance?.depositAmount ?? 0)} />
+            {equityLinks ? (
+              <KeyValue
+                label="Equity payment link"
+                value="Send link"
+                onPress={() => router.push({
+                  pathname: '/pms/collections',
+                  params: { channel: 'equity', tenant: String(id), name: tenantName, ...(owes ? { amount: currentBalance.toFixed(2) } : {}) },
+                } as any)}
+              />
+            ) : null}
             <KeyValue label="Statement" value="View full statement" onPress={() => router.push(`/pms/tenants/${id}/statement` as any)} last />
           </Section>
+
+          {showManage ? (
+            <MenuGroup title="Manage">
+              {canUpdate ? (
+                <MenuRow icon="create-outline" label={`Edit ${T.tenant.toLowerCase()}`} onPress={() => router.push({ pathname: '/pms/tenants/new', params: { id } } as any)} />
+              ) : null}
+              {isActive && canMoveOut ? (
+                <MenuRow icon="exit-outline" label="Move out" sub="End the tenancy, free the unit, stop billing" onPress={() => router.push(`/pms/tenants/${id}/move-out` as any)} />
+              ) : null}
+              {showSettle ? (
+                <MenuRow
+                  icon="wallet-outline"
+                  label="Settle deposit"
+                  sub={depositHeld > 0.009 ? `${fmt(depositHeld)} still held` : 'Deposit history'}
+                  tone={depositHeld > 0.009 ? 'warning' : undefined}
+                  onPress={() => router.push(`/pms/tenants/${id}/deposit` as any)}
+                />
+              ) : null}
+              {isTerminated && canUpdate ? (
+                <MenuRow icon="refresh-outline" label={`Restore ${T.tenant.toLowerCase()}`} busy={restoring} onPress={restoreTenant} />
+              ) : null}
+            </MenuGroup>
+          ) : null}
 
           <Section title="Details">
             <KeyValue label="Phone" value={tenant.phone || '—'} />

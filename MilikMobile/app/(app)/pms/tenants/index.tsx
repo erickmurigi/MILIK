@@ -6,13 +6,16 @@ import { getActivePropertyChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import DropdownFilter from '../../../../components/ui/DropdownFilter';
 import {
-  Screen, SearchBar, FilterTabs, StatStrip, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  Screen, SearchBar, FilterTabs, StatStrip, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
   longList,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { usePagedList, useDebounced, Page } from '../../../../hooks/usePagedList';
 import { fmtMoney, fmtKES } from '../../../../utils/pmsFormat';
 import { useTerms, lower } from '../../../../utils/terms';
+import { hasCompanyPermission } from '../../../../utils/permissions';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../../../../redux/store';
 
 type Tenant = {
   _id:         string;
@@ -51,6 +54,8 @@ const LIMIT = 30;
 export default function TenantSearchScreen() {
   const T = useTerms();
   const router = useRouter();
+  const { user, company } = useSelector((st: RootState) => st.auth);
+  const canCreate = hasCompanyPermission(user, company, 'tenants', 'create', 'propertyManagement');
   const { property: propertyParam, propertyName: propertyNameParam } =
     useLocalSearchParams<{ property?: string; propertyName?: string }>();
 
@@ -166,7 +171,7 @@ export default function TenantSearchScreen() {
             data={results}
             keyExtractor={t => t._id}
             renderItem={renderItem}
-            contentContainerStyle={listStyles.contentNoFab}
+            contentContainerStyle={canCreate ? listStyles.content : listStyles.contentNoFab}
             keyboardShouldPersistTaps="handled"
             ItemSeparatorComponent={RowSeparator}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.color.primary} />}
@@ -176,11 +181,12 @@ export default function TenantSearchScreen() {
             ListEmptyComponent={
               error
                 ? <ErrorState message={error} onRetry={retry} />
-                : <EmptyState icon="people-outline" title={`No ${lower(T.tenants)} found`} message={filtered ? 'Nothing matches this search or filter.' : 'Tenants you add on the web will appear here.'} />
+                : <EmptyState icon="people-outline" title={`No ${lower(T.tenants)} found`} message={filtered ? 'Nothing matches this search or filter.' : canCreate ? `Tap + to add a ${lower(T.tenant)}.` : `${T.tenants} you add will appear here.`} />
             }
             ListFooterComponent={<LoadingFooter visible={loadingMore} />}
           />
         )}
+        {canCreate ? <Fab label={`New ${lower(T.tenant)}`} onPress={() => router.push('/pms/tenants/new' as any)} /> : null}
       </Screen>
     </>
   );

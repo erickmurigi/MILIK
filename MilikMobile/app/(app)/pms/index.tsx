@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl } from 'r
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter, Stack } from 'expo-router';
 import api from '../../../services/api';
+import { pendingPayments } from '../../../services/collections';
 import {
   Screen, Section, ListRow, RowSeparator, ErrorState, theme, tones,
 } from '../../../components/milik';
@@ -10,12 +11,16 @@ import type { Tone } from '../../../components/milik';
 import { apiError, fmtKES } from '../../../utils/pmsFormat';
 import { invoiceDetailRoute, isVoidedStatus } from '../../../utils/pmsBilling';
 import { useTerms, type Terms } from '../../../utils/terms';
+import { hasCompanyPermission } from '../../../utils/permissions';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../../../redux/store';
 
 type QuickAction = {
   icon:      string;
   label:     string;
   route:     string;
   badgeKey?: 'maint' | 'mpesa' | 'inspect';
+  needs?:    'units';
 };
 
 // The company's own words (Operational Settings → Terminology) name the sections.
@@ -23,13 +28,15 @@ const quickActions = (T: Terms): QuickAction[] => [
   { icon: 'business-outline',       label: T.properties,    route: '/pms/properties'  },
   { icon: 'home-outline',           label: T.landlords,     route: '/pms/landlords'   },
   { icon: 'people-outline',         label: T.tenants,       route: '/pms/tenants'     },
+  { icon: 'grid-outline',           label: T.units,         route: '/pms/units',              needs: 'units' },
+  { icon: 'key-outline',            label: 'Vacancies',     route: '/pms/units?status=vacant', needs: 'units' },
   { icon: 'receipt-outline',        label: T.invoices,      route: '/pms/invoices'    },
   { icon: 'cash-outline',           label: T.receipts,      route: '/pms/receipts'    },
-  { icon: 'phone-portrait-outline', label: 'M-Pesa',         route: '/pms/mpesa',        badgeKey: 'mpesa' },
+  { icon: 'wallet-outline',         label: 'Collections',    route: '/pms/collections',  badgeKey: 'mpesa' },
   { icon: 'construct-outline',      label: 'Maintenance',    route: '/pms/maintenance',  badgeKey: 'maint' },
   { icon: 'clipboard-outline',      label: 'Inspections',    route: '/pms/inspections',  badgeKey: 'inspect' },
   { icon: 'speedometer-outline',    label: `${T.meter} readings`, route: '/pms/meters'      },
-  { icon: 'alert-circle-outline',   label: 'Delinquency',    route: '/pms/delinquency' },
+  { icon: 'bar-chart-outline',      label: 'Reports',        route: '/pms/reports'     },
   { icon: 'warning-outline',        label: 'Penalties',      route: '/pms/penalties'   },
   { icon: 'map-outline',            label: 'Zones',          route: '/pms/zones'       },
 ];
@@ -80,7 +87,9 @@ function AlertLink({ icon, text, tone, onPress }: { icon: string; text: string; 
 
 export default function PMSDashboard() {
   const T = useTerms();
-  const actions = useMemo(() => quickActions(T), [T]);
+  const { user, company } = useSelector((st: RootState) => st.auth);
+  const canUnits = hasCompanyPermission(user, company, 'units', 'view', 'propertyManagement');
+  const actions = useMemo(() => quickActions(T).filter((a) => a.needs !== 'units' || canUnits), [T, canUnits]);
   const router = useRouter();
 
   const [loading,         setLoading]         = useState(true);
@@ -105,9 +114,8 @@ export default function PMSDashboard() {
     });
     const maintenance = api.get('/maintenances', { params: { status: 'pending', limit: 1 } })
       .then(({ data }) => setMaintPending(data?.total ?? 0));
-    // /mpesa-collections reports its total under pagination.total (there is no top-level total)
-    const mpesa = api.get('/mpesa-collections', { params: { status: 'unmatched', limit: 1 } })
-      .then(({ data }) => setMpesaUnmatched(data?.pagination?.total ?? 0));
+    // still to match, across every channel the company uses (M-Pesa, Co-op, KCB)
+    const mpesa = pendingPayments().then(setMpesaUnmatched);
     // "Overdue" is the server's own rule (unpaid, past due + the company's grace days, never reversed
     // or cancelled) — the same one behind the overdue count shown beside this list.
     const overdue = api.get('/tenant-invoices', { params: { status: 'Overdue', limit: 40, includeSnapshots: 'true' } })
@@ -190,10 +198,10 @@ export default function PMSDashboard() {
               ) : null}
               {mpesaUnmatched > 0 ? (
                 <AlertLink
-                  icon="phone-portrait-outline"
+                  icon="wallet-outline"
                   tone="warning"
-                  text={`${mpesaUnmatched} M-Pesa payment${mpesaUnmatched === 1 ? '' : 's'} not matched`}
-                  onPress={() => router.push('/pms/mpesa' as any)}
+                  text={`${mpesaUnmatched} payment${mpesaUnmatched === 1 ? '' : 's'} not matched`}
+                  onPress={() => router.push('/pms/collections' as any)}
                 />
               ) : null}
             </View>

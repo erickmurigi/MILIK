@@ -101,7 +101,7 @@ const MODULE_STATS: Record<string, (f: HomeFigures) => (Stat | null)[]> = {
 };
 
 const waitingJobs = (f: HomeFigures): Job[] => ([
-  { label: 'M-Pesa payments to match',        count: f.pmsMpesa?.unmatched, tone: 'warning', to: '/pms/mpesa' },
+  { label: 'Payments to match',               count: f.pmsMpesa?.unmatched, tone: 'warning', to: '/pms/collections' },
   { label: 'Car wash M-Pesa to match',        count: f.washMpesa?.unmatched, tone: 'warning', to: '/carwash/mpesa' },
   { label: 'Overdue invoices',                count: f.pms?.overdue,        tone: 'danger',  to: '/pms/invoices?status=Issued' },
   { label: 'Maintenance requests pending',   count: f.pms?.repairs,        tone: 'danger',  to: '/pms/maintenance' },

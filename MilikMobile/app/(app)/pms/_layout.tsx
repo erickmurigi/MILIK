@@ -22,7 +22,13 @@ export default function PMSLayout() {
       <Stack.Screen name="landlords/standing-orders/index" options={{ title: 'Standing Orders' }} />
       <Stack.Screen name="tenants/index"          options={{ title: T.tenants }} />
       <Stack.Screen name="tenants/[id]"           options={{ title: `${T.tenant} Profile` }} />
+      <Stack.Screen name="tenants/new"            options={{ title: `New ${T.tenant}` }} />
       <Stack.Screen name="tenants/[id]/statement" options={{ title: 'Statement' }} />
+      <Stack.Screen name="tenants/[id]/opening"   options={{ title: 'Opening Invoices' }} />
+      <Stack.Screen name="tenants/[id]/move-out"  options={{ title: 'Move Out' }} />
+      <Stack.Screen name="tenants/[id]/deposit"   options={{ title: 'Settle Deposit' }} />
+      <Stack.Screen name="units/index"            options={{ title: 'Units' }} />
+      <Stack.Screen name="units/[id]"             options={{ title: 'Unit' }} />
       <Stack.Screen name="invoices/index"         options={{ title: T.invoices }} />
       <Stack.Screen name="invoices/new"           options={{ title: `Book ${T.invoice}` }} />
       <Stack.Screen name="invoices/[id]"          options={{ title: T.invoice }} />
@@ -38,8 +44,14 @@ export default function PMSLayout() {
       <Stack.Screen name="inspections/[id]"       options={{ title: 'Inspection' }} />
       <Stack.Screen name="meters/index"           options={{ title: `${T.meter} Readings` }} />
       <Stack.Screen name="meters/new"             options={{ title: 'New Reading' }} />
-      <Stack.Screen name="mpesa/index"            options={{ title: 'M-Pesa Notifications' }} />
+      <Stack.Screen name="collections/index"      options={{ title: 'Collections' }} />
+      <Stack.Screen name="mpesa/index"            options={{ title: 'Collections' }} />
       <Stack.Screen name="delinquency/index"      options={{ title: 'Delinquency Report' }} />
+      <Stack.Screen name="reports/index"             options={{ title: 'Reports' }} />
+      <Stack.Screen name="reports/rental-collection" options={{ title: 'Rent Collection' }} />
+      <Stack.Screen name="reports/paid-balance"      options={{ title: 'Paid & Balance' }} />
+      <Stack.Screen name="reports/property-income"   options={{ title: `${T.property} Income` }} />
+      <Stack.Screen name="reports/vacancy"           options={{ title: 'Vacancy' }} />
       <Stack.Screen name="properties/index"      options={{ title: T.properties }} />
       <Stack.Screen name="properties/[id]"       options={{ title: T.property }} />
       <Stack.Screen name="zones/index"           options={{ title: 'Zones' }} />

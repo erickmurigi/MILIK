@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, Pressable } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
@@ -9,6 +9,9 @@ import {
 import type { Tone } from '../../../../components/milik';
 import { fmtMoney, apiError } from '../../../../utils/pmsFormat';
 import { useTerms } from '../../../../utils/terms';
+import { hasCompanyPermission } from '../../../../utils/permissions';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../../../../redux/store';
 
 type LandlordRef = {
   isPrimary?:  boolean;
@@ -77,6 +80,8 @@ export default function PropertyDetailScreen() {
   const T = useTerms();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { user, company } = useSelector((st: RootState) => st.auth);
+  const canUnits = hasCompanyPermission(user, company, 'units', 'view', 'propertyManagement');
 
   const [property,   setProperty]   = useState<PropertyDetail | null>(null);
   const [units,       setUnits]       = useState<Unit[]>([]);
@@ -130,6 +135,11 @@ export default function PropertyDetailScreen() {
     );
   }
 
+  const openUnits = (status?: string) => router.push({
+    pathname: '/pms/units' as any,
+    params: { property: property._id, propertyName: property.propertyName, ...(status ? { status } : {}) },
+  });
+
   const owner    = landlordLine(property.landlords);
   const loc      = [property.address, property.townCityState].filter(Boolean).join(', ');
   const total    = property.totalUnits ?? unitsTotal;
@@ -171,14 +181,20 @@ export default function PropertyDetailScreen() {
             <Section title="Occupancy">
               <View style={styles.statsGrid}>
                 {[
-                  { label: T.units, value: total, color: theme.color.text },
-                  { label: 'Occupied', value: occupied, color: theme.color.text },
-                  { label: 'Vacant', value: vacant, color: vacant > 0 ? tones.warning.fg : theme.color.textMuted },
+                  { label: T.units, value: total, color: theme.color.text, status: undefined },
+                  { label: 'Occupied', value: occupied, color: theme.color.text, status: 'occupied' },
+                  { label: 'Vacant', value: vacant, color: vacant > 0 ? tones.warning.fg : theme.color.textMuted, status: 'vacant' },
                 ].map((st, i) => (
-                  <View key={st.label} style={[styles.statCell, i > 0 && styles.statCellBorder]}>
+                  <Pressable
+                    key={st.label}
+                    disabled={!canUnits}
+                    onPress={() => openUnits(st.status)}
+                    accessibilityRole={canUnits ? 'button' : undefined}
+                    style={({ pressed }) => [styles.statCell, i > 0 && styles.statCellBorder, pressed && { opacity: 0.6 }]}
+                  >
                     <Text style={[styles.statValue, { color: st.color }]}>{st.value}</Text>
                     <Text style={styles.statLabel}>{st.label}</Text>
-                  </View>
+                  </Pressable>
                 ))}
               </View>
             </Section>
@@ -211,18 +227,26 @@ export default function PropertyDetailScreen() {
                   amount={`KES ${fmtMoney(u.rent)}`}
                   status={u.status ?? 'vacant'}
                   statusTone={UNIT_STATUS_TONE[u.status ?? 'vacant'] ?? 'warning'}
+                  onPress={canUnits ? () => router.push(`/pms/units/${u._id}` as any) : undefined}
                 />
               </View>
             ))}
             {unitsTotal > units.length ? (
-              <Text style={styles.moreUnitsText}>+{unitsTotal - units.length} more units</Text>
+              <Pressable disabled={!canUnits} onPress={() => openUnits()} accessibilityRole={canUnits ? 'button' : undefined}>
+                <Text style={[styles.moreUnitsText, canUnits && styles.moreUnitsLink]}>
+                  +{unitsTotal - units.length} more {T.units.toLowerCase()}{canUnits ? ' · View all' : ''}
+                </Text>
+              </Pressable>
             ) : null}
           </Section>
         </ScrollView>
 
         <ActionBar>
+          {canUnits ? (
+            <Button title={`View ${T.units.toLowerCase()}`} icon="grid-outline" variant="outline" flex onPress={() => openUnits()} />
+          ) : null}
           <Button
-            title="View tenants"
+            title={`View ${T.tenants.toLowerCase()}`}
             icon="people-outline"
             flex
             onPress={() => router.push({ pathname: '/pms/tenants' as any, params: { property: property._id, propertyName: property.propertyName } })}
@@ -244,5 +268,6 @@ const styles = StyleSheet.create({
   statLabel:      { fontSize: 11.5, color: color.textMuted },
 
   emptyText:     { fontSize: 13, color: color.textMuted, textAlign: 'center', paddingVertical: space.xl },
+  moreUnitsLink: { color: color.primary, fontWeight: '700' },
   moreUnitsText: { fontSize: 12, color: color.textMuted, textAlign: 'center', paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
 });

@@ -6,6 +6,7 @@ import { scope } from './memory';
 import { store } from '../redux/store';
 import { STORAGE_KEYS } from '../constants';
 import { todayISO } from '../utils/pmsFormat';
+import { pendingPayments } from './collections';
 
 /** A figure is undefined when this user may not see it or it hasn't loaded yet. */
 export type HomeFigures = {
@@ -30,8 +31,8 @@ const PARTS: [Part, string, () => Promise<any>][] = [
     };
   }],
   ['pmsMpesa', 'propertyManagement', async () => {
-    const { data } = await api.get('/mpesa-collections', { params: { status: 'unmatched', limit: 1 } });
-    return { unmatched: num(data?.pagination?.total) };
+    // every channel the company uses (M-Pesa, Co-op, KCB), not only M-Pesa
+    return { unmatched: num(await pendingPayments()) };
   }],
   ['wash', 'carwash', async () => {
     const date = todayISO();
