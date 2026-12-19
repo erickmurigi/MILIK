@@ -57,6 +57,7 @@ import { round2 } from "../../utils/math.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules.js";
+import { getDepositHolderDefault } from "../../services/depositHolderDefaults.js";
 
 const PROPERTY_CODE_PREFIX_DEFAULT = "PRO";
 
@@ -699,7 +700,7 @@ export const createProperty = async (req, res) => {
       : (req.body.tenantsPaysTo || modeAwareAssignment.tenantsPaysTo || "propertyManager");
     const resolvedDepositHeldBy = lettingOnly
       ? "landlord"
-      : (req.body.depositHeldBy || modeAwareAssignment.depositHeldBy || "propertyManager");
+      : (req.body.depositHeldBy || modeAwareAssignment.depositHeldBy || await getDepositHolderDefault(businessId));
 
     const property = new Property({
       dateAcquired: dateAcquired ? new Date(dateAcquired) : null,
@@ -906,7 +907,7 @@ export const getProperties = async (req, res, next) => {
     // balances below, which are the slow part of this list
     if (req.query.view === "picker") {
       const choices = await Property.find(query)
-        .select("propertyCode propertyName status landlords utilityRates")
+        .select("propertyCode propertyName status landlords utilityRates letManage depositHeldBy")
         .limit(limitNumber)
         .skip((pageNumber - 1) * limitNumber)
         .sort({ createdAt: -1 })
@@ -1725,6 +1726,7 @@ export const bulkImportProperties = async (req, res, next) => {
 
     // For self-managing companies every property gets the same company-owner landlord — resolve once
     let cachedSelfManagingAssignment = null;
+    const companyDepositHolder = await getDepositHolderDefault(businessId);
     if (isSelfManagingLandlordCompany(company)) {
       cachedSelfManagingAssignment = await buildModeAwarePropertyAssignment({ company, businessId, req, requestedLandlords: [] });
     }
@@ -1813,7 +1815,7 @@ export const bulkImportProperties = async (req, res, next) => {
           : (property.tenantsPaysTo || modeAwareAssignment.tenantsPaysTo || "propertyManager");
         const resolvedDepositHeldBy = lettingOnly
           ? "landlord"
-          : (property.depositHeldBy || modeAwareAssignment.depositHeldBy || "propertyManager");
+          : (property.depositHeldBy || modeAwareAssignment.depositHeldBy || companyDepositHolder);
 
         const newProperty = new Property({
           propertyCode: generatedPropertyCode,

@@ -36,6 +36,7 @@ import { createTenantInvoicesBatch, chargeTenantUtilitiesNow } from "../../redux
 import { adminRequests } from "../../utils/requestMethods";
 import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
+import { resolveDefaultDepositHolder } from "../../utils/depositHolder";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { normalizeUppercaseInput } from "../../utils/listingPageUtils";
 import AppSelect from "../../components/common/AppSelect";
@@ -761,16 +762,23 @@ useEffect(() => {
     };
   }, [selectedPrimaryUnitStatus, selectedPropertyRecord, selectedUnitRecord, takeOnPreselection]);
 
+  // Who holds the deposit by default: self-managing and pure Letting → landlord, otherwise the
+  // property's own setting, otherwise the company default (Operational Settings → Deposit Holder).
+  const defaultDepositHolder = useMemo(
+    () => resolveDefaultDepositHolder({
+      selfManaging: isSelfManagingLandlordMode,
+      property: selectedPropertyRecord,
+      companyDefault: storedSettings?.depositHolderDefault,
+    }),
+    [isSelfManagingLandlordMode, selectedPropertyRecord, storedSettings?.depositHolderDefault]
+  );
+
+  // New tenants follow that default whenever it changes (a different property was picked); the user
+  // can still change the field for this one tenant afterwards.
   useEffect(() => {
     if (isEditMode) return;
-    if (!isSelfManagingLandlordMode) return;
-    if (formData.depositHeldBy === "Landlord") return;
-
-    setFormData((prev) => ({
-      ...prev,
-      depositHeldBy: "Landlord",
-    }));
-  }, [formData.depositHeldBy, isEditMode, isSelfManagingLandlordMode]);
+    setFormData((prev) => (prev.depositHeldBy === defaultDepositHolder ? prev : { ...prev, depositHeldBy: defaultDepositHolder }));
+  }, [defaultDepositHolder, isEditMode]);
 
   useEffect(() => {
     if (isEditMode || !draftStorageKey) {
@@ -1020,7 +1028,7 @@ useEffect(() => {
     }
 
     if (Number(formData.depositAmount || 0) > 0) {
-      const depositHolder = formData.depositHeldBy || (isSelfManagingLandlordMode ? "Landlord" : "Management Company");
+      const depositHolder = formData.depositHeldBy || defaultDepositHolder;
       items.push({
         key: "deposit",
         title: "Deposit",
@@ -1042,7 +1050,7 @@ useEffect(() => {
     });
 
     return items;
-  }, [combinedUtilitiesPreview, effectiveFirstMonthRent, formData.depositAmount, formData.depositHeldBy, formData.otherDeposits, proratedInfo, selectedUnitRecord]);
+  }, [combinedUtilitiesPreview, defaultDepositHolder, effectiveFirstMonthRent, formData.depositAmount, formData.depositHeldBy, formData.otherDeposits, proratedInfo, selectedUnitRecord]);
 
 
   const buildTenantInvoiceContext = (savedTenantPayload) => {
@@ -1555,7 +1563,7 @@ useEffect(() => {
       property: "", unit: "", additionalUnits: [],
       moveInDate: "", moveOutDate: "",
       leaseType: "at_will", rent: "", depositAmount: "",
-      depositHeldBy: isSelfManagingLandlordMode ? "Landlord" : "Management Company",
+      depositHeldBy: resolveDefaultDepositHolder({ selfManaging: isSelfManagingLandlordMode, companyDefault: storedSettings?.depositHolderDefault }),
       status: "active",
       emergencyContactName: "", emergencyContactPhone: "", emergencyContactRelationship: "Family",
       utilities: [], recurringCharges: [], createLeaseFeeInvoice: false, leaseFeeAmount: "", leaseFeeDescription: "",
@@ -1913,7 +1921,7 @@ useEffect(() => {
                         label="Who Holds Deposit?"
                         required
                         value={formData.depositHeldBy}
-                        onChange={(v) => handleInputChange({ target: { name: "depositHeldBy", value: v ?? (isSelfManagingLandlordMode ? "Landlord" : "Management Company") } })}
+                        onChange={(v) => handleInputChange({ target: { name: "depositHeldBy", value: v ?? defaultDepositHolder } })}
                         options={isSelfManagingLandlordMode
                           ? [{ value: "Landlord", label: termLandlord }]
                           : [{ value: "Management Company", label: "Management Company" }, { value: "Landlord", label: termLandlord }]

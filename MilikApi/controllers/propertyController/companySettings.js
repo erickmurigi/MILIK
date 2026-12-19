@@ -18,7 +18,7 @@ import {
   buildTaxSettingsForRegime,
   normalizeCompanyTaxConfiguration,
 } from "../../services/taxCalculationService.js";
-import { normalizeCompanyTaxRegime } from "../../utils/companyModules.js";
+import { isSelfManagingLandlordCompany, normalizeCompanyTaxRegime } from "../../utils/companyModules.js";
 import {
   DEFAULT_BILLING_PERIODS,
   buildBillingPeriodRecord,
@@ -33,6 +33,13 @@ import {
 } from "./tenantInvoices.js";
 import { clearInvoiceDueDateSettingsCache } from "../../services/invoiceDueDateSettingsService.js";
 import { clearChargeTypeCache, slugifyChargeCode } from "../../services/chargeTypeService.js";
+import {
+  PROPERTY_HOLDERS,
+  applyDepositHolderPlan,
+  clearDepositHolderDefaultCache,
+  planDepositHolderChange,
+  summarizeDepositHolderPlan,
+} from "../../services/depositHolderDefaults.js";
 
 // In-memory settings cache — avoids a DB round-trip on every page load.
 // Invalidated via invalidateSettingsCache() from the routes layer on any mutation.
@@ -1775,6 +1782,80 @@ export const updateReceiptAllocationPriority = async (req, res, next) => {
       message: "Receipt allocation priority updated successfully",
       receiptAllocationPriority: settings.receiptAllocationPriority,
       settings,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const assertDepositHolderAllowed = async (businessId) => {
+  const company = await Company.findById(businessId).lean();
+  if (isSelfManagingLandlordCompany(company || {})) {
+    throw createError(400, "Deposits are always held by the landlord in self-managing mode.");
+  }
+};
+
+// What saving the default would change on existing properties and tenants (nothing is written).
+export const previewDepositHolderDefault = async (req, res, next) => {
+  try {
+    const businessId = resolveAuthorizedBusinessId(req);
+    const holder = String(req.query.holder || "").trim();
+    if (!PROPERTY_HOLDERS.includes(holder)) {
+      return next(createError(400, "holder must be propertyManager or landlord."));
+    }
+    await assertDepositHolderAllowed(businessId);
+    const plan = await planDepositHolderChange(businessId, holder);
+    res.status(200).json(summarizeDepositHolderPlan(plan));
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Saves the default and brings existing properties and tenants in line with it. Tenants whose deposit
+// money is still held (or invoiced and unpaid) under the old holder are skipped and listed.
+export const updateDepositHolderDefault = async (req, res, next) => {
+  try {
+    const businessId = resolveAuthorizedBusinessId(req);
+    const holder = String(req.body?.holder || "").trim();
+    if (!PROPERTY_HOLDERS.includes(holder)) {
+      return next(createError(400, "holder must be propertyManager or landlord."));
+    }
+    await assertDepositHolderAllowed(businessId);
+
+    let settings = await findCompanySettings(businessId);
+    if (!settings) settings = await createSettingsIfMissing(businessId);
+    const previous = settings.depositHolderDefault || "propertyManager";
+    settings.set("depositHolderDefault", holder);
+    await settings.save();
+    invalidateSettingsCache(String(businessId));
+    clearDepositHolderDefaultCache(businessId);
+
+    const plan = await planDepositHolderChange(businessId, holder);
+    const result = await applyDepositHolderPlan(businessId, plan);
+
+    await logAuditEvent({
+      req,
+      company: businessId,
+      action: "settings.deposit_holder_default.update",
+      category: "settings",
+      severity: "important",
+      targetType: "CompanySettings",
+      targetId: settings._id,
+      targetName: "Deposit holder default",
+      message: `Deposit holder default set to ${holder === "landlord" ? "Landlord" : "Management Company"}`,
+      metadata: {
+        previous,
+        holder,
+        ...result,
+        lockedTenants: plan.lockedTenants.map((t) => String(t._id)),
+      },
+    });
+
+    res.status(200).json({
+      message: "Deposit holder default saved",
+      depositHolderDefault: holder,
+      ...result,
+      lockedTenants: plan.lockedTenants,
     });
   } catch (err) {
     next(err);

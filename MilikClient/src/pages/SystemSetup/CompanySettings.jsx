@@ -16,7 +16,8 @@ import { useConfirm } from "../../context/ConfirmContext";
 import { adminRequests, getErrorMessage as extractErrorMessage } from "../../utils/requestMethods";
 import { createLatePenaltyRule, getChartOfAccounts, getLatePenaltyRules, updateLatePenaltyRule } from "../../redux/apiCalls";
 import { inputClass, labelClass } from "../../utils/formStyles";
-import { hasCompanyModule } from "../../utils/companyModules";
+import { hasCompanyModule, isSelfManagingLandlordCompany } from "../../utils/companyModules";
+import { getProperties } from "../../redux/propertyRedux";
 import { OFFER_LETTER_DEFAULTS, OFFER_LETTER_PLACEHOLDERS, CHARGES_TABLE_TOKEN, fillOfferLetterPlaceholders, splitOnChargesTable } from "../../utils/saleOfferLetterTemplate";
 import { SALE_AGREEMENT_DEFAULTS, SALE_AGREEMENT_PLACEHOLDERS, PAYMENT_SCHEDULE_TOKEN, fillSaleAgreementPlaceholders, splitOnPaymentSchedule } from "../../utils/saleAgreementTemplate";
 import { toast } from "react-toastify";
@@ -208,6 +209,13 @@ const TAB_CONFIG = {
     requiredModules: ["propertyManagement"],
     module: "propertyManagement",
   },
+  depositHolder: {
+    label: "Deposit Holder",
+    icon: FaBalanceScale,
+    custom: true,
+    requiredModules: ["propertyManagement"],
+    module: "propertyManagement",
+  },
   receiptPriority: {
     label: "Receipt Allocation Priority",
     icon: FaBalanceScale,
@@ -394,7 +402,7 @@ const TAB_CONFIG = {
 // Sub-groups shown within a module's page — purely cosmetic grouping, same items as TAB_CONFIG's
 // `module` field (kept in sync manually since re-deriving group labels from data isn't worth it here).
 const SIDEBAR_GROUPS = [
-  { label: "Property Setup",           items: ["unitTypes", "deposits", "chargeTypes", "periods"] },
+  { label: "Property Setup",           items: ["unitTypes", "deposits", "depositHolder", "chargeTypes", "periods"] },
   { label: "Utilities & Maintenance",  items: ["utilities", "maintenanceCategories"] },
   { label: "Billing Rules",            items: ["tax", "incomeRules", "penaltyRules", "autoInvoicing", "autoReceiptSms", "pmsNumbering", "invoiceDueDates", "receiptPriority"] },
   { label: "Accounting Defaults",      items: ["accounting"] },
@@ -1549,6 +1557,9 @@ const CompanySettings = () => {
   const [savingIncomeRules, setSavingIncomeRules] = useState(false);
   const [invoiceDueDateSettings, setInvoiceDueDateSettings] = useState({ defaultDueDay: 5, graceDaysBeforeOverdue: 0 });
   const [savingInvoiceDueDateSettings, setSavingInvoiceDueDateSettings] = useState(false);
+  const [depositHolder, setDepositHolder] = useState({ saved: "propertyManager", value: "propertyManager" });
+  const [depositHolderPreview, setDepositHolderPreview] = useState(null); // { holder, propertiesToUpdate, tenantsToUpdate, lockedTenants }
+  const [depositHolderBusy, setDepositHolderBusy] = useState("");
   const [receiptPriorityOrder, setReceiptPriorityOrder] = useState(DEFAULT_RECEIPT_PRIORITY_ORDER);
   const [savingReceiptPriority, setSavingReceiptPriority] = useState(false);
   const [expenseApprovalThreshold, setExpenseApprovalThreshold] = useState("");
@@ -1653,6 +1664,9 @@ const CompanySettings = () => {
       });
       const ars = response.data?.autoReceiptSms || {};
       setAutoReceiptSms({ enabled: Boolean(ars.enabled) });
+      const dh = response.data?.depositHolderDefault === "landlord" ? "landlord" : "propertyManager";
+      setDepositHolder({ saved: dh, value: dh });
+      setDepositHolderPreview(null);
       const ir = response.data?.incomeRules || {};
       setIncomeRules({
         latePenaltyBeneficiary: ir.latePenaltyBeneficiary || "manager",
@@ -2905,6 +2919,113 @@ const CompanySettings = () => {
       </div>
     </Card>
   );
+
+  const DEPOSIT_HOLDER_LABEL = { propertyManager: "Management Company", landlord: "Landlord" };
+
+  // Picking a holder shows what saving would change before anything is written.
+  const chooseDepositHolder = async (value) => {
+    if (!currentCompany?._id || !value) return;
+    setDepositHolder((prev) => ({ ...prev, value }));
+    setDepositHolderPreview(null);
+    if (value === depositHolder.saved) return;
+    setDepositHolderBusy("preview");
+    try {
+      const res = await adminRequests.get(`/company-settings/${currentCompany._id}/deposit-holder/preview`, { params: { holder: value } });
+      setDepositHolderPreview(res?.data || null);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setDepositHolderBusy("");
+    }
+  };
+
+  const saveDepositHolder = async () => {
+    if (!currentCompany?._id || depositHolder.value === depositHolder.saved) return;
+    const label = DEPOSIT_HOLDER_LABEL[depositHolder.value];
+    const p = depositHolderPreview;
+    const ok = await confirm({
+      title: `Deposits held by ${label}?`,
+      message: p
+        ? `New properties and tenants will default to ${label}. ${p.propertiesToUpdate} existing ${p.propertiesToUpdate === 1 ? "property" : "properties"} and ${p.tenantsToUpdate} ${p.tenantsToUpdate === 1 ? "tenant" : "tenants"} will change to ${label}.${p.lockedTenants?.length ? ` ${p.lockedTenants.length} ${p.lockedTenants.length === 1 ? "tenant keeps its" : "tenants keep their"} current holder because deposit money is already held or invoiced.` : ""} Posted invoices and receipts do not change.`
+        : `New properties and tenants will default to ${label}, and existing ones will change to match.`,
+      confirmText: "Save",
+    });
+    if (!ok) return;
+    setDepositHolderBusy("save");
+    try {
+      const res = await adminRequests.put(`/company-settings/${currentCompany._id}/deposit-holder`, { holder: depositHolder.value });
+      const saved = res?.data?.depositHolderDefault || depositHolder.value;
+      setDepositHolder({ saved, value: saved });
+      setDepositHolderPreview(res?.data?.lockedTenants?.length ? { holder: saved, propertiesToUpdate: 0, tenantsToUpdate: 0, lockedTenants: res.data.lockedTenants, applied: true } : null);
+      if (reduxCompanySettings) dispatch(getSettingsSuccess({ ...reduxCompanySettings, depositHolderDefault: saved }));
+      dispatch(getProperties({ business: currentCompany._id })); // tenant forms read each property's holder
+      toast.success(`Deposit holder saved. ${res?.data?.propertiesUpdated || 0} properties and ${res?.data?.tenantsUpdated || 0} tenants updated.`);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setDepositHolderBusy("");
+    }
+  };
+
+  const renderDepositHolderTab = () => {
+    if (isSelfManagingLandlordCompany(currentCompany || {})) {
+      return (
+        <Card title="Deposit Holder" subtitle="In self-managing mode the landlord always holds tenant deposits." />
+      );
+    }
+    const p = depositHolderPreview;
+    const changed = depositHolder.value !== depositHolder.saved;
+    return (
+      <Card
+        flush
+        title="Deposit Holder"
+        subtitle="Who holds tenant deposits by default. New properties start with it, Add Tenant picks it up from the property, and saving brings existing properties and tenants in line. Pure Letting properties always stay with the landlord. Posted invoices and receipts never change."
+        action={
+          <ActionButton variant="primary" onClick={saveDepositHolder} disabled={!changed || Boolean(depositHolderBusy)}>
+            {depositHolderBusy === "save" ? <Spinner size="sm" /> : <FaSave />} Save
+          </ActionButton>
+        }
+      >
+        <div className="flex flex-wrap items-end gap-3 px-3 py-2">
+          <div className="w-64">
+            <label className="mb-1 block text-xs font-bold text-slate-700">Deposits held by</label>
+            <AppSelect
+              value={depositHolder.value}
+              onChange={(v) => chooseDepositHolder(v)}
+              options={[
+                { value: "propertyManager", label: "Management Company" },
+                { value: "landlord", label: "Landlord" },
+              ]}
+            />
+          </div>
+          {depositHolderBusy === "preview" && <span className="pb-1.5 text-xs text-slate-500"><Spinner size="sm" /> Checking existing records…</span>}
+          {p && !p.applied && (
+            <span className="pb-1.5 text-xs font-semibold text-slate-700">
+              Saving changes {p.propertiesToUpdate} {p.propertiesToUpdate === 1 ? "property" : "properties"} and {p.tenantsToUpdate} {p.tenantsToUpdate === 1 ? "tenant" : "tenants"} to {DEPOSIT_HOLDER_LABEL[p.holder]}.
+            </span>
+          )}
+        </div>
+        {p?.lockedTenants?.length > 0 && (
+          <>
+            <div className="border-t border-slate-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">
+              {p.lockedTenants.length} {p.lockedTenants.length === 1 ? "tenant keeps its" : "tenants keep their"} current holder: deposit money is already held or invoiced under it. Change them one by one after their deposit is refunded or applied.
+            </div>
+            <SettingsTable columns={["Tenant", "Unit", "Current holder", { label: "Deposit held", align: "right" }, "Why"]}>
+              {p.lockedTenants.map((t, i) => (
+                <tr key={t._id} className={settingsRowClass(i)}>
+                  <td className="px-3 py-1.5 border-r border-gray-100 font-medium text-slate-900">{t.name || "—"}{t.tenantCode ? <span className="text-slate-400"> · {t.tenantCode}</span> : null}</td>
+                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{t.unitNumber || "—"}</td>
+                  <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{t.currentHolder}</td>
+                  <td className="px-3 py-1.5 border-r border-gray-100 text-right tabular-nums text-slate-600">{Number(t.depositHeld || 0).toLocaleString()}</td>
+                  <td className="px-3 py-1.5 text-slate-500">{t.reason === "deposit_held" ? "Deposit held" : "Deposit invoice unpaid"}</td>
+                </tr>
+              ))}
+            </SettingsTable>
+          </>
+        )}
+      </Card>
+    );
+  };
 
   const renderReceiptPriorityTab = () => (
     <Card
@@ -5346,6 +5467,7 @@ const CompanySettings = () => {
     incomeRules: renderIncomeRulesTab,
     pmsNumbering: renderPmsNumberingTab,
     invoiceDueDates: renderInvoiceDueDatesTab,
+    depositHolder: renderDepositHolderTab,
     receiptPriority: renderReceiptPriorityTab,
     penaltyRules: renderPenaltyRulesTab,
     saleCommDefaults: renderSaleCommDefaultsTab,

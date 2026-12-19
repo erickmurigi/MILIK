@@ -41,6 +41,8 @@ import {
   updatePmsBillingPrefixes,
   updateInvoiceDueDateSettings,
   updateReceiptAllocationPriority,
+  previewDepositHolderDefault,
+  updateDepositHolderDefault,
 } from "../controllers/propertyController/companySettings.js";
 import { processAutoRentInvoices } from "../services/autoRentInvoicingService.js";
 import { verifyUser, verifySetupAccess, canAccessCompanyId } from "../controllers/verifyToken.js";
@@ -135,6 +137,8 @@ router.patch("/:businessId/terminology", verifySetupAccess, updateTerminology);
 router.put("/:businessId/pms-billing-prefixes", verifySetupAccess, updatePmsBillingPrefixes);
 router.put("/:businessId/invoice-due-date-settings", verifySetupAccess, updateInvoiceDueDateSettings);
 router.put("/:businessId/receipt-allocation-priority", verifySetupAccess, updateReceiptAllocationPriority);
+router.get("/:businessId/deposit-holder/preview", verifySetupAccess, previewDepositHolderDefault);
+router.put("/:businessId/deposit-holder", verifySetupAccess, updateDepositHolderDefault);
 
 // Auto Invoicing — setup/admin only
 router.put("/:businessId/auto-invoicing", verifySetupAccess, updateAutoInvoicing);

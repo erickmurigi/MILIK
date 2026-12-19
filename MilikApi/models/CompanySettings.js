@@ -526,6 +526,13 @@ const CompanySettingsSchema = new mongoose.Schema(
       }, { _id: false }),
       default: () => ({}),
     },
+    // Who holds tenant deposits by default. New properties start with it and the tenant form
+    // falls back to it; pure Letting properties still force "landlord".
+    depositHolderDefault: {
+      type: String,
+      enum: ["propertyManager", "landlord"],
+      default: "propertyManager",
+    },
     mriRate: { type: Number, default: 0.075, min: 0, max: 1 },
     isActive: { type: Boolean, default: true },
     terminology: {
