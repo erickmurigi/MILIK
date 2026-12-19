@@ -83,6 +83,18 @@ describe("getLandlords", () => {
       expect(String(l.company._id || l.company)).toBe(String(companyA._id));
     });
   });
+
+  it("view=picker returns names only, without the balance aggregates", async () => {
+    const company = await createTestCompany();
+    const { landlord } = await createTestLandlord({ company });
+    const user = await createTestUser({ company });
+    const { statusCode, payload } = await callController(getLandlords, { user, query: { view: "picker" } });
+    expect(statusCode).toBe(200);
+    const row = payload.data.find((l) => String(l._id) === String(landlord._id));
+    expect(row.landlordName).toBe(landlord.landlordName);
+    expect(row.activeProperties).toBeUndefined();
+    expect(row.company).toBeUndefined();
+  });
 });
 
 describe("updateLandlord", () => {

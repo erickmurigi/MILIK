@@ -1066,21 +1066,53 @@ export const getTenantPaidBalanceReport = async (req, res, next) => {
     const fromDate = req.query.startDate ? normalizeDate(req.query.startDate) : null;
     const tenantQuery = { business: businessId, status: { $nin: ["terminated", "moved_out", "evicted"] } };
     if (req.query.tenantId) tenantQuery._id = toObjectId(req.query.tenantId);
-    // Property-level access: only tenants in units on the caller's properties.
-    await applyUnitScope(req, tenantQuery);
 
     const filterPropertyId = req.query.propertyId ? String(req.query.propertyId) : "";
     const filterLandlordId = req.query.landlordId ? String(req.query.landlordId) : "";
+
+    // Narrow tenants in the database before the per-tenant snapshot work. A row's property is its
+    // primary unit's property, and its landlord is that property's primary landlord — so filter on
+    // the primary unit (the JS checks below stay as the exact rule).
+    if (filterPropertyId || filterLandlordId) {
+      let propertyIds = [];
+      if (filterPropertyId) {
+        const pid = toObjectId(filterPropertyId);
+        propertyIds = pid ? [pid] : [];
+      } else {
+        const lid = toObjectId(filterLandlordId);
+        const candidates = lid
+          ? await Property.find({ business: businessId, "landlords.landlordId": lid }).select("_id landlords").lean()
+          : [];
+        propertyIds = candidates
+          .filter((p) => String(pickPrimaryLandlord(p)?.landlordId || "") === filterLandlordId)
+          .map((p) => p._id);
+      }
+      const unitIds = propertyIds.length
+        ? (await Unit.find({ business: businessId, property: { $in: propertyIds } }).select("_id").lean()).map((u) => u._id)
+        : [];
+      tenantQuery.unit = { $in: unitIds };
+    }
+    // Property-level access: only tenants in units on the caller's properties.
+    await applyUnitScope(req, tenantQuery);
     const filterSearch = safeLower(req.query.search || "");
     const filterStatus = req.query.status && req.query.status !== "all" ? req.query.status : "";
 
     // ── Step 1: batch-fetch tenants, units, properties in 3 parallel queries ──
     // Avoids the N+1 problem of cursor+nested-populate (2 queries per tenant).
-    const [allTenants, allUnits, allProperties] = await Promise.all([
-      Tenant.find(tenantQuery).select("_id tenantName name unit additionalUnits").sort({ name: 1, createdAt: 1 }).limit(10000).lean(),
-      Unit.find({ business: businessId }).select("_id unitNumber name property").limit(10000).lean(),
-      Property.find({ business: businessId }).select("_id propertyName name landlords").limit(10000).lean(),
-    ]);
+    // Only the units and properties these tenants actually use (not the whole company's).
+    const allTenants = await Tenant.find(tenantQuery).select("_id tenantName name unit additionalUnits").sort({ name: 1, createdAt: 1 }).limit(10000).lean();
+    const neededUnitIds = new Set();
+    for (const t of allTenants) {
+      if (t.unit) neededUnitIds.add(String(t.unit));
+      for (const u of Array.isArray(t.additionalUnits) ? t.additionalUnits : []) if (u) neededUnitIds.add(String(u));
+    }
+    const allUnits = neededUnitIds.size
+      ? await Unit.find({ business: businessId, _id: { $in: [...neededUnitIds].map(toObjectId).filter(Boolean) } }).select("_id unitNumber name property").lean()
+      : [];
+    const neededPropertyIds = [...new Set(allUnits.map((u) => String(u.property || "")).filter(Boolean))];
+    const allProperties = neededPropertyIds.length
+      ? await Property.find({ business: businessId, _id: { $in: neededPropertyIds.map(toObjectId).filter(Boolean) } }).select("_id propertyName name landlords").lean()
+      : [];
 
     const unitMap = new Map(allUnits.map((u) => [String(u._id), u]));
     const propMap = new Map(allProperties.map((p) => [String(p._id), p]));
@@ -1428,7 +1460,8 @@ export const getPropertyIncomeSummaryReport = async (req, res, next) => {
     if (propertyIds) {
       const units = await Unit.find({ property: { $in: propertyIds } }).select("_id").lean();
       propertyUnitIds = units.map((u) => u._id);
-      if (propertyUnitIds.length || incomeScope !== null) receiptMatch.unit = { $in: propertyUnitIds };
+      // Always constrain: a property with no units must show no receipts, not every property's.
+      receiptMatch.unit = { $in: propertyUnitIds };
     }
 
     const [invoicesByProperty, receiptsByProperty, expensesByPropertyAndCategory] = await Promise.all([
@@ -1597,6 +1630,8 @@ export const getPropertyIncomeSummaryReport = async (req, res, next) => {
         landlordId: req.query.landlordId || "",
       },
       summary: {
+        totalRentInvoiced: round2(byProperty.reduce((s, r) => s + (Number(r.rentInvoiced) || 0), 0)),
+        totalUtilitiesInvoiced: round2(byProperty.reduce((s, r) => s + (Number(r.utilitiesInvoiced) || 0), 0)),
         totalInvoiced: round2(grandTotalInvoiced),
         totalCollected: round2(grandTotalCollected),
         totalExpenses: round2(grandTotalExpenses),

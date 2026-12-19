@@ -17,6 +17,8 @@ import {
   updateTakeOnBalance,
   bulkImportInvoiceNotes,
   bulkImportTakeOnBalances,
+  getTenantOpeningInvoices,
+  postTenantOpeningInvoices,
 } from "../../controllers/propertyController/tenantInvoices.js";
 import TenantInvoice from "../../models/TenantInvoice.js";
 import { generateInvoicePdf } from "../../services/invoicePdfService.js";
@@ -53,6 +55,9 @@ router.get("/take-on-balances", verifyUser, canViewTakeOnBalances, getTakeOnBala
 
 router.post("/", verifyUser, can("create"), createTenantInvoice);
 router.post("/batch", verifyUser, can("create"), createTenantInvoicesBatch);
+// a new tenant's opening invoices (first rent, utilities, deposits), built on the server from the saved tenant
+router.get("/opening/:tenantId", verifyUser, can("view"), getTenantOpeningInvoices);
+router.post("/opening/:tenantId", verifyUser, can("create"), postTenantOpeningInvoices);
 router.post("/batch-delete", verifyUser, can("delete"), enforceBodyIdsScope(TenantInvoice, ["ids"], "Invoice"), deleteTenantInvoicesBatch);
 router.post("/notes", verifyUser, can("create"), createTenantInvoiceNote);
 router.post("/notes/bulk-import", verifyUser, can("create"), unrestricted, bulkImportInvoiceNotes);

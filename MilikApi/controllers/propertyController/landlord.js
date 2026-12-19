@@ -297,6 +297,15 @@ export const getLandlords = async (req, res, next) => {
     const [propertyScope, scopedLandlordIds] = await Promise.all([getPropertyScope(req), getScopedLandlordIds(req)]);
     if (scopedLandlordIds !== null) query._id = { $in: scopedLandlordIds };
 
+    // Picker view (report filters, dropdowns): names only, no balances/counts/SMS aggregates.
+    if (req.query.view === "picker") {
+      const [rows, pickerTotal] = await Promise.all([
+        Landlord.find(query).select("_id landlordName landlordCode status").sort({ landlordName: 1 }).skip(skip).limit(limitNum).lean(),
+        Landlord.countDocuments(query),
+      ]);
+      return res.status(200).json({ success: true, data: rows, total: pickerTotal, page: pageNum, pages: Math.ceil(pickerTotal / limitNum) });
+    }
+
     const [landlords, total] = await Promise.all([
       Landlord.find(query)
         .populate("company", "companyName")

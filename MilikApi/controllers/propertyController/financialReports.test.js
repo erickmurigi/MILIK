@@ -6,10 +6,10 @@
 // (services/ledgerPostingService.js) to simulate an invoice/receipt/expense
 // cycle without depending on other domains' invoice/receipt controllers.
 import { describe, it, expect } from "vitest";
-import { getTrialBalanceReport, getBalanceSheetReport, getRentalCollectionReport, getTenantSummaryReport } from "./financialReports.js";
+import { getTrialBalanceReport, getBalanceSheetReport, getRentalCollectionReport, getTenantSummaryReport, getPropertyIncomeSummaryReport, getTenantPaidBalanceReport } from "./financialReports.js";
 import { postEntry } from "../../services/ledgerPostingService.js";
 import { callController } from "../../test/callController.js";
-import { createTestCompany, createTestChartOfAccounts, createTestLease, createTestTenant } from "../../test/factories.js";
+import { createTestCompany, createTestChartOfAccounts, createTestLease, createTestTenant, createTestProperty } from "../../test/factories.js";
 import { createTestInvoice, createTestReceipt } from "../../test/factories.landlord.js";
 import { getAccountByCode } from "../../test/factories.financial.js";
 import Tenant from "../../models/Tenant.js";
@@ -188,6 +188,72 @@ describe("financialReports controller", () => {
     // Detail rows/byProperty still come from the row fetch — confirm they agree with the
     // aggregation-derived headline, not just that both exist independently.
     expect(result.payload.rows).toHaveLength(2);
+  });
+
+  // Dec 2026: the paid & balance report narrows tenants by property (and landlord) in the database
+  // before the per-tenant work, and fetches only the units/properties those tenants use.
+  it("getTenantPaidBalanceReport filters by property and landlord", async () => {
+    const a = await createTestLease({ rentAmount: 10000 });
+    const { company } = a;
+    await createTestChartOfAccounts(company._id);
+    const tb = await createTestTenant({ company, rent: 8000, tenantCode: `TCB-${Date.now()}` });
+    await createTestLease({ ...tb, company, rentAmount: 8000 });
+    const b = { ...tb, company };
+    const tc = await createTestTenant({ company, property: a.property, rent: 6000, tenantCode: `TCC-${Date.now()}` });
+    await createTestLease({ ...tc, company, rentAmount: 6000 });
+    const c = { ...tc, company, landlord: a.landlord };
+    const now = new Date();
+    const periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    await createTestInvoice({ leaseBundle: a, category: "RENT_CHARGE", amount: 10000, invoiceDate: periodStart });
+    await createTestInvoice({ leaseBundle: b, category: "RENT_CHARGE", amount: 8000, invoiceDate: periodStart });
+
+    const run = (query) => callController(getTenantPaidBalanceReport, {
+      query: { business: String(company._id), ...query },
+      user: { company: company._id },
+    });
+
+    const all = await run({});
+    expect(all.statusCode).toBe(200);
+    expect(all.payload.rows).toHaveLength(3);
+    expect(all.payload.summary.owingCount).toBe(2);
+
+    const byProperty = await run({ propertyId: String(a.property._id) });
+    expect(byProperty.payload.rows.map((r) => r.tenantId).sort()).toEqual([String(a.tenant._id), String(c.tenant._id)].sort());
+    expect(byProperty.payload.summary.totalInvoiced).toBe(10000);
+
+    const byLandlord = await run({ landlordId: String(b.landlord._id) });
+    expect(byLandlord.payload.rows.map((r) => r.tenantId)).toEqual([String(b.tenant._id)]);
+    expect(byLandlord.payload.summary.totalInvoiced).toBe(8000);
+
+    const otherCompanyProperty = await run({ propertyId: String(b.property._id), status: "settled" });
+    expect(otherCompanyProperty.payload.rows).toHaveLength(0);
+  });
+
+  // Regression (Dec 2026): filtering the income summary to a property with no units used to
+  // leave receipts unfiltered, so every other property's collections showed up.
+  it("getPropertyIncomeSummaryReport for a property with no units shows no other property's receipts", async () => {
+    const leaseBundle = await createTestLease({ rentAmount: 10000 });
+    const { company } = leaseBundle;
+    await createTestChartOfAccounts(company._id);
+    const now = new Date();
+    const periodStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const invoice = await createTestInvoice({ leaseBundle, category: "RENT_CHARGE", amount: 10000, invoiceDate: periodStart });
+    await createTestReceipt({ invoiceBundle: invoice, amount: 10000, paymentDate: new Date(periodStart.getTime() + 60 * 1000), paymentType: "rent", ledgerType: "receipts", postingStatus: "posted" });
+
+    const { property: emptyProperty } = await createTestProperty({ company });
+    const query = (propertyId) => callController(getPropertyIncomeSummaryReport, {
+      query: { business: String(company._id), startDate: periodStart.toISOString(), endDate: new Date().toISOString(), ...(propertyId ? { propertyId } : {}) },
+      user: { company: company._id },
+    });
+
+    const empty = await query(String(emptyProperty._id));
+    expect(empty.statusCode).toBe(200);
+    expect(empty.payload.summary.totalCollected).toBe(0);
+
+    const all = await query();
+    expect(all.payload.summary.totalCollected).toBe(10000);
+    expect(all.payload.summary.totalRentInvoiced).toBe(10000);
+    expect(all.payload.summary.totalUtilitiesInvoiced).toBe(0);
   });
 
   // Regression test for the Nov 2026 scalability fix: getTenantSummaryReport's headline summary

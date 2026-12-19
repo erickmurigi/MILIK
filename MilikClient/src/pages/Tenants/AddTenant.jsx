@@ -32,7 +32,7 @@ import { toast } from "react-toastify";
 import { getProperties } from "../../redux/propertyRedux";
 import { getUnits } from "../../redux/unitRedux";
 import { createTenant, getTenants, updateTenant } from "../../redux/tenantsRedux";
-import { createTenantInvoicesBatch, chargeTenantUtilitiesNow } from "../../redux/apiCalls";
+import { chargeTenantUtilitiesNow } from "../../redux/apiCalls";
 import { adminRequests } from "../../utils/requestMethods";
 import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
@@ -42,14 +42,6 @@ import { normalizeUppercaseInput } from "../../utils/listingPageUtils";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { useTerms } from "../../hooks/useTerm";
-import {
-  buildRecurringInvoiceDescription,
-  buildUtilityChargeDescription,
-  getDueDateForPeriod,
-} from "./invoiceBookingUtils";
-
-// Rental bookings default to the 5th; Add Tenant opening invoices use the same due day.
-const DEFAULT_BOOKING_DUE_DAY = 5;
 
 // Milik theme constants
 const MILIK_GREEN_BG = "bg-[#0B3B2E]";
@@ -58,13 +50,6 @@ const MILIK_ORANGE_BG = "bg-[#F85A00]";
 const MILIK_ORANGE_BG_HOVER = "hover:bg-[#D94E00]";
 const MILIK_ORANGE_RING = "";
 const MILIK_ORANGE_BORDER_FOCUS = "";
-
-const slugifyTakeOnValue = (value) =>
-  String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "") || "other";
 
 
 const normalizeId = (value) => {
@@ -117,24 +102,6 @@ const sanitizeTenantSaveError = (error, fallback = "Failed to save tenant", term
   }
 
   return String(rawMessage || fallback);
-};
-
-const normalizeDepositHolder = (value = "") => {
-  const normalized = String(value || "").trim().toLowerCase();
-  if (["landlord", "held_by_landlord"].includes(normalized)) return "landlord";
-  if (
-    [
-      "management company",
-      "management_company",
-      "propertymanager",
-      "property manager",
-      "property_manager",
-      "manager",
-    ].includes(normalized)
-  ) {
-    return "manager";
-  }
-  return "";
 };
 
 const getUnitPropertyId = (unit = {}) =>
@@ -1405,127 +1372,23 @@ useEffect(() => {
     try {
       setIsCreatingInitialInvoices(true);
 
-      const actorId =
-        currentUser?._id ||
-        currentUser?.id ||
-        pendingInvoiceContext.tenant?.createdBy?._id ||
-        pendingInvoiceContext.tenant?.createdBy ||
-        null;
+      // The server builds the invoices from the saved tenant (services/tenantOpeningInvoices.js), the
+      // same way for the web and the mobile app. Its other-deposit keys count only the deposits that
+      // were saved (rows with a type and an amount), so this form's keys are mapped onto those.
+      const savedOtherDeposits = (Array.isArray(formData.otherDeposits) ? formData.otherDeposits : [])
+        .map((dep, index) => ({ dep, index }))
+        .filter(({ dep }) => dep?.depositType && Number(dep.amount || 0) > 0);
+      const keys = selectedItems.map((item) => {
+        if (!item.key.startsWith("other_deposit_")) return item.key;
+        const formIndex = Number(item.key.slice("other_deposit_".length));
+        const savedIndex = savedOtherDeposits.findIndex((row) => row.index === formIndex);
+        return savedIndex >= 0 ? `other_deposit_${savedIndex}` : null;
+      }).filter(Boolean);
 
-      // Ordinary invoices, built the same way as the rental booking path: dated to the start of
-      // the move-in month (the billing period they are for) and narrated with the same builders.
-      const moveInDate = new Date(pendingInvoiceContext.invoiceDate);
-      const periodMonth = moveInDate.getMonth();
-      const periodYear = moveInDate.getFullYear();
-      const periodStart = new Date(periodYear, periodMonth, 1);
-      const unitName = selectedUnitRecord?.unitNumber || selectedUnitRecord?.name || "";
-
-      const baseRequest = {
-        business: pendingInvoiceContext.business,
-        property: pendingInvoiceContext.property,
-        landlord: pendingInvoiceContext.landlord,
-        tenant: pendingInvoiceContext.tenant._id,
-        unit: pendingInvoiceContext.unit,
-        invoiceDate: periodStart,
-        dueDate: getDueDateForPeriod(periodMonth, periodYear, DEFAULT_BOOKING_DUE_DAY),
-        createdBy: actorId,
-      };
-
-      const normalizedDepositHolder = normalizeDepositHolder(formData.depositHeldBy) || "manager";
-      const depositLedgerMode = normalizedDepositHolder === "landlord" ? "off_ledger" : undefined;
-
-      const invoiceItems = [];
-
-      if (checkedInvoiceItems.has("rent")) {
-        const rentItem = pendingInvoiceContext.items.find((i) => i.key === "rent");
-        if (Number(rentItem?.amount || 0) > 0) {
-          invoiceItems.push({
-            ...baseRequest,
-            category: "RENT_CHARGE",
-            amount: Number(rentItem.amount),
-            description: buildRecurringInvoiceDescription({ month: periodMonth, year: periodYear, label: `Rent - ${unitName}` }),
-            metadata: { billItemKey: "rent", billItemLabel: "Rent", invoicePriorityCategory: "rent" },
-          });
-        }
-      }
-
-      if (checkedInvoiceItems.has("utility")) {
-        const utilityRows = pendingInvoiceContext.utilityRows.filter((r) => Number(r.amount || 0) > 0);
-        utilityRows.forEach((row) => {
-          const label = row.label || "Utility";
-          invoiceItems.push({
-            ...baseRequest,
-            category: "UTILITY_CHARGE",
-            amount: Number(row.amount),
-            description: buildUtilityChargeDescription({ utilityLabel: label, month: periodMonth, year: periodYear }),
-            metadata: {
-              billItemKey: `utility:${slugifyTakeOnValue(label)}`,
-              billItemLabel: label,
-              utilityType: label,
-              meterUtilityType: label,
-              statementUtilityType: label,
-              invoicePriorityCategory: "utility",
-            },
-          });
-        });
-      }
-
-      if (checkedInvoiceItems.has("deposit")) {
-        const depositItem = pendingInvoiceContext.items.find((i) => i.key === "deposit");
-        if (Number(depositItem?.amount || 0) > 0) {
-          invoiceItems.push({
-            ...baseRequest,
-            category: "DEPOSIT_CHARGE",
-            amount: Number(depositItem.amount),
-            depositHeldBy: normalizedDepositHolder,
-            ledgerMode: depositLedgerMode,
-            description: `Security deposit - ${unitName}`.trim(),
-            metadata: {
-              billItemKey: "deposit:security",
-              billItemLabel: "Security Deposit",
-              invoicePriorityCategory: "deposit",
-              depositHeldBy: normalizedDepositHolder,
-              ledgerMode: depositLedgerMode,
-            },
-          });
-        }
-      }
-
-      // Same category, account and metadata shape as the Tenant Deposits module (TenantDeposits.jsx)
-      // uses for every configured deposit type — "refundable" is informational metadata there too,
-      // never a different GL account, so an other-deposit invoiced here lines up with one invoiced
-      // from that screen instead of posting to a different account depending on which screen was used.
-      pendingInvoiceContext.items
-        .filter((item) => item.key.startsWith("other_deposit_") && checkedInvoiceItems.has(item.key) && Number(item.amount || 0) > 0)
-        .forEach((item) => {
-          const dep = item.otherDeposit || {};
-          const catalogMatch = depositTypeCatalog.find((c) => c.name === dep.depositType);
-          const depositTypeKey = slugifyTakeOnValue(catalogMatch?.code || dep.depositType || item.title);
-          invoiceItems.push({
-            ...baseRequest,
-            category: "DEPOSIT_CHARGE",
-            amount: Number(item.amount),
-            depositHeldBy: normalizedDepositHolder,
-            ledgerMode: depositLedgerMode,
-            description: `${dep.depositType || item.title} - ${unitName}`.trim(),
-            metadata: {
-              billItemKey: `deposit:${depositTypeKey}`,
-              billItemLabel: dep.depositType || item.title,
-              depositTypeId: catalogMatch?._id || "",
-              depositTypeCode: catalogMatch?.code || "",
-              depositTypeName: dep.depositType || item.title,
-              refundable: dep.refundable !== false,
-              invoicePriorityCategory: "deposit",
-              sourceTransactionType: "tenant_onboarding",
-              includeInLandlordStatement: false,
-              includeInCategoryTotals: false,
-              depositHeldBy: normalizedDepositHolder,
-              ledgerMode: depositLedgerMode,
-            },
-          });
-        });
-
-      await createTenantInvoicesBatch({ business: pendingInvoiceContext.business, items: invoiceItems });
+      await adminRequests.post(`/tenant-invoices/opening/${pendingInvoiceContext.tenant._id}`, {
+        keys,
+        ...(proratedInfo && proratedOverride !== "" ? { firstMonthRent: effectiveFirstMonthRent } : {}),
+      });
 
       toast.success(`${termTenant} saved and opening ${termInvoices.toLowerCase()} created successfully.`);
       setShowInvoicePrompt(false);

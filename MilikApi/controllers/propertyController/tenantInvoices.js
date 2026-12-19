@@ -5,6 +5,7 @@ import { getLastSentByRecord } from "../../utils/recordSendLookup.js";
 import { getOverdueInvoiceMatch } from "../../services/pmsDashboardService.js";
 import { getPropertyScope, propertyScopeMatch, unitScopeMatch, assertTenantInScope } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
+import { getOpeningInvoicePlan, buildOpeningInvoices } from "../../services/tenantOpeningInvoices.js";
 import { canAccessCompanyId, normalizeCompanyId } from "../verifyToken.js";
 import TenantInvoice, { TENANT_INVOICE_CATEGORIES } from "../../models/TenantInvoice.js";
 import TenantInvoiceNote, { TENANT_NOTE_TYPES } from "../../models/TenantInvoiceNote.js";
@@ -6026,4 +6027,40 @@ export {
   computeTenantInvoiceSnapshots,
   recomputeInvoiceStatusesForTenant,
   postInvoiceJournal,
+};
+
+// ─── A new tenant's opening invoices (rent, utilities, deposits) ─────────────
+// Built on the server from the saved tenant (services/tenantOpeningInvoices.js) so the web and the
+// mobile app post identical invoices; posting goes through createTenantInvoicesBatch like any batch.
+const openingPlanForClient = (plan) => ({
+  tenant: { _id: plan.tenant._id, name: plan.tenant.name, tenantCode: plan.tenant.tenantCode },
+  unitName: plan.unitName,
+  prorated: plan.prorated,
+  items: plan.items,
+});
+
+export const getTenantOpeningInvoices = async (req, res, next) => {
+  try {
+    const businessId = ensureBusinessAccess(req, resolveBusinessId(req));
+    await assertTenantInScope(req, req.params.tenantId);
+    const plan = await getOpeningInvoicePlan({ businessId, tenantId: req.params.tenantId, firstMonthRent: req.query.firstMonthRent });
+    res.json({ success: true, data: openingPlanForClient(plan) });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const postTenantOpeningInvoices = async (req, res, next) => {
+  try {
+    const businessId = ensureBusinessAccess(req, resolveBusinessId(req));
+    await assertTenantInScope(req, req.params.tenantId);
+    const actorId = await resolveActorUserId({ req, business: businessId, bodyCreatedBy: null });
+    const { items } = await buildOpeningInvoices({
+      businessId, tenantId: req.params.tenantId, keys: req.body?.keys, firstMonthRent: req.body?.firstMonthRent, actorId,
+    });
+    req.body = { business: String(businessId), items };
+    return createTenantInvoicesBatch(req, res, next);
+  } catch (err) {
+    next(err);
+  }
 };

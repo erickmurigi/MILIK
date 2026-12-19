@@ -731,10 +731,11 @@ const Tenants = ({ listingMode = "active" }) => {
 
   const tenantPagination = { total: tenantList.total };
 
-  const { canViewTenants, canCreateTenant, canUpdateTenant, canDeleteTenant, canRefundDeposit } = useMemo(() => ({
+  const { canViewTenants, canCreateTenant, canUpdateTenant, canTerminateTenant, canDeleteTenant, canRefundDeposit } = useMemo(() => ({
     canViewTenants:  hasCompanyPermission(currentUser || {}, currentCompany, "tenants", "view",   "propertyManagement"),
     canCreateTenant: hasCompanyPermission(currentUser || {}, currentCompany, "tenants", "create", "propertyManagement"),
     canUpdateTenant: hasCompanyPermission(currentUser || {}, currentCompany, "tenants", "update", "propertyManagement"),
+    canTerminateTenant: hasCompanyPermission(currentUser || {}, currentCompany, "tenants", "terminate", "propertyManagement"),
     canDeleteTenant: hasCompanyPermission(currentUser || {}, currentCompany, "tenants", "delete", "propertyManagement"),
     canRefundDeposit: hasCompanyPermission(currentUser || {}, currentCompany, "deposits", "refund", "propertyManagement"),
   }), [currentUser, currentCompany]);
@@ -1199,7 +1200,7 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
   const menuHasMulti = selectedTenants.length > 1;
   const menuCanTransfer = menuHasOneSel && !!selectedPrimaryTenant?.canTransfer && !isTerminatedView;
   const menuCanRollbackTransfer = menuHasOneSel && !!selectedPrimaryTenant?.canRollbackTransfer && !isTerminatedView;
-  const menuCanTerminate = menuHasOneSel && !!selectedPrimaryTenant?.canTerminate && !isTerminatedView;
+  const menuCanTerminate = canTerminateTenant && menuHasOneSel && !!selectedPrimaryTenant?.canTerminate && !isTerminatedView;
   const menuCanRestore = menuHasOneSel && !!selectedPrimaryTenant?.canRestore;
   const menuHasDeletable = selectedDeletableTenants.length > 0;
 
@@ -1422,7 +1423,7 @@ const confirmTransferUnit = useCallback(async () => {
   };
 
   const handleOpenTerminateTenant = () => {
-    if (!canUpdateTenant) {
+    if (!canTerminateTenant) {
       toast.warning("You do not have permission to terminate tenants");
       return;
     }
