@@ -1,7 +1,7 @@
 import Link from "./Link";
 import { Mark } from "./Brand";
 import { PlayBadge } from "./Blocks";
-import { APPS, SOLUTIONS, COMPANY, EMAIL, LISTINGS_URL, PHONE_DISPLAY, PHONE_TEL, WHATSAPP_URL } from "./config";
+import { APPS, SOLUTIONS, COMPANY, EMAIL, LISTINGS_URL, PHONE_DISPLAY, PHONE_TEL, PHONE2_DISPLAY, PHONE2_TEL, WHATSAPP_URL } from "./config";
 
 export default function Footer() {
   return (
@@ -37,6 +37,7 @@ export default function Footer() {
           <ul>
             <li><a href={WHATSAPP_URL}>WhatsApp {PHONE_DISPLAY}</a></li>
             <li><a href={`tel:${PHONE_TEL}`}>Call {PHONE_DISPLAY}</a></li>
+            <li><a href={`tel:${PHONE2_TEL}`}>Call {PHONE2_DISPLAY}</a></li>
             <li><a href={`mailto:${EMAIL}`}>{EMAIL}</a></li>
           </ul>
         </div>

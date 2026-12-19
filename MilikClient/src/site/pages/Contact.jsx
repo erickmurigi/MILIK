@@ -1,7 +1,7 @@
 import SiteLayout from "../SiteLayout";
 import useMarketingMeta from "../../marketing/hooks/useMarketingMeta";
 import DemoForm from "../DemoForm";
-import { EMAIL, PHONE_DISPLAY, PHONE_TEL, WHATSAPP_URL } from "../config";
+import { EMAIL, PHONE_DISPLAY, PHONE_TEL, PHONE2_DISPLAY, PHONE2_TEL, WHATSAPP_URL } from "../config";
 
 
 export default function Contact() {
@@ -19,6 +19,7 @@ export default function Contact() {
           <div className="reach">
             <a href={WHATSAPP_URL}><b>WhatsApp</b><span>{PHONE_DISPLAY}, the fastest way to reach us</span></a>
             <a href={`tel:${PHONE_TEL}`}><b>Call</b><span>{PHONE_DISPLAY}</span></a>
+            <a href={`tel:${PHONE2_TEL}`}><b>Or call</b><span>{PHONE2_DISPLAY}</span></a>
             <a href={`mailto:${EMAIL}`}><b>Email</b><span>{EMAIL}</span></a>
           </div>
         </div>

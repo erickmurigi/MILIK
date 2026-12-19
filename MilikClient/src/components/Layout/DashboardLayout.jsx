@@ -545,13 +545,16 @@ const HelpMegaPanel = ({ darkMode, onClose, navigate, activeCompany }) => {
       <div className={`rounded-b-xl border-t px-5 py-3 ${divider} ${contactBg}`}>
         <p className={`mb-1.5 text-[9px] font-extrabold uppercase tracking-[0.2em] ${sectionHead}`}>Support</p>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <a
-            href="tel:0141455841"
-            className={`inline-flex items-center gap-1.5 text-[11px] font-bold transition-colors ${darkMode ? "text-emerald-400 hover:text-emerald-300" : "text-[#0B3B2E] hover:text-[#0A3127]"}`}
-          >
-            <FaPhone className="text-[10px]" />
-            0141 455 841
-          </a>
+          {[["0790607640", "0790 607 640"], ["0141455841", "0141 455 841"]].map(([tel, label]) => (
+            <a
+              key={tel}
+              href={`tel:${tel}`}
+              className={`inline-flex items-center gap-1.5 text-[11px] font-bold transition-colors ${darkMode ? "text-emerald-400 hover:text-emerald-300" : "text-[#0B3B2E] hover:text-[#0A3127]"}`}
+            >
+              <FaPhone className="text-[10px]" />
+              {label}
+            </a>
+          ))}
           <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${darkMode ? "text-gray-400" : "text-gray-500"}`}>
             <FaHeadset className="text-[10px]" />
             Mon–Fri, 8 am–6 pm EAT
