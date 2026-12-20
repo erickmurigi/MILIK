@@ -79,7 +79,7 @@ describe("PMS handoff on deal close", () => {
     expect((await SaleListing.findById(listing._id).lean()).pmsTenant).toBeNull();
   });
 
-  it("creates a rent-free PMS tenant on the linked unit, ends its auto-created lease, and sets pmsTenant", async () => {
+  it("creates a rent-free PMS tenant on the linked unit, keeps its lease active at no rent, and sets pmsTenant", async () => {
     const { business, user, property, deal, listing, buyer } = await setup({ pmsHandoffEnabled: true });
 
     const res = await callController(closeDeal, { user, params: { id: String(deal._id) }, body: {} });
@@ -102,11 +102,11 @@ describe("PMS handoff on deal close", () => {
     expect(tenant.name).toBe(buyer.fullName);
     expect(String(tenant.unit)).toBe(String(unit._id));
 
-    // No active Lease — this is what keeps autoRentInvoicingService from ever billing them rent.
+    // The lease stays active with no rent, so monthly service charge and utility bills still run
+    // (the billing run skips only the rent invoice when rent is 0).
     const activeLeases = await Lease.find({ business, tenant: tenant._id, status: "active" }).lean();
-    expect(activeLeases).toHaveLength(0);
-    const terminatedLeases = await Lease.find({ business, tenant: tenant._id, status: "terminated" }).lean();
-    expect(terminatedLeases.length).toBeGreaterThan(0);
+    expect(activeLeases).toHaveLength(1);
+    expect(Number(activeLeases[0].rentAmount || 0)).toBe(0);
   });
 
   it("registers the listing's propertyType into CompanySettings.unitTypes when not already configured", async () => {

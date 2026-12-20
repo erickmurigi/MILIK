@@ -36,6 +36,10 @@ const salePaymentSchema = new mongoose.Schema(
     confirmedAt: { type: Date, default: null },
     confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     notes: { type: String, trim: true, default: "" },
+    // "Paid before going live on Milik" — the take-on import's one line per sale. Counts towards what
+    // the buyer has paid, but it is not money received now: never posted to the books, left out of
+    // the period collection figures, and can't be edited (void it and re-import instead).
+    isTakeOn: { type: Boolean, default: false },
     // Splits `amount` across the deal's purchase price and/or its additionalCharges (SaleDeal.js) —
     // see services/chargeTypes.js. Empty for every existing payment and every payment that never
     // touches a deal's additional charges: that's the entire backward-compatibility mechanism for

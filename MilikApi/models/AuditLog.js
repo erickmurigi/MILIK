@@ -37,6 +37,8 @@ const auditLogSchema = new mongoose.Schema(
 auditLogSchema.index({ company: 1, createdAt: -1 });
 auditLogSchema.index({ company: 1, category: 1, createdAt: -1 });
 auditLogSchema.index({ company: 1, actor: 1, createdAt: -1 });
+// One record's own history (a unit's price changes, a customer's agent moves)
+auditLogSchema.index({ company: 1, targetType: 1, targetId: 1, createdAt: -1 });
 // Every index above is company-prefixed, so a Milik-admin "all companies" query (routes/auditLogs.js
 // with companyId="all" — used by the Audit tab's own "all companies" view and by System Admin
 // Overview's recent-activity feed) has nothing to use and falls back to a full collection scan +

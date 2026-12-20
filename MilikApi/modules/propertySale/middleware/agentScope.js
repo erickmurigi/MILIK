@@ -74,8 +74,16 @@ export const attachAgentScope = async (req, _res, next) => {
     const businessId = resolveBusinessId(req);
     if (!userId || !businessId || !mongoose.Types.ObjectId.isValid(businessId)) return next();
 
-    const agent = await SaleAgent.findOne({ business: businessId, userId }).select("_id").lean();
+    const agent = await SaleAgent.findOne({ business: businessId, userId }).select("_id status").lean();
     if (!agent) return next();
+
+    // An agent switched to Inactive (left the company, suspended) loses Property Sales at once, even with a
+    // still-valid login. A manager who also sells keeps working (viewAll / admin), only their agent profile is off.
+    if (agent.status === "inactive" && !canViewAllSaleRecords(req, businessId)) {
+      const err = new Error("Your sales agent profile is inactive — ask a sales manager to reactivate it");
+      err.status = 403;
+      return next(err);
+    }
 
     req.saleAgentSelf = String(agent._id);
     if ((await getAgentVisibility(businessId)) === "own" && !canViewAllSaleRecords(req, businessId)) {

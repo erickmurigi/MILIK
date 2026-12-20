@@ -13,6 +13,8 @@ import { useTabState } from "../../hooks/useTabState";
 import { fmtDate } from "../../utils/dates";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
+import SaleProjectFilter from "./SaleProjectFilter";
+import { projectParam } from "../../services/propertySaleApi";
 import { exportToExcel, money, printNow, shortDate } from "./salePrint";
 
 const BUCKET_META = [
@@ -40,11 +42,12 @@ export default function SaleCashFlow() {
   const company = useSelector((s) => s.company?.currentCompany);
   const [periodFilter, setPeriodFilter] = useTabState("/sale/reports/cash-flow:period", ""); // "" = all periods
   const [showPeriodMenu, setShowPeriodMenu] = useState(false);
+  const [projectFilter, setProjectFilter] = useTabState("/sale/reports:project", "");
   const periodBtnRef = useRef(null);
 
   const { data, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["sale-cash-flow", biz],
-    queryFn:  () => saleApi.getCashFlowForecast({ business: biz }),
+    queryKey: ["sale-cash-flow", biz, projectFilter],
+    queryFn:  () => saleApi.getCashFlowForecast({ business: biz, ...projectParam(projectFilter) }),
     enabled:  !!biz,
     staleTime: 60_000,
   });
@@ -133,6 +136,7 @@ export default function SaleCashFlow() {
             </>
           }
         >
+          <SaleProjectFilter value={projectFilter} onChange={setProjectFilter} />
           <div className="relative shrink-0">
             <ListToolbar.Button
               ref={periodBtnRef}

@@ -294,7 +294,7 @@ describe("Property Sales — full-price sale, end to end, books checked after ev
 
     // ── 3. Broker commission: approve (staged → no GL), partial payout with WHT ──────────────────────
     const commissionId = String(commission0._id);
-    expect((await call(updateCommissionStatus, { params: { id: commissionId }, body: { status: "approved" } })).statusCode).toBe(200);
+    expect((await call(updateCommissionStatus, { params: { id: commissionId }, body: { status: "approved" } }, approver)).statusCode).toBe(200);
     await books("3. commission approved");
     await expect(call(updateCommissionStatus, {
       params: { id: commissionId }, body: { status: "paid", amount: 40_000, payoutDate: new Date().toISOString(), payoutMethod: "bank_transfer", cashbook: String(bank._id) },
@@ -413,7 +413,7 @@ describe("Property Sales — full-price sale, end to end, books checked after ev
   });
 
   it("a second deal cancelled midway (tiers released, deposit forfeited) leaves the books clean", async () => {
-    const { business, call, makeDeal, pay, books, glByCode } = await setup();
+    const { business, call, approver, makeDeal, pay, books, glByCode } = await setup();
     const { deal, listing } = await makeDeal(1_000_000, "B-202");
     const dealId = String(deal._id);
 
@@ -428,7 +428,7 @@ describe("Property Sales — full-price sale, end to end, books checked after ev
     expect(b.ownerGl).toBe(400_000 - 15_000 - 7_500);
     expect(await glByCode("4430")).toBe(-7_500);
 
-    await call(updateCommissionStatus, { params: { id: String(commission._id) }, body: { status: "approved" } });
+    await call(updateCommissionStatus, { params: { id: String(commission._id) }, body: { status: "approved" } }, approver);
     await books("6. B commission approved");
 
     await expect(call(cancelDeal, { params: { id: dealId }, body: { depositAction: "forfeit" } })).rejects.toThrow(/must be voided/);
@@ -455,13 +455,13 @@ describe("Property Sales — full-price sale, end to end, books checked after ev
   // commission was partly paid out fails with a 422, and because cancelDeal runs the tier reversals in the
   // same Promise.all, those may already have posted before the deal is "rolled back" to active.
   it("cancelling a deal whose broker commission was partly paid out (clawback) works and leaves the books clean", async () => {
-    const { business, call, bank, makeDeal, pay, books, glByCode } = await setup();
+    const { business, call, approver, bank, makeDeal, pay, books, glByCode } = await setup();
     const { deal, listing } = await makeDeal(1_000_000, "C-303");
     const dealId = String(deal._id);
 
     const inst = await pay(deal, 400_000); // 40% → first tiers: broker 15,000, agency 7,500
     const commission = await SaleCommission.findOne({ business, deal: dealId }).lean();
-    await call(updateCommissionStatus, { params: { id: String(commission._id) }, body: { status: "approved" } });
+    await call(updateCommissionStatus, { params: { id: String(commission._id) }, body: { status: "approved" } }, approver);
     const part = await call(updateCommissionStatus, {
       params: { id: String(commission._id) },
       body: { status: "paid", amount: 5_000, payoutDate: new Date().toISOString(), payoutMethod: "bank_transfer", payoutReference: "EFT-C-1", cashbook: String(bank._id) },

@@ -16,6 +16,18 @@ const saleInvoiceSchema = new mongoose.Schema(
       amount: { type: Number, required: true, min: 0 },
     }],
     totalAmount:  { type: Number, required: true, min: 0 },
+    // "full" bills the whole sale (price + charges); "instalment" bills one payment-schedule item.
+    kind:         { type: String, enum: ["full", "instalment"], default: "full" },
+    scheduleItem: { type: mongoose.Schema.Types.ObjectId, ref: "SalePaymentSchedule", default: null },
+    // When the buyer should pay: the instalment's own due date, else issue date + SaleSettings.invoiceDueDays.
+    // Null on invoices raised before due dates existed.
+    dueDate:      { type: Date, default: null },
+    // An invoice is never edited or deleted. A wrong one is voided (with a reason) and a new one issued;
+    // only one live ("issued") invoice may exist per instalment, and per sale for whole-sale invoices.
+    status:       { type: String, enum: ["issued", "void"], default: "issued" },
+    voidReason:   { type: String, trim: true, default: "" },
+    voidedBy:     { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    voidedAt:     { type: Date, default: null },
     createdBy:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true }
@@ -23,5 +35,6 @@ const saleInvoiceSchema = new mongoose.Schema(
 
 saleInvoiceSchema.index({ business: 1, invoiceNumber: 1 }, { unique: true });
 saleInvoiceSchema.index({ business: 1, deal: 1, createdAt: -1 });
+saleInvoiceSchema.index({ business: 1, scheduleItem: 1 }, { partialFilterExpression: { scheduleItem: { $type: "objectId" } } });
 
 export default mongoose.model("SaleInvoice", saleInvoiceSchema);

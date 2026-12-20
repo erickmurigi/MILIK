@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { auditSale, auditMoney } from "../services/saleAudit.js";
 import { createError } from "../../../utils/error.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SaleListing from "../models/SaleListing.js";
@@ -44,6 +45,8 @@ import { handlePmsHandoffOnDealClose } from "../services/pmsHandoffService.js";
 import { round2 } from "../../../utils/math.js";
 import { tiersProblem } from "./settingsController.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { assertDiscountApproved } from "../services/discountGate.js";
+import { isAcceptedClaimLive } from "./offersController.js";
 
 const fillPlaceholders = (text, vars) =>
   String(text || "").replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => vars[k] ?? `{${k}}`);
@@ -270,11 +273,25 @@ const persistNewDeal = async ({ business, userId, dealDoc, listing, agent, offer
     dealDoc.programmeReference = "";
   }
   await dealDoc.validate();
+  await assertDiscountApproved({ business, listingId: listing._id, amount: dealDoc.agreedPrice, offerId: offer?._id || null, offer: offer?.discountApprovedAt !== undefined ? offer : null });
 
-  const prevListing = await SaleListing.findOneAndUpdate(
-    { _id: listing._id, business, status: { $nin: ["sold", "under_contract"] } },
-    { status: "under_contract" }
+  // A unit reserved for another buyer's accepted offer can't be sold to someone else. A stale
+  // reservation pointer (that offer withdrawn, or its deal cancelled) is cleared and the claim retried.
+  const claimUnit = () => SaleListing.findOneAndUpdate(
+    { _id: listing._id, business, status: { $nin: ["sold", "under_contract"] }, acceptedOffer: { $in: offer ? [null, offer._id] : [null] } },
+    { status: "under_contract", ...(offer ? { acceptedOffer: offer._id } : {}) }
   ).select("status").lean();
+  let prevListing = await claimUnit();
+  if (!prevListing) {
+    const current = await SaleListing.findOne({ _id: listing._id, business }).select("status acceptedOffer").lean();
+    if (current && !["sold", "under_contract"].includes(current.status) && current.acceptedOffer) {
+      if (await isAcceptedClaimLive(business, current.acceptedOffer)) {
+        throw createError(409, "This unit is reserved for another buyer's accepted offer — withdraw that offer or release its reservation first");
+      }
+      await SaleListing.updateOne({ _id: listing._id, business, acceptedOffer: current.acceptedOffer }, { $set: { acceptedOffer: null } });
+      prevListing = await claimUnit();
+    }
+  }
   if (!prevListing) throw createError(400, "This listing is already sold or has an active deal");
 
   // Resolved once and shared: owner-commission creation is independent of whether this deal has an agent.
@@ -493,6 +510,7 @@ export const createDeal = async (req, res, next) => {
       },
     });
 
+    auditSale(req, business, { action: "deals.create", targetType: "SaleDeal", target: dealDoc, label: dealDoc.dealNumber, message: `Recorded sale ${dealDoc.dealNumber} on ${listing.listingNumber} · ${auditMoney(dealDoc.agreedPrice)}` });
     const populated = await populateDeal(SaleDeal.findById(dealDoc._id)).lean();
     res.status(201).json({ ...populated, ...dealTotals(populated, 0) });
   } catch (err) {
@@ -525,6 +543,14 @@ export const updateDeal = async (req, res, next) => {
     }
 
     const updateAdvocateScope = req.saleAdvocateId ? await advocateProjectFilter(req, business, "listing") : {};
+
+    // Lowering the agreed price is a discount like any other: it needs an approval that covers it.
+    if ("agreedPrice" in updates) {
+      const before = await SaleDeal.findOne({ _id: req.params.id, business }).select("agreedPrice listing offer").lean();
+      if (before && Number(updates.agreedPrice) < Number(before.agreedPrice) - 0.005) {
+        await assertDiscountApproved({ business, listingId: before.listing, amount: updates.agreedPrice, offerId: before.offer || null });
+      }
+    }
 
     // Deposit-only: price / deposit % can change until the deposit is complete; the deposit amount and the
     // not-yet-earned commission follow. Once earned (posted), both are locked.
@@ -661,6 +687,7 @@ export const updateDeal = async (req, res, next) => {
       }
     }
 
+    auditSale(req, business, { action: "deals.update", targetType: "SaleDeal", target: deal, label: deal.dealNumber, message: `Edited sale ${deal.dealNumber}: ${Object.keys(updates).join(", ") || "no fields"}`, metadata: { fields: Object.keys(updates), agreedPrice: deal.agreedPrice } });
     const totalPaid = deal.collectionMode === "deposit_only" ? 0 : await computeTotals(business, deal._id);
     res.status(200).json({ ...deal, ...dealTotals(deal, totalPaid) });
   } catch (err) {
@@ -1169,6 +1196,7 @@ export const createDealFromOffer = async (req, res, next) => {
       },
     });
 
+    auditSale(req, business, { action: "deals.create", targetType: "SaleDeal", target: dealDoc, label: dealDoc.dealNumber, message: `Recorded sale ${dealDoc.dealNumber} from offer ${offer.offerNumber || ""} · ${auditMoney(dealDoc.agreedPrice)}` });
     const populated = await populateDeal(SaleDeal.findById(dealDoc._id)).lean();
     res.status(201).json({ ...populated, ...dealTotals(populated, 0) });
   } catch (err) {
@@ -1237,6 +1265,20 @@ export const updateLegalStatus = async (req, res, next) => {
     if (!LEGAL_STATUSES.includes(status)) return next(createError(400, "Invalid legal status"));
 
     const dealAdvocateScope = req.saleAdvocateId ? await advocateProjectFilter(req, business, "listing") : {};
+
+    // "Signed" is a lawyer's statement, so it is recorded only with the evidence for it: the signed
+    // agreement uploaded on the sale, a named lawyer, and the lawyer's confirmation reference.
+    if (status === "signed_confirmed") {
+      const current = await SaleDeal.findOne({ _id: req.params.id, business, ...agentFilter(req), ...dealAdvocateScope })
+        .select("documents advocate").lean();
+      if (!current) return next(createError(404, "Deal not found"));
+      const missing = [];
+      if (!current.documents?.length) missing.push("upload the signed sale agreement to this sale");
+      if (!current.advocate && !String(lawFirm || "").trim()) missing.push("name the lawyer or law firm");
+      if (!String(documentReference || "").trim()) missing.push("enter the lawyer's confirmation reference");
+      if (missing.length) return next(createError(400, `Before marking the agreement signed: ${missing.join("; ")}`));
+    }
+
     const deal = await SaleDeal.findOneAndUpdate(
       { _id: req.params.id, business, ...agentFilter(req), ...dealAdvocateScope },
       {

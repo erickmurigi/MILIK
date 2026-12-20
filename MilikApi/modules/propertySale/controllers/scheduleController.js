@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { auditSale, auditMoney } from "../services/saleAudit.js";
 import { createError } from "../../../utils/error.js";
 import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
 import SaleDeal from "../models/SaleDeal.js";
@@ -125,6 +126,7 @@ export const setSchedule = async (req, res, next) => {
       throw insertErr;
     }
 
+    auditSale(req, business, { action: "schedule.set", targetType: "SaleDeal", target: dealId, message: `Set the payment plan: ${created.length} instalment(s), ${auditMoney(created.reduce((t, i) => t + Number(i.expectedAmount || 0), 0))}` });
     res.status(200).json({ data: created, total: created.length });
   } catch (err) { next(err); }
 };
@@ -145,7 +147,16 @@ export const updateScheduleItem = async (req, res, next) => {
     if (status && ["upcoming", "overdue", "waived"].includes(status)) item.status = status;
     item.updatedBy = userId;
 
+    const changed = item.modifiedPaths().filter((f) => ["dueDate", "expectedAmount", "description", "status"].includes(f));
+    const waived = changed.includes("status") && item.status === "waived";
     await item.save();
+    if (changed.length) {
+      auditSale(req, business, {
+        action: waived ? "schedule.waive" : "schedule.update", targetType: "SalePaymentSchedule", target: item, label: `Instalment ${item.installmentNumber}`,
+        message: `${waived ? "Waived" : "Edited"} instalment ${item.installmentNumber} · ${auditMoney(item.expectedAmount)} (${changed.join(", ")})`,
+        metadata: { deal: String(item.deal) },
+      });
+    }
     res.status(200).json(item);
   } catch (err) { next(err); }
 };
@@ -233,6 +244,7 @@ export const deleteScheduleItem = async (req, res, next) => {
     if (!item)     return next(createError(404, "Schedule item not found"));
     if (item.status === "paid") return next(createError(400, "Cannot delete a paid installment — waive it instead"));
     await item.deleteOne();
+    auditSale(req, business, { action: "schedule.delete", targetType: "SalePaymentSchedule", target: item, label: `Instalment ${item.installmentNumber}`, message: `Deleted instalment ${item.installmentNumber} · ${auditMoney(item.expectedAmount)}`, metadata: { deal: String(item.deal) } });
     res.status(200).json({ message: "Deleted" });
   } catch (err) { next(err); }
 };

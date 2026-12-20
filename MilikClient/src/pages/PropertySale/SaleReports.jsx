@@ -14,6 +14,8 @@ import { printTabularList } from "../../utils/printKit";
 import { POPUP_BLOCKED, exportToExcel, money } from "./salePrint";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
+import SaleProjectFilter from "./SaleProjectFilter";
+import { projectParam } from "../../services/propertySaleApi";
 import { fmtKES, SALE_MONTHS as MONTHS, saleApi } from "../../services/propertySaleApi";
 
 const currentYear = new Date().getFullYear();
@@ -27,10 +29,11 @@ const SaleReports = () => {
   const biz            = currentCompany?._id;
 
   const [year, setYear] = useTabState("/sale/reports:year", String(currentYear));
+  const [projectFilter, setProjectFilter] = useTabState("/sale/reports:project", "");
 
   const { data: report, isFetching: loading, refetch, error, isPlaceholderData } = useQuery({
-    queryKey: ["sale-report-sales", biz, year],
-    queryFn:  () => saleApi.getSalesReport({ business: biz, year }),
+    queryKey: ["sale-report-sales", biz, year, projectFilter],
+    queryFn:  () => saleApi.getSalesReport({ business: biz, year, ...projectParam(projectFilter) }),
     enabled:  !!biz,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey?.[1] === biz ? prev : undefined),
     staleTime: 60_000,
@@ -144,6 +147,7 @@ const SaleReports = () => {
           }
         >
           <AppSelect value={String(year)} onChange={(v) => setYear(v ?? String(currentYear))} options={YEAR_OPTS} size="sm" />
+          <SaleProjectFilter value={projectFilter} onChange={setProjectFilter} />
         </SaleFilterBar>
 
         {/* Monthly breakdown */}

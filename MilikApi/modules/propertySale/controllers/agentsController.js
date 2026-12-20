@@ -10,7 +10,7 @@ import SaleLead from "../models/SaleLead.js";
 import SaleBuyer from "../models/SaleBuyer.js";
 import User from "../../../models/User.js";
 import { getAccessibleCompanyIds } from "../../../utils/permissionControl.js";
-import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { logAuditEvent, logAuditEvents } from "../../../utils/auditLogger.js";
 import { grantDefaultAgentRights } from "../services/agentDefaultRights.js";
 import { AGENT_WHT_MODES, resyncOpenCommissionWht } from "../services/commissionWht.js";
 import { WHT_MAX_RATE } from "../../../utils/withholdingTax.js";
@@ -248,10 +248,26 @@ export const transferAgentBook = async (req, res, next) => {
     if (!from) return next(createError(404, "Agent not found"));
     if (!to) return next(createError(400, "The agent to transfer to wasn't found or is inactive"));
 
-    const [leads, buyers] = await Promise.all([
-      SaleLead.updateMany({ business, assignedAgent: from._id }, { $set: { assignedAgent: to._id, updatedBy: userId } }),
-      SaleBuyer.updateMany({ business, assignedAgent: from._id }, { $set: { assignedAgent: to._id, updatedBy: userId } }),
+    // who moves, read first so every lead and customer keeps its own ownership history
+    const [movingLeads, movingBuyers] = await Promise.all([
+      SaleLead.find({ business, assignedAgent: from._id }).select("_id leadNumber fullName").lean(),
+      SaleBuyer.find({ business, assignedAgent: from._id }).select("_id buyerNumber fullName").lean(),
     ]);
+    const [leads, buyers] = await Promise.all([
+      SaleLead.updateMany({ business, _id: { $in: movingLeads.map((l) => l._id) }, assignedAgent: from._id }, { $set: { assignedAgent: to._id, updatedBy: userId } }),
+      SaleBuyer.updateMany({ business, _id: { $in: movingBuyers.map((b) => b._id) }, assignedAgent: from._id }, { $set: { assignedAgent: to._id, updatedBy: userId } }),
+    ]);
+    const moved = (kind, label) => (r) => ({
+      action: `propertySale.${kind}.reassign`,
+      targetType: kind === "leads" ? "SaleLead" : "SaleBuyer", targetId: r._id, targetName: r[label],
+      message: `Moved ${kind === "leads" ? "lead" : "customer"} ${r.fullName} from ${from.fullName} to ${to.fullName} — ${reason} (agent transfer)`,
+      changes: [{ field: "assignedAgent", from: String(from._id), to: String(to._id) }],
+      metadata: { reason, transfer: true },
+    });
+    await logAuditEvents({
+      req, company: business, category: "propertySale",
+      entries: [...movingLeads.map(moved("leads", "leadNumber")), ...movingBuyers.map(moved("buyers", "buyerNumber"))],
+    });
     await logAuditEvent({
       req, company: business, action: "propertySale.agents.transfer_book", category: "propertySale",
       targetType: "SaleAgent", targetId: from._id, targetName: from.agentNumber,

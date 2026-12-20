@@ -48,6 +48,16 @@ type Offer = {
   discountApprovedAt?:    string | null;
   discountApprovedReason?: string;
   createdBy?:             string | { _id?: string } | null;
+  expiredAutomaticallyAt?: string | null;
+  cancellationRequest?: {
+    requestedBy?: string | { _id?: string } | null;
+    requestedAt?: string | null;
+    reason?: string;
+    feeOutcome?: '' | 'released' | 'forfeited';
+    decision?: '' | 'pending' | 'approved' | 'rejected';
+    decidedAt?: string | null;
+    decisionNote?: string;
+  };
 };
 
 export default function OfferDetailScreen() {
@@ -79,6 +89,12 @@ export default function OfferDetailScreen() {
   const [resExpiry, setResExpiry] = useState(todayISO());
   const [resPaid, setResPaid] = useState(false);
   const [resConditions, setResConditions] = useState('');
+
+  // Reservation cancellation: staff request it, a manager approves or rejects
+  const [cancelModal, setCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelFee, setCancelFee] = useState<'' | 'released' | 'forfeited'>('');
+  const [rejectModal, setRejectModal] = useState(false);
 
   const load = useCallback(async (mode: 'initial' | 'refresh' | 'silent' = 'initial') => {
     if (mode === 'initial') setLoading(true);
@@ -186,6 +202,43 @@ export default function OfferDetailScreen() {
     }
   };
 
+  const openCancel = () => { setCancelReason(''); setCancelFee(''); setCancelModal(true); };
+
+  const submitCancelRequest = async () => {
+    const feeHeldNow = (offer?.reservationAmount ?? 0) > 0 && offer?.reservationReleaseStatus === 'held';
+    if (!cancelReason.trim()) { milikAlert('Reason needed', 'Give a reason for cancelling the reservation.'); return; }
+    if (feeHeldNow && !cancelFee) { milikAlert('Fee decision needed', 'Say whether the reservation fee is refunded or kept.'); return; }
+    setActing(true);
+    try {
+      await api.post(`/sale/offers/${id}/cancellation-request`, { reason: cancelReason.trim(), feeOutcome: cancelFee || undefined });
+      setCancelModal(false);
+      await load('silent');
+    } catch (err) {
+      milikAlert('Not sent', saleError(err, 'Failed to request the cancellation.'));
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const decideCancel = async (decision: 'approved' | 'rejected', note = '') => {
+    setActing(true);
+    try {
+      await api.post(`/sale/offers/${id}/cancellation-decision`, { decision, note: note.trim() });
+      setRejectModal(false);
+      await load('silent');
+    } catch (err) {
+      milikAlert('Not updated', saleError(err, 'Failed to decide this cancellation.'));
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const confirmApproveCancel = () => milikAlert(
+    'Cancel reservation?',
+    `The unit becomes available again${offer?.cancellationRequest?.feeOutcome ? ` and the fee is ${offer.cancellationRequest.feeOutcome === 'released' ? 'refunded' : 'kept'}` : ''}.`,
+    [{ text: 'Back', style: 'cancel' }, { text: 'Approve', style: 'destructive', onPress: () => decideCancel('approved') }],
+  );
+
   const convertToDeal = () => {
     milikAlert(`Create ${T.saleDeal}?`, `Create a ${T.saleDeal.toLowerCase()} from this accepted offer.`, [
       { text: 'Cancel', style: 'cancel' },
@@ -235,7 +288,10 @@ export default function OfferDetailScreen() {
   const isAccepted = offer.status === 'accepted';
   const canApproveDiscount = ['pending', 'negotiating'].includes(offer.status);
   const canDelete = offer.status !== 'accepted';
-  const canReleaseReservation = isAccepted && offer.reservationReleaseStatus === 'held';
+  const feeHeld = (offer.reservationAmount ?? 0) > 0 && offer.reservationReleaseStatus === 'held';
+  const canReleaseReservation = (isAccepted || offer.status === 'expired') && feeHeld;
+  const cancelReq = offer.cancellationRequest;
+  const cancelPending = cancelReq?.decision === 'pending';
   const phone = offer.buyer?.phone;
 
   // Rights as the server checks them.
@@ -243,14 +299,18 @@ export default function OfferDetailScreen() {
   const hasApproveRight = can('sale-offers', 'approve', 'propertySale');
   const canCreateDeal = can('sale-deals', 'create', 'propertySale');
   const discountBlock = !hasApproveRight ? "You don't have the right to approve discounts." : selfBlock(offer.createdBy, 'offer');
+  const cancelDecisionBlock = !hasApproveRight ? "Waiting for a manager's approval." : selfBlock(cancelReq?.requestedBy, 'reservation cancellation');
 
   // Status actions: the main three stay visible; expiring / withdrawing sit behind "More".
-  const statusActions = canUpdate ? allowed.filter(st => TRANSITION_LABEL[st]) : [];
+  // Cancelling an accepted offer (its reservation) is a request a manager approves, never a direct withdraw.
+  const statusActions = canUpdate ? allowed.filter(st => TRANSITION_LABEL[st] && !(isAccepted && st === 'withdrawn')) : [];
   const primary = statusActions.filter(st => st === 'accepted' || st === 'negotiating' || st === 'rejected');
   const secondary = statusActions.filter(st => !(primary as string[]).includes(st));
   const showSecondaryInline = primary.length === 0;
+  const canRequestCancel = isAccepted && canUpdate && !cancelPending;
   const openMore = () => milikAlert('More actions', undefined, [
     ...secondary.map(st => ({ text: TRANSITION_LABEL[st].label, onPress: () => confirmSimple(st) })),
+    ...(canRequestCancel ? [{ text: 'Cancel reservation', style: 'destructive' as const, onPress: openCancel }] : []),
     { text: 'Back', style: 'cancel' as const },
   ]);
 
@@ -302,14 +362,40 @@ export default function OfferDetailScreen() {
           </Section>
         ) : null}
 
-        {isAccepted ? (
+        {cancelReq?.decision ? (
+          <Section title="Reservation cancellation">
+            <KeyValue
+              label="Status"
+              value={cancelPending ? 'Waiting for approval' : cancelReq.decision === 'approved' ? 'Approved' : 'Rejected'}
+              tone={cancelPending ? 'warning' : cancelReq.decision === 'approved' ? 'danger' : 'success'}
+            />
+            <KeyValue label="Requested" value={cancelReq.requestedAt ? fmtDate(cancelReq.requestedAt) : ''} />
+            {cancelReq.feeOutcome ? <KeyValue label="Fee" value={cancelReq.feeOutcome === 'released' ? 'Refund to the buyer' : 'Keep (forfeit)'} /> : null}
+            {cancelReq.decisionNote ? <KeyValue label="Manager's note" value={cancelReq.decisionNote} /> : null}
+            <Text style={styles.note}><Text style={styles.noteLabel}>Reason  </Text>{cancelReq.reason || '—'}</Text>
+            {cancelPending ? (
+              <View style={styles.body}>
+                <View style={styles.sheetActions}>
+                  <Button title="Reject" variant="outline" flex compact disabled={acting || !!cancelDecisionBlock} onPress={() => setRejectModal(true)} />
+                  <Button title="Approve" variant="danger" flex compact disabled={acting || !!cancelDecisionBlock} onPress={confirmApproveCancel} />
+                </View>
+                {cancelDecisionBlock ? <Text style={styles.blocked}>{cancelDecisionBlock}</Text> : null}
+              </View>
+            ) : null}
+          </Section>
+        ) : null}
+
+        {isAccepted || canReleaseReservation ? (
           <Section
             title="Reservation"
-            right={canUpdate ? <Pressable hitSlop={10} onPress={openResModal} accessibilityRole="button"><Text style={styles.headLink}>Edit</Text></Pressable> : undefined}
+            right={canUpdate && isAccepted ? <Pressable hitSlop={10} onPress={openResModal} accessibilityRole="button"><Text style={styles.headLink}>Edit</Text></Pressable> : undefined}
           >
             <KeyValue label="Amount" value={fmtKES(offer.reservationAmount || 0)} />
             <KeyValue label="Started" value={offer.reservationDate ? fmtDate(offer.reservationDate) : ''} />
-            <KeyValue label="Expires" value={offer.reservationExpiryDate ? fmtDate(offer.reservationExpiryDate) : ''} />
+            <KeyValue
+              label={offer.status === 'expired' ? 'Expired' : 'Expires'}
+              value={offer.reservationExpiryDate ? `${fmtDate(offer.reservationExpiryDate)}${offer.expiredAutomaticallyAt ? ' (automatically)' : ''}` : ''}
+            />
             <KeyValue label="Payment" value={offer.reservationPaymentStatus === 'paid' ? 'Paid' : 'Pending'} tone={offer.reservationPaymentStatus === 'paid' ? 'success' : 'warning'} />
             <KeyValue
               label="Release"
@@ -336,7 +422,7 @@ export default function OfferDetailScreen() {
           {primary.includes('accepted') ? <Button title="Accept" icon="checkmark" variant="approve" flex loading={acting} onPress={() => confirmSimple('accepted')} /> : null}
           {showSecondaryInline ? secondary.map(st => (
             <Button key={st} title={TRANSITION_LABEL[st].label} icon={TRANSITION_LABEL[st].icon} variant="outline" flex disabled={acting} onPress={() => confirmSimple(st)} />
-          )) : secondary.length ? (
+          )) : secondary.length || canRequestCancel ? (
             <IconButton icon="ellipsis-horizontal" label="More actions" onPress={openMore} />
           ) : null}
           {isAccepted && canCreateDeal ? (
@@ -369,6 +455,34 @@ export default function OfferDetailScreen() {
         actions={<><Button title="Back" variant="outline" flex onPress={() => setReleaseModal(false)} /><Button title="Forfeit" variant="danger" flex onPress={() => submitRelease('forfeited')} /><Button title="Release" flex onPress={() => submitRelease('released')} /></>}>
         {null}
       </Sheet>
+
+      {/* Request reservation cancellation */}
+      <Sheet visible={cancelModal} busy={acting} title="Cancel reservation" onClose={() => setCancelModal(false)}
+        message="A manager must approve before the unit is released."
+        actions={<><Button title="Back" variant="outline" flex disabled={acting} onPress={() => setCancelModal(false)} /><Button title="Send request" variant="danger" flex loading={acting} onPress={submitCancelRequest} /></>}>
+        <TextField label="Reason" required value={cancelReason} onChangeText={setCancelReason} placeholder="Why is the reservation being cancelled?" multiline autoFocus />
+        {feeHeld ? (
+          <View style={{ gap: space.xs }}>
+            <Text style={styles.noteLabel}>Reservation fee of {fmtKES(offer.reservationAmount || 0)}</Text>
+            {(['released', 'forfeited'] as const).map(v => (
+              <Pressable key={v} style={styles.check} onPress={() => setCancelFee(v)} accessibilityRole="radio" accessibilityState={{ checked: cancelFee === v }}>
+                <Ionicons name={cancelFee === v ? 'radio-button-on' : 'radio-button-off'} size={20} color={cancelFee === v ? theme.color.primary : theme.color.textFaint} />
+                <Text style={styles.checkTxt}>{v === 'released' ? 'Refund to the buyer' : 'Keep (forfeit)'}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+      </Sheet>
+
+      {/* Reject a cancellation request */}
+      <ReasonSheet
+        visible={rejectModal}
+        title="Reject cancellation"
+        confirmLabel="Reject"
+        confirmVariant="primary"
+        onCancel={() => { if (!acting) setRejectModal(false); }}
+        onConfirm={(note: string) => decideCancel('rejected', note)}
+      />
 
       {/* Reservation details */}
       <Sheet visible={resModal} busy={acting} title="Edit reservation" onClose={() => setResModal(false)}

@@ -11,7 +11,10 @@ router.get("/", requireCompanyPermission("sale-commissions", "view", "propertySa
 // Must come before "/:id" — otherwise Express would treat "payouts" as an :id.
 router.get("/payouts", requireCompanyPermission("sale-commissions", "view", "propertySale"), listCommissionPayoutEvents);
 router.get("/:id", requireCompanyPermission("sale-commissions", "view", "propertySale"), getCommission);
-router.patch("/:id/status", requireCompanyPermission("sale-commissions", "process", "propertySale"), updateCommissionStatus);
+// Approve / cancel need the "approve" right; paying out and reversing a payout need "payout".
+// Both follow "process" until an admin sets them (utils/permissionControl.js).
+const commissionStatusRight = (req) => (["paid", "reversed"].includes(req.body?.status) ? "payout" : "approve");
+router.patch("/:id/status", requireCompanyPermission("sale-commissions", commissionStatusRight, "propertySale"), updateCommissionStatus);
 router.patch("/:id/wht", requireCompanyPermission("sale-commissions", "process", "propertySale"), changeCommissionWht);
 router.patch("/:id/recalculate", requireCompanyPermission("sale-commissions", "process", "propertySale"), recalculateCommissionRate);
 router.patch("/:id/release-schedule", requireCompanyPermission("sale-commissions", "process", "propertySale"), updateCommissionReleaseScheduleOverride);

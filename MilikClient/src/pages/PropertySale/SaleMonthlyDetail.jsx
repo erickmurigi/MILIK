@@ -13,6 +13,8 @@ import { useTerms } from "../../hooks/useTerm";
 import { printTabularList } from "../../utils/printKit";
 import { POPUP_BLOCKED, exportToExcel, money } from "./salePrint";
 import SaleExportButton from "./SaleExportButton";
+import SaleProjectFilter from "./SaleProjectFilter";
+import { projectParam } from "../../services/propertySaleApi";
 const fmtLabel = (s) => (s || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 const METHOD_BADGE = {
@@ -63,12 +65,13 @@ const SaleMonthlyDetail = () => {
   const biz = currentCompany?._id;
 
   const [activeTab, setActiveTab] = useTabState(`${location.pathname}:activeTab`, "payments");
+  const [projectFilter, setProjectFilter] = useTabState("/sale/reports:project", "");
 
   const monthName = SALE_MONTHS[Number(month) - 1] || "—";
 
   const { data, isPending: loading, error } = useQuery({
-    queryKey: ["sale-report-monthly", biz, year, month],
-    queryFn:  () => saleApi.getMonthlyDetail({ business: biz, year, month }),
+    queryKey: ["sale-report-monthly", biz, year, month, projectFilter],
+    queryFn:  () => saleApi.getMonthlyDetail({ business: biz, year, month, ...projectParam(projectFilter) }),
     enabled:  !!biz && !!year && !!month,
     staleTime: 60_000,
   });
@@ -220,6 +223,7 @@ const SaleMonthlyDetail = () => {
       subtitle={loading ? "Loading..." : `${summary.payments ?? 0} payment(s) · ${summary.deals ?? 0} deal(s) · ${fmtKES(summary.totalRevenue || 0)} revenue`}
       action={
         <div className="flex items-center gap-1.5">
+          <SaleProjectFilter value={projectFilter} onChange={setProjectFilter} />
           <button
             onClick={printReport}
             className="flex h-7 items-center gap-1.5 border border-[#B7C9C0] bg-white px-3 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]"

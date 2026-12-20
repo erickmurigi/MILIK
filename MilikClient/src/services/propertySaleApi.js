@@ -6,10 +6,15 @@ const unwrapPage = (response) => {
   return d && typeof d.total === "number" ? d : { data: Array.isArray(d) ? d : [], total: Array.isArray(d) ? d.length : 0, page: 1, pages: 1 };
 };
 
+// Report filter: the project picker's comma-separated id list as the reports' ?projectId= param
+export const projectParam = (value) => (value ? { projectId: value } : {});
+
 export const saleApi = {
   // Listings
   listListings: async (params = {}) => unwrapPage(await adminRequests.get("/sale/listings", { params })),
   getListing: async (id, params = {}) => unwrap(await adminRequests.get(`/sale/listings/${id}`, { params })),
+  // -> { data: [{ at, by, what, from, to, reason, bulk }] } newest first
+  getListingPriceHistory: async (id) => (await adminRequests.get(`/sale/listings/${id}/price-history`))?.data,
   createListing: async (payload) => unwrap(await adminRequests.post("/sale/listings", payload)),
   updateListing: async (id, payload) => unwrap(await adminRequests.put(`/sale/listings/${id}`, payload)),
   updateListingStatus: async (id, status) => unwrap(await adminRequests.patch(`/sale/listings/${id}/status`, { status })),
@@ -48,6 +53,8 @@ export const saleApi = {
   // Buyers
   listBuyers: async (params = {}) => unwrapPage(await adminRequests.get("/sale/buyers", { params })),
   getBuyer: async (id, params = {}) => unwrap(await adminRequests.get(`/sale/buyers/${id}`, { params })),
+  // -> { data: [{ at, by, from, to, reason, stage: "lead"|"customer", how }] } newest first
+  getBuyerAgentHistory: async (id) => (await adminRequests.get(`/sale/buyers/${id}/agent-history`))?.data,
   createBuyer: async (payload) => unwrap(await adminRequests.post("/sale/buyers", payload)),
   updateBuyer: async (id, payload) => unwrap(await adminRequests.put(`/sale/buyers/${id}`, payload)),
   deleteBuyer: async (id) => unwrap(await adminRequests.delete(`/sale/buyers/${id}`)),
@@ -144,6 +151,8 @@ export const saleApi = {
   updateOffer: async (id, payload) => unwrap(await adminRequests.put(`/sale/offers/${id}`, payload)),
   updateOfferStatus: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/status`, payload)),
   releaseOfferReservation: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/reservation`, payload)),
+  requestOfferCancellation: async (id, payload) => unwrap(await adminRequests.post(`/sale/offers/${id}/cancellation-request`, payload)),
+  decideOfferCancellation: async (id, payload) => unwrap(await adminRequests.post(`/sale/offers/${id}/cancellation-decision`, payload)),
   updateOfferReservationDetails: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/reservation-details`, payload)),
   // payload: { reason } — clears the discount-approval gate so the offer can then be accepted
   approveOfferDiscount: async (id, payload) => unwrap(await adminRequests.patch(`/sale/offers/${id}/approve-discount`, payload)),
@@ -153,6 +162,19 @@ export const saleApi = {
   listDeals: async (params = {}) => unwrapPage(await adminRequests.get("/sale/deals", { params })),
   getDeal: async (id, params = {}) => unwrap(await adminRequests.get(`/sale/deals/${id}`, { params })),
   createDeal: async (payload) => unwrap(await adminRequests.post("/sale/deals", payload)),
+  // Take-on of sales made before Milik: a check run (nothing saved) over every row, or the import itself
+  // in batches of 50 (each row writes several records). -> { successful, failed, totals }
+  checkTakeOn: async (rows) => (await adminRequests.post("/sale/deals/take-on", rows, { params: { dryRun: 1 }, timeout: 120000 }))?.data,
+  importTakeOn: async (rows) => {
+    const out = { successful: [], failed: [], totals: { sales: 0, agreedPrice: 0, paid: 0, balance: 0, newBuyers: 0 } };
+    for (let i = 0; i < rows.length; i += 50) {
+      const res = (await adminRequests.post("/sale/deals/take-on", rows.slice(i, i + 50), { timeout: 120000 }))?.data || {};
+      out.successful.push(...(res.successful || []));
+      out.failed.push(...(res.failed || []));
+      Object.keys(out.totals).forEach((k) => { out.totals[k] = Math.round((out.totals[k] + Number(res.totals?.[k] || 0)) * 100) / 100; });
+    }
+    return out;
+  },
   createDealFromOffer: async (offerId, payload) => unwrap(await adminRequests.post(`/sale/deals/from-offer/${offerId}`, payload)),
   updateDeal: async (id, payload) => unwrap(await adminRequests.put(`/sale/deals/${id}`, payload)),
   closeDeal: async (id, payload = {}) => unwrap(await adminRequests.patch(`/sale/deals/${id}/close`, payload)),
@@ -192,6 +214,7 @@ export const saleApi = {
   listDealInvoices: async (dealId) => unwrapPage(await adminRequests.get("/sale/invoices", { params: { deal: dealId, limit: 200 } })).data,
   getInvoice: async (id) => unwrap(await adminRequests.get(`/sale/invoices/${id}`)),
   createInvoice: async (payload) => unwrap(await adminRequests.post("/sale/invoices", payload)),
+  voidInvoice: async (id, reason) => unwrap(await adminRequests.post(`/sale/invoices/${id}/void`, { reason })),
 
   // Commissions
   listCommissions: async (params = {}) => unwrapPage(await adminRequests.get("/sale/commissions", { params })),

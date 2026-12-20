@@ -44,6 +44,9 @@ const saleDealSchema = new mongoose.Schema(
       at:      { type: Date, default: null },
     },
     stampDutyAmount: { type: Number, default: 0 },
+    // A sale made before the company started using Milik, brought in by the take-on import
+    // (services/takeOnImport.js): no commissions were created and its pre-go-live payments never touch the books.
+    isTakeOn: { type: Boolean, default: false },
     notes: { type: String, trim: true, default: "" },
     // Company-defined obligations beyond the purchase price (agreedPrice) — see
     // services/chargeTypes.js and SaleSettings.saleChargeTypes. Each row keeps a stable _id so

@@ -106,6 +106,14 @@ const saleSettingsSchema = new mongoose.Schema(
     // needs approval until the company explicitly raises this — safe-by-default, same idiom as
     // this module's other financial ceilings (see WHT_MAX_RATE).
     maxUnapprovedDiscountPercent: { type: Number, min: 0, max: 100, default: 0 },
+    // Days a reservation runs when an offer is accepted without its own expiry date. 0 = no default.
+    reservationDays: { type: Number, min: 0, max: 365, default: 0 },
+    // Daily job (services/offerExpiryService.js): accepted offers past their reservation expiry, and
+    // pending offers past their valid-until date, become "expired" and the unit is freed. Off by default so
+    // switching it on is a deliberate choice: old reservations with past dates would otherwise lapse at once.
+    autoExpireOffers: { type: Boolean, default: false },
+    // Default days between a sale invoice's issue date and its due date (when no instalment sets it).
+    invoiceDueDays: { type: Number, min: 0, max: 365, default: 14 },
     commissionDefaults: {
       rate:           { type: Number, default: 3,           min: 0 },
       commissionType: { type: String, enum: ["percentage", "flat"], default: "percentage" },

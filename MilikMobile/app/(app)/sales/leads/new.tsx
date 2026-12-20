@@ -54,24 +54,37 @@ export default function NewLeadScreen() {
     const max = budgetMax ? parseFloat(budgetMax) : 0;
     if (min && max && min > max) { milikAlert('Check the budget', 'The minimum budget is more than the maximum.'); return; }
 
-    savingRef.current = true; setSaving(true);
-    try {
-      await api.post('/sale/leads', {
-        fullName:  name,
-        phone:     phone.trim(),
-        email:     email.trim(),
-        source:    sourceValue,
-        status:    startStatus,
-        assignedAgent:    agentId || undefined,
-        nextFollowUpDate: followUp || undefined,
-        budgetMin: min || undefined,
-        budgetMax: max || undefined,
-        notes:     notes.trim() || undefined,
-      });
-      router.back();
-    } catch (err) {
-      milikAlert('Not saved', saleError(err, `Failed to create the ${T.saleLead.toLowerCase()}.`));
-    } finally { savingRef.current = false; setSaving(false); }
+    const body = {
+      fullName:  name,
+      phone:     phone.trim(),
+      email:     email.trim(),
+      source:    sourceValue,
+      status:    startStatus,
+      assignedAgent:    agentId || undefined,
+      nextFollowUpDate: followUp || undefined,
+      budgetMin: min || undefined,
+      budgetMax: max || undefined,
+      notes:     notes.trim() || undefined,
+    };
+    const save = async (allowDuplicate = false) => {
+      savingRef.current = true; setSaving(true);
+      try {
+        await api.post('/sale/leads', allowDuplicate ? { ...body, allowDuplicate: true } : body);
+        router.back();
+      } catch (err: any) {
+        const data = err?.response?.data;
+        // Same phone as an existing customer: the user decides whether this is someone new
+        if (err?.response?.status === 409 && data?.code === 'DUPLICATE_PHONE') {
+          milikAlert('Possible duplicate customer', `${data.message} Save this one anyway?`, [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Save anyway', onPress: () => { void save(true); } },
+          ]);
+        } else {
+          milikAlert('Not saved', saleError(err, `Failed to create the ${T.saleLead.toLowerCase()}.`));
+        }
+      } finally { savingRef.current = false; setSaving(false); }
+    };
+    await save();
   };
 
   return (

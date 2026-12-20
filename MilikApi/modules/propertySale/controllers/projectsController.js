@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { createError } from "../../../utils/error.js";
-import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { logAuditEvent, logAuditEvents } from "../../../utils/auditLogger.js";
 import SaleProject, { PROJECT_STATUSES } from "../models/SaleProject.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleDeal from "../models/SaleDeal.js";
@@ -721,8 +721,24 @@ export const updateUnitPrices = async (req, res, next) => {
     const newPrice = { $max: [0, { $round: [raw, 2] }] };
     const filter = { business, project: project._id, status: "available", $expr: { $ne: [current, newPrice] } };
     if (block) filter.block = String(block);
+    // the units' prices before and after, so each unit's own price history shows this change
+    const before = await SaleListing.find(filter).select("_id listingNumber askingPrice").lean();
     const result = await SaleListing.updateMany(filter, [{ $set: { askingPrice: newPrice, updatedBy: { $literal: currentUserId(req) } } }]);
     const updated = result.modifiedCount;
+    if (updated > 0 && before.length) {
+      const after = new Map((await SaleListing.find({ business, _id: { $in: before.map((u) => u._id) } }).select("askingPrice").lean())
+        .map((u) => [String(u._id), u.askingPrice]));
+      await logAuditEvents({
+        req, company: business, category: "propertySale",
+        entries: before.filter((u) => after.has(String(u._id)) && after.get(String(u._id)) !== u.askingPrice).map((u) => ({
+          action: "propertySale.listings.update_price",
+          targetType: "SaleListing", targetId: u._id, targetName: u.listingNumber,
+          message: `Changed standard selling price for ${u.listingNumber} (bulk reprice of ${project.name})`,
+          changes: [{ field: "askingPrice", from: u.askingPrice, to: after.get(String(u._id)) }],
+          metadata: { bulk: true, mode, value: amount },
+        })),
+      });
+    }
 
     // updateMany bypasses Mongoose hooks/middleware entirely, so this is logged explicitly here —
     // one summary event per batch (not one per listing) to keep the audit trail readable.

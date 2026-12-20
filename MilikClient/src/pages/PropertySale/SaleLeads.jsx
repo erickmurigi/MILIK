@@ -13,6 +13,7 @@ import PaginationBar from "../../components/PaginationBar";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import SaleImportButton from "./SaleImportButton";
 import { useConfirm } from "../../context/ConfirmContext";
+import { saveWithDuplicateCheck } from "./saveWithDuplicateCheck";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
@@ -527,8 +528,8 @@ export default function SaleLeads() {
       if (editingId) {
         const updated = await saleApi.updateLead(editingId, payload);
         if (selected?._id === editingId) setSelected(updated);
-      } else {
-        await saleApi.createLead(payload);
+      } else if (!(await saveWithDuplicateCheck(saleApi.createLead, payload, confirm))) {
+        return;
       }
       invalidate(editingId);
       setLeadModal(null);

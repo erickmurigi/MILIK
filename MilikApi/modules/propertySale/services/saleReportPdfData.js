@@ -16,15 +16,12 @@ import SaleProject from "../models/SaleProject.js";
 import SaleAgent from "../models/SaleAgent.js";
 import { formatMoney } from "../../../utils/printKitCore.js";
 import {
-  BUCKETS, OPEN_INSTALLMENT, cents, money, asOfDate, buildDealFilter, loadNames, dealLabels, paidByDeal, bucketExpr,
+  BUCKETS, cents, money, asOfDate, buildDealFilter, buildReceivables, loadNames, dealLabels, paidByDeal,
 } from "../controllers/collectionsReportsController.js";
 import { populateCommission } from "../controllers/commissionsController.js";
-import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
 import { escapeRegex } from "../services/businessScope.js";
 import { phoneSearchRegex } from "../../../utils/listSearch.js";
-import mongoose from "mongoose";
 
-const oid = (v) => new mongoose.Types.ObjectId(String(v));
 const kes = (v) => formatMoney(v);
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—");
 const fmtLabel = (s) => String(s || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
@@ -44,7 +41,6 @@ export const assertWithinCap = (count, label) => {
 };
 
 const AGING_LABEL = { notDue: "Not yet due", d1_30: "1–30 days late", d31_60: "31–60 days", d61_90: "61–90 days", d90plus: "Over 90 days" };
-const DAY_MS = 86_400_000;
 
 // No server-side equivalent exists to the frontend's useTerms() (per-company customizable wording,
 // e.g. "Deal" -> "Transaction") — that's resolved client-side from Redux only, nothing the backend
@@ -65,61 +61,38 @@ const describeFilters = async (business, req) => {
 // ── Receivables Aging ─────────────────────────────────────────────────────────────────────────────
 const receivablesReport = async (business, req) => {
   const asOf = asOfDate(req);
-  const dealFilter = await buildDealFilter(req, business, { statuses: ["active", "closed"] });
-  dealFilter.collectionMode = { $ne: "deposit_only" }; // same rule as the on-screen receivables report
-  assertWithinCap(await SaleDeal.countDocuments(dealFilter), "Receivables Aging");
-  const deals = await SaleDeal.find(dealFilter)
-    .select("dealNumber buyer listing agent agreedPrice dealDate status").lean();
-  const dealIds = deals.map((d) => d._id);
-
-  const [paid, scheduled] = await Promise.all([
-    paidByDeal(business, dealIds),
-    dealIds.length
-      ? SalePaymentSchedule.aggregate([
-          { $match: { business: oid(business), deal: { $in: dealIds }, status: { $in: OPEN_INSTALLMENT } } },
-          { $group: { _id: { deal: "$deal", bucket: bucketExpr(asOf) }, amount: { $sum: { $max: [{ $subtract: ["$expectedAmount", { $ifNull: ["$amountPaid", 0] }] }, 0] } }, oldest: { $min: "$dueDate" } } },
-        ])
-      : [],
-  ]);
-  const perDeal = new Map();
-  for (const r of scheduled) {
-    const key = String(r._id.deal);
-    const entry = perDeal.get(key) || { buckets: {}, oldest: null };
-    entry.buckets[r._id.bucket] = (entry.buckets[r._id.bucket] || 0) + cents(r.amount);
-    if (r._id.bucket !== "notDue" && (!entry.oldest || r.oldest < entry.oldest)) entry.oldest = r.oldest;
-    perDeal.set(key, entry);
-  }
-
-  const totalsC = { balance: 0, ...Object.fromEntries(BUCKETS.map((b) => [b, 0])) };
-  const dealRows = [];
-  for (const deal of deals) {
-    const balanceC = cents(deal.agreedPrice) - cents(paid.get(String(deal._id)));
-    if (balanceC <= 0) continue;
-    const entry = perDeal.get(String(deal._id)) || { buckets: {}, oldest: null };
-    dealRows.push({ _deal: deal, balance: money(balanceC), oldestDue: entry.oldest,
-      daysLate: entry.oldest ? Math.max(Math.floor((asOf - entry.oldest) / DAY_MS), 0) : 0,
-      ...Object.fromEntries(BUCKETS.map((b) => [b, money(entry.buckets[b] || 0)])) });
-    totalsC.balance += balanceC;
-    for (const b of BUCKETS) totalsC[b] += entry.buckets[b] || 0;
-  }
+  // the same aging the on-screen report shows (price + extra charges)
+  const { rows: dealRows, totalsC } = await buildReceivables(req, business, asOf, { maxDeals: MAX_REPORT_ROWS });
   dealRows.sort((a, b) => b.balance - a.balance);
   const names = await loadNames(business, dealRows.map((r) => r._deal));
   const rows = dealRows.map((r) => ({ ...dealLabels(r._deal, names), ...r }));
+  const hasCharges = totalsC.chargesBalance > 0;
 
   return {
     subtitle: [`As of ${fmtDate(asOf)}`, await describeFilters(business, req)].filter(Boolean).join(" · "),
-    summaryItems: [["Owed", kes(money(totalsC.balance))], ...BUCKETS.map((b) => [AGING_LABEL[b], kes(money(totalsC[b]))])],
+    summaryItems: [
+      ["Owed", kes(money(totalsC.balance))],
+      ...(hasCharges ? [["of which extra charges", kes(money(totalsC.chargesBalance))]] : []),
+      ...BUCKETS.map((b) => [AGING_LABEL[b], kes(money(totalsC[b]))]),
+      ["No due date", kes(money(totalsC.unscheduled))],
+    ],
     columns: [
       { label: LABEL.deal, value: (r) => r.dealNumber },
       { label: LABEL.buyer, value: (r) => r.buyerName },
       { label: `${LABEL.listing} · ${LABEL.project}`, value: (r) => [r.unit, r.project].filter(Boolean).join(" — ") },
       { label: LABEL.agent, value: (r) => r.agentName },
       { label: "Balance", align: "right", value: (r) => kes(r.balance) },
+      ...(hasCharges ? [{ label: "Charges", align: "right", value: (r) => (r.chargesBalance ? kes(r.chargesBalance) : "—") }] : []),
       ...BUCKETS.map((b) => ({ label: AGING_LABEL[b], align: "right", value: (r) => (r[b] ? kes(r[b]) : "—") })),
-      { label: "Oldest Late", align: "right", value: (r) => (r.daysLate ? `${r.daysLate} d` : "—") },
+      { label: "No Due Date", align: "right", value: (r) => (r.unscheduled ? kes(r.unscheduled) : "—") },
+      { label: "Oldest Late", align: "right", value: (r) => (r.daysLate ? `${r.daysLate}${r.oldestDue ? "" : "+"} d` : "—") },
     ],
     rows,
-    totalsRow: ["TOTAL", "", "", "", kes(money(totalsC.balance)), ...BUCKETS.map((b) => kes(money(totalsC[b]))), ""],
+    totalsRow: [
+      "TOTAL", "", "", "", kes(money(totalsC.balance)),
+      ...(hasCharges ? [kes(money(totalsC.chargesBalance))] : []),
+      ...BUCKETS.map((b) => kes(money(totalsC[b]))), kes(money(totalsC.unscheduled)), "",
+    ],
   };
 };
 

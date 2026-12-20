@@ -11,6 +11,7 @@ import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js"
 import SaleListing from "../models/SaleListing.js";
 import { resolveActiveBusinessId } from "../services/businessScope.js";
 import { createError } from "../../../utils/error.js";
+import { getListingPriceHistory } from "../controllers/recordHistoryController.js";
 
 const router = express.Router();
 
@@ -32,6 +33,7 @@ const noScopedAgent = blockScopedAgent("Sales agents can't do this to listings â
 
 router.use(verifyUser, requireCompanyModule("propertySale"), attachAgentScope, attachAdvocateScope);
 router.get("/",    requireCompanyPermission("sale-listings", "view",   "propertySale"), listListings);
+router.get("/:id/price-history", requireCompanyPermission("sale-listings", "view", "propertySale"), getListingPriceHistory);
 router.get("/:id", requireCompanyPermission("sale-listings", "view",   "propertySale"), getListing);
 router.post("/",      requireCompanyPermission("sale-listings", "create", "propertySale"), createListing);
 router.post("/bulk", requireCompanyPermission("sale-listings", "create", "propertySale"), noScopedAgent, bulkImportListings);

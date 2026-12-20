@@ -7,6 +7,7 @@ import { fmtDate } from "../../utils/dates";
 import { printDocument } from "../../utils/printKit";
 import { toast } from "react-toastify";
 import { POPUP_BLOCKED, money } from "./salePrint";
+import { INVOICE_STATUS } from "./saleInvoiceStatus";
 
 const kes = (n) => `KES ${money(n)}`;
 
@@ -14,13 +15,19 @@ export const printInvoice = (company, invoice, T, win = null) => {
   const deal = invoice.deal || {};
   const buyer = deal.buyer || {};
   const listing = deal.listing || {};
+  const status = INVOICE_STATUS[invoice.paymentStatus] || { label: "Issued", tone: "info" };
   const printed = printDocument({
     win,
     company,
     docType: "Invoice",
     docNumber: invoice.invoiceNumber || "",
-    status: { label: "Issued", tone: "info" },
-    meta: [["Date", fmtDate(invoice.issueDate || invoice.createdAt)], [`${T.saleDeal} No.`, deal.dealNumber || ""]],
+    status: { label: status.label, tone: status.tone },
+    watermark: invoice.paymentStatus === "void" ? "VOID" : invoice.paymentStatus === "paid" ? "PAID" : undefined,
+    meta: [
+      ["Date", fmtDate(invoice.issueDate || invoice.createdAt)],
+      ...(invoice.dueDate ? [["Due Date", fmtDate(invoice.dueDate)]] : []),
+      [`${T.saleDeal} No.`, deal.dealNumber || ""],
+    ],
     parties: [
       { heading: "Billed to", name: buyer.fullName || "—", lines: [buyer.buyerNumber ? `Ref: ${buyer.buyerNumber}` : "", buyer.phone, buyer.email] },
       { heading: "Property", name: listing.title || listing.listingNumber || "—", lines: [listing.listingNumber && listing.title ? listing.listingNumber : "", [listing.location, listing.town].filter(Boolean).join(", ")] },
@@ -32,7 +39,13 @@ export const printInvoice = (company, invoice, T, win = null) => {
       ],
       rows: invoice.lines || [],
     },
-    totals: [{ label: "Total Payable", value: kes(invoice.totalAmount), hero: true }],
+    totals: invoice.paidAmount > 0 && invoice.paymentStatus !== "void"
+      ? [
+          { label: "Invoice Total", value: kes(invoice.totalAmount) },
+          { label: "Paid to Date", value: kes(invoice.paidAmount) },
+          { label: "Balance Due", value: kes(invoice.balance), hero: true },
+        ]
+      : [{ label: "Total Payable", value: kes(invoice.totalAmount), hero: true }],
     amountWords: { amount: invoice.totalAmount, currency: "KES" },
     signatures: [{ label: "Authorised signature", name: company?.companyName || company?.name || "" }],
     stamp: true,

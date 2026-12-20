@@ -144,6 +144,12 @@ export const createActivity = async (req, res, next) => {
     const label = actorLabel(req, userId);
     const activityNumber = await generateSequentialNumber(SaleActivity, business, "ACT");
 
+    // An activity logged on a lead that has already become a buyer also belongs on the buyer's record.
+    if (body.relatedLead && !body.relatedBuyer) {
+      const lead = await SaleLead.findOne({ _id: body.relatedLead, business }).select("convertedBuyer").lean();
+      if (lead?.convertedBuyer) body.relatedBuyer = lead.convertedBuyer;
+    }
+
     const activity = await SaleActivity.create({
       ...body,
       business,

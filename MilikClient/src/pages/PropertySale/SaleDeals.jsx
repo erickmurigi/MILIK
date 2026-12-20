@@ -4,8 +4,9 @@ import { useSelector } from "react-redux";
 import { Link, useLocation } from "react-router-dom";
 import {
   FaBalanceScale, FaBan, FaBuilding, FaCalendarAlt, FaCheck, FaCheckDouble, FaCoins, FaEdit, FaEllipsisV, FaEnvelope, FaEye, FaFileAlt, FaFileContract, FaFileInvoiceDollar, FaLink, FaMoneyBillWave,
-  FaPaperclip, FaPlus, FaPrint, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTrash, FaUpload,
+  FaFileImport, FaPaperclip, FaPlus, FaPrint, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTrash, FaUpload,
 } from "react-icons/fa";
+import SaleTakeOnImport from "./SaleTakeOnImport";
 import CwSmsModal from "../CarWash/CwSmsModal";
 import SaleEmailModal from "./SaleEmailModal";
 import { toast } from "react-toastify";
@@ -25,6 +26,8 @@ import { printPaymentReceiptById } from "./SalePaymentReceipt";
 import { printDealSummaryById } from "./SaleDealSummary";
 import { printDealStatementById } from "./SaleDealStatement";
 import { printInvoice, printInvoiceById } from "./SaleInvoicePrint";
+import { NewInvoiceModal, InvoiceStatusBadge } from "./SaleInvoiceModals";
+import { invoiceTypeLabel } from "./saleInvoiceStatus";
 import { printLegalDocument } from "../../utils/legalDocKit";
 import { SALE_AGREEMENT_DEFAULTS, fillSaleAgreementPlaceholders, splitOnPaymentSchedule } from "../../utils/saleAgreementTemplate";
 import { useTerms } from "../../hooks/useTerm";
@@ -478,6 +481,7 @@ function LegalStatusModal({ deal, saving, onClose, onSubmit }) {
     documentReference: deal.legalStatus?.documentReference || "",
     lawFirm: deal.legalStatus?.lawFirm || "",
   });
+  const signing = form.status === "signed_confirmed";
   return (
     <Modal
       title={`Legal Status — ${deal.dealNumber}`}
@@ -498,13 +502,16 @@ function LegalStatusModal({ deal, saving, onClose, onSubmit }) {
         </p>
         <AppSelect label="Status" value={form.status} onChange={(v) => setForm((f) => ({ ...f, status: v ?? "not_prepared" }))} options={LEGAL_STATUSES} size="sm" />
         <div>
-          <label className={labelClass}>Document Reference</label>
-          <input type="text" value={form.documentReference} onChange={(e) => setForm((f) => ({ ...f, documentReference: e.target.value }))} className={inputClass} placeholder="e.g. agreement file / registry ref" />
+          <label className={labelClass}>{signing ? "Lawyer's confirmation reference *" : "Document Reference"}</label>
+          <input type="text" value={form.documentReference} onChange={(e) => setForm((f) => ({ ...f, documentReference: e.target.value }))} className={inputClass} placeholder={signing ? "Reference on the lawyer's confirmation letter or email" : "e.g. agreement file / registry ref"} />
         </div>
         <div>
-          <label className={labelClass}>Law Firm</label>
+          <label className={labelClass}>{signing && !deal.advocate ? "Law Firm *" : "Law Firm"}</label>
           <input type="text" value={form.lawFirm} onChange={(e) => setForm((f) => ({ ...f, lawFirm: e.target.value }))} className={inputClass} placeholder="Responsible law firm" />
         </div>
+        {signing && !deal.documents?.length && (
+          <p className="border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">Upload the signed sale agreement to this sale first.</p>
+        )}
       </div>
     </Modal>
   );
@@ -1009,6 +1016,7 @@ const SaleDeals = () => {
   const liveDepositOnly = isDepositOnly(liveSelected);
 
   const [showDocUpload, setShowDocUpload] = useState(false);
+  const [showTakeOn, setShowTakeOn] = useState(false);
   useEffect(() => { setShowDocUpload(false); }, [liveSelected?._id]);
 
   const invalidate = useCallback(() => Promise.all([
@@ -1284,20 +1292,12 @@ const SaleDeals = () => {
     }
   };
 
-  const [creatingInvoice, setCreatingInvoice] = useState(false);
-  const handleCreateInvoice = async (deal) => {
-    if (!deal) return;
-    setCreatingInvoice(true);
-    try {
-      const invoice = await saleApi.createInvoice({ deal: deal._id });
-      invalidateDeal(deal._id);
-      toast.success("Invoice generated");
-      printSaleDocument((win) => printInvoice(currentCompany, invoice, T, win));
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Failed to generate invoice");
-    } finally {
-      setCreatingInvoice(false);
-    }
+  const [newInvoiceDeal, setNewInvoiceDeal] = useState(null);
+  const handleInvoiceCreated = (invoice) => {
+    const dealId = newInvoiceDeal?._id;
+    setNewInvoiceDeal(null);
+    if (dealId) invalidateDeal(dealId);
+    printSaleDocument((win) => printInvoice(currentCompany, invoice, T, win));
   };
 
   const handleUpdateLegalStatus = async (form) => {
@@ -1598,6 +1598,9 @@ const SaleDeals = () => {
                 </div>
               )}
             </ListToolbar.Menu>
+            <ListToolbar.Button icon={FaFileImport} variant="outline" onClick={() => setShowTakeOn(true)}>
+              Existing Sales
+            </ListToolbar.Button>
             <ListToolbar.Button icon={FaPlus} onClick={openCreate}>
               New {T.saleDeal}
             </ListToolbar.Button>
@@ -1847,11 +1850,10 @@ const SaleDeals = () => {
                 {liveSelected.status === "active" && (
                   <button
                     type="button"
-                    disabled={creatingInvoice}
-                    onClick={() => handleCreateInvoice(liveSelected)}
+                    onClick={() => setNewInvoiceDeal(liveSelected)}
                     className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-50"
                   >
-                    <FaFileInvoiceDollar size={8} /> {creatingInvoice ? "Generating…" : "New Invoice"}
+                    <FaFileInvoiceDollar size={8} /> New Invoice
                   </button>
                 )}
               </div>
@@ -1866,9 +1868,10 @@ const SaleDeals = () => {
                   <div key={inv._id} className="flex items-center gap-2 px-4 py-2 hover:bg-[#EBF5EF]">
                     <div className="min-w-0 flex-1">
                       <span className="font-mono text-[10px] font-bold text-[#0B3B2E]">{inv.invoiceNumber}</span>
-                      <div className="text-[10px] text-slate-400 mt-0.5">{fmtDate(inv.issueDate || inv.createdAt)}</div>
+                      <div className="mt-0.5 truncate text-[10px] text-slate-400">{invoiceTypeLabel(inv)}{inv.dueDate ? ` · due ${fmtDate(inv.dueDate)}` : ` · ${fmtDate(inv.issueDate || inv.createdAt)}`}</div>
                     </div>
                     <div className="flex items-center gap-1 flex-shrink-0">
+                      <InvoiceStatusBadge invoice={inv} />
                       <span className="font-black text-xs text-slate-900">{fmtKES(inv.totalAmount)}</span>
                       <button
                         onClick={() => printSaleDocument((win) => printInvoiceById(inv._id, { company: currentCompany, T, win }))}
@@ -2162,6 +2165,22 @@ const SaleDeals = () => {
           )}
         </Modal>
       )}
+
+      {newInvoiceDeal && (
+        <NewInvoiceModal
+          deal={newInvoiceDeal}
+          schedule={String(newInvoiceDeal._id) === String(selected?._id) ? dealSchedule : []}
+          invoices={String(newInvoiceDeal._id) === String(selected?._id) ? dealInvoices : []}
+          onClose={() => setNewInvoiceDeal(null)}
+          onCreated={handleInvoiceCreated}
+        />
+      )}
+
+      <SaleTakeOnImport isOpen={showTakeOn} onClose={() => setShowTakeOn(false)} onDone={() => Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: ["sale-buyers", biz] }),
+        queryClient.invalidateQueries({ queryKey: ["sale-buyers-ref", biz] }),
+      ])} />
     </PropertySaleShell>
   );
 };

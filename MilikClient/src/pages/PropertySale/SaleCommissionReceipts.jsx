@@ -17,6 +17,8 @@ import { useTerms } from "../../hooks/useTerm";
 import { fmtDate } from "../../utils/dates";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
+import SaleExportButton from "./SaleExportButton";
+import { exportAfterFetch, fetchAllPages, money } from "./salePrint";
 
 // Agency commission on deposit-only deals is earned when the buyer's deposit completes and is then OWED
 // by the payer (the project's owner record — e.g. a programme like Boma Yangu). The payer settles later,
@@ -489,6 +491,30 @@ export default function SaleCommissionReceipts() {
     );
   }, [canProcess]);
 
+  const [exporting, setExporting] = useState(false);
+  const exportReceipts = async () => {
+    setExporting(true);
+    const filters = { business: biz, status, ...(ownerFilt && { owner: ownerFilt }), ...(onAccountOnly && { onAccount: "true" }) };
+    await exportAfterFetch(() => fetchAllPages(saleApi.listCommissionReceipts, filters), ({ rows: all }) => ({
+      filename: "commission-receipts",
+      columns: [
+        { label: "Receipt No.", value: (r) => r.receiptNumber },
+        { label: "Date", value: (r) => fmtDate(r.date) },
+        { label: "Payer", value: (r) => r.owner?.fullName || "—" },
+        { label: "Received (KES)", value: (r) => money(r.amountReceived) },
+        { label: "WHT (KES)", value: (r) => money(r.whtAmount) },
+        { label: "Gross (KES)", value: (r) => money(r.grossAmount) },
+        { label: "Matched (KES)", value: (r) => money(round2(Number(r.grossAmount || 0) - Number(r.unallocatedAmount || 0))) },
+        { label: "On Account (KES)", value: (r) => money(r.unallocatedAmount) },
+        { label: "Into", value: (r) => (r.cashbook ? `${r.cashbook.code ? `${r.cashbook.code} — ` : ""}${r.cashbook.name}` : "—") },
+        { label: "Reference", value: (r) => r.reference || "" },
+        { label: "Status", value: (r) => (r.status === "void" ? `Void: ${r.voidReason || ""}` : "Active") },
+      ],
+      rows: all,
+    }));
+    setExporting(false);
+  };
+
   const resetFilters = () => { setOwnerFilt(""); setStatus("active"); setOnAccountOnly(false); setPage(1); };
   const activeCount = [ownerFilt, status !== "active", onAccountOnly].filter(Boolean).length;
   const ft = "px-3 py-1.5 border-r border-slate-200 text-right font-mono tabular-nums";
@@ -505,6 +531,7 @@ export default function SaleCommissionReceipts() {
               <ListToolbar.Button variant="outline" onClick={refresh}>
                 <FaRedoAlt size={7} className={isFetching ? "animate-spin" : ""} /> Refresh
               </ListToolbar.Button>
+              <SaleExportButton onClick={exportReceipts} busy={exporting} disabled={isLoading || total === 0} />
               {canProcess && (
                 <ListToolbar.Button icon={FaPlus} onClick={() => setDialog({ kind: "record" })}>Record payment</ListToolbar.Button>
               )}

@@ -80,6 +80,19 @@ const offerTableCols = (T) => [
 // mid-negotiation would be worse than a stale date sitting unnoticed.
 const isOfferOverdue = (validityDate, status) => validityDate && !["accepted", "rejected", "expired", "withdrawn"].includes(status) && new Date(validityDate) < new Date();
 
+// Whole days until a reservation's expiry date (negative once it has passed), counted on calendar dates.
+const daysUntil = (date) => {
+  const d = String(date).slice(0, 10);
+  const today = new Date().toLocaleDateString("en-CA"); // yyyy-mm-dd, local
+  return Math.round((Date.parse(d) - Date.parse(today)) / 86_400_000);
+};
+const expiryTag = (date) => {
+  const n = daysUntil(date);
+  if (n < 0) return { text: "Expiry passed", cls: "border-rose-200 bg-rose-50 text-rose-700" };
+  if (n === 0) return { text: "Expires today", cls: "border-rose-200 bg-rose-50 text-rose-700" };
+  return { text: `Expires in ${n} d`, cls: n <= 3 ? "border-amber-200 bg-amber-50 text-amber-700" : "border-slate-200 bg-slate-50 text-slate-500" };
+};
+
 // Module scope so MilikTable's React.memo isn't defeated by a fresh function identity each parent render.
 const offerRowClassName = (o) => {
   const isCounterActive = o.status === "negotiating" && !!o.counterOfferAmount;
@@ -126,6 +139,19 @@ const offerRowRenderer = (T) => (o) => {
               ? `Reserved ${fmtKES(o.reservationAmount)}${o.reservationPaymentStatus === "paid" ? " ✓ Paid" : " · Pending"}`
               : o.reservationReleaseStatus}
           </span>
+        )}
+        {isAccepted && o.reservationExpiryDate && (() => {
+          const t = expiryTag(o.reservationExpiryDate);
+          return <span className={`ml-1 border px-1.5 py-0.5 text-[9px] font-bold uppercase ${t.cls}`} title={`Reserved until ${new Date(o.reservationExpiryDate).toLocaleDateString("en-KE")}`}>{t.text}</span>;
+        })()}
+        {o.status === "expired" && o.reservationAmount > 0 && o.reservationReleaseStatus === "held" && (
+          <span className="ml-1 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-700"
+            title={`${o.expiredAutomaticallyAt ? "Expired automatically. " : ""}Use Release or Forfeit to settle the ${fmtKES(o.reservationAmount)} fee`}>
+            Fee held · decide
+          </span>
+        )}
+        {o.cancellationRequest?.decision === "pending" && (
+          <span className="ml-1 border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-rose-700" title={o.cancellationRequest.reason}>Cancellation pending</span>
         )}
       </td>
     </>
@@ -415,6 +441,70 @@ function OfferStatusModal({ offer, saving, saleSettings, onClose, onSubmit, onAp
 // payment status, expiry, amount, and special conditions. The status-update modal above can only set
 // these at the moment of accepting (status has no "accepted"→"accepted" transition), so without this,
 // a reservation payment arriving later, or an expiry/condition needing amendment, had no way in.
+// Cancelling a reservation: sales staff request it with a reason; a manager (a different person)
+// approves or rejects. Only an approval withdraws the offer and frees the unit.
+function CancellationModal({ offer, mode, saving, onClose, onSubmit }) {
+  const feeHeld = offer.reservationAmount > 0 && offer.reservationReleaseStatus === "held";
+  const req = offer.cancellationRequest || {};
+  const [form, setForm] = useState({ reason: "", feeOutcome: "", note: "" });
+  const reviewing = mode === "review";
+  const field = "w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#0B3B2E] focus:outline-none";
+  return (
+    <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className="flex w-full max-w-md flex-col bg-white shadow-2xl sm:border sm:border-slate-200 max-h-[92dvh] rounded-t-2xl sm:rounded-none">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-800 px-4 py-3 text-white rounded-t-2xl sm:rounded-none">
+          <div>
+            <div className="text-sm font-extrabold uppercase tracking-wide">{reviewing ? "Review Cancellation" : "Cancel Reservation"}</div>
+            <div className="text-xs font-semibold text-white/70">{offer.offerNumber} — {offer.listing?.title || ""}</div>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 text-white/80 hover:bg-white/10"><FaTimes /></button>
+        </div>
+        <div className="grid gap-3 overflow-y-auto p-5 text-xs">
+          {reviewing ? (
+            <div className="border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+              <div className="font-semibold">Reason: {req.reason}</div>
+              {req.feeOutcome && <div>Reservation fee: {req.feeOutcome === "released" ? "refund to the buyer" : "kept (forfeited)"}</div>}
+              <div className="text-[11px] text-amber-700">Requested {req.requestedAt ? new Date(req.requestedAt).toLocaleString("en-KE") : ""}</div>
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500">A manager must approve before the reservation ends and the unit becomes available again.</p>
+          )}
+          {!reviewing && (
+            <div>
+              <label className="mb-0.5 block font-semibold text-slate-700">Reason *</label>
+              <textarea rows={2} value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))} className={field} placeholder="e.g. Buyer withdrew, financing declined" />
+            </div>
+          )}
+          {!reviewing && feeHeld && (
+            <div>
+              <label className="mb-0.5 block font-semibold text-slate-700">Reservation fee of {fmtKES(offer.reservationAmount)} *</label>
+              <AppSelect value={form.feeOutcome} onChange={(v) => setForm((f) => ({ ...f, feeOutcome: v ?? "" }))} size="md"
+                options={[{ value: "released", label: "Refund to the buyer" }, { value: "forfeited", label: "Keep (forfeit)" }]} placeholder="Choose…" />
+            </div>
+          )}
+          {reviewing && (
+            <div>
+              <label className="mb-0.5 block font-semibold text-slate-700">Note</label>
+              <textarea rows={2} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} className={field} placeholder="Optional" />
+            </div>
+          )}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-slate-200 px-4 py-3">
+          <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Close</button>
+          {reviewing ? (
+            <>
+              <button type="button" disabled={saving} onClick={() => onSubmit({ decision: "rejected", note: form.note })} className="border border-rose-200 bg-white px-4 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-60">Reject</button>
+              <button type="button" disabled={saving} onClick={() => onSubmit({ decision: "approved", note: form.note })} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">Approve &amp; release unit</button>
+            </>
+          ) : (
+            <button type="button" disabled={saving || !form.reason.trim() || (feeHeld && !form.feeOutcome)} onClick={() => onSubmit({ reason: form.reason, feeOutcome: form.feeOutcome })} className="bg-[#F85A00] px-4 py-1.5 text-xs font-black text-white hover:bg-[#d94f00] disabled:opacity-60">Request cancellation</button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ReservationDetailsModal({ offer, saving, onClose, onSubmit }) {
   const T = useTerms("saleOffer");
   const [form, setForm] = useState(() => ({
@@ -623,6 +713,25 @@ const SaleOffers = () => {
       invalidateWithListings();
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to update status");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const [showCancellation, setShowCancellation] = useState(null); // { offer, mode: "request" | "review" }
+  const handleCancellation = async (payload) => {
+    const { offer, mode } = showCancellation;
+    setSaving(true);
+    try {
+      if (mode === "review") await saleApi.decideOfferCancellation(offer._id, payload);
+      else await saleApi.requestOfferCancellation(offer._id, payload);
+      toast.success(mode === "review"
+        ? (payload.decision === "approved" ? "Reservation cancelled — unit released" : "Cancellation request rejected")
+        : "Cancellation requested — waiting for a manager's approval");
+      setShowCancellation(null);
+      invalidateWithListings();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to update the cancellation");
     } finally {
       setSaving(false);
     }
@@ -881,7 +990,8 @@ const SaleOffers = () => {
   const menuOffer      = selectedIds.size === 1 ? offers.find((o) => selectedIds.has(o._id)) : null;
   const menuHasOneSel  = !!menuOffer;
   const menuIsAccepted = menuOffer?.status === "accepted";
-  const menuCanRelease = menuIsAccepted && menuOffer?.reservationReleaseStatus === "held" && menuOffer?.reservationAmount > 0;
+  const menuCanRelease = ["accepted", "expired"].includes(menuOffer?.status) && menuOffer?.reservationReleaseStatus === "held" && menuOffer?.reservationAmount > 0;
+  const menuCancelPending = menuOffer?.cancellationRequest?.decision === "pending";
   const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuOffer); };
   usePruneSelection(offers, setSelectedIds);
   const { bulkBusy, runBulkAction } = useBulkAction();
@@ -1017,6 +1127,13 @@ const SaleOffers = () => {
                   Forfeit Reservation
                   {menuHasOneSel && !menuCanRelease && <span className="ml-auto text-[10px] text-slate-400">n/a</span>}
                 </ListToolbar.MenuItem>
+                <ListToolbar.MenuItem icon={FaBan} className="text-rose-600" disabled={!menuIsAccepted || menuCancelPending} onClick={closeMenuAnd((o) => setShowCancellation({ offer: o, mode: "request" }))}>
+                  Cancel Reservation
+                  {menuHasOneSel && menuCancelPending && <span className="ml-auto text-[10px] text-slate-400">pending</span>}
+                </ListToolbar.MenuItem>
+                <ListToolbar.MenuItem icon={FaCheck} disabled={!menuCancelPending} onClick={closeMenuAnd((o) => setShowCancellation({ offer: o, mode: "review" }))}>
+                  Review Cancellation
+                </ListToolbar.MenuItem>
                 <ListToolbar.MenuItem icon={FaHandshake} disabled={!menuIsAccepted} onClick={closeMenuAnd(setShowConvertDeal)}>
                   Convert to {T.saleDeal}
                   {menuHasOneSel && !menuIsAccepted && <span className="ml-auto text-[10px] text-slate-400">not accepted</span>}
@@ -1088,6 +1205,9 @@ const SaleOffers = () => {
       )}
 
       {/* Reservation Details Modal (accepted offers only) */}
+      {showCancellation && (
+        <CancellationModal offer={showCancellation.offer} mode={showCancellation.mode} saving={saving} onClose={() => setShowCancellation(null)} onSubmit={handleCancellation} />
+      )}
       {showReservation && (
         <ReservationDetailsModal offer={showReservation} saving={saving} onClose={() => setShowReservation(null)} onSubmit={handleUpdateReservation} />
       )}

@@ -8,8 +8,7 @@ import { useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  FaBuilding, FaChartLine, FaExclamationTriangle, FaHandshake, FaMoneyBillWave, FaRedoAlt, FaTag, FaUserFriends,
-} from "react-icons/fa";
+  FaBuilding, FaChartLine, FaExclamationTriangle, FaHandshake, FaMoneyBillWave, FaRedoAlt, FaTag, FaUserFriends, FaFileInvoice } from "react-icons/fa";
 import { saleApi } from "../../services/propertySaleApi";
 import PropertySaleShell from "./PropertySaleShell";
 import { useTerms } from "../../hooks/useTerm";
@@ -18,6 +17,8 @@ import AppSelect from "../../components/common/AppSelect";
 import DashboardCard, { DashboardStatCard, DashboardLinkButton } from "../../components/Dashboard/DashboardCard";
 import { MONTHS, fmtKES, fullKES, shortKES } from "../../components/Dashboard/dashboardUtils";
 import TargetBar from "./TargetBar";
+import SaleProjectFilter from "./SaleProjectFilter";
+import { projectParam } from "../../services/propertySaleApi";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 
 // Like with like: what the company expects to collect vs what it has. On deposit-only deals that is
@@ -81,17 +82,18 @@ const PropertySaleDashboard = () => {
   // null = the current year / month
   const [year, setYear] = useTabState("/sale/dashboard:year", null);
   const [pickedMonth, setMonth] = useTabState("/sale/dashboard:month", null);
+  const [projectFilter, setProjectFilter] = useTabState("/sale/dashboard:project", "");
 
   const overviewQ = useQuery({
-    queryKey: ["sale-overview", biz, year || "current"],
-    queryFn: () => saleApi.getSalesOverview(year ? { year } : {}),
+    queryKey: ["sale-overview", biz, year || "current", projectFilter],
+    queryFn: () => saleApi.getSalesOverview({ ...(year ? { year } : {}), ...projectParam(projectFilter) }),
     placeholderData: (prev) => prev,
     staleTime: 60_000,
     enabled: !!biz,
   });
   const { data: stats } = useQuery({
-    queryKey: ["sale-dashboard", biz],
-    queryFn: () => saleApi.getDashboardStats(),
+    queryKey: ["sale-dashboard", biz, projectFilter],
+    queryFn: () => saleApi.getDashboardStats(projectParam(projectFilter)),
     placeholderData: (prev) => prev,
     staleTime: 60_000,
     enabled: !!biz,
@@ -146,6 +148,7 @@ const PropertySaleDashboard = () => {
   const cards = [
     { label: `Available ${T.saleListings}`, value: v(inv.available?.count ?? 0), sub: loading ? "" : `${fmtKES(inv.available?.value)} stock value`, icon: FaBuilding, onClick: go("/sale/listings", `Available ${T.saleListings}`, { status: "available" }) },
     { label: `Active ${T.saleDeals}`, value: v(o?.deals?.active?.count ?? 0), sub: loading ? "" : `${fmtKES(o?.deals?.active?.value)} under contract`, icon: FaHandshake, onClick: go("/sale/deals", `Active ${T.saleDeals}`, { status: "active" }) },
+    { label: "Invoiced to date · all time", value: v(<Money value={money.invoiced} />), sub: loading ? "" : `${fmtKES(Math.max(0, (money.invoiced || 0) - (money.collected || 0)))} of it unpaid`, icon: FaFileInvoice, tone: "slate", onClick: go("/sale/schedule", "Instalments due to date", { dateTo: iso(new Date()) }) },
     { label: "Collected from buyers · all time", value: v(<Money value={money.collected} />), sub: loading ? "" : collectedPct === null ? "Nothing expected yet" : `${collectedPct.toFixed(0)}% of ${fmtKES(money.expected)} expected`, icon: FaMoneyBillWave, tone: "orange", onClick: go("/sale/payments", "Payments received", { status: "paid" }) },
     { label: "Owed by buyers · all time", value: v(<Money value={money.owed} />), sub: loading ? "" : money.overdueAmount > 0 ? `${fmtKES(money.overdueAmount)} overdue` : hasDepositOnly && money.depositsPending > 0 ? `${money.depositsPending} deposit(s) not yet confirmed` : "Nothing overdue", icon: FaExclamationTriangle, tone: money.overdueAmount > 0 ? "red" : "slate", onClick: go("/sale/schedule", "Instalments still owed", { status: "upcoming,overdue" }) },
     { label: "Commissions payable", value: v(<Money value={o?.commissions?.payable} />), sub: loading ? "" : `${fmtKES(o?.commissions?.paid)} paid out`, icon: FaChartLine, onClick: go("/sale/commissions", "Commissions payable", { status: "pending,approved" }) },
@@ -216,6 +219,7 @@ const PropertySaleDashboard = () => {
                       <span className="h-2 w-2" style={{ backgroundColor: s.color }} />{s.name}
                     </span>
                   ))}
+                  <SaleProjectFilter value={projectFilter} onChange={setProjectFilter} />
                   <AppSelect value={month} onChange={(val) => setMonth(Number(val))} options={MONTH_OPTIONS} compact />
                   <AppSelect value={o?.year} onChange={(val) => setYear(Number(val))} options={yearOptions} compact />
                   <button

@@ -26,7 +26,7 @@ import {
   ensureSettingsBillingPeriods,
 } from "../../services/billingPeriodService.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
-import { isDifferentApproverEnforced } from "../../utils/approvalControls.js";
+import { isDifferentApproverEnforced, differentApproverEnforcedByDocument, differentApproverSettingFor, documentTickFor, isApprovalDocumentKey, APPROVAL_DOCUMENTS } from "../../utils/approvalControls.js";
 import {
   clearReceiptPriorityRankCache,
   clearBillingPeriodsSettingsCache,
@@ -411,6 +411,9 @@ export const getCompanySettings = async (req, res, next) => {
     // Whether the maker-checker rule bites right now (setting ON and more than one active user) —
     // the browser uses it to disable Approve on documents the current user prepared.
     data.differentApproverEnforced = await isDifferentApproverEnforced(businessId, data.requireDifferentApprover);
+    // Per document: the saved choice (for the settings table) and whether it bites right now (for Approve buttons)
+    data.approvalDocuments = APPROVAL_DOCUMENTS.map(({ key, module, label, labels }) => ({ key, module, label, labels, differentApprover: documentTickFor(data, key) }));
+    data.differentApproverEnforcedFor = await differentApproverEnforcedByDocument(businessId, data);
     settingsCache.set(cacheKey, { data, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
     res.status(200).json(data);
   } catch (err) {
@@ -1518,6 +1521,22 @@ export const updateExpenseApprovalSettings = async (req, res, next) => {
       }
       settings.requireDifferentApprover = req.body.requireDifferentApprover;
     }
+    // Per-document choices: { journal_entry: true, commission_payout: false, ... }
+    const docChanges = [];
+    if (req.body?.differentApproverByDocument !== undefined) {
+      const incoming = req.body.differentApproverByDocument;
+      if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
+        return next(createError(400, "differentApproverByDocument must be an object of document: true/false."));
+      }
+      for (const [key, value] of Object.entries(incoming)) {
+        if (!isApprovalDocumentKey(key)) return next(createError(400, `Unknown approval document: ${key}`));
+        if (typeof value !== "boolean") return next(createError(400, `${key} must be true or false.`));
+        const before = documentTickFor(settings, key);
+        if (!settings.differentApproverByDocument) settings.differentApproverByDocument = new Map();
+        settings.differentApproverByDocument.set(key, value);
+        if (before !== value) docChanges.push({ key, from: before, to: value });
+      }
+    }
     const previousRequireJournalApproval = settings.requireJournalApproval === true;
     if (req.body?.requireJournalApproval !== undefined) {
       if (typeof req.body.requireJournalApproval !== "boolean") {
@@ -1548,6 +1567,23 @@ export const updateExpenseApprovalSettings = async (req, res, next) => {
       });
     }
 
+    if (docChanges.length) {
+      const labelOf = Object.fromEntries(APPROVAL_DOCUMENTS.map((d) => [d.key, d.label]));
+      await logAuditEvent({
+        req,
+        company: businessId,
+        action: "settings.approvals.update",
+        category: "settings",
+        severity: "critical",
+        targetType: "CompanySettings",
+        targetId: settings._id,
+        targetName: "Approval controls",
+        message: `Approver must be a different person: ${docChanges.map((c) => `${labelOf[c.key]} ${c.to ? "ON" : "OFF"}`).join(", ")}`,
+        changes: docChanges.map((c) => ({ field: `differentApprover.${c.key}`, from: c.from, to: c.to })),
+        metadata: { differentApproverByDocument: Object.fromEntries(docChanges.map((c) => [c.key, c.to])) },
+      });
+    }
+
     const requireJournalApproval = settings.requireJournalApproval === true;
     if (requireJournalApproval !== previousRequireJournalApproval) {
       await logAuditEvent({
@@ -1573,6 +1609,8 @@ export const updateExpenseApprovalSettings = async (req, res, next) => {
       requireJournalApproval,
       requireDifferentApprover,
       differentApproverEnforced: await isDifferentApproverEnforced(businessId, requireDifferentApprover),
+      approvalDocuments: APPROVAL_DOCUMENTS.map(({ key, module, label, labels }) => ({ key, module, label, labels, differentApprover: documentTickFor(settings, key) })),
+      differentApproverEnforcedFor: await differentApproverEnforcedByDocument(businessId, settings),
     });
   } catch (err) {
     next(err);

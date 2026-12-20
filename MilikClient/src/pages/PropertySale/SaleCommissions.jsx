@@ -23,6 +23,8 @@ import SaleExportButton from "./SaleExportButton";
 import { fmtDate } from "../../utils/dates";
 import MilikTable from "../../components/common/MilikTable";
 import TierListEditor from "./TierListEditor";
+import { hasCompanyPermission } from "../../utils/permissions";
+import { selectCurrentUser } from "../../redux/selectors";
 
 const STATUS_BADGE = {
   pending:   "border-amber-200 bg-amber-50 text-amber-700",
@@ -429,6 +431,10 @@ const SaleCommissions = () => {
   const queryClient    = useQueryClient();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
   const biz            = currentCompany?._id;
+  const currentUser    = useSelector(selectCurrentUser);
+  // Approving and paying are separate rights (each follows "process" until an admin sets it)
+  const canApprove = hasCompanyPermission(currentUser || {}, currentCompany, "sale-commissions", "approve", "propertySale");
+  const canPay     = hasCompanyPermission(currentUser || {}, currentCompany, "sale-commissions", "payout", "propertySale");
 
   // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
   useArrivalFilters("/sale/commissions", useLocation().state?.listFilters, (f) => ({ statusFilter: f.status || "", search: "", agentFilt: "", dealFilt: "", dateFrom: "", dateTo: "", page: 1 }));
@@ -695,7 +701,7 @@ const SaleCommissions = () => {
     const payBlocked = payableNow <= 0.01;
     return (
     <div className="inline-flex items-center gap-1">
-      {c.status === "pending" && (
+      {c.status === "pending" && canApprove && (
         approveBlocked ? (
           <span
             title={`Accrues automatically as the buyer pays — ${tp.releasedCount}/${tp.totalTiers} tiers released so far (${tp.pct}%). Approve unlocks as soon as the first tier fires.`}
@@ -709,7 +715,7 @@ const SaleCommissions = () => {
           </button>
         )
       )}
-      {c.status === "approved" && (
+      {c.status === "approved" && canPay && (
         payBlocked ? (
           <span
             title={tp ? `Awaiting the next tier — ${tp.pct}% released so far, and everything released has already been paid out.` : "Nothing left to pay out."}
@@ -723,12 +729,12 @@ const SaleCommissions = () => {
           </button>
         )
       )}
-      {c.status === "paid" && (
+      {c.status === "paid" && canPay && (
         <button type="button" onClick={() => handleReverse(c)} disabled={actionKey === `${c._id}:reverse`} className="border border-rose-200 bg-rose-50 px-2 py-0.5 text-rose-600 hover:bg-rose-100 disabled:opacity-40" title="Reverse payout GL entry">
           <FaUndo className="text-[8px]" />
         </button>
       )}
-      {["pending", "approved", "reversed"].includes(c.status) && (
+      {["pending", "approved", "reversed"].includes(c.status) && canApprove && (
         <button type="button" onClick={() => handleCancel(c)} disabled={actionKey === `${c._id}:cancel`} title="Cancel commission" className="border border-red-200 bg-white px-2 py-0.5 text-red-600 hover:bg-red-50 disabled:opacity-40">
           <FaTimes className="text-[8px]" />
         </button>
@@ -748,7 +754,7 @@ const SaleCommissions = () => {
       </button>
     </div>
     );
-  }, [handleApprove, handleReverse, handleCancel, handlePrintStatement, actionKey]);
+  }, [handleApprove, handleReverse, handleCancel, handlePrintStatement, actionKey, canApprove, canPay]);
 
   return (
     <PropertySaleShell>

@@ -31,6 +31,7 @@ import { claimPaymentReference, releasePaymentReference } from "../../../service
 import { advocateDealScopeFilter } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { enforceDifferentApprover } from "../../../utils/approvalControls.js";
 
 // The advocate this deal belongs to — explicit SaleDeal.advocate override, else (for a listing that
 // belongs to a project) the project's assignedAdvocate, else the listing's own assignedAdvocate (for a
@@ -260,6 +261,15 @@ export const updateCommissionStatus = async (req, res, next) => {
     if (!allowed.includes(status)) {
       return next(createError(400, `Cannot transition commission from "${oldCommission.status}" to "${status}"`));
     }
+    // Whoever approved a commission doesn't also pay it out, when the company requires a different approver
+    // (Settings -> approvals; a one-user company is let through and the self-approval is logged).
+    if (status === "paid" && oldCommission.approvedBy) {
+      await enforceDifferentApprover({
+        req, companyId: business, approverId: userId, preparerIds: [oldCommission.approvedBy],
+        documentLabel: "commission", message: "You approved this commission, so a different person must pay it out.",
+        targetType: "SaleCommission", targetId: oldCommission._id, targetName: oldCommission.commissionNumber,
+      });
+    }
 
     // "source" (default "company_cashbook" — zero behavior change for every existing caller that
     // doesn't send it): who physically pays the broker. "advocate_trust" means the advocate settles
@@ -346,6 +356,7 @@ export const updateCommissionStatus = async (req, res, next) => {
       mongoUpdate.$inc = { paidOutAmount: requestedAmount };
     } else {
       mongoUpdate.$set.status = status;
+      if (status === "approved") Object.assign(mongoUpdate.$set, { approvedBy: userId, approvedAt: new Date() });
       // Reversal undoes every payout's GL effect (below) — paidOutAmount must go back to 0 to match,
       // so a re-approved commission starts its payout history clean rather than looking already settled.
       // The `payouts` array itself is left alone as an audit trail of what was disbursed and reversed.

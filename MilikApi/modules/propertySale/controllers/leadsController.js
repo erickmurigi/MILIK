@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { auditSale, auditMoney } from "../services/saleAudit.js";
 import { createError } from "../../../utils/error.js";
 import SaleLead, { LEAD_STATUSES } from "../models/SaleLead.js";
 import SaleSettings from "../models/SaleSettings.js";
@@ -14,6 +15,7 @@ import { sendAdHocSms, sendAdHocEmail } from "../../../services/communicationSer
 import SaleAgent from "../models/SaleAgent.js";
 import { sendPushToUsers } from "../../../utils/pushNotify.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { findPhoneDuplicate, duplicatePhoneResponse } from "../services/duplicatePhone.js";
 
 const notifyAgentOfLead = (agentId, lead) => {
   if (!agentId) return;
@@ -135,8 +137,18 @@ export const createLead = async (req, res, next) => {
     const body = sanitizeLeadBody(req.body);
     if (req.saleAgentId) body.assignedAgent = req.saleAgentId;
     if (body.status && !(await isKnownLeadStatus(business, body.status))) return next(createError(400, `Unknown lead status "${body.status}"`));
+    const duplicate = await findPhoneDuplicate({ business, phone: body.phone });
+    if (duplicate && req.body?.allowDuplicate !== true) return res.status(409).json(duplicatePhoneResponse(req, duplicate));
     const lead = await SaleLead.create({ ...body, business, leadNumber, createdBy: userId, updatedBy: userId });
+    if (duplicate) {
+      logAuditEvent({
+        req, company: business, action: "propertySale.leads.duplicate_saved", category: "propertySale", severity: "important",
+        targetType: "SaleLead", targetId: lead._id, targetName: lead.leadNumber,
+        message: `Lead ${lead.leadNumber} saved with the same phone as ${duplicate.kind} ${duplicate.number}`,
+      });
+    }
     notifyAgentOfLead(lead.assignedAgent, lead);
+    auditSale(req, business, { action: "leads.create", targetType: "SaleLead", target: lead, label: lead.leadNumber, message: `Added lead ${lead.leadNumber} · ${lead.fullName}` });
     res.status(201).json(lead);
   } catch (err) { next(err); }
 };
@@ -194,6 +206,11 @@ export const updateLead = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// The lead's calls, meetings, site visits and follow-ups belong to the customer's history too, so they
+// stay visible on the buyer's record after conversion (they keep their lead link as well).
+const linkLeadHistoryToBuyer = (business, leadId, buyerId) =>
+  SaleActivity.updateMany({ business, relatedLead: leadId, relatedBuyer: null }, { $set: { relatedBuyer: buyerId } });
+
 export const deleteLead = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
@@ -204,6 +221,7 @@ export const deleteLead = async (req, res, next) => {
       lead.deleteOne(),
       SaleActivity.deleteMany({ business, relatedLead: lead._id }),
     ]);
+    auditSale(req, business, { action: "leads.delete", targetType: "SaleLead", target: lead, label: lead.leadNumber, message: `Deleted lead ${lead.leadNumber} · ${lead.fullName}` });
     res.status(200).json({ message: "Lead deleted" });
   } catch (err) { next(err); }
 };
@@ -272,6 +290,7 @@ export const convertLead = async (req, res, next) => {
       });
 
       await SaleLead.updateOne({ _id: lead._id, business }, { $set: { convertedBuyer: buyer._id } });
+      await linkLeadHistoryToBuyer(business, lead._id, buyer._id);
     } catch (err) {
       // Roll the claim back so the lead can be converted again
       if (buyer) await SaleBuyer.deleteOne({ _id: buyer._id, business }).catch(() => {});
@@ -279,6 +298,7 @@ export const convertLead = async (req, res, next) => {
       throw err;
     }
 
+    auditSale(req, business, { action: "leads.convert", targetType: "SaleLead", target: req.params.id, message: `Converted a lead to customer ${buyer.buyerNumber} · ${buyer.fullName}` });
     res.status(200).json({ message: "Lead converted to buyer", buyer });
   } catch (err) { next(err); }
 };
@@ -403,6 +423,7 @@ export const convertLeadToOffer = async (req, res, next) => {
         });
         createdBuyerId = buyer._id;
         await SaleLead.updateOne({ _id: lead._id, business }, { $set: { convertedBuyer: buyer._id } });
+        await linkLeadHistoryToBuyer(business, lead._id, buyer._id);
       } else {
         // Existing buyer reused — make sure the lead still reads as converted
         await SaleLead.updateOne({ _id: lead._id, business, status: { $ne: "converted" } }, { $set: { status: "converted", updatedBy: userId } });
@@ -421,10 +442,7 @@ export const convertLeadToOffer = async (req, res, next) => {
         createdBy: userId, updatedBy: userId,
       });
 
-      // Mark listing reserved if still available (conditional so a concurrent status change isn't clobbered)
-      if (listing.status === "available") {
-        await SaleListing.updateOne({ _id: listingId, business, status: "available" }, { $set: { status: "reserved" } });
-      }
+      // A pending offer leaves the unit Available; only accepting it reserves the unit (services/offerListing.js).
     } catch (err) {
       // Undo everything this request created so the lead can be converted again
       if (offer) await SaleOffer.deleteOne({ _id: offer._id, business }).catch(() => {});
@@ -439,6 +457,7 @@ export const convertLeadToOffer = async (req, res, next) => {
       .populate("agent", "fullName agentNumber")
       .lean();
 
+    auditSale(req, business, { action: "leads.convert_to_offer", targetType: "SaleOffer", target: offer, label: offer.offerNumber, message: `Converted lead ${lead.leadNumber} to offer ${offer.offerNumber} · ${auditMoney(offer.offerAmount)}` });
     res.status(201).json({ message: "Lead converted to offer", offer: populated, buyer });
   } catch (err) { next(err); }
 };

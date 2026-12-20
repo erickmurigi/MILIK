@@ -7,7 +7,8 @@ import {
 } from "../controllers/dealsController.js";
 import { confirmDealDeposit, voidDealDepositConfirmation } from "../controllers/depositOnlyController.js";
 import { dealDocumentUpload } from "../middleware/dealDocumentUpload.js";
-import { attachAgentScope } from "../middleware/agentScope.js";
+import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js";
+import { importTakeOnSales } from "../controllers/takeOnController.js";
 import { attachAdvocateScope } from "../middleware/advocateScope.js";
 
 const router = express.Router();
@@ -16,6 +17,9 @@ router.use(verifyUser, requireCompanyModule("propertySale"), attachAgentScope, a
 router.get("/", requireCompanyPermission("sale-deals", "view", "propertySale"), listDeals);
 router.get("/:id", requireCompanyPermission("sale-deals", "view", "propertySale"), getDeal);
 router.post("/", requireCompanyPermission("sale-deals", "create", "propertySale"), createDeal);
+// Take-on of sales made before the company used Milik (a manager's job: buyers, units and balances at once)
+router.post("/take-on", requireCompanyPermission("sale-deals", "create", "propertySale"),
+  blockScopedAgent("Sales agents can't bring in existing sales — ask a sales manager"), importTakeOnSales);
 router.post("/from-offer/:offerId", requireCompanyPermission("sale-deals", "create", "propertySale"), createDealFromOffer);
 router.put("/:id", requireCompanyPermission("sale-deals", "update", "propertySale"), updateDeal);
 // Confirming "Signed/Executed — Lawyer Confirmed" needs the more sensitive "process" permission (same

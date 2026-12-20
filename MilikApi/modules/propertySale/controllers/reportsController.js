@@ -19,7 +19,7 @@ import { PROJECT_WITH_AGENT, withEffectiveAgent } from "../services/listingAgent
 // ungated); all empty otherwise. Ids are real ObjectIds because aggregate() does not cast. Payments and
 // installments follow the scoped deals either way. `listing` stays empty for agents (listings/buyers are
 // business-wide for them) but restricts to the advocate's own listings/units, matching listingsController.js.
-const reportScope = async (req, business) => {
+const userReportScope = async (req, business) => {
   if (req.saleAdvocateId) {
     // ownListingIds resolved once and shared (each helper would otherwise re-derive it)
     const listingIds = await ownListingIds(req, business);
@@ -42,6 +42,31 @@ const reportScope = async (req, business) => {
     lead: { assignedAgent: agent },
     commission: { agent },
     dealChild: { deal: { $in: await ownDealIds(req, business) } },
+  };
+};
+
+// Both filters must hold: when a fragment already constrains the same field, the two go under $and.
+const both = (a, b) => (Object.keys(b).some((k) => k in a) ? { $and: [a, b] } : { ...a, ...b });
+
+// ?projectId=<id>[,<id>…] narrows every figure to those projects' units (several ids = their combined
+// totals; one project = one phase for a company that keeps a project per phase). Leads follow the
+// project they are interested in. Added on top of the user's own scope, never instead of it.
+const reportScope = async (req, business) => {
+  const sc = await userReportScope(req, business);
+  const raw = String(req.query?.projectId || "").split(",").map((v) => v.trim()).filter(Boolean);
+  if (!raw.length) return sc;
+  if (raw.some((v) => !mongoose.isValidObjectId(v))) throw Object.assign(new Error("Invalid project."), { status: 400 });
+  const bId = new mongoose.Types.ObjectId(String(business));
+  const projectIds = raw.map((v) => new mongoose.Types.ObjectId(v));
+  const listingIds = await SaleListing.distinct("_id", { business: bId, project: { $in: projectIds } });
+  const dealIds = await SaleDeal.distinct("_id", { business: bId, listing: { $in: listingIds } });
+  return {
+    deal: both(sc.deal, { listing: { $in: listingIds } }),
+    listing: both(sc.listing, { _id: { $in: listingIds } }),
+    offer: both(sc.offer, { listing: { $in: listingIds } }),
+    lead: both(sc.lead, { interestedProject: { $in: projectIds } }),
+    commission: both(sc.commission, { deal: { $in: dealIds } }),
+    dealChild: both(sc.dealChild, { deal: { $in: dealIds } }),
   };
 };
 
@@ -185,10 +210,10 @@ export const getSalesOverview = async (req, res, next) => {
       salesRows, collectedRows, dueRows, depositDueRows, depositConfirmedRows,
       inventoryRows, dealTotals, paidRows, instalmentTotals,
       offerTotals, commissionRows, unitRows, agentRows, firstDeal, agencyReceivableRows,
-      liveDeals, projectDeals,
+      liveDeals, projectDeals, billedRows,
     ] = await Promise.all([
       bucket(SaleDeal, { ...liveDeal, dealDate: { $gte: yearStart, $lt: yearEnd } }, "dealDate", "agreedPrice"),
-      bucket(SalePayment, { business: bId, ...sc.dealChild, status: PAYMENT_PAID, paymentDate: { $gte: yearStart, $lt: yearEnd } }, "paymentDate", "amount"),
+      bucket(SalePayment, { business: bId, ...sc.dealChild, status: PAYMENT_PAID, isTakeOn: { $ne: true }, paymentDate: { $gte: yearStart, $lt: yearEnd } }, "paymentDate", "amount"),
       bucket(SalePaymentSchedule, { business: bId, ...sc.dealChild, status: { $ne: "waived" }, dueDate: { $gte: yearStart, $lt: yearEnd } }, "dueDate", "expectedAmount"),
       // deposit-only: the deposit is expected in the month the deal is signed…
       bucket(SaleDeal, { ...liveDeal, collectionMode: "deposit_only", dealDate: { $gte: yearStart, $lt: yearEnd } }, "dealDate", "depositAmount"),
@@ -278,6 +303,11 @@ export const getSalesOverview = async (req, res, next) => {
       // unit (the table is scoped by unit, as before) — the same query when the user sees everything
       SaleDeal.find(liveDeal).select(DEAL_MONEY_FIELDS).lean(),
       Object.keys(sc.deal).length ? SaleDeal.find({ business: bId, status: { $in: ["active", "closed"] } }).select(DEAL_MONEY_FIELDS).lean() : null,
+      // billed to buyers so far: every instalment that has fallen due (deposit-only deposits are added below)
+      SalePaymentSchedule.aggregate([
+        { $match: { business: bId, ...sc.dealChild, status: { $ne: "waived" }, dueDate: { $lte: now } } },
+        { $group: { _id: null, amount: { $sum: "$expectedAmount" } } },
+      ]),
     ]);
 
     // ── money and projects, from the deals/payments/units read once above ──
@@ -289,12 +319,13 @@ export const getSalesOverview = async (req, res, next) => {
       const paid = paidByDealId.get(String(d._id)) || 0;
       return { depositOnly, expected, confirmed, paid, collected: depositOnly ? confirmed : paid };
     };
-    const pd = { expected: 0, collected: 0, owed: 0, closedNoPayments: 0, closedNoPaymentsValue: 0, depositsPending: 0, depositsPendingAmount: 0, depositOnlyDeals: 0 };
+    const pd = { invoiced: Number(billedRows?.[0]?.amount || 0), expected: 0, collected: 0, owed: 0, closedNoPayments: 0, closedNoPaymentsValue: 0, depositsPending: 0, depositsPendingAmount: 0, depositOnlyDeals: 0 };
     for (const d of liveDeals) {
       const m = dealMoney(d);
       const left = m.expected - m.collected;
       pd.expected += m.expected;
       pd.collected += m.collected;
+      if (m.depositOnly) pd.invoiced += m.expected; // a deposit is due when the deal is signed
       pd.owed += Math.max(0, left);
       // only full-price deals can be "closed with no payments": a deposit-only deal is paid by confirmation
       if (d.status === "closed" && !m.depositOnly && m.collected <= 0) { pd.closedNoPayments += 1; pd.closedNoPaymentsValue += m.expected; }
@@ -370,6 +401,7 @@ export const getSalesOverview = async (req, res, next) => {
       money: {
         contractValue: round2((deals.active?.value || 0) + (deals.closed?.value || 0)),
         expected: round2(pd.expected || 0),
+        invoiced: round2(pd.invoiced || 0),
         collected: round2(pd.collected || 0),
         owed: round2(pd.owed || 0),
         depositOnlyDeals: pd.depositOnlyDeals || 0,
@@ -468,7 +500,7 @@ export const getSalesReport = async (req, res, next) => {
           },
         },
       ]),
-      bucketByMonth(SalePayment, { business: bId, ...sc.dealChild, status: "paid", paymentDate: { $gte: yearStart, $lt: yearEnd } }, "$paymentDate", "amount"),
+      bucketByMonth(SalePayment, { business: bId, ...sc.dealChild, status: "paid", isTakeOn: { $ne: true }, paymentDate: { $gte: yearStart, $lt: yearEnd } }, "$paymentDate", "amount"),
       bucketByMonth(SaleCommission, { business: bId, ...sc.commission, status: { $in: ["approved", "paid"] }, updatedAt: { $gte: yearStart, $lt: yearEnd } }, "$updatedAt", "commissionAmount"),
     ]);
 
@@ -712,7 +744,7 @@ export const getMonthlyDetail = async (req, res, next) => {
         .sort({ dealDate: -1 })
         .lean(),
 
-      SalePayment.find({ business, ...sc.dealChild, status: "paid", paymentDate: { $gte: monthStart, $lt: monthEnd } })
+      SalePayment.find({ business, ...sc.dealChild, status: "paid", isTakeOn: { $ne: true }, paymentDate: { $gte: monthStart, $lt: monthEnd } })
         .populate({
           path: "deal",
           select: "dealNumber agreedPrice",

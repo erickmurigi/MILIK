@@ -17,11 +17,13 @@ import { phoneSearchRegex } from "../../../utils/listSearch.js";
 import { advocateProjectFilter } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
 import { createError } from "../../../utils/error.js";
+import { PURCHASE_PRICE_PAID_EXPR, UNAPPLIED_PAID_EXPR } from "../services/dealProgress.js";
 
 const DAY = 86_400_000;
 const MAX_EXPORT = 5000;
 export const OPEN_INSTALLMENT = ["upcoming", "overdue"];
 export const BUCKETS = ["notDue", "d1_30", "d31_60", "d61_90", "d90plus"];
+const BUCKET_FIRST_DAY = { d1_30: 1, d31_60: 31, d61_90: 61, d90plus: 91 };
 export const cents = (n) => Math.round(Number(n || 0) * 100);
 export const money = (c) => c / 100;
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
@@ -129,76 +131,119 @@ export const bucketExpr = (asOf) => {
   };
 };
 
-/** Balance owed per deal (agreed price - paid), split into not-yet-due and overdue buckets by unpaid instalment. */
+// What each deal's payments went to: the price, and the extra charges (water/electricity deposits, legal
+// fees…). Money held as an advance ("unapplied") pays neither yet, so it is left out of both.
+export const paidSplitByDeal = async (business, dealIds) => {
+  if (!dealIds.length) return new Map();
+  const rows = await SalePayment.aggregate([
+    { $match: { business: oid(business), deal: { $in: dealIds }, status: "paid" } },
+    { $group: {
+      _id: "$deal",
+      total: { $sum: "$amount" },
+      price: { $sum: PURCHASE_PRICE_PAID_EXPR },
+      unapplied: { $sum: UNAPPLIED_PAID_EXPR },
+    } },
+  ]);
+  return new Map(rows.map((r) => [String(r._id), { price: r.price, charges: Math.max(r.total - r.price - r.unapplied, 0) }]));
+};
+
+/**
+ * The aging behind the Receivables report (screen and PDF): per deal, what is still owed on the price plus
+ * the extra charges, the price part split into not-yet-due and overdue buckets by unpaid instalment. Charges
+ * have no instalment dates, so what is owed on them sits with "no due date" (unscheduled), never guessed.
+ * Returns rows (with the raw deal as _deal), sorted most overdue first, and totals in cents.
+ */
+export const buildReceivables = async (req, business, asOf, { maxDeals = MAX_EXPORT, overdueOnly = false } = {}) => {
+  const dealFilter = await buildDealFilter(req, business, { statuses: ["active", "closed"] });
+  // Deposit-only deals owe the company nothing beyond the deposit, which the programme collects — they are
+  // followed in the Deposits Pending report instead
+  dealFilter.collectionMode = { $ne: "deposit_only" };
+  // The aging/sort needs every matching deal in memory (balance/overdue aren't stored fields to $sort on)
+  const dealCount = await SaleDeal.countDocuments(dealFilter);
+  if (dealCount > maxDeals) {
+    throw createError(400, `${dealCount.toLocaleString()} deals match these filters — narrow by project, agent, or status before viewing receivables (limit ${maxDeals.toLocaleString()}).`);
+  }
+  const deals = await SaleDeal.find(dealFilter)
+    .select("dealNumber buyer listing agent agreedPrice additionalCharges dealDate status").lean();
+  const dealIds = deals.map((d) => d._id);
+
+  const [paid, scheduled] = await Promise.all([
+    paidSplitByDeal(business, dealIds),
+    dealIds.length
+      ? SalePaymentSchedule.aggregate([
+          { $match: { business: oid(business), deal: { $in: dealIds }, status: { $in: OPEN_INSTALLMENT } } },
+          { $group: { _id: { deal: "$deal", bucket: bucketExpr(asOf) }, amount: { $sum: { $max: [{ $subtract: ["$expectedAmount", { $ifNull: ["$amountPaid", 0] }] }, 0] } }, oldest: { $min: "$dueDate" } } },
+        ])
+      : [],
+  ]);
+  const perDeal = new Map();
+  for (const r of scheduled) {
+    const key = String(r._id.deal);
+    const entry = perDeal.get(key) || { buckets: {}, oldest: null };
+    entry.buckets[r._id.bucket] = (entry.buckets[r._id.bucket] || 0) + cents(r.amount);
+    if (r._id.bucket !== "notDue" && (!entry.oldest || r.oldest < entry.oldest)) entry.oldest = r.oldest;
+    perDeal.set(key, entry);
+  }
+
+  const totalsC = { balance: 0, priceBalance: 0, chargesBalance: 0, unscheduled: 0, overdue: 0, ...Object.fromEntries(BUCKETS.map((b) => [b, 0])) };
+  const rows = [];
+  for (const deal of deals) {
+    const p = paid.get(String(deal._id)) || { price: 0, charges: 0 };
+    const priceBalanceC = Math.max(cents(deal.agreedPrice) - cents(p.price), 0);
+    const chargesC = (deal.additionalCharges || []).reduce((t, c) => t + cents(c.amount), 0);
+    const chargesBalanceC = Math.max(chargesC - cents(p.charges), 0);
+    const balanceC = priceBalanceC + chargesBalanceC;
+    if (balanceC <= 0) continue; // fully paid
+    const entry = perDeal.get(String(deal._id)) || { buckets: {}, oldest: null };
+    // Instalments only ever cover the price, and a payment not linked to an instalment still pays it off:
+    // never age more than is actually owed. Payments settle the oldest instalments first, so what is
+    // still owed is the newest — filled from "not yet due" towards the oldest bucket.
+    let leftC = priceBalanceC;
+    const buckets = {};
+    for (const b of BUCKETS) {
+      buckets[b] = Math.min(entry.buckets[b] || 0, leftC);
+      leftC -= buckets[b];
+    }
+    const scheduledC = BUCKETS.reduce((t, b) => t + buckets[b], 0);
+    const capped = scheduledC < BUCKETS.reduce((t, b) => t + (entry.buckets[b] || 0), 0);
+    const oldestLate = [...BUCKETS].reverse().find((b) => b !== "notDue" && buckets[b] > 0);
+    // what is owed but has no due date (price not on the plan, and every extra charge) is shown apart
+    const unscheduledC = balanceC - scheduledC;
+    const overdueC = BUCKETS.filter((b) => b !== "notDue").reduce((t, b) => t + buckets[b], 0);
+    if (overdueOnly && overdueC === 0) continue;
+    rows.push({
+      _id: deal._id,
+      _deal: deal,
+      dealDate: deal.dealDate,
+      status: deal.status,
+      agreedPrice: deal.agreedPrice,
+      charges: money(chargesC),
+      paid: money(cents(p.price) + cents(p.charges)),
+      priceBalance: money(priceBalanceC),
+      chargesBalance: money(chargesBalanceC),
+      balance: money(balanceC),
+      unscheduled: money(unscheduledC),
+      overdue: money(overdueC),
+      // trimmed by unlinked payments: the oldest late date is no longer known exactly, only its bucket
+      oldestDue: oldestLate && !capped ? entry.oldest : null,
+      daysLate: !oldestLate ? 0 : capped ? BUCKET_FIRST_DAY[oldestLate] : Math.max(Math.floor((asOf - entry.oldest) / DAY), 0),
+      ...Object.fromEntries(BUCKETS.map((b) => [b, money(buckets[b])])),
+    });
+    totalsC.balance += balanceC; totalsC.priceBalance += priceBalanceC; totalsC.chargesBalance += chargesBalanceC;
+    totalsC.unscheduled += unscheduledC; totalsC.overdue += overdueC;
+    for (const b of BUCKETS) totalsC[b] += buckets[b];
+  }
+  rows.sort((a, b) => b.overdue - a.overdue || b.balance - a.balance);
+  return { rows, totalsC };
+};
+
+/** What each buyer still owes (price + extra charges), aged by how late the unpaid instalments are. */
 export const getReceivables = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const asOf = asOfDate(req);
     const { page, limit } = paging(req);
-    const dealFilter = await buildDealFilter(req, business, { statuses: ["active", "closed"] });
-    // Deposit-only deals owe the company nothing beyond the deposit, which the programme collects — they are
-    // followed in the Deposits Pending report instead
-    dealFilter.collectionMode = { $ne: "deposit_only" };
-    // The aging/sort below needs every matching deal in memory (balance/overdue aren't stored fields to
-    // $sort on directly) — this cap is what the PDF sibling report (saleReportPdfData.js) already
-    // enforces before its own equivalent fetch; this JSON endpoint had no equivalent guard at all, so an
-    // unfiltered call on a company with a very large deal history loaded everything into Node memory.
-    const dealCount = await SaleDeal.countDocuments(dealFilter);
-    if (dealCount > MAX_EXPORT) {
-      return next(createError(400, `${dealCount.toLocaleString()} deals match these filters — narrow by project, agent, or status before viewing receivables (limit ${MAX_EXPORT.toLocaleString()}).`));
-    }
-    const deals = await SaleDeal.find(dealFilter)
-      .select("dealNumber buyer listing agent agreedPrice dealDate status").lean();
-    const dealIds = deals.map((d) => d._id);
-
-    const [paid, scheduled] = await Promise.all([
-      paidByDeal(business, dealIds),
-      dealIds.length
-        ? SalePaymentSchedule.aggregate([
-            { $match: { business: oid(business), deal: { $in: dealIds }, status: { $in: OPEN_INSTALLMENT } } },
-            { $group: { _id: { deal: "$deal", bucket: bucketExpr(asOf) }, amount: { $sum: { $max: [{ $subtract: ["$expectedAmount", { $ifNull: ["$amountPaid", 0] }] }, 0] } }, oldest: { $min: "$dueDate" } } },
-          ])
-        : [],
-    ]);
-    const perDeal = new Map();
-    for (const r of scheduled) {
-      const key = String(r._id.deal);
-      const entry = perDeal.get(key) || { buckets: {}, oldest: null };
-      entry.buckets[r._id.bucket] = (entry.buckets[r._id.bucket] || 0) + cents(r.amount);
-      if (r._id.bucket !== "notDue" && (!entry.oldest || r.oldest < entry.oldest)) entry.oldest = r.oldest;
-      perDeal.set(key, entry);
-    }
-
-    const totalsC = { balance: 0, unscheduled: 0, overdue: 0, ...Object.fromEntries(BUCKETS.map((b) => [b, 0])) };
-    const rows = [];
-    for (const deal of deals) {
-      const balanceC = cents(deal.agreedPrice) - cents(paid.get(String(deal._id)));
-      if (balanceC <= 0) continue; // fully paid
-      const entry = perDeal.get(String(deal._id)) || { buckets: {}, oldest: null };
-      const scheduledC = BUCKETS.reduce((s, b) => s + (entry.buckets[b] || 0), 0);
-      // what is owed but has no instalment date: it has no due date to age, so it is shown apart
-      const unscheduledC = Math.max(balanceC - scheduledC, 0);
-      const overdueC = BUCKETS.filter((b) => b !== "notDue").reduce((s, b) => s + (entry.buckets[b] || 0), 0);
-      const row = {
-        _id: deal._id,
-        _deal: deal,
-        dealDate: deal.dealDate,
-        status: deal.status,
-        agreedPrice: deal.agreedPrice,
-        paid: money(cents(paid.get(String(deal._id)))),
-        balance: money(balanceC),
-        unscheduled: money(unscheduledC),
-        overdue: money(overdueC),
-        oldestDue: entry.oldest,
-        daysLate: entry.oldest ? Math.max(Math.floor((asOf - entry.oldest) / DAY), 0) : 0,
-        ...Object.fromEntries(BUCKETS.map((b) => [b, money(entry.buckets[b] || 0)])),
-      };
-      if (req.query.overdueOnly === "1" && overdueC === 0) continue;
-      rows.push(row);
-      totalsC.balance += balanceC; totalsC.unscheduled += unscheduledC; totalsC.overdue += overdueC;
-      for (const b of BUCKETS) totalsC[b] += entry.buckets[b] || 0;
-    }
-    rows.sort((a, b) => b.overdue - a.overdue || b.balance - a.balance);
+    const { rows, totalsC } = await buildReceivables(req, business, asOf, { overdueOnly: req.query.overdueOnly === "1" });
 
     const pageRows = rows.slice((page - 1) * limit, page * limit);
     const names = await loadNames(business, pageRows.map((r) => r._deal));

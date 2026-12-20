@@ -36,6 +36,9 @@ const ImportModal = ({
   // standard green; InvoiceNotes used orange, deliberately distinguishing debit/credit
   // notes (a correction to existing records) from the other, purely-additive import types.
   submitColorClass = "bg-[#0B3B2E] hover:bg-[#0A3127]",
+  // (parseResult) => node — optional figures shown under the counts before importing (e.g. the
+  // take-on import's money totals, to tick against the old records)
+  renderSummary,
 }) => {
   const [selectedFile,   setSelectedFile]   = useState(null);
   const [parseResult,    setParseResult]    = useState(null);
@@ -179,6 +182,8 @@ const ImportModal = ({
                   <div className="mt-0.5 text-xl font-black text-red-700">{parseResult.errorCount}</div>
                 </div>
               </div>
+
+              {renderSummary?.(parseResult)}
 
               {/* Preview table */}
               {previewRows.length > 0 && (

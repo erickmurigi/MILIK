@@ -277,6 +277,12 @@ const TAB_CONFIG = {
     requiredModules: ["propertySale"],
     module: "propertySale",
   },
+  saleOfferRules: {
+    label: "Offers & Reservations",
+    icon: FaCog,
+    requiredModules: ["propertySale"],
+    module: "propertySale",
+  },
   salePmsHandoff: {
     label: "PMS Handoff",
     icon: FaCog,
@@ -409,7 +415,7 @@ const SIDEBAR_GROUPS = [
   { label: "Expense Setup",            items: ["expenseCategories", "expenses"] },
   { label: "Pipeline & Leads",         items: ["saleStages", "saleSources", "saleCustomerTypes"] },
   { label: "Listings & Commission",    items: ["salePropertyTypes", "saleChargeTypes", "saleCommDefaults", "saleOwnerCommDefaults", "saleReleaseSchedule", "saleCommTemplates", "saleOfferLetterTemplate", "saleAgreementTemplate", "saleTargetsAndReminders"] },
-  { label: "Access & Mode",            items: ["saleAgentVisibility", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "salePmsHandoff"] },
+  { label: "Access & Mode",            items: ["saleAgentVisibility", "saleOfferRules", "saleSellingMode", "saleOwnerMode", "saleAdvocateMode", "salePmsHandoff"] },
   { label: "POS & Receipts",           items: ["invPOSSettings"] },
   { label: "Operations",               items: ["cwOperations"] },
   { label: "Payroll Setup",            items: ["hrPayrollComponents", "hrStatutoryRates"] },
@@ -1491,6 +1497,7 @@ const CompanySettings = () => {
   const [loadingSaleAccountTemplates, setLoadingSaleAccountTemplates] = useState(false);
   const [savingSaleAccounting, setSavingSaleAccounting] = useState(false);
   const [savingSaleSwitch, setSavingSaleSwitch] = useState(false);
+  const [saleOfferRulesForm, setSaleOfferRulesForm] = useState({}); // unsaved edits only; blanks fall back to saved values
   const queryClient = useQueryClient();
 
   const [invPOSForm, setInvPOSForm] = useState(INV_POS_DEFAULTS);
@@ -1565,6 +1572,7 @@ const CompanySettings = () => {
   const [expenseApprovalThreshold, setExpenseApprovalThreshold] = useState("");
   const [savingExpenseApproval, setSavingExpenseApproval] = useState(false);
   const [requireDifferentApprover, setRequireDifferentApprover] = useState(true);
+  const [approvalDocs, setApprovalDocs] = useState([]); // [{ key, module, label, differentApprover }]
   const [requireJournalApproval, setRequireJournalApproval] = useState(false);
   const [savingApprovalControls, setSavingApprovalControls] = useState(false);
   const [chartAccounts, setChartAccounts] = useState([]);
@@ -1677,6 +1685,7 @@ const CompanySettings = () => {
         response.data?.expenseApprovalThreshold != null ? String(response.data.expenseApprovalThreshold) : ""
       );
       setRequireDifferentApprover(response.data?.requireDifferentApprover !== false);
+      setApprovalDocs(Array.isArray(response.data?.approvalDocuments) ? response.data.approvalDocuments : []);
       setRequireJournalApproval(response.data?.requireJournalApproval === true);
       const pb = response.data?.pmsBilling || {};
       setPmsBillingForm({
@@ -2718,9 +2727,11 @@ const CompanySettings = () => {
       const result = await adminRequests.put(`/company-settings/${currentCompany._id}/expense-approval-settings`, {
         requireDifferentApprover,
         requireJournalApproval,
+        ...(approvalDocs.length && { differentApproverByDocument: Object.fromEntries(approvalDocs.map((d) => [d.key, d.differentApprover])) }),
       });
       const fresh = result?.data?.requireDifferentApprover !== false;
       setRequireDifferentApprover(fresh);
+      if (Array.isArray(result?.data?.approvalDocuments)) setApprovalDocs(result.data.approvalDocuments);
       setRequireJournalApproval(result?.data?.requireJournalApproval === true);
       if (reduxCompanySettings) {
         dispatch(getSettingsSuccess({
@@ -2728,6 +2739,8 @@ const CompanySettings = () => {
           requireDifferentApprover: fresh,
           requireJournalApproval: result?.data?.requireJournalApproval === true,
           differentApproverEnforced: Boolean(result?.data?.differentApproverEnforced),
+          approvalDocuments: result?.data?.approvalDocuments ?? reduxCompanySettings.approvalDocuments,
+          differentApproverEnforcedFor: result?.data?.differentApproverEnforcedFor ?? reduxCompanySettings.differentApproverEnforcedFor,
         }));
       }
       toast.success("Approval controls saved.");
@@ -3643,7 +3656,7 @@ const CompanySettings = () => {
     <div className="space-y-3">
       <Card
         title="Approval Controls"
-        subtitle="Applies to every approval of money documents in every module: vouchers, requisitions, journals, petty cash, advances, statements, payroll, leave and expenses."
+        subtitle="Who may approve documents in every module. Each document can have its own rule."
         action={
           <ActionButton variant="primary" onClick={saveApprovalControls} disabled={savingApprovalControls}>
             {savingApprovalControls ? <Spinner size="sm" /> : <FaSave />} Save
@@ -3656,6 +3669,41 @@ const CompanySettings = () => {
           title="Approver must be a different person from the preparer"
           description="Nobody, admins included, can approve a document they prepared. A company with only one active user is exempt, and each such self-approval is recorded in the audit log."
         />
+        {requireDifferentApprover && approvalDocs.length > 0 && (
+            <div className="border border-slate-200">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+                <div className="text-[10px] leading-4 text-slate-500">Documents this rule applies to. Untick one to let its preparer approve it.</div>
+                <div className="flex shrink-0 gap-1">
+                  {[["Tick all", true], ["Untick all", false]].map(([text, value]) => (
+                    <button key={text} type="button" onClick={() => setApprovalDocs((docs) => docs.map((d) => ({ ...d, differentApprover: value })))}
+                      className="border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100">{text}</button>
+                  ))}
+                </div>
+              </div>
+              <table className="w-full text-[11px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-[10px] font-bold uppercase text-slate-500">
+                    <th className="px-3 py-1">Document</th>
+                    <th className="px-3 py-1">Module</th>
+                    <th className="w-36 px-3 py-1 text-center">Different approver</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {approvalDocs.map((d) => (
+                    <tr key={d.key} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                      <td className="px-3 py-1 font-semibold text-slate-800">{d.label}</td>
+                      <td className="px-3 py-1 text-slate-500">{d.module}</td>
+                      <td className="px-3 py-1 text-center">
+                        <input type="checkbox" checked={d.differentApprover}
+                          onChange={(e) => setApprovalDocs((docs) => docs.map((x) => (x.key === d.key ? { ...x, differentApprover: e.target.checked } : x)))}
+                          className="h-3.5 w-3.5 border-slate-300 text-[#0B3B2E] focus:ring-[#0B3B2E]" aria-label={`${d.label}: different approver`} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+        )}
         <ToggleRow
           checked={requireJournalApproval}
           onChange={(e) => setRequireJournalApproval(e.target.checked)}
@@ -3941,6 +3989,55 @@ const CompanySettings = () => {
           SALE_PAYMENT_CONFIRMATION_OPTIONS,
           saleSettings?.paymentConfirmation === "on_review" ? "on_review" : "on_save",
           (mode) => saveSaleSwitch("/sale/settings/payment-confirmation", { mode }, "Payment confirmation setting updated."),
+        )}
+      </Card>
+    </div>
+  );
+
+  const SALE_EXPIRY_OPTIONS = [
+    { value: false, title: "Staff expire offers by hand", body: "Offers and reservations stay open until someone changes them, even after their dates pass." },
+    { value: true, title: "Expire automatically each morning", body: "An accepted offer past its reservation expiry date, or a pending offer past its valid-until date, becomes Expired and the unit is available again. A held reservation fee stays held until a manager refunds or keeps it. Reservations already waiting on a cancellation decision, or already turned into a sale, are never touched." },
+  ];
+  const saleOfferRule = (key, fallback) => saleOfferRulesForm[key] ?? String(saleSettings?.[key] ?? fallback);
+  const saleOfferRulesDirty = Object.keys(saleOfferRulesForm).length > 0;
+  const renderSaleOfferRulesTab = () => (
+    <div className="space-y-3">
+      <Card
+        title="Offer Rules"
+        subtitle="Limits and default dates used when offers are accepted and sales are invoiced."
+        action={
+          <ActionButton variant="primary" disabled={!saleOfferRulesDirty || savingSaleSwitch} onClick={async () => {
+            const body = Object.fromEntries(Object.entries(saleOfferRulesForm).map(([k, v]) => [k, Number(v || 0)]));
+            await saveSaleSwitch("/sale/settings/offer-rules", body, "Offer rules saved.");
+            setSaleOfferRulesForm({});
+          }}>
+            {savingSaleSwitch ? <Spinner size="sm" /> : <FaSave />} Save
+          </ActionButton>
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {[
+            { key: "maxUnapprovedDiscountPercent", label: "Discount allowed without approval (%)", hint: "Offers further below the unit's price need a manager's approval before they can be accepted. 0 = every discount needs approval.", fallback: 0, max: 100 },
+            { key: "reservationDays", label: "Reservation length (days)", hint: "Expiry date set when an offer is accepted without one. 0 = no default.", fallback: 0, max: 365 },
+            { key: "invoiceDueDays", label: "Invoice payment days", hint: "Due date of a whole-sale invoice, counted from its issue date. Instalment invoices use the instalment's own due date.", fallback: 14, max: 365 },
+          ].map((f) => (
+            <div key={f.key}>
+              <label className="mb-1 block text-xs font-bold text-slate-700">{f.label}</label>
+              <Input type="number" min="0" max={f.max} step="1" value={saleOfferRule(f.key, f.fallback)}
+                onChange={(e) => setSaleOfferRulesForm((p) => ({ ...p, [f.key]: e.target.value }))} />
+              <p className="mt-1 text-[10px] leading-4 text-slate-400">{f.hint}</p>
+            </div>
+          ))}
+        </div>
+      </Card>
+      <Card
+        title="Offer & Reservation Expiry"
+        subtitle="What happens when an offer's valid-until date or a reservation's expiry date passes."
+      >
+        {renderSaleChoiceCards(
+          SALE_EXPIRY_OPTIONS,
+          Boolean(saleSettings?.autoExpireOffers),
+          (enabled) => saveSaleSwitch("/sale/settings/offer-rules", { autoExpireOffers: enabled }, enabled ? "Offers will now expire automatically." : "Automatic expiry turned off."),
         )}
       </Card>
     </div>
@@ -5472,6 +5569,7 @@ const CompanySettings = () => {
     penaltyRules: renderPenaltyRulesTab,
     saleCommDefaults: renderSaleCommDefaultsTab,
     saleAgentVisibility: renderSaleAgentVisibilityTab,
+    saleOfferRules: renderSaleOfferRulesTab,
     saleSellingMode: renderSaleSellingModeTab,
     saleOwnerMode: renderSaleOwnerModeTab,
     saleAdvocateMode: renderSaleAdvocateModeTab,

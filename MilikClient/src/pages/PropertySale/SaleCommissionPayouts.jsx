@@ -19,6 +19,8 @@ import AppSelect from "../../components/common/AppSelect";
 import SaleExportButton from "./SaleExportButton";
 import { fmtDate } from "../../utils/dates";
 import MilikTable from "../../components/common/MilikTable";
+import { hasCompanyPermission } from "../../utils/permissions";
+import { selectCurrentUser } from "../../redux/selectors";
 
 // Every record here is a real cash disbursement event (one row per partial payout, not per commission) —
 // a historical payout log, not a working queue. Agency commissions can never appear here
@@ -78,6 +80,8 @@ const SaleCommissionPayouts = () => {
   const confirm        = useConfirm();
   const queryClient    = useQueryClient();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
+  const currentUser = useSelector(selectCurrentUser);
+  const canPay = hasCompanyPermission(currentUser || {}, currentCompany, "sale-commissions", "payout", "propertySale");
   const biz            = currentCompany?._id;
 
   const [search,     setSearch]     = useTabState("/sale/commission-payouts:search", "");
@@ -228,7 +232,7 @@ const SaleCommissionPayouts = () => {
 
   const renderPayoutActions = useCallback((p) => (
     <div className="inline-flex items-center gap-1">
-      {p.isReversible && (
+      {p.isReversible && canPay && (
         <button type="button" onClick={() => handleReverse(p)} disabled={actionKey === `${p._id}:reverse`} className="border border-rose-200 bg-rose-50 px-2 py-0.5 text-rose-600 hover:bg-rose-100 disabled:opacity-40" title="Reverse payout GL entry">
           <FaUndo className="text-[8px]" />
         </button>
@@ -237,7 +241,7 @@ const SaleCommissionPayouts = () => {
         <FaPrint className="text-[8px]" />
       </button>
     </div>
-  ), [handleReverse, handlePrintStatement, actionKey]);
+  ), [handleReverse, handlePrintStatement, actionKey, canPay]);
 
   return (
     <PropertySaleShell>

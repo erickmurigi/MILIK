@@ -138,6 +138,23 @@ describe("processAutoRentInvoices", () => {
     expect(utilityInvoice.metadata?.utilityType).toBe("Garbage");
   });
 
+  it("bills a rent-free lease's recurring utilities without a rent invoice (owner-occupier from Property Sales)", async () => {
+    const company = await createTestCompany();
+    await createTestChartOfAccounts(company._id);
+    await createTestCompanySettings({ company, autoInvoicing: { enabled: true, billingDay: 1 } });
+    const { tenant, unit } = await createTestTenant({
+      company,
+      utilities: [{ utility: "Water", utilityLabel: "Water", unitCharge: 800, isIncluded: false }],
+    });
+    await createTestLease({ tenant, unit, company, rentAmount: 0, autoInvoice: true, status: "active" });
+
+    const result = await processAutoRentInvoices(company._id, new Date(), { forceRun: true });
+    expect(result[0].created).toBe(1);
+    const invoices = await TenantInvoice.find({ tenant: tenant._id, business: company._id }).lean();
+    expect(invoices.map((i) => i.category)).toEqual(["UTILITY_CHARGE"]);
+    expect(invoices[0].amount).toBe(800);
+  });
+
   // Regression test: a tenant pre-registered for a future move-in (AddTenant.jsx's move-in
   // date picker allows a future date, and the lease it creates is "active" immediately —
   // models/Lease.js:103) must not be charged rent for a calendar month before their tenancy

@@ -2833,3 +2833,109 @@ export const parseProductsExcel = (file) =>
     reader.onerror = () => reject(new Error("Could not read file"));
     reader.readAsArrayBuffer(file);
   });
+
+// ============================================
+// PROPERTY SALE — TAKE-ON OF EXISTING SALES
+// ============================================
+// One row per sale made before going live on Milik. The server does the real checks (units free, buyers,
+// totals) in a check run before anything is saved; this only reads the file into plain rows.
+
+const TAKE_ON_COLUMNS = [
+  ["Project", "project", 18], ["Unit *", "unit", 12], ["Buyer Name *", "buyerName", 26], ["Buyer Phone", "buyerPhone", 16],
+  ["Buyer ID / Passport", "buyerIdNumber", 18], ["Buyer Email", "buyerEmail", 24], ["Agreed Price *", "agreedPrice", 15],
+  ["Sale Date *", "saleDate", 13], ["Payment Plan", "paymentPlan", 13], ["Paid Before Go-Live", "paidBeforeGoLive", 18],
+  ["Balance As At", "balanceAsAt", 14], ["Instalments Left", "instalments", 15], ["First Due Date", "firstDueDate", 14],
+  ["Months Between", "monthsBetween", 15], ["Agent", "agent", 18], ["Old Reference", "oldReference", 16], ["Notes", "notes", 30],
+];
+
+export const downloadSaleTakeOnTemplate = () => {
+  const headers = TAKE_ON_COLUMNS.map(([h]) => h);
+  const dataSheet = XLSX.utils.aoa_to_sheet([headers]);
+  dataSheet["!cols"] = TAKE_ON_COLUMNS.map(([, , w]) => ({ wch: w }));
+
+  const instructionsSheet = XLSX.utils.aoa_to_sheet([
+    ["EXISTING SALES (TAKE-ON) - INSTRUCTIONS"],
+    [""],
+    ["One row per sale made before you started using Milik. Add the projects and units first (Units page)."],
+    [""],
+    ["• Project: project name or number - only needed when the same unit number is in more than one project"],
+    ["• Unit *: the unit number (e.g. A12) or its Milik number (e.g. LST0042)"],
+    ["• Buyer Name *, and Buyer Phone or ID / Passport: an existing buyer is matched on ID, else phone; otherwise created"],
+    ["• Agreed Price *: the price in the sale agreement"],
+    ["• Sale Date *: the date the sale was agreed (dd/mm/yyyy or yyyy-mm-dd)"],
+    ["• Payment Plan: installment (default), cash, mortgage or off_plan"],
+    ["• Paid Before Go-Live: everything the buyer has paid up to the Balance As At date (0 if nothing)"],
+    ["• Balance As At: the date of that figure, usually your go-live date (default: today)"],
+    ["• Instalments Left, First Due Date, Months Between: how the rest is to be paid."],
+    ["   The balance (Agreed Price - Paid) is split equally; e.g. 12, 05/01/2027, 1 = twelve monthly instalments."],
+    ["   Leave Instalments Left blank for one payment of the whole balance on the First Due Date."],
+    ["• Agent: agent name or number (for reports only - no commission is created for these sales)"],
+    ["• Old Reference: the sale or file number in your old records"],
+    [""],
+    ["WHAT HAPPENS"],
+    ["• Each unit is marked as under contract, so it can't be booked again"],
+    ["• The paid amount shows on the buyer's statement as 'Paid before going live on Milik'"],
+    ["• Nothing is posted to your books: that money was received and booked before Milik"],
+    ["• Upload the file: Milik checks every row and shows the totals before you import. Tick them against your old records."],
+    [""],
+    ["EXAMPLE"],
+    headers,
+    ["Sabaki Green Phase 1", "A12", "Jane Wanjiru", "0712345678", "12345678", "", "1500000", "15/03/2025", "installment", "600000", "31/12/2026", "12", "05/01/2027", "1", "", "SGE/045", ""],
+    ["", "B03", "Peter Otieno", "0722000111", "", "", "2000000", "01/06/2024", "cash", "2000000", "31/12/2026", "", "", "", "", "SGE/011", "Fully paid"],
+  ]);
+  instructionsSheet["!cols"] = [{ wch: 100 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, dataSheet, "Sales");
+  XLSX.utils.book_append_sheet(wb, instructionsSheet, "Instructions");
+  const buf  = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement("a");
+  a.href     = url;
+  a.download = `MILIK_Existing_Sales_Take-On_Template_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+};
+
+// A date typed into a date-formatted cell arrives as an Excel day number; anything typed as text is sent
+// as typed (the server reads dd/mm/yyyy and yyyy-mm-dd).
+const takeOnDate = (v) => {
+  if (typeof v === "number") {
+    const c = XLSX.SSF.parse_date_code(v);
+    return c ? `${c.y}-${String(c.m).padStart(2, "0")}-${String(c.d).padStart(2, "0")}` : String(v);
+  }
+  return strip(v);
+};
+const TAKE_ON_DATE_FIELDS = new Set(["saleDate", "balanceAsAt", "firstDueDate"]);
+
+// -> { rows: [{ _row, project, unit, … }] } — every non-blank row, numbered as in Excel
+export const parseSaleTakeOnExcel = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const wb   = XLSX.read(new Uint8Array(e.target.result), { type: "array" });
+        const ws   = wb.Sheets[wb.SheetNames[0]];
+        const raw  = XLSX.utils.sheet_to_json(ws, { raw: true, defval: "" });
+        const rows = [];
+        raw.forEach((r, i) => {
+          const out = { _row: i + 2 };
+          TAKE_ON_COLUMNS.forEach(([header, key]) => {
+            const v = r[header] ?? r[header.replace(/\s*\*$/, "")] ?? "";
+            out[key] = TAKE_ON_DATE_FIELDS.has(key) ? takeOnDate(v) : strip(v);
+          });
+          if (TAKE_ON_COLUMNS.some(([, key]) => out[key] !== "")) rows.push(out);
+        });
+        if (!rows.length) { reject(new Error("No sales found in the file")); return; }
+        if (rows.length > 1000) { reject(new Error("Maximum 1000 sales per file - split it into two files")); return; }
+        resolve({ rows });
+      } catch (err) {
+        reject(new Error(`Failed to read file: ${err.message}`));
+      }
+    };
+    reader.onerror = () => reject(new Error("Failed to read file"));
+    reader.readAsArrayBuffer(file);
+  });

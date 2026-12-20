@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { auditSale, auditMoney } from "../services/saleAudit.js";
 import { createError } from "../../../utils/error.js";
 import SaleBuyer from "../models/SaleBuyer.js";
 import SaleDeal from "../models/SaleDeal.js";
@@ -13,6 +14,7 @@ import { ownAdvocateBuyerIds } from "../middleware/advocateScope.js";
 import { ownBuyerFilter } from "../middleware/agentScope.js";
 import { andInto } from "../services/saleSearch.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { findPhoneDuplicate, duplicatePhoneResponse } from "../services/duplicatePhone.js";
 
 const fillPlaceholders = (text, vars) =>
   String(text || "").replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => vars[k] ?? `{${k}}`);
@@ -20,7 +22,7 @@ const fillPlaceholders = (text, vars) =>
 // Every buyer lookup goes through this: the caller's company, plus the advocate scope (only buyers on the
 // advocate's own deals) and the agent scope (only the sales agent's own customers — agentScope.ownBuyerFilter).
 // A buyer outside the scope behaves exactly like one that doesn't exist (404), so ids can't be probed.
-const scopedBuyerFilter = async (req, business, base = {}) => {
+export const scopedBuyerFilter = async (req, business, base = {}) => {
   const filter = { business, ...base };
   if (req.saleAdvocateId) andInto(filter, { _id: { $in: await ownAdvocateBuyerIds(req, business) } });
   if (req.saleAgentId) andInto(filter, await ownBuyerFilter(req, business));
@@ -85,6 +87,8 @@ export const createBuyer = async (req, res, next) => {
     const assignedAgent = req.saleAgentId || req.body?.assignedAgent || null;
     const agentErr = await assertAgentInBusiness(business, assignedAgent);
     if (agentErr) return next(createError(400, agentErr));
+    const duplicate = await findPhoneDuplicate({ business, phone: req.body?.phone });
+    if (duplicate && req.body?.allowDuplicate !== true) return res.status(409).json(duplicatePhoneResponse(req, duplicate));
     const buyerNumber = await generateSequentialNumber(SaleBuyer, business, "BYR");
     const buyer = await SaleBuyer.create({
       ...pickBuyerFields(req.body),
@@ -94,6 +98,14 @@ export const createBuyer = async (req, res, next) => {
       createdBy: userId,
       updatedBy: userId,
     });
+    if (duplicate) {
+      logAuditEvent({
+        req, company: business, action: "propertySale.buyers.duplicate_saved", category: "propertySale", severity: "important",
+        targetType: "SaleBuyer", targetId: buyer._id, targetName: buyer.buyerNumber,
+        message: `Buyer ${buyer.buyerNumber} saved with the same phone as ${duplicate.kind} ${duplicate.number}`,
+      });
+    }
+    auditSale(req, business, { action: "buyers.create", targetType: "SaleBuyer", target: buyer, label: buyer.buyerNumber, message: `Added customer ${buyer.buyerNumber} · ${buyer.fullName}` });
     // Same shape as list/get/update (agent populated), so the client never handles two shapes
     res.status(201).json(await SaleBuyer.findById(buyer._id).populate("assignedAgent", "fullName agentNumber").lean());
   } catch (err) {
@@ -213,6 +225,7 @@ export const deleteBuyer = async (req, res, next) => {
       { $set: { convertedBuyer: null, convertedAt: null, status: "negotiating" } }
     );
 
+    auditSale(req, business, { action: "buyers.delete", targetType: "SaleBuyer", target: buyer, label: buyer.buyerNumber, message: `Deleted customer ${buyer.buyerNumber} · ${buyer.fullName}` });
     res.status(200).json({ message: "Buyer deleted" });
   } catch (err) {
     next(err);

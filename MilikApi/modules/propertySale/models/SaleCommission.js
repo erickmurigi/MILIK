@@ -98,6 +98,10 @@ const saleCommissionSchema = new mongoose.Schema(
       status: { type: String, enum: CLAWBACK_STATUSES, default: "none" },
     },
     notes: { type: String, trim: true, default: "" },
+    // Who approved it (the person paying it out must be someone else when the company requires a
+    // different approver; see commissionsController.updateCommissionStatus).
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    approvedAt: { type: Date, default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },

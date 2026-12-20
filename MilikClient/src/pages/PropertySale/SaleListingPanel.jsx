@@ -54,6 +54,36 @@ function ListingDealHistory({ listingId }) {
   );
 }
 
+// Every change to the unit's standard or approved price, one line each, newest first (from the audit trail,
+// so changes made before this panel existed show too; a bulk reprice of the project is marked).
+function ListingPriceHistory({ listingId }) {
+  const { data } = useQuery({
+    queryKey: ["sale-listing-price-history", listingId],
+    queryFn: () => saleApi.getListingPriceHistory(listingId),
+    enabled: !!listingId,
+    staleTime: 0, // re-read each time the panel opens: a price/agent change must show at once
+  });
+  const rows = data?.data ?? [];
+  if (!rows.length) return null;
+  return (
+    <div className="border-b border-slate-100 px-4 py-2.5">
+      <div className="mb-1.5 text-[9px] font-black uppercase tracking-widest text-slate-400">Price History</div>
+      <div className="flex flex-col divide-y divide-slate-100 border border-slate-200">
+        {rows.map((h, i) => (
+          <div key={i} className="truncate px-2 py-1 text-[10px] text-slate-600" title={[h.reason, h.by && `by ${h.by}`].filter(Boolean).join(" · ")}>
+            <span className="text-slate-400">{fmtDate(h.at)}</span>
+            {" · "}<span className="font-semibold text-slate-700">{h.what}</span>
+            {" "}<span className="tabular-nums">{h.from != null ? fmtKES(h.from) : "—"}</span>
+            {" → "}<span className="font-bold tabular-nums text-slate-900">{h.to != null ? fmtKES(h.to) : "—"}</span>
+            {h.bulk && <span className="text-slate-400"> · bulk</span>}
+            {h.by && <span className="text-slate-400"> · {h.by}</span>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Right-hand detail panel for a listing or a unit (same panel on the Listings and Units pages): header, details,
  * photos (upload / delete), and quick actions. `detailRows` is a list of [label, value] pairs built by the page (blank
@@ -125,6 +155,7 @@ export default function SaleListingPanel({
         </div>
 
         <ListingDealHistory listingId={row._id} />
+        <ListingPriceHistory listingId={row._id} />
 
         <SalePhotoGallery images={row.images || []} busy={busy} onUpload={upload} onDelete={remove} emptyHint={emptyHint} />
       </div>

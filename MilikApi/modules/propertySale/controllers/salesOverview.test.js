@@ -48,6 +48,7 @@ describe("sales dashboard overview", () => {
     expect(statusCode).toBe(200);
     expect(payload.money).toMatchObject({
       contractValue: 4_000_000,
+      invoiced: 300_000,        // only the instalment already due (the one due in 15 days is not billed yet)
       collected: 400_000,
       owed: 3_600_000,          // 600k on the active deal + 3m on the closed one
       overdueAmount: 200_000,   // 300k due 10 days ago, 100k of it paid

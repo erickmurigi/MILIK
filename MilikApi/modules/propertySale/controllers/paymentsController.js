@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { auditSale, auditMoney } from "../services/saleAudit.js";
 import { createError } from "../../../utils/error.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import SalePayment from "../models/SalePayment.js";
@@ -23,6 +24,8 @@ import { applyTierCrossings } from "../services/commissionReleaseService.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { voucherReferenceKey } from "../../../utils/voucherReference.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { attachResolvedCompany } from "../../../controllers/verifyToken.js";
+import { hasCompanyActionPermission, isSystemAdminUser } from "../../../utils/permissionControl.js";
 
 const SOURCE_MODEL = "SalePayment";
 
@@ -164,6 +167,13 @@ export const getPayment = async (req, res, next) => {
   }
 };
 
+// sale-payments.process is the finance-confirmation right (same as the Confirm route).
+const canConfirmPayments = async (req) => {
+  if (isSystemAdminUser(req.user)) return true;
+  const company = await attachResolvedCompany(req);
+  return hasCompanyActionPermission({ user: req.user, company, moduleKey: "propertySale", resource: "sale-payments", action: "process" });
+};
+
 export const createPayment = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
@@ -248,9 +258,12 @@ export const createPayment = async (req, res, next) => {
     const explicitConfirmed = Object.prototype.hasOwnProperty.call(req.body || {}, "isConfirmed")
       ? req.body.isConfirmed === true
       : null;
-    const isConfirmedOnCreate = explicitConfirmed !== null
-      ? explicitConfirmed
-      : (await SaleSettings.findOne({ business }).select("paymentConfirmation").lean())?.paymentConfirmation !== "on_review";
+    const onReview = (await SaleSettings.findOne({ business }).select("paymentConfirmation").lean())?.paymentConfirmation === "on_review";
+    // Under finance review, only someone who may confirm payments can skip the review by sending
+    // isConfirmed:true; anyone else's payment is recorded pending like everybody's.
+    const isConfirmedOnCreate = explicitConfirmed === false
+      ? false
+      : !onReview || (explicitConfirmed === true && (await canConfirmPayments(req)));
 
     const paymentNumber = await generateSequentialNumber(SalePayment, business, "PMT");
     const payment = await SalePayment.create({
@@ -334,6 +347,7 @@ export const createPayment = async (req, res, next) => {
       }
     }
 
+    auditSale(req, business, { action: "payments.create", targetType: "SalePayment", target: payment, label: payment.paymentNumber, message: `Recorded payment ${payment.paymentNumber} · ${auditMoney(payment.amount)}${payment.status === "pending" ? " (awaiting finance confirmation)" : ""}`, metadata: { deal: String(payment.deal), status: payment.status, reference: payment.reference } });
     const populated = await populatePayment(SalePayment.findById(payment._id)).lean();
     res.status(201).json(populated);
   } catch (err) {
@@ -351,7 +365,7 @@ export const confirmPayment = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const userId   = currentUserId(req);
 
-    const payment = await SalePayment.findOne({ _id: req.params.id, business, ...(await dealScope(req, business)) });
+    let payment = await SalePayment.findOne({ _id: req.params.id, business, ...(await dealScope(req, business)) });
     if (!payment) return next(createError(404, "Payment not found"));
     if (payment.status !== "pending") return next(createError(400, `Only a pending payment can be confirmed (this one is "${payment.status}")`));
 
@@ -375,11 +389,14 @@ export const confirmPayment = async (req, res, next) => {
       }
     }
 
-    payment.status      = "paid";
-    payment.confirmedAt = new Date();
-    payment.confirmedBy = userId;
-    payment.updatedBy   = userId;
-    await payment.save();
+    // Claimed atomically: two people pressing Confirm at once must not post the payment twice.
+    const claimed = await SalePayment.findOneAndUpdate(
+      { _id: payment._id, business, status: "pending" },
+      { $set: { status: "paid", confirmedAt: new Date(), confirmedBy: userId, updatedBy: userId } },
+      { new: true }
+    );
+    if (!claimed) return next(createError(409, "This payment was just confirmed by someone else"));
+    payment = claimed;
 
     try {
       await postPropertySalePaymentLedger({
@@ -411,6 +428,7 @@ export const confirmPayment = async (req, res, next) => {
       return next(createError(422, `Commission tier posting failed: ${tierErr.message}. The payment is still pending — fix the issue and confirm again.`));
     }
 
+    auditSale(req, business, { action: "payments.confirm", targetType: "SalePayment", target: payment, label: payment.paymentNumber, message: `Finance confirmed payment ${payment.paymentNumber} · ${auditMoney(payment.amount)}` });
     const populated = await populatePayment(SalePayment.findById(payment._id)).lean();
     res.status(200).json(populated);
   } catch (err) {
@@ -430,6 +448,8 @@ export const updatePayment = async (req, res, next) => {
     const old = await SalePayment.findOne({ _id: req.params.id, business, ...scope }).lean();
     if (!old) return next(createError(404, "Payment not found"));
     if (old.status === "cancelled") return next(createError(400, "Cannot edit a voided payment"));
+    // The take-on line was booked in the old system: editing it here would post it to the books
+    if (old.isTakeOn) return next(createError(400, "This is the amount paid before going live on Milik — void it and bring the sale in again to correct it"));
 
     const dealForUpdate = await SaleDeal.findOne({ _id: old.deal, business }).select("status agreedPrice additionalCharges").lean();
 
@@ -596,6 +616,7 @@ export const updatePayment = async (req, res, next) => {
       }
     }
 
+    auditSale(req, business, { action: "payments.update", targetType: "SalePayment", target: old, label: old.paymentNumber, message: `Edited payment ${old.paymentNumber}`, changes: ["amount", "paymentDate", "paymentMethod", "reference"].filter((f) => payment?.[f] !== undefined && String(payment[f]) !== String(old[f])).map((f) => ({ field: f, from: old[f] ?? null, to: payment[f] ?? null })) });
     res.status(200).json(payment);
   } catch (err) {
     next(err);

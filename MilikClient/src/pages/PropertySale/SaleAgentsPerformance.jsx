@@ -13,6 +13,8 @@ import SaleFilterBar from "./SaleFilterBar";
 import { useTerms } from "../../hooks/useTerm";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
+import SaleProjectFilter from "./SaleProjectFilter";
+import { projectParam } from "../../services/propertySaleApi";
 import { exportToExcel, money, printNow, shortDate } from "./salePrint";
 
 const statusOpts = (T) => [
@@ -34,6 +36,7 @@ const SaleAgentsPerformance = () => {
   const [statusFilter, setStatusFilter] = useTabState("/sale/agents/performance:status", "active");
   const [sortCol,      setSortCol]      = useTabState("/sale/agents/performance:sortCol", "totalRevenue");
   const [sortDir,      setSortDir]      = useTabState("/sale/agents/performance:sortDir", "desc");
+  const [projectFilter, setProjectFilter] = useTabState("/sale/reports:project", "");
 
   const { data: agentsData, isLoading: loadingAgents, error: agentsError } = useQuery({
     queryKey: ["sale-agents-perf-list", biz, statusFilter],
@@ -43,8 +46,8 @@ const SaleAgentsPerformance = () => {
   });
 
   const { data: perfData, isLoading: loadingPerf } = useQuery({
-    queryKey: ["sale-agents-perf", biz],
-    queryFn:  () => saleApi.getAgentsPerformance(),
+    queryKey: ["sale-agents-perf", biz, projectFilter],
+    queryFn:  () => saleApi.getAgentsPerformance(projectParam(projectFilter)),
     enabled:  !!biz,
     staleTime: 60_000,
   });
@@ -166,6 +169,7 @@ const SaleAgentsPerformance = () => {
           clearable
           compact
         />
+        <SaleProjectFilter value={projectFilter} onChange={setProjectFilter} />
       </SaleFilterBar>
 
       {/* Table */}

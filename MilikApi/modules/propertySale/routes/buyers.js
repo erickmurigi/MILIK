@@ -9,12 +9,14 @@ import { buyerDocumentUpload } from "../middleware/buyerDocumentUpload.js";
 import { attachAdvocateScope } from "../middleware/advocateScope.js";
 import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js";
 import { createError } from "../../../utils/error.js";
+import { getBuyerAgentHistory } from "../controllers/recordHistoryController.js";
 
 const router = express.Router();
 
 // attachAgentScope: an own-records-only sales agent sees and changes only their own customers (buyersController)
 router.use(verifyUser, requireCompanyModule("propertySale"), attachAgentScope, attachAdvocateScope);
 router.get("/", requireCompanyPermission("sale-buyers", "view", "propertySale"), listBuyers);
+router.get("/:id/agent-history", requireCompanyPermission("sale-buyers", "view", "propertySale"), getBuyerAgentHistory);
 router.get("/:id", requireCompanyPermission("sale-buyers", "view", "propertySale"), getBuyer);
 router.post("/",      requireCompanyPermission("sale-buyers", "create", "propertySale"), createBuyer);
 router.post("/bulk", requireCompanyPermission("sale-buyers", "create", "propertySale"), bulkImportBuyers);

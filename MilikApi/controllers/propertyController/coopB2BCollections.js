@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import mongoose from "mongoose";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
 import Company from "../../models/Company.js";
@@ -9,6 +10,7 @@ import { createError } from "../../utils/error.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { round2 } from "../../utils/math.js";
 import { redactSecrets } from "../../utils/redactSecrets.js";
+import { logAuditEvent } from "../../utils/auditLogger.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
 import { decryptStoredSecret } from "../../utils/smtpMailer.js";
 import { tenantScopeMatch } from "../../utils/propertyScope.js";
@@ -188,43 +190,101 @@ const attemptAutoReceiptForCoop = async ({ stored, config }) => {
   }
 };
 
+// Every call Co-op makes lands in the Audit Log, refused ones included, so "payments stopped arriving"
+// can be told apart from "the bank stopped calling" or "the bank's password no longer matches".
+// The password is never stored: only its length and a short fingerprint, enough to compare both sides.
+const fingerprint = (value) => (value ? crypto.createHash("sha256").update(value).digest("hex").slice(0, 6) : "");
+
+const logBankCall = ({ req, step, target, body }) => {
+  const { company, config } = target || {};
+  const header = req.body?.header || {};
+  const request = req.body?.request || {};
+  const reply = body?.header || {};
+  const sentId = normalizeText(header.connectionID);
+  if (!company?._id) {
+    console.warn("[Co-op B2B] %s call for unknown connection id=%s code=%s ip=%s: %s",
+      step, sentId || "-", req.params?.institutionCode || "-", req.ip || "-", reply.statusDescription);
+    return;
+  }
+  const sentPw = normalizeText(header.connectionPassword);
+  let savedPw = "";
+  try { savedPw = decryptStoredSecret(normalizeText(config?.connectionPassword)); } catch { savedPw = ""; }
+  const ok = reply.statusCode === SUCCESS_CODE;
+  const ref = normalizeText(request.TransactionReferenceCode || request.DocumentReferenceNumber || request.AccountNumber);
+  void logAuditEvent({
+    req,
+    company: company._id,
+    actor: { name: "Co-op Bank" },
+    action: `coop.bank_call.${step}`,
+    category: "finance",
+    severity: ok ? "info" : "important",
+    targetType: "CoopBankCall",
+    targetName: ref,
+    message: `Co-op ${step === "account" ? "account check" : "payment"}${ref ? ` ${ref}` : ""}: ${reply.statusDescription} (${reply.statusCode})`
+      + ` · password ${!sentPw ? "not sent" : sentPw === savedPw ? "matches" : `does NOT match (bank sent ${sentPw.length} characters, Milik has ${savedPw.length})`}`,
+    metadata: {
+      step,
+      statusCode: reply.statusCode,
+      statusDescription: reply.statusDescription,
+      messageID: normalizeText(header.messageID),
+      accountReference: normalizeText(request.AccountNumber || request.DocumentReferenceNumber),
+      amount: request.TotalAmount ?? request.PaymentAmount ?? null,
+      connectionId: { sent: sentId, matches: sentId === normalizeText(config?.connectionID) },
+      password: {
+        sentLength: sentPw.length,
+        savedLength: savedPw.length,
+        sentFingerprint: fingerprint(sentPw),
+        savedFingerprint: fingerprint(savedPw),
+        matches: Boolean(sentPw) && sentPw === savedPw,
+      },
+      integrationEnabled: Boolean(config?.enabled),
+    },
+  });
+};
+
+const replyAndLog = ({ req, res, step, target, body }) => {
+  logBankCall({ req, step, target, body });
+  return res.json(body);
+};
+
 // ─── Public callbacks (Co-op Bank calls these) ───────────────────────────────
 
 export const handleCoopValidation = async (req, res, next) => {
   const { institutionCode } = req.params;
   const { header = {}, request = {} } = req.body || {};
   const messageID = normalizeText(header.messageID);
+  let target = {};
+  const send = (code, description, response) =>
+    replyAndLog({ req, res, step: "account", target, body: buildResponse(messageID, code, description, response) });
 
   try {
-    const { company, config } = await resolveCoopTarget(institutionCode, header);
+    const { company, config } = (target = await resolveCoopTarget(institutionCode, header));
     if (!company) {
       // No code in the URL means the connection ID was the lookup key, so treat it as bad credentials.
-      return res.json(institutionCode
-        ? buildResponse(messageID, "999", "Institution not found")
-        : buildResponse(messageID, "400", "Authentication failed"));
+      return institutionCode ? send("999", "Institution not found") : send("400", "Authentication failed");
     }
 
     if (!config?.enabled) {
-      return res.json(buildResponse(messageID, "999", "Integration not active"));
+      return send("999", "Integration not active");
     }
 
     if (!authenticateRequest(header, config)) {
-      return res.json(buildResponse(messageID, "400", "Authentication failed"));
+      return send("400", "Authentication failed");
     }
 
     const rawRef   = normalizeText(request.TransactionReferenceCode || request.AccountNumber || "");
     const tenantCode = parseTenantCode(rawRef);
 
     if (!tenantCode) {
-      return res.json(buildResponse(messageID, "001", "Invalid account reference"));
+      return send("001", "Invalid account reference");
     }
 
     const tenant = await findTenantByCode(company._id, tenantCode);
     if (!tenant) {
-      return res.json(buildResponse(messageID, "001", "Account not found"));
+      return send("001", "Account not found");
     }
 
-    return res.json(buildResponse(messageID, SUCCESS_CODE, "Customer validated successfully", {
+    return send(SUCCESS_CODE, "Customer validated successfully", {
       TransactionReferenceCode: rawRef,
       TransactionDate:          normalizeText(request.TransactionDate),
       TotalAmount:              0,
@@ -234,10 +294,10 @@ export const handleCoopValidation = async (req, res, next) => {
       AccountName:              normalizeText(tenant.name),
       InstitutionCode:          normalizeText(config.institutionCode),
       InstitutionName:          normalizeText(config.institutionName),
-    }));
+    });
   } catch (err) {
     console.error("Co-op B2B validation error:", err);
-    return res.json(buildResponse(messageID, "999", "Internal error"));
+    return send("999", "Internal error");
   }
 };
 
@@ -245,21 +305,22 @@ export const handleCoopAdvise = async (req, res, next) => {
   const { institutionCode } = req.params;
   const { header = {}, request = {} } = req.body || {};
   const messageID = normalizeText(header.messageID);
+  let target = {};
+  const send = (code, description, response) =>
+    replyAndLog({ req, res, step: "advise", target, body: buildResponse(messageID, code, description, response) });
 
   try {
-    const { company, config } = await resolveCoopTarget(institutionCode, header);
+    const { company, config } = (target = await resolveCoopTarget(institutionCode, header));
     if (!company) {
-      return res.json(institutionCode
-        ? buildResponse(messageID, "999", "Institution not found")
-        : buildResponse(messageID, "400", "Authentication failed"));
+      return institutionCode ? send("999", "Institution not found") : send("400", "Authentication failed");
     }
 
     if (!config?.enabled) {
-      return res.json(buildResponse(messageID, "999", "Integration not active"));
+      return send("999", "Integration not active");
     }
 
     if (!authenticateRequest(header, config)) {
-      return res.json(buildResponse(messageID, "400", "Authentication failed"));
+      return send("400", "Authentication failed");
     }
 
     const txRef = normalizeUpper(request.TransactionReferenceCode || "");
@@ -267,7 +328,7 @@ export const handleCoopAdvise = async (req, res, next) => {
     const amount = round2(request.TotalAmount || request.PaymentAmount || 0);
 
     if (!txRef) {
-      return res.json(buildResponse(messageID, "001", "TransactionReferenceCode is required"));
+      return send("001", "TransactionReferenceCode is required");
     }
 
     // Dedup — Co-op may retry; return 200 success so they don't keep retrying.
@@ -277,7 +338,7 @@ export const handleCoopAdvise = async (req, res, next) => {
     }).lean();
 
     if (existing) {
-      return res.json(buildResponse(messageID, SUCCESS_CODE, "Payment already received", {
+      return send(SUCCESS_CODE, "Payment already received", {
         TransactionReferenceCode: txRef,
         TransactionDate:          normalizeText(request.TransactionDate),
         TransactionAmount:        String(amount),
@@ -288,7 +349,7 @@ export const handleCoopAdvise = async (req, res, next) => {
         InstitutionName:          normalizeText(config.institutionName),
         Currency:                 "KES",
         AdditionalInfo:           "",
-      }));
+      });
     }
 
     const tenantCode = parseTenantCode(docRef || txRef);
@@ -330,7 +391,7 @@ export const handleCoopAdvise = async (req, res, next) => {
       await attemptAutoReceiptForCoop({ stored: { ...stored.toObject(), tenant }, config });
     }
 
-    return res.json(buildResponse(messageID, SUCCESS_CODE, "Payment successfully received", {
+    return send(SUCCESS_CODE, "Payment successfully received", {
       TransactionReferenceCode: txRef,
       TransactionDate:          normalizeText(request.TransactionDate),
       TransactionAmount:        String(amount),
@@ -341,10 +402,10 @@ export const handleCoopAdvise = async (req, res, next) => {
       InstitutionName:          normalizeText(config.institutionName),
       Currency:                 "KES",
       AdditionalInfo:           tenantCode,
-    }));
+    });
   } catch (err) {
     console.error("Co-op B2B advice error:", err);
-    return res.json(buildResponse(messageID, "999", "Internal error"));
+    return send("999", "Internal error");
   }
 };
 

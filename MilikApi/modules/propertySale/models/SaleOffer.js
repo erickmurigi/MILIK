@@ -43,6 +43,8 @@ const saleOfferSchema = new mongoose.Schema(
     reservationReleaseStatus: { type: String, enum: RESERVATION_RELEASE_STATUSES, default: "held" },
     reservationReleasedBy:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     reservationReleasedAt:    { type: Date, default: null },
+    // Set when the daily job (services/offerExpiryService.js) expired this offer, rather than a person.
+    expiredAutomaticallyAt:   { type: Date, default: null },
     // Free-text conditions attached to the reservation (e.g. "subject to buyer's mortgage approval
     // by 30 Nov") — distinct from negotiationNotes (pre-acceptance back-and-forth) and notes
     // (general remarks), matching the doc's own named "Special Conditions" reservation field.
@@ -52,6 +54,20 @@ const saleOfferSchema = new mongoose.Schema(
     // the listing's approved/standard price by more than SaleSettings.maxUnapprovedDiscountPercent.
     discountApprovedBy:     { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     discountApprovedAt:     { type: Date, default: null },
+    // the price the approval was given at; it covers that price and higher (null on older approvals)
+    discountApprovedAmount: { type: Number, default: null },
+    // Cancelling a reservation (withdrawing an accepted offer) is requested by sales staff and only
+    // takes effect when a manager approves it; the request and decision stay on the offer.
+    cancellationRequest: {
+      requestedBy:  { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      requestedAt:  { type: Date, default: null },
+      reason:       { type: String, trim: true, default: "" },
+      feeOutcome:   { type: String, enum: ["", "released", "forfeited"], default: "" },
+      decision:     { type: String, enum: ["", "pending", "approved", "rejected"], default: "" },
+      decidedBy:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      decidedAt:    { type: Date, default: null },
+      decisionNote: { type: String, trim: true, default: "" },
+    },
     discountApprovedReason: { type: String, trim: true, default: "" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },

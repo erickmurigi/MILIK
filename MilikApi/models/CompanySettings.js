@@ -447,6 +447,9 @@ const CompanySettingsSchema = new mongoose.Schema(
     // Maker-checker: the person who prepared a money document (voucher, requisition, journal,
     // payroll, statement…) cannot also approve it. ON by default; see utils/approvalControls.js.
     requireDifferentApprover: { type: Boolean, default: true },
+    // Per-document override of requireDifferentApprover, keyed by utils/approvalControls.js APPROVAL_DOCUMENTS
+    // key (e.g. { commission_payout: false }). A document without an entry follows requireDifferentApprover.
+    differentApproverByDocument: { type: Map, of: Boolean, default: () => ({}) },
     // Journals must be approved (review → approve) before they can be posted. Off by default.
     requireJournalApproval: { type: Boolean, default: false },
     // Contract Management billing options. Every threshold is null/off by default so existing

@@ -70,6 +70,29 @@ describe("sale receivables", () => {
   });
 });
 
+describe("sale receivables — extra charges and unlinked payments", () => {
+  it("adds unpaid extra charges (no due date) and doesn't take a charge payment off the price", async () => {
+    const { call, deal } = await setup();
+    const d = await deal({ price: 100_000, installments: [[10, 60_000]] });
+    await SaleDeal.updateOne({ _id: d._id }, { additionalCharges: [
+      { chargeType: "water", label: "Water deposit", amount: 10_000 },
+      { chargeType: "power", label: "Electricity deposit", amount: 20_000 },
+    ] });
+    await SalePayment.create({ business: d.business, paymentNumber: `P-CH-${d._id}`, deal: d._id, amount: 50_000, status: "paid",
+      allocations: [{ chargeType: "purchase_price", amount: 40_000 }, { chargeType: "water", amount: 10_000 }] });
+    const row = (await call(getReceivables)).payload.data[0];
+    expect(row).toMatchObject({ priceBalance: 60_000, chargesBalance: 20_000, balance: 80_000, paid: 50_000, d1_30: 60_000, unscheduled: 20_000 });
+  });
+
+  it("never ages more than is owed when payments weren't linked to instalments (oldest settled first)", async () => {
+    const { call, deal } = await setup();
+    await deal({ price: 300_000, paid: 250_000, installments: [[70, 100_000], [35, 100_000], [5, 100_000]] });
+    const { payload } = await call(getReceivables);
+    expect(payload.data[0]).toMatchObject({ balance: 50_000, d1_30: 50_000, d31_60: 0, d61_90: 0, overdue: 50_000, unscheduled: 0, oldestDue: null });
+    expect(payload.totals.balance).toBe(payload.totals.d1_30);
+  });
+});
+
 describe("overdue instalments", () => {
   it("lists unpaid instalments past due, oldest first, skipping paid, future and cancelled-deal ones", async () => {
     const { call, deal } = await setup();

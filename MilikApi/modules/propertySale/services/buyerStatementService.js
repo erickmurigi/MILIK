@@ -63,7 +63,7 @@ export const generateBuyerStatementData = async ({ businessId, dealId, periodSta
 
   const payments = await SalePayment.find({
     business: businessId, deal: dealId, status: "paid", paymentDate: { $gte: start, $lte: end },
-  }).select("amount paymentDate paymentNumber allocations").lean();
+  }).select("amount paymentDate paymentNumber allocations isTakeOn").lean();
 
   for (const payment of payments) {
     // A payment with no allocations is, by the same fallback every other part of this feature uses,
@@ -74,7 +74,9 @@ export const generateBuyerStatementData = async ({ businessId, dealId, periodSta
       rawLines.push({
         transactionDate: payment.paymentDate, category: "payment_allocation", chargeType: a.chargeType,
         direction: "credit", amount: round2(a.amount),
-        description: a.chargeType === "purchase_price"
+        description: payment.isTakeOn
+          ? `Paid before going live on Milik · ${payment.paymentNumber}`
+          : a.chargeType === "purchase_price"
           ? `Payment received · ${payment.paymentNumber}`
           : `Payment received (${a.chargeType}) · ${payment.paymentNumber}`,
         sourceTransactionType: "property_sale_payment", sourceTransactionId: String(payment._id),

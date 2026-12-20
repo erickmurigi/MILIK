@@ -435,6 +435,38 @@ export const updatePaymentConfirmation = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Offer and reservation rules: discount limit before manager approval, default reservation length,
+// automatic expiry, and default invoice payment days. Each field is optional; only sent ones change.
+export const updateOfferRules = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const settings = await ensureSettings(business);
+    const num = (v, max) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 && n <= max ? n : null;
+    };
+    const b = req.body || {};
+    if (b.maxUnapprovedDiscountPercent !== undefined) {
+      const n = num(b.maxUnapprovedDiscountPercent, 100);
+      if (n == null) return next(createError(400, "Discount limit must be between 0 and 100%"));
+      settings.maxUnapprovedDiscountPercent = n;
+    }
+    if (b.reservationDays !== undefined) {
+      const n = num(b.reservationDays, 365);
+      if (n == null || !Number.isInteger(n)) return next(createError(400, "Reservation days must be a whole number from 0 to 365"));
+      settings.reservationDays = n;
+    }
+    if (b.invoiceDueDays !== undefined) {
+      const n = num(b.invoiceDueDays, 365);
+      if (n == null || !Number.isInteger(n)) return next(createError(400, "Invoice payment days must be a whole number from 0 to 365"));
+      settings.invoiceDueDays = n;
+    }
+    if (b.autoExpireOffers !== undefined) settings.autoExpireOffers = Boolean(b.autoExpireOffers);
+    await settings.save();
+    res.json({ settings });
+  } catch (err) { next(err); }
+};
+
 // Company-wide switch: agent-linked users see only their own records ("own") or the whole business ("all")
 export const updateAgentVisibility = async (req, res, next) => {
   try {

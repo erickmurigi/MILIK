@@ -40,16 +40,16 @@ const allowedFrom = async (business, builtIn, key, toValue) => {
 
 // Case-insensitive matching for the duplicate look-ups
 const CI_COLLATION = { locale: "en", strength: 2 };
-const norm    = (v) => String(v ?? "").trim().toLowerCase();
-const clean   = (v) => String(v ?? "").trim();
-const isBlank = (v) => v == null || String(v).trim() === "";
+export const norm    = (v) => String(v ?? "").trim().toLowerCase();
+export const clean   = (v) => String(v ?? "").trim();
+export const isBlank = (v) => v == null || String(v).trim() === "";
 const MAX_ROWS = 1000;
 
 // ── Linked records by name or number ──────────────────────────────────────────
 // Import files refer to agents / owners / projects the way people know them: by name ("Jane Wanjiru")
 // or by number ("AGT003"). Every candidate is loaded once per import (one query), then each row is
 // matched in memory. A name shared by two records is rejected rather than guessed.
-const loadRefs = async (Model, business, numberField, nameField, extraFilter = {}) => {
+export const loadRefs = async (Model, business, numberField, nameField, extraFilter = {}) => {
   const docs = await Model.find({ business, ...extraFilter })
     .select(`_id ${numberField} ${nameField} status location town county country currency`)
     .lean();
@@ -64,7 +64,7 @@ const loadRefs = async (Model, business, numberField, nameField, extraFilter = {
 };
 
 // → { doc } | { error } | {} (blank cell)
-const resolveRef = (refs, raw, label, numberHint) => {
+export const resolveRef = (refs, raw, label, numberHint) => {
   if (isBlank(raw)) return {};
   const key = norm(raw);
   const byNo = refs.byNumber.get(key);
@@ -75,7 +75,7 @@ const resolveRef = (refs, raw, label, numberHint) => {
   return { error: `${label} "${clean(raw)}" not found` };
 };
 
-const parseDateCell = (v, label) => {
+export const parseDateCell = (v, label) => {
   if (isBlank(v)) return null;
   const s = clean(v);
   // dd/mm/yyyy (how dates are usually typed here) or yyyy-mm-dd (the template's format)
@@ -85,7 +85,7 @@ const parseDateCell = (v, label) => {
   return d;
 };
 
-const optionalNonNegative = (v, label) => {
+export const optionalNonNegative = (v, label) => {
   if (isBlank(v)) return null;
   const n = Number(String(v).replace(/,/g, ""));
   if (!Number.isFinite(n) || n < 0) throw new Error(`${label} must be a number of 0 or more`);
@@ -823,7 +823,7 @@ const bulkImportLeadsHandler = async (req, res, next) => {
 // Only one import of each kind per business at a time: duplicate detection reads existing rows before inserting,
 // so two overlapping uploads of the same file would otherwise both insert. (Single API process; the guard is in-memory.)
 const runningImports = new Set();
-const withImportLock = (kind, handler) => async (req, res, next) => {
+export const withImportLock = (kind, handler) => async (req, res, next) => {
   let key;
   try {
     key = `${resolveActiveBusinessId(req)}:${kind}`;

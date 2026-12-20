@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
+import { useTabState } from "../../hooks/useTabState";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar from "./SaleFilterBar";
 import MilikTable from "../../components/common/MilikTable";
@@ -8,6 +9,8 @@ import { useTerms } from "../../hooks/useTerm";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
+import SaleProjectFilter from "./SaleProjectFilter";
+import { projectParam } from "../../services/propertySaleApi";
 import { exportToExcel, printNow, shortDate } from "./salePrint";
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");
@@ -32,10 +35,11 @@ export default function SaleConversionFunnel() {
   const T = useTerms("saleLeads", "saleOffers", "saleDeal", "saleDeals");
   const biz = useSelector((s) => s.company?.currentCompany?._id);
   const company = useSelector((s) => s.company?.currentCompany);
+  const [projectFilter, setProjectFilter] = useTabState("/sale/reports:project", "");
 
   const { data, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["sale-funnel", biz],
-    queryFn:  () => saleApi.getConversionFunnel({ business: biz }),
+    queryKey: ["sale-funnel", biz, projectFilter],
+    queryFn:  () => saleApi.getConversionFunnel({ business: biz, ...projectParam(projectFilter) }),
     enabled:  !!biz,
     staleTime: 60_000,
   });
@@ -132,7 +136,9 @@ export default function SaleConversionFunnel() {
               </button>
             </>
           }
-        />
+        >
+          <SaleProjectFilter value={projectFilter} onChange={setProjectFilter} />
+        </SaleFilterBar>
 
         {isLoading ? (
           <div className="flex flex-1 items-center justify-center text-xs text-slate-400">Loading funnel…</div>

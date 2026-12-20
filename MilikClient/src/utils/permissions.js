@@ -179,6 +179,13 @@ export const hasCompanyPermission = (
   if (resource === 'carwash-expenses' && normalizedAction === 'approve') {
     return hasCompanyPermission(user, currentCompany, 'carwash-expenses', 'update', moduleKey);
   }
+  // sale-commissions.approve / .payout with nothing explicitly set follow process — same as the server.
+  if (resource === 'sale-commissions' && (normalizedAction === 'approve' || normalizedAction === 'payout')) {
+    return hasCompanyPermission(user, currentCompany, 'sale-commissions', 'process', moduleKey);
+  }
+  if (resource === 'sale-invoices' && normalizedAction === 'delete') {
+    return hasCompanyPermission(user, currentCompany, 'sale-invoices', 'create', moduleKey);
+  }
 
   const moduleAccess = assignment?.moduleAccess || user?.moduleAccess || {};
 

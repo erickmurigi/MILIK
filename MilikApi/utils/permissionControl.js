@@ -195,6 +195,16 @@ export const hasCompanyActionPermission = ({ user = {}, company = {}, moduleKey 
     return hasCompanyActionPermission({ user, company, moduleKey, resource: "carwash-expenses", action: "update" });
   }
 
+  // Approving and paying sale commissions used to both fall under "process". Until an admin sets the new
+  // rights, each follows process, so nobody loses them overnight; unticking one (explicit false) splits them.
+  if (resourceKey === "sale-commissions" && (normalizedAction === "approve" || normalizedAction === "payout")) {
+    return hasCompanyActionPermission({ user, company, moduleKey, resource: "sale-commissions", action: "process" });
+  }
+  // Voiding a sale invoice (sale-invoices.delete) is new: until set, whoever raises invoices can void them.
+  if (resourceKey === "sale-invoices" && normalizedAction === "delete") {
+    return hasCompanyActionPermission({ user, company, moduleKey, resource: "sale-invoices", action: "create" });
+  }
+
   const scopedLevel = moduleKey ? String(getScopedModuleAccess(user, moduleKey, companyId) || "") : "";
   const lower = scopedLevel.toLowerCase();
 

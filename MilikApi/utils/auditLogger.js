@@ -61,6 +61,40 @@ export const logAuditEvent = async ({
   }
 };
 
+// Many events from one request in a single write (e.g. one per unit of a bulk reprice), so each record
+// keeps its own history without N round trips. Same fields and rules as logAuditEvent; never throws.
+export const logAuditEvents = async ({ req = null, company, actor = null, category = "system", severity = "important", entries = [] }) => {
+  try {
+    const companyId = toId(company);
+    if (!companyId || !entries.length) return [];
+    const actorPayload = actor || req?.user || {};
+    const actorId = toId(actorPayload?.id || actorPayload?._id);
+    const shared = {
+      company: companyId,
+      actor: /^[a-f\d]{24}$/i.test(actorId) ? actorId : null,
+      actorName: getActorName(actorPayload),
+      actorEmail: actorPayload?.email || "",
+      category,
+      ipAddress: req?.ip || req?.headers?.["x-forwarded-for"] || "",
+      userAgent: req?.headers?.["user-agent"] || "",
+    };
+    return await AuditLog.insertMany(entries.filter((e) => e.action && e.message).map((e) => ({
+      ...shared,
+      action: e.action,
+      severity: effectiveSeverity(e.action, e.severity || severity),
+      targetType: e.targetType || "",
+      targetId: toId(e.targetId),
+      targetName: e.targetName || "",
+      message: e.message,
+      changes: Array.isArray(e.changes) ? e.changes : [],
+      metadata: e.metadata || {},
+    })), { ordered: false });
+  } catch (error) {
+    console.warn("Audit log write failed:", error?.message || error);
+    return [];
+  }
+};
+
 // Builds a [{ field, from, to }] list for only the fields that actually changed between two plain
 // objects — pass the field list explicitly (don't diff every key) so irrelevant/internal fields
 // (updatedAt, __v, computed totals) never leak into the audit trail as noise.

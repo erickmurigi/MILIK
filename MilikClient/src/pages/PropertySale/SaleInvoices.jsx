@@ -4,11 +4,11 @@
 // GET /sale/invoices (listInvoices) — see invoicesController.js; no new backend surface beyond the
 // deal/date filters and agent-scoping added alongside this page.
 import React, { useCallback, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
-import { FaPrint } from "react-icons/fa";
+import { FaBan, FaPrint } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
@@ -19,8 +19,13 @@ import { saleApi, fmtKES } from "../../services/propertySaleApi";
 import { fmtDate } from "../../utils/dates";
 import { useTabState } from "../../hooks/useTabState";
 import { useTerms } from "../../hooks/useTerm";
-import { printSaleDocument } from "./salePrint";
+import { exportAfterFetch, fetchAllPages, money, printSaleDocument } from "./salePrint";
+import SaleExportButton from "./SaleExportButton";
 import { printInvoiceById } from "./SaleInvoicePrint";
+import { InvoiceStatusBadge, VoidInvoiceModal } from "./SaleInvoiceModals";
+import { INVOICE_STATUS, invoiceTypeLabel } from "./saleInvoiceStatus";
+import { hasCompanyPermission } from "../../utils/permissions";
+import { selectCurrentUser } from "../../redux/selectors";
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -29,8 +34,18 @@ const invoiceCols = (T) => [
   { label: T.saleDeal },
   { label: "Property" },
   { label: T.saleBuyer },
-  { label: "Issue Date" },
+  { label: "Bills" },
+  { label: "Issued" },
+  { label: "Due" },
   { label: "Amount", align: "right" },
+  { label: "Owing", align: "right" },
+  { label: "Status" },
+];
+
+const STATUS_FILTERS = [
+  { value: "", label: "Live invoices" },
+  { value: "void", label: "Void invoices" },
+  { value: "all", label: "All invoices" },
 ];
 
 const renderInvoiceRow = (inv) => (
@@ -39,8 +54,12 @@ const renderInvoiceRow = (inv) => (
     <td className="px-3 py-1.5 border-r border-gray-100 font-mono text-slate-600">{inv.deal?.dealNumber || "—"}</td>
     <td className="max-w-[160px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-700">{inv.deal?.listing?.title || inv.deal?.listing?.listingNumber || "—"}</td>
     <td className="px-3 py-1.5 border-r border-gray-100 text-slate-600">{inv.deal?.buyer?.fullName || "—"}</td>
+    <td className="max-w-[140px] truncate px-3 py-1.5 border-r border-gray-100 text-slate-600">{invoiceTypeLabel(inv)}</td>
     <td className="px-3 py-1.5 border-r border-gray-100 font-mono tabular-nums text-slate-500">{fmtDate(inv.issueDate || inv.createdAt)}</td>
-    <td className="px-3 py-1.5 text-right font-mono font-black tabular-nums text-slate-900">{fmtKES(inv.totalAmount)}</td>
+    <td className={`px-3 py-1.5 border-r border-gray-100 font-mono tabular-nums ${inv.paymentStatus === "overdue" ? "font-bold text-rose-600" : "text-slate-500"}`}>{inv.dueDate ? fmtDate(inv.dueDate) : "—"}</td>
+    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono font-black tabular-nums text-slate-900">{fmtKES(inv.totalAmount)}</td>
+    <td className="px-3 py-1.5 border-r border-gray-100 text-right font-mono tabular-nums text-slate-700">{inv.paymentStatus === "void" ? "—" : fmtKES(inv.balance ?? inv.totalAmount)}</td>
+    <td className="px-3 py-1.5"><InvoiceStatusBadge invoice={inv} /></td>
   </>
 );
 
@@ -54,15 +73,21 @@ const SaleInvoices = () => {
   const [dealFilt,  setDealFilt]  = useTabState("/sale/invoices:deal", searchParams.get("deal") || "");
   const [dateFrom,  setDateFrom]  = useTabState("/sale/invoices:dateFrom", "");
   const [dateTo,    setDateTo]    = useTabState("/sale/invoices:dateTo", "");
+  const [statusFilt, setStatusFilt] = useTabState("/sale/invoices:status", "");
+  const [voidTarget, setVoidTarget] = useState(null);
+  const queryClient = useQueryClient();
+  const currentUser = useSelector(selectCurrentUser);
+  const canVoid = hasCompanyPermission(currentUser || {}, currentCompany, "sale-invoices", "delete", "propertySale");
   const [page,      setPage]      = useTabState("/sale/invoices:page", 1);
   const [pageSize,  setPageSize]  = useTabState("/sale/invoices:pageSize", DEFAULT_PAGE_SIZE);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [printingAll, setPrintingAll] = useState(false);
 
   const { data, isLoading, isFetching, isPlaceholderData } = useQuery({
-    queryKey: ["sale-invoices", biz, dealFilt, dateFrom, dateTo, page, pageSize],
+    queryKey: ["sale-invoices", biz, dealFilt, dateFrom, dateTo, statusFilt, page, pageSize],
     queryFn: () => saleApi.listInvoices({
       ...(dealFilt  && { deal: dealFilt }),
+      ...(statusFilt && { status: statusFilt }),
       ...(dateFrom  && { dateFrom }),
       ...(dateTo    && { dateTo }),
       page, limit: pageSize,
@@ -98,15 +123,23 @@ const SaleInvoices = () => {
   ), [invoices]);
 
   const renderInvoiceActions = useCallback((inv) => (
-    <button
-      type="button"
-      onClick={() => printSaleDocument((win) => printInvoiceById(inv._id, { company: currentCompany, T, win }))}
-      title="Print"
-      className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]"
-    >
-      <FaPrint className="text-[9px]" />
-    </button>
-  ), [currentCompany, T]);
+    <div className="inline-flex items-center gap-1">
+      <button
+        type="button"
+        onClick={() => printSaleDocument((win) => printInvoiceById(inv._id, { company: currentCompany, T, win }))}
+        title="Print"
+        className="border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]"
+      >
+        <FaPrint className="text-[9px]" />
+      </button>
+      {canVoid && inv.status !== "void" && (
+        <button type="button" onClick={() => setVoidTarget(inv)} title="Void invoice"
+          className="border border-red-200 bg-white px-2 py-0.5 text-[11px] text-red-600 hover:bg-red-50">
+          <FaBan className="text-[9px]" />
+        </button>
+      )}
+    </div>
+  ), [currentCompany, T, canVoid]);
 
   const handlePrintSelected = async () => {
     if (selectedIds.size === 0) return;
@@ -124,8 +157,32 @@ const SaleInvoices = () => {
     }
   };
 
-  const resetFilters = () => { setDealFilt(""); setDateFrom(""); setDateTo(""); setPage(1); };
-  const activeFilterCount = [dealFilt, dateFrom, dateTo].filter(Boolean).length;
+  const [exporting, setExporting] = useState(false);
+  const exportInvoices = async () => {
+    setExporting(true);
+    const filters = { ...(dealFilt && { deal: dealFilt }), ...(statusFilt && { status: statusFilt }), ...(dateFrom && { dateFrom }), ...(dateTo && { dateTo }) };
+    await exportAfterFetch(() => fetchAllPages(saleApi.listInvoices, filters), ({ rows }) => ({
+      filename: "sale-invoices",
+      columns: [
+        { label: "Invoice No.", value: (i) => i.invoiceNumber },
+        { label: T.saleDeal, value: (i) => i.deal?.dealNumber || "—" },
+        { label: "Property", value: (i) => i.deal?.listing?.title || i.deal?.listing?.listingNumber || "—" },
+        { label: T.saleBuyer, value: (i) => i.deal?.buyer?.fullName || "—" },
+        { label: "Bills", value: (i) => invoiceTypeLabel(i) },
+        { label: "Issue Date", value: (i) => fmtDate(i.issueDate || i.createdAt) },
+        { label: "Due Date", value: (i) => (i.dueDate ? fmtDate(i.dueDate) : "—") },
+        { label: "Amount (KES)", value: (i) => money(i.totalAmount) },
+        { label: "Paid (KES)", value: (i) => money(i.paidAmount || 0) },
+        { label: "Owing (KES)", value: (i) => (i.paymentStatus === "void" ? "—" : money(i.balance ?? i.totalAmount)) },
+        { label: "Status", value: (i) => INVOICE_STATUS[i.paymentStatus]?.label || "—" },
+      ],
+      rows,
+    }));
+    setExporting(false);
+  };
+
+  const resetFilters = () => { setDealFilt(""); setStatusFilt(""); setDateFrom(""); setDateTo(""); setPage(1); };
+  const activeFilterCount = [dealFilt, statusFilt, dateFrom, dateTo].filter(Boolean).length;
 
   return (
     <PropertySaleShell>
@@ -134,11 +191,14 @@ const SaleInvoices = () => {
           onReset={resetFilters}
           activeCount={activeFilterCount}
           trailing={
-            selectedIds.size > 0 && (
-              <ListToolbar.Button icon={FaPrint} variant="outline" disabled={printingAll} onClick={handlePrintSelected}>
-                {printingAll ? "Printing…" : `Print (${selectedIds.size})`}
-              </ListToolbar.Button>
-            )
+            <>
+              {selectedIds.size > 0 && (
+                <ListToolbar.Button icon={FaPrint} variant="outline" disabled={printingAll} onClick={handlePrintSelected}>
+                  {printingAll ? "Printing…" : `Print (${selectedIds.size})`}
+                </ListToolbar.Button>
+              )}
+              <SaleExportButton onClick={exportInvoices} busy={exporting} disabled={isLoading || total === 0} />
+            </>
           }
         >
           <AppSelect
@@ -149,6 +209,12 @@ const SaleInvoices = () => {
             clearable
             compact
             searchable
+          />
+          <AppSelect
+            value={statusFilt}
+            onChange={(v) => { setStatusFilt(v ?? ""); setPage(1); }}
+            options={STATUS_FILTERS}
+            compact
           />
           <FilterDateRange
             from={dateFrom} to={dateTo}
@@ -186,6 +252,17 @@ const SaleInvoices = () => {
           />
         </div>
       </div>
+      {voidTarget && (
+        <VoidInvoiceModal
+          invoice={voidTarget}
+          onClose={() => setVoidTarget(null)}
+          onSaved={() => {
+            setVoidTarget(null);
+            queryClient.invalidateQueries({ queryKey: ["sale-invoices", biz] });
+            queryClient.invalidateQueries({ queryKey: ["deal-detail-invoices"] });
+          }}
+        />
+      )}
     </PropertySaleShell>
   );
 };

@@ -1,4 +1,5 @@
 import { createError } from "../../../utils/error.js";
+import { auditSale, auditMoney } from "../services/saleAudit.js";
 import { logAuditEvent, diffFields } from "../../../utils/auditLogger.js";
 import { enforceDifferentApprover } from "../../../utils/approvalControls.js";
 import SaleOffer from "../models/SaleOffer.js";
@@ -6,13 +7,23 @@ import SaleListing from "../models/SaleListing.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SaleBuyer from "../models/SaleBuyer.js";
 import SaleAgent from "../models/SaleAgent.js";
-import SaleSettings from "../models/SaleSettings.js";
 import { currentUserId, escapeRegex, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { agentFilter, canAccessBuyer } from "../middleware/agentScope.js";
 import { ownListingIds } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
 import { applyAdditionalCharges } from "../services/chargeTypes.js";
-import { effectiveListingPrice } from "./listingsController.js";
+import { discountProblem } from "../services/discountGate.js";
+import { freeListingAfterOfferEnds } from "../services/offerListing.js";
+import { defaultReservationExpiry } from "../services/offerExpiryService.js";
+import { attachResolvedCompany } from "../../../controllers/verifyToken.js";
+import { hasCompanyActionPermission, isSystemAdminUser } from "../../../utils/permissionControl.js";
+
+// sale-offers.approve is the manager right (discount approval, reservation cancellation).
+const canApproveOffers = async (req) => {
+  if (isSystemAdminUser(req.user)) return true;
+  const company = await attachResolvedCompany(req);
+  return hasCompanyActionPermission({ user: req.user, company, moduleKey: "propertySale", resource: "sale-offers", action: "approve" });
+};
 
 const populateOffer = (query) =>
   query
@@ -124,10 +135,7 @@ export const createOffer = async (req, res, next) => {
       updatedBy: userId,
     });
 
-    if (listing.status === "available") {
-      await SaleListing.findByIdAndUpdate(listing._id, { status: "reserved" });
-    }
-
+    auditSale(req, business, { action: "offers.create", targetType: "SaleOffer", target: offer, label: offer.offerNumber, message: `Made offer ${offer.offerNumber} on ${listing.listingNumber} · ${auditMoney(offer.offerAmount)}` });
     const populated = await populateOffer(SaleOffer.findById(offer._id)).lean();
     res.status(201).json(populated);
   } catch (err) {
@@ -157,6 +165,12 @@ export const updateOffer = async (req, res, next) => {
       )
     ).lean();
     if (!offer) return next(createError(404, "Offer not found"));
+    // A price lowered below what a manager approved is no longer covered by that approval.
+    const amountNow = Number(offer.counterOfferAmount ?? offer.offerAmount);
+    if (offer.discountApprovedAt && offer.discountApprovedAmount != null && amountNow < Number(offer.discountApprovedAmount) - 0.005) {
+      await SaleOffer.updateOne({ _id: offer._id, business }, { $set: { discountApprovedAt: null, discountApprovedBy: null, discountApprovedAmount: null } });
+      Object.assign(offer, { discountApprovedAt: null, discountApprovedBy: null, discountApprovedAmount: null });
+    }
     res.status(200).json(offer);
   } catch (err) {
     next(err);
@@ -177,7 +191,7 @@ const OFFER_TRANSITIONS = {
 // compare-and-set on SaleListing.acceptedOffer (status available|reserved + acceptedOffer null), so two
 // concurrent accepts can never both win. Accepting parks the listing as "reserved" (NOT under_contract):
 // createDealFromOffer / createDeal reject under_contract listings and are the ones that move it there.
-const isAcceptedClaimLive = async (business, offerId) => {
+export const isAcceptedClaimLive = async (business, offerId) => {
   const accepted = await SaleOffer.exists({ _id: offerId, business, status: "accepted" });
   if (!accepted) return false;
   const deals = await SaleDeal.find({ business, offer: offerId }).select("status").lean();
@@ -238,6 +252,9 @@ export const updateOfferStatus = async (req, res, next) => {
     if (!allowed.includes(status)) {
       return next(createError(400, `Cannot transition offer from "${existingOffer.status}" to "${status}"`));
     }
+    if (existingOffer.status === "accepted" && status === "withdrawn" && !(await canApproveOffers(req))) {
+      return next(createError(403, "Cancelling a reservation needs a manager's approval — use Request cancellation instead"));
+    }
 
     const update = { status, updatedBy: userId };
     if (counterOfferAmount !== undefined && counterOfferAmount !== "") {
@@ -267,6 +284,11 @@ export const updateOfferStatus = async (req, res, next) => {
     // by a later correction (e.g. a reservationAmount edit after the fact, or re-accepting after
     // a withdrawn back-out) unless it was never set in the first place.
     if (status === "accepted" && !existingOffer.reservationDate) update.reservationDate = new Date();
+    // No expiry given and none on the offer: use the company's default reservation length (if set).
+    if (status === "accepted" && update.reservationExpiryDate === undefined && !existingOffer.reservationExpiryDate) {
+      const expiry = await defaultReservationExpiry(business);
+      if (expiry) update.reservationExpiryDate = expiry;
+    }
 
     // Backing out of an accepted offer is blocked once a live deal exists — the deal must be cancelled first.
     if (existingOffer.status === "accepted" && status === "withdrawn") {
@@ -281,16 +303,8 @@ export const updateOfferStatus = async (req, res, next) => {
     // same request's own counterOfferAmount (if any) is applied, not just the pre-request value.
     if (status === "accepted") {
       const effectiveAmount = (update.counterOfferAmount !== undefined ? update.counterOfferAmount : existingOffer.counterOfferAmount) ?? existingOffer.offerAmount;
-      const listingForPrice = await SaleListing.findOne({ _id: existingOffer.listing, business }).select("askingPrice approvedPrice").lean();
-      const floorPrice = effectiveListingPrice(listingForPrice);
-      const discountPct = floorPrice > 0 ? Math.max(0, ((floorPrice - effectiveAmount) / floorPrice) * 100) : 0;
-      if (discountPct > 0.005 && !existingOffer.discountApprovedAt) {
-        const settings = await SaleSettings.findOne({ business }).select("maxUnapprovedDiscountPercent").lean();
-        const threshold = settings?.maxUnapprovedDiscountPercent ?? 0;
-        if (discountPct > threshold) {
-          return next(createError(400, `This offer is Ksh ${Math.round(floorPrice - effectiveAmount).toLocaleString()} (${discountPct.toFixed(1)}%) below the approved selling price — it needs management approval before it can be accepted`));
-        }
-      }
+      const problem = await discountProblem({ business, listingId: existingOffer.listing, amount: effectiveAmount, offer: existingOffer });
+      if (problem) return next(createError(400, problem));
     }
 
     // Accepting: atomically claim the listing so only one offer per listing can be accepted.
@@ -331,26 +345,16 @@ export const updateOfferStatus = async (req, res, next) => {
     }
 
     if (["rejected", "expired", "withdrawn"].includes(status)) {
-      // Release this offer's claim on the listing if it held one
-      if (existingOffer.status === "accepted") {
-        await SaleListing.updateOne(
-          { _id: existingOffer.listing, business, acceptedOffer: existingOffer._id },
-          { $set: { acceptedOffer: null } }
-        );
-      }
-      const otherActive = await SaleOffer.exists({
-        business,
-        listing: existingOffer.listing,
-        _id: { $ne: offer._id },
-        status: { $in: ["pending", "negotiating", "accepted"] },
+      await freeListingAfterOfferEnds(business, existingOffer);
+    }
+    if (existingOffer.status === "accepted" && status === "withdrawn") {
+      logAuditEvent({
+        req, company: business, action: "propertySale.offers.cancel_reservation", category: "propertySale", severity: "critical",
+        targetType: "SaleOffer", targetId: offer._id, targetName: offer.offerNumber,
+        message: `Reservation on offer ${offer.offerNumber} cancelled directly by a manager; unit released`,
       });
-      if (!otherActive) {
-        // Only reopen a listing that is merely reserved — never one that is under contract / sold
-        await SaleListing.findOneAndUpdate(
-          { _id: existingOffer.listing, business, status: "reserved" },
-          { status: "available" }
-        );
-      }
+    } else if (existingOffer.status !== status) {
+      auditSale(req, business, { action: "offers.status", targetType: "SaleOffer", target: offer, label: offer.offerNumber, message: `Offer ${offer.offerNumber}: ${existingOffer.status} → ${status}`, changes: [{ field: "status", from: existingOffer.status, to: status }] });
     }
 
     res.status(200).json(offer);
@@ -374,19 +378,9 @@ export const deleteOffer = async (req, res, next) => {
 
     const listingId = offer.listing;
     await offer.deleteOne();
+    auditSale(req, business, { action: "offers.delete", targetType: "SaleOffer", target: offer, label: offer.offerNumber, message: `Deleted offer ${offer.offerNumber} · ${auditMoney(offer.offerAmount)}` });
 
-    // Restore listing to available if no other active offers remain
-    const otherActive = await SaleOffer.findOne({
-      business,
-      listing: listingId,
-      status: { $in: ["pending", "negotiating", "accepted"] },
-    });
-    if (!otherActive) {
-      await SaleListing.findOneAndUpdate(
-        { _id: listingId, business, status: "reserved" },
-        { status: "available" }
-      );
-    }
+    await freeListingAfterOfferEnds(business, { listing: listingId, _id: offer._id, status: offer.status });
 
     res.status(200).json({ message: "Offer deleted" });
   } catch (err) {
@@ -455,6 +449,7 @@ export const approveOfferDiscount = async (req, res, next) => {
     const before = { discountApprovedAt: offer.discountApprovedAt };
     offer.discountApprovedBy = userId;
     offer.discountApprovedAt = new Date();
+    offer.discountApprovedAmount = Number(offer.counterOfferAmount ?? offer.offerAmount);
     offer.discountApprovedReason = String(reason || "").trim();
     offer.updatedBy = userId;
     await offer.save();
@@ -518,7 +513,7 @@ export const updateOfferReservation = async (req, res, next) => {
       req, company: business,
       action: "propertySale.offers.update_reservation",
       category: "propertySale",
-      severity: "normal",
+      severity: "info",
       targetType: "SaleOffer",
       targetId: offer._id,
       targetName: offer.offerNumber,
@@ -531,6 +526,103 @@ export const updateOfferReservation = async (req, res, next) => {
 
     const populated = await populateOffer(SaleOffer.findById(offer._id)).lean();
     res.status(200).json(populated);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ─── Reservation cancellation: requested by staff, effective only on a manager's approval ─────────
+
+const offerScopeFilter = async (req, business) => {
+  const filter = { _id: req.params.id, business, ...agentFilter(req) };
+  if (req.saleAdvocateId) andInto(filter, { listing: { $in: await ownListingIds(req, business) } });
+  return filter;
+};
+
+export const requestReservationCancellation = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const reason = String(req.body?.reason || "").trim();
+    const feeOutcome = ["released", "forfeited"].includes(req.body?.feeOutcome) ? req.body.feeOutcome : "";
+    if (!reason) return next(createError(400, "Give a reason for cancelling the reservation"));
+
+    const existing = await SaleOffer.findOne(await offerScopeFilter(req, business)).lean();
+    if (!existing) return next(createError(404, "Offer not found"));
+    if (existing.status !== "accepted") return next(createError(400, "Only an accepted offer holds a reservation that can be cancelled"));
+    if (existing.reservationAmount > 0 && existing.reservationReleaseStatus === "held" && !feeOutcome) {
+      return next(createError(400, "Say whether the reservation fee is refunded (released) or kept (forfeited)"));
+    }
+    if (await SaleDeal.exists({ business, offer: existing._id, status: { $ne: "cancelled" } })) {
+      return next(createError(400, "This reservation already has a sale — cancel the sale instead"));
+    }
+
+    const offer = await populateOffer(SaleOffer.findOneAndUpdate(
+      { _id: existing._id, business, status: "accepted", "cancellationRequest.decision": { $ne: "pending" } },
+      { $set: { cancellationRequest: { requestedBy: userId, requestedAt: new Date(), reason, feeOutcome, decision: "pending", decidedBy: null, decidedAt: null, decisionNote: "" }, updatedBy: userId } },
+      { new: true }
+    )).lean();
+    if (!offer) return next(createError(409, "A cancellation request is already waiting for approval"));
+
+    logAuditEvent({
+      req, company: business, action: "propertySale.offers.request_cancellation", category: "propertySale", severity: "important",
+      targetType: "SaleOffer", targetId: offer._id, targetName: offer.offerNumber,
+      message: `Cancellation of reservation ${offer.offerNumber} requested: ${reason}`, metadata: { reason, feeOutcome },
+    });
+    res.status(200).json(offer);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const decideReservationCancellation = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const decision = req.body?.decision;
+    const note = String(req.body?.note || "").trim();
+    if (!["approved", "rejected"].includes(decision)) return next(createError(400, 'decision must be "approved" or "rejected"'));
+
+    const existing = await SaleOffer.findOne(await offerScopeFilter(req, business)).lean();
+    if (!existing) return next(createError(404, "Offer not found"));
+    if (existing.cancellationRequest?.decision !== "pending") return next(createError(400, "There is no cancellation request waiting on this offer"));
+
+    const selfApproval = await enforceDifferentApprover({
+      req, companyId: business, approverId: userId, preparerIds: [existing.cancellationRequest.requestedBy],
+      documentLabel: "reservation cancellation", message: "You requested this cancellation, so a different person must approve it.",
+      targetType: "SaleOffer", targetId: existing._id, targetName: existing.offerNumber,
+    });
+
+    const decided = { "cancellationRequest.decision": decision, "cancellationRequest.decidedBy": userId, "cancellationRequest.decidedAt": new Date(), "cancellationRequest.decisionNote": note, updatedBy: userId };
+    if (decision === "approved") {
+      if (existing.status !== "accepted") return next(createError(400, `This offer is already ${existing.status}`));
+      if (await SaleDeal.exists({ business, offer: existing._id, status: { $ne: "cancelled" } })) {
+        return next(createError(400, "This reservation already has a sale — cancel the sale instead"));
+      }
+      Object.assign(decided, { status: "withdrawn" });
+      const fee = existing.cancellationRequest.feeOutcome;
+      if (fee && existing.reservationReleaseStatus === "held") {
+        Object.assign(decided, { reservationReleaseStatus: fee, reservationReleasedBy: userId, reservationReleasedAt: new Date() });
+      }
+    }
+    const offer = await populateOffer(SaleOffer.findOneAndUpdate(
+      { _id: existing._id, business, "cancellationRequest.decision": "pending", ...(decision === "approved" ? { status: "accepted" } : {}) },
+      { $set: decided },
+      { new: true }
+    )).lean();
+    if (!offer) return next(createError(409, "This request was just decided by someone else — refresh and try again"));
+    if (decision === "approved") await freeListingAfterOfferEnds(business, existing);
+
+    logAuditEvent({
+      req, company: business, action: `propertySale.offers.${decision === "approved" ? "approve" : "reject"}_cancellation`,
+      category: "propertySale", severity: decision === "approved" ? "critical" : "important",
+      targetType: "SaleOffer", targetId: offer._id, targetName: offer.offerNumber,
+      message: decision === "approved"
+        ? `Reservation ${offer.offerNumber} cancelled and the unit released${existing.cancellationRequest.feeOutcome ? `; fee ${existing.cancellationRequest.feeOutcome}` : ""}`
+        : `Cancellation of reservation ${offer.offerNumber} rejected${note ? `: ${note}` : ""}`,
+      metadata: { reason: existing.cancellationRequest.reason, note, selfApproved: selfApproval.selfApproved },
+    });
+    res.status(200).json(offer);
   } catch (err) {
     next(err);
   }

@@ -3,6 +3,7 @@
 import { describe, it, expect } from "vitest";
 import Company from "../../models/Company.js";
 import CoopCollection from "../../models/CoopCollection.js";
+import AuditLog from "../../models/AuditLog.js";
 import { createTestCompany, createTestTenant } from "../../test/factories.js";
 import { handleCoopValidation, handleCoopAdvise } from "./coopB2BCollections.js";
 
@@ -78,5 +79,32 @@ describe("Co-op B2B Milik-wide endpoint", () => {
     const res = await call(handleCoopValidation, { params: { institutionCode: a.cfg.institutionCode }, body: body(a.cfg, { AccountNumber: "TT0023" }) });
     expect(res.header.statusCode).toBe("200");
     expect(res.response.AccountName).toBe("Alice A");
+  });
+
+  it("logs every bank call, refused ones included, with a password match check but never the password", async () => {
+    const a = await mkClient("Alice A");
+    await call(handleCoopValidation, { body: body(a.cfg, { AccountNumber: "TT0023" }, "old-password") });
+    await call(handleCoopValidation, { body: body(a.cfg, { AccountNumber: "TT0023" }) });
+    // the log write is fire-and-forget, so wait for both lines
+    let logs = [];
+    for (let i = 0; i < 50 && logs.length < 2; i += 1) {
+      logs = await AuditLog.find({ company: a.company._id, action: "coop.bank_call.account" }).sort({ _id: 1 }).lean();
+      if (logs.length < 2) await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(logs).toHaveLength(2);
+    const [refused, accepted] = logs;
+    expect(refused.metadata.statusCode).toBe("400");
+    expect(refused.metadata.password.matches).toBe(false);
+    expect(refused.metadata.password.sentLength).toBe("old-password".length);
+    expect(refused.metadata.password.savedLength).toBe(a.cfg.connectionPassword.length);
+    expect(refused.metadata.password.sentFingerprint).not.toBe(refused.metadata.password.savedFingerprint);
+    expect(refused.metadata.connectionId.matches).toBe(true);
+    expect(refused.message).toContain("password does NOT match");
+    expect(accepted.metadata.statusCode).toBe("200");
+    expect(accepted.message).toContain("password matches");
+    expect(accepted.metadata.password.matches).toBe(true);
+    const raw = JSON.stringify(logs);
+    expect(raw).not.toContain("old-password");
+    expect(raw).not.toContain(a.cfg.connectionPassword);
   });
 });

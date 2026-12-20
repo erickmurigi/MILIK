@@ -21,17 +21,23 @@ export default function useApprovalGuard() {
   }, [dispatch, companyId]);
 
   const enforced = settings?.differentApproverEnforced === true;
+  // Per document (Settings → Approval Controls): { journal_entry: true, commission_payout: false, ... },
+  // matched by the same words the pages already pass as `label`.
+  const enforcedFor = settings?.differentApproverEnforcedFor;
+  const docs = settings?.approvalDocuments;
   const userId = String(currentUser?._id || currentUser?.id || "");
   const userEmail = String(currentUser?.email || "").trim().toLowerCase();
 
   // preparers: user ids / populated users, or email addresses (HR employees have no user link)
   return useCallback((preparers, label = "document") => {
-    if (!enforced || !userId) return "";
+    const doc = docs?.find((d) => d.labels?.includes(label));
+    const on = doc && enforcedFor && typeof enforcedFor[doc.key] === "boolean" ? enforcedFor[doc.key] : enforced;
+    if (!on || !userId) return "";
     const list = Array.isArray(preparers) ? preparers : [preparers];
     const mine = list.some((p) => {
       const value = String(p?._id || p || "").trim();
       return value.includes("@") ? Boolean(userEmail) && value.toLowerCase() === userEmail : value === userId;
     });
     return mine ? selfApprovalReason(label) : "";
-  }, [enforced, userId, userEmail]);
+  }, [enforced, enforcedFor, docs, userId, userEmail]);
 }

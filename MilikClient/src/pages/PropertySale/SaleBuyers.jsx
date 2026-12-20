@@ -13,6 +13,7 @@ import PaginationBar from "../../components/PaginationBar";
 import { saleApi } from "../../services/propertySaleApi";
 import { fmtDate } from "../../utils/dates";
 import { useConfirm } from "../../context/ConfirmContext";
+import { saveWithDuplicateCheck } from "./saveWithDuplicateCheck";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
@@ -307,6 +308,35 @@ function BuyerEmailModal({ target, company, sending, onSend, onClose }) {
 // KYC documents section of the detail panel — `key={buyer._id}` at the call site forces a fresh
 // useSalePhotoDraft instance (and thus fresh `saved` state) whenever the selected buyer changes, since
 // this panel stays mounted across row clicks rather than remounting like the modal does.
+// Which sales agent the customer belonged to over time, one line per move, newest first — including moves
+// while still a lead and whole-book agent transfers (from the audit trail).
+function BuyerAgentHistory({ buyerId, agentLabel }) {
+  const { data } = useQuery({
+    queryKey: ["sale-buyer-agent-history", buyerId],
+    queryFn: () => saleApi.getBuyerAgentHistory(buyerId),
+    enabled: !!buyerId,
+    staleTime: 0, // re-read each time the panel opens: a price/agent change must show at once
+  });
+  const rows = data?.data ?? [];
+  if (!rows.length) return null;
+  return (
+    <div className="border-b border-slate-100 px-4 py-3">
+      <div className="mb-2 text-[9px] font-black uppercase tracking-widest text-slate-400">{agentLabel} History</div>
+      <div className="flex flex-col divide-y divide-slate-100 border border-slate-200">
+        {rows.map((h, i) => (
+          <div key={i} className="truncate px-2 py-1 text-[10px] text-slate-600" title={[h.reason, h.by && `by ${h.by}`].filter(Boolean).join(" · ")}>
+            <span className="text-slate-400">{fmtDate(h.at)}</span>
+            {" · "}{h.from} → <span className="font-bold text-slate-900">{h.to}</span>
+            {h.stage === "lead" && <span className="text-slate-400"> · as lead</span>}
+            {h.how && <span className="text-slate-400"> · {h.how}</span>}
+            {h.reason && <span className="text-slate-500"> · {h.reason}</span>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function BuyerKycPanel({ buyer, kycSaving, onRemoveLegacyDoc, invalidate }) {
   const docs = useSalePhotoDraft({
     entityId: buyer._id,
@@ -457,7 +487,7 @@ const SaleBuyers = () => {
       // Only managers send ownership; the server sets a sales agent's own buyers to themselves
       const payload = { ...rest, business: biz, ...(canAssign && { assignedAgent: assignedAgent || null, assignmentReason }) };
       if (editingId) await saleApi.updateBuyer(editingId, payload);
-      else await saleApi.createBuyer(payload);
+      else if (!(await saveWithDuplicateCheck(saleApi.createBuyer, payload, confirm))) return;
       invalidate();
       setBuyerModal(null);
       toast.success(`${T.saleBuyer} ${editingId ? "updated" : "registered"}`);
@@ -781,6 +811,7 @@ const SaleBuyers = () => {
                       </div>
                     )}
                   </div>
+                  <BuyerAgentHistory buyerId={selected._id} agentLabel={T.saleAgent} />
                   <div className="border-b border-slate-100 px-4 py-3">
                     <div className="mb-2 text-[9px] font-black uppercase tracking-widest text-slate-400">KYC Status</div>
                     <div className="flex flex-wrap gap-1.5">

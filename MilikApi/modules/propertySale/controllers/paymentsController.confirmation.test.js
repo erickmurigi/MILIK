@@ -5,6 +5,7 @@
 import { describe, it, expect } from "vitest";
 import { callController } from "../../../test/callController.js";
 import { createTestCompany, createTestChartOfAccounts, createTestUser } from "../../../test/factories.js";
+import User from "../../../models/User.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleBuyer from "../models/SaleBuyer.js";
 import SaleDeal from "../models/SaleDeal.js";
@@ -34,7 +35,7 @@ const setup = async ({ onReview = true } = {}) => {
   const deal = dealRes.payload;
   const dealTotals = async () => (await call(getDeal, { params: { id: String(deal._id) } })).payload;
   const ledgerFor = (sourceTransactionId) => FinancialLedgerEntry.find({ business, sourceTransactionType: "property_sale_payment", sourceTransactionId }).lean();
-  return { business, call, deal, dealTotals, ledgerFor };
+  return { business, call, deal, dealTotals, ledgerFor, company };
 };
 
 describe("Payment recording with paymentConfirmation: on_review", () => {
@@ -118,5 +119,30 @@ describe("Payment recording with paymentConfirmation: on_save (default — uncha
     const { call, deal } = await setup({ onReview: true });
     const payRes = await call(createPayment, { body: { deal: String(deal._id), amount: 400_000, paymentType: "installment", isConfirmed: true } });
     expect(payRes.payload.status).toBe("paid");
+  });
+});
+
+describe("Payment confirmation safeguards", () => {
+  it("a clerk without the confirm right cannot skip finance review by sending isConfirmed:true", async () => {
+    const { deal, company, ledgerFor } = await setup({ onReview: true });
+    const clerk = await createTestUser({ company, adminAccess: false });
+    const permissions = { "sale-payments": { view: true, create: true, process: false } };
+    await User.updateOne({ _id: clerk._id }, { $set: { permissions } });
+    Object.assign(clerk, { permissions, moduleAccess: { propertySale: "Custom" } });
+    const payRes = await callController(createPayment, { user: clerk, body: { deal: String(deal._id), amount: 400_000, paymentType: "installment", isConfirmed: true } });
+    expect(payRes.statusCode).toBe(201);
+    expect(payRes.payload.status).toBe("pending");
+    expect((await ledgerFor(String(payRes.payload._id))).length).toBe(0);
+  });
+
+  it("confirming the same payment twice at once posts it only once", async () => {
+    const { call, deal, ledgerFor } = await setup({ onReview: true });
+    const payRes = await call(createPayment, { body: { deal: String(deal._id), amount: 400_000, paymentType: "installment" } });
+    const id = String(payRes.payload._id);
+    const results = await Promise.allSettled([call(confirmPayment, { params: { id } }), call(confirmPayment, { params: { id } })]);
+    const ok = results.filter((r) => r.status === "fulfilled" && r.value.statusCode === 200);
+    expect(ok).toHaveLength(1);
+    const debits = (await ledgerFor(id)).filter((e) => e.direction === "debit").reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    expect(debits).toBe(400_000);
   });
 });

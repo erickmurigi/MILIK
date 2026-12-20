@@ -10,16 +10,27 @@ import { RootState } from '../redux/store';
 import { loadCompanySettings } from '../utils/companySettings';
 import { hasCompanyPermission } from '../utils/permissions';
 
-type ApprovalSettings = { differentApproverEnforced: boolean; requireJournalApproval: boolean };
+type ApprovalSettings = {
+  differentApproverEnforced: boolean;
+  requireJournalApproval: boolean;
+  // Per document (web Settings → Approval Controls), matched by the label words screens already pass
+  enforcedFor: Record<string, boolean>;
+  docs: { key: string; labels?: string[] }[];
+};
 
 const cache = new Map<string, ApprovalSettings>();
-const DEFAULTS: ApprovalSettings = { differentApproverEnforced: false, requireJournalApproval: false };
+const DEFAULTS: ApprovalSettings = { differentApproverEnforced: false, requireJournalApproval: false, enforcedFor: {}, docs: [] };
 
 // No settings access: fall back to showing actions; the server still decides.
 const loadApprovalSettings = (companyId: string): Promise<ApprovalSettings> =>
   loadCompanySettings(companyId).then((s) => {
     if (!s) return DEFAULTS;
-    const out = { differentApproverEnforced: s.differentApproverEnforced === true, requireJournalApproval: s.requireJournalApproval === true };
+    const out: ApprovalSettings = {
+      differentApproverEnforced: s.differentApproverEnforced === true,
+      requireJournalApproval: s.requireJournalApproval === true,
+      enforcedFor: s.differentApproverEnforcedFor && typeof s.differentApproverEnforcedFor === 'object' ? s.differentApproverEnforcedFor : {},
+      docs: Array.isArray(s.approvalDocuments) ? s.approvalDocuments : [],
+    };
     cache.set(companyId, out);
     return out;
   });
@@ -48,7 +59,9 @@ export function useApprovals() {
   );
 
   const selfBlock = useCallback((preparers: unknown, label = 'document') => {
-    if (!settings.differentApproverEnforced || !userId) return '';
+    const doc = settings.docs.find((d) => d.labels?.includes(label));
+    const on = doc && typeof settings.enforcedFor[doc.key] === 'boolean' ? settings.enforcedFor[doc.key] : settings.differentApproverEnforced;
+    if (!on || !userId) return '';
     const list = Array.isArray(preparers) ? preparers : [preparers];
     const mine = list.some((p: any) => {
       const v = String(p?._id || p || '').trim();
@@ -56,7 +69,7 @@ export function useApprovals() {
       return v.includes('@') ? !!userEmail && v.toLowerCase() === userEmail : v === userId;
     });
     return mine ? selfApprovalReason(label) : '';
-  }, [settings.differentApproverEnforced, userId, userEmail]);
+  }, [settings, userId, userEmail]);
 
   return { can, selfBlock, requireJournalApproval: settings.requireJournalApproval };
 }

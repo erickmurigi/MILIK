@@ -9,7 +9,8 @@ import SaleBuyer from "../models/SaleBuyer.js";
 import SaleAgent from "../models/SaleAgent.js";
 import { attachAgentScope } from "../middleware/agentScope.js";
 import { createDeal, updateDeal } from "./dealsController.js";
-import { createInvoice, getInvoice, listInvoices } from "./invoicesController.js";
+import { createInvoice, getInvoice, listInvoices, voidInvoice } from "./invoicesController.js";
+import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
 import { addChargeType } from "./settingsController.js";
 
 let seq = 0;
@@ -51,6 +52,9 @@ describe("buyer invoices", () => {
     expect(res.payload.totalAmount).toBe(1_050_000);
     expect(res.payload.deal.dealNumber).toBe(deal.dealNumber);
 
+    // a second whole-sale invoice is refused until the first is voided
+    await expect(call(createInvoice, { body: { deal: String(deal._id) } })).rejects.toThrow(/already has invoice INV-00001/);
+    await call(voidInvoice, { params: { id: String(res.payload._id) }, body: { reason: "Wrong charges" } });
     const res2 = await call(createInvoice, { body: { deal: String(deal._id) } });
     expect(res2.payload.invoiceNumber).toBe("INV-00002");
   });
@@ -75,12 +79,55 @@ describe("buyer invoices", () => {
 
   it("lists a deal's invoices, newest first", async () => {
     const { call, deal } = await setup();
-    await call(createInvoice, { body: { deal: String(deal._id) } });
+    const first = await call(createInvoice, { body: { deal: String(deal._id) } });
+    await call(voidInvoice, { params: { id: String(first.payload._id) }, body: { reason: "Reissue" } });
     await call(createInvoice, { body: { deal: String(deal._id) } });
 
+    // void invoices are hidden unless asked for
     const { payload } = await call(listInvoices, { query: { deal: String(deal._id) } });
-    expect(payload.total).toBe(2);
-    expect(payload.data.map((i) => i.invoiceNumber)).toEqual(["INV-00002", "INV-00001"]);
+    expect(payload.data.map((i) => i.invoiceNumber)).toEqual(["INV-00002"]);
+    const all = await call(listInvoices, { query: { deal: String(deal._id), status: "all" } });
+    expect(all.payload.data.map((i) => i.invoiceNumber)).toEqual(["INV-00002", "INV-00001"]);
+    expect(all.payload.data[1].paymentStatus).toBe("void");
+  });
+
+  it("gives a whole-sale invoice a due date from the company's payment days, and an unpaid status", async () => {
+    const { call, deal } = await setup();
+    const res = await call(createInvoice, { body: { deal: String(deal._id), issueDate: "2030-03-01" } });
+    expect(new Date(res.payload.dueDate).toISOString().slice(0, 10)).toBe("2030-03-15");
+    expect(res.payload).toMatchObject({ kind: "full", paymentStatus: "unpaid", paidAmount: 0, balance: 1_050_000 });
+  });
+
+  it("invoices one instalment once, at its own due date, and tracks it as it's paid", async () => {
+    const { business, call, deal } = await setup();
+    const mk = (n, due, amount) => SalePaymentSchedule.create({ business, deal: deal._id, installmentNumber: n, dueDate: new Date(due), expectedAmount: amount });
+    const item = await mk(1, "2020-01-10", 300_000);
+    await mk(2, "2099-02-10", 700_000);
+
+    const res = await call(createInvoice, { body: { deal: String(deal._id), scheduleItem: String(item._id), issueDate: "2020-01-01" } });
+    expect(res.payload).toMatchObject({ kind: "instalment", totalAmount: 300_000, paymentStatus: "overdue" });
+    expect(res.payload.lines).toEqual([{ label: "Instalment 1 of 2", amount: 300_000 }]);
+    expect(new Date(res.payload.dueDate).toISOString().slice(0, 10)).toBe("2020-01-10");
+    await expect(call(createInvoice, { body: { deal: String(deal._id), scheduleItem: String(item._id) } })).rejects.toThrow(/already has invoice/);
+
+    await SalePaymentSchedule.updateOne({ _id: item._id }, { $set: { amountPaid: 100_000 } });
+    expect((await call(getInvoice, { params: { id: String(res.payload._id) } })).payload).toMatchObject({ paidAmount: 100_000, balance: 200_000, paymentStatus: "overdue" });
+    await SalePaymentSchedule.updateOne({ _id: item._id }, { $set: { amountPaid: 300_000, status: "paid" } });
+    expect((await call(getInvoice, { params: { id: String(res.payload._id) } })).payload.paymentStatus).toBe("paid");
+    await expect(call(createInvoice, { body: { deal: String(deal._id), scheduleItem: String(item._id) } })).rejects.toThrow(/already paid/);
+
+    // a whole-sale invoice can still be raised alongside instalment invoices
+    const whole = await call(createInvoice, { body: { deal: String(deal._id) } });
+    expect(whole.payload.kind).toBe("full");
+  });
+
+  it("needs a reason to void, and a void invoice can't be voided again", async () => {
+    const { call, deal } = await setup();
+    const res = await call(createInvoice, { body: { deal: String(deal._id) } });
+    await expect(call(voidInvoice, { params: { id: String(res.payload._id) }, body: {} })).rejects.toThrow(/reason/);
+    const voided = await call(voidInvoice, { params: { id: String(res.payload._id) }, body: { reason: "Duplicate" } });
+    expect(voided.payload).toMatchObject({ status: "void", voidReason: "Duplicate", paymentStatus: "void" });
+    await expect(call(voidInvoice, { params: { id: String(res.payload._id) }, body: { reason: "Again" } })).rejects.toThrow(/already void/);
   });
 
   it("rejects an invoice for a deal that doesn't exist", async () => {

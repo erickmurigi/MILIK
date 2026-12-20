@@ -1178,6 +1178,29 @@ async function startServer() {
       console.error("[PS OverdueReminder Cron] Failed to schedule:", cronErr?.message || cronErr);
     }
 
+    // ── Property Sale offer / reservation expiry cron ─────────────────────────
+    // 08:25 EAT daily. Only for companies that switched on SaleSettings.autoExpireOffers: accepted offers
+    // past their reservation expiry and pending offers past their valid-until date become "expired" and
+    // the unit is freed (modules/propertySale/services/offerExpiryService.js).
+    try {
+      const cron = await import("node-cron");
+      const { processAllOfferExpiries } = await import("./modules/propertySale/services/offerExpiryService.js");
+      cron.default.schedule("25 8 * * *", trackJob("Sales offer & reservation expiry", { schedule: "25 8 * * *", everyMinutes: 1440 }, async (job) => {
+        try {
+          const results = await processAllOfferExpiries();
+          const n = results.reduce((s, r) => s + (r.reservations || 0) + (r.offers || 0), 0);
+          if (n) console.log(`[PS OfferExpiry Cron] Expired ${n} offer(s)/reservation(s)`);
+          if (results.some((r) => r.error)) job.fail(new Error(results.filter((r) => r.error).map((r) => r.error).join("; ")));
+        } catch (err) {
+          console.error("[PS OfferExpiry Cron] Error:", err?.message || err);
+          job.fail(err);
+        }
+      }), { timezone: "Africa/Nairobi" });
+      console.log("[PS OfferExpiry Cron] Scheduled — daily at 08:25 EAT");
+    } catch (cronErr) {
+      console.error("[PS OfferExpiry Cron] Failed to schedule:", cronErr?.message || cronErr);
+    }
+
     // ── Contract billing crons (Contract Management) ─────────────────────────
     // 06:00 EAT daily: apply due price escalations, then expire / auto-renew ended contracts and
     //                  expire stale quotes.

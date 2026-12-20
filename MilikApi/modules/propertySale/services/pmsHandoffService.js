@@ -1,7 +1,6 @@
 import Unit from "../../../models/Unit.js";
 import Property from "../../../models/Property.js";
 import CompanySettings from "../../../models/CompanySettings.js";
-import Lease from "../../../models/Lease.js";
 import { createUnit } from "../../../controllers/propertyController/units.js";
 import { createTenant } from "../../../controllers/propertyController/tenants.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
@@ -143,17 +142,9 @@ const runPmsHandoff = async ({ business, deal }) => {
 
   const tenantId = payload?.data?._id;
 
-  // createTenant always upserts an active Lease for every occupied unit (rent auto-invoicing keys
-  // off Lease.status === "active", not the tenant's own rent field) — this buyer owes no rent, so
-  // end that lease immediately rather than let a KES 0 rent invoice generate every month.
-  await Lease.updateMany(
-    { business, tenant: tenantId, unit: unit._id, status: "active" },
-    {
-      status: "terminated",
-      terminatedAt: new Date(),
-      terminationReason: "No rent due — owner occupies this unit (Property Sales handoff)",
-    }
-  );
+  // createTenant leaves an active, rent-free lease (rent 0). It stays active: the monthly billing run
+  // bills utilities and recurring charges (service charge, water...) on active leases and skips the
+  // rent invoice itself when rent is 0 (autoRentInvoicingService.js).
 
   await SaleListing.findByIdAndUpdate(listing._id, { pmsTenant: tenantId });
 
