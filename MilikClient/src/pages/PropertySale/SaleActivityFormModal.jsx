@@ -1,17 +1,10 @@
 import React, { useState } from "react";
 import { FaCalendarAlt, FaTimes } from "react-icons/fa";
 import AppSelect from "../../components/common/AppSelect";
+import SaleRecordPicker from "./SaleRecordPicker";
 import { useTerms } from "../../hooks/useTerm";
 
-export const ACTIVITY_TYPES = ["call", "email", "meeting", "site_visit", "whatsapp", "note", "follow_up"];
-export const OUTCOMES       = ["positive", "neutral", "negative", "no_answer", "not_applicable"];
-export const ACTIVITY_TYPE_OPTIONS = ACTIVITY_TYPES.map((t) => ({ value: t, label: t.replace(/_/g, " ") }));
-export const OUTCOME_OPTIONS       = OUTCOMES.map((o) => ({ value: o, label: o.replace(/_/g, " ") }));
-
-export const blankActivityForm = {
-  type: "call", subject: "", notes: "", date: "", durationMinutes: "", outcome: "not_applicable",
-  nextAction: "", nextActionDate: "", relatedLead: "", relatedBuyer: "", relatedDeal: "",
-};
+import { ACTIVITY_TYPE_OPTIONS, OUTCOME_OPTIONS } from "./saleActivityForm";
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
@@ -22,16 +15,16 @@ const inputClass = "h-7 w-full border bg-white px-2.5 text-sm font-bold text-sla
 /**
  * Shared Log/Edit Activity modal — used both by the general Activities page (where you pick which
  * lead/buyer/deal it's for) and by a lead's own detail panel (where that's already fixed, so the
- * link-to fields would be redundant). Pass `leadName` + omit `linkOptions` for the lead-scoped case;
- * pass `linkOptions` for the general case. One component instead of two near-identical copies that
+ * link-to fields would be redundant). Pass `leadName` for the lead-scoped case; pass `withLinks` for
+ * the general case (searchable lead/buyer/sale pickers). One component instead of two near-identical copies that
  * would otherwise drift out of sync with each other (field sizing, labels, validation) over time.
  */
 export default function SaleActivityFormModal({
-  editingAct, initial, saving, leadName, linkOptions, onClose, onSubmit,
+  editingAct, initial, saving, leadName, withLinks = false, onClose, onSubmit,
 }) {
   const T = useTerms("saleLead", "saleBuyer", "saleDeal");
   const [form, setForm] = useState(initial);
-  const showLinks = !!linkOptions;
+  const showLinks = withLinks;
 
   return (
     <div className="fixed inset-0 z-[130] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={onClose}>
@@ -69,13 +62,13 @@ export default function SaleActivityFormModal({
           {showLinks && (
             <>
               <div>
-                <AppSelect label={`Link to ${T.saleLead}`} value={form.relatedLead} onChange={(v) => setForm((f) => ({ ...f, relatedLead: v ?? "", relatedBuyer: "", relatedDeal: "" }))} options={linkOptions.leadOptions} placeholder="— None —" size="sm" searchable clearable />
+                <SaleRecordPicker kind="lead" label={`Link to ${T.saleLead}`} value={form.relatedLead} onChange={(v) => setForm((f) => ({ ...f, relatedLead: v ?? "", relatedBuyer: "", relatedDeal: "" }))} placeholder="— None —" size="sm" clearable />
               </div>
               <div>
-                <AppSelect label={`Link to ${T.saleBuyer}`} value={form.relatedBuyer} onChange={(v) => setForm((f) => ({ ...f, relatedBuyer: v ?? "", relatedLead: "", relatedDeal: "" }))} options={linkOptions.buyerOptions} placeholder="— None —" size="sm" searchable clearable disabled={!!form.relatedLead} />
+                <SaleRecordPicker kind="buyer" label={`Link to ${T.saleBuyer}`} value={form.relatedBuyer} onChange={(v) => setForm((f) => ({ ...f, relatedBuyer: v ?? "", relatedLead: "", relatedDeal: "" }))} placeholder="— None —" size="sm" clearable disabled={!!form.relatedLead} />
               </div>
               <div className="col-span-2">
-                <AppSelect label={`Link to ${T.saleDeal}`} value={form.relatedDeal} onChange={(v) => setForm((f) => ({ ...f, relatedDeal: v ?? "", relatedLead: "", relatedBuyer: "" }))} options={linkOptions.dealOptions} placeholder="— None —" size="sm" searchable clearable disabled={!!(form.relatedLead || form.relatedBuyer)} />
+                <SaleRecordPicker kind="deal" label={`Link to ${T.saleDeal}`} value={form.relatedDeal} onChange={(v) => setForm((f) => ({ ...f, relatedDeal: v ?? "", relatedLead: "", relatedBuyer: "" }))} placeholder="— None —" size="sm" clearable disabled={!!(form.relatedLead || form.relatedBuyer)} />
               </div>
             </>
           )}

@@ -16,7 +16,9 @@ import { useTerms } from "../../hooks/useTerm";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import SalePrintButton from "./SalePrintButton";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch, printSaleDocument } from "./salePrint";
-import { printCommissionStatementById } from "./SaleCommissionStatement";
+import { printCommissionStatementById } from "./saleCommissionStatementPrint";
+import SaleRecordPicker from "./SaleRecordPicker";
+import { fetchSaleRecordLabel } from "./saleRecordOptions";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import SaleExportButton from "./SaleExportButton";
@@ -469,14 +471,7 @@ const SaleCommissions = () => {
   });
   const cashbookOptions = useMemo(() => cashbookAccounts.map((a) => ({ value: a._id, label: `${a.code ? `${a.code} — ` : ""}${a.name}` })), [cashbookAccounts]);
 
-  const { data: dealsData } = useQuery({
-    queryKey: ["sale-deals-ref", biz],
-    queryFn:  () => saleApi.listDeals({ business: biz, limit: 200 }),
-    enabled:  !!biz,
-    staleTime: 5 * 60_000,
-  });
   const agentsRef = useMemo(() => agentsData?.data ?? [], [agentsData]);
-  const dealsRef  = useMemo(() => dealsData?.data  ?? [], [dealsData]);
 
   const { data, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-commissions", biz, statusFilter, debouncedSearch, agentFilt, dealFilt, dateFrom, dateTo, page, pageSize],
@@ -603,7 +598,6 @@ const SaleCommissions = () => {
 
   const company = useSelector((s) => s.company?.currentCompany);
   const agentFilterOptions = useMemo(() => agentsRef.map((a) => ({ value: a._id, label: `${a.fullName}${a.agentNumber ? ` (${a.agentNumber})` : ""}` })), [agentsRef]);
-  const dealFilterOptions  = useMemo(() => dealsRef.map((d) => ({ value: d._id, label: `${d.dealNumber}${d.listing?.title ? ` — ${d.listing.title}` : ""}` })), [dealsRef]);
   const [printing, setPrinting] = useState(false);
   const printReport = async () => {
     setPrinting(true);
@@ -619,7 +613,7 @@ const SaleCommissions = () => {
     const described = [
       statusFilter && `Status: ${fmtLabel(statusFilter)}`,
       agentFilt && agentFilterOptions.find((o) => o.value === agentFilt)?.label,
-      dealFilt && dealFilterOptions.find((o) => o.value === dealFilt)?.label,
+      dealFilt && await fetchSaleRecordLabel("deal", dealFilt),
       (dateFrom || dateTo) && `${dateFrom ? fmtDate(dateFrom) : "…"} – ${dateTo ? fmtDate(dateTo) : "…"}`,
       debouncedSearch && `Search: ${debouncedSearch}`,
     ].filter(Boolean);
@@ -820,11 +814,10 @@ const SaleCommissions = () => {
             options={agentFilterOptions}
             placeholder={`All ${T.saleAgents}`} clearable compact searchable
           />
-          <AppSelect
+          <SaleRecordPicker kind="deal"
             value={dealFilt}
             onChange={(v) => { setDealFilt(v ?? ""); setPage(1); }}
-            options={dealFilterOptions}
-            placeholder={`All ${T.saleDeals}`} clearable compact searchable
+            placeholder={`All ${T.saleDeals}`} clearable compact
           />
           <FilterDateRange
             from={dateFrom} to={dateTo}

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
-import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
+import { Dropdown } from '../../../../components/ui/Dropdown';
+import { useSaleRecordSearch } from '../../../../hooks/useSaleRecordSearch';
 import { DateField } from '../../../../components/ui/DateField';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
@@ -44,12 +45,13 @@ export default function NewDealScreen() {
   const [programmeReference,  setProgrammeReference]  = useState('');
   const [notes, setNotes] = useState('');
 
-  const [listings, setListings] = useState<DropdownItem[]>([]);
-  const [buyers,   setBuyers]   = useState<DropdownItem[]>([]);
   const [agents,   setAgents]   = useState<AgentOpt[]>([]);
-  const [listingsLoading, setListingsLoading] = useState(false);
-  const [buyersLoading,   setBuyersLoading]   = useState(false);
   const [openPicker, setOpenPicker] = useState<'listing' | 'buyer' | null>(null);
+  // Only used when there's no accepted offer driving this deal — an offer already fixes the unit/buyer.
+  const listingSearch = useSaleRecordSearch('listing', listingId, { params: { statuses: 'available,reserved' }, enabled: !offerId });
+  const buyerSearch = useSaleRecordSearch('buyer', buyerId, { enabled: !offerId });
+  // The asking price last filled in from a unit, so picking another unit replaces it but a typed price stays
+  const autoPrice = useRef('');
 
   const [offer, setOffer] = useState<OfferPreview | null>(null);
   const [offerLoading, setOfferLoading] = useState(!!offerId);
@@ -58,28 +60,9 @@ export default function NewDealScreen() {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
-  // Only shown when there's no accepted offer driving this deal — an offer already fixes the listing/buyer.
   useEffect(() => {
     if (offerId) return;
     let alive = true;
-    setListingsLoading(true);
-    api.get('/sale/listings', { params: { statuses: 'available,reserved', limit: 200 } })
-      .then(({ data }) => {
-        if (!alive) return;
-        const rows = Array.isArray(data?.data) ? data.data : [];
-        setListings(rows.map((l: any) => ({ _id: l._id, label: l.title, sublabel: l.listingNumber })));
-      })
-      .catch(() => {})
-      .finally(() => { if (alive) setListingsLoading(false); });
-    setBuyersLoading(true);
-    api.get('/sale/buyers', { params: { limit: 200 } })
-      .then(({ data }) => {
-        if (!alive) return;
-        const rows = Array.isArray(data?.data) ? data.data : [];
-        setBuyers(rows.map((b: any) => ({ _id: b._id, label: b.fullName, sublabel: b.buyerNumber })));
-      })
-      .catch(() => {})
-      .finally(() => { if (alive) setBuyersLoading(false); });
     api.get('/sale/agents', { params: { limit: 200, status: 'active' } })
       .then(({ data }) => { if (alive) setAgents(Array.isArray(data?.data) ? data.data : []); })
       .catch(() => {});
@@ -91,7 +74,7 @@ export default function NewDealScreen() {
     if (offerId || !prefillListingId) return;
     let alive = true;
     api.get(`/sale/listings/${prefillListingId}`)
-      .then(({ data }) => { if (alive && data?.askingPrice != null) setAgreedPrice(String(data.askingPrice)); })
+      .then(({ data }) => { if (alive && data?.askingPrice != null) { autoPrice.current = String(data.askingPrice); setAgreedPrice(autoPrice.current); } })
       .catch(() => {});
     return () => { alive = false; };
   }, [offerId, prefillListingId]);
@@ -111,9 +94,6 @@ export default function NewDealScreen() {
       .finally(() => { if (alive) setOfferLoading(false); });
     return () => { alive = false; };
   }, [offerId, T.saleOffer]);
-
-  const listingSel = listings.find(l => l._id === listingId);
-  const buyerSel   = buyers.find(b => b._id === buyerId);
 
   const handleSubmit = async () => {
     if (savingRef.current) return;
@@ -173,12 +153,19 @@ export default function NewDealScreen() {
                   label={T.saleListing}
                   placeholder={`Choose the ${T.saleListing.toLowerCase()}`}
                   selectedId={listingId}
-                  selectedLabel={listingSel?.label}
-                  items={listings}
-                  loading={listingsLoading}
+                  selectedLabel={listingSearch.selectedLabel}
+                  items={listingSearch.items}
+                  loading={listingSearch.loading}
+                  onSearchChange={listingSearch.setSearch}
                   open={openPicker === 'listing'}
                   onToggle={() => setOpenPicker(openPicker === 'listing' ? null : 'listing')}
-                  onSelect={(it) => { setListingId(it._id); setOpenPicker(null); }}
+                  onSelect={(it) => {
+                    setListingId(it._id); setOpenPicker(null);
+                    const asking = listingSearch.record(it._id)?.askingPrice;
+                    if (asking != null && (!agreedPrice || agreedPrice === autoPrice.current)) {
+                      autoPrice.current = String(asking); setAgreedPrice(String(asking));
+                    }
+                  }}
                   required
                   emptyText={`No available ${T.saleListings.toLowerCase()} found`}
                 />
@@ -186,9 +173,10 @@ export default function NewDealScreen() {
                   label={T.saleBuyer}
                   placeholder={`Choose the ${T.saleBuyer.toLowerCase()}`}
                   selectedId={buyerId}
-                  selectedLabel={buyerSel?.label}
-                  items={buyers}
-                  loading={buyersLoading}
+                  selectedLabel={buyerSearch.selectedLabel}
+                  items={buyerSearch.items}
+                  loading={buyerSearch.loading}
+                  onSearchChange={buyerSearch.setSearch}
                   open={openPicker === 'buyer'}
                   onToggle={() => setOpenPicker(openPicker === 'buyer' ? null : 'buyer')}
                   onSelect={(it) => { setBuyerId(it._id); setOpenPicker(null); }}

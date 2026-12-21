@@ -20,6 +20,10 @@ import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch, shortDate } from "./salePrint";
 
+// Stable empty fallbacks, so memos keyed on them don't rerun every render
+const NO_ROWS = [];
+const NO_FIELDS = {};
+
 const PAGE_SIZE = 50;
 
 const statementCols = [
@@ -64,7 +68,7 @@ const SaleOwnerStatementsApproved = () => {
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey?.[1] === biz ? prev : undefined),
     staleTime: 30_000,
   });
-  const statements = data?.data ?? [];
+  const statements = data?.data ?? NO_ROWS;
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const totalNet = useMemo(() => statements.reduce((s, r) => s + Number(r.netBalance ?? 0), 0), [statements]);

@@ -5,6 +5,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { DateField } from '../../../../components/ui/DateField';
+import { Dropdown } from '../../../../components/ui/Dropdown';
+import { useSaleRecordSearch } from '../../../../hooks/useSaleRecordSearch';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
   Screen, SummaryHeader, Section, KeyValue, ActionBar, Button, StatusPill, Notice, ListRow, RowSeparator,
@@ -96,8 +98,10 @@ export default function LeadDetailScreen() {
 
   // Convert-to-offer sheet
   const [offerModal,     setOfferModal]     = useState(false);
-  const [offerListings,  setOfferListings]  = useState<{ _id: string; title: string; listingNumber?: string; askingPrice?: number }[]>([]);
   const [offerListingId, setOfferListingId] = useState('');
+  const [offerPickerOpen, setOfferPickerOpen] = useState(false);
+  // Units that can take an offer, searched on the server (works for any number of units)
+  const offerListingSearch = useSaleRecordSearch('listing', offerListingId, { params: { statuses: 'available,reserved' }, enabled: offerModal });
   const [offerAmount,    setOfferAmount]    = useState('');
   const [offerValidity,  setOfferValidity]  = useState('');
   const [convertingOffer, setConvertingOffer] = useState(false);
@@ -172,12 +176,8 @@ export default function LeadDetailScreen() {
 
   const openOfferModal = () => {
     setOfferListingId(''); setOfferAmount(''); setOfferValidity('');
+    setOfferPickerOpen(false);
     setOfferModal(true);
-    if (!offerListings.length) {
-      api.get('/sale/listings', { params: { status: 'available', limit: 100 } })
-        .then(({ data }) => setOfferListings(Array.isArray(data?.data) ? data.data : []))
-        .catch(() => {});
-    }
   };
 
   const convertToOffer = async () => {
@@ -361,16 +361,20 @@ export default function LeadDetailScreen() {
       <Sheet visible={offerModal} busy={convertingOffer} maxHeight={height * 0.85} title={`Make an ${T.saleOffer.toLowerCase()}`} onClose={() => setOfferModal(false)}
         message={`Creates an ${T.saleOffer.toLowerCase()} for ${lead.fullName}${!converted ? `. This also converts the ${T.saleLead.toLowerCase()} to a ${T.saleBuyer.toLowerCase()}.` : '.'}`}
         actions={<><Button title="Back" variant="outline" flex disabled={convertingOffer} onPress={() => setOfferModal(false)} /><Button title={`Create ${T.saleOffer.toLowerCase()}`} flex loading={convertingOffer} disabled={!offerListingId || !offerAmount.trim()} onPress={convertToOffer} /></>}>
-        <View style={styles.group}>
-          <FieldLabel label={T.saleListing} required />
-          {offerListings.length === 0 ? (
-            <Text style={styles.hint}>Loading available {T.saleListings.toLowerCase()}…</Text>
-          ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chipRow}>
-              {offerListings.map(l => <Chip key={l._id} label={l.listingNumber || l.title} active={offerListingId === l._id} onPress={() => setOfferListingId(l._id)} />)}
-            </ScrollView>
-          )}
-        </View>
+        <Dropdown
+          label={T.saleListing}
+          placeholder={`Choose the ${T.saleListing.toLowerCase()}`}
+          selectedId={offerListingId}
+          selectedLabel={offerListingSearch.selectedLabel}
+          items={offerListingSearch.items}
+          loading={offerListingSearch.loading}
+          onSearchChange={offerListingSearch.setSearch}
+          open={offerPickerOpen}
+          onToggle={() => setOfferPickerOpen(!offerPickerOpen)}
+          onSelect={(it) => { setOfferListingId(it._id); setOfferPickerOpen(false); }}
+          required
+          emptyText={`No available ${T.saleListings.toLowerCase()} found`}
+        />
         <TextField label="Offer amount" required prefix="KES" value={offerAmount} onChangeText={setOfferAmount} keyboardType="decimal-pad" placeholder="0" />
         <DateField label="Valid until" value={offerValidity} onChange={setOfferValidity} optional />
       </Sheet>
@@ -445,7 +449,6 @@ const styles = StyleSheet.create({
   notes:  { fontSize: 13.5, lineHeight: 20, color: color.textSecondary, paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
   empty:  { fontSize: 13, color: color.textMuted, paddingVertical: space.md },
   err:    { fontSize: 13, color: tones.danger.fg, paddingVertical: space.md, lineHeight: 18 },
-  hint:   { fontSize: 12.5, color: color.textMuted },
 
   headLink:    { flexDirection: 'row', alignItems: 'center', gap: 3 },
   headLinkTxt: { fontSize: 12, fontWeight: '700', color: color.primary },

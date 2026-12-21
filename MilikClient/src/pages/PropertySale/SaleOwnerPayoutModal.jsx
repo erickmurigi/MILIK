@@ -8,8 +8,13 @@ import CurrencyInput from "../../components/common/CurrencyInput";
 import Modal from "../../components/common/Modal";
 import { saleApi } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
+import { todayISO } from "../../utils/dates";
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+// Stable empty fallbacks, so memos keyed on them don't rerun every render
+const NO_ROWS = [];
+const NO_FIELDS = {};
+
+const todayIso = () => todayISO();
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
@@ -56,7 +61,7 @@ const RecordOwnerPayoutModal = ({ ownerOptions, initialOwnerId = "", initialAmou
     enabled: !!biz && !!form.owner && form.source === "advocate_trust",
     staleTime: 10_000,
   });
-  const trustDeals = trustSummary?.data ?? [];
+  const trustDeals = trustSummary?.data ?? NO_ROWS;
   const allocatedTotal = useMemo(
     () => trustDeals.reduce((s, d) => s + (Number(dealAllocations[d.dealId]) || 0), 0),
     [trustDeals, dealAllocations]

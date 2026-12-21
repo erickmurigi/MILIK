@@ -1,7 +1,7 @@
 // Shared "split one payment across purchase price + additional charges" logic — used by both
 // SaleDeals.jsx's and SalePayments.jsx's payment-recording/editing modals, so the two screens can
 // never drift apart on how a split is built, defaulted or validated.
-import { round2 } from "./SaleScheduleGenerator";
+import { round2 } from "./saleScheduleRules";
 
 export { round2 };
 

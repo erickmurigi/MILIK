@@ -51,15 +51,33 @@ const both = (a, b) => (Object.keys(b).some((k) => k in a) ? { $and: [a, b] } : 
 // ?projectId=<id>[,<id>…] narrows every figure to those projects' units (several ids = their combined
 // totals; one project = one phase for a company that keeps a project per phase). Leads follow the
 // project they are interested in. Added on top of the user's own scope, never instead of it.
+// A project's units and sales, remembered for 20s: one dashboard load asks twice, and every report
+// screen asks again on each filter change. Short enough that a new sale shows up almost at once.
+const PROJECT_IDS_TTL_MS = 20_000;
+const projectIdsCache = new Map(); // "business|p1,p2" -> { at, promise }
+const projectRecordIds = (business, projectIds) => {
+  const key = `${business}|${projectIds.map(String).sort().join(",")}`;
+  const hit = projectIdsCache.get(key);
+  if (hit && Date.now() - hit.at < PROJECT_IDS_TTL_MS) return hit.promise;
+  if (projectIdsCache.size > 500) projectIdsCache.clear();
+  const bId = new mongoose.Types.ObjectId(String(business));
+  const promise = (async () => {
+    const listingIds = await SaleListing.distinct("_id", { business: bId, project: { $in: projectIds } });
+    const dealIds = listingIds.length ? await SaleDeal.distinct("_id", { business: bId, listing: { $in: listingIds } }) : [];
+    return { listingIds, dealIds };
+  })();
+  projectIdsCache.set(key, { at: Date.now(), promise });
+  promise.catch(() => projectIdsCache.delete(key));
+  return promise;
+};
+
 const reportScope = async (req, business) => {
   const sc = await userReportScope(req, business);
   const raw = String(req.query?.projectId || "").split(",").map((v) => v.trim()).filter(Boolean);
   if (!raw.length) return sc;
   if (raw.some((v) => !mongoose.isValidObjectId(v))) throw Object.assign(new Error("Invalid project."), { status: 400 });
-  const bId = new mongoose.Types.ObjectId(String(business));
   const projectIds = raw.map((v) => new mongoose.Types.ObjectId(v));
-  const listingIds = await SaleListing.distinct("_id", { business: bId, project: { $in: projectIds } });
-  const dealIds = await SaleDeal.distinct("_id", { business: bId, listing: { $in: listingIds } });
+  const { listingIds, dealIds } = await projectRecordIds(business, projectIds);
   return {
     deal: both(sc.deal, { listing: { $in: listingIds } }),
     listing: both(sc.listing, { _id: { $in: listingIds } }),

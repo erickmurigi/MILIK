@@ -14,10 +14,12 @@ import { saleApi } from "../../services/propertySaleApi";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
+import SaleRecordPicker from "./SaleRecordPicker";
 import AppSelect from "../../components/common/AppSelect";
 import SaleFilterBar, { FilterDateRange, FilterSearch } from "./SaleFilterBar";
 import { useTerms } from "../../hooks/useTerm";
-import SaleActivityFormModal, { ACTIVITY_TYPE_OPTIONS, OUTCOME_OPTIONS, blankActivityForm } from "./SaleActivityFormModal";
+import SaleActivityFormModal from "./SaleActivityFormModal";
+import { ACTIVITY_TYPE_OPTIONS, OUTCOME_OPTIONS, newActivityForm, activityFormFrom, activityPayload } from "./saleActivityForm";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
@@ -73,19 +75,10 @@ export default function SaleActivities() {
     staleTime: 30_000,
   });
 
-  // Leads/buyers feed the always-visible filter dropdowns; deals are only needed by the log/edit modal.
-  const { data: leadsData }  = useQuery({ queryKey: ["sale-leads-ref",  biz], queryFn: () => saleApi.listLeads({ business: biz, limit: 200 }),  enabled: !!biz, staleTime: 5 * 60_000 });
-  const { data: buyersData } = useQuery({ queryKey: ["sale-buyers-ref", biz], queryFn: () => saleApi.listBuyers({ business: biz, limit: 200 }), enabled: !!biz, staleTime: 5 * 60_000 });
-  const { data: dealsData }  = useQuery({ queryKey: ["sale-deals-ref",  biz], queryFn: () => saleApi.listDeals({ business: biz, limit: 200 }),  enabled: !!biz && !!actModal, staleTime: 5 * 60_000 });
-
   const activities = useMemo(() => activitiesData?.data ?? [], [activitiesData]);
   const total      = activitiesData?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-  const leadOptions  = useMemo(() => (leadsData?.data  ?? []).map((l) => ({ value: l._id, label: `${l.fullName} (${l.leadNumber})` })), [leadsData]);
-  const buyerOptions = useMemo(() => (buyersData?.data ?? []).map((b) => ({ value: b._id, label: `${b.fullName} (${b.buyerNumber})` })), [buyersData]);
-  const dealOptions  = useMemo(() => (dealsData?.data  ?? []).map((d) => ({ value: d._id, label: `${d.dealNumber}${d.buyer?.fullName ? ` — ${d.buyer.fullName}` : ""}` })), [dealsData]);
-  const linkOptions  = useMemo(() => ({ leadOptions, buyerOptions, dealOptions }), [leadOptions, buyerOptions, dealOptions]);
 
   const invalidate = useCallback(() => {
     qc.invalidateQueries({ queryKey: ["sale-activities-all", biz] });
@@ -93,21 +86,8 @@ export default function SaleActivities() {
     qc.invalidateQueries({ queryKey: ["sale-leads", biz] });
   }, [qc, biz]);
 
-  const openCreate = () => setActModal({ editingAct: null, initial: { ...blankActivityForm, date: new Date().toISOString().slice(0, 16) } });
-  const openEdit = (act) => setActModal({
-    editingAct: act,
-    initial: {
-      type: act.type, subject: act.subject || "", notes: act.notes || "",
-      date: new Date(act.date).toISOString().slice(0, 16),
-      durationMinutes: act.durationMinutes || "",
-      outcome: act.outcome || "not_applicable",
-      nextAction: act.nextAction || "",
-      nextActionDate: act.nextActionDate ? new Date(act.nextActionDate).toISOString().slice(0, 10) : "",
-      relatedLead:  act.relatedLead?._id  || act.relatedLead  || "",
-      relatedBuyer: act.relatedBuyer?._id || act.relatedBuyer || "",
-      relatedDeal:  act.relatedDeal?._id  || act.relatedDeal  || "",
-    },
-  });
+  const openCreate = () => setActModal({ editingAct: null, initial: newActivityForm() });
+  const openEdit = useCallback((act) => setActModal({ editingAct: act, initial: activityFormFrom(act) }), []);
 
   const handleSave = async (form) => {
     if (!form.type) return toast.warning("Activity type is required");
@@ -115,7 +95,7 @@ export default function SaleActivities() {
     const editingId = actModal?.editingAct?._id;
     setSaving(true);
     try {
-      const payload = { ...form, business: biz };
+      const payload = { ...activityPayload(form), business: biz };
       if (editingId) await saleApi.updateActivity(editingId, payload);
       else await saleApi.createActivity(payload);
       invalidate();
@@ -125,14 +105,14 @@ export default function SaleActivities() {
     finally { setSaving(false); }
   };
 
-  const handleDelete = async (act) => {
+  const handleDelete = useCallback(async (act) => {
     if (!await confirm({ title: "Delete Activity", message: "Remove this activity record?", confirmText: "Remove", isDangerous: true })) return;
     try {
       await saleApi.deleteActivity(act._id);
       invalidate();
       toast.success("Activity removed");
     } catch { toast.error("Delete failed"); }
-  };
+  }, [confirm, invalidate]);
 
   const entityLabel = (act) => {
     if (act.relatedLead)    return `${T.saleLead}: ${act.relatedLead.fullName || act.relatedLead.leadNumber}`;
@@ -180,7 +160,7 @@ export default function SaleActivities() {
         <FaTrash size={9} />
       </button>
     </div>
-  ), [openEdit, handleDelete]); // eslint-disable-line react-hooks/exhaustive-deps
+  ), [openEdit, handleDelete]);
 
   const renderActivityExpanded = useCallback((act) => {
     if (!act.notes && !act.nextAction) {
@@ -264,8 +244,8 @@ export default function SaleActivities() {
           <FilterSearch value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search activities…" />
           <AppSelect value={typeFilter} onChange={(v) => { setType(v ?? ""); setPage(1); }} options={ACTIVITY_TYPE_OPTIONS} placeholder="All Types" clearable compact />
           <AppSelect value={outcomeFilter} onChange={(v) => { setOutcome(v ?? ""); setPage(1); }} options={OUTCOME_OPTIONS} placeholder="All Outcomes" clearable compact />
-          <AppSelect value={leadFilter} onChange={(v) => { setLead(v ?? ""); setPage(1); }} options={leadOptions} placeholder={`All ${T.saleLeads}`} searchable clearable compact />
-          <AppSelect value={buyerFilter} onChange={(v) => { setBuyer(v ?? ""); setPage(1); }} options={buyerOptions} placeholder={`All ${T.saleBuyers}`} searchable clearable compact />
+          <SaleRecordPicker kind="lead" value={leadFilter} onChange={(v) => { setLead(v ?? ""); setPage(1); }} placeholder={`All ${T.saleLeads}`} clearable compact />
+          <SaleRecordPicker kind="buyer" value={buyerFilter} onChange={(v) => { setBuyer(v ?? ""); setPage(1); }} placeholder={`All ${T.saleBuyers}`} clearable compact />
           <FilterDateRange
             from={from} to={to}
             onFromChange={(e) => { setFrom(e.target.value); setPage(1); }}
@@ -308,7 +288,7 @@ export default function SaleActivities() {
           editingAct={actModal.editingAct}
           initial={actModal.initial}
           saving={saving}
-          linkOptions={linkOptions}
+          withLinks
           onClose={() => setActModal(null)}
           onSubmit={handleSave}
         />

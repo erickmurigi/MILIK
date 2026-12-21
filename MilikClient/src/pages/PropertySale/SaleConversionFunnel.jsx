@@ -13,6 +13,10 @@ import SaleProjectFilter from "./SaleProjectFilter";
 import { projectParam } from "../../services/propertySaleApi";
 import { exportToExcel, printNow, shortDate } from "./salePrint";
 
+// Stable empty fallbacks, so memos keyed on them don't rerun every render
+const NO_ROWS = [];
+const NO_FIELDS = {};
+
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");
 
 const LEAD_STATUSES = ["new", "contacted", "qualified", "site_visited", "proposal_sent", "negotiating", "converted", "lost"];
@@ -44,10 +48,10 @@ export default function SaleConversionFunnel() {
     staleTime: 60_000,
   });
 
-  const leads  = data?.leads  ?? {};
-  const offers = data?.offers ?? {};
-  const deals  = data?.deals  ?? {};
-  const rates  = data?.rates  ?? {};
+  const leads  = data?.leads  ?? NO_FIELDS;
+  const offers = data?.offers ?? NO_FIELDS;
+  const deals  = data?.deals  ?? NO_FIELDS;
+  const rates  = data?.rates  ?? NO_FIELDS;
   const baseline = leads.total || 0;
 
   const stageRows = useMemo(() => [

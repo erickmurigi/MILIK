@@ -18,6 +18,10 @@ import SaleProjectFilter from "./SaleProjectFilter";
 import { projectParam } from "../../services/propertySaleApi";
 import { fmtKES, SALE_MONTHS as MONTHS, saleApi } from "../../services/propertySaleApi";
 
+// Stable empty fallbacks, so memos keyed on them don't rerun every render
+const NO_ROWS = [];
+const NO_FIELDS = {};
+
 const currentYear = new Date().getFullYear();
 const YEAR_OPTS   = Array.from({ length: 6 }, (_, i) => currentYear - i + 1)
   .map((y) => ({ value: String(y), label: String(y) }));
@@ -41,7 +45,7 @@ const SaleReports = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load sales report"); }, [error]);
 
-  const months = Array.isArray(report?.months) ? report.months : [];
+  const months = Array.isArray(report?.months) ? report.months : NO_ROWS;
   const totals  = report?.totals || {};
 
   const monthData = useMemo(

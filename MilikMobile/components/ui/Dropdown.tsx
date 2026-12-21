@@ -22,6 +22,8 @@ type Props = {
   required?: boolean;
   emptyText?: string;
   maxListHeight?: number;
+  /** Server-side search: `items` are already the matches, so no local filtering; called with '' on pick/clear */
+  onSearchChange?: (query: string) => void;
 };
 
 /** Rows drawn at a time; scrolling near the end draws the next lot. Drawing hundreds at once froze the form. */
@@ -41,18 +43,20 @@ export function Dropdown({
   required,
   emptyText = 'No items found',
   maxListHeight = 210,
+  onSearchChange,
 }: Props) {
-  const [query, setQuery] = useState('');
+  const [query, setQueryState] = useState('');
+  const setQuery = (q: string) => { setQueryState(q); onSearchChange?.(q); };
 
   const filtered = useMemo(() => {
-    if (!query.trim()) return items;
+    if (!query.trim() || onSearchChange) return items;
     const q = query.toLowerCase();
     return items.filter(
       (i) =>
         i.label.toLowerCase().includes(q) ||
         (i.sublabel ?? '').toLowerCase().includes(q),
     );
-  }, [items, query]);
+  }, [items, query, onSearchChange]);
 
   const [shown, setShown] = useState(STEP);
   useEffect(() => { setShown(STEP); }, [query, open, items]);

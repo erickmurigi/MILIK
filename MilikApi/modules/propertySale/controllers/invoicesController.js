@@ -13,6 +13,8 @@ import { startOfTodayNairobi } from "../services/offerExpiryService.js";
 import { round2 } from "../../../utils/math.js";
 
 const DAY_MS = 86_400_000;
+// Live = not void. Invoices from before `status` existed have none, and count as issued.
+const LIVE = { status: { $ne: "void" } };
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 
 // Agent- or advocate-scoped users only see invoices on their own deals (same pattern as
@@ -88,6 +90,8 @@ export const createInvoice = async (req, res, next) => {
     const deal = await SaleDeal.findOne({ _id: req.body.deal, business, ...agentFilter(req) }).lean();
     if (!deal) return next(createError(404, "Deal not found"));
     if (deal.status === "cancelled") return next(createError(400, "This sale is cancelled — it can't be invoiced"));
+    // The payer/programme pays the price on a deposit-only sale; the company only confirms the deposit
+    if (deal.collectionMode === "deposit_only") return next(createError(400, "Deposit-only sales aren't invoiced — record the deposit confirmation instead"));
 
     const issueDate = req.body.issueDate ? new Date(req.body.issueDate) : new Date();
     if (Number.isNaN(issueDate.getTime())) return next(createError(400, "Invalid issue date"));
@@ -103,7 +107,7 @@ export const createInvoice = async (req, res, next) => {
       if (!item) return next(createError(404, "Instalment not found on this sale"));
       if (item.status === "paid") return next(createError(400, `Instalment ${item.installmentNumber} is already paid`));
       if (item.status === "waived") return next(createError(400, `Instalment ${item.installmentNumber} was waived`));
-      const existing = await SaleInvoice.findOne({ business, scheduleItem: item._id, status: "issued" }).select("invoiceNumber").lean();
+      const existing = await SaleInvoice.findOne({ business, scheduleItem: item._id, ...LIVE }).select("invoiceNumber").lean();
       if (existing) return next(createError(409, `Instalment ${item.installmentNumber} already has invoice ${existing.invoiceNumber} — void it first to issue a new one`));
       const count = await SalePaymentSchedule.countDocuments({ business, deal: deal._id });
       kind = "instalment";
@@ -111,7 +115,7 @@ export const createInvoice = async (req, res, next) => {
       dueDate = item.dueDate;
       lines = [{ label: instalmentLabel(item, count), amount: round2(item.expectedAmount) }];
     } else {
-      const existing = await SaleInvoice.findOne({ business, deal: deal._id, kind: { $ne: "instalment" }, status: "issued" }).select("invoiceNumber").lean();
+      const existing = await SaleInvoice.findOne({ business, deal: deal._id, kind: { $ne: "instalment" }, ...LIVE }).select("invoiceNumber").lean();
       if (existing) return next(createError(409, `This sale already has invoice ${existing.invoiceNumber} — void it first to issue a new one, or invoice an instalment instead`));
       lines = buildInvoiceLines(deal);
       if (req.body.dueDate) {
@@ -128,9 +132,18 @@ export const createInvoice = async (req, res, next) => {
 
     const totalAmount = round2(lines.reduce((s, l) => s + l.amount, 0));
     const invoiceNumber = await generateSequentialNumber(SaleInvoice, business, "INV");
-    const invoice = await SaleInvoice.create({
-      business, deal: deal._id, invoiceNumber, issueDate, dueDate, kind, scheduleItem, lines, totalAmount, createdBy: userId,
-    });
+    let invoice;
+    try {
+      invoice = await SaleInvoice.create({
+        business, deal: deal._id, invoiceNumber, issueDate, dueDate, kind, scheduleItem, lines, totalAmount, createdBy: userId,
+      });
+    } catch (err) {
+      // Someone issued the same invoice a moment ago (unique live-invoice index)
+      if (err?.code === 11000 && !err?.keyPattern?.invoiceNumber) {
+        return next(createError(409, kind === "instalment" ? "This instalment was just invoiced — refresh to see it" : "This sale was just invoiced — refresh to see it"));
+      }
+      throw err;
+    }
 
     auditSale(req, business, { action: "invoices.create", targetType: "SaleInvoice", target: invoice, label: invoiceNumber, message: `Raised invoice ${invoiceNumber} for sale ${deal.dealNumber}${kind === "instalment" ? ` (${lines[0].label})` : ""} · ${auditMoney(totalAmount)}` });
     const populated = await populateInvoice(SaleInvoice.findById(invoice._id)).lean();
@@ -149,7 +162,7 @@ export const voidInvoice = async (req, res, next) => {
     if (!reason) return next(createError(400, "Give a reason for voiding this invoice"));
     const scope = await dealScope(req, business);
     const invoice = await SaleInvoice.findOneAndUpdate(
-      { _id: req.params.id, business, status: "issued", ...scope },
+      { _id: req.params.id, business, ...LIVE, ...scope },
       { $set: { status: "void", voidReason: reason, voidedBy: currentUserId(req), voidedAt: new Date() } },
       { new: true },
     ).lean();
@@ -184,7 +197,7 @@ export const listInvoices = async (req, res, next) => {
     if (dateFrom || dateTo) {
       filter.issueDate = {};
       if (dateFrom) filter.issueDate.$gte = new Date(dateFrom);
-      if (dateTo)   filter.issueDate.$lte = new Date(`${dateTo}T23:59:59.999`);
+      if (dateTo)   filter.issueDate.$lte = new Date(`${dateTo}T23:59:59.999Z`);
     }
 
     const [invoices, total] = await Promise.all([

@@ -14,6 +14,8 @@ import useDebounce from "../../hooks/useDebounce";
 import { useTerms, prefixedTerm } from "../../hooks/useTerm";
 import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { useLocation } from "react-router-dom";
+import SaleRecordPicker from "./SaleRecordPicker";
+import { fetchSaleRecordLabel, fetchSaleRecordOption } from "./saleRecordOptions";
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import { printLegalDocument } from "../../utils/legalDocKit";
@@ -22,7 +24,7 @@ import { exportAfterFetch, fetchAllPages, money, printAfterFetch, shortDate } fr
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import DealFormModal from "./SaleDealFormModal";
-import { blankScheduleGeneratorFields } from "./SaleScheduleGenerator";
+import { blankScheduleGeneratorFields } from "./saleScheduleRules";
 import ChargesEditor from "./ChargesEditor";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
@@ -192,10 +194,10 @@ const offerExpandedRenderer = (T) => (o) => {
 // Modals below own their form state so keystrokes never re-render the page or its table.
 // Submit handlers stay in the page (they own the shared `saving`/`converting` in-flight guards).
 
-function CreateOfferModal({ saving, listingFormOptions, buyerFormOptions, activeAgentOptions, chargeTypeOptions, onClose, onSubmit }) {
+function CreateOfferModal({ saving, activeAgentOptions, chargeTypeOptions, onClose, onSubmit }) {
   const T = useTerms("saleOffer", "saleListing", "saleBuyer", "saleAgent");
   const [form, setForm] = useState(EMPTY_FORM);
-  const selectedListing = listingFormOptions.find((o) => o.value === form.listing);
+  const [selectedListing, setSelectedListing] = useState(null);
   // Prefer the offer amount being typed over the listing's standard price, once there's one to prefer —
   // a "% of price" charge should track what's actually being offered, not always the sticker price.
   const calcContext = { price: Number(form.offerAmount) || selectedListing?.askingPrice || null, size: selectedListing?.size, monthlyServiceCharge: selectedListing?.monthlyServiceCharge };
@@ -211,15 +213,15 @@ function CreateOfferModal({ saving, listingFormOptions, buyerFormOptions, active
         </div>
         <div className="grid gap-4 overflow-y-auto p-5 md:grid-cols-2">
           <div className="md:col-span-2">
-            <AppSelect label={T.saleListing} required value={form.listing} onChange={(v) => setForm((f) => {
+            <SaleRecordPicker kind="listing" params={{ statuses: "available,reserved" }} label={T.saleListing} required value={form.listing} onChange={(v, opt) => { setSelectedListing(opt); setForm((f) => {
               // A new offer starts with the agent of the chosen item (its own, or its project's) unless one was already picked
-              const suggested = listingFormOptions.find((o) => o.value === v)?.agent;
+              const suggested = opt?.agent;
               const usable = suggested && activeAgentOptions.some((o) => o.value === suggested);
               return { ...f, listing: v ?? "", ...(!f.agent && usable && { agent: suggested }) };
-            })} options={listingFormOptions} placeholder={`Select ${T.saleListing.toLowerCase()}`} size="sm" searchable />
+            }); }} placeholder={`Select ${T.saleListing.toLowerCase()}`} size="sm" />
           </div>
           <div>
-            <AppSelect label={T.saleBuyer} required value={form.buyer} onChange={(v) => setForm((f) => ({ ...f, buyer: v ?? "" }))} options={buyerFormOptions} placeholder={`Select ${T.saleBuyer.toLowerCase()}`} size="sm" searchable />
+            <SaleRecordPicker kind="buyer" label={T.saleBuyer} required value={form.buyer} onChange={(v) => setForm((f) => ({ ...f, buyer: v ?? "" }))} placeholder={`Select ${T.saleBuyer.toLowerCase()}`} size="sm" />
           </div>
           <div>
             <AppSelect label={prefixedTerm("Sales", T.saleAgent, "saleAgent")} value={form.agent} onChange={(v) => setForm((f) => ({ ...f, agent: v ?? "" }))} options={activeAgentOptions} placeholder="Unassigned" size="sm" searchable clearable />
@@ -617,22 +619,6 @@ const SaleOffers = () => {
   const offers = useMemo(() => offersPage?.data ?? [], [offersPage]);
   const total = offersPage?.total ?? 0;
 
-  const { data: listingsPage } = useQuery({
-    queryKey: ["sale-listings-ref", biz],
-    queryFn: () => saleApi.listListings({ business: biz, limit: 200 }),
-    enabled: !!biz,
-    staleTime: 5 * 60_000,
-  });
-  const listings = useMemo(() => listingsPage?.data ?? [], [listingsPage]);
-
-  const { data: buyersPage } = useQuery({
-    queryKey: ["sale-buyers-ref", biz],
-    queryFn: () => saleApi.listBuyers({ business: biz, limit: 200 }),
-    enabled: !!biz,
-    staleTime: 5 * 60_000,
-  });
-  const buyers = useMemo(() => buyersPage?.data ?? [], [buyersPage]);
-
   const { data: agentsPage } = useQuery({
     queryKey: ["sale-agents-ref", biz, "all"],
     queryFn: () => saleApi.listAgents({ business: biz, limit: 200 }),
@@ -666,13 +652,6 @@ const SaleOffers = () => {
   );
 
   const activeAgentOptions  = useMemo(() => agents.filter((a) => a.status === "active").map((a) => ({ value: a._id, label: `${a.agentNumber} — ${a.fullName}` })), [agents]);
-  const listingFilterOptions= useMemo(() => listings.map((l) => ({ value: l._id, label: `${l.listingNumber} — ${l.title}` })), [listings]);
-  const listingFormOptions  = useMemo(() => listings.filter((l) => ["available", "reserved", "under_contract"].includes(l.status)).map((l) => ({
-    value: l._id, label: `${l.listingNumber} — ${l.title}`, agent: l.effectiveAgent?._id ?? null, advocate: l.effectiveAdvocate?._id ?? null, project: l.project?._id ?? l.project ?? null,
-    askingPrice: l.askingPrice, size: l.grossArea ?? l.size ?? null, monthlyServiceCharge: l.monthlyServiceCharge ?? null,
-  })), [listings]);
-  const buyerFilterOptions  = useMemo(() => buyers.map((b) => ({ value: b._id, label: `${b.fullName}${b.buyerNumber ? ` (${b.buyerNumber})` : ""}` })), [buyers]);
-  const buyerFormOptions    = useMemo(() => buyers.map((b) => ({ value: b._id, label: `${b.buyerNumber} — ${b.fullName}` })), [buyers]);
 
   const invalidate = useCallback(() => queryClient.invalidateQueries({ queryKey: ["sale-offers", biz] }), [queryClient, biz]);
   // Offer create/accept/reject/withdraw/delete/convert change the listing status server-side
@@ -680,7 +659,7 @@ const SaleOffers = () => {
   const invalidateWithListings = useCallback(() => {
     invalidate();
     queryClient.invalidateQueries({ queryKey: ["sale-listings", biz] });
-    queryClient.invalidateQueries({ queryKey: ["sale-listings-ref", biz] });
+    queryClient.invalidateQueries({ queryKey: ["sale-record-picker", "listing"] });
     queryClient.invalidateQueries({ queryKey: ["sale-funnel", biz] });
   }, [invalidate, queryClient, biz]);
 
@@ -845,7 +824,7 @@ const SaleOffers = () => {
       // createDealFromOffer always uses the offer's own listing/buyer regardless.
       const {
         commOverrideEnabled, commissionRateOverride, commissionTypeOverride, commissionAmountOverride,
-        depositMode, depositValue, installmentCount, frequency, firstInstallmentDate, scheduleRows,
+        depositMode: _dm, depositValue: _dv, installmentCount: _ic, frequency: _fq, firstInstallmentDate: _fd, scheduleRows,
         ...baseForm
       } = dealForm;
       const payload = { ...baseForm, agreedPrice: Number(dealForm.agreedPrice), agent: dealForm.agent || undefined, advocate: dealForm.advocate || undefined, expectedClosingDate: dealForm.expectedClosingDate || undefined };
@@ -970,7 +949,7 @@ const SaleOffers = () => {
       footerNote: status === "accepted" ? "Status: Accepted" : status === "rejected" ? "Status: Rejected" : status === "negotiating" ? "Status: Under negotiation" : "Status: Pending",
     });
     if (!printed) toast.warn(`Allow pop-ups to print the ${T.saleOffer.toLowerCase()}`);
-  }, [currentCompany, saleSettings, T.saleOffer, T.saleBuyer, T.saleListing, T.saleAgent]);
+  }, [currentCompany, saleSettings, T.saleOffer, T.saleBuyer]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const overdueCount = useMemo(() => offers.filter((o) => isOfferOverdue(o.validityDate, o.status)).length, [offers]);
@@ -993,6 +972,11 @@ const SaleOffers = () => {
   const menuCanRelease = ["accepted", "expired"].includes(menuOffer?.status) && menuOffer?.reservationReleaseStatus === "held" && menuOffer?.reservationAmount > 0;
   const menuCancelPending = menuOffer?.cancellationRequest?.decision === "pending";
   const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuOffer); };
+  // The unit's effective advocate (its own, else its project's) seeds the new sale's advocate
+  const openConvertDeal = async (offer) => {
+    const opt = await fetchSaleRecordOption("listing", offer?.listing?._id || offer?.listing);
+    setShowConvertDeal({ ...offer, suggestedAdvocate: opt?.advocate ?? null });
+  };
   usePruneSelection(offers, setSelectedIds);
   const { bulkBusy, runBulkAction } = useBulkAction();
   const bulkOffers = useMemo(
@@ -1061,8 +1045,8 @@ const SaleOffers = () => {
     setPrinting(true);
     const described = [
       statusFilter && `Status: ${statusFilter}`,
-      listingFilt && listings.find((l) => l._id === listingFilt)?.title,
-      buyerFilt && buyers.find((b) => b._id === buyerFilt)?.fullName,
+      listingFilt && await fetchSaleRecordLabel("listing", listingFilt),
+      buyerFilt && await fetchSaleRecordLabel("buyer", buyerFilt),
       debouncedSearch && `Search: ${debouncedSearch}`,
     ].filter(Boolean);
     await printAfterFetch(() => fetchAllPages(saleApi.listOffers, buildReportFilters()), ({ rows }) => ({
@@ -1134,7 +1118,7 @@ const SaleOffers = () => {
                 <ListToolbar.MenuItem icon={FaCheck} disabled={!menuCancelPending} onClick={closeMenuAnd((o) => setShowCancellation({ offer: o, mode: "review" }))}>
                   Review Cancellation
                 </ListToolbar.MenuItem>
-                <ListToolbar.MenuItem icon={FaHandshake} disabled={!menuIsAccepted} onClick={closeMenuAnd(setShowConvertDeal)}>
+                <ListToolbar.MenuItem icon={FaHandshake} disabled={!menuIsAccepted} onClick={closeMenuAnd(openConvertDeal)}>
                   Convert to {T.saleDeal}
                   {menuHasOneSel && !menuIsAccepted && <span className="ml-auto text-[10px] text-slate-400">not accepted</span>}
                 </ListToolbar.MenuItem>
@@ -1165,8 +1149,8 @@ const SaleOffers = () => {
             placeholder={`${T.saleOffer} no. / ${T.saleListing.toLowerCase()} / ${T.saleBuyer.toLowerCase()}…`}
           />
           <AppSelect value={statusFilter} onChange={(v) => { setStatusFilter(v ?? ""); setPage(1); }} options={OFFER_STATUS_FILTER_OPTIONS} placeholder="All Statuses" clearable compact />
-          <AppSelect value={listingFilt} onChange={(v) => { setListingFilt(v ?? ""); setPage(1); }} options={listingFilterOptions} placeholder={`All ${T.saleListings}`} clearable compact searchable />
-          <AppSelect value={buyerFilt} onChange={(v) => { setBuyerFilt(v ?? ""); setPage(1); }} options={buyerFilterOptions} placeholder={`All ${T.saleBuyers}`} clearable compact searchable />
+          <SaleRecordPicker kind="listing" value={listingFilt} onChange={(v) => { setListingFilt(v ?? ""); setPage(1); }} placeholder={`All ${T.saleListings}`} clearable compact />
+          <SaleRecordPicker kind="buyer" value={buyerFilt} onChange={(v) => { setBuyerFilt(v ?? ""); setPage(1); }} placeholder={`All ${T.saleBuyers}`} clearable compact />
         </SaleFilterBar>
 
         {/* Table */}
@@ -1196,7 +1180,7 @@ const SaleOffers = () => {
 
       {/* Create Offer Modal */}
       {showCreate && (
-        <CreateOfferModal saving={saving} listingFormOptions={listingFormOptions} buyerFormOptions={buyerFormOptions} activeAgentOptions={activeAgentOptions} chargeTypeOptions={chargeTypeOptions} onClose={() => setShowCreate(false)} onSubmit={handleCreate} />
+        <CreateOfferModal saving={saving} activeAgentOptions={activeAgentOptions} chargeTypeOptions={chargeTypeOptions} onClose={() => setShowCreate(false)} onSubmit={handleCreate} />
       )}
 
       {/* Status Update Modal */}
@@ -1224,8 +1208,7 @@ const SaleOffers = () => {
             buyer: showConvertDeal.buyer?._id || showConvertDeal.buyer || "",
             agent: showConvertDeal.agent?._id || showConvertDeal.agent || "",
             advocate: (() => {
-              const listingId = showConvertDeal.listing?._id || showConvertDeal.listing || "";
-              const suggested = listingFormOptions.find((o) => o.value === listingId)?.advocate;
+              const suggested = showConvertDeal.suggestedAdvocate;
               return suggested && advocateFormOptions.some((o) => o.value === suggested) ? suggested : "";
             })(),
             agreedPrice: String(showConvertDeal.counterOfferAmount || showConvertDeal.offerAmount || ""),
@@ -1238,8 +1221,6 @@ const SaleOffers = () => {
             ...blankScheduleGeneratorFields,
           }}
           saving={converting}
-          listingFormOptions={listingFormOptions}
-          buyerOptions={buyerFormOptions}
           agentFormOptions={activeAgentOptions}
           agents={agents}
           advocateFormOptions={advocateFormOptions}

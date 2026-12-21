@@ -48,6 +48,8 @@ export const expireOffersForBusiness = async (business, now = new Date()) => {
   let expiredReservations = 0;
   let expiredOffers = 0;
   const expireOne = async (offer, isReservation) => {
+    // Re-checked per offer: a sale made from this offer since the batch query above keeps it alive
+    if (isReservation && await SaleDeal.exists({ business, offer: offer._id, status: { $ne: "cancelled" } })) return;
     const moved = await SaleOffer.updateOne(
       { _id: offer._id, business, status: offer.status, ...(isReservation ? { "cancellationRequest.decision": { $ne: "pending" } } : {}) },
       { $set: { status: "expired", expiredAutomaticallyAt: now } },

@@ -11,6 +11,8 @@ import { attachAgentScope } from "../middleware/agentScope.js";
 import { createDeal, updateDeal } from "./dealsController.js";
 import { createInvoice, getInvoice, listInvoices, voidInvoice } from "./invoicesController.js";
 import SalePaymentSchedule from "../models/SalePaymentSchedule.js";
+import SaleInvoice from "../models/SaleInvoice.js";
+import SaleDeal from "../models/SaleDeal.js";
 import { addChargeType } from "./settingsController.js";
 
 let seq = 0;
@@ -135,6 +137,37 @@ describe("buyer invoices", () => {
     await expect(
       call(createInvoice, { body: { deal: "64b000000000000000000000" } })
     ).rejects.toThrow(/Deal not found/);
+  });
+
+  it("treats an invoice from before invoice statuses existed as live: it blocks a second one and can be voided", async () => {
+    const { business, call, deal } = await setup();
+    const legacy = await SaleInvoice.collection.insertOne({
+      business, deal: deal._id, invoiceNumber: "INV-OLD-1", issueDate: new Date(), lines: [{ label: "Purchase Price", amount: 1_000_000 }], totalAmount: 1_000_000,
+    });
+    await expect(call(createInvoice, { body: { deal: String(deal._id) } })).rejects.toThrow(/already has invoice INV-OLD-1/);
+    const voided = await call(voidInvoice, { params: { id: String(legacy.insertedId) }, body: { reason: "Duplicate" } });
+    expect(voided.payload.status).toBe("void");
+    expect((await call(createInvoice, { body: { deal: String(deal._id) } })).statusCode).toBe(201);
+  });
+
+  it("refuses to invoice a deposit-only sale", async () => {
+    const { business, call, deal } = await setup();
+    await SaleDeal.updateOne({ _id: deal._id, business }, { $set: { collectionMode: "deposit_only" } });
+    await expect(call(createInvoice, { body: { deal: String(deal._id) } })).rejects.toThrow(/Deposit-only sales aren't invoiced/);
+  });
+
+  it("the database itself allows only one live invoice per instalment and per whole sale", async () => {
+    const { business, deal } = await setup();
+    await SaleInvoice.init();
+    const base = { business, deal: deal._id, issueDate: new Date(), lines: [{ label: "x", amount: 1 }], totalAmount: 1 };
+    const scheduleItem = new SaleInvoice()._id;
+    await SaleInvoice.create({ ...base, invoiceNumber: "U-1", kind: "instalment", scheduleItem });
+    await expect(SaleInvoice.create({ ...base, invoiceNumber: "U-2", kind: "instalment", scheduleItem })).rejects.toMatchObject({ code: 11000 });
+    await SaleInvoice.create({ ...base, invoiceNumber: "U-3" });
+    await expect(SaleInvoice.create({ ...base, invoiceNumber: "U-4" })).rejects.toMatchObject({ code: 11000 });
+    // void ones don't count
+    await SaleInvoice.updateOne({ business, invoiceNumber: "U-3" }, { $set: { status: "void" } });
+    await expect(SaleInvoice.create({ ...base, invoiceNumber: "U-5" })).resolves.toBeTruthy();
   });
 
   it("filters by issueDate range", async () => {

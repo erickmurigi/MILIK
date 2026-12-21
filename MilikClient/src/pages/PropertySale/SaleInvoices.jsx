@@ -14,6 +14,7 @@ import SaleFilterBar, { FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
+import SaleRecordPicker from "./SaleRecordPicker";
 import AppSelect from "../../components/common/AppSelect";
 import { saleApi, fmtKES } from "../../services/propertySaleApi";
 import { fmtDate } from "../../utils/dates";
@@ -100,15 +101,6 @@ const SaleInvoices = () => {
   const total      = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-  const { data: dealsData } = useQuery({
-    queryKey: ["sale-deals-ref", biz],
-    queryFn:  () => saleApi.listDeals({ business: biz, limit: 200 }),
-    enabled:  !!biz,
-    staleTime: 5 * 60_000,
-  });
-  const dealOptions = useMemo(() => (dealsData?.data ?? []).map((d) => ({
-    value: d._id, label: `${d.dealNumber} — ${d.listing?.title || d.listing?.listingNumber || ""}`,
-  })), [dealsData]);
 
   const isChecked   = useCallback((row) => selectedIds.has(row._id), [selectedIds]);
   const onCheckRow  = useCallback((row) => setSelectedIds((prev) => {
@@ -201,14 +193,12 @@ const SaleInvoices = () => {
             </>
           }
         >
-          <AppSelect
+          <SaleRecordPicker kind="deal"
             value={dealFilt}
             onChange={(v) => { setDealFilt(v ?? ""); setPage(1); }}
-            options={dealOptions}
             placeholder={`All ${T.saleDeals}`}
             clearable
             compact
-            searchable
           />
           <AppSelect
             value={statusFilt}

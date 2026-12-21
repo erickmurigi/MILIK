@@ -11,11 +11,15 @@ import PaginationBar from "../../components/PaginationBar";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { useTerms } from "../../hooks/useTerm";
-import { fmtDate } from "../../utils/dates";
+import { fmtDate, localISODate } from "../../utils/dates";
 import MilikTable from "../../components/common/MilikTable";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch } from "./salePrint";
+
+// Stable empty fallbacks, so memos keyed on them don't rerun every render
+const NO_ROWS = [];
+const NO_FIELDS = {};
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -108,7 +112,7 @@ const SaleSchedule = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load payment schedule"); }, [error]);
 
-  const items      = data?.data  ?? [];
+  const items      = data?.data  ?? NO_ROWS;
   const total      = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -166,7 +170,7 @@ const SaleSchedule = () => {
     setPage(1);
   };
 
-  const due30Cutoff = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const due30Cutoff = localISODate(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000));
   const applyDue30Filter = () => {
     setStatusFilter("upcoming");
     setDateFrom("");

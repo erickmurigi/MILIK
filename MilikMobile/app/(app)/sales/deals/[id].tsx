@@ -6,7 +6,7 @@ import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import api from '../../../../services/api';
+import api, { getAllPages } from '../../../../services/api';
 import { getAssetAccountChoices } from '../../../../services/lookups';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { DateField } from '../../../../components/ui/DateField';
@@ -201,7 +201,7 @@ export default function DealDetailScreen() {
     const [d, s, p] = await Promise.allSettled([
       api.get(`/sale/deals/${id}`),
       api.get('/sale/schedule', { params: { dealId: id } }),
-      api.get('/sale/payments', { params: { deal: id, limit: 200 } }),
+      getAllPages('/sale/payments', { deal: id }),
     ]);
     if (rid !== reqRef.current) return;
 

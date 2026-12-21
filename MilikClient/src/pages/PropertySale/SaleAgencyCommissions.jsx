@@ -12,6 +12,8 @@ import { fmtKES, saleApi, todayISO } from "../../services/propertySaleApi";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
 import { useTerms } from "../../hooks/useTerm";
+import SaleRecordPicker from "./SaleRecordPicker";
+import { fetchSaleRecordLabel } from "./saleRecordOptions";
 import AppSelect from "../../components/common/AppSelect";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
@@ -278,12 +280,6 @@ const SaleAgencyCommissions = () => {
     enabled:  !!biz,
     staleTime: 5 * 60_000,
   });
-  const { data: dealsData } = useQuery({
-    queryKey: ["sale-deals-ref", biz],
-    queryFn:  () => saleApi.listDeals({ business: biz, limit: 200 }),
-    enabled:  !!biz,
-    staleTime: 5 * 60_000,
-  });
   const { data: cashbookAccounts = [] } = useQuery({
     queryKey: ["sale-cashbook-accounts", biz],
     queryFn:  () => saleApi.listCashbookAccounts({ business: biz }),
@@ -292,7 +288,6 @@ const SaleAgencyCommissions = () => {
   });
   const cashbookOptions = useMemo(() => cashbookAccounts.map((a) => ({ value: a._id, label: `${a.code ? `${a.code} — ` : ""}${a.name}` })), [cashbookAccounts]);
   const ownersRef = useMemo(() => ownersData?.data ?? [], [ownersData]);
-  const dealsRef  = useMemo(() => dealsData?.data  ?? [], [dealsData]);
 
   const { data, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
     queryKey: ["sale-owner-commissions", biz, statusFilter, debouncedSearch, ownerFilt, dealFilt, collectionFilt, dateFrom, dateTo, page, pageSize],
@@ -401,7 +396,6 @@ const SaleAgencyCommissions = () => {
   ];
 
   const ownerFilterOptions = useMemo(() => ownersRef.map((o) => ({ value: o._id, label: `${o.fullName}${o.ownerNumber ? ` (${o.ownerNumber})` : ""}` })), [ownersRef]);
-  const dealFilterOptions  = useMemo(() => dealsRef.map((d) => ({ value: d._id, label: `${d.dealNumber}${d.listing?.title ? ` — ${d.listing.title}` : ""}` })), [dealsRef]);
 
   const [printing, setPrinting] = useState(false);
   const printReport = async () => {
@@ -409,7 +403,7 @@ const SaleAgencyCommissions = () => {
     const described = [
       statusFilter && `Status: ${AGENCY_STATUS_LABEL[statusFilter] || fmtLabel(statusFilter)}`,
       ownerFilt && ownerFilterOptions.find((o) => o.value === ownerFilt)?.label,
-      dealFilt && dealFilterOptions.find((o) => o.value === dealFilt)?.label,
+      dealFilt && await fetchSaleRecordLabel("deal", dealFilt),
       (dateFrom || dateTo) && `${dateFrom ? fmtDate(dateFrom) : "…"} – ${dateTo ? fmtDate(dateTo) : "…"}`,
       debouncedSearch && `Search: ${debouncedSearch}`,
     ].filter(Boolean);
@@ -498,11 +492,10 @@ const SaleAgencyCommissions = () => {
             options={ownerFilterOptions}
             placeholder={`All ${T.saleOwners}`} clearable compact searchable
           />
-          <AppSelect
+          <SaleRecordPicker kind="deal"
             value={dealFilt}
             onChange={(v) => { setDealFilt(v ?? ""); setPage(1); }}
-            options={dealFilterOptions}
-            placeholder={`All ${T.saleDeals}`} clearable compact searchable
+            placeholder={`All ${T.saleDeals}`} clearable compact
           />
           <AppSelect
             value={collectionFilt}

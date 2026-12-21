@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
-import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
+import { Dropdown } from '../../../../components/ui/Dropdown';
+import { useSaleRecordSearch } from '../../../../hooks/useSaleRecordSearch';
 import { DateField } from '../../../../components/ui/DateField';
 import { Screen, Section, TextField, FieldRow, FormFooter, Button, formStyles, theme } from '../../../../components/milik';
 import { useSaleSettings } from '../../../../hooks/useSaleSettings';
@@ -27,38 +28,17 @@ export default function NewOfferScreen() {
   const [validityDate, setValidityDate] = useState('');
   const [specialConditions, setSpecialConditions] = useState('');
 
-  const [listings, setListings] = useState<DropdownItem[]>([]);
-  const [buyers,   setBuyers]   = useState<DropdownItem[]>([]);
   const [agents,   setAgents]   = useState<AgentOpt[]>([]);
-  const [listingsLoading, setListingsLoading] = useState(false);
-  const [buyersLoading,   setBuyersLoading]   = useState(false);
   const [openPicker, setOpenPicker] = useState<'listing' | 'buyer' | null>(null);
+  // A unit must be available/reserved to take a new offer (the server re-checks)
+  const listingSearch = useSaleRecordSearch('listing', listingId, { params: { statuses: 'available,reserved' } });
+  const buyerSearch = useSaleRecordSearch('buyer', buyerId);
 
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
-    setListingsLoading(true);
-    // A listing must be available/reserved to accept a new offer — the server re-checks this
-    // too, but there's no reason to show a listing that would just 400 on submit.
-    api.get('/sale/listings', { params: { statuses: 'available,reserved', limit: 200 } })
-      .then(({ data }) => {
-        if (!alive) return;
-        const rows = Array.isArray(data?.data) ? data.data : [];
-        setListings(rows.map((l: any) => ({ _id: l._id, label: l.title, sublabel: l.listingNumber })));
-      })
-      .catch(() => {})
-      .finally(() => { if (alive) setListingsLoading(false); });
-    setBuyersLoading(true);
-    api.get('/sale/buyers', { params: { limit: 200 } })
-      .then(({ data }) => {
-        if (!alive) return;
-        const rows = Array.isArray(data?.data) ? data.data : [];
-        setBuyers(rows.map((b: any) => ({ _id: b._id, label: b.fullName, sublabel: b.buyerNumber })));
-      })
-      .catch(() => {})
-      .finally(() => { if (alive) setBuyersLoading(false); });
     // A scoped agent's own offers are always attributed to themselves server-side (createOffer
     // forces body.agent = req.saleAgentId) — the agents list naturally comes back empty for them,
     // same convention already used in deals/new.tsx, so the picker just doesn't render.
@@ -67,9 +47,6 @@ export default function NewOfferScreen() {
       .catch(() => {});
     return () => { alive = false; };
   }, []);
-
-  const listingSel = listings.find(l => l._id === listingId);
-  const buyerSel   = buyers.find(b => b._id === buyerId);
 
   const handleSubmit = async () => {
     if (savingRef.current) return;
@@ -105,9 +82,10 @@ export default function NewOfferScreen() {
                 label={T.saleListing}
                 placeholder={`Choose the ${T.saleListing.toLowerCase()}`}
                 selectedId={listingId}
-                selectedLabel={listingSel?.label}
-                items={listings}
-                loading={listingsLoading}
+                selectedLabel={listingSearch.selectedLabel}
+                items={listingSearch.items}
+                loading={listingSearch.loading}
+                onSearchChange={listingSearch.setSearch}
                 open={openPicker === 'listing'}
                 onToggle={() => setOpenPicker(openPicker === 'listing' ? null : 'listing')}
                 onSelect={(it) => { setListingId(it._id); setOpenPicker(null); }}
@@ -118,9 +96,10 @@ export default function NewOfferScreen() {
                 label={T.saleBuyer}
                 placeholder={`Choose the ${T.saleBuyer.toLowerCase()}`}
                 selectedId={buyerId}
-                selectedLabel={buyerSel?.label}
-                items={buyers}
-                loading={buyersLoading}
+                selectedLabel={buyerSearch.selectedLabel}
+                items={buyerSearch.items}
+                loading={buyerSearch.loading}
+                onSearchChange={buyerSearch.setSearch}
                 open={openPicker === 'buyer'}
                 onToggle={() => setOpenPicker(openPicker === 'buyer' ? null : 'buyer')}
                 onSelect={(it) => { setBuyerId(it._id); setOpenPicker(null); }}

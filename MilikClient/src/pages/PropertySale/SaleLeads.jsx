@@ -16,16 +16,18 @@ import { useConfirm } from "../../context/ConfirmContext";
 import { saveWithDuplicateCheck } from "./saveWithDuplicateCheck";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
+import SaleRecordPicker from "./SaleRecordPicker";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import SaleFilterBar, { FilterSearch, FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
 import { useTerms } from "../../hooks/useTerm";
-import SaleActivityFormModal, { blankActivityForm } from "./SaleActivityFormModal";
+import SaleActivityFormModal from "./SaleActivityFormModal";
+import { newActivityForm, activityFormFrom, activityPayload } from "./saleActivityForm";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
-import { exportAfterFetch, fetchAllPages, printAfterFetch, shortDate } from "./salePrint";
+import { exportAfterFetch, fetchAllPages, fetchAllRows, printAfterFetch, shortDate } from "./salePrint";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
@@ -258,7 +260,7 @@ function ConvertBuyerModal({ leadName, converting, onClose, onConfirm }) {
   );
 }
 
-function ConvertOfferModal({ leadName, listingOptions, agentOptions, converting, onClose, onSubmit }) {
+function ConvertOfferModal({ leadName, agentOptions, converting, onClose, onSubmit }) {
   const T = useTerms("saleLead", "saleOffer", "saleListing", "saleAgent");
   const [offerForm, setOfferForm] = useState(blankOfferForm);
   return (
@@ -276,12 +278,12 @@ function ConvertOfferModal({ leadName, listingOptions, agentOptions, converting,
         <div className="flex-1 overflow-y-auto bg-white px-5 py-4 grid grid-cols-2 gap-3">
           <div className="col-span-2">
             <label className={labelClass}>{T.saleListing}<Required /></label>
-            <AppSelect
+            <SaleRecordPicker
+              kind="listing"
+              params={{ statuses: "available,reserved" }}
               value={offerForm.listing}
               onChange={(v) => setOfferForm((f) => ({ ...f, listing: v ?? "" }))}
-              options={listingOptions}
               placeholder={`Select ${T.saleListing.toLowerCase()}…`}
-              searchable
               size="md"
             />
           </div>
@@ -454,7 +456,7 @@ export default function SaleLeads() {
 
   const { data: activitiesData, isLoading: loadingActs } = useQuery({
     queryKey: ["sale-activities-lead", biz, selected?._id],
-    queryFn:  () => saleApi.listActivities({ business: biz, relatedLead: selected._id, limit: 100 }),
+    queryFn:  () => fetchAllRows(saleApi.listActivities, { business: biz, relatedLead: selected._id }),
     enabled:  !!biz && !!selected?._id,
     staleTime: 30_000,
   });
@@ -466,20 +468,8 @@ export default function SaleLeads() {
     staleTime: 30_000,
   });
 
-  const { data: listingsRef } = useQuery({
-    queryKey: ["sale-listings-ref", biz],
-    queryFn:  () => saleApi.listListings({ business: biz, limit: 200 }),
-    enabled:  !!biz && !!selected,   // only the detail panel / convert-to-offer modal use it
-    staleTime: 5 * 60_000,
-  });
-
-  const allListings       = useMemo(() => listingsRef?.data ?? [], [listingsRef]);
   const interestedListings = useMemo(() => leadDetail?.interestedListings ?? [], [leadDetail]);
-  const listingOptions    = useMemo(() => allListings.map((l) => ({ value: l._id, label: `${l.listingNumber} — ${l.title}` })), [allListings]);
-  const linkableListingOptions = useMemo(
-    () => listingOptions.filter((o) => !interestedListings.some((il) => String(il._id) === String(o.value))),
-    [listingOptions, interestedListings],
-  );
+  const interestedIds      = useMemo(() => interestedListings.map((l) => l._id || l), [interestedListings]);
 
   const leads      = useMemo(() => leadsData?.data ?? [], [leadsData]);
   const total      = leadsData?.total ?? 0;
@@ -490,7 +480,7 @@ export default function SaleLeads() {
   // Any lead mutation can move funnel counts; pass the lead id to also refresh the open panel's detail query.
   const invalidate = useCallback((leadId) => {
     qc.invalidateQueries({ queryKey: ["sale-leads", biz] });
-    qc.invalidateQueries({ queryKey: ["sale-leads-ref", biz] });
+    qc.invalidateQueries({ queryKey: ["sale-record-picker", "lead"] });
     qc.invalidateQueries({ queryKey: ["sale-leads-pipeline", biz] });
     qc.invalidateQueries({ queryKey: ["sale-funnel", biz] });
     if (leadId) qc.invalidateQueries({ queryKey: ["sale-lead-detail", biz, leadId] });
@@ -552,26 +542,15 @@ export default function SaleLeads() {
   const editingAct = actModal?.editing ?? null;
   const openLogAct = useCallback((lead) => {
     setSelected(lead);
-    setActModal({ editing: null, initial: { ...blankActivityForm, date: new Date().toISOString().slice(0, 16) } });
+    setActModal({ editing: null, initial: newActivityForm() });
   }, [setSelected]);
-  const openEditAct = (act) => {
-    setActModal({
-      editing: act,
-      initial: {
-        type: act.type, subject: act.subject || "", notes: act.notes || "",
-        date: new Date(act.date).toISOString().slice(0, 16),
-        durationMinutes: act.durationMinutes || "", outcome: act.outcome || "not_applicable",
-        nextAction: act.nextAction || "",
-        nextActionDate: act.nextActionDate ? new Date(act.nextActionDate).toISOString().slice(0, 10) : "",
-      },
-    });
-  };
+  const openEditAct = (act) => setActModal({ editing: act, initial: activityFormFrom(act) });
 
   const handleSaveAct = async (actForm) => {
     if (!actForm.type) return toast.warning("Activity type is required");
     setSavingAct(true);
     try {
-      const payload = { ...actForm, business: biz, relatedLead: selected._id };
+      const payload = { ...activityPayload(actForm), business: biz, relatedLead: selected._id };
       if (editingAct) await saleApi.updateActivity(editingAct._id, payload);
       else await saleApi.createActivity(payload);
       qc.invalidateQueries({ queryKey: ["sale-activities-lead", biz, selected._id] });
@@ -622,7 +601,7 @@ export default function SaleLeads() {
       const res = await saleApi.convertLead(leadId, { business: biz, idNumber: convertId });
       invalidate(leadId);
       qc.invalidateQueries({ queryKey: ["sale-buyers", biz] });
-      qc.invalidateQueries({ queryKey: ["sale-buyers-ref", biz] });
+      qc.invalidateQueries({ queryKey: ["sale-record-picker", "buyer"] });
       setSelected((p) => ({ ...p, status: "converted", convertedBuyer: res.buyer }));
       setShowConvert(false);
       toast.success(`${T.saleLead} converted to ${T.saleBuyer.toLowerCase()}`);
@@ -643,7 +622,7 @@ export default function SaleLeads() {
       qc.invalidateQueries({ queryKey: ["sale-offers", biz] });
       // creating the offer reserves the listing and converts the lead server-side
       qc.invalidateQueries({ queryKey: ["sale-listings", biz] });
-      qc.invalidateQueries({ queryKey: ["sale-listings-ref", biz] });
+      qc.invalidateQueries({ queryKey: ["sale-record-picker", "listing"] });
     } catch (err) {
       toast.error(err?.response?.data?.message || `Failed to create ${T.saleOffer.toLowerCase()}`);
     } finally {
@@ -1016,10 +995,11 @@ export default function SaleLeads() {
               ) : (
                 <div className="mb-2 text-[11px] text-slate-400">No {T.saleListings.toLowerCase()} linked yet.</div>
               )}
-              <AppSelect
+              <SaleRecordPicker
+                kind="listing"
                 value=""
                 onChange={(v) => { if (v) handleToggleListing(v, true); }}
-                options={linkableListingOptions}
+                exclude={interestedIds}
                 placeholder={`+ Link ${T.saleListing.toLowerCase()}…`}
                 searchable
                 size="sm"
@@ -1137,7 +1117,7 @@ export default function SaleLeads() {
       )}
       {/* ── Convert to Offer Modal ───────────────────────────────────────────── */}
       {showConvertOffer && selected && (
-        <ConvertOfferModal leadName={selected.fullName} listingOptions={listingOptions} agentOptions={agentOptions} converting={convertingOffer} onClose={() => setShowConvertOffer(false)} onSubmit={handleConvertToOffer} />
+        <ConvertOfferModal leadName={selected.fullName} agentOptions={agentOptions} converting={convertingOffer} onClose={() => setShowConvertOffer(false)} onSubmit={handleConvertToOffer} />
       )}
 
       {/* ── SMS Modal ─────────────────────────────────────────────────────────── */}

@@ -3,6 +3,7 @@
 import { toast } from "react-toastify";
 import printTabularList from "../../utils/printList";
 import { openPrintWindow } from "../../utils/printKit";
+import { localISODate } from "../../utils/dates";
 
 export const POPUP_BLOCKED = "Pop-up blocked — allow pop-ups for this site to print";
 export const money = (v) => Number(v || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -56,7 +57,7 @@ export const exportToExcel = async (columns, rows, filename) => {
   ]);
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, "Export");
-  const ymd = new Date().toISOString().slice(0, 10);
+  const ymd = localISODate();
   XLSX.writeFile(book, `${filename}-${ymd}.xlsx`);
 };
 
@@ -82,4 +83,11 @@ export const fetchAllPages = async (fetcher, params, { pageSize = 200, maxPages 
     if (page >= (res.pages || 1)) break;
   }
   return { rows, last: extra };
+};
+
+/** Every row of one record's sub-list (a sale's payments, a buyer's offers…) in the usual { data, total } shape —
+ *  detail panels must never quietly stop at the first page. */
+export const fetchAllRows = async (fetcher, params) => {
+  const { rows } = await fetchAllPages(fetcher, params);
+  return { data: rows, total: rows.length };
 };

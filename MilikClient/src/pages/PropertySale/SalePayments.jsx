@@ -14,11 +14,13 @@ import useDebounce from "../../hooks/useDebounce";
 import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { useLocation } from "react-router-dom";
 import { useTerms } from "../../hooks/useTerm";
+import SaleRecordPicker from "./SaleRecordPicker";
+import { fetchSaleRecordLabel } from "./saleRecordOptions";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import MilikTable from "../../components/common/MilikTable";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch, printSaleDocument } from "./salePrint";
-import { printPaymentReceiptById } from "./SalePaymentReceipt";
+import { printPaymentReceiptById } from "./salePaymentReceiptPrint";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { fmtDate } from "../../utils/dates";
@@ -305,25 +307,25 @@ function EditPaymentModal({ target, cashbookOptions, hasCashbooks, saving, onClo
   );
 }
 
-function RecordPaymentModal({ deals, activeDealOptions, cashbookOptions, hasCashbooks, saving, onClose, onSubmit, useAdvocates, advocateFormOptions }) {
+function RecordPaymentModal({ cashbookOptions, hasCashbooks, saving, onClose, onSubmit, useAdvocates, advocateFormOptions }) {
   const T = useTerms("saleDeal");
   const [form, setForm] = useState(EMPTY_FORM);
-  const [selectedDeal, setSelectedDeal] = useState(null);
-
-  // Re-fetched fresh — `deals` (listDeals) carries additionalCharges but not the per-chargeType
+  // The chosen sale is fetched fresh — getDeal carries the per-chargeType chargesPaid breakdown
+  // that listDeals doesn't compute.
   // chargesPaid breakdown (only computed by getDeal), same reasoning as SaleDeals.jsx's own modal.
   const { data: freshDeal } = useQuery({
-    queryKey: ["sale-deal-detail-for-payment", selectedDeal?._id],
-    queryFn: () => saleApi.getDeal(selectedDeal._id),
-    enabled: !!selectedDeal?._id,
+    queryKey: ["sale-deal-detail-for-payment", form.deal],
+    queryFn: () => saleApi.getDeal(form.deal),
+    enabled: !!form.deal,
     staleTime: 0,
   });
-  const hasCharges = (freshDeal?.additionalCharges ?? selectedDeal?.additionalCharges ?? []).length > 0;
+  const selectedDeal = form.deal && freshDeal?._id === form.deal ? freshDeal : null;
+  const hasCharges = (selectedDeal?.additionalCharges ?? []).length > 0;
   const obligations = useMemo(() => {
-    const deal = freshDeal || selectedDeal;
+    const deal = selectedDeal;
     if (!deal) return [];
     return buildChargeObligations(deal, deal.balance ?? ((deal.agreedPrice || 0) - (deal.totalPaid || 0)));
-  }, [freshDeal, selectedDeal]);
+  }, [selectedDeal]);
   const { allocationMismatch: rawMismatch } = computeAllocationState(form.amount, form.allocations || [], obligations);
   const allocationRows = form.allocations?.length ? form.allocations : distributeAmount(form.amount, obligations);
   const hasOverflow = allocationRows.some((a) => a.chargeType === "unapplied" && Number(a.amount) > 0.009);
@@ -333,8 +335,6 @@ function RecordPaymentModal({ deals, activeDealOptions, cashbookOptions, hasCash
   const allocationMismatch = needsAllocations && rawMismatch;
 
   const handleDealSelect = (dealId) => {
-    const deal = deals.find((x) => x._id === dealId) || null;
-    setSelectedDeal(deal);
     setForm((f) => ({ ...f, deal: dealId, allocations: [] }));
   };
 
@@ -371,7 +371,7 @@ function RecordPaymentModal({ deals, activeDealOptions, cashbookOptions, hasCash
       <div className="flex flex-col gap-3">
         {/* Deal selector */}
         <div>
-          <AppSelect label={T.saleDeal} required value={form.deal} onChange={(v) => handleDealSelect(v ?? "")} options={activeDealOptions} placeholder={`Select active ${T.saleDeal.toLowerCase()}…`} size="sm" searchable />
+          <SaleRecordPicker kind="deal" label={T.saleDeal} required value={form.deal} onChange={(v) => handleDealSelect(v ?? "")} params={{ status: "active" }} placeholder={`Select active ${T.saleDeal.toLowerCase()}…`} size="sm" />
         </div>
 
         {/* Deal balance summary */}
@@ -564,13 +564,6 @@ const SalePayments = () => {
     staleTime: 30_000,
   });
 
-  const { data: dealsRef } = useQuery({
-    queryKey: ["sale-deals-ref", biz],
-    queryFn:  () => saleApi.listDeals({ business: biz, limit: 200 }),
-    enabled:  !!biz,
-    staleTime: 5 * 60_000,
-  });
-
   const { data: cashbookAccounts = [] } = useQuery({
     queryKey: ["sale-cashbook-accounts", biz],
     queryFn:  () => saleApi.listCashbookAccounts({ business: biz }),
@@ -582,10 +575,7 @@ const SalePayments = () => {
   const total         = paymentsData?.total ?? 0;
   const totalPages    = Math.max(1, Math.ceil(total / pageSize));
   const totalCollected = paymentsData?.totalCollected ?? 0;
-  const deals         = useMemo(() => dealsRef?.data ?? [], [dealsRef]);
 
-  const dealFilterOptions = useMemo(() => deals.map((d) => ({ value: d._id, label: `${d.dealNumber} — ${d.listing?.title || d.listing?.listingNumber || ""}` })), [deals]);
-  const activeDealOptions = useMemo(() => deals.filter((d) => d.status === "active").map((d) => ({ value: d._id, label: `${d.dealNumber} — ${d.listing?.title || d.listing?.listingNumber || ""} (${d.buyer?.fullName || ""})` })), [deals]);
   const cashbookOptions   = useMemo(() => cashbookAccounts.map((a) => ({ value: a._id, label: a.name })), [cashbookAccounts]);
 
   // Checkbox selection for the bulk "Actions ▾" menu.
@@ -779,7 +769,7 @@ const SalePayments = () => {
   const printReport = async () => {
     setPrinting(true);
     const described = [
-      dealFilter && dealFilterOptions.find((o) => o.value === dealFilter)?.label,
+      dealFilter && await fetchSaleRecordLabel("deal", dealFilter),
       typeFilter && fmtLabel(typeFilter),
       methodFilter && fmtLabel(methodFilter),
       statusFilter && `Status: ${fmtLabel(statusFilter)}`,
@@ -883,7 +873,7 @@ const SalePayments = () => {
           placeholder="Receipt no. / buyer…"
           minWidth="130px"
         />
-        <AppSelect value={dealFilter} onChange={(v) => { setDealFilter(v ?? ""); setPage(1); }} options={dealFilterOptions} placeholder={`All ${T.saleDeals}`} clearable compact searchable />
+        <SaleRecordPicker kind="deal" value={dealFilter} onChange={(v) => { setDealFilter(v ?? ""); setPage(1); }} placeholder={`All ${T.saleDeals}`} clearable compact />
         <AppSelect value={typeFilter} onChange={(v) => { setTypeFilter(v ?? ""); setPage(1); }} options={PAYMENT_TYPE_OPTIONS} placeholder="All Types" clearable compact />
         <AppSelect value={methodFilter} onChange={(v) => { setMethodFilter(v ?? ""); setPage(1); }} options={PAYMENT_METHOD_OPTIONS} placeholder="All Methods" clearable compact />
         <AppSelect value={statusFilter} onChange={(v) => { setStatusFilter(v ?? ""); setPage(1); }} options={STATUS_OPTIONS} placeholder="All Statuses" clearable compact />
@@ -925,7 +915,7 @@ const SalePayments = () => {
 
       {/* Record Payment Modal */}
       {showCreate && (
-        <RecordPaymentModal deals={deals} activeDealOptions={activeDealOptions} cashbookOptions={cashbookOptions} hasCashbooks={cashbookAccounts.length > 0} saving={saving} onClose={() => setShowCreate(false)} onSubmit={handleCreate} useAdvocates={Boolean(saleSettings?.useAdvocates)} advocateFormOptions={advocateFormOptions} />
+        <RecordPaymentModal cashbookOptions={cashbookOptions} hasCashbooks={cashbookAccounts.length > 0} saving={saving} onClose={() => setShowCreate(false)} onSubmit={handleCreate} useAdvocates={Boolean(saleSettings?.useAdvocates)} advocateFormOptions={advocateFormOptions} />
       )}
     </PropertySaleShell>
   );

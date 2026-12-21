@@ -12,7 +12,7 @@ import { sendAdHocSms, sendAdHocEmail } from "../../../services/communicationSer
 import { deleteDocumentFile } from "../middleware/buyerDocumentUpload.js";
 import { ownAdvocateBuyerIds } from "../middleware/advocateScope.js";
 import { ownBuyerFilter } from "../middleware/agentScope.js";
-import { andInto } from "../services/saleSearch.js";
+import { andInto, wordsSearchFilter } from "../services/saleSearch.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { findPhoneDuplicate, duplicatePhoneResponse } from "../services/duplicatePhone.js";
 
@@ -54,7 +54,7 @@ export const listBuyers = async (req, res, next) => {
     // "none" lists customers nobody owns yet, so a manager can work through and assign them
     if (assignedAgent === "none") base.assignedAgent = null;
     else if (assignedAgent && mongoose.Types.ObjectId.isValid(String(assignedAgent))) base.assignedAgent = assignedAgent;
-    if (search.trim()) base.$text = { $search: search.trim() };
+    andInto(base, wordsSearchFilter(search, ["fullName", "buyerNumber", "email", "idNumber", "phone"], { phoneFields: ["phone"] }));
     const filter = await scopedBuyerFilter(req, business, base);
     const [buyers, total] = await Promise.all([
       SaleBuyer.find(filter).sort({ createdAt: -1 }).skip((pageNum - 1) * limitNum).limit(limitNum)

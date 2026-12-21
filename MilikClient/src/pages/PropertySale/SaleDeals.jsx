@@ -19,12 +19,12 @@ import { fmtDate } from "../../utils/dates";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
-import { exportAfterFetch, exportToExcel, fetchAllPages, money, printAfterFetch, printNow, printSaleDocument, shortDate } from "./salePrint";
+import { exportAfterFetch, exportToExcel, fetchAllPages, fetchAllRows, money, printAfterFetch, printNow, printSaleDocument, shortDate } from "./salePrint";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
-import { printPaymentReceiptById } from "./SalePaymentReceipt";
-import { printDealSummaryById } from "./SaleDealSummary";
-import { printDealStatementById } from "./SaleDealStatement";
+import { printPaymentReceiptById } from "./salePaymentReceiptPrint";
+import { printDealSummaryById } from "./saleDealSummaryPrint";
+import { printDealStatementById } from "./saleDealStatementPrint";
 import { printInvoice, printInvoiceById } from "./SaleInvoicePrint";
 import { NewInvoiceModal, InvoiceStatusBadge } from "./SaleInvoiceModals";
 import { invoiceTypeLabel } from "./saleInvoiceStatus";
@@ -32,12 +32,15 @@ import { printLegalDocument } from "../../utils/legalDocKit";
 import { SALE_AGREEMENT_DEFAULTS, fillSaleAgreementPlaceholders, splitOnPaymentSchedule } from "../../utils/saleAgreementTemplate";
 import { useTerms } from "../../hooks/useTerm";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
+import SaleRecordPicker from "./SaleRecordPicker";
+import { fetchSaleRecordLabel } from "./saleRecordOptions";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import MilikTable from "../../components/common/MilikTable";
 import DealFormModal from "./SaleDealFormModal";
-import { PAYMENT_PLAN_LABEL, ScheduleRowsEditor, blankScheduleGeneratorFields } from "./SaleScheduleGenerator";
+import { ScheduleRowsEditor } from "./SaleScheduleGenerator";
+import { PAYMENT_PLAN_LABEL, blankScheduleGeneratorFields } from "./saleScheduleRules";
 import { DEPOSIT_ONLY_BADGE_CLASS } from "./SaleProjectShared";
 import { ConfirmDepositModal, DepositPanel } from "./SaleDepositOnly";
 import { PanelSectionHeader } from "./SaleDealPanelShared";
@@ -906,18 +909,6 @@ const SaleDeals = () => {
     staleTime: 30_000,
   });
 
-  const { data: listingsData } = useQuery({
-    queryKey: ["sale-listings-ref", biz],
-    queryFn:  () => saleApi.listListings({ business: biz, limit: 200 }),
-    enabled:  !!biz,
-    staleTime: 5 * 60_000,
-  });
-  const { data: buyersData } = useQuery({
-    queryKey: ["sale-buyers-ref", biz],
-    queryFn:  () => saleApi.listBuyers({ business: biz, limit: 200 }),
-    enabled:  !!biz,
-    staleTime: 5 * 60_000,
-  });
   const { data: agentsData } = useQuery({
     queryKey: ["sale-agents-ref", biz, "active"],
     queryFn:  () => saleApi.listAgents({ business: biz, status: "active", limit: 200 }),
@@ -935,13 +926,13 @@ const SaleDeals = () => {
   // Per-deal panels: no placeholderData, so picking another deal never shows the previous deal's figures.
   const { data: dealPmtsData, isLoading: loadingDealPmts } = useQuery({
     queryKey: ["deal-detail-payments", selected?._id],
-    queryFn:  () => saleApi.listPayments({ deal: selected._id, limit: 200 }),
+    queryFn:  () => fetchAllRows(saleApi.listPayments, { deal: selected._id }),
     enabled:  !!selected?._id && !isDepositOnly(selected),
     staleTime: 30_000,
   });
   const { data: dealInvoicesData, isLoading: loadingDealInvoices } = useQuery({
     queryKey: ["deal-detail-invoices", selected?._id],
-    queryFn:  () => saleApi.listInvoices({ deal: selected._id, limit: 200 }),
+    queryFn:  () => fetchAllRows(saleApi.listInvoices, { deal: selected._id }),
     enabled:  !!selected?._id && !isDepositOnly(selected),
     staleTime: 30_000,
   });
@@ -977,25 +968,11 @@ const SaleDeals = () => {
   const deals      = useMemo(() => dealsData?.data ?? [], [dealsData]);
   const total      = dealsData?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const listings   = useMemo(() => listingsData?.data ?? [], [listingsData]);
-  const buyers     = useMemo(() => buyersData?.data   ?? [], [buyersData]);
   const agents     = useMemo(() => agentsData?.data   ?? [], [agentsData]);
 
   const cashbookOptions     = useMemo(() => cashbookAccounts.map((a) => ({ value: a._id, label: `${a.code ? `${a.code} — ` : ""}${a.name}` })), [cashbookAccounts]);
-  const buyerOptions        = useMemo(() => buyers.map((b)  => ({ value: b._id, label: `${b.fullName} (${b.buyerNumber})` })), [buyers]);
   const agentFilterOptions  = useMemo(() => agents.map((a)  => ({ value: a._id, label: `${a.fullName}${a.agentNumber ? ` (${a.agentNumber})` : ""}` })), [agents]);
   const agentFormOptions    = useMemo(() => agents.map((a)  => ({ value: a._id, label: `${a.fullName} (${a.agentNumber})` })), [agents]);
-  const listingFilterOptions= useMemo(() => listings.map((l) => ({ value: l._id, label: `${l.listingNumber} — ${l.title}` })), [listings]);
-  // agent / advocate = the listing's effective ones (its own, else its project's); askingPrice prefills the price
-  const listingFormOptions  = useMemo(() => listings.filter((l) => ["available", "reserved", "under_contract"].includes(l.status)).map((l) => ({
-    value: l._id, label: `${l.listingNumber} — ${l.title}`,
-    agent: l.effectiveAgent?._id ?? l.assignedAgent?._id ?? l.assignedAgent ?? null,
-    advocate: l.effectiveAdvocate?._id ?? null,
-    project: l.project?._id ?? l.project ?? null,
-    askingPrice: l.askingPrice ?? null,
-    size: l.grossArea ?? l.size ?? null,
-    monthlyServiceCharge: l.monthlyServiceCharge ?? null,
-  })), [listings]);
 
   const dealPmts    = useMemo(() => (dealPmtsData?.data ?? []).filter((p) => p.status === "paid"), [dealPmtsData]);
   const dealInvoices = dealInvoicesData?.data ?? [];
@@ -1021,9 +998,9 @@ const SaleDeals = () => {
 
   const invalidate = useCallback(() => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["sale-deals", biz] }),
-    queryClient.invalidateQueries({ queryKey: ["sale-deals-ref", biz] }),
+    queryClient.invalidateQueries({ queryKey: ["sale-record-picker", "deal"] }),
     queryClient.invalidateQueries({ queryKey: ["sale-listings", biz] }),
-    queryClient.invalidateQueries({ queryKey: ["sale-listings-ref", biz] }),
+    queryClient.invalidateQueries({ queryKey: ["sale-record-picker"] }),
     queryClient.invalidateQueries({ queryKey: ["sale-commissions", biz] }),
     queryClient.invalidateQueries({ queryKey: ["sale-funnel", biz] }),
     queryClient.invalidateQueries({ queryKey: ["sale-all-schedule", biz] }),
@@ -1159,7 +1136,7 @@ const SaleDeals = () => {
       const {
         commOverrideEnabled, commissionRateOverride, commissionTypeOverride, commissionAmountOverride,
         releaseScheduleOverrideEnabled, brokerCommissionTiersOverride, ownerCommissionTiersOverride,
-        depositMode, depositValue, installmentCount, frequency, firstInstallmentDate, scheduleRows,
+        depositMode: _dm, depositValue: _dv, installmentCount: _ic, frequency: _fq, firstInstallmentDate: _fd, scheduleRows,
         ...baseForm
       } = form;
       const payload = { ...baseForm, business: biz, agreedPrice: Number(form.agreedPrice), agent: form.agent || undefined, advocate: form.advocate || undefined, expectedClosingDate: form.expectedClosingDate || undefined };
@@ -1373,8 +1350,8 @@ const SaleDeals = () => {
     const described = [
       statusFilter && `Status: ${statusFilter.charAt(0).toUpperCase()}${statusFilter.slice(1)}`,
       agentFilt && agentFilterOptions.find((o) => o.value === agentFilt)?.label,
-      buyerFilt && buyerOptions.find((o) => o.value === buyerFilt)?.label,
-      listingFilt && listingFilterOptions.find((o) => o.value === listingFilt)?.label,
+      buyerFilt && await fetchSaleRecordLabel("buyer", buyerFilt),
+      listingFilt && await fetchSaleRecordLabel("listing", listingFilt),
       (dateFrom || dateTo) && `${dateFrom ? fmtDate(dateFrom) : "…"} – ${dateTo ? fmtDate(dateTo) : "…"}`,
       appliedSearch && `Search: ${appliedSearch}`,
     ].filter(Boolean);
@@ -1617,8 +1594,8 @@ const SaleDeals = () => {
         </ListToolbar.Button>
         <AppSelect value={statusFilter} onChange={(v) => { setStatusFilter(v ?? ""); setPage(1); }} options={DEAL_STATUS_OPTIONS} placeholder="All Statuses" clearable compact />
         <AppSelect value={agentFilt} onChange={(v) => { setAgentFilt(v ?? ""); setPage(1); }} options={agentFilterOptions} placeholder={`All ${T.saleAgents}`} clearable compact searchable />
-        <AppSelect value={buyerFilt} onChange={(v) => { setBuyerFilt(v ?? ""); setPage(1); }} options={buyerOptions} placeholder={`All ${T.saleBuyers}`} clearable compact searchable />
-        <AppSelect value={listingFilt} onChange={(v) => { setListingFilt(v ?? ""); setPage(1); }} options={listingFilterOptions} placeholder={`All ${T.saleListings}`} clearable compact searchable />
+        <SaleRecordPicker kind="buyer" value={buyerFilt} onChange={(v) => { setBuyerFilt(v ?? ""); setPage(1); }} placeholder={`All ${T.saleBuyers}`} clearable compact />
+        <SaleRecordPicker kind="listing" value={listingFilt} onChange={(v) => { setListingFilt(v ?? ""); setPage(1); }} placeholder={`All ${T.saleListings}`} clearable compact />
         <FilterDateRange
           from={dateFrom} to={dateTo}
           onFromChange={(e) => { setDateFrom(e.target.value); setPage(1); }}
@@ -2048,8 +2025,6 @@ const SaleDeals = () => {
           editingId={dealModal.editingId}
           initial={dealModal.initial}
           saving={saving}
-          listingFormOptions={listingFormOptions}
-          buyerOptions={buyerOptions}
           agentFormOptions={agentFormOptions}
           agents={agents}
           advocateFormOptions={advocateFormOptions}
@@ -2179,7 +2154,7 @@ const SaleDeals = () => {
       <SaleTakeOnImport isOpen={showTakeOn} onClose={() => setShowTakeOn(false)} onDone={() => Promise.all([
         invalidate(),
         queryClient.invalidateQueries({ queryKey: ["sale-buyers", biz] }),
-        queryClient.invalidateQueries({ queryKey: ["sale-buyers-ref", biz] }),
+        queryClient.invalidateQueries({ queryKey: ["sale-record-picker", "buyer"] }),
       ])} />
     </PropertySaleShell>
   );

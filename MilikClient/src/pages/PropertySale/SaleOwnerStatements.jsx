@@ -16,12 +16,11 @@ import { printTabularList } from "../../utils/printKit";
 import { POPUP_BLOCKED, money, shortDate } from "./salePrint";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
+import { todayISO, thisMonthISO } from "../../utils/dates";
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
-const firstOfMonthIso = () => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); };
+const todayIso = () => todayISO();
+const firstOfMonthIso = () => `${thisMonthISO()}-01`;
 
-const labelClass = "mb-1 block text-xs font-bold text-slate-900";
-const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
 
 const CATEGORY_LABEL = { proceeds: "Proceeds", company_commission: "Agency Commission", broker_commission: "Broker Commission", expense: "Recharged Expense", owner_payout: "Owner Payout" };
 const CATEGORY_BADGE = {

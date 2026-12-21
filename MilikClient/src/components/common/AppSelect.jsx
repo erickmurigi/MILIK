@@ -27,6 +27,9 @@ import { FaChevronDown, FaSearch, FaTimes } from "react-icons/fa";
  *   className      — extra classes on the outer wrapper
  *   error          — truthy to show red border + error text
  *   warning        — truthy to show amber border + warning text (use for control account notices)
+ *   onSearchChange — (text) => void. Server-side search: options are already filtered by the caller, so
+ *                    no local filtering; called with "" when the list closes
+ *   selectedLabel  — label to show for `value` when it isn't among the current options (server search)
  */
 const AppSelect = ({
   value,
@@ -45,6 +48,8 @@ const AppSelect = ({
   className = "",
   error = "",
   warning = "",
+  onSearchChange = null,
+  selectedLabel = "",
 }) => {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -56,25 +61,27 @@ const AppSelect = ({
   const listRef = useRef(null);
 
   const selectedOption = useMemo(
-    () => options.find((o) => String(o.value ?? "") === String(value ?? "")) ?? null,
-    [options, value]
+    () => options.find((o) => String(o.value ?? "") === String(value ?? ""))
+      ?? (selectedLabel && value ? { value, label: selectedLabel } : null),
+    [options, value, selectedLabel]
   );
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return options;
+    if (!search.trim() || onSearchChange) return options;
     const term = search.trim().toLowerCase();
     return options.filter(
       (o) =>
         String(o.label ?? "").toLowerCase().includes(term) ||
         String(o.description ?? "").toLowerCase().includes(term)
     );
-  }, [options, search]);
+  }, [options, search, onSearchChange]);
 
   const close = useCallback(() => {
     setOpen(false);
     setSearch("");
+    onSearchChange?.("");
     setHighlightedIndex(-1);
-  }, []);
+  }, [onSearchChange]);
 
   const selectOption = useCallback(
     (opt) => {
@@ -299,6 +306,7 @@ const AppSelect = ({
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
+                    onSearchChange?.(e.target.value);
                     setHighlightedIndex(0);
                   }}
                   onKeyDown={handleListKeyDown}
@@ -310,6 +318,7 @@ const AppSelect = ({
                     type="button"
                     onClick={() => {
                       setSearch("");
+                      onSearchChange?.("");
                       searchRef.current?.focus();
                     }}
                     className="shrink-0 text-slate-400 hover:text-slate-700"

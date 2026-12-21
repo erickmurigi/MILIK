@@ -25,7 +25,7 @@ import useSalePhotoDraft from "../../hooks/useSalePhotoDraft";
 import SaleDocumentsField from "./SaleDocumentsField";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
-import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
+import { exportAfterFetch, fetchAllPages, fetchAllRows, printAfterFetch } from "./salePrint";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
@@ -424,10 +424,10 @@ const SaleBuyers = () => {
 
   const selectedId = selected?._id;
 
-  const { data: buyerOffersData }    = useQuery({ queryKey: ["sale-buyer-offers",    biz, selectedId], queryFn: () => saleApi.listOffers({ business: biz, buyerId: selectedId, limit: 100 }), enabled: !!biz && !!selectedId, staleTime: 30_000 });
-  const { data: buyerDealsData }     = useQuery({ queryKey: ["sale-buyer-deals",     biz, selectedId], queryFn: () => saleApi.listDeals({ business: biz, buyerId: selectedId, limit: 100 }), enabled: !!biz && !!selectedId, staleTime: 30_000 });
-  const { data: buyerPaymentsData }  = useQuery({ queryKey: ["sale-buyer-payments",  biz, selectedId], queryFn: () => saleApi.listPayments({ business: biz, buyer: selectedId, limit: 100 }), enabled: !!biz && !!selectedId && panelTab === "payments", staleTime: 30_000 });
-  const { data: buyerActivitiesData }= useQuery({ queryKey: ["sale-buyer-activities",biz, selectedId], queryFn: () => saleApi.listActivities({ business: biz, relatedBuyer: selectedId, limit: 100 }), enabled: !!biz && !!selectedId && panelTab === "activities", staleTime: 30_000 });
+  const { data: buyerOffersData }    = useQuery({ queryKey: ["sale-buyer-offers",    biz, selectedId], queryFn: () => fetchAllRows(saleApi.listOffers, { business: biz, buyerId: selectedId }), enabled: !!biz && !!selectedId, staleTime: 30_000 });
+  const { data: buyerDealsData }     = useQuery({ queryKey: ["sale-buyer-deals",     biz, selectedId], queryFn: () => fetchAllRows(saleApi.listDeals, { business: biz, buyerId: selectedId }), enabled: !!biz && !!selectedId, staleTime: 30_000 });
+  const { data: buyerPaymentsData }  = useQuery({ queryKey: ["sale-buyer-payments",  biz, selectedId], queryFn: () => fetchAllRows(saleApi.listPayments, { business: biz, buyer: selectedId }), enabled: !!biz && !!selectedId && panelTab === "payments", staleTime: 30_000 });
+  const { data: buyerActivitiesData }= useQuery({ queryKey: ["sale-buyer-activities",biz, selectedId], queryFn: () => fetchAllRows(saleApi.listActivities, { business: biz, relatedBuyer: selectedId }), enabled: !!biz && !!selectedId && panelTab === "activities", staleTime: 30_000 });
 
   const buyerOffers     = buyerOffersData?.data     ?? [];
   const buyerDeals      = buyerDealsData?.data      ?? [];
@@ -451,7 +451,7 @@ const SaleBuyers = () => {
 
   const invalidate = useCallback(() => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["sale-buyers", biz] }),
-    queryClient.invalidateQueries({ queryKey: ["sale-buyers-ref", biz] }),
+    queryClient.invalidateQueries({ queryKey: ["sale-record-picker", "buyer"] }),
   ]), [queryClient, biz]);
 
   const editingId = buyerModal?.editingId || "";
@@ -1059,7 +1059,7 @@ const SaleBuyers = () => {
           const res = await saleApi.bulkImportBuyers(rows);
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["sale-buyers", biz] }),
-            queryClient.invalidateQueries({ queryKey: ["sale-buyers-ref", biz] }),
+            queryClient.invalidateQueries({ queryKey: ["sale-record-picker", "buyer"] }),
           ]);
           return res;
         }}

@@ -15,6 +15,10 @@ import { POPUP_BLOCKED, exportToExcel, money } from "./salePrint";
 import SaleExportButton from "./SaleExportButton";
 import SaleProjectFilter from "./SaleProjectFilter";
 import { projectParam } from "../../services/propertySaleApi";
+
+// Stable empty fallbacks, so memos keyed on them don't rerun every render
+const NO_ROWS = [];
+const NO_FIELDS = {};
 const fmtLabel = (s) => (s || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 const METHOD_BADGE = {
@@ -78,12 +82,12 @@ const SaleMonthlyDetail = () => {
 
   useEffect(() => { if (error) toast.error("Failed to load monthly detail"); }, [error]);
 
-  const payments = data?.payments || [];
-  const deals = data?.deals || [];
-  const offers = data?.offers || [];
-  const listings = data?.listings || [];
-  const commissions = data?.commissions || [];
-  const summary = data?.summary || {};
+  const payments = data?.payments || NO_ROWS;
+  const deals = data?.deals || NO_ROWS;
+  const offers = data?.offers || NO_ROWS;
+  const listings = data?.listings || NO_ROWS;
+  const commissions = data?.commissions || NO_ROWS;
+  const summary = data?.summary || NO_FIELDS;
 
   const TABS = [
     { key: "payments", label: "Payments", count: payments.length },

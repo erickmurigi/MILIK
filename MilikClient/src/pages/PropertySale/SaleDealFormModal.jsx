@@ -4,14 +4,16 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "react-toastify";
 import Modal from "../../components/common/Modal";
 import AppSelect from "../../components/common/AppSelect";
+import SaleRecordPicker from "./SaleRecordPicker";
+import { fetchSaleRecordOption } from "./saleRecordOptions";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import { useTerms, prefixedTerm } from "../../hooks/useTerm";
 import { useConfirm } from "../../context/ConfirmContext";
 import {
-  labelClass, inputClass, round2, PAYMENT_PLAN_OPTIONS, FREQUENCY_OPTIONS, DEPOSIT_MODE_OPTIONS,
-  generateScheduleRows, ScheduleRowsEditor,
-} from "./SaleScheduleGenerator";
+  labelClass, inputClass, round2, PAYMENT_PLAN_OPTIONS, FREQUENCY_OPTIONS, DEPOSIT_MODE_OPTIONS, generateScheduleRows,
+} from "./saleScheduleRules";
+import { ScheduleRowsEditor } from "./SaleScheduleGenerator";
 import TierListEditor from "./TierListEditor";
 import ChargesEditor from "./ChargesEditor";
 
@@ -25,14 +27,25 @@ const COMMISSION_TYPE_OPTIONS = [{ value: "percentage", label: "Percentage (%)" 
 // instead of a blank new deal. Everything else — payment plan, schedule generator, commission
 // override — behaves identically either way, since both are still "create a new deal" (editingId is
 // empty for both), just seeded with different `initial` values by the caller.
-export default function DealFormModal({ editingId, initial, offer, saving, listingFormOptions, buyerOptions, agentFormOptions, agents, advocateFormOptions, saleSettings, onClose, onSubmit }) {
+export default function DealFormModal({ editingId, initial, offer, saving, agentFormOptions, agents, advocateFormOptions, saleSettings, onClose, onSubmit }) {
   const T = useTerms("saleOffer", "saleDeal", "saleListing", "saleBuyer", "saleAgent", "saleAdvocate");
   const confirm = useConfirm();
   const [form, setForm] = useState(initial);
   const chargeTypeOptions = (saleSettings?.saleChargeTypes ?? []).filter((c) => c.isActive !== false).map((c) => ({
     value: c.code, label: c.name, calcMethod: c.calcMethod, calcValue: c.calcValue, allowTBA: c.allowTBA,
   }));
-  const selectedListingOpt = listingFormOptions.find((o) => o.value === form.listing);
+  const biz = useSelector((s) => s.company?.currentCompany?._id);
+  // The picked unit's details (asking price, agent, project…): from the picker on a pick, else fetched once
+  // (editing an existing sale, or a unit that isn't among the picker's current matches).
+  const [listingPick, setListingPick] = useState(null);
+  const pickedNow = listingPick && String(listingPick.value) === String(form.listing);
+  const { data: fetchedListingOpt } = useQuery({
+    queryKey: ["sale-record-option-full", "listing", biz, form.listing],
+    queryFn: () => fetchSaleRecordOption("listing", form.listing),
+    enabled: !offer && !!biz && !!form.listing && !pickedNow,
+    staleTime: 5 * 60_000,
+  });
+  const selectedListingOpt = pickedNow ? listingPick : (form.listing ? fetchedListingOpt ?? null : null);
   const calcContext = {
     price: Number(form.agreedPrice) || selectedListingOpt?.askingPrice || offer?.listing?.askingPrice || null,
     size: selectedListingOpt?.size ?? (offer?.listing?.grossArea ?? offer?.listing?.size ?? null),
@@ -41,8 +54,7 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
 
   // Deposit-only: decided by the picked listing's project (same cache entry as the project detail page).
   // While editing, the deal's own saved mode stands in until the project loads.
-  const biz = useSelector((s) => s.company?.currentCompany?._id);
-  const projectId = listingFormOptions.find((o) => o.value === form.listing)?.project
+  const projectId = selectedListingOpt?.project
     || offer?.listing?.project?._id || offer?.listing?.project || "";
   const { data: project } = useQuery({
     queryKey: ["sale-project", biz, projectId],
@@ -124,14 +136,15 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
           {offer ? (
             <div className={`${inputClass} flex items-center truncate bg-slate-50 text-slate-600`}>{offer.listing?.title || offer.listing?.listingNumber || "—"}</div>
           ) : (
-            <AppSelect
+            <SaleRecordPicker
+              kind="listing"
+              params={{ statuses: "available,reserved" }}
               value={form.listing}
-              onChange={(v) => setForm((p) => {
+              onChange={(v, opt) => { setListingPick(opt); setForm((p) => {
                 // Prefill from the listing: its effective agent and advocate (its own, else its project's)
                 // and its asking price — each only while that field is still empty (or still holds what the
                 // previously picked listing filled in), so a manual choice is never clobbered.
-                const prev = listingFormOptions.find((o) => o.value === p.listing);
-                const opt = listingFormOptions.find((o) => o.value === v);
+                const prev = selectedListingOpt;
                 const advocateOk = opt?.advocate && advocateFormOptions.some((o) => o.value === opt.advocate);
                 const agentOk = opt?.agent && agentFormOptions.some((o) => o.value === opt.agent);
                 const agentWasAuto = !p.agent || p.agent === prev?.agent;
@@ -146,10 +159,9 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
                   }),
                   ...(priceWasAuto && opt?.askingPrice != null && { agreedPrice: opt.askingPrice }),
                 };
-              })}
-              options={listingFormOptions}
+              }); }}
               placeholder={`Select ${T.saleListing.toLowerCase()}…`}
-              size="sm" searchable
+              size="sm"
             />
           )}
         </div>
@@ -158,7 +170,7 @@ export default function DealFormModal({ editingId, initial, offer, saving, listi
           {offer ? (
             <div className={`${inputClass} flex items-center truncate bg-slate-50 text-slate-600`}>{offer.buyer?.fullName || "—"}</div>
           ) : (
-            <AppSelect value={form.buyer} onChange={(v) => setForm((p) => ({ ...p, buyer: v ?? "" }))} options={buyerOptions} placeholder={`Select ${T.saleBuyer.toLowerCase()}…`} size="sm" searchable />
+            <SaleRecordPicker kind="buyer" value={form.buyer} onChange={(v) => setForm((p) => ({ ...p, buyer: v ?? "" }))} placeholder={`Select ${T.saleBuyer.toLowerCase()}…`} size="sm" />
           )}
         </div>
         <div>

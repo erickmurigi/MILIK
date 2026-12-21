@@ -139,4 +139,18 @@ export const refreshSession = async (): Promise<void> => {
   await refreshAccount();
 };
 
+/**
+ * Every row of a paged list (e.g. one sale's payments) in the usual `{ data: { data } }` response shape, so a
+ * detail screen never quietly stops at the first page. Capped at 25 pages of 200.
+ */
+export const getAllPages = async (path: string, params: Record<string, unknown> = {}) => {
+  const rows: any[] = [];
+  for (let page = 1; page <= 25; page += 1) {
+    const { data } = await api.get(path, { params: { ...params, page, limit: 200 } });
+    rows.push(...(Array.isArray(data?.data) ? data.data : []));
+    if (page >= (Number(data?.pages) || 1)) break;
+  }
+  return { data: { data: rows, total: rows.length } };
+};
+
 export default api;

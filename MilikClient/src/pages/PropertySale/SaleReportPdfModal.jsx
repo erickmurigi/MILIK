@@ -71,13 +71,17 @@ export default function SaleReportPdfModal({ open, reportId, title, params, onCl
     return () => { cancelled = true; };
   }, [open, reportId, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (open) return;
-    setBlobUrl(null);
-    setPhase("idle");
-    setIframeLoaded(false);
-    setClosing(false);
-  }, [open]);
+  // Reset when the modal closes — during render (React's "adjust state on prop change"), not in an effect
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (!open) {
+      setBlobUrl(null);
+      setPhase("idle");
+      setIframeLoaded(false);
+      setClosing(false);
+    }
+  }
 
   const handleClose = useCallback(() => {
     if (closing) return;

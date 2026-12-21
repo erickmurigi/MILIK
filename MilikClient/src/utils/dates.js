@@ -43,6 +43,17 @@ export const localISODate = (d = new Date()) => {
 };
 
 /**
+ * A moment as "YYYY-MM-DDTHH:mm" in the user's own time zone, for <input type="datetime-local">.
+ * Send the input back with new Date(value).toISOString() so the server never guesses the time zone.
+ */
+export const localISODateTime = (d = new Date()) => {
+  const dt = new Date(d);
+  if (Number.isNaN(dt.getTime())) return "";
+  dt.setMinutes(dt.getMinutes() - dt.getTimezoneOffset());
+  return dt.toISOString().slice(0, 16);
+};
+
+/**
  * Today's date as an ISO "YYYY-MM-DD" string (useful for date input defaults).
  */
 export const todayISO = () => localISODate();
