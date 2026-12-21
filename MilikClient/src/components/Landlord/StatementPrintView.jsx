@@ -169,6 +169,7 @@ const StatementPrintView = ({ statement, lines = [], company = null, summary = {
 
         return {
           tenantId: row.tenantId,
+          amountsHidden: Boolean(row.amountsHidden),
           tenantName: row.tenantName || "VACANT",
           unit: row.unit || row.unitNumber || "-",
           perMonth: Number(row.perMonth || 0),
@@ -764,7 +765,7 @@ const StatementPrintView = ({ statement, lines = [], company = null, summary = {
         <tbody>
           {tenantRows.map((row) => {
             // An empty vacant unit prints "-" like the statement screen; any row with money prints its figures
-            const emptyVacant = !row.tenantId && [row.balanceBF, row.invoicedRent, row.invoicedTax, row.paidRent, row.paidTax, row.totalUtilityInvoiced, row.totalUtilityPaid, row.balanceCF]
+            const emptyVacant = row.amountsHidden || !row.tenantId && [row.balanceBF, row.invoicedRent, row.invoicedTax, row.paidRent, row.paidTax, row.totalUtilityInvoiced, row.totalUtilityPaid, row.balanceCF]
               .every((value) => Math.abs(Number(value || 0)) < 0.005);
             const money = (value) => (emptyVacant ? "-" : formatCurrency(value));
             const rowKey = `${row.unit}:${row.tenantId || "vacant"}`;

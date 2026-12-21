@@ -77,7 +77,7 @@ async function main() {
     await aggregateChartOfAccountBalances(business, [String(recv._id), String(income._id)]);
     await logAuditEvent({
       company: business, actor: { name: "Milik support", email: "" },
-      action: "ledger.repair.void_duplicate_reversal", category: "accounting", severity: "important",
+      action: "ledger.repair.void_duplicate_reversal", category: "finance", severity: "important",
       targetType: "FinancialLedgerEntry", targetId: stray._id, targetName: `Invoice ${INVOICE_ID}`,
       message: "Voided a duplicate KES 250 invoice reversal and the correction that balanced it; Tenant Receivables and Utility Recharge Income restored",
       metadata: { voidedEntryIds: ids.map(String) },

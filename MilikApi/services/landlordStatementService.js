@@ -1492,17 +1492,34 @@ const consolidateMultiUnitTenantRows = (rows) => {
 
 // Applies the "who's visible on the statement grid" and "(moved out)" labeling rules to the
 // finalized per-(unit,tenant) rows, then sorts by unit.
-const hasMoney = (row) =>
-  ["balanceBF", "invoicedRent", "totalUtilityInvoiced", "invoicedTax", "rawReceivedThisPeriod", "balanceCF", "paidRent", "totalDepositInvoiced", "totalDepositPaid"]
-    .some((field) => Math.abs(Number(row?.[field] || 0)) > 0.005);
+const anyNonZero = (row, fields) => fields.some((field) => Math.abs(Number(row?.[field] || 0)) > 0.005);
+const PERIOD_MONEY_FIELDS = ["invoicedRent", "totalUtilityInvoiced", "invoicedTax", "totalDepositInvoiced", "paidRent", "totalUtilityPaid", "paidTax", "totalDepositPaid"];
+const hasMoney = (row) => anyNonZero(row, ["balanceBF", "rawReceivedThisPeriod", "balanceCF", ...PERIOD_MONEY_FIELDS]);
+const formatMoveOutDate = (value) => {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime())
+    ? date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+    : "";
+};
+// A moved-out tenant's line shows no figures — just who and when — unless they were billed or paid
+// THIS period: that's part of this period's rent and collections, so it stays visible and in the totals.
+const MOVED_OUT_BLANK_FIGURES = Object.freeze({
+  balanceBF: 0, rawBalanceBF: 0, openingBalance: 0, frozenBalanceBF: 0, priorPeriodAdjustment: 0, adjustmentSources: [],
+  balanceCF: 0, closingBalance: 0, balance: 0, rawReceivedThisPeriod: 0, received: 0, fromCredit: 0, totalPaid: 0,
+  priorPeriodCashRecognizedThisPeriod: 0, unappliedCredits: 0, managerChargesOwed: 0, perMonth: 0,
+});
+export const isMovedOutLineOnly = (row) => Boolean(row?.formerTenant) && !anyNonZero(row, PERIOD_MONEY_FIELDS);
 
 const buildFilteredTenantRows = (tenantRows) => {
   return tenantRows
     // Active tenants and vacant units always show, so the grid stays continuous. A tenant who has
-    // moved out shows only while there's money on their line (owed, held, or paid this period) —
-    // once it's settled they drop off on their own.
+    // moved out shows only while money is still on their account — once it's settled they drop off.
     .filter((row) => !row.formerTenant || hasMoney(row))
-    .map((row) => (row.formerTenant ? { ...row, tenantName: `${row.tenantName} (moved out)` } : row))
+    .map((row) => {
+      if (!row.formerTenant) return row;
+      const when = formatMoveOutDate(row.movedOutAt);
+      return { ...row, tenantName: `${row.tenantName} · moved out${when ? ` ${when}` : ""}`, amountsHidden: isMovedOutLineOnly(row) };
+    })
     .sort((a, b) =>
       String(a.unit).localeCompare(String(b.unit), undefined, { numeric: true })
     );
@@ -1823,7 +1840,7 @@ const createStatementAccumulator = ({
         unit: unit.unitNumber || unit.name || fallback.unitLabel || "-",
         accountNo: tenant.tenantCode || fallback.accountNo || "-",
         tenantName: tenant.name || fallback.tenantName || "VACANT",
-        ...(formerTenant ? { formerTenant: true } : {}),
+        ...(formerTenant ? { formerTenant: true, movedOutAt: tenant.moveOutDate || tenant.terminationDate || null } : {}),
         multiUnitCount: concurrentUnitIds.length,
         multiUnitLabels: concurrentUnitLabels,
         // No rent roll for someone who no longer lives there
@@ -4369,25 +4386,28 @@ export const generateLandlordStatement = async ({
   const totalDepositCollected = round2(
     depositColumns.reduce((sum, item) => sum + Number(item.paid || 0), 0)
   );
+  // Balance totals add up the lines as shown: a moved-out line shows no figures, so it adds nothing.
+  // (Display only — the remittance/commission maths never reads these.)
+  const shownRows = filteredTenantRows.filter((row) => !row.amountsHidden);
   const totalBalanceBF = round2(
-    filteredTenantRows.reduce((sum, row) => sum + row.balanceBF, 0)
+    shownRows.reduce((sum, row) => sum + row.balanceBF, 0)
   );
   // Gross arrears, not net — a tenant's overpayment must never quietly cancel out another
   // tenant's real debt in this headline total. Only used for this report's display totals
   // (closingBalance below); nothing in the remittance/commission math reads totalBalanceCF.
   const totalBalanceCF = round2(
-    filteredTenantRows.reduce((sum, row) => sum + Math.max(0, row.balanceCF), 0)
+    shownRows.reduce((sum, row) => sum + Math.max(0, row.balanceCF), 0)
   );
   // Credit balances excluded from the gross figure above — surfaced separately so it's
   // clear where that money went rather than it just disappearing from the totals.
   const totalOverpayments = round2(
-    filteredTenantRows.reduce((sum, row) => sum + Math.max(0, -row.balanceCF), 0)
+    shownRows.reduce((sum, row) => sum + Math.max(0, -row.balanceCF), 0)
   );
   const totalRawReceived = round2(
-    filteredTenantRows.reduce((sum, row) => sum + Number(row.rawReceivedThisPeriod || 0), 0)
+    shownRows.reduce((sum, row) => sum + Number(row.rawReceivedThisPeriod || 0), 0)
   );
   const totalPriorPeriodCashRecognized = round2(
-    filteredTenantRows.reduce((sum, row) => sum + Number(row.priorPeriodCashRecognizedThisPeriod || 0), 0)
+    shownRows.reduce((sum, row) => sum + Number(row.priorPeriodCashRecognizedThisPeriod || 0), 0)
   );
 
   // No manager, no management commission — force to 0 regardless of whatever stray
@@ -4728,13 +4748,16 @@ export const generateLandlordStatement = async ({
       priorPeriodAdjustment: round2(Number(row.priorPeriodAdjustment || 0)),
       frozenBalanceBF: round2(Number(row.frozenBalanceBF ?? row.balanceBF ?? 0)),
       managerChargesOwed: round2(Number(row.managerChargesOwed || 0)),
+      // A moved-out line shows who and when only — no figures. The real balance still carries to next
+      // month through carriedBalanceCF (statementSnapshotService reads it), so nothing is lost.
+      ...(row.amountsHidden ? { ...MOVED_OUT_BLANK_FIGURES, carriedBalanceCF: round2(Number(row.balanceCF || 0)) } : {}),
     })),
     totals: {
       perMonth: round2(filteredTenantRows.reduce((sum, row) => sum + row.perMonth, 0)),
       openingBalance: totalBalanceBF,
-      priorPeriodAdjustment: round2(filteredTenantRows.reduce((sum, row) => sum + Number(row.priorPeriodAdjustment || 0), 0)),
-      received: round2(filteredTenantRows.reduce((sum, row) => sum + Number(row.rawReceivedThisPeriod || 0), 0)),
-      fromCredit: round2(filteredTenantRows.reduce((sum, row) => sum + Number(row.priorPeriodCashRecognizedThisPeriod || 0), 0)),
+      priorPeriodAdjustment: round2(shownRows.reduce((sum, row) => sum + Number(row.priorPeriodAdjustment || 0), 0)),
+      received: round2(shownRows.reduce((sum, row) => sum + Number(row.rawReceivedThisPeriod || 0), 0)),
+      fromCredit: round2(shownRows.reduce((sum, row) => sum + Number(row.priorPeriodCashRecognizedThisPeriod || 0), 0)),
       invoicedRent: totalRentInvoiced,
       invoicedGarbage: totalGarbageInvoiced,
       invoicedWater: totalWaterInvoiced,

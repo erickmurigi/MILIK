@@ -122,7 +122,7 @@ async function main() {
   await aggregateChartOfAccountBalances(business, [revenueAcc._id, clearingAcc._id]);
 
   await logAuditEvent({
-    company: business, action: "ledger_reclassification", category: "accounting",
+    company: business, action: "ledger_reclassification", category: "finance",
     targetType: "SaleProject", targetId: String(project._id), targetName: projectName,
     message: `Moved KES ${total} of owner money on ${projectName} from 4410 Property Sale Revenue to 2185 Owner Clearing (${todo.length} payment(s), dated to each payment)`,
   }).catch(() => {});

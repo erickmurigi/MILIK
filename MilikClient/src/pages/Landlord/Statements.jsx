@@ -2131,7 +2131,8 @@ const Statements = () => {
                           const closingBal = Number(row.closingBalance ?? row.balanceCF ?? row.balance ?? 0);
                           const status = row.__paymentStatus;
                           const st = ROW_STATUS[status] || ROW_STATUS.vacant;
-                          const isVacant = status === "vacant";
+                          // A moved-out line reads like a vacant one: who and when, no figures
+                          const isVacant = status === "vacant" || Boolean(row.amountsHidden);
                           const isNoBill = status === "nobill";
                           const isOdd = index % 2 !== 0;
                           const rowBase = isOdd ? "bg-slate-50" : "bg-white";
@@ -2158,7 +2159,7 @@ const Statements = () => {
 
                           return (
                             <tr
-                              key={row.unitId ? `u-${row.unitId}` : row._id ? `d-${row._id}` : `n-${row.unitNumber || index}`}
+                              key={row.unitId ? `u-${row.unitId}:${row.tenantId || "vacant"}` : row._id ? `d-${row._id}` : `n-${row.unitNumber || index}`}
                               className={`${rowBase} border-b border-slate-100 transition-colors hover:bg-slate-100`}
                             >
                               <td className={`sticky left-0 z-10 w-[60px] min-w-[60px] max-w-[60px] overflow-hidden ${rowBase} ${st.border} px-2 py-0.5 shadow-[2px_0_5px_-3px_rgba(0,0,0,0.07)]`}>

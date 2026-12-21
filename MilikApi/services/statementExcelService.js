@@ -189,14 +189,16 @@ const buildStatementExcelBuffer = async (statementId, businessId) => {
   // block is 14 rows, freezing it would take half the screen)
   ws.pageSetup.printTitlesRow = `${h1}:${h2}`;
 
+  let blankRow = false; // a moved-out line: who and when, no figures
   const moneyCell = (row, col, value, bold = false) => {
     const c = ws.getCell(row, col);
-    c.value = num(value);
+    c.value = blankRow ? "-" : num(value);
     c.numFmt = MONEY;
     c.border = BOX;
     if (bold) c.font = { bold: true };
   };
   for (const row of rows) {
+    blankRow = Boolean(row.amountsHidden);
     const cells = [row.unit || row.unitNumber || "-", row.accountNo || "-", row.tenantName || "VACANT"];
     cells.forEach((v, i) => { const c = ws.getCell(r, i + 1); c.value = v; c.border = BOX; });
     moneyCell(r, 4, row.perMonth);
@@ -208,6 +210,7 @@ const buildStatementExcelBuffer = async (statementId, businessId) => {
     moneyCell(r, totalCols, row.closingBalance ?? row.balanceCF, true);
     r += 1;
   }
+  blankRow = false;
   // totals: the snapshot's own totals, exactly as the PDF prints them
   ws.getCell(r, 1).value = "Total";
   merge(r, 1, 3);

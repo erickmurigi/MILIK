@@ -120,7 +120,7 @@ async function main() {
   await aggregateChartOfAccountBalances(business, [clearingAcc._id, trustAcc._id]);
 
   await logAuditEvent({
-    company: business, action: "ledger_correction", category: "accounting",
+    company: business, action: "ledger_correction", category: "finance",
     targetType: "ChartOfAccount", targetId: String(a2180._id), targetName: "2180",
     message: `Renamed 2180 back to Agent Commissions Payable, added 2120 Accrued Expenses, and recorded ${plan.map((p) => p.r.remittanceNumber).join(", ")} as repaid from the owner's trust money (Dr 2185 / Cr 1314 ${moving})`,
   }).catch(() => {});

@@ -7,6 +7,7 @@
 //    month's take-back cancels against it (the live opening balance used to leave it out).
 import { describe, it, expect } from "vitest";
 import { generateLandlordStatement } from "./landlordStatementService.js";
+import { writeStatementTenantBalanceSnapshots } from "./statementSnapshotService.js";
 import { createTestLease, createTestTenant, createTestChartOfAccounts } from "../test/factories.js";
 import { createTestInvoice, createTestReceipt, createTestProcessedStatement } from "../test/factories.landlord.js";
 import LandlordStatement from "../models/LandlordStatement.js";
@@ -68,13 +69,26 @@ describe("landlord statement — moved-out tenants", () => {
     const rowB = meta.rows.find((r) => r.tenantId === String(leaseB.tenant._id));
 
     expect(rowA).toBeTruthy(); // was missing: folded into VACANT, then deleted by B's payment
-    expect(rowA.tenantName).toMatch(/\(moved out\)$/);
+    // shown as one line, name + move-out date, no figures; the debt still carries to next month
+    expect(rowA.tenantName).toMatch(/ · moved out \d{1,2} \w{3} \d{4}$/);
     expect(rowA.formerTenant).toBe(true);
+    expect(rowA.amountsHidden).toBe(true);
     expect(rowA.perMonth).toBe(0);
-    expect(rowA.balanceBF).toBe(9000);
-    expect(rowA.closingBalance).toBe(9000);
-    expect(rowAddsUp(rowA)).toBe(true);
+    expect(rowA.balanceBF).toBe(0);
+    expect(rowA.closingBalance).toBe(0);
+    expect(rowA.carriedBalanceCF).toBe(9000);
     expect(rowB.closingBalance).toBe(0);
+    // the statement's balance totals leave the hidden line out
+    expect(meta.summary.closingBalance).toBe(0);
+    expect(meta.summary.openingBalance).toBe(0);
+    // ...but when this month is approved, A's 9,000 is what carries into next month
+    const stmtId = new LandlordStatement()._id;
+    await writeStatementTenantBalanceSnapshots(
+      { _id: stmtId, business: company._id, property: property._id, landlord: landlord._id, periodEnd: new Date(), version: 1 },
+      { workspaceOverride: { rows: meta.rows, summary: meta.summary } }
+    );
+    const snapA = await LandlordStatementTenantBalance.findOne({ statement: stmtId, tenant: tenantA._id }).lean();
+    expect(snapA.balanceCF).toBe(9000);
     // the unit is occupied by B: no VACANT row, and A isn't counted as a unit
     expect(meta.rows.some((r) => !r.tenantId && r.unitId === String(unit._id))).toBe(false);
     expect(meta.summary.occupiedUnits).toBe(1);

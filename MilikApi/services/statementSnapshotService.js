@@ -505,7 +505,8 @@ export const writeStatementTenantBalanceSnapshots = async (statement, { periodEn
               ? new mongoose.Types.ObjectId(String(row.unitId))
               : null,
           tenantKey: String(row.key),
-          balanceCF: Number(row.balanceCF ?? row.closingBalance ?? 0),
+          // A moved-out line is shown blank but still carries its real balance
+          balanceCF: Number(row.carriedBalanceCF ?? row.balanceCF ?? row.closingBalance ?? 0),
           version: statement.version,
         }))
     : [];

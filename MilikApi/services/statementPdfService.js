@@ -436,6 +436,7 @@ const releasePdfRenderSlot = () => {
 // A vacant unit with nothing on it: prints "-" instead of a row of zeros (the screen shows "—").
 // A vacant row that does carry money keeps its figures, so nothing is ever hidden from the totals.
 const isEmptyVacantRow = (row = {}) => {
+  if (row.amountsHidden) return true; // a moved-out line: who and when, no figures
   const vacant = !row.tenantId && String(row.tenantName || "VACANT").toUpperCase() === "VACANT";
   if (!vacant) return false;
   const amounts = [
