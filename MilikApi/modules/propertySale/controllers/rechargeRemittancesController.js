@@ -12,6 +12,7 @@ import { round2 } from "../../../utils/math.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { postAdvocateRechargeRemittance, reverseAdvocateRechargeRemittance } from "../services/propertySaleAccountingService.js";
 import { ownAdvocateOwnerIds } from "../middleware/advocateScope.js";
+import { dealAdvocateTrustBalance } from "../services/dealProgress.js";
 import { outstandingRecoverableExpenseVouchers, outstandingRecoverableExpenseVouchersByOwner } from "../services/recoverableExpense.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 
@@ -53,6 +54,7 @@ const populateRechargeRemittance = (query) =>
     .populate("advocate", "fullName advocateNumber firm phone")
     .populate("owner", "fullName ownerNumber")
     .populate("cashbook", "name code")
+    .populate("deal", "dealNumber")
     .populate("allocations.voucher", "voucherNo amount narration payeeName");
 
 // Every outstanding recoverable-expense voucher the caller can see, oldest-due-first — the "what do I
@@ -197,6 +199,29 @@ export const createRechargeRemittance = async (req, res, next) => {
       amount = round2(amount + allocAmount);
     }
 
+    // Where the advocate took the money from. Default: the owner's trust money (the normal case when
+    // selling on an owner's behalf) — that also needs the deal whose trust it came out of, and enough of
+    // that deal's trust still unspent.
+    const source = req.body.source === "direct" ? "direct" : "owner_trust";
+    let dealId = null;
+    if (source === "owner_trust") {
+      if (!mongoose.isValidObjectId(String(req.body.deal || ""))) {
+        return next(createError(400, "Pick the deal whose trust money the advocate used, or mark it as paid directly"));
+      }
+      const deal = await SaleDeal.findOne({ _id: req.body.deal, business }).select("_id dealNumber listing").lean();
+      if (!deal) return next(createError(400, "Deal not found"));
+      const listing = await SaleListing.findOne({ _id: deal.listing, business }).select("project").lean();
+      const project = listing?.project ? await SaleProject.findOne({ _id: listing.project, business }).select("owner").lean() : null;
+      if (!project || String(project.owner) !== String(owner._id)) {
+        return next(createError(400, `${deal.dealNumber} doesn't belong to this owner's project — its trust money isn't theirs`));
+      }
+      const trust = await dealAdvocateTrustBalance(business, deal._id);
+      if (amount > trust.available + 0.01) {
+        return next(createError(400, `Only KES ${trust.available.toLocaleString()} of ${deal.dealNumber}'s trust money is left with the advocate — less than KES ${amount.toLocaleString()}`));
+      }
+      dealId = deal._id;
+    }
+
     const cashbookAcc = await resolveCashbook(business, req.body.cashbook);
     if (req.body.cashbook && !cashbookAcc) return next(createError(400, "Selected cashbook account not found"));
 
@@ -208,6 +233,8 @@ export const createRechargeRemittance = async (req, res, next) => {
       owner: owner._id,
       allocations: cleanAllocations,
       amount,
+      source,
+      deal: dealId,
       date: req.body.date || new Date(),
       cashbook: cashbookAcc?._id || null,
       reference: req.body.reference || "",

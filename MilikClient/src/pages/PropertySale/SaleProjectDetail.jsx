@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   FaArchive, FaArrowLeft, FaBorderAll, FaEdit, FaLayerGroup, FaListUl,
   FaMagic, FaPlus, FaRedoAlt, FaSyncAlt, FaTags, FaUndo,
@@ -20,7 +20,6 @@ import { useTerms } from "../../hooks/useTerm";
 import { useTabState } from "../../hooks/useTabState";
 import { blankListingForm, listingFormFromRow } from "../../utils/saleListingForm";
 import SaleListingFormModal from "./SaleListingFormModal";
-import SaleProjectFormModal from "./SaleProjectFormModal";
 import SaleGenerateUnitsModal from "./SaleGenerateUnitsModal";
 import SaleBulkPriceModal from "./SaleBulkPriceModal";
 import TargetBar from "./TargetBar";
@@ -36,7 +35,7 @@ import { PROJECT_STATUS_MAP, STATUS_SWATCH, DEPOSIT_ONLY_BADGE_CLASS, errorMessa
 import { LISTING_STATUS_MAP, STATUS_LABEL, UNIT_STATUSES } from "../../utils/saleListingConstants";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 
-const TERM_KEYS = ["saleProject", "saleProjects", "saleUnit", "saleUnits", "saleListing", "saleListings", "saleAgent", "saleAgents", "saleAdvocate", "saleAdvocates", "saleDeal", "saleDeals", "saleOffers"];
+const TERM_KEYS = ["saleProject", "saleProjects", "saleUnit", "saleUnits", "saleListing", "saleListings", "saleAgent", "saleAgents", "saleAdvocate", "saleAdvocates", "saleDeal", "saleDeals", "saleOffers", "saleOwner"];
 
 const unitTableCols = (T, withAdvocate) => [
   { label: `${T.saleUnit} No.` },
@@ -78,6 +77,7 @@ const btnPrimary = "inline-flex items-center gap-1 bg-[#0B3B2E] px-3 py-1 text-[
 
 const SaleProjectDetail = () => {
   const { id } = useParams();
+  const navigate = useNavigate();
   const T = useTerms(...TERM_KEYS);
   const confirm = useConfirm();
   const queryClient = useQueryClient();
@@ -303,6 +303,12 @@ const SaleProjectDetail = () => {
                 {isFetching && <FaRedoAlt size={9} className="animate-spin text-slate-400" />}
               </div>
               {location && <div className="mt-0.5 text-xs text-slate-500">{location}</div>}
+              {project.effectiveSalesMode !== "deposit_only" && (
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  {project.effectiveSalesMode === "agency" ? <>Selling for <span className="font-semibold text-slate-700">{project.owner?.fullName || T.saleOwner}</span></> : "Our own development"}
+                  {project.moneyCollectedBy && <> · buyers pay <span className="font-semibold text-slate-700">{project.moneyCollectedBy === "advocate" ? `the ${T.saleAdvocate.toLowerCase()}` : "the company"}</span></>}
+                </div>
+              )}
               {project.assignedAgent?.fullName && (
                 <div className="mt-0.5 text-[11px] text-slate-500">{T.saleAgent}: <span className="font-semibold text-slate-700">{project.assignedAgent.fullName}</span></div>
               )}
@@ -317,7 +323,7 @@ const SaleProjectDetail = () => {
               <button type="button" onClick={openNewUnit} disabled={archived} className={btn}><FaPlus size={9} /> Add single {T.saleUnit}</button>
               <button type="button" onClick={() => setModal("bulk")} className={btn}><FaTags size={9} /> Bulk price</button>
               <button type="button" onClick={handleApplyDetails} disabled={busy} className={btn} title={`Copy this ${T.saleProject.toLowerCase()}'s location to unsold ${T.saleUnits.toLowerCase()}`}><FaSyncAlt size={9} /> Apply details to unsold</button>
-              <button type="button" onClick={() => setModal("project")} className={btn}><FaEdit size={9} /> Edit {T.saleProject}</button>
+              <button type="button" onClick={() => navigate(`/sale/projects/${id}/edit`)} className={btn}><FaEdit size={9} /> Edit {T.saleProject}</button>
               <button type="button" onClick={handleArchive} disabled={busy} className={btn}>
                 {archived ? <><FaUndo size={9} /> Restore</> : <><FaArchive size={9} /> Archive</>}
               </button>
@@ -462,7 +468,6 @@ const SaleProjectDetail = () => {
         )}
       </div>
 
-      {modal === "project" && <SaleProjectFormModal project={project} onSaved={invalidate} onClose={closeModal} />}
       {modal === "generate" && (
         <SaleGenerateUnitsModal project={project} propertyTypeOptions={propertyTypeOptions} agentFormOptions={agentFormOptions} units={units} onDone={invalidate} onClose={closeModal} />
       )}

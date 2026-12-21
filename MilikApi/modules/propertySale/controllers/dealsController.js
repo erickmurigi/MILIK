@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { auditSale, auditMoney } from "../services/saleAudit.js";
 import { createError } from "../../../utils/error.js";
 import SaleDeal from "../models/SaleDeal.js";
+import { expectedCollectionMethod } from "../services/projectMode.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleBuyer from "../models/SaleBuyer.js";
 import SaleAgent from "../models/SaleAgent.js";
@@ -227,7 +228,7 @@ const sanitizeDealBody = (body) => {
 
 const populateDeal = (query) =>
   query
-    .populate("listing", "title listingNumber propertyType askingPrice location town county size sizeUnit status grossArea monthlyServiceCharge")
+    .populate("listing", "title listingNumber propertyType askingPrice location town county size sizeUnit status grossArea monthlyServiceCharge project")
     .populate("buyer", "fullName buyerNumber phone email")
     .populate("agent", "fullName agentNumber phone commissionRate commissionType")
     .populate("advocate", "fullName advocateNumber firm phone")
@@ -344,6 +345,11 @@ export const listDeals = async (req, res, next) => {
     else if (agentId)    filter.agent = agentId;
     if (buyerId)   filter.buyer   = buyerId;
     if (listingId) filter.listing = listingId;
+    // Deals on one owner's projects (e.g. picking whose trust money repaid that owner's recharged expenses)
+    if (req.query.ownerId && isIdString(String(req.query.ownerId))) {
+      const projectIds = await SaleProject.distinct("_id", { business, owner: req.query.ownerId });
+      andInto(filter, { listing: { $in: await SaleListing.distinct("_id", { business, project: { $in: projectIds } }) } });
+    }
     // advocate-scoped user (mandatory, ungated) can only see deals under their own assigned project(s)
     if (req.saleAdvocateId) andInto(filter, await advocateProjectFilter(req, business, "listing"));
     if (dateFrom || dateTo) {
@@ -413,6 +419,12 @@ export const getDeal = async (req, res, next) => {
         );
       }
       row.unappliedCredit = round2(paidByChargeType.get("unapplied") || 0);
+      // How this project takes buyers' money — payment forms preselect it and ask for a reason to differ
+      const project = deal.listing?.project
+        ? await SaleProject.findOne({ _id: deal.listing.project, business }).select("name assignedAdvocate owner collectionMode salesMode moneyCollectedBy").lean()
+        : null;
+      const method = expectedCollectionMethod(project);
+      row.collectionRule = method ? { method, advocate: project.assignedAdvocate || null, projectName: project.name } : null;
     }
     res.status(200).json(req.saleAdvocateId ? hideCommissionFields(row) : row);
   } catch (err) {

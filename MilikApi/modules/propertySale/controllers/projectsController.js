@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { createError } from "../../../utils/error.js";
 import { logAuditEvent, logAuditEvents } from "../../../utils/auditLogger.js";
 import SaleProject, { PROJECT_STATUSES } from "../models/SaleProject.js";
+import { SALES_MODES, MONEY_COLLECTORS, effectiveSalesMode, expectedCollectionMethod, projectModeProblem } from "../services/projectMode.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleDeal from "../models/SaleDeal.js";
 import SaleOffer from "../models/SaleOffer.js";
@@ -42,6 +43,7 @@ const PROJECT_FIELDS = [
   "launchDate", "targetUnits", "targetValue", "notes", "pmsProperty",
   // collection + agency commission terms (deals snapshot them at creation, so a change only affects new deals)
   "collectionMode", "defaultDepositPct", "agencyCommissionRate", "agencyCommissionType", "agencyCommissionBasis",
+  "salesMode", "moneyCollectedBy",
 ];
 const AGENT_FIELDS = "fullName agentNumber phone";
 const OWNER_FIELDS = "fullName ownerNumber phone";
@@ -63,6 +65,13 @@ const pickProjectBody = (body = {}) => {
   if ("agencyCommissionRate" in out) out.agencyCommissionRate = optionalNumber(out.agencyCommissionRate);
   if ("agencyCommissionType" in out) out.agencyCommissionType = ["percentage", "flat"].includes(out.agencyCommissionType) ? out.agencyCommissionType : null;
   if ("agencyCommissionBasis" in out) out.agencyCommissionBasis = out.agencyCommissionBasis === "deposit" ? "deposit" : "price";
+  if ("moneyCollectedBy" in out) out.moneyCollectedBy = MONEY_COLLECTORS.includes(out.moneyCollectedBy) ? out.moneyCollectedBy : null;
+  if ("salesMode" in out) {
+    out.salesMode = SALES_MODES.includes(out.salesMode) ? out.salesMode : null;
+    // deal/payment code reads collectionMode, so it always follows the mode
+    if (out.salesMode) out.collectionMode = out.salesMode === "deposit_only" ? "deposit_only" : "full_price";
+    if (out.salesMode === "deposit_only") out.moneyCollectedBy = null;
+  }
   return out;
 };
 
@@ -82,11 +91,29 @@ const validateTargets = (data) => {
   return null;
 };
 
-// A deposit-only project needs an owner: the owner is who owes (and pays) the agency commission
-const depositOnlyProblem = (merged) =>
-  merged.collectionMode === "deposit_only" && !merged.owner
-    ? "A deposit-only project needs an owner — the programme or developer that pays the company's commission"
-    : null;
+// Once a project has deals, how it sells and for whom are fixed: every deal (and its postings) was
+// made on those terms — switching would leave old deals' money in the wrong accounts (UMOJA ONE was
+// switched to deposit-only after two full-price deals had been paid). Once it has payments, who
+// collects the money is fixed too; a one-off exception is a payment with a reason instead.
+const projectLockProblem = async (business, project, merged) => {
+  const modeChanged = effectiveSalesMode(project) !== effectiveSalesMode(merged)
+    || String(project.owner || "") !== String(merged.owner || "");
+  const collectorChanged = expectedCollectionMethod(project) !== expectedCollectionMethod(merged);
+  if (!modeChanged && !collectorChanged) return null;
+  const listingIds = await SaleListing.distinct("_id", { business, project: project._id });
+  if (!listingIds.length) return null;
+  if (modeChanged && (await SaleDeal.exists({ business, listing: { $in: listingIds }, status: { $ne: "cancelled" } }))) {
+    return "This project already has deals, so how it sells and the owner can't change — those deals were made on the current terms";
+  }
+  // Setting it for the first time on an older project is fine as long as every payment so far matches it
+  const newMethod = expectedCollectionMethod(merged);
+  const paymentFilter = { business, listing: { $in: listingIds }, status: { $ne: "cancelled" } };
+  if (!expectedCollectionMethod(project) && newMethod) paymentFilter.collectionMethod = { $ne: newMethod };
+  if (collectorChanged && (await SalePayment.exists(paymentFilter))) {
+    return "This project already has buyer payments, so who collects the money can't change. Record a one-off exception on the payment itself (it asks for a reason)";
+  }
+  return null;
+};
 
 // A project's default agent must be an active agent of the same company
 const agentProblem = async (business, agentId) => {
@@ -298,14 +325,19 @@ export const getProject = async (req, res, next) => {
       byStatus.set(u.status, row);
     }
     const summary = summarise([...byStatus.values()]);
-    const [performance] = await Promise.all([
+    const unitIds = units.map((u) => u._id);
+    const [performance, hasDeals, hasPayments] = await Promise.all([
       projectPerformance(req, business, project, units),
+      unitIds.length ? SaleDeal.exists({ business, listing: { $in: unitIds }, status: { $ne: "cancelled" } }) : null,
+      unitIds.length ? SalePayment.exists({ business, listing: { $in: unitIds }, status: { $ne: "cancelled" } }) : null,
       project.populate("assignedAgent", AGENT_FIELDS),
       project.populate("owner", OWNER_FIELDS),
       project.populate("assignedAdvocate", ADVOCATE_FIELDS),
     ]);
 
-    res.status(200).json({ ...project.toObject(), ...summary, performance });
+    // What the edit page must show as fixed (same rule projectLockProblem enforces on save)
+    const locks = { salesMode: Boolean(hasDeals), moneyCollectedBy: Boolean(hasPayments) };
+    res.status(200).json({ ...project.toObject(), ...summary, performance, locks, effectiveSalesMode: effectiveSalesMode(project) });
   } catch (err) {
     next(err);
   }
@@ -319,8 +351,8 @@ export const createProject = async (req, res, next) => {
     if (!data.name) return next(createError(400, "Project name is required"));
     const targetError = validateTargets(data);
     if (targetError) return next(createError(400, targetError));
-    const depositError = depositOnlyProblem(data);
-    if (depositError) return next(createError(400, depositError));
+    const modeError = projectModeProblem(data);
+    if (modeError) return next(createError(400, modeError));
     if (await nameTaken(business, data.name)) return next(createError(409, "A project with this name already exists"));
     const agentError = await agentProblem(business, data.assignedAgent);
     if (agentError) return next(createError(400, agentError));
@@ -351,11 +383,15 @@ export const updateProject = async (req, res, next) => {
 
     const project = await findProject(business, req.params.id);
     if (!project) return next(createError(404, "Project not found"));
-    const depositError = depositOnlyProblem({
-      collectionMode: "collectionMode" in data ? data.collectionMode : project.collectionMode,
-      owner: "owner" in data ? data.owner : project.owner,
-    });
-    if (depositError) return next(createError(400, depositError));
+    const merged = { ...project.toObject(), ...data };
+    // A stored mode wins over a bare deposit-only flag from an older client — the two never disagree
+    if (merged.salesMode && "collectionMode" in data) {
+      data.collectionMode = merged.collectionMode = merged.salesMode === "deposit_only" ? "deposit_only" : "full_price";
+    }
+    const modeError = projectModeProblem(merged);
+    if (modeError) return next(createError(400, modeError));
+    const lockError = await projectLockProblem(business, project, merged);
+    if (lockError) return next(createError(409, lockError));
     if (data.name && (await nameTaken(business, data.name, project._id))) return next(createError(409, "A project with this name already exists"));
     // Only a newly chosen agent has to be active: keeping the current one is always allowed
     if (data.assignedAgent && String(data.assignedAgent) !== String(project.assignedAgent || "")) {

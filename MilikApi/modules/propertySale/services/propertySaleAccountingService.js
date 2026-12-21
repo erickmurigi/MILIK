@@ -1301,8 +1301,10 @@ export const postPropertySaleCommissionClawbackOnCancellation = async ({ busines
 // ─── Advocate recharge remittance — direct cash settlement of 1313 Owner Expense Recoverable ────────
 //
 // Real money an advocate sends Pink House specifically to recover one or more named "sale_owner_expense"
-// vouchers (SaleAdvocateRechargeRemittance) — NOT trust money, so there is no 1314 involvement at all:
-// Dr [cashbook] / Cr 1313, for the full remittance amount, in one
+// vouchers (SaleAdvocateRechargeRemittance): Dr [cashbook] / Cr 1313, for the full remittance amount. When
+// the advocate took it from the owner's trust money (source "owner_trust", the normal case on an
+// owner's project) the same journal also posts Dr 2185 Owner Clearing / Cr 1314 Advocate Trust — the
+// owner's money held by the advocate shrinks by what was used. All in one
 // posting regardless of how many vouchers its `allocations` cover (they all share the same two
 // accounts, so splitting the GL per voucher would add nothing — the allocations themselves, kept on the
 // SaleAdvocateRechargeRemittance document, are what drives outstandingRecoverableExpenseVouchers' own
@@ -1323,9 +1325,12 @@ export const postAdvocateRechargeRemittance = async ({ businessId, remittance, u
   const { start, end } = dayRange(remittance.date || remittance.createdAt);
   const journalGroupId = new mongoose.Types.ObjectId();
 
-  const [debitAcc, recoverableAcc] = await Promise.all([
+  const fromTrust = remittance.source === "owner_trust";
+  const [debitAcc, recoverableAcc, clearingAcc, trustAcc] = await Promise.all([
     cashbookAccountId ? ChartOfAccount.findById(cashbookAccountId).lean() : resolvePSAccount(businessId, "1311"),
     resolvePSAccount(businessId, "1313"),
+    fromTrust ? resolvePSAccount(businessId, "2185") : null,
+    fromTrust ? resolvePSAccount(businessId, "1314") : null,
   ]);
   if (!debitAcc) throw new Error("Cashbook account not found — GL posting aborted");
 
@@ -1341,8 +1346,13 @@ export const postAdvocateRechargeRemittance = async ({ businessId, remittance, u
   await postEntries([
     { ...base, accountId: debitAcc._id,       direction: "debit",  amount, notes: `Advocate recharge remittance received — ${ref}` },
     { ...base, accountId: recoverableAcc._id, direction: "credit", amount, notes: `Owner expense recoverable settled by advocate — ${ref}` },
+    // Paid out of the owner's trust money: the owner is owed that much less, and the advocate holds that much less
+    ...(fromTrust ? [
+      { ...base, accountId: clearingAcc._id, direction: "debit",  amount, notes: `Owner's share used to repay recharged expenses — ${ref}` },
+      { ...base, accountId: trustAcc._id,    direction: "credit", amount, notes: `Advocate trust used to repay recharged expenses — ${ref}` },
+    ] : []),
   ]);
-  await syncAccountBalances(businessId, [debitAcc._id, recoverableAcc._id]);
+  await syncAccountBalances(businessId, [debitAcc._id, recoverableAcc._id, clearingAcc?._id, trustAcc?._id]);
 };
 
 export const reverseAdvocateRechargeRemittance = async ({ businessId, remittance, userId, reason }) =>

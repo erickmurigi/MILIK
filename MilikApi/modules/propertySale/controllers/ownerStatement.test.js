@@ -101,7 +101,7 @@ describe("owner statement — generation and totals (immediate-release, no stagi
 
     const advocate = await SaleAdvocate.create({ business, advocateNumber: "ADV-1", fullName: "John Advocate", phone: "0733000333" });
     await call(createRechargeRemittance, {
-      body: { advocate: String(advocate._id), owner: String(owner._id), allocations: [{ voucher: String(voucherRes.payload._id), amount: 15_000 }] },
+      body: { advocate: String(advocate._id), owner: String(owner._id), source: "direct", allocations: [{ voucher: String(voucherRes.payload._id), amount: 15_000 }] },
     });
 
     // Net balance is unchanged by the recovery (it was already counted) — only the paid flag flips.

@@ -8,6 +8,12 @@ import { getAccountByCode } from "../../../test/factories.financial.js";
 import SaleAdvocate from "../models/SaleAdvocate.js";
 import SaleOwner from "../models/SaleOwner.js";
 import SaleProject from "../models/SaleProject.js";
+import SaleAgent from "../models/SaleAgent.js";
+import SaleBuyer from "../models/SaleBuyer.js";
+import SaleListing from "../models/SaleListing.js";
+import { createDeal } from "./dealsController.js";
+import { createPayment } from "./paymentsController.js";
+import { dealAdvocateTrustBalance } from "../services/dealProgress.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
 import { createPaymentVoucher } from "../../../controllers/propertyController/paymentVoucher.js";
 import {
@@ -26,7 +32,7 @@ const setup = async () => {
 
   const advocate = await SaleAdvocate.create({ business, advocateNumber: `ADV-${++seq}`, fullName: "John Advocate", phone: `0733${seq}` });
   const owner = await SaleOwner.create({ business, ownerNumber: `OWN-${++seq}`, fullName: "Jane Owner", phone: `0722${seq}` });
-  await SaleProject.create({ business, projectNumber: `PRJ-${seq}`, name: `Estate ${seq}`, owner: owner._id, assignedAdvocate: advocate._id });
+  const project = await SaleProject.create({ business, projectNumber: `PRJ-${seq}`, name: `Estate ${seq}`, owner: owner._id, assignedAdvocate: advocate._id });
 
   const advocateUser = await createTestUser({ company: { _id: business }, adminAccess: false });
   await SaleAdvocate.updateOne({ _id: advocate._id }, { userIds: [advocateUser._id] });
@@ -38,7 +44,19 @@ const setup = async () => {
       body: { category: "sale_owner_expense", saleOwner: String(owner._id), liabilityAccount: String(liabilityAccount._id), amount, dueDate, status: "approved" },
     })).payload;
 
-  return { business, staffCall, asAdvocate, advocate, owner, makeVoucher };
+  return { business, staffCall, asAdvocate, advocate, owner, project, makeVoucher };
+};
+
+// A deal on the owner's project with `trust` KES collected into the advocate's trust account
+const makeTrustDeal = async ({ business, staffCall, project }, trust) => {
+  const n = ++seq;
+  const agent = await SaleAgent.create({ business, agentNumber: `AG-${n}`, fullName: "Agent", phone: `0711${n}`, commissionRate: 0 });
+  const listing = await SaleListing.create({ business, listingNumber: `L-${n}`, title: `Plot ${n}`, askingPrice: 1_000_000, project: project._id, unitNumber: `U${n}` });
+  const buyer = await SaleBuyer.create({ business, buyerNumber: `B-${n}`, fullName: `Buyer ${n}`, phone: `0700${n}` });
+  const deal = (await staffCall(createDeal, { body: { listing: String(listing._id), buyer: String(buyer._id), agent: String(agent._id), agreedPrice: 1_000_000 } })).payload;
+  const cashbook = await getAccountByCode(business, "1100");
+  await staffCall(createPayment, { body: { deal: String(deal._id), amount: trust, paymentType: "installment", collectionMethod: "advocate_trust", cashbook: String(cashbook._id) } });
+  return deal;
 };
 
 describe("recharge remittance — outstanding list", () => {
@@ -134,7 +152,7 @@ describe("recharge remittance — owner-centric scoping (one owner, several proj
     const voucher = await makeVoucherOnProject(7_000, "2026-01-01", project2._id);
 
     const res = await asAdvocate(createRechargeRemittance, {
-      body: { owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 7_000 }] },
+      body: { source: "direct", owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 7_000 }] },
     });
     expect(res.statusCode).toBe(201);
   });
@@ -146,7 +164,7 @@ describe("recharge remittance — create", () => {
     const voucher = await makeVoucher(15_000, "2026-01-01");
 
     const res = await asAdvocate(createRechargeRemittance, {
-      body: { owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 15_000 }] },
+      body: { source: "direct", owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 15_000 }] },
     });
     expect(res.statusCode).toBe(201);
     expect(res.payload.amount).toBe(15_000);
@@ -166,7 +184,7 @@ describe("recharge remittance — create", () => {
     const { asAdvocate, owner, makeVoucher } = await setup();
     const voucher = await makeVoucher(15_000, "2026-01-01");
 
-    await asAdvocate(createRechargeRemittance, { body: { owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 6_000 }] } });
+    await asAdvocate(createRechargeRemittance, { body: { source: "direct", owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 6_000 }] } });
 
     const after = await asAdvocate(listOutstandingRecharges, {});
     expect(after.payload.data).toHaveLength(1);
@@ -180,7 +198,7 @@ describe("recharge remittance — create", () => {
     const v2 = await makeVoucher(8_000, "2026-02-01");
 
     const res = await asAdvocate(createRechargeRemittance, {
-      body: { owner: String(owner._id), allocations: [{ voucher: String(v1._id), amount: 5_000 }, { voucher: String(v2._id), amount: 8_000 }] },
+      body: { source: "direct", owner: String(owner._id), allocations: [{ voucher: String(v1._id), amount: 5_000 }, { voucher: String(v2._id), amount: 8_000 }] },
     });
     expect(res.payload.amount).toBe(13_000);
     const legs = await FinancialLedgerEntry.find({ business, sourceTransactionType: "property_sale_advocate_recharge_remittance", sourceTransactionId: String(res.payload._id) }).lean();
@@ -194,7 +212,7 @@ describe("recharge remittance — create", () => {
     const { asAdvocate, owner, makeVoucher } = await setup();
     const voucher = await makeVoucher(5_000, "2026-01-01");
     await expect(asAdvocate(createRechargeRemittance, {
-      body: { owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 5_001 }] },
+      body: { source: "direct", owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 5_001 }] },
     })).rejects.toThrow(/exceeds its outstanding balance/);
   });
 
@@ -202,7 +220,7 @@ describe("recharge remittance — create", () => {
     const { asAdvocate, owner, makeVoucher } = await setup();
     const voucher = await makeVoucher(10_000, "2026-01-01");
     await expect(asAdvocate(createRechargeRemittance, {
-      body: { owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 4_000 }, { voucher: String(voucher._id), amount: 4_000 }] },
+      body: { source: "direct", owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 4_000 }, { voucher: String(voucher._id), amount: 4_000 }] },
     })).rejects.toThrow(/cannot be allocated twice/);
   });
 
@@ -212,7 +230,7 @@ describe("recharge remittance — create", () => {
     const voucher = await makeVoucher(5_000, "2026-01-01");
     const advocate = await SaleAdvocate.create({ business, advocateNumber: `ADV-STAFF-${++seq}`, fullName: "Staff-created Advocate", phone: `0703${seq}` });
     await expect(staffCall(createRechargeRemittance, {
-      body: { advocate: String(advocate._id), owner: String(otherOwner._id), allocations: [{ voucher: String(voucher._id), amount: 5_000 }] },
+      body: { source: "direct", advocate: String(advocate._id), owner: String(otherOwner._id), allocations: [{ voucher: String(voucher._id), amount: 5_000 }] },
     })).rejects.toThrow(/was not found for this owner/);
   });
 
@@ -221,7 +239,7 @@ describe("recharge remittance — create", () => {
     const otherOwner = await SaleOwner.create({ business, ownerNumber: `OWN-Z-${++seq}`, fullName: "Owner Z", phone: `0702${seq}` });
     const voucher = await makeVoucher(5_000, "2026-01-01");
     await expect(asAdvocate(createRechargeRemittance, {
-      body: { owner: String(otherOwner._id), allocations: [{ voucher: String(voucher._id), amount: 1 }] },
+      body: { source: "direct", owner: String(otherOwner._id), allocations: [{ voucher: String(voucher._id), amount: 1 }] },
     })).rejects.toThrow(/Owner not found/);
   });
 });
@@ -231,7 +249,7 @@ describe("recharge remittance — void", () => {
     const { business, staffCall, asAdvocate, owner, makeVoucher } = await setup();
     const voucher = await makeVoucher(15_000, "2026-01-01");
     const created = await asAdvocate(createRechargeRemittance, {
-      body: { owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 15_000 }] },
+      body: { source: "direct", owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 15_000 }] },
     });
 
     const voided = await staffCall(voidRechargeRemittance, { params: { id: String(created.payload._id) }, body: { reason: "entered against wrong voucher" } });
@@ -253,7 +271,7 @@ describe("recharge remittance — list", () => {
   it("an advocate only ever lists their own remittances", async () => {
     const { business, staffCall, asAdvocate, advocate, owner, makeVoucher } = await setup();
     const voucher = await makeVoucher(5_000, "2026-01-01");
-    await asAdvocate(createRechargeRemittance, { body: { owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 5_000 }] } });
+    await asAdvocate(createRechargeRemittance, { body: { source: "direct", owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 5_000 }] } });
 
     const otherAdvocate = await SaleAdvocate.create({ business, advocateNumber: `ADV-OTH-${++seq}`, fullName: "Other Advocate", phone: `0744${seq}` });
     const res = await staffCall(listRechargeRemittances, { query: { advocate: String(otherAdvocate._id) } });
@@ -262,5 +280,57 @@ describe("recharge remittance — list", () => {
     const mine = await asAdvocate(listRechargeRemittances, {});
     expect(mine.payload.data).toHaveLength(1);
     expect(String(mine.payload.data[0].advocate._id)).toBe(String(advocate._id));
+  });
+});
+
+describe("recharge remittance — repaid out of the owner's trust money", () => {
+  it("also moves Dr 2185 / Cr 1314 and counts as spent in the deal's trust balance; voiding gives it back", async () => {
+    const base = await setup();
+    const { business, staffCall, asAdvocate, owner, makeVoucher } = base;
+    const deal = await makeTrustDeal(base, 100_000);
+    const voucher = await makeVoucher(15_000, "2026-01-01");
+
+    const res = await asAdvocate(createRechargeRemittance, {
+      body: { owner: String(owner._id), deal: String(deal._id), allocations: [{ voucher: String(voucher._id), amount: 15_000 }] },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.payload.source).toBe("owner_trust");
+
+    const [clearing, trust] = await Promise.all([getAccountByCode(business, "2185"), getAccountByCode(business, "1314")]);
+    const legs = await FinancialLedgerEntry.find({ business, sourceTransactionId: String(res.payload._id), status: "approved" }).lean();
+    expect(legs.find((l) => String(l.accountId) === String(clearing._id))).toMatchObject({ direction: "debit", amount: 15_000 });
+    expect(legs.find((l) => String(l.accountId) === String(trust._id))).toMatchObject({ direction: "credit", amount: 15_000 });
+    expect((await dealAdvocateTrustBalance(business, deal._id)).available).toBe(85_000);
+
+    await staffCall(voidRechargeRemittance, { params: { id: String(res.payload._id) }, body: { reason: "wrong" } });
+    expect((await dealAdvocateTrustBalance(business, deal._id)).available).toBe(100_000);
+  });
+
+  it("is the default — leaving out the deal is refused", async () => {
+    const { asAdvocate, owner, makeVoucher } = await setup();
+    const voucher = await makeVoucher(5_000, "2026-01-01");
+    await expect(asAdvocate(createRechargeRemittance, {
+      body: { owner: String(owner._id), allocations: [{ voucher: String(voucher._id), amount: 5_000 }] },
+    })).rejects.toThrow(/Pick the deal/);
+  });
+
+  it("refuses more than the deal's unspent trust money", async () => {
+    const base = await setup();
+    const deal = await makeTrustDeal(base, 4_000);
+    const voucher = await base.makeVoucher(5_000, "2026-01-01");
+    await expect(base.asAdvocate(createRechargeRemittance, {
+      body: { owner: String(base.owner._id), deal: String(deal._id), allocations: [{ voucher: String(voucher._id), amount: 5_000 }] },
+    })).rejects.toThrow(/trust money is left/);
+  });
+
+  it("refuses a deal from another owner's project", async () => {
+    const base = await setup();
+    const otherOwner = await SaleOwner.create({ business: base.business, ownerNumber: `OWN-O-${++seq}`, fullName: "Other", phone: `0790${seq}` });
+    const otherProject = await SaleProject.create({ business: base.business, projectNumber: `PRJ-O-${seq}`, name: `Other ${seq}`, owner: otherOwner._id, assignedAdvocate: base.advocate._id });
+    const deal = await makeTrustDeal({ ...base, project: otherProject }, 50_000);
+    const voucher = await base.makeVoucher(5_000, "2026-01-01");
+    await expect(base.asAdvocate(createRechargeRemittance, {
+      body: { owner: String(base.owner._id), deal: String(deal._id), allocations: [{ voucher: String(voucher._id), amount: 5_000 }] },
+    })).rejects.toThrow(/belong to this owner/);
   });
 });

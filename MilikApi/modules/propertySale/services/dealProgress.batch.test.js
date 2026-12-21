@@ -10,6 +10,7 @@ import SaleOwnerPayout from "../models/SaleOwnerPayout.js";
 import SaleOwner from "../models/SaleOwner.js";
 import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SaleAgencyCommissionPayout from "../models/SaleAgencyCommissionPayout.js";
+import SaleAdvocateRechargeRemittance from "../models/SaleAdvocateRechargeRemittance.js";
 import { dealAdvocateTrustBalance, dealAdvocateTrustBalances } from "./dealProgress.js";
 
 const oid = () => new mongoose.Types.ObjectId();
@@ -53,11 +54,20 @@ describe("dealAdvocateTrustBalances", () => {
       allocations: [{ ownerCommission: oc._id, amount: 25_000 }],
     });
 
+    // Expense recharges repaid out of the owner's trust count; "direct" ones and cancelled ones don't
+    const recharge = (deal, amount, extra = {}) => SaleAdvocateRechargeRemittance.create({
+      business, remittanceNumber: `BRG-${++seq}`, advocate: oid(), owner: owner._id, amount, deal, source: "owner_trust", ...extra,
+    });
+    await recharge(dealB, 7_000);
+    await recharge(dealB, 9_000, { source: "direct" });
+    await recharge(dealB, 4_000, { status: "cancelled" });
+
+    const zero = { paidAgents: 0, paidOwner: 0, paidAgency: 0, paidExpenses: 0 };
     const batch = await dealAdvocateTrustBalances(business, [dealA, dealB, dealC, dealD]);
-    expect(batch.get(String(dealA))).toEqual({ collected: 300_000, disbursed: 12_000 + 45_000 + 60_000, available: 300_000 - 117_000 });
-    expect(batch.get(String(dealB))).toEqual({ collected: 200_000, disbursed: 50_000, available: 150_000 });
-    expect(batch.get(String(dealC))).toEqual({ collected: 150_000, disbursed: 25_000, available: 125_000 });
-    expect(batch.get(String(dealD))).toEqual({ collected: 0, disbursed: 0, available: 0 });
+    expect(batch.get(String(dealA))).toEqual({ ...zero, collected: 300_000, disbursed: 12_000 + 45_000 + 60_000, available: 300_000 - 117_000, paidAgents: 12_000, paidOwner: 105_000 });
+    expect(batch.get(String(dealB))).toEqual({ ...zero, collected: 200_000, disbursed: 57_000, available: 143_000, paidOwner: 50_000, paidExpenses: 7_000 });
+    expect(batch.get(String(dealC))).toEqual({ ...zero, collected: 150_000, disbursed: 25_000, available: 125_000, paidAgency: 25_000 });
+    expect(batch.get(String(dealD))).toEqual({ ...zero, collected: 0, disbursed: 0, available: 0 });
     for (const deal of [dealA, dealB, dealC, dealD]) {
       expect(await dealAdvocateTrustBalance(business, deal)).toEqual(batch.get(String(deal)));
     }

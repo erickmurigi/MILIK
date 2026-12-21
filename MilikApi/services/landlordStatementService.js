@@ -174,6 +174,9 @@ const resolveSameDayRecognitionDate = (datedValue = null, auditValue = null) => 
 // that via incomeRules.latePenaltyBeneficiary. Deposits never carry: they settle in the
 // period they are invoiced and show in the Deposit column for that period.
 const CARRY_FORWARD_CATEGORIES = new Set(["RENT_CHARGE", "UTILITY_CHARGE", "LATE_PENALTY_CHARGE"]);
+// Tenants who no longer live in the unit: no rent roll, no "current occupant" row — they only show
+// while money is still on their account.
+const FORMER_TENANT_STATUSES = new Set(["terminated", "moved_out", "evicted"]);
 
 const getNoteStatementDate = (note = {}) => {
   if (note?.bookingDate) return new Date(note.bookingDate);
@@ -1487,41 +1490,19 @@ const consolidateMultiUnitTenantRows = (rows) => {
   );
 };
 
-// Applies the "who's visible on the statement grid" and "Former Tenant" labeling rules to
-// the finalized per-(unit,tenant) rows, then sorts by unit. Extracted verbatim from
-// generateLandlordStatement (Track C item 3 part 2, batch 1) — takes tenantRows and the
-// already-built tenantMap as plain read-only inputs, no shared mutable state.
-const buildFilteredTenantRows = (tenantRows, tenantMap) => {
+// Applies the "who's visible on the statement grid" and "(moved out)" labeling rules to the
+// finalized per-(unit,tenant) rows, then sorts by unit.
+const hasMoney = (row) =>
+  ["balanceBF", "invoicedRent", "totalUtilityInvoiced", "invoicedTax", "rawReceivedThisPeriod", "balanceCF", "paidRent", "totalDepositInvoiced", "totalDepositPaid"]
+    .some((field) => Math.abs(Number(row?.[field] || 0)) > 0.005);
+
+const buildFilteredTenantRows = (tenantRows) => {
   return tenantRows
-    .filter((row) => {
-      if (String(row?.tenantName || "").toUpperCase() === "VACANT") return true;
-
-      const tenantRecord = tenantMap.get(String(row?.tenantId || "")) || null;
-      const tenantStatus = safeName(tenantRecord?.status || "");
-
-      // Keep occupied / active tenant rows visible even when the current period has
-      // no new activity so the next statement grid remains continuous and truthful.
-      // Former / terminated tenants should still only appear when they had statement
-      // activity in the current window.
-      if (tenantStatus !== "terminated") return true;
-      return row.hasTransactionInPeriod === true;
-    })
-    .map((row) => {
-      if (String(row?.tenantName || "").toUpperCase() === "VACANT") return row;
-
-      const tenantRecord = tenantMap.get(String(row?.tenantId || "")) || null;
-      const tenantStatus = safeName(tenantRecord?.status || "");
-      if (tenantStatus === "terminated") {
-        return {
-          ...row,
-          tenantName: row.tenantName.includes("(Former Tenant)")
-            ? row.tenantName
-            : `${row.tenantName} (Former Tenant)`,
-        };
-      }
-
-      return row;
-    })
+    // Active tenants and vacant units always show, so the grid stays continuous. A tenant who has
+    // moved out shows only while there's money on their line (owed, held, or paid this period) —
+    // once it's settled they drop off on their own.
+    .filter((row) => !row.formerTenant || hasMoney(row))
+    .map((row) => (row.formerTenant ? { ...row, tenantName: `${row.tenantName} (moved out)` } : row))
     .sort((a, b) =>
       String(a.unit).localeCompare(String(b.unit), undefined, { numeric: true })
     );
@@ -1794,29 +1775,24 @@ const createStatementAccumulator = ({
   const ensureRow = (tenantId, unitId, fallback = {}) => {
     const resolvedUnitId = getEntityId(unitId || fallback.unitId || fallback.unit);
     const unit = unitMap.get(resolvedUnitId) || {};
-    let resolvedTenantId = getEntityId(tenantId || fallback.tenantId || fallback.tenant);
-    let tenant = resolvedTenantId
+    const resolvedTenantId = getEntityId(tenantId || fallback.tenantId || fallback.tenant);
+    const tenant = resolvedTenantId
       ? tenantMap.get(resolvedTenantId) || {}
       : {};
 
-    // A terminated tenant is fully excluded from the landlord statement, unconditionally —
-    // no date comparison. Clearing resolvedTenantId folds this into the same "vacant"
-    // bucket as the unit's current-occupancy placeholder, so the amount still counts
-    // toward the property's totals without being attributed to their name.
-    if (["terminated", "moved_out"].includes(String(tenant?.status || "").toLowerCase())) {
-      tenant = {};
-      resolvedTenantId = "";
-    }
+    // A tenant who has moved out keeps their OWN row (key unit:tenant), shown as "(moved out)" and
+    // only while money is still on their account (buildFilteredTenantRows). They used to be folded
+    // into the unit's "vacant" row, which (a) lost their carried balance — the opening balance is
+    // looked up by tenant — and (b) let a new tenant's first transaction delete that row, with
+    // everything already counted on it, as if it were an empty placeholder.
+    const formerTenant = FORMER_TENANT_STATUSES.has(String(tenant?.status || "").toLowerCase());
 
     const key = `${resolvedUnitId}:${String(tenant._id || resolvedTenantId || "vacant")}`;
 
-    // A real tenant/transaction row supersedes a "vacant" placeholder already seeded for
-    // the same unit — that placeholder only exists because no tenant currently occupies
-    // this unit (e.g. the tenant who was here this period has since been terminated, so
-    // the current-occupancy seeding step above deliberately excluded them). Once we know
-    // there was real activity here, the unit clearly wasn't vacant for that part of the
-    // period, so drop the stale placeholder rather than showing both.
-    if (!key.endsWith(":vacant")) {
+    // A current tenant's transaction row supersedes a "vacant" placeholder already seeded for the
+    // same unit — the unit clearly wasn't vacant for that part of the period. A former tenant's
+    // leftover money doesn't make the unit occupied, so the placeholder stays.
+    if (!key.endsWith(":vacant") && !formerTenant) {
       const vacantKey = `${resolvedUnitId}:vacant`;
       if (rowsMap.has(vacantKey)) rowsMap.delete(vacantKey);
     }
@@ -1829,7 +1805,7 @@ const createStatementAccumulator = ({
       // this period purely from transaction history (a mid-period transfer, or a stray
       // invoice at an old unit) is NOT "multi-unit" — each such row stays its own separate,
       // unmerged, unbadged line. Only an actual additionalUnits assignment counts.
-      const concurrentUnitIds = tenant._id
+      const concurrentUnitIds = tenant._id && !formerTenant
         ? [
             ...new Set(
               [getEntityId(tenant.unit), ...(Array.isArray(tenant.additionalUnits) ? tenant.additionalUnits.map((id) => getEntityId(id)) : [])]
@@ -1847,9 +1823,11 @@ const createStatementAccumulator = ({
         unit: unit.unitNumber || unit.name || fallback.unitLabel || "-",
         accountNo: tenant.tenantCode || fallback.accountNo || "-",
         tenantName: tenant.name || fallback.tenantName || "VACANT",
+        ...(formerTenant ? { formerTenant: true } : {}),
         multiUnitCount: concurrentUnitIds.length,
         multiUnitLabels: concurrentUnitLabels,
-        perMonth: Number(tenant.rent || unit.rent || fallback.perMonth || 0),
+        // No rent roll for someone who no longer lives there
+        perMonth: formerTenant ? 0 : Number(tenant.rent || unit.rent || fallback.perMonth || 0),
         balanceBF: tenantSnapshot ? round2(tenantSnapshot.balanceCF) : 0,
         // Seeds the raw-ledger Bal B/F the same way — otherwise, whenever a prior period
         // was approved (so this period's invoicesBefore/receiptsBefore only cover the gap
@@ -3116,7 +3094,8 @@ const gatherStatementSourceData = async ({
     Tenant.find({
       unit: { $in: unitIds },
       business: businessObjectId,
-      status: { $nin: ["inactive", "moved_out", "evicted"] },
+      // Former tenants too, so leftover money on their account is shown under their name
+      status: { $ne: "inactive" },
     })
       .select(
         "_id name tenantCode rent status unit additionalUnits utilities paymentMethod balance moveInDate createdAt depositHeldBy terminationDate moveOutDate"
@@ -3191,7 +3170,8 @@ const gatherStatementSourceData = async ({
   const liveReceiptsBefore = livePaymentsBefore
     ? [
         ...livePaymentsBefore
-          .filter((receipt) => !isLate(receipt) && receiptTime(receipt) < periodStart.getTime())
+          // isLate() is also true for a pending move — that one still opens (as its passed-on use)
+          .filter((receipt) => (!isLate(receipt) || pendingMove(receipt)) && receiptTime(receipt) < periodStart.getTime())
           .map((receipt) => (pendingMove(receipt) ? asPassedOn(receipt) : receipt)),
         ...reversedReceipts
           .filter((receipt) => ["rent", "utility", "deposit"].includes(receipt.paymentType) && receiptTime(receipt) < periodStart.getTime())
@@ -3294,7 +3274,7 @@ const gatherStatementSourceData = async ({
   // resolved separately via tenantMap (still built from the unfiltered `tenants` array)
   // as each invoice/receipt/note is processed below.
   tenants
-    .filter((tenant) => String(tenant.status || "").toLowerCase() !== "terminated")
+    .filter((tenant) => !FORMER_TENANT_STATUSES.has(String(tenant.status || "").toLowerCase()))
     .forEach((tenant) => {
       const key = String(tenant.unit);
       if (!tenantsByUnit.has(key)) tenantsByUnit.set(key, []);
@@ -4229,6 +4209,18 @@ export const generateLandlordStatement = async ({
     row.rawReceivedThisPeriod = round2(Number(row.rawReceivedThisPeriod || 0) + accumulator.getReceiptRentLedgerCash(receipt));
   }
 
+  // A former tenant with history but nothing new this period still needs a row, so their opening
+  // balance (worked out from their records in applyLiveOpeningBalances) has somewhere to show.
+  // Rows that end up at zero are dropped by buildFilteredTenantRows.
+  if (liveHistory) {
+    for (const doc of [...(liveHistory.invoices || []), ...(liveHistory.notes || []), ...(liveHistory.receipts || [])]) {
+      const tenantId = getEntityId(doc.tenant);
+      if (tenantId && FORMER_TENANT_STATUSES.has(String(tenantMap.get(tenantId)?.status || "").toLowerCase())) {
+        accumulator.ensureRow(tenantId, doc.unit);
+      }
+    }
+  }
+
   const tenantRows = Array.from(accumulator.rowsMap.values())
     .map((row) => {
       row.balanceBF = round2(Number(row.rawBalanceBF || 0));
@@ -4297,6 +4289,22 @@ export const generateLandlordStatement = async ({
   });
 
   applyLiveOpeningBalances({ liveHistory, rowsByTenantId, tenantMap, invoiceStatementMap, accumulator });
+  // Vacant rows: every bill and payment belongs to a tenant, and moved-out tenants now keep their own
+  // rows, so a vacant unit opens at nil. Statements closed before that change folded moved-out
+  // tenants' balances into the vacant row's snapshot — with live history those balances are now on
+  // the tenants' own rows, so the vacant row's carried figure is taken back here (shown as an adjustment).
+  if (liveHistory) {
+    for (const row of tenantRows) {
+      if (row.tenantId) continue;
+      const carried = round2(Number(row.balanceBF || 0));
+      if (!carried) continue;
+      row.frozenBalanceBF = carried;
+      row.priorPeriodAdjustment = round2(-carried);
+      row.balanceBF = 0;
+      row.rawBalanceBF = round2(Number(row.rawBalanceBF || 0) - carried);
+      row.balanceCF = round2(Number(row.balanceCF || 0) - carried);
+    }
+  }
   await attachManagerChargesOwed({ rowsByTenantId, tenantMap, businessObjectId, periodEnd, incomeRules: accumulator.incomeRules });
 
   accumulator.entries.forEach((entry) => {
@@ -4313,7 +4321,7 @@ export const generateLandlordStatement = async ({
     });
   });
 
-  let filteredTenantRows = buildFilteredTenantRows(tenantRows, tenantMap);
+  let filteredTenantRows = buildFilteredTenantRows(tenantRows);
 
   filteredTenantRows = consolidateMultiUnitTenantRows(filteredTenantRows);
 
@@ -4407,7 +4415,7 @@ export const generateLandlordStatement = async ({
 
   const occupiedRentRoll = round2(
     filteredTenantRows.reduce((sum, row) => {
-      if (String(row?.tenantName || "").toUpperCase() === "VACANT") return sum;
+      if (String(row?.tenantName || "").toUpperCase() === "VACANT" || row?.formerTenant) return sum;
       return sum + Number(row?.perMonth || 0);
     }, 0)
   );
@@ -4600,6 +4608,7 @@ export const generateLandlordStatement = async ({
   let occupiedUnits = 0;
   let vacantUnits = 0;
   for (const row of filteredTenantRows) {
+    if (row.formerTenant) continue; // their unit is counted by its vacant row or its new tenant
     if (row.tenantName === "VACANT") vacantUnits++;
     // A consolidated multi-unit tenant row still represents several occupied units.
     else occupiedUnits += Number(row.consolidatedUnitCount || 1);

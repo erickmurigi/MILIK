@@ -20,7 +20,6 @@ import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch } from "./salePrint";
 import { useTabState } from "../../hooks/useTabState";
-import SaleProjectFormModal from "./SaleProjectFormModal";
 import SaleProjectPanel from "./SaleProjectPanel";
 import SaleProjectProgressBar from "./SaleProjectProgressBar";
 import { PROJECT_STATUS_MAP, DEPOSIT_ONLY_BADGE_CLASS, errorMessage, fmtPct } from "./SaleProjectShared";
@@ -101,7 +100,6 @@ const SaleProjects = () => {
   const [statusFilt, setStatusFilt] = useTabState("/sale/projects:statusFilt", DEFAULT_STATUS);
   const [page, setPage] = useTabState("/sale/projects:page", 1);
   const [pageSize, setPageSize] = useTabState("/sale/projects:pageSize", PAGE_SIZE);
-  const [formModal, setFormModal] = useState(null); // { project } while the create/edit modal is open
   const [busyId, setBusyId] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -216,7 +214,7 @@ const SaleProjects = () => {
   ), [projects]);
 
   const openProject = useCallback((row) => navigate(`/sale/projects/${row._id}`), [navigate]);
-  const editProject = useCallback((row) => setFormModal({ project: row }), []);
+  const editProject = useCallback((row) => navigate(`/sale/projects/${row._id}/edit`), [navigate]);
 
   const handleArchive = useCallback(async (row) => {
     const archive = row.status !== "archived";
@@ -263,7 +261,7 @@ const SaleProjects = () => {
       <button type="button" onClick={() => openProject(row)} title="Open" className={actionBtn}>
         <FaExternalLinkAlt className="text-[9px]" />
       </button>
-      <button type="button" onClick={() => setFormModal({ project: row })} title="Edit" className={actionBtn}>
+      <button type="button" onClick={() => editProject(row)} title="Edit" className={actionBtn}>
         <FaEdit className="text-[9px]" />
       </button>
       <button type="button" disabled={busyId === row._id} onClick={() => handleArchive(row)} title={row.status === "archived" ? "Restore" : "Archive"} className={`${actionBtn} disabled:opacity-50`}>
@@ -273,7 +271,7 @@ const SaleProjects = () => {
         <FaTrash className="text-[9px]" />
       </button>
     </div>
-  ), [busyId, handleArchive, handleDelete, handleRowClick, openProject]);
+  ), [busyId, handleArchive, handleDelete, handleRowClick, openProject, editProject]);
 
   const resetFilters = () => { setSearch(""); setStatusFilt(DEFAULT_STATUS); setPage(1); };
   const activeCount = [search, statusFilt !== DEFAULT_STATUS].filter(Boolean).length;
@@ -303,7 +301,7 @@ const SaleProjects = () => {
               previewCols={PROJECT_IMPORT_PREVIEW}
               labelField="name"
             />
-            <ListToolbar.Button icon={FaPlus} onClick={() => setFormModal({ project: null })}>
+            <ListToolbar.Button icon={FaPlus} onClick={() => navigate("/sale/projects/new")}>
               New {T.saleProject}
             </ListToolbar.Button>
           </>
@@ -329,7 +327,7 @@ const SaleProjects = () => {
             </p>
             <button
               type="button"
-              onClick={() => setFormModal({ project: null })}
+              onClick={() => navigate("/sale/projects/new")}
               className="mt-1 inline-flex items-center gap-1 bg-[#0B3B2E] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#0A3127]"
             >
               <FaPlus size={9} /> New {T.saleProject}
@@ -373,13 +371,6 @@ const SaleProjects = () => {
       )}
       </div>
 
-      {formModal && (
-        <SaleProjectFormModal
-          project={formModal.project}
-          onSaved={invalidate}
-          onClose={() => setFormModal(null)}
-        />
-      )}
     </PropertySaleShell>
   );
 };

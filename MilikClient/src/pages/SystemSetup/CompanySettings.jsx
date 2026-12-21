@@ -56,6 +56,7 @@ import {
   FaShieldAlt,
 } from "react-icons/fa";
 import Spinner from "../../components/common/Spinner";
+import { isSelectablePayable } from "../../utils/payableAccounts";
 
 const MILIK_GREEN = "#0B3B2E";
 const CW_METHODS = ["cash", "mpesa", "bank", "card", "other"];
@@ -5537,7 +5538,7 @@ const CompanySettings = () => {
           label="Payable account"
           value={formData.payableAccount || ""}
           onChange={(v) => setFormData((prev) => ({ ...prev, payableAccount: v ?? "" }))}
-          options={chartAccounts.filter((a) => a.type === "liability").map((a) => ({ value: String(a._id), label: `${a.code} – ${a.name}` }))}
+          options={chartAccounts.filter((a) => a.type === "liability" && isSelectablePayable(a)).map((a) => ({ value: String(a._id), label: `${a.code} – ${a.name}` }))}
           placeholder="Use the company's Accounts Payable default"
           searchable
           clearable

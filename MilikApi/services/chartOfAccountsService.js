@@ -111,10 +111,29 @@ const CLIENTS_ACCOUNT_CODES = new Set(["1260", "4520", "2165", "2136", "1265", "
 // future module charging VAT on a customer-facing invoice will as well.
 const SHARED_OUTPUT_VAT_CODES = new Set(["2190"]);
 
+// 2120 Accrued Expenses is the out-of-the-box Accounts Payable for supplier vouchers (the
+// accountsPayableAccount fallback). Every company can raise vouchers, so every company needs it — when it
+// was PMS-only, a Property-Sales-only company had no payable to pick and staff fell back on
+// 2180 Agent Commissions Payable, mixing supplier bills into agents' commission balances.
+const SHARED_PAYABLE_CODES = new Set(["2120"]);
+
+// Liabilities the system posts to on its own (rent/deposits/landlord funds, payroll, car wash, VAT,
+// client receipts, and every Property Sales liability). A supplier voucher must never be pointed at one:
+// it would mix unrelated bills into a balance the system reconciles to its own records.
+export const MODULE_CONTROLLED_LIABILITY_CODES = new Set([
+  "2100", "2110", "2130", "2141", "2150", "2199",
+  "2160", "2161",
+  "2170", "2171", "2172", "2173", "2174", "2175",
+  "2180", "2181", "2185", "2186", "2151", "2163", "2166",
+  "2190", "2165", "2136",
+]);
+
 export const moduleScopesForAccount = (account = {}) => {
   const code = String(account.code || "").trim().toUpperCase();
   const name = String(account.name || "").toLowerCase();
   const subGroup = String(account.subGroup || "").toLowerCase();
+
+  if (SHARED_PAYABLE_CODES.has(code)) return ["general"];
 
   if (SHARED_CASHBOOK_CODES.has(code)) return ["propertyManagement", "carwash", "propertySale", "hr", "clients"];
   if (SHARED_OUTPUT_VAT_CODES.has(code)) return ["inventory", "clients"];

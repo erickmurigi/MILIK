@@ -20,7 +20,8 @@ import { postEntry, postReversal } from "../../services/ledgerPostingService.js"
 import { aggregateChartOfAccountBalances } from "../../services/chartAccountAggregationService.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
 import { enforceDifferentApprover } from "../../utils/approvalControls.js";
-import { ensureSystemChartOfAccounts } from "../../services/chartOfAccountsService.js";
+import { ensureSystemChartOfAccounts, MODULE_CONTROLLED_LIABILITY_CODES } from "../../services/chartOfAccountsService.js";
+import SaleSettings from "../../modules/propertySale/models/SaleSettings.js";
 import { resolveConfiguredAccountingDefaultAccount } from "../../services/companyAccountingDefaultsService.js";
 import {
   resolvePropertyAccountingContext,
@@ -173,7 +174,10 @@ const linesHavePayableAccounts = (lines = []) =>
 
 // The header payable is only needed when some line has no payable of its own
 const resolveHeaderPayable = async ({ businessId, requested, lines = [] }) => {
-  if (isValidObjectId(requested)) return requested;
+  if (isValidObjectId(requested)) {
+    await ensureSelectablePayable({ businessId, liabilityAccountId: requested });
+    return requested;
+  }
   if (linesHavePayableAccounts(lines)) return null;
   const fallback = await resolveConfiguredAccountingDefaultAccount({ businessId, field: "accountsPayableAccount" });
   if (!fallback) {
@@ -235,7 +239,7 @@ const resolveVoucherLines = async ({ businessId, rawLines, category, property = 
     let payableAccountId = null;
     if (!controlled && raw?.payableAccount) {
       if (!isValidObjectId(raw.payableAccount)) throw createError(400, "Invalid payable account on a voucher line.");
-      await ensureLiabilityAccount({ businessId, liabilityAccountId: raw.payableAccount });
+      await ensureSelectablePayable({ businessId, liabilityAccountId: raw.payableAccount });
       payableAccountId = raw.payableAccount;
     }
 
@@ -436,6 +440,25 @@ const generateVoucherNo = async (businessId) => {
 const assertAccountActive = (account, label) => {
   if (account?.active === false || account?.isActive === false) {
     throw createError(400, `${label} ${account.code || ""} ${account.name || ""} is inactive. Reactivate it in Chart of Accounts or choose another account.`.replace(/s+/g, " "));
+  }
+  return account;
+};
+
+// A payable the user picks for a voucher (header or line). Stricter than ensureLiabilityAccount, which
+// also runs at approve/pay time on payables the system itself chose (e.g. a requisition's own AP entry):
+// here the account must also not be one the system posts to by itself (agent commissions, owner
+// clearing, landlord funds, payroll, VAT, ...) — Property Sales overrides included.
+const ensureSelectablePayable = async ({ businessId, liabilityAccountId }) => {
+  const account = await ensureLiabilityAccount({ businessId, liabilityAccountId });
+  let reserved = account.isSystem && MODULE_CONTROLLED_LIABILITY_CODES.has(String(account.code || "").trim());
+  if (!reserved) {
+    const settings = await SaleSettings.findOne({ business: businessId }).select("accountingDefaults").lean();
+    const defaults = settings?.accountingDefaults || {};
+    reserved = Object.values(defaults instanceof Map ? Object.fromEntries(defaults) : defaults)
+      .some((id) => id && String(id) === String(account._id));
+  }
+  if (reserved) {
+    throw createError(400, `${account.code} ${account.name} is managed by the system and can't hold supplier bills. Pick an Accounts Payable account (e.g. 2120), and update the expense item's payable account if it points here.`);
   }
   return account;
 };

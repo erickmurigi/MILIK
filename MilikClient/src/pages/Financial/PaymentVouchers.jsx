@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import BankDetailsFields from "../../components/common/BankDetailsFields";
 import { printDocument, printTabularList } from "../../utils/printKit";
 import { useEntityCache } from "../../hooks/useEntityCache";
@@ -53,6 +53,7 @@ import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import { isSelectablePayable } from "../../utils/payableAccounts";
 
 const DEFAULT_PAGE_SIZE = 50;
 const isRawObjectId = (s) => /^[a-f\d]{24}$/i.test(String(s || ""));
@@ -533,6 +534,7 @@ const PaymentVouchers = () => {
     }));
 
   const liabilityAccountOptions = useMemo(() => toAccountOptions(liabilityAccounts), [liabilityAccounts]);
+  const payableAccountOptions = useMemo(() => toAccountOptions(liabilityAccounts.filter(isSelectablePayable)), [liabilityAccounts]);
   const debitAccountOptions     = useMemo(() => toAccountOptions(debitAccounts),     [debitAccounts]);
   const settlementAccountOptions = useMemo(() => toAccountOptions(settlementAccounts), [settlementAccounts]);
 
@@ -1287,7 +1289,7 @@ const PaymentVouchers = () => {
                                   <AppSelect
                                     value={line.payableAccountId}
                                     onChange={(v) => updateLine(line.key, { payableAccountId: v ?? "" })}
-                                    options={liabilityAccountOptions}
+                                    options={payableAccountOptions}
                                     placeholder={isPaidNow ? "Not needed when paid now" : defaultPayableLabel ? `${defaultPayableLabel} (default)` : "Set a default payable"}
                                     size="sm"
                                     searchable

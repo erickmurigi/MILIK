@@ -7,6 +7,7 @@ import { createTestCompany, createTestChartOfAccounts, createTestUser } from "..
 import SaleBuyer from "../models/SaleBuyer.js";
 import SaleListing from "../models/SaleListing.js";
 import SalePayment from "../models/SalePayment.js";
+import SaleAdvocate from "../models/SaleAdvocate.js";
 import { createDeal } from "./dealsController.js";
 import { createPayment, voidPayment } from "./paymentsController.js";
 
@@ -24,30 +25,31 @@ const setup = async () => {
   const buyer = await SaleBuyer.create({ business, buyerNumber: `B-${n}`, fullName: `Buyer ${n}`, phone: `0700${n}`, email: `b${n}@example.com` });
   const dealRes = await call(createDeal, { body: { listing: String(listing._id), buyer: String(buyer._id), agreedPrice: 1_000_000 } });
   const deal = dealRes.payload;
+  const advocate = await SaleAdvocate.create({ business, advocateNumber: `ADV-${n}`, fullName: `Advocate ${n}`, phone: `0733${n}` });
 
-  return { business, call, deal };
+  return { business, call, deal, advocate: String(advocate._id) };
 };
 
 describe("voidPayment — advocate_trust requires refund confirmation", () => {
   it("rejects without refundConfirmed/refundReference, leaving the payment paid", async () => {
-    const { call, deal } = await setup();
-    const payRes = await call(createPayment, { body: { deal: String(deal._id), amount: 100_000, paymentType: "installment", collectionMethod: "advocate_trust" } });
+    const { call, deal, advocate } = await setup();
+    const payRes = await call(createPayment, { body: { deal: String(deal._id), amount: 100_000, paymentType: "installment", collectionMethod: "advocate_trust", advocate } });
 
     await expect(call(voidPayment, { params: { id: String(payRes.payload._id) } })).rejects.toThrow(/real refund/i);
     expect((await SalePayment.findById(payRes.payload._id).lean()).status).toBe("paid");
   });
 
   it("rejects with refundConfirmed but no reference", async () => {
-    const { call, deal } = await setup();
-    const payRes = await call(createPayment, { body: { deal: String(deal._id), amount: 100_000, paymentType: "installment", collectionMethod: "advocate_trust" } });
+    const { call, deal, advocate } = await setup();
+    const payRes = await call(createPayment, { body: { deal: String(deal._id), amount: 100_000, paymentType: "installment", collectionMethod: "advocate_trust", advocate } });
     await expect(
       call(voidPayment, { params: { id: String(payRes.payload._id) }, body: { refundConfirmed: true } })
     ).rejects.toThrow(/real refund/i);
   });
 
   it("succeeds with both refundConfirmed and a reference, and stores the reference", async () => {
-    const { call, deal } = await setup();
-    const payRes = await call(createPayment, { body: { deal: String(deal._id), amount: 100_000, paymentType: "installment", collectionMethod: "advocate_trust" } });
+    const { call, deal, advocate } = await setup();
+    const payRes = await call(createPayment, { body: { deal: String(deal._id), amount: 100_000, paymentType: "installment", collectionMethod: "advocate_trust", advocate } });
 
     const res = await call(voidPayment, {
       params: { id: String(payRes.payload._id) },

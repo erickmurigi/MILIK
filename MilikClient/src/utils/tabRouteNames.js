@@ -287,6 +287,8 @@ export const getPageTitle = (pathname) => {
   if (/^\/hr\/employees\/[^/]+$/.test(pathname)) return 'Employee Profile';
   if (/^\/hr\/payroll\/[^/]+\/payslip\/[^/]+$/.test(pathname)) return 'Payslip';
   if (/^\/hr\/payroll\/[^/]+$/.test(pathname)) return 'Payroll Period';
+  if (pathname === '/sale/projects/new') return 'New Project';
+  if (/^\/sale\/projects\/[^/]+\/edit$/.test(pathname)) return 'Edit Project';
   if (/^\/legal\/matters\/[^/]+\/edit$/.test(pathname)) return 'Edit Matter';
   if (/^\/legal\/matters\/[^/]+$/.test(pathname)) return 'Matter';
   if (/^\/legal\/conflicts\/[^/]+$/.test(pathname)) return 'Conflict Check';
@@ -372,6 +374,8 @@ export const resolveRouteTitle = (route, terminology) => {
   if (overrides[route] != null) return overrides[route];
 
   if (route.startsWith('/properties/edit/')) return `${t('property')} Details`;
+  if (route === '/sale/projects/new') return `New ${t('saleProject')}`;
+  if (route.startsWith('/sale/projects/') && route.endsWith('/edit')) return `Edit ${t('saleProject')}`;
   if (route.startsWith('/sale/projects/')) return `${t('saleProject')} Details`;
   if (
     route === '/tenant/new' ||

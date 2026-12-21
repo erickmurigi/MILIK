@@ -35,7 +35,7 @@ describe("outstandingRecoverableExpenseVouchersByOwner", () => {
     const a3 = await voucher(ownerA, 2_000, "2026-02-01");
     await voucher(ownerB, 7_000, "2026-02-15");
     await call(createRechargeRemittance, {
-      body: { advocate: String(advocate._id), owner: String(ownerA._id), allocations: [{ voucher: String(a1._id), amount: 4_000 }, { voucher: String(a3._id), amount: 2_000 }] },
+      body: { advocate: String(advocate._id), owner: String(ownerA._id), source: "direct", allocations: [{ voucher: String(a1._id), amount: 4_000 }, { voucher: String(a3._id), amount: 2_000 }] },
     });
 
     const batch = await outstandingRecoverableExpenseVouchersByOwner(business, [ownerA._id, ownerB._id, ownerC._id]);

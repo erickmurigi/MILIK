@@ -24,6 +24,9 @@ const salePaymentSchema = new mongoose.Schema(
     // "advocate_trust", but stored regardless so a deal's advocate history stays visible either way).
     advocate: { type: mongoose.Schema.Types.ObjectId, ref: "SaleAdvocate", default: null },
     collectionMethod: { type: String, enum: COLLECTION_METHODS, default: "direct" },
+    // Why this payment was taken differently from its project's "money collected by" setting (required
+    // when it is — paymentsController.js). Empty when it matches.
+    collectionOverrideReason: { type: String, trim: true, default: "" },
     reference: { type: String, trim: true, default: "" },
     // Set only when an "advocate_trust" payment is voided — voidPayment requires this (plus
     // refundConfirmed in the request) because voiding such a payment represents a real refund the

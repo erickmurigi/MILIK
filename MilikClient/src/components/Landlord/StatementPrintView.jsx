@@ -762,29 +762,36 @@ const StatementPrintView = ({ statement, lines = [], company = null, summary = {
           </tr>
         </thead>
         <tbody>
-          {tenantRows.map((row) => (
-            <tr key={row.tenantId}>
-              <td>{row.unit}</td>
-              <td>{row.tenantName}</td>
-              <td className="text-right">{formatCurrency(row.perMonth)}</td>
-              <td className="text-right">{formatCurrency(row.balanceBF)}</td>
-              <td className="text-right">{formatCurrency(row.invoicedRent)}</td>
-              {hasInvoiceVatColumn ? <td className="text-right">{formatCurrency(row.invoicedTax || 0)}</td> : null}
-              {utilityColumns.map((column) => (
-                <td key={`${row.tenantId}-${column.key}-inv`} className="text-right">
-                  {formatCurrency(getUtilityValue(row, column.key, "invoiced"))}
-                </td>
-              ))}
-              <td className="text-right">{formatCurrency(row.paidRent)}</td>
-              {hasInvoiceVatColumn ? <td className="text-right">{formatCurrency(row.paidTax || 0)}</td> : null}
-              {utilityColumns.map((column) => (
-                <td key={`${row.tenantId}-${column.key}-paid`} className="text-right">
-                  {formatCurrency(getUtilityValue(row, column.key, "paid"))}
-                </td>
-              ))}
-              <td className="text-right">{formatCurrency(row.balanceCF)}</td>
-            </tr>
-          ))}
+          {tenantRows.map((row) => {
+            // An empty vacant unit prints "-" like the statement screen; any row with money prints its figures
+            const emptyVacant = !row.tenantId && [row.balanceBF, row.invoicedRent, row.invoicedTax, row.paidRent, row.paidTax, row.totalUtilityInvoiced, row.totalUtilityPaid, row.balanceCF]
+              .every((value) => Math.abs(Number(value || 0)) < 0.005);
+            const money = (value) => (emptyVacant ? "-" : formatCurrency(value));
+            const rowKey = `${row.unit}:${row.tenantId || "vacant"}`;
+            return (
+              <tr key={rowKey}>
+                <td>{row.unit}</td>
+                <td>{row.tenantName}</td>
+                <td className="text-right">{formatCurrency(row.perMonth)}</td>
+                <td className="text-right">{money(row.balanceBF)}</td>
+                <td className="text-right">{money(row.invoicedRent)}</td>
+                {hasInvoiceVatColumn ? <td className="text-right">{money(row.invoicedTax || 0)}</td> : null}
+                {utilityColumns.map((column) => (
+                  <td key={`${rowKey}-${column.key}-inv`} className="text-right">
+                    {money(getUtilityValue(row, column.key, "invoiced"))}
+                  </td>
+                ))}
+                <td className="text-right">{money(row.paidRent)}</td>
+                {hasInvoiceVatColumn ? <td className="text-right">{money(row.paidTax || 0)}</td> : null}
+                {utilityColumns.map((column) => (
+                  <td key={`${rowKey}-${column.key}-paid`} className="text-right">
+                    {money(getUtilityValue(row, column.key, "paid"))}
+                  </td>
+                ))}
+                <td className="text-right">{money(row.balanceCF)}</td>
+              </tr>
+            );
+          })}
           <tr className="totals-row">
             <td colSpan="2"><strong>TOTALS:</strong></td>
             <td className="text-right">

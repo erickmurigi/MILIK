@@ -325,8 +325,11 @@ describe("B. full-price edge cases keep the books whole", { timeout: 240000 }, (
       body: { category: "sale_owner_expense", saleOwner: String(owner._id), liabilityAccount: String(liability._id), amount: 15_000, dueDate: "2026-11-01", status: "approved" },
     })).payload;
     s = await books("recoverable voucher");
-    await call(createRechargeRemittance, { body: { advocate: String(advocate._id), owner: String(owner._id), cashbook: String(cash._id), allocations: [{ voucher: String(voucher._id), amount: 10_000 }] } });
+    // repaid out of the owner's trust money on this deal: also lowers what's held (1314) and owed (2185)
+    await call(createRechargeRemittance, { body: { advocate: String(advocate._id), owner: String(owner._id), deal: String(deal._id), cashbook: String(cash._id), allocations: [{ voucher: String(voucher._id), amount: 10_000 }] } });
     s = await books("recharge remittance");
+    expect(s.gl["1314"]).toBe(140_000);
+    expect((await call(getAdvocateTrustBalance, { params: { advocateId: String(advocate._id) } })).payload.outstanding).toBe(140_000);
     const outstanding = (await call(listOutstandingRecharges, { query: { advocate: String(advocate._id) } })).payload.data;
     expect(outstanding.reduce((t, v) => t + v.outstanding, 0)).toBe(5_000);
     expect(s.gl["1313"]).toBe(5_000); // 1313 control = outstanding recharges

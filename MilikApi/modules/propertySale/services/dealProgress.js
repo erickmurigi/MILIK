@@ -4,6 +4,7 @@ import SaleCommission from "../models/SaleCommission.js";
 import SaleOwnerPayout from "../models/SaleOwnerPayout.js";
 import SaleOwnerCommission from "../models/SaleOwnerCommission.js";
 import SaleAgencyCommissionPayout from "../models/SaleAgencyCommissionPayout.js";
+import SaleAdvocateRechargeRemittance from "../models/SaleAdvocateRechargeRemittance.js";
 import { round2 } from "../../../utils/math.js";
 
 // A payment's `allocations` (see SalePayment.js) splits its amount across the deal's purchase price
@@ -125,7 +126,7 @@ export const dealAdvocateTrustBalances = async (business, dealIds) => {
   }
   const ocIds = [...dealByOwnerCommission.keys()].map((id) => new mongoose.Types.ObjectId(id));
 
-  const [collectedRows, commissionRows, ownerRows, agencyRows] = await Promise.all([
+  const [collectedRows, commissionRows, ownerRows, agencyRows, rechargeRows] = await Promise.all([
     SalePayment.aggregate([
       { $match: { business: bId, deal: { $in: dIds }, collectionMethod: "advocate_trust", status: "paid" } },
       { $group: { _id: "$deal", total: { $sum: "$amount" } } },
@@ -180,18 +181,28 @@ export const dealAdvocateTrustBalances = async (business, dealIds) => {
           { $group: { _id: "$allocations.ownerCommission", total: { $sum: "$allocations.amount" } } },
         ])
       : Promise.resolve([]),
+    // Recoverable expenses the advocate repaid to the company out of this deal's trust money
+    SaleAdvocateRechargeRemittance.aggregate([
+      { $match: { business: bId, deal: { $in: dIds }, source: "owner_trust", status: { $ne: "cancelled" } } },
+      { $group: { _id: "$deal", total: { $sum: "$amount" } } },
+    ]),
   ]);
 
   const byDeal = (rows) => new Map(rows.map((r) => [String(r._id), r.total || 0]));
   const collected = byDeal(collectedRows);
   const commissionPaid = byDeal(commissionRows);
   const ownerPaid = byDeal(ownerRows);
+  const rechargePaid = byDeal(rechargeRows);
   const agencyPaid = new Map(agencyRows.map((r) => [dealByOwnerCommission.get(String(r._id)), r.total || 0]));
   for (const id of dIds) {
     const key = String(id);
     const collectedTotal = round2(collected.get(key) || 0);
-    const disbursed = round2((commissionPaid.get(key) || 0) + (ownerPaid.get(key) || 0) + (agencyPaid.get(key) || 0));
-    out.set(key, { collected: collectedTotal, disbursed, available: round2(collectedTotal - disbursed) });
+    const paidAgents = round2(commissionPaid.get(key) || 0);
+    const paidOwner = round2(ownerPaid.get(key) || 0);
+    const paidAgency = round2(agencyPaid.get(key) || 0);
+    const paidExpenses = round2(rechargePaid.get(key) || 0);
+    const disbursed = round2(paidAgents + paidOwner + paidAgency + paidExpenses);
+    out.set(key, { collected: collectedTotal, disbursed, available: round2(collectedTotal - disbursed), paidAgents, paidOwner, paidAgency, paidExpenses });
   }
   return out;
 };

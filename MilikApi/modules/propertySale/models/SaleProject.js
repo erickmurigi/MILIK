@@ -40,6 +40,11 @@ const saleProjectSchema = new mongoose.Schema(
     // directly to them: the company only confirms the deposit, and earns its agency commission — owed by the
     // project's owner (the programme) — once the deposit is complete. See services/depositOnlyService.js.
     collectionMode: { type: String, enum: COLLECTION_MODES, default: "full_price" },
+    // How the project sells and who takes buyers' money — see services/projectMode.js. Null on projects
+    // saved before these existed (derived from collectionMode/owner instead). salesMode "deposit_only"
+    // always keeps collectionMode "deposit_only" in step, since deal/payment code reads that one.
+    salesMode: { type: String, enum: ["own", "agency", "deposit_only", null], default: null },
+    moneyCollectedBy: { type: String, enum: ["company", "advocate", null], default: null },
     defaultDepositPct: { type: Number, min: 0, max: 100, default: 5 },
     // Agency commission for this project's deals. Null = the company-wide rate in Sale Settings.
     agencyCommissionRate: { type: Number, min: 0, default: null },

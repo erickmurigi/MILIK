@@ -14,6 +14,8 @@ import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { useTerms } from "../../hooks/useTerm";
+import SaleRecordPicker from "./SaleRecordPicker";
+import SaleAdvocateTrustPosition from "./SaleAdvocateTrustPosition";
 
 const PAGE_SIZE = 50;
 
@@ -38,7 +40,39 @@ const renderOutstandingRow = (row) => (
   </>
 );
 
-const blankRechargeForm = { amount: "", date: todayISO(), cashbook: "", reference: "", notes: "" };
+const blankRechargeForm = { amount: "", date: todayISO(), cashbook: "", reference: "", notes: "", source: "owner_trust", deal: "" };
+
+const PAID_FROM = [
+  { value: "owner_trust", label: "Owner's trust money" },
+  { value: "direct", label: "Paid separately" },
+];
+
+// Where the advocate took the money from. Normally the owner's trust money on one of their deals — that
+// also lowers what's held in trust for that deal and what's still owed to the owner.
+function PaidFromFields({ form, setForm, ownerId }) {
+  const T = useTerms("saleDeal");
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <AppSelect label="Paid from" required value={form.source} onChange={(v) => setForm((p) => ({ ...p, source: v || "owner_trust", deal: v === "direct" ? "" : p.deal }))} options={PAID_FROM} size="sm" />
+      {form.source === "owner_trust" ? (
+        <SaleRecordPicker
+          kind="deal"
+          label={`${T.saleDeal} whose trust money was used`}
+          required
+          value={form.deal}
+          onChange={(v) => setForm((p) => ({ ...p, deal: v || "" }))}
+          params={{ ownerId }}
+          size="sm"
+        />
+      ) : (
+        <p className="self-end pb-1 text-[10px] text-slate-500">Not from trust — only the recoverable balance is cleared.</p>
+      )}
+    </div>
+  );
+}
+
+const paidFromProblem = (form) => (form.source === "owner_trust" && !form.deal ? "Pick the deal whose trust money the advocate used" : null);
+const paidFromPayload = (form) => ({ source: form.source, ...(form.source === "owner_trust" && { deal: form.deal }) });
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 // Splits one lump sum across several vouchers, oldest-due-first, each capped at its own outstanding —
@@ -95,6 +129,7 @@ function RemitVoucherModal({ voucher, cashbookOptions, saving, onClose, onSubmit
           <label className={labelClass}>Date</label>
           <input type="date" value={form.date} onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))} className={inputClass} />
         </div>
+        <PaidFromFields form={form} setForm={setForm} ownerId={voucher.owner?._id} />
         <div>
           <AppSelect label="Received Into" value={form.cashbook} onChange={(v) => setForm((p) => ({ ...p, cashbook: v ?? "" }))} options={cashbookOptions} placeholder="Cashbook…" size="md" clearable />
         </div>
@@ -156,6 +191,7 @@ function RemitMultipleModal({ vouchers, owner, cashbookOptions, saving, onClose,
           <label className={labelClass}>Date</label>
           <input type="date" value={form.date} onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))} className={inputClass} />
         </div>
+        <PaidFromFields form={form} setForm={setForm} ownerId={owner?._id} />
         <div>
           <AppSelect label="Received Into" value={form.cashbook} onChange={(v) => setForm((p) => ({ ...p, cashbook: v ?? "" }))} options={cashbookOptions} placeholder="Cashbook…" size="md" clearable />
         </div>
@@ -264,6 +300,7 @@ const SaleAdvocateRemittances = () => {
   const invalidateRecharge = () => {
     queryClient.invalidateQueries({ queryKey: ["sale-outstanding-recharges", biz, advocateId] });
     queryClient.invalidateQueries({ queryKey: ["sale-recharge-remittances", biz, advocateId] });
+    queryClient.invalidateQueries({ queryKey: ["sale-advocate-trust-position", advocateId] });
   };
 
   // Selection is keyed by voucherId and cleared whenever the underlying list changes shape (a different
@@ -298,13 +335,15 @@ const SaleAdvocateRemittances = () => {
   const selectedTotal = useMemo(() => round2(selectedVouchers.reduce((s, v) => s + v.outstanding, 0)), [selectedVouchers]);
 
   const handleBulkRemit = async (remitForm, allocations) => {
+    const sourceError = paidFromProblem(remitForm);
+    if (sourceError) return toast.warning(sourceError);
     setBulkSaving(true);
     try {
       await saleApi.createRechargeRemittance({
         business: biz, advocate: advocateId, owner: selectedVouchers[0]?.owner?._id,
         allocations: allocations.map((a) => ({ voucher: a.voucher.voucherId, amount: a.amount })),
         date: remitForm.date, cashbook: remitForm.cashbook || undefined,
-        reference: remitForm.reference, notes: remitForm.notes,
+        reference: remitForm.reference, notes: remitForm.notes, ...paidFromPayload(remitForm),
       });
       invalidateRecharge();
       setSelectedIds(new Set());
@@ -320,13 +359,15 @@ const SaleAdvocateRemittances = () => {
   const handleRemit = async (remitForm) => {
     const amount = Number(remitForm.amount);
     if (!Number.isFinite(amount) || amount <= 0) return toast.warning("Enter an amount greater than 0");
+    const sourceError = paidFromProblem(remitForm);
+    if (sourceError) return toast.warning(sourceError);
     setRemitSaving(true);
     try {
       await saleApi.createRechargeRemittance({
         business: biz, advocate: advocateId, owner: remitTarget.owner?._id,
         allocations: [{ voucher: remitTarget.voucherId, amount }],
         date: remitForm.date, cashbook: remitForm.cashbook || undefined,
-        reference: remitForm.reference, notes: remitForm.notes,
+        reference: remitForm.reference, notes: remitForm.notes, ...paidFromPayload(remitForm),
       });
       invalidateRecharge();
       setRemitTarget(null);
@@ -382,6 +423,8 @@ const SaleAdvocateRemittances = () => {
           <FaHistory size={9} /> Recharge History
         </Link>
       </SaleFilterBar>
+
+      <SaleAdvocateTrustPosition advocateId={advocateId} />
 
       {!advocateId ? (
         <div className="flex flex-1 items-center justify-center border border-slate-200 bg-white text-sm text-slate-400">

@@ -73,7 +73,7 @@ const formatDateTime = (value) => {
   return `${d.toLocaleDateString("en-GB")} ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 };
 // Bump when the printed layout changes, so PDFs already rendered to the disk cache are redrawn
-const PDF_LAYOUT_VERSION = "2";
+const PDF_LAYOUT_VERSION = "3";
 
 const buildStatementPeriodLabel = (workspace = {}, statement = {}) => {
   const explicit =
@@ -431,6 +431,18 @@ const releasePdfRenderSlot = () => {
   activePdfRenderCount = Math.max(0, activePdfRenderCount - 1);
   const next = pdfRenderWaitQueue.shift();
   if (next) next();
+};
+
+// A vacant unit with nothing on it: prints "-" instead of a row of zeros (the screen shows "—").
+// A vacant row that does carry money keeps its figures, so nothing is ever hidden from the totals.
+const isEmptyVacantRow = (row = {}) => {
+  const vacant = !row.tenantId && String(row.tenantName || "VACANT").toUpperCase() === "VACANT";
+  if (!vacant) return false;
+  const amounts = [
+    row.openingBalance ?? row.balanceBF, row.invoicedRent, row.invoicedTax, row.paidRent ?? row.rentPaid, row.paidTax,
+    row.closingBalance ?? row.balanceCF, row.totalUtilityInvoiced, row.totalUtilityPaid, row.totalDepositInvoiced, row.totalDepositPaid,
+  ];
+  return amounts.every((value) => Math.abs(Number(value || 0)) < 0.005);
 };
 
 const buildRowsFromLines = (lines = []) => {
@@ -1007,38 +1019,30 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
     const businessLogoEmbed = businessLogo ? await fetchLogoDataUri(businessLogo) : "";
 
     const scheduleRowsHtml = rows
-      .map(
-        (row) => `
+      .map((row) => {
+        // An empty vacant unit prints "-" like the screen; any row with money on it prints its figures
+        const money = (value) => (isEmptyVacantRow(row) ? "-" : formatCurrency(value));
+        return `
           <tr>
             <td>${esc(row.unit || row.unitNumber || "-")}</td>
             <td>${esc(row.accountNo || "-")}</td>
             <td>${esc(row.tenantName || "VACANT")}</td>
             <td class="num">${formatCurrency(row.perMonth || 0)}</td>
-            <td class="num">${formatCurrency(row.openingBalance ?? row.balanceBF ?? 0)}</td>
-            <td class="num">${formatCurrency(row.invoicedRent || 0)}</td>
-            ${hasInvoiceVatColumn ? `<td class="num">${formatCurrency(row.invoicedTax || 0)}</td>` : ""}
+            <td class="num">${money(row.openingBalance ?? row.balanceBF ?? 0)}</td>
+            <td class="num">${money(row.invoicedRent || 0)}</td>
+            ${hasInvoiceVatColumn ? `<td class="num">${money(row.invoicedTax || 0)}</td>` : ""}
             ${statementColumns
-              .map(
-                (column) =>
-                  `<td class="num">${formatCurrency(
-                    getRowStatementColumnAmount(row, column.key, "invoiced")
-                  )}</td>`
-              )
+              .map((column) => `<td class="num">${money(getRowStatementColumnAmount(row, column.key, "invoiced"))}</td>`)
               .join("")}
-            <td class="num">${formatCurrency(row.paidRent || row.rentPaid || 0)}</td>
-            ${hasInvoiceVatColumn ? `<td class="num">${formatCurrency(row.paidTax || 0)}</td>` : ""}
+            <td class="num">${money(row.paidRent || row.rentPaid || 0)}</td>
+            ${hasInvoiceVatColumn ? `<td class="num">${money(row.paidTax || 0)}</td>` : ""}
             ${statementColumns
-              .map(
-                (column) =>
-                  `<td class="num">${formatCurrency(
-                    getRowStatementColumnAmount(row, column.key, "paid")
-                  )}</td>`
-              )
+              .map((column) => `<td class="num">${money(getRowStatementColumnAmount(row, column.key, "paid"))}</td>`)
               .join("")}
-            <td class="num strong">${formatCurrency(row.closingBalance ?? row.balanceCF ?? 0)}</td>
+            <td class="num strong">${money(row.closingBalance ?? row.balanceCF ?? 0)}</td>
           </tr>
-        `
-      )
+        `;
+      })
       .join("");
 
     const isProvisional = statementTypeOf(statement) === "provisional";

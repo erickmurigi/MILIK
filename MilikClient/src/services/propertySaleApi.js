@@ -124,6 +124,7 @@ export const saleApi = {
   // trust for (owner/broker/agency-commission payouts each draw against it; there's no generic
   // "remit to the company" action any more, only purpose-specific disbursements straight from trust).
   getAdvocateTrustBalance: async (advocateId) => unwrap(await adminRequests.get(`/sale/advocate-remittances/balance/${advocateId}`)),
+  getAdvocateTrustPosition: async (advocateId) => unwrap(await adminRequests.get(`/sale/advocate-remittances/position/${advocateId}`)),
 
   // Recharge Remittances — real cash an advocate sends specifically to recover rechargeable owner
   // expenses (sale_owner_expense PaymentVouchers).

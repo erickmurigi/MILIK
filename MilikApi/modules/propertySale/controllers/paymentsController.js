@@ -18,6 +18,7 @@ import {
   reversePropertySalePaymentLedger,
 } from "../services/propertySaleAccountingService.js";
 import { sumPaidForDeal, sumPaidByChargeType, percentPaid, dealAdvocateTrustBalance } from "../services/dealProgress.js";
+import { expectedCollectionMethod } from "../services/projectMode.js";
 import { sanitizePaymentAllocations, chargeCapForDeal, chargeLabelForDeal } from "../services/chargeTypes.js";
 import { deleteDocumentFile } from "../middleware/dealDocumentUpload.js";
 import { applyTierCrossings } from "../services/commissionReleaseService.js";
@@ -40,15 +41,28 @@ const dealScope = async (req, business) => {
   return {};
 };
 
-// Advocate id for a deal's listing's project (null for standalone listings or projects with no advocate).
-// Mirrors dealsController.js's resolveListingOwner for the owner-commission feature, but starts from the
-// listing id (the deal object loaded here isn't populated) rather than a full listing document.
-const resolveListingAdvocate = async (business, listingId) => {
+// The project a deal's listing belongs to (null for standalone listings) — its advocate is the payment's
+// default advocate, and its "money collected by" setting is the payment's default collection method.
+const resolveListingProject = async (business, listingId) => {
   if (!listingId) return null;
   const listing = await SaleListing.findOne({ business, _id: listingId }).select("project").lean();
   if (!listing?.project) return null;
-  const project = await SaleProject.findOne({ business, _id: listing.project }).select("assignedAdvocate").lean();
-  return project?.assignedAdvocate || null;
+  return SaleProject.findOne({ business, _id: listing.project })
+    .select("name assignedAdvocate owner collectionMode salesMode moneyCollectedBy").lean();
+};
+
+const METHOD_LABEL = { advocate_trust: "the advocate's trust account", direct: "the company" };
+
+// A payment taken differently from its project's "money collected by" needs a reason (kept on the
+// payment and in the audit log). Returns { reason } or { error }.
+const collectionOverride = (project, method, rawReason) => {
+  const expected = expectedCollectionMethod(project);
+  if (!expected || method === expected) return { reason: "" };
+  const reason = String(rawReason || "").trim();
+  if (reason.length < 5) {
+    return { error: `${project.name} is set up for buyers to pay ${METHOD_LABEL[expected]}. To record this one as paid to ${METHOD_LABEL[method]}, give a reason` };
+  }
+  return { reason: reason.slice(0, 300) };
 };
 
 // An advocate must belong to this business and be active
@@ -200,10 +214,11 @@ export const createPayment = async (req, res, next) => {
     // cashbook is still validated/stored even for an advocate_trust payment (kept for consistency with the
     // existing field and in case the record is later corrected to "direct") — the accounting service simply
     // ignores it for the debit side while collectionMethod stays "advocate_trust".
-    const [totalPaid, cashbookAcc, paidByChargeType] = await Promise.all([
+    const [totalPaid, cashbookAcc, paidByChargeType, dealProject] = await Promise.all([
       sumPaidForDeal(business, deal._id),
       resolveCashbook(business, req.body.cashbook),
       allocations ? sumPaidByChargeType(business, deal._id) : Promise.resolve(null),
+      resolveListingProject(business, deal.listing),
     ]);
 
     if (allocations) {
@@ -245,7 +260,18 @@ export const createPayment = async (req, res, next) => {
     } else if (req.saleAdvocateId) {
       advocateId = req.saleAdvocateId;
     } else {
-      advocateId = await resolveListingAdvocate(business, deal.listing);
+      advocateId = dealProject?.assignedAdvocate || null;
+    }
+
+    // Collection method: what the caller chose, else what the project says (so mobile/imports follow it too)
+    const expectedMethod = expectedCollectionMethod(dealProject);
+    const collectionMethod = req.body.collectionMethod
+      ? (req.body.collectionMethod === "advocate_trust" ? "advocate_trust" : "direct")
+      : (expectedMethod || "direct");
+    const override = collectionOverride(dealProject, collectionMethod, req.body.collectionOverrideReason);
+    if (override.error) return next(createError(400, override.error));
+    if (collectionMethod === "advocate_trust" && !advocateId) {
+      return next(createError(400, "Pick the advocate who received this payment"));
     }
 
     // A caller that explicitly sends isConfirmed (true OR false) is always respected — mirrors
@@ -268,6 +294,8 @@ export const createPayment = async (req, res, next) => {
     const paymentNumber = await generateSequentialNumber(SalePayment, business, "PMT");
     const payment = await SalePayment.create({
       ...sanitizePaymentBody(req.body),
+      collectionMethod,
+      collectionOverrideReason: override.reason,
       business,
       paymentNumber,
       cashbook: cashbookAcc?._id || null,
@@ -347,7 +375,7 @@ export const createPayment = async (req, res, next) => {
       }
     }
 
-    auditSale(req, business, { action: "payments.create", targetType: "SalePayment", target: payment, label: payment.paymentNumber, message: `Recorded payment ${payment.paymentNumber} · ${auditMoney(payment.amount)}${payment.status === "pending" ? " (awaiting finance confirmation)" : ""}`, metadata: { deal: String(payment.deal), status: payment.status, reference: payment.reference } });
+    auditSale(req, business, { action: "payments.create", targetType: "SalePayment", target: payment, label: payment.paymentNumber, message: `Recorded payment ${payment.paymentNumber} · ${auditMoney(payment.amount)}${payment.status === "pending" ? " (awaiting finance confirmation)" : ""}${override.reason ? ` · paid to ${METHOD_LABEL[collectionMethod]} instead of the project's usual — ${override.reason}` : ""}`, metadata: { deal: String(payment.deal), status: payment.status, reference: payment.reference, collectionMethod, ...(override.reason && { collectionOverrideReason: override.reason }) } });
     const populated = await populatePayment(SalePayment.findById(payment._id)).lean();
     res.status(201).json(populated);
   } catch (err) {
@@ -494,6 +522,13 @@ export const updatePayment = async (req, res, next) => {
     // The debit side depends on collectionMethod (1314 vs cashbook/1311), so a method change needs the
     // same reverse-and-repost as an amount/date/cashbook change even if nothing else moved.
     const collectionMethodChanged = updates.collectionMethod !== undefined && updates.collectionMethod !== (old.collectionMethod || "direct");
+    if (collectionMethodChanged) {
+      const override = collectionOverride(await resolveListingProject(business, old.listing), updates.collectionMethod, rawUpdates.collectionOverrideReason);
+      if (override.error) return next(createError(400, override.error));
+      updates.collectionOverrideReason = override.reason;
+    } else {
+      delete updates.collectionOverrideReason;
+    }
     // A re-split (allocationsChanged) can move money between charge types without changing the total —
     // still needs the same reverse-and-repost as an amount change, since each allocation line posts to
     // its own GL account.

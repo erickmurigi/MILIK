@@ -2,7 +2,7 @@ import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { attachAdvocateScope } from "../middleware/advocateScope.js";
 import { attachAgentScope, blockScopedAgent } from "../middleware/agentScope.js";
-import { getAdvocateTrustBalance } from "../controllers/advocateTrustController.js";
+import { getAdvocateTrustBalance, getAdvocateTrustPosition } from "../controllers/advocateTrustController.js";
 
 const router = express.Router();
 
@@ -15,5 +15,6 @@ router.use(verifyUser, requireCompanyModule("propertySale"), attachAdvocateScope
 const viewPermission = (req, res, next) => requireCompanyPermission(req.saleAdvocateId ? "sale-advocate-remittances" : "sale-advocates", "view", "propertySale")(req, res, next);
 
 router.get("/balance/:advocateId", viewPermission, getAdvocateTrustBalance);
+router.get("/position/:advocateId", viewPermission, getAdvocateTrustPosition);
 
 export default router;

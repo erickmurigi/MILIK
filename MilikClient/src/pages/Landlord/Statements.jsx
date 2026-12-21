@@ -52,6 +52,8 @@ const compactAmount = (value) => {
 // underlying data being correct.
 const getRowPaymentStatus = (row) => {
   if (!row.tenantId || String(row.tenantName || "").toLowerCase() === "vacant") return "vacant";
+  // Moved out, money still on their line: figures shown, but not counted as an occupied unit
+  if (row.formerTenant) return "former";
   const invoicedUtilities = Object.values(row?.utilities || {}).reduce((sum, u) => sum + Number(u?.invoiced || 0), 0);
   const invoiced = Number(row.invoicedRent || 0) + invoicedUtilities + Number(row.invoicedTax || 0);
   if (Math.abs(invoiced) < 0.005) return "nobill";
@@ -71,6 +73,7 @@ const ROW_STATUS = {
   unpaid:  { border: "border-l-[3px] border-l-red-400",     badge: "bg-red-100 text-red-700",       label: "UNPAID", textMuted: false },
   nobill:  { border: "border-l-[3px] border-l-slate-200",   badge: "",                               label: "",       textMuted: false },
   vacant:  { border: "border-l-[3px] border-l-slate-200",   badge: "",                               label: "",       textMuted: true  },
+  former:  { border: "border-l-[3px] border-l-slate-400",   badge: "",                               label: "",       textMuted: false },
 };
 
 
@@ -1179,7 +1182,7 @@ const Statements = () => {
       else if (s === "partial") partialCount++;
       else if (s === "unpaid") unpaidCount++;
       else if (s === "nobill") nobillCount++;
-      else vacantCount++;
+      else if (s === "vacant") vacantCount++;
     });
     return { totalInvoiced, totalCollected, rate, paid: paidCount, partial: partialCount, unpaid: unpaidCount, nobill: nobillCount, vacant: vacantCount, occupied: paidCount + partialCount + unpaidCount + nobillCount };
   }, [draftStatement, totals, statementColumns, preparedRows]);

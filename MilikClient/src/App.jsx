@@ -278,6 +278,7 @@ const PropertySaleDashboard = lazy(() => import("./pages/PropertySale/PropertySa
 const SaleListings          = lazy(() => import("./pages/PropertySale/SaleListings"));
 const SaleProjects          = lazy(() => import("./pages/PropertySale/SaleProjects"));
 const SaleProjectDetail     = lazy(() => import("./pages/PropertySale/SaleProjectDetail"));
+const SaleProjectForm       = lazy(() => import("./pages/PropertySale/SaleProjectForm"));
 const SaleUnits             = lazy(() => import("./pages/PropertySale/SaleUnits"));
 const SaleAvailabilitySearch = lazy(() => import("./pages/PropertySale/SaleAvailabilitySearch"));
 const SaleBuyers            = lazy(() => import("./pages/PropertySale/SaleBuyers"));
@@ -1017,6 +1018,8 @@ function App() {
               <Route path="/sale/dashboard"                    element={<Guard moduleKey="propertySale"><PropertySaleDashboard /></Guard>} />
               <Route path="/sale/listings"                     element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleListings /></Guard>} />
               <Route path="/sale/projects"                     element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleProjects /></Guard>} />
+              <Route path="/sale/projects/new"                 element={<Guard moduleKey="propertySale" resource="sale-listings" action="create"><SaleProjectForm /></Guard>} />
+              <Route path="/sale/projects/:id/edit"            element={<Guard moduleKey="propertySale" resource="sale-listings" action="update"><SaleProjectForm /></Guard>} />
               <Route path="/sale/projects/:id"                 element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleProjectDetail /></Guard>} />
               <Route path="/sale/units"                        element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleUnits /></Guard>} />
               <Route path="/sale/availability"                 element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleAvailabilitySearch /></Guard>} />

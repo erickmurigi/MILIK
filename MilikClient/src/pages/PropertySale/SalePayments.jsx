@@ -28,6 +28,8 @@ import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 import PaymentAllocationFields from "./PaymentAllocationFields";
 import { buildChargeObligations, computeAllocationState, distributeAmount } from "./paymentAllocation";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
+import SalePaymentCollectionFields from "./SalePaymentCollectionFields";
+import { collectionProblem, useCollectionRuleDefault } from "./saleCollectionRule";
 
 const STATUS_BADGE = {
   paid:      "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -79,7 +81,7 @@ const EMPTY_FORM = {
   deal: "", amount: "", paymentType: "installment",
   paymentMethod: "bank_transfer", cashbook: "",
   reference: "", paymentDate: todayISO(), notes: "",
-  collectionMethod: "direct", advocate: "", allocations: [],
+  collectionMethod: "direct", advocate: "", collectionOverrideReason: "", allocations: [],
 };
 
 
@@ -320,6 +322,7 @@ function RecordPaymentModal({ cashbookOptions, hasCashbooks, saving, onClose, on
     staleTime: 0,
   });
   const selectedDeal = form.deal && freshDeal?._id === form.deal ? freshDeal : null;
+  useCollectionRuleDefault(selectedDeal, setForm);
   const hasCharges = (selectedDeal?.additionalCharges ?? []).length > 0;
   const obligations = useMemo(() => {
     const deal = selectedDeal;
@@ -345,6 +348,8 @@ function RecordPaymentModal({ cashbookOptions, hasCashbooks, saving, onClose, on
       toast.error(`Allocations must add up to the payment amount (${fmtKES(form.amount)})`);
       return;
     }
+    const collectionError = collectionProblem(form, selectedDeal?.collectionRule);
+    if (collectionError) return toast.warning(collectionError);
     // The backend treats an ABSENT `allocations` key as "whole amount = purchase price, reject
     // anything beyond the balance" — only send it when there's actually something to split.
     const { allocations: _ignored, ...rest } = form;
@@ -429,35 +434,15 @@ function RecordPaymentModal({ cashbookOptions, hasCashbooks, saving, onClose, on
           </div>
         </div>
 
-        {/* Collection method — was it received directly, or did a conveyancing advocate collect it
-            into their own trust account first? Only shown once Advocates is switched on in Settings. */}
-        {useAdvocates && (
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <AppSelect
-                label="Collected"
-                value={form.collectionMethod}
-                onChange={(v) => setForm((f) => ({ ...f, collectionMethod: v ?? "direct", advocate: v === "advocate_trust" ? f.advocate : "", cashbook: v === "advocate_trust" ? "" : f.cashbook }))}
-                options={[{ value: "direct", label: "Direct to company" }, { value: "advocate_trust", label: "Via advocate trust account" }]}
-                size="sm"
-              />
-            </div>
-            {form.collectionMethod === "advocate_trust" && (
-              <div>
-                <AppSelect
-                  label="Advocate"
-                  required
-                  value={form.advocate}
-                  onChange={(v) => setForm((f) => ({ ...f, advocate: v ?? "" }))}
-                  options={advocateFormOptions}
-                  placeholder="Select advocate…"
-                  size="sm"
-                  searchable
-                />
-              </div>
-            )}
-          </div>
-        )}
+        <SalePaymentCollectionFields
+          form={form}
+          setForm={setForm}
+          rule={selectedDeal?.collectionRule}
+          useAdvocates={useAdvocates}
+          advocateFormOptions={advocateFormOptions}
+          labelClass={labelClass}
+          inputClass={inputClass}
+        />
 
         {/* Cashbook — determines which bank/cash GL account is debited. Hidden when the advocate's
             trust account receives the money directly — the GL debits the trust receivable instead. */}

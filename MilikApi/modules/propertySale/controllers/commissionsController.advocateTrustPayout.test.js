@@ -13,6 +13,7 @@ import SaleProject from "../models/SaleProject.js";
 import SaleBuyer from "../models/SaleBuyer.js";
 import SaleListing from "../models/SaleListing.js";
 import SaleCommission from "../models/SaleCommission.js";
+import SalePayment from "../models/SalePayment.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
 import { propertySaleReconciliations } from "../services/saleReconciliations.js";
 import { createDeal } from "./dealsController.js";
@@ -143,7 +144,8 @@ describe("commission payout via advocate trust — WHT leg present/absent per wh
     const listing = await SaleListing.create({ business, listingNumber: "L-NOADV", title: "Standalone Plot", askingPrice: 1_000_000, unitNumber: "U-NOADV" }); // no project, no assignedAdvocate
     const dealRes = await call(createDeal, { body: { listing: String(listing._id), buyer: String(buyer._id), agent: String(agent._id), agreedPrice: 1_000_000 } });
     const deal = dealRes.payload;
-    await call(createPayment, { body: { deal: String(deal._id), amount: 20_000, paymentType: "installment", collectionMethod: "advocate_trust" } });
+    // New trust payments must name an advocate, so this is an older record made before that rule
+    await SalePayment.create({ business, paymentNumber: "PMT-NOADV", deal: deal._id, amount: 20_000, paymentType: "installment", collectionMethod: "advocate_trust", status: "paid" });
 
     const commission = await SaleCommission.findOne({ business, deal: deal._id }).lean();
     await call(updateCommissionStatus, { params: { id: String(commission._id) }, body: { status: "approved" } });

@@ -48,6 +48,8 @@ import PaymentAllocationFields from "./PaymentAllocationFields";
 import { buildChargeObligations, computeAllocationState, distributeAmount } from "./paymentAllocation";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
+import SalePaymentCollectionFields from "./SalePaymentCollectionFields";
+import { collectionProblem, useCollectionRuleDefault } from "./saleCollectionRule";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -115,7 +117,7 @@ const fmtLabel        = (s) => (s || "").replace(/_/g, " ").replace(/\b\w/g, (c)
 const PAYMENT_TYPE_OPTIONS   = PAYMENT_TYPES.map((t) => ({ value: t, label: fmtLabel(t) }));
 const PAYMENT_METHOD_OPTIONS = PAYMENT_METHODS.map((m) => ({ value: m, label: fmtLabel(m) }));
 const DEAL_STATUS_OPTIONS    = [{ value: "active", label: "Active" }, { value: "closed", label: "Closed" }, { value: "cancelled", label: "Cancelled" }];
-const blankPayForm    = { amount: "", paymentType: "installment", paymentMethod: "bank_transfer", cashbook: "", reference: "", paymentDate: todayISO(), notes: "", collectionMethod: "direct", advocate: "", allocations: [] };
+const blankPayForm    = { amount: "", paymentType: "installment", paymentMethod: "bank_transfer", cashbook: "", reference: "", paymentDate: todayISO(), notes: "", collectionMethod: "direct", advocate: "", collectionOverrideReason: "", allocations: [] };
 
 const dealTableCols = (T, withAdvocate) => [
   { label: `${T.saleDeal} No.`, width: "8%" },
@@ -310,6 +312,8 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
     staleTime: 0,
   });
   const hasCharges = (freshDeal?.additionalCharges ?? deal.additionalCharges ?? []).length > 0;
+  // The project's "Buyers pay to" setting preselects who received this payment
+  useCollectionRuleDefault(freshDeal, setPayForm);
 
   // One row per obligation this deal actually has — purchase price always first, same order a buyer
   // statement will later show. `remaining` only reflects reality once freshDeal has loaded; until
@@ -340,6 +344,8 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
       toast.error(`Allocations (${fmtKES(allocatedTotal)}) must add up to the payment amount (${fmtKES(payForm.amount)})`);
       return;
     }
+    const collectionError = collectionProblem(payForm, freshDeal?.collectionRule);
+    if (collectionError) return toast.warning(collectionError);
     // The backend treats an ABSENT `allocations` key as "the whole amount is the purchase price,
     // reject anything beyond the balance" — an empty array is a different, invalid thing to it
     // (sanitizePaymentAllocations rejects an empty list). So the key must be genuinely omitted, not
@@ -416,24 +422,16 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
             inputClass={inputClass}
           />
         )}
-        {useAdvocates && (
-          <div className="md:col-span-2 grid grid-cols-2 gap-2">
-            <div>
-              <AppSelect
-                label="Collected"
-                value={payForm.collectionMethod}
-                onChange={(v) => setPayForm((f) => ({ ...f, collectionMethod: v ?? "direct", advocate: v === "advocate_trust" ? f.advocate : "", cashbook: v === "advocate_trust" ? "" : f.cashbook }))}
-                options={[{ value: "direct", label: "Direct to company" }, { value: "advocate_trust", label: "Via advocate trust account" }]}
-                size="sm"
-              />
-            </div>
-            {payForm.collectionMethod === "advocate_trust" && (
-              <div>
-                <AppSelect label="Advocate" required value={payForm.advocate} onChange={(v) => setPayForm((f) => ({ ...f, advocate: v ?? "" }))} options={advocateFormOptions} placeholder="Select advocate…" size="sm" searchable />
-              </div>
-            )}
-          </div>
-        )}
+        <SalePaymentCollectionFields
+          form={payForm}
+          setForm={setPayForm}
+          rule={freshDeal?.collectionRule}
+          useAdvocates={useAdvocates}
+          advocateFormOptions={advocateFormOptions}
+          labelClass={labelClass}
+          inputClass={inputClass}
+          className="md:col-span-2 grid grid-cols-2 gap-2"
+        />
         {payForm.collectionMethod === "advocate_trust" && (
           <div className="md:col-span-2 -mt-2">
             <p className="text-[10px] text-slate-500">This money sits in the advocate's trust account until they remit it — record that remittance separately from Trust Remittances once it arrives.</p>
