@@ -9,10 +9,10 @@ import {
   hasSessionTimedOut,
   getLastActivityAt,
   SIGNOUT_BROADCAST_KEY,
+  SESSION_LAST_ACTIVITY_KEY,
   markSessionActivity,
+  notifyServerLogout,
 } from '../utils/sessionTimeout';
-
-const API_BASE = String(import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "");
 
 // Prevents mousemove/scroll from running clearTimeout+setTimeout+localStorage at 60 fps.
 // At most one reset per 10 s — fine even for the shortest (10-minute) tier.
@@ -62,17 +62,6 @@ const useInactivityLogout = () => {
     if (countdownRef.current) { clearInterval(countdownRef.current); countdownRef.current = null; }
   };
 
-  const notifyServerLogout = () => {
-    const token = localStorage.getItem('milik_token');
-    if (!token) return;
-    fetch(`${API_BASE}/auth/logout`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      credentials: 'include',
-      keepalive: true,
-    }).catch(() => {});
-  };
-
   const forceLogout = () => {
     if (logoutStartedRef.current) return;
     // Never log out a public display screen — it runs unattended on a TV.
@@ -117,11 +106,13 @@ const useInactivityLogout = () => {
 
     warningTimerRef.current = setTimeout(() => {
       if (activeElsewhere()) { scheduleInactivityTimer(); return; }
+      // Counted from the real deadline, not ticked down: background tabs slow timers to once a
+      // minute, and a warning raised with under a minute left must not start at 60s.
+      const deadline = lastActivityAt + effectiveTimeoutMs;
+      const tick = () => setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+      tick();
       setWarningVisibleBoth(true);
-      setSecondsLeft(Math.round(INACTIVITY_WARNING_MS / 1000));
-      countdownRef.current = setInterval(() => {
-        setSecondsLeft((s) => (s > 0 ? s - 1 : 0));
-      }, 1000);
+      countdownRef.current = setInterval(tick, 1000);
     }, warningDelayMs);
 
     logoutTimerRef.current = setTimeout(() => {
@@ -196,9 +187,18 @@ const useInactivityLogout = () => {
 
     const activityEvents = ['mousedown', 'keydown', 'scroll', 'touchstart', 'click', 'mousemove'];
 
+    // Activity in another tab: drop this tab's "Still there?" box straight away and restart its clock
+    // from that activity (otherwise the box lingers until this tab's own timer fires).
+    const handleSharedActivity = (event) => {
+      if (event.key !== SESSION_LAST_ACTIVITY_KEY || logoutStartedRef.current) return;
+      hideWarning();
+      scheduleInactivityTimer();
+    };
+
     activityEvents.forEach(event => {
       document.addEventListener(event, resetInactivityTimer, true);
     });
+    window.addEventListener('storage', handleSharedActivity);
     window.addEventListener('focus', validateExistingSession);
     window.addEventListener('pageshow', validateExistingSession);
     document.addEventListener('visibilitychange', validateExistingSession);
@@ -209,6 +209,7 @@ const useInactivityLogout = () => {
       activityEvents.forEach(event => {
         document.removeEventListener(event, resetInactivityTimer, true);
       });
+      window.removeEventListener('storage', handleSharedActivity);
       window.removeEventListener('focus', validateExistingSession);
       window.removeEventListener('pageshow', validateExistingSession);
       document.removeEventListener('visibilitychange', validateExistingSession);

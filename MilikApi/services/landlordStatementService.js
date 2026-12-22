@@ -3695,7 +3695,13 @@ export const generateLandlordStatement = async ({
       incomeRules: accumulator.incomeRules,
     });
     const exitCharge = invoice ? isExitCharge(invoice) : false;
-    const description = charge.description || charge.invoiceNumber || charge.noteNumber || "Tenant charge";
+    // Says whose charge it is (a lease fee line alone doesn't tell the landlord which tenant paid it)
+    // e.g. "LEASE AGREEMENT · BENARD NGA'NGA (425)" — in the wording itself so screen, PDF and Excel all show it
+    const payer = tenantMap.get(String(charge.tenant || ""))?.name;
+    const chargeUnit = unitMap.get(String(charge.unit || ""));
+    const unitLabel = chargeUnit?.unitNumber || chargeUnit?.name;
+    const who = payer ? `${payer}${unitLabel ? ` (${unitLabel})` : ""}` : "";
+    const description = [charge.description || charge.invoiceNumber || charge.noteNumber || "Tenant charge", who].filter(Boolean).join(" · ");
     const row = { date: periodEnd, category: category.toLowerCase(), sourceId: chargeId };
 
     // The company collected it and it is the landlord's: pass it on (or take it back if the payment bounced)

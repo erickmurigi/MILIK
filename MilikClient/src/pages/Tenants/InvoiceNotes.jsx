@@ -32,6 +32,7 @@ import { parseInvoiceNotesExcel, downloadInvoiceNotesTemplate } from "../../util
 import { getTenants } from "../../redux/tenantsRedux";
 import { getChartOfAccounts, getTenantInvoices } from "../../redux/apiCalls";
 import { downloadNotePdf } from "../../redux/apiCalls/tenantInvoices";
+import { getUtilities } from "../../redux/apiCalls/utilities";
 import {
   createTenantInvoiceNote,
   deleteTenantInvoiceNote,
@@ -241,8 +242,11 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
   const currentUser = useSelector(selectCurrentUser);
   const tenants = useSelector(selectAllTenants);
   const companyChargeTypes = useSelector(selectCompanySettings)?.chargeTypes;
+  const companyUtilities = useSelector((state) => state.utility?.utilities);
   useEffect(() => {
-    if (currentCompany?._id) dispatch(fetchCompanySettings(currentCompany._id));
+    if (!currentCompany?._id) return;
+    dispatch(fetchCompanySettings(currentCompany._id));
+    getUtilities(dispatch, currentCompany._id); // cached: no request when already loaded
   }, [currentCompany?._id, dispatch]);
   const { tenantsLoaded } = useEntityCache(currentCompany?._id);
   // Read through a ref: as a useCallback dep, tenantsLoaded flipping true (when the getTenants
@@ -582,7 +586,28 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
         defaultAmount: Number(t.defaultAmount || 0),
         metadata: { billItemKey: `charge:${t.code}`, billItemLabel: t.name, includeInLandlordStatement: false },
       }));
-    const chargePool = isLocked ? [LEASE_FEE_CHARGE_ITEM] : [...STANDALONE_CHARGE_ITEMS, LEASE_FEE_CHARGE_ITEM, ...chargeTypeItems];
+    // Utilities the company has added (Settings → Utilities) sit beside Water/Electricity/Garbage, tagged
+    // the same way (utility:<name>) so the landlord statement files them under their own column
+    const builtInUtilityKeys = new Set(STANDALONE_CHARGE_ITEMS.map((item) => item.metadata.billItemKey));
+    const utilityItems = [];
+    for (const utility of Array.isArray(companyUtilities) ? companyUtilities : []) {
+      const name = String(utility?.name || "").trim();
+      if (!name || utility?.isActive === false) continue;
+      const billItemKey = `utility:${name.toLowerCase().replace(/\s+/g, "_")}`;
+      if (builtInUtilityKeys.has(billItemKey)) continue;
+      builtInUtilityKeys.add(billItemKey);
+      utilityItems.push({
+        key: `utility-${billItemKey}`,
+        label: name,
+        category: "UTILITY_CHARGE",
+        metadata: { billItemKey, billItemLabel: name, utilityType: name, statementUtilityType: name },
+      });
+    }
+    const builtInUtilities = STANDALONE_CHARGE_ITEMS.filter((item) => item.category === "UTILITY_CHARGE");
+    const otherStandalone = STANDALONE_CHARGE_ITEMS.filter((item) => item.category !== "UTILITY_CHARGE");
+    const chargePool = isLocked
+      ? [LEASE_FEE_CHARGE_ITEM]
+      : [...builtInUtilities, ...utilityItems, ...otherStandalone, LEASE_FEE_CHARGE_ITEM, ...chargeTypeItems];
     const otherOptions = chargePool.map((item) => ({
       ...item,
       anchorInvoiceId: "",
@@ -598,7 +623,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
     }));
 
     return [...rentOptions, ...otherOptions];
-  }, [sourceInvoiceOptions, tenantId, selectedTenant, companyChargeTypes]);
+  }, [sourceInvoiceOptions, tenantId, selectedTenant, companyChargeTypes, companyUtilities]);
 
   const filteredDebitInvoiceItemOptions = useMemo(() => {
     const query = String(chargeItemSearch || "").trim().toLowerCase();

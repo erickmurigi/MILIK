@@ -9,7 +9,7 @@ import { refreshCompanySettings } from "./redux/companySettingsRedux";
 import useInactivityLogout from "./hooks/useInactivityLogout";
 import useAppUpdate from "./hooks/useAppUpdate";
 import { clearClientSessionStorage } from "./utils/sessionCleanup";
-import { hasSessionTimedOut, getLastActivityAt, SIGNOUT_BROADCAST_KEY } from "./utils/sessionTimeout";
+import { hasSessionTimedOut, getLastActivityAt, SIGNOUT_BROADCAST_KEY, notifyServerLogout } from "./utils/sessionTimeout";
 import "./App.css";
 import { checkUserModuleAccess, hasCompanyPermission } from "./utils/permissions";
 import { selectCurrentUser, selectCurrentCompany } from "./redux/selectors";
@@ -388,6 +388,9 @@ const isTokenExpired = (token) => {
 // sessionStorage; the last activity time is read before it is cleared.
 const clearExpiredStoredSession = (reason = "expired") => {
   const lastActivityAt = getLastActivityAt();
+  // Idle past the limit while the page wasn't open: the token itself is still valid, so revoke it
+  // on the server too (read before the clear below removes it).
+  if (reason === "inactive") notifyServerLogout();
   clearClientSessionStorage();
   EXTRA_SESSION_KEYS.forEach((key) => {
     try { localStorage.removeItem(key); } catch { /* ignore */ }

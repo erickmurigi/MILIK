@@ -38,6 +38,22 @@ export const markSessionActivity = (timestamp = Date.now()) => {
   }
 };
 
+const API_BASE = String(import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "");
+
+// Tells the server to revoke the token being dropped, so an idle sign-out ends the login for real
+// (not just in this browser). Fire-and-forget: keepalive lets it finish while the page redirects.
+export const notifyServerLogout = () => {
+  let token = null;
+  try { token = localStorage.getItem("milik_token"); } catch { /* storage blocked */ }
+  if (!token) return;
+  fetch(`${API_BASE}/auth/logout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    credentials: "include",
+    keepalive: true,
+  }).catch(() => {});
+};
+
 // `timeoutMs` defaults to the 60-minute tier for any caller that doesn't pass the current route's
 // effective timeout (e.g. a background check with no route context) — never a behavior change for
 // those, only for useInactivityLogout's own route-aware calls.
