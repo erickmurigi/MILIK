@@ -16,3 +16,8 @@ const subscribe = (fn: () => void) => {
 };
 
 export const useAppLocked = () => useSyncExternalStore(subscribe, () => locked);
+
+// When the app was last touched (any screen or modal), for the five-minute idle lock.
+let lastActivityAt = Date.now();
+export const noteActivity = () => { lastActivityAt = Date.now(); };
+export const getLastActivityAt = () => lastActivityAt;

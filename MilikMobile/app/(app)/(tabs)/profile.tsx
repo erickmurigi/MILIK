@@ -1,5 +1,6 @@
 import { ReactNode, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Modal, FlatList, ActivityIndicator, StatusBar, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Pressable, FlatList, ActivityIndicator, StatusBar, ScrollView } from 'react-native';
+import Modal from '../../../components/milik/Modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';

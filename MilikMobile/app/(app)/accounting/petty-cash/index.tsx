@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl, Modal, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import Modal from '../../../../components/milik/Modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';

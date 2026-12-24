@@ -1,7 +1,8 @@
 // Full-screen tenant search used by Collections: matching a payment to a tenant, and choosing who gets
 // an Equity payment link. Searches on the server, since the tenant list can be far bigger than a page.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, TextInput, StyleSheet, FlatList, Pressable, ActivityIndicator, Modal } from 'react-native';
+import { View, Text, TextInput, StyleSheet, FlatList, Pressable, ActivityIndicator} from 'react-native';
+import Modal from '../milik/Modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import api from '../../services/api';

@@ -2,7 +2,8 @@
 // (Equity delivers it by SMS or email) and the payment is receipted to them when Equity reports it paid.
 // Same endpoints and rules as the web's Equity Payment Links page.
 import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, Pressable, ActivityIndicator, RefreshControl, Modal, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, ActivityIndicator, RefreshControl, ScrollView } from 'react-native';
+import Modal from '../milik/Modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSelector } from 'react-redux';

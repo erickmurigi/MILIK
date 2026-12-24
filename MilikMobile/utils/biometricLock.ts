@@ -1,8 +1,21 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { STORAGE_KEYS } from '../constants';
 
-export const isBiometricHardwareReady = async (): Promise<boolean> => {
+// The app lock is always on while signed in (see BiometricGate in app/_layout.tsx). It unlocks with
+// whatever the phone itself uses — fingerprint, face, or the phone's PIN/pattern. A phone with none of
+// those set up can't prove who is holding it, so its only way back in is the Milik password.
+
+/** Whether the phone has any screen lock (fingerprint, face, PIN, pattern) the unlock prompt can use. */
+export const canUnlockWithPhone = async (): Promise<boolean> => {
+  try {
+    const level = await LocalAuthentication.getEnrolledLevelAsync();
+    return level !== LocalAuthentication.SecurityLevel.NONE;
+  } catch {
+    return false;
+  }
+};
+
+/** Whether a fingerprint or face is set up (for the Settings wording only). */
+export const hasBiometrics = async (): Promise<boolean> => {
   try {
     const [hasHardware, isEnrolled] = await Promise.all([
       LocalAuthentication.hasHardwareAsync(),
@@ -14,27 +27,11 @@ export const isBiometricHardwareReady = async (): Promise<boolean> => {
   }
 };
 
-export const isBiometricLockEnabled = async (): Promise<boolean> => {
-  try {
-    return (await AsyncStorage.getItem(STORAGE_KEYS.BIOMETRIC_LOCK_ENABLED)) === 'true';
-  } catch {
-    return false;
-  }
-};
-
-export const setBiometricLockEnabled = async (enabled: boolean): Promise<void> => {
-  try {
-    await AsyncStorage.setItem(STORAGE_KEYS.BIOMETRIC_LOCK_ENABLED, enabled ? 'true' : 'false');
-  } catch {
-    // Best-effort — worst case the toggle doesn't persist and the user retries.
-  }
-};
-
 export const authenticateWithBiometrics = async (): Promise<boolean> => {
   try {
     const result = await LocalAuthentication.authenticateAsync({
       promptMessage: 'Unlock Milik',
-      disableDeviceFallback: false,
+      disableDeviceFallback: false, // the phone's PIN/pattern is offered too
       cancelLabel: 'Cancel',
     });
     return result.success;

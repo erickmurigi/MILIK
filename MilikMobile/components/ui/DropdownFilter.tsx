@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Modal, View, Text, TouchableOpacity, StyleSheet, FlatList, StyleProp, ViewStyle } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, FlatList, StyleProp, ViewStyle } from 'react-native';
+import Modal from '../milik/Modal';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import SheetFoot from './SheetFoot';
 

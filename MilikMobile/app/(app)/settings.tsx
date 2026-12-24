@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Linking, Text } from 'react-native';
+import { ScrollView, StyleSheet, Linking, Text } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSelector } from 'react-redux';
 import api from '../../services/api';
@@ -8,59 +8,26 @@ import { registerForPushNotificationsAsync, notificationsAllowed } from '../../s
 import { apiError } from '../../utils/pmsFormat';
 import { SITE_URL, appVersionLabel } from '../../utils/appInfo';
 import { MenuGroup, MenuRow, theme } from '../../components/milik';
-import {
-  isBiometricHardwareReady,
-  isBiometricLockEnabled,
-  setBiometricLockEnabled,
-  authenticateWithBiometrics,
-} from '../../utils/biometricLock';
+import { canUnlockWithPhone, hasBiometrics } from '../../utils/biometricLock';
 import { milikAlert } from '../../components/milik/dialog';
 
 export default function SettingsScreen() {
   const router  = useRouter();
   const company = useSelector((s: RootState) => s.auth.company);
 
-  const [checking,      setChecking]      = useState(true);
-  const [hardwareReady, setHardwareReady] = useState(false);
-  const [lockEnabled,   setLockEnabled]   = useState(false);
-  const [toggling,      setToggling]      = useState(false);
-  const [testing,       setTesting]       = useState(false);
+  const [lockSub, setLockSub] = useState('Checking this phone…');
+  const [testing, setTesting] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    (async () => {
-      const [ready, enabled] = await Promise.all([isBiometricHardwareReady(), isBiometricLockEnabled()]);
+    Promise.all([canUnlockWithPhone(), hasBiometrics()]).then(([phone, bio]) => {
       if (!alive) return;
-      setHardwareReady(ready);
-      setLockEnabled(ready && enabled);
-      // Lock was on but the phone no longer has a fingerprint/face set up: clear it, so it doesn't
-      // switch itself back on unnoticed the day one is added again.
-      if (enabled && !ready) setBiometricLockEnabled(false);
-      setChecking(false);
-    })();
+      setLockSub(!phone
+        ? 'No screen lock on this phone: Milik asks for your password'
+        : `Unlock with ${bio ? 'fingerprint, face or' : "the phone's"} PIN`);
+    });
     return () => { alive = false; };
   }, []);
-
-  const handleToggle = async (next: boolean) => {
-    if (toggling) return;
-    setToggling(true);
-    try {
-      // Verify both ways: turning it on proves the fingerprint works; turning it off stops someone
-      // holding an unlocked phone from removing the lock.
-      const confirmed = await authenticateWithBiometrics();
-      if (!confirmed) {
-        milikAlert(
-          next ? 'Not turned on' : 'Not turned off',
-          `The fingerprint / Face ID check did not pass, so the lock was left ${next ? 'off' : 'on'}.`,
-        );
-        return;
-      }
-      await setBiometricLockEnabled(next);
-      setLockEnabled(next);
-    } finally {
-      setToggling(false);
-    }
-  };
 
   // Registers this phone again (asking for permission if needed), then asks the server to send a
   // test and report what Expo/Google said, so a broken setup can be pinned down in seconds.
@@ -98,30 +65,13 @@ export default function SettingsScreen() {
     }
   };
 
-  const biometricSub = checking
-    ? 'Checking device support…'
-    : hardwareReady
-      ? 'Ask for Face ID or fingerprint when opening Milik, or after a minute away'
-      : 'No Face ID or fingerprint is set up on this phone';
-
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-      <MenuGroup title="Security">
+      <MenuGroup title="Security" footer="Milik locks when you open it, after a minute away, or after five minutes untouched.">
         <MenuRow
           icon="finger-print-outline"
-          label="Unlock with Face ID / fingerprint"
-          sub={biometricSub}
-          busy={checking || toggling}
-          right={
-            <Switch
-              value={lockEnabled}
-              onValueChange={handleToggle}
-              disabled={!hardwareReady}
-              trackColor={{ false: theme.color.border, true: theme.color.primary }}
-              thumbColor="#fff"
-              accessibilityLabel="Unlock with Face ID or fingerprint"
-            />
-          }
+          label="App lock · always on"
+          sub={lockSub}
         />
       </MenuGroup>
 

@@ -4,15 +4,10 @@ import { store } from '../redux/store';
 import { setCredentials, clearCredentials } from '../redux/slices/authSlice';
 import { setLandlordPortalCredentials, clearLandlordPortalCredentials } from '../redux/slices/landlordPortalAuthSlice';
 import { STORAGE_KEYS as K } from '../constants';
-import { isBiometricHardwareReady, isBiometricLockEnabled } from '../utils/biometricLock';
 import { recallHomeFigures } from './homeFigures';
 
 export type Launch = { locked: boolean };
 
-/** Fingerprint/face removed from the phone since the lock was turned on: the prompt could never succeed
- *  and the user would be stuck on the lock screen, so they are let in (Settings shows it off). */
-export const shouldLock = async (signedIn: boolean): Promise<boolean> =>
-  signedIn && (await isBiometricLockEnabled()) && (await isBiometricHardwareReady());
 
 const parse = (raw?: string | null) => {
   try { return raw ? JSON.parse(raw) : null; } catch { return null; }
@@ -45,5 +40,6 @@ export const openSession = async (): Promise<Launch> => {
     ? setLandlordPortalCredentials({ token: portalToken as string, landlord, company: parse(saved[K.LANDLORD_PORTAL_COMPANY]) })
     : clearLandlordPortalCredentials());
 
-  return { locked: await shouldLock(staff || portal).catch(() => false) };
+  // Anyone signed in starts behind the lock: opening the app must never go straight in.
+  return { locked: staff || portal };
 };

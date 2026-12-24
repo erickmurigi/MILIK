@@ -1,6 +1,7 @@
 // Bottom sheets: a reason prompt (reject / cancel / decline) with the kit's look.
 import { useEffect, useState } from 'react';
-import { View, Text, Modal, Pressable, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
+import { View, Text, Pressable, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
+import Modal from './Modal';
 import { theme } from '../../constants/theme';
 import { Button, ButtonVariant } from './primitives';
 import { TextField } from './forms';

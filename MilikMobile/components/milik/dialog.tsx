@@ -2,7 +2,8 @@
 // "Not saved") — the mobile version of the web's MilikConfirmDialog. Call milikAlert() exactly like
 // React Native's Alert.alert(); <DialogHost /> (mounted once in app/_layout.tsx) draws it.
 import { useSyncExternalStore } from 'react';
-import { Alert, Modal, Pressable, StyleSheet, Text, View, type AlertButton, type AlertOptions } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View, type AlertButton, type AlertOptions } from 'react-native';
+import Modal from './Modal';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { theme } from '../../constants/theme';
 import { Button } from './primitives';

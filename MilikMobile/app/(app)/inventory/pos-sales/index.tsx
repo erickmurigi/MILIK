@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, Pressable, Modal, ScrollView, RefreshControl, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, FlatList, Pressable, ScrollView, RefreshControl, KeyboardAvoidingView, Platform } from 'react-native';
+import Modal from '../../../../components/milik/Modal';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
