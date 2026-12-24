@@ -1,6 +1,6 @@
 import axios from "axios";
 import { clearClientSessionStorage } from "./sessionCleanup";
-import { markSessionActivity } from "./sessionTimeout";
+import { markSessionActivity, hasSessionTimedOut, getEffectiveInactivityTimeoutMs } from "./sessionTimeout";
 import { bumpDataVersion } from "./dataVersion";
 import { clearDirty } from "./unsavedChanges";
 import { restoreAdminSession } from "./viewAsSession";
@@ -73,7 +73,11 @@ adminRequests.interceptors.request.use(
 
     // Extend session on user-initiated requests. Skips GETs (background polls shouldn't
     // keep an abandoned session alive) and the silent token refresh (it fires on page load).
-    if (token && String(config.method || '').toUpperCase() !== 'GET' && !/(^|\/)auth\/refresh(?:\?|$)/.test(String(config.url || ''))) {
+    // Never revives a session already past its limit (e.g. a page sending data as it reopens).
+    if (
+      token && String(config.method || '').toUpperCase() !== 'GET' && !/(^|\/)auth\/refresh(?:\?|$)/.test(String(config.url || ''))
+      && !hasSessionTimedOut(Date.now(), getEffectiveInactivityTimeoutMs(window.location.pathname))
+    ) {
       markSessionActivity();
     }
 

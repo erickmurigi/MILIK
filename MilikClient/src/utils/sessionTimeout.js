@@ -59,5 +59,10 @@ export const notifyServerLogout = () => {
 // those, only for useInactivityLogout's own route-aware calls.
 export const hasSessionTimedOut = (timestamp = Date.now(), timeoutMs = INACTIVITY_TIMEOUT_MS) => {
   const lastActivityAt = getLastActivityAt();
-  return Boolean(lastActivityAt && timestamp - lastActivityAt >= timeoutMs);
+  // Signed in but no last-activity time: every sign-in writes one, so it is missing only because an
+  // idle session was being cleared (e.g. a phone browser reloading a tab it put to sleep hours ago,
+  // where the saved login came back but the time did not). Counting that as fresh restarted the
+  // clock and kept the person signed in for good.
+  if (!lastActivityAt) return true;
+  return timestamp - lastActivityAt >= timeoutMs;
 };

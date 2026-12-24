@@ -9,7 +9,7 @@ import { refreshCompanySettings } from "./redux/companySettingsRedux";
 import useInactivityLogout from "./hooks/useInactivityLogout";
 import useAppUpdate from "./hooks/useAppUpdate";
 import { clearClientSessionStorage } from "./utils/sessionCleanup";
-import { hasSessionTimedOut, getLastActivityAt, SIGNOUT_BROADCAST_KEY, notifyServerLogout } from "./utils/sessionTimeout";
+import { hasSessionTimedOut, getLastActivityAt, getEffectiveInactivityTimeoutMs, SIGNOUT_BROADCAST_KEY, notifyServerLogout } from "./utils/sessionTimeout";
 import "./App.css";
 import { checkUserModuleAccess, hasCompanyPermission } from "./utils/permissions";
 import { selectCurrentUser, selectCurrentCompany } from "./redux/selectors";
@@ -405,7 +405,8 @@ const getStoredAuthSession = () => {
   if (!token) return { token: null, user: null };
 
   const user = getStoredUser();
-  if (hasSessionTimedOut()) {
+  // Same limit as the page being opened (10 min, 60 on Car Wash), not always the longer one.
+  if (hasSessionTimedOut(Date.now(), getEffectiveInactivityTimeoutMs(window.location.pathname))) {
     clearExpiredStoredSession("inactive");
     return { token: null, user: null };
   }
