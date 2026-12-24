@@ -22,7 +22,7 @@ import { exportAfterFetch, fetchAllPages, money, printAfterFetch } from "./saleP
 import { useTabState } from "../../hooks/useTabState";
 import SaleProjectPanel from "./SaleProjectPanel";
 import SaleProjectProgressBar from "./SaleProjectProgressBar";
-import { PROJECT_STATUS_MAP, DEPOSIT_ONLY_BADGE_CLASS, errorMessage, fmtPct } from "./SaleProjectShared";
+import { PROJECT_STATUS_MAP, DEPOSIT_ONLY_BADGE_CLASS, errorMessage, fmtPct, useProjectInvalidate } from "./SaleProjectShared";
 
 // Import preview: the first rows of the file, before anything is saved
 const PROJECT_IMPORT_PREVIEW = [
@@ -186,14 +186,7 @@ const SaleProjects = () => {
   // The panel shows the row from the current page, so it always reflects fresh data (photos, counts) after a refetch
   const selected = useMemo(() => projects.find((p) => p._id === selectedId) ?? null, [projects, selectedId]);
 
-  const invalidate = useCallback(() => Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["sale-projects", biz] }),
-    queryClient.invalidateQueries({ queryKey: ["sale-project", biz] }),
-    queryClient.invalidateQueries({ queryKey: ["sale-project-units", biz] }),
-    queryClient.invalidateQueries({ queryKey: ["sale-listings", biz] }),
-    queryClient.invalidateQueries({ queryKey: ["sale-listings-ref", biz] }),
-    queryClient.invalidateQueries({ queryKey: ["sale-dashboard"] }),
-  ]), [queryClient, biz]);
+  const invalidate = useProjectInvalidate(biz);
 
   const handleRowClick = useCallback((row) => setSelectedId((prev) => (prev === row._id ? null : row._id)), []);
   const isRowSelected = useCallback((row) => selectedId === row._id, [selectedId]);

@@ -48,15 +48,20 @@ export const commissionOutstanding = (c) =>
 
 export const fmtPct = (n) => (n == null || !Number.isFinite(Number(n)) ? "—" : `${Number(n).toFixed(1).replace(/\.0$/, "")}%`);
 
-// Refreshes everything a project change can touch
+// Refreshes everything a project change can touch. Without an id (the Projects list) every project's
+// detail/units are refreshed. Includes the project pickers on other pages (Leads, Units, Owner
+// Statements, Availability, report filters) so a new or renamed project shows there at once.
 export const useProjectInvalidate = (biz, id) => {
   const queryClient = useQueryClient();
   return useCallback(() => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["sale-projects", biz] }),
-    id ? queryClient.invalidateQueries({ queryKey: ["sale-project", biz, id] }) : null,
-    id ? queryClient.invalidateQueries({ queryKey: ["sale-project-units", biz, id] }) : null,
+    queryClient.invalidateQueries({ queryKey: id ? ["sale-project", biz, id] : ["sale-project", biz] }),
+    queryClient.invalidateQueries({ queryKey: id ? ["sale-project-units", biz, id] : ["sale-project-units", biz] }),
     queryClient.invalidateQueries({ queryKey: ["sale-listings", biz] }),
     queryClient.invalidateQueries({ queryKey: ["sale-listings-ref", biz] }),
+    queryClient.invalidateQueries({ queryKey: ["sale-projects-ref", biz] }),
+    queryClient.invalidateQueries({ queryKey: ["sale-report-projects", biz] }),
+    queryClient.invalidateQueries({ queryKey: ["sale-rep-projects", biz] }),
     queryClient.invalidateQueries({ queryKey: ["sale-dashboard"] }),
   ]), [queryClient, biz, id]);
 };

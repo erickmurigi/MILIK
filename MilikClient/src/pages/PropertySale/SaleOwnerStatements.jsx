@@ -111,7 +111,7 @@ const SaleOwnerStatements = () => {
   }, [location.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: projectsData } = useQuery({
-    queryKey: ["sale-projects-ref", biz],
+    queryKey: ["sale-projects-ref", biz, "all"],
     queryFn: () => saleApi.listProjects({ business: biz, limit: 200 }),
     enabled: !!biz,
     staleTime: 5 * 60_000,

@@ -75,8 +75,10 @@ salePaymentSchema.index({ business: 1, paymentNumber: 1 }, { unique: true });
 salePaymentSchema.index({ business: 1, deal: 1, createdAt: -1 });
 salePaymentSchema.index({ business: 1, deal: 1, status: 1 });
 salePaymentSchema.index({ business: 1, paymentDate: -1 });
-// totalCollected aggregate ({business, status:"paid"}) and status-filtered date sorts
-salePaymentSchema.index({ business: 1, status: 1, paymentDate: -1 });
+// totalCollected aggregate ({business, status:"paid"}) and status-filtered date sorts. `amount` on the
+// end lets the payments-page total be summed from the index alone, without opening every payment.
+// (Supersedes business_1_status_1_paymentDate_-1, which can be dropped once this one is built.)
+salePaymentSchema.index({ business: 1, status: 1, paymentDate: -1, amount: 1 });
 salePaymentSchema.index({ business: 1, buyer: 1 });
 salePaymentSchema.index({ business: 1, deal: 1, paymentType: 1, status: 1 });
 salePaymentSchema.index({ business: 1, paymentType: 1 });

@@ -426,7 +426,7 @@ export default function SaleLeads() {
   const UNIT_TYPE_OPTIONS = useMemo(() => settingPropertyTypes.map((s) => ({ value: s.name, label: s.name })), [settingPropertyTypes]);
 
   const { data: projectsData } = useQuery({
-    queryKey: ["sale-projects-ref", biz],
+    queryKey: ["sale-projects-ref", biz, "active"],
     queryFn:  () => saleApi.listProjects({ business: biz, status: "active", limit: 200 }),
     enabled:  !!biz && Boolean(saleSettings?.useProjects),
     staleTime: 5 * 60_000,
