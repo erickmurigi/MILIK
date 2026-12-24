@@ -486,7 +486,6 @@ const SaleListings = () => {
         {selected && (
           <SaleListingPanel
             row={selected}
-            detailsTitle="Property Details"
             detailRows={[
               ["Type", String(selected.propertyType || "").replace(/_/g, " ")],
               ...(usesProjects ? [["Block", selected.block || null], ["Floor", selected.floor || null]] : []),

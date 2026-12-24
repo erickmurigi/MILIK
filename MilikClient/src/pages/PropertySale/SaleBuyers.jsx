@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
-import { FaBan, FaCheck, FaEdit, FaEnvelope, FaEye, FaFileAlt, FaFileImport, FaHandshake, FaHistory, FaMoneyBillWave, FaPlus, FaPrint, FaRedoAlt, FaSms, FaTimes, FaTrash } from "react-icons/fa";
+import { FaBan, FaCheck, FaEdit, FaEnvelope, FaEye, FaFileAlt, FaFileImport, FaPlus, FaPrint, FaRedoAlt, FaSms, FaTimes, FaTrash } from "react-icons/fa";
 import ImportModal from "../../components/Modals/ImportModal";
 import CwSmsModal from "../CarWash/CwSmsModal";
 import SaleEmailModal from "./SaleEmailModal";
@@ -10,7 +10,9 @@ import { printDocument } from "../../utils/printKit";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
 import PaginationBar from "../../components/PaginationBar";
-import { saleApi } from "../../services/propertySaleApi";
+import { saleApi, fmtKES } from "../../services/propertySaleApi";
+import { PanelButton, PanelFooter, PanelProgress, PanelStats, SalePanel } from "./SaleDealPanelShared";
+import { pickPanelTab } from "./salePanelTabs";
 import { fmtDate } from "../../utils/dates";
 import { useConfirm } from "../../context/ConfirmContext";
 import { saveWithDuplicateCheck } from "./saveWithDuplicateCheck";
@@ -63,7 +65,6 @@ const agentName = (row) => row?.assignedAgent?.fullName || "";
 // "walk_in" -> "Walk In" (matches the placeholder catalog's examples)
 const humanize = (v) => String(v ?? "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
-const fmtKES = (n) => Number(n || 0).toLocaleString("en-KE", { minimumFractionDigits: 0 });
 
 const KYC_FILTER_OPTIONS    = KYC_STATUSES.map((s) => ({ value: s, label: s.charAt(0).toUpperCase() + s.slice(1) }));
 const SOURCE_FILTER_OPTIONS = SOURCES.map((s) => ({ value: s, label: s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) }));
@@ -741,50 +742,53 @@ const SaleBuyers = () => {
           <div className="absolute inset-0 z-[5]" onClick={() => setSelected(null)} />
         )}
 
-        {/* Buyer Detail Panel */}
-        {selected && (
-          <div className="absolute right-0 top-0 bottom-0 w-full sm:w-[380px] flex flex-col bg-white border-l border-slate-200 shadow-xl z-10 overflow-hidden">
-            {/* Header */}
-            <div className="flex-shrink-0 bg-[#0B3B2E] px-4 py-3 text-white">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[10px] font-black uppercase tracking-wider text-white/60">{selected.buyerNumber}</div>
-                  <div className="mt-0.5 text-sm font-black leading-tight">{selected.fullName}</div>
-                  {selected.phone && <div className="text-[10px] text-white/60 mt-0.5">{selected.phone}{selected.email ? ` · ${selected.email}` : ""}</div>}
-                </div>
-                <button type="button" onClick={() => setSelected(null)} className="flex-shrink-0 p-1 text-white/70 hover:bg-white/10"><FaTimes size={12} /></button>
-              </div>
-              <div className="mt-2 flex items-center gap-2">
-                <span className={`border px-1.5 py-0.5 text-[9px] font-black uppercase ${kycBadge(selected.kycStatus)}`}>{selected.kycStatus}</span>
-                <span className="text-[10px] text-white/50">{buyerDeals.length} {(buyerDeals.length === 1 ? T.saleDeal : T.saleDeals).toLowerCase()} · {buyerOffers.length} {(buyerOffers.length === 1 ? T.saleOffer : T.saleOffers).toLowerCase()}</span>
-              </div>
-            </div>
-
-            {/* Tab nav */}
-            <div className="flex-shrink-0 flex border-b border-slate-200 bg-slate-50 overflow-x-auto">
-              {[
-                { id: "profile",    label: "Profile / KYC" },
-                { id: "offers",     label: `${T.saleOffers} (${buyerOffers.length})` },
-                { id: "deals",      label: `${T.saleDeals} (${buyerDeals.length})` },
-                { id: "payments",   label: buyerPaymentsData ? `Payments (${buyerPayments.length})` : "Payments" },
-                { id: "activities", label: buyerActivitiesData ? `Log (${buyerActivities.length})` : "Log" },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setPanelTab(t.id)}
-                  className={`flex-shrink-0 px-3 py-2 text-[10px] font-black uppercase tracking-wide whitespace-nowrap border-b-2 transition-colors ${panelTab === t.id ? "border-[#0B3B2E] text-[#0B3B2E] bg-white" : "border-transparent text-slate-400 hover:text-slate-700"}`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Scrollable body */}
-            <div className="flex-1 min-h-0 overflow-y-auto">
+        {/* Buyer Detail Panel — shared SalePanel layout: money across their deals pinned, tabs below. */}
+        {selected && (() => {
+          const liveDeals = buyerDeals.filter((d) => d.status !== "cancelled");
+          const dealsValue = liveDeals.reduce((s, d) => s + Number(d.agreedPrice || 0), 0);
+          const dealsPaid = liveDeals.reduce((s, d) => s + Number(d.totalPaid || 0), 0);
+          const dealsBalance = liveDeals.reduce((s, d) => s + Number(d.balance ?? (Number(d.agreedPrice || 0) - Number(d.totalPaid || 0))), 0);
+          const tabs = [
+            { key: "profile",    label: "Profile / KYC" },
+            { key: "offers",     label: T.saleOffers, count: buyerOffers.length },
+            { key: "deals",      label: T.saleDeals, count: buyerDeals.length },
+            { key: "payments",   label: "Payments", count: buyerPaymentsData ? buyerPayments.length : 0 },
+            { key: "activities", label: "Log", count: buyerActivitiesData ? buyerActivities.length : 0 },
+          ];
+          const activeTab = pickPanelTab(tabs, panelTab);
+          return (
+          <SalePanel
+            code={selected.buyerNumber}
+            badges={<span className={`border px-1.5 py-0.5 text-[9px] font-black uppercase ${kycBadge(selected.kycStatus)}`}>{selected.kycStatus}</span>}
+            title={selected.fullName}
+            subtitle={[selected.phone, selected.email].filter(Boolean).join(" · ")}
+            onClose={() => setSelected(null)}
+            summary={liveDeals.length > 0 ? (
+              <PanelStats items={[
+                { label: liveDeals.length === 1 ? T.saleDeal : T.saleDeals, value: fmtKES(dealsValue) },
+                { label: "Paid", value: fmtKES(dealsPaid), cls: "text-emerald-700" },
+                { label: "Balance", value: fmtKES(dealsBalance), cls: dealsBalance > 0 ? "text-rose-700" : "text-emerald-700" },
+              ]}>
+                <PanelProgress label="Collected" pct={dealsValue > 0 ? Math.min(100, Math.round((dealsPaid / dealsValue) * 100)) : 0} />
+              </PanelStats>
+            ) : null}
+            tabs={tabs}
+            activeTab={activeTab}
+            onTabChange={setPanelTab}
+            footer={
+              <PanelFooter
+                left={<PanelButton tone="brand" icon={FaEdit} label="Edit Profile" onClick={() => openEdit(selected)} />}
+                right={<>
+                  <PanelButton icon={FaPrint} label="Print" onClick={() => printBuyer(selected)} />
+                  {selected.phone && <PanelButton tone="sms" icon={FaSms} title={`SMS ${T.saleBuyer}`} onClick={() => setSmsTarget(selected)} />}
+                  {selected.email && <PanelButton tone="email" icon={FaEnvelope} title={`Email ${T.saleBuyer}`} onClick={() => setEmailTarget(selected)} />}
+                </>}
+              />
+            }
+          >
 
               {/* ── Profile / KYC tab ── */}
-              {panelTab === "profile" && (
+              {activeTab === "profile" && (
                 <>
                   <div className="border-b border-slate-100 px-4 py-3">
                     <div className="mb-2 text-[9px] font-black uppercase tracking-widest text-slate-400">Contact Details</div>
@@ -840,7 +844,7 @@ const SaleBuyers = () => {
               )}
 
               {/* ── Offers tab ── */}
-              {panelTab === "offers" && (
+              {activeTab === "offers" && (
                 <div className="px-4 py-3">
                   {buyerOffers.length === 0 ? (
                     <div className="py-8 text-center text-xs text-slate-400">No {T.saleOffers.toLowerCase()} found for this {T.saleBuyer.toLowerCase()}.</div>
@@ -861,7 +865,7 @@ const SaleBuyers = () => {
                             }`}>{o.status}</span>
                           </div>
                           <div className="mt-1.5 flex items-center gap-3 text-[11px] text-slate-500">
-                            <span>KES {fmtKES(o.offerAmount)}</span>
+                            <span>{fmtKES(o.offerAmount)}</span>
                             <span>{fmtDate(o.offerDate)}</span>
                           </div>
                         </div>
@@ -872,7 +876,7 @@ const SaleBuyers = () => {
               )}
 
               {/* ── Deals tab ── */}
-              {panelTab === "deals" && (
+              {activeTab === "deals" && (
                 <div className="px-4 py-3">
                   {buyerDeals.length === 0 ? (
                     <div className="py-8 text-center text-xs text-slate-400">No {T.saleDeals.toLowerCase()} found for this {T.saleBuyer.toLowerCase()}.</div>
@@ -894,11 +898,11 @@ const SaleBuyers = () => {
                               }`}>{d.status}</span>
                             </div>
                             <div className="mt-1.5 text-[11px] text-slate-500">
-                              <span>KES {fmtKES(d.agreedPrice)}</span>
+                              <span>{fmtKES(d.agreedPrice)}</span>
                               <span className="mx-2 text-slate-300">·</span>
-                              <span className="text-slate-700 font-semibold">Paid: KES {fmtKES(d.totalPaid)}</span>
+                              <span className="text-slate-700 font-semibold">Paid: {fmtKES(d.totalPaid)}</span>
                               <span className="mx-2 text-slate-300">·</span>
-                              <span>Bal: KES {fmtKES(d.balance)}</span>
+                              <span>Bal: {fmtKES(d.balance)}</span>
                             </div>
                             <div className="mt-1.5">
                               <div className="flex items-center gap-1.5">
@@ -918,7 +922,7 @@ const SaleBuyers = () => {
               )}
 
               {/* ── Payments tab ── */}
-              {panelTab === "payments" && (
+              {activeTab === "payments" && (
                 <div className="px-4 py-3">
                   {buyerPayments.length === 0 ? (
                     <div className="py-8 text-center text-xs text-slate-400">No payments found for this {T.saleBuyer.toLowerCase()}.</div>
@@ -926,7 +930,7 @@ const SaleBuyers = () => {
                     <>
                       <div className="mb-2 flex items-baseline justify-between">
                         <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">{buyerPayments.length} payment{buyerPayments.length !== 1 ? "s" : ""}</span>
-                        <span className="text-xs font-black text-[#0B3B2E]">Total: KES {fmtKES(buyerPayments.filter(p => p.status === "paid").reduce((s, p) => s + p.amount, 0))}</span>
+                        <span className="text-xs font-black text-[#0B3B2E]">Total: {fmtKES(buyerPayments.filter(p => p.status === "paid").reduce((s, p) => s + p.amount, 0))}</span>
                       </div>
                       <div className="space-y-1.5">
                         {buyerPayments.map((p) => (
@@ -940,7 +944,7 @@ const SaleBuyers = () => {
                               <div className="text-[10px] text-slate-400">{fmtDate(p.paymentDate)} · {p.deal?.dealNumber || "—"}</div>
                             </div>
                             <div className="flex-shrink-0 text-right">
-                              <div className="text-xs font-black text-slate-900">KES {fmtKES(p.amount)}</div>
+                              <div className="text-xs font-black text-slate-900">{fmtKES(p.amount)}</div>
                               {p.reference && <div className="text-[10px] text-slate-400">Ref: {p.reference}</div>}
                             </div>
                           </div>
@@ -952,7 +956,7 @@ const SaleBuyers = () => {
               )}
 
               {/* ── Activities tab ── */}
-              {panelTab === "activities" && (
+              {activeTab === "activities" && (
                 <div className="px-4 py-3">
                   {buyerActivities.length === 0 ? (
                     <div className="py-8 text-center text-xs text-slate-400">No activity log for this {T.saleBuyer.toLowerCase()}.</div>
@@ -984,35 +988,9 @@ const SaleBuyers = () => {
                 </div>
               )}
 
-            </div>
-
-            {/* Panel footer */}
-            <div className="flex-shrink-0 flex items-center justify-between gap-1 border-t border-slate-200 bg-slate-50 px-3 py-2">
-              <div className="flex items-center gap-1">
-                <button type="button" onClick={() => printBuyer(selected)}
-                  className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                  <FaPrint size={9} /> Print
-                </button>
-                {selected.phone && (
-                  <button type="button" onClick={() => setSmsTarget(selected)}
-                    className="inline-flex items-center gap-1 border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-700 hover:bg-teal-100">
-                    <FaSms size={9} /> SMS
-                  </button>
-                )}
-                {selected.email && (
-                  <button type="button" onClick={() => setEmailTarget(selected)}
-                    className="inline-flex items-center gap-1 border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100">
-                    <FaEnvelope size={9} /> Email
-                  </button>
-                )}
-              </div>
-              <button type="button" onClick={() => openEdit(selected)}
-                className="inline-flex items-center gap-1 bg-[#0B3B2E] px-3 py-1 text-[11px] font-black text-white hover:bg-[#0A3127]">
-                <FaEdit size={9} /> Edit Profile
-              </button>
-            </div>
-          </div>
-        )}
+          </SalePanel>
+          );
+        })()}
       </div>
 
       {/* SMS Modal */}

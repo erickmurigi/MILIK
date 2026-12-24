@@ -8,28 +8,30 @@
  *  items     – [{ key, label, icon, onClick, disabled, reason, danger }]
  *  width     – menu width in px (default 224)
  *  align     – "right" (default) | "left": which edge of the trigger the menu lines up with
+ *  direction – "down" (default) | "up": open above the trigger (for buttons at the bottom of a panel)
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-export default function PortalMenu({ trigger, items = [], width = 224, align = "right" }) {
+export default function PortalMenu({ trigger, items = [], width = 224, align = "right", direction = "down" }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const btnRef = useRef(null);
   const menuRef = useRef(null);
 
   const close = useCallback(() => setOpen(false), []);
-  const toggle = useCallback(() => setOpen((v) => !v), []);
-
-  useLayoutEffect(() => {
-    if (!open || !btnRef.current) return;
-    const r = btnRef.current.getBoundingClientRect();
-    const left = align === "right" ? r.right - width : r.left;
-    setPos({
-      top: r.bottom + 4,
-      left: Math.max(8, Math.min(left, window.innerWidth - width - 8)),
-    });
-  }, [open, width, align]);
+  // Measure the trigger as the menu opens (it closes on scroll/resize, so the spot can't go stale).
+  const toggle = useCallback(() => {
+    if (!open && btnRef.current) {
+      const r = btnRef.current.getBoundingClientRect();
+      const left = align === "right" ? r.right - width : r.left;
+      setPos({
+        ...(direction === "up" ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
+        left: Math.max(8, Math.min(left, window.innerWidth - width - 8)),
+      });
+    }
+    setOpen((v) => !v);
+  }, [open, width, align, direction]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -57,7 +59,7 @@ export default function PortalMenu({ trigger, items = [], width = 224, align = "
         <div
           ref={menuRef}
           role="menu"
-          style={{ position: "fixed", top: pos.top, left: pos.left, width }}
+          style={{ position: "fixed", top: pos.top, bottom: pos.bottom, left: pos.left, width }}
           className="z-[1000] border border-slate-200 bg-white py-1 shadow-lg"
         >
           {items.map((item) => (

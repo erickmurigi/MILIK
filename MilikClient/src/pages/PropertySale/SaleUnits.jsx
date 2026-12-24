@@ -481,7 +481,6 @@ const SaleUnits = () => {
         {selected && (
           <SaleListingPanel
             row={selected}
-            detailsTitle={`${T.saleUnit} Details`}
             detailRows={[
               [`${T.saleUnit} No.`, selected.unitNumber],
               [T.saleProject, selected.project?._id ? (

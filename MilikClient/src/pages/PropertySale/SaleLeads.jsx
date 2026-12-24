@@ -11,6 +11,8 @@ import { toast } from "react-toastify";
 import PropertySaleShell from "./PropertySaleShell";
 import PaginationBar from "../../components/PaginationBar";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
+import { PanelButton, PanelFacts, PanelFooter, PanelNote, PanelSectionHeader, SalePanel } from "./SaleDealPanelShared";
+import { pickPanelTab } from "./salePanelTabs";
 import SaleImportButton from "./SaleImportButton";
 import { useConfirm } from "../../context/ConfirmContext";
 import { saveWithDuplicateCheck } from "./saveWithDuplicateCheck";
@@ -380,6 +382,7 @@ export default function SaleLeads() {
   const pipelineBtnRef = useRef(null);
 
   const [selected,     setSelected]   = useTabState("/sale/crm/leads:selected", null);
+  const [leadPanelTab, setLeadPanelTab] = useTabState("/sale/crm/leads:panelTab", "details");
   const [actModal,     setActModal]   = useState(null);   // { editing, initial } while the activity form is open
   const [savingAct,    setSavingAct]  = useState(false);
 
@@ -936,119 +939,103 @@ export default function SaleLeads() {
           <div className="absolute inset-0 z-[5]" onClick={() => setSelected(null)} />
         )}
 
-        {/* ── Lead Detail Panel ─────────────────────────────────────────────── */}
-        {selected && (
-          <div className="absolute right-0 top-0 bottom-0 w-full sm:w-[352px] bg-white border-l border-slate-200 shadow-xl flex flex-col overflow-hidden z-10">
-            {/* Panel header */}
-            <div className="flex flex-shrink-0 items-start justify-between gap-2 border-b border-slate-200 bg-[#0B3B2E] px-4 py-3 text-white">
-              <div className="min-w-0">
-                <div className="font-extrabold text-sm leading-tight truncate">{panelLead.fullName}</div>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${STATUS_COLORS[panelLead.status] || "border-white/30 text-white"}`}>
-                    {(panelLead.status || "").replace(/_/g, " ")}
-                  </span>
-                  <span className="text-[10px] font-mono text-white/60">{panelLead.leadNumber}</span>
-                </div>
+        {/* ── Lead Detail Panel — shared SalePanel layout: Details / Listings / Activity tabs. ── */}
+        {selected && (() => {
+          const overdue = panelLead.nextFollowUpDate && isOld(panelLead.nextFollowUpDate, panelLead.status);
+          const open = panelLead.status !== "converted" && panelLead.status !== "lost";
+          const tabs = [
+            { key: "details",  label: "Details" },
+            { key: "listings", label: T.saleListings, count: interestedListings.length },
+            { key: "activity", label: "Activity", count: leadActs.length },
+          ];
+          const activeTab = pickPanelTab(tabs, leadPanelTab);
+          return (
+          <SalePanel
+            code={panelLead.leadNumber}
+            badges={
+              <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${STATUS_COLORS[panelLead.status] || "border-white/30 text-white"}`}>
+                {(panelLead.status || "").replace(/_/g, " ")}
+              </span>
+            }
+            title={panelLead.fullName}
+            subtitle={[panelLead.phone, panelLead.email].filter(Boolean).join(" · ")}
+            onClose={() => setSelected(null)}
+            alert={overdue ? (
+              <div className="flex flex-shrink-0 items-center gap-1.5 border-b border-rose-200 border-l-[3px] border-l-rose-500 bg-rose-50 px-4 py-1.5 text-[10px] font-bold text-rose-700">
+                <FaCalendarAlt size={9} /> Follow-up overdue since {fmt(panelLead.nextFollowUpDate)}
               </div>
-              <button onClick={() => setSelected(null)} className="flex-shrink-0 p-1 text-white/70 hover:bg-white/10 hover:text-white">
-                <FaTimes size={13} />
-              </button>
-            </div>
-
-            {/* Info */}
-            <div className="flex-shrink-0 border-b border-slate-100 px-4 py-3 space-y-1.5 text-xs">
-              {panelLead.phone && <div className="flex items-center gap-2 text-slate-600"><FaPhone size={9} className="text-slate-400 flex-shrink-0" />{panelLead.phone}</div>}
-              {panelLead.email && <div className="flex items-center gap-2 text-slate-500"><FaEnvelope size={9} className="text-slate-400 flex-shrink-0" />{panelLead.email}</div>}
-              {panelLead.assignedAgent && <div className="text-slate-500">{T.saleAgent}: <span className="font-semibold text-slate-700">{panelLead.assignedAgent?.fullName || panelLead.assignedAgent}</span></div>}
-              {(panelLead.budgetMin || panelLead.budgetMax) && (
-                <div className="text-slate-500">Budget: <span className="font-semibold text-slate-700">{panelLead.budgetMin ? fmtKES(panelLead.budgetMin) : "?"} – {panelLead.budgetMax ? fmtKES(panelLead.budgetMax) : "?"}</span></div>
-              )}
-              {panelLead.customerType && <div className="text-slate-500">Customer Type: <span className="font-semibold text-slate-700">{panelLead.customerType}</span></div>}
-              {panelLead.nationality && <div className="text-slate-500">Nationality: <span className="font-semibold text-slate-700">{panelLead.nationality}</span></div>}
-              {panelLead.preferredUnitType && <div className="text-slate-500">Preferred Unit Type: <span className="font-semibold text-slate-700">{panelLead.preferredUnitType}</span></div>}
-              {panelLead.interestedProject && <div className="text-slate-500">Interested Project: <span className="font-semibold text-slate-700">{panelLead.interestedProject?.name || panelLead.interestedProject}</span></div>}
-              {panelLead.purchaseRequirements && <div className="text-slate-500">Requirements: <span className="font-semibold text-slate-700">{panelLead.purchaseRequirements}</span></div>}
-              {panelLead.nextFollowUpDate && (
-                <div className={`flex items-center gap-1 ${isOld(panelLead.nextFollowUpDate, panelLead.status) ? "text-rose-600 font-semibold" : "text-slate-500"}`}>
-                  <FaCalendarAlt size={9} />Next follow-up: {fmt(panelLead.nextFollowUpDate)}{isOld(panelLead.nextFollowUpDate, panelLead.status) ? " — overdue!" : ""}
-                </div>
-              )}
-              {panelLead.lastContactDate && <div className="text-slate-400">Last contact: {fmt(panelLead.lastContactDate)}</div>}
-              {panelLead.notes && <div className="italic text-slate-500">{panelLead.notes}</div>}
-              {panelLead.lostReason && <div className="text-rose-500">Lost: {panelLead.lostReason}</div>}
-            </div>
-
-            {/* Interested Listings */}
-            <div className="flex-shrink-0 border-b border-slate-100 px-4 py-3">
-              <div className="mb-2 text-[9px] font-black uppercase tracking-widest text-slate-400">Interested {T.saleListings}</div>
-              {interestedListings.length > 0 ? (
-                <div className="mb-2 space-y-1">
-                  {interestedListings.map((l) => (
-                    <div key={l._id} className="flex items-center gap-2 border border-slate-200 bg-[#F1F6F3] px-2.5 py-1.5">
-                      <span className="flex-1 min-w-0 truncate text-xs text-slate-800">{l.listingNumber} — {l.title}</span>
-                      <button type="button" onClick={() => handleToggleListing(l._id, false)} className="flex-shrink-0 p-0.5 text-rose-400 hover:text-rose-600">
-                        <FaTimes size={9} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="mb-2 text-[11px] text-slate-400">No {T.saleListings.toLowerCase()} linked yet.</div>
-              )}
-              <SaleRecordPicker
-                kind="listing"
-                value=""
-                onChange={(v) => { if (v) handleToggleListing(v, true); }}
-                exclude={interestedIds}
-                placeholder={`+ Link ${T.saleListing.toLowerCase()}…`}
-                searchable
-                size="sm"
+            ) : null}
+            tabs={tabs}
+            activeTab={activeTab}
+            onTabChange={setLeadPanelTab}
+            footer={
+              <PanelFooter
+                left={<>
+                  {open && <PanelButton tone="success" icon={FaExchangeAlt} label={`→ ${T.saleBuyer}`} onClick={() => setShowConvert(true)} />}
+                  {open && <PanelButton tone="violet" icon={FaExchangeAlt} label={`→ ${T.saleOffer}`} onClick={() => setShowConvertOffer(true)} />}
+                  {!open && panelLead.convertedBuyer && (
+                    <span className="flex-shrink-0 border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700">✓ {T.saleBuyer} Created</span>
+                  )}
+                  <PanelButton icon={FaEdit} label="Edit" onClick={() => openEdit(panelLead)} />
+                </>}
+                right={<>
+                  {panelLead.phone && <PanelButton tone="sms" icon={FaCommentAlt} title="SMS" onClick={() => openSms(panelLead)} />}
+                  {panelLead.email && <PanelButton tone="email" icon={FaEnvelope} title="Email" onClick={() => setEmailTarget(panelLead)} />}
+                </>}
               />
-            </div>
+            }
+          >
+            {activeTab === "details" && <>
+              <PanelFacts rows={[
+                ["Phone", panelLead.phone],
+                ["Email", panelLead.email],
+                [T.saleAgent, panelLead.assignedAgent ? (panelLead.assignedAgent?.fullName || panelLead.assignedAgent) : null],
+                ["Budget", (panelLead.budgetMin || panelLead.budgetMax) ? `${panelLead.budgetMin ? fmtKES(panelLead.budgetMin) : "?"} – ${panelLead.budgetMax ? fmtKES(panelLead.budgetMax) : "?"}` : null],
+                ["Customer type", panelLead.customerType],
+                ["Nationality", panelLead.nationality],
+                ["Preferred unit type", panelLead.preferredUnitType],
+                ["Interested project", panelLead.interestedProject ? (panelLead.interestedProject?.name || panelLead.interestedProject) : null],
+                ["Next follow-up", panelLead.nextFollowUpDate ? <span className={overdue ? "text-rose-600" : ""}>{fmt(panelLead.nextFollowUpDate)}</span> : null],
+                ["Last contact", panelLead.lastContactDate ? fmt(panelLead.lastContactDate) : null],
+              ]} />
+              {panelLead.purchaseRequirements && <PanelNote label="Requirements">{panelLead.purchaseRequirements}</PanelNote>}
+              {panelLead.notes && <PanelNote label="Notes">{panelLead.notes}</PanelNote>}
+              {panelLead.lostReason && <PanelNote label="Lost reason" className="text-rose-600">{panelLead.lostReason}</PanelNote>}
+            </>}
 
-            {/* Actions */}
-            <div className="flex-shrink-0 border-b border-slate-100 px-4 py-2 space-y-1.5">
-              <div className="flex gap-1.5">
-                <button onClick={() => openEdit(panelLead)} className="flex-1 inline-flex items-center justify-center gap-1 border border-[#B7C9C0] bg-white px-3 py-1.5 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                  <FaEdit size={9} /> Edit
-                </button>
-                {panelLead.status !== "converted" && panelLead.status !== "lost" ? (
-                  <>
-                    <button onClick={() => setShowConvert(true)} className="flex-1 inline-flex items-center justify-center gap-1 border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100">
-                      <FaExchangeAlt size={9} /> {T.saleBuyer}
-                    </button>
-                    <button onClick={() => setShowConvertOffer(true)} className="flex-1 inline-flex items-center justify-center gap-1 border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-bold text-violet-700 hover:bg-violet-100">
-                      <FaExchangeAlt size={9} /> → {T.saleOffer}
-                    </button>
-                  </>
-                ) : panelLead.convertedBuyer ? (
-                  <span className="flex-1 border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-center text-emerald-700">✓ {T.saleBuyer} Created</span>
-                ) : null}
-              </div>
-              <div className="flex gap-1.5">
-                {panelLead.phone && (
-                  <button onClick={() => openSms(panelLead)} className="flex-1 inline-flex items-center justify-center gap-1 border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100">
-                    <FaCommentAlt size={9} /> SMS
-                  </button>
+            {activeTab === "listings" && (
+              <div className="px-4 py-3">
+                {interestedListings.length > 0 ? (
+                  <div className="mb-2 space-y-1">
+                    {interestedListings.map((l) => (
+                      <div key={l._id} className="flex items-center gap-2 border border-slate-200 bg-[#F1F6F3] px-2.5 py-1.5">
+                        <span className="flex-1 min-w-0 truncate text-xs text-slate-800">{l.listingNumber} — {l.title}</span>
+                        <button type="button" onClick={() => handleToggleListing(l._id, false)} className="flex-shrink-0 p-0.5 text-rose-400 hover:text-rose-600">
+                          <FaTimes size={9} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mb-2 text-[11px] text-slate-400">No {T.saleListings.toLowerCase()} linked yet.</div>
                 )}
-                {panelLead.email && (
-                  <button onClick={() => setEmailTarget(panelLead)} className="flex-1 inline-flex items-center justify-center gap-1 border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
-                    <FaEnvelope size={9} /> Email
-                  </button>
-                )}
+                <SaleRecordPicker
+                  kind="listing"
+                  value=""
+                  onChange={(v) => { if (v) handleToggleListing(v, true); }}
+                  exclude={interestedIds}
+                  placeholder={`+ Link ${T.saleListing.toLowerCase()}…`}
+                  searchable
+                  size="sm"
+                />
               </div>
-            </div>
+            )}
 
-            {/* Activity log header */}
-            <div className="flex flex-shrink-0 items-center justify-between border-b border-slate-100 px-4 py-2">
-              <span className="text-[11px] font-black uppercase tracking-wide text-slate-600">Activity Log</span>
-              <button onClick={() => openLogAct(panelLead)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaPlus size={8} /> Log
-              </button>
-            </div>
-
-            {/* Activity list */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-4">
+            {activeTab === "activity" && <>
+              <PanelSectionHeader icon={FaClipboardList} label="Activity Log">
+                <PanelButton icon={FaPlus} label="Log" onClick={() => openLogAct(panelLead)} />
+              </PanelSectionHeader>
+              <div className="px-4 py-3 space-y-4">
               {loadingActs && <div className="text-xs text-slate-400 text-center py-4">Loading…</div>}
               {!loadingActs && leadActs.length === 0 && (
                 <div className="text-xs text-slate-400 text-center py-6">
@@ -1083,9 +1070,11 @@ export default function SaleLeads() {
                   </div>
                 </div>
               ))}
-            </div>
-          </div>
-        )}
+              </div>
+            </>}
+          </SalePanel>
+          );
+        })()}
       </div>
 
       {/* ── Add / Edit Lead Modal ─────────────────────────────────────────────── */}

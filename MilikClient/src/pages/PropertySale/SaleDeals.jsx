@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { Link, useLocation } from "react-router-dom";
 import {
-  FaBalanceScale, FaBan, FaBuilding, FaCalendarAlt, FaCheck, FaCheckDouble, FaCoins, FaEdit, FaEllipsisV, FaEnvelope, FaEye, FaFileAlt, FaFileContract, FaFileInvoiceDollar, FaLink, FaMoneyBillWave,
+  FaBalanceScale, FaBan, FaCalendarAlt, FaCheck, FaCheckDouble, FaChevronDown, FaCoins, FaEdit, FaEllipsisV, FaEnvelope, FaEye, FaFileAlt, FaFileContract, FaFileInvoiceDollar, FaLink, FaMoneyBillWave,
   FaFileImport, FaPaperclip, FaPlus, FaPrint, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTrash, FaUpload,
 } from "react-icons/fa";
 import SaleTakeOnImport from "./SaleTakeOnImport";
@@ -43,7 +43,9 @@ import { ScheduleRowsEditor } from "./SaleScheduleGenerator";
 import { PAYMENT_PLAN_LABEL, blankScheduleGeneratorFields } from "./saleScheduleRules";
 import { DEPOSIT_ONLY_BADGE_CLASS } from "./SaleProjectShared";
 import { ConfirmDepositModal, DepositPanel } from "./SaleDepositOnly";
-import { PanelSectionHeader } from "./SaleDealPanelShared";
+import { PanelButton, PanelFact, PanelFooter, PanelProgress, PanelSectionHeader, PanelStats, SalePanel } from "./SaleDealPanelShared";
+import { pickPanelTab } from "./salePanelTabs";
+import PortalMenu from "../../components/common/PortalMenu";
 import PaymentAllocationFields from "./PaymentAllocationFields";
 import { buildChargeObligations, computeAllocationState, distributeAmount } from "./paymentAllocation";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
@@ -63,8 +65,6 @@ const REFERENCE_REQUIRED_METHODS = ["mpesa", "bank_transfer", "cheque"];
 // Shared header bar for every section of the Deal detail panel — one consistent look
 // (icon + label on the left, that section's own action on the right) instead of each
 // section hand-rolling its own bare uppercase label.
-// Two-letter initials for the small avatar chip beside the buyer's name.
-const initialsOf = (name) => (name || "").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
 
 const PAGE_SIZE = 50;
 
@@ -991,6 +991,19 @@ const SaleDeals = () => {
   const liveDepositOnly = isDepositOnly(liveSelected);
 
   const [showDocUpload, setShowDocUpload] = useState(false);
+  // Detail-panel tab. Kept when moving between deals, so someone checking payments can step through
+  // deals without re-picking the tab; falls back to Overview when the tab doesn't apply to this deal.
+  const [panelTab, setPanelTab] = useState("overview");
+  const panelTabs = liveDepositOnly
+    ? [{ key: "overview", label: "Overview" }, { key: "deposit", label: "Deposit" }, { key: "documents", label: "Documents", count: dealDocs.length }]
+    : [
+        { key: "overview", label: "Overview" },
+        { key: "payments", label: "Payments", count: dealPmts.length },
+        { key: "invoices", label: "Invoices", count: dealInvoices.length },
+        { key: "schedule", label: "Schedule", count: dealSchedule.length },
+        { key: "documents", label: "Documents", count: dealDocs.length },
+      ];
+  const activePanelTab = pickPanelTab(panelTabs, panelTab);
   const [showTakeOn, setShowTakeOn] = useState(false);
   useEffect(() => { setShowDocUpload(false); }, [liveSelected?._id]);
 
@@ -1629,106 +1642,38 @@ const SaleDeals = () => {
         <div className="absolute inset-0 z-[5]" onClick={() => setSelected(null)} />
       )}
 
-      {/* ── Deal Detail Panel ─────────────────────────────────────────────── */}
+      {/* ── Deal Detail Panel — shared SalePanel layout: pinned who/what + money, tabs below. ── */}
       {liveSelected && (
-        <div className="absolute right-0 top-0 bottom-0 w-full sm:w-[360px] flex flex-col bg-white border-l border-slate-200 shadow-xl overflow-hidden z-10">
-          {/* Header */}
-          <div className="flex-shrink-0 flex items-start justify-between gap-2 bg-[#0B3B2E] px-4 py-3 text-white">
-            <div className="min-w-0">
-              <div className="font-black text-sm leading-tight font-mono">{liveSelected.dealNumber}</div>
-              <div className="flex items-center gap-2 mt-1">
-                <StatusBadge status={liveSelected.status} map={DEAL_STATUS_MAP} />
-                {liveDepositOnly && <span className="border border-white/40 px-1 py-px text-[9px] font-black uppercase tracking-wide text-white">Deposit only</span>}
-                <span className="text-[10px] text-white/60">{fmtDate(liveSelected.dealDate)}</span>
-              </div>
-            </div>
-            <button onClick={() => setSelected(null)} className="flex-shrink-0 p-1 text-white/70 hover:bg-white/10 hover:text-white"><FaTimes size={13} /></button>
-          </div>
-
-          {/* Buyer + Property */}
-          <div className="flex-shrink-0 border-b border-slate-200 px-4 py-3 space-y-2.5 text-xs">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center bg-[#0B3B2E]/10 text-[11px] font-black text-[#0B3B2E]">
-                {initialsOf(liveSelected.buyer?.fullName)}
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate font-bold text-slate-900">{liveSelected.buyer?.fullName || "—"}</span>
-                  {liveSelected.buyer?.buyerNumber && <span className="flex-shrink-0 font-mono text-[10px] text-slate-400">{liveSelected.buyer.buyerNumber}</span>}
+        <SalePanel
+          code={liveSelected.dealNumber}
+          badges={<>
+            <StatusBadge status={liveSelected.status} map={DEAL_STATUS_MAP} />
+            {liveDepositOnly && <span className="border border-white/40 px-1 py-px text-[9px] font-black uppercase tracking-wide text-white">Deposit only</span>}
+          </>}
+          meta={fmtDate(liveSelected.dealDate)}
+          title={`${liveSelected.buyer?.fullName || "—"} · ${liveSelected.listing?.title || "—"}`}
+          onClose={() => setSelected(null)}
+          // For deposit-only deals the deposit target/percentage is shown once, in the Deposit tab's
+          // own progress line, so the strip doesn't restate it.
+          summary={
+            <PanelStats items={liveDepositOnly ? [
+              { label: "Price", value: fmtKES(liveSelected.agreedPrice) },
+              { label: "To confirm", value: fmtKES(dealBalance(liveSelected)), cls: dealBalance(liveSelected) > 0 ? "text-rose-700" : "text-emerald-700" },
+            ] : [
+              { label: "Agreed", value: fmtKES(liveSelected.agreedPrice) },
+              { label: "Paid", value: fmtKES(liveSelected.totalPaid || 0), cls: "text-emerald-700" },
+              { label: "Balance", value: fmtKES(dealBalance(liveSelected)), cls: dealBalance(liveSelected) > 0 ? "text-rose-700" : "text-emerald-700" },
+            ]}>
+              {!liveDepositOnly && <PanelProgress label="Collected" pct={collectedPct(liveSelected)} />}
+              {liveSelected.unappliedCredit > 0 && (
+                <div className="flex items-center justify-between gap-2 border-t border-amber-200 bg-amber-50 px-4 py-1.5 text-[10px]">
+                  <span className="font-bold text-amber-700">Unapplied / Advance Credit</span>
+                  <span className="font-mono font-black text-amber-700">{fmtKES(liveSelected.unappliedCredit)}</span>
                 </div>
-                {liveSelected.buyer?.phone && <div className="text-[10px] text-slate-500">{liveSelected.buyer.phone}</div>}
-              </div>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center bg-slate-100 text-slate-500">
-                <FaBuilding size={11} />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate font-bold text-slate-900">{liveSelected.listing?.title || "—"}</div>
-                {liveSelected.listing?.listingNumber && <div className="font-mono text-[10px] text-slate-400">{liveSelected.listing.listingNumber}</div>}
-              </div>
-            </div>
-            {(liveSelected.agent || (usesAdvocates && liveSelected.advocate)) && (
-              <div className="flex flex-wrap gap-x-4 gap-y-0.5 pl-[42px] text-[10px] text-slate-500">
-                {liveSelected.agent && <span>{T.saleAgent}: <span className="font-semibold text-slate-700">{liveSelected.agent.fullName}</span></span>}
-                {usesAdvocates && liveSelected.advocate && <span>{T.saleAdvocate}: <span className="font-semibold text-slate-700">{liveSelected.advocate.fullName}</span></span>}
-              </div>
-            )}
-            {!liveDepositOnly && liveSelected.paymentPlan && (
-              <span className="ml-[42px] inline-block w-fit border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-black uppercase text-slate-500">
-                {PAYMENT_PLAN_LABEL[liveSelected.paymentPlan] || fmtLabel(liveSelected.paymentPlan)}
-              </span>
-            )}
-          </div>
-
-          {/* Financial summary — for deposit-only deals, the deposit target/percentage itself is
-              shown only once, down in the Deposit section's own progress line, so this row doesn't
-              restate the same number twice. */}
-          <div className="flex-shrink-0 border-b border-slate-200 bg-slate-50/60">
-            <div className={`grid ${liveDepositOnly ? "grid-cols-2" : "grid-cols-3"} border-b border-slate-200`}>
-              {(liveDepositOnly ? [
-                { label: "Price", value: fmtKES(liveSelected.agreedPrice), cls: "text-slate-800" },
-                { label: "To confirm", value: fmtKES(dealBalance(liveSelected)), cls: dealBalance(liveSelected) > 0 ? "text-rose-700" : "text-emerald-700" },
-              ] : [
-                { label: "Agreed", value: fmtKES(liveSelected.agreedPrice), cls: "text-slate-800" },
-                { label: "Paid", value: fmtKES(liveSelected.totalPaid || 0), cls: "text-emerald-700" },
-                { label: "Balance", value: fmtKES(dealBalance(liveSelected)), cls: dealBalance(liveSelected) > 0 ? "text-rose-700" : "text-emerald-700" },
-              ]).map(({ label, value, cls }) => (
-                <div key={label} className="min-w-0 px-3 py-2.5 text-center text-[10px] border-r border-slate-200 last:border-r-0">
-                  <div className="font-black uppercase tracking-wide text-slate-400">{label}</div>
-                  <div className={`mt-1 truncate font-black text-sm ${cls}`} title={value}>{value}</div>
-                </div>
-              ))}
-            </div>
-            {liveSelected.unappliedCredit > 0 && (
-              <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-[10px]">
-                <span className="font-bold text-amber-700">Unapplied / Advance Credit</span>
-                <span className="font-mono font-black text-amber-700">{fmtKES(liveSelected.unappliedCredit)}</span>
-              </div>
-            )}
-            {!liveDepositOnly && <div className="px-4 py-2.5">
-              {(() => {
-                const pct = collectedPct(liveSelected);
-                return (
-                  <div>
-                    <div className="mb-1 flex justify-between text-[9px] font-bold text-slate-400"><span>Collected</span><span>{pct}%</span></div>
-                    <div className="h-2 w-full border border-slate-200 bg-white"><div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
-                  </div>
-                );
-              })()}
-            </div>}
-          </div>
-
-          {/* Dates */}
-          {(liveSelected.expectedClosingDate || liveSelected.actualClosingDate || liveSelected.titleTransferDate) && (
-            <div className="flex-shrink-0 border-b border-slate-200 px-4 py-2 grid grid-cols-2 gap-1 text-[10px]">
-              {liveSelected.expectedClosingDate && <div><span className="text-slate-400">Expected Close: </span><span className="font-semibold text-slate-700">{fmtDate(liveSelected.expectedClosingDate)}</span></div>}
-              {liveSelected.actualClosingDate && <div><span className="text-slate-400">Closed: </span><span className="font-semibold text-emerald-700">{fmtDate(liveSelected.actualClosingDate)}</span></div>}
-              {liveSelected.titleTransferDate && <div><span className="text-slate-400">Title Transfer: </span><span className="font-semibold text-slate-700">{fmtDate(liveSelected.titleTransferDate)}</span></div>}
-            </div>
-          )}
-
-          {liveSelected.status === "closed" && ["failed", "skipped"].includes(liveSelected.pmsHandoff?.status) && (
+              )}
+            </PanelStats>
+          }
+          alert={liveSelected.status === "closed" && ["failed", "skipped"].includes(liveSelected.pmsHandoff?.status) ? (
             <div className="flex-shrink-0 border-b border-slate-200 border-l-[3px] border-l-[#F85A00] bg-orange-50/60 px-4 py-2 text-[10px]">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-slate-900">Not added to PMS</span>
@@ -1743,12 +1688,62 @@ const SaleDeals = () => {
               </div>
               <p className="mt-0.5 text-slate-600">{liveSelected.pmsHandoff.message}</p>
             </div>
-          )}
+          ) : null}
+          tabs={panelTabs}
+          activeTab={activePanelTab}
+          onTabChange={setPanelTab}
+          // Workflow actions labelled on the left; every print in one labelled menu; SMS/Email on the right.
+          footer={
+            <PanelFooter
+              left={liveSelected.status === "active" && <>
+                {!liveDepositOnly && <PanelButton tone="primary" icon={FaMoneyBillWave} label="Record Payment" onClick={() => setPayingDeal(liveSelected)} />}
+                {!liveDepositOnly && <PanelButton tone="success" icon={FaCheck} label={`Close ${T.saleDeal}`} onClick={() => setClosingDeal(liveSelected)} />}
+                <PanelButton icon={FaEdit} label="Edit" onClick={() => openEdit(liveSelected)} />
+              </>}
+              right={<>
+                <PortalMenu
+                  direction="up"
+                  width={200}
+                  items={[
+                    { key: "cover", label: "Agreement cover", icon: <FaPrint size={10} />, onClick: () => printSaleDocument((win) => printDealSummaryById(liveSelected._id, { company: currentCompany, T, win })) },
+                    { key: "agreement", label: "Sale agreement", icon: <FaFileContract size={10} />, onClick: () => handlePrintSaleAgreement(liveSelected._id) },
+                    { key: "statement", label: "Deal statement", icon: <FaFileAlt size={10} />, onClick: () => printSaleDocument((win) => printDealStatementById(liveSelected._id, { company: currentCompany, T, win })) },
+                    { key: "soa", label: "Statement of account", icon: <FaFileInvoiceDollar size={10} />, onClick: () => setBuyerStatementDeal(liveSelected) },
+                  ]}
+                  trigger={({ toggle, ref }) => (
+                    <button ref={ref} type="button" onClick={toggle} className="inline-flex flex-shrink-0 items-center gap-1 whitespace-nowrap border border-[#B7C9C0] bg-white px-2 py-1 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
+                      <FaPrint size={9} /> Print <FaChevronDown size={7} />
+                    </button>
+                  )}
+                />
+                {liveSelected.buyer?.phone && <PanelButton tone="sms" icon={FaSms} title={`SMS ${T.saleBuyer}`} onClick={() => setSmsTarget(liveSelected)} />}
+                {liveSelected.buyer?.email && <PanelButton tone="email" icon={FaEnvelope} title={`Email ${T.saleBuyer}`} onClick={() => setEmailTarget(liveSelected)} />}
+              </>}
+            />
+          }
+        >
+          {activePanelTab === "overview" && (<>
+            <div className="divide-y divide-slate-100 py-1">
+              <PanelFact label={T.saleBuyer}>
+                {liveSelected.buyer?.fullName || "—"}
+                {liveSelected.buyer?.buyerNumber && <span className="ml-1.5 font-mono text-[10px] font-normal text-slate-400">{liveSelected.buyer.buyerNumber}</span>}
+              </PanelFact>
+              {liveSelected.buyer?.phone && <PanelFact label="Phone">{liveSelected.buyer.phone}</PanelFact>}
+              <PanelFact label="Property">
+                {liveSelected.listing?.title || "—"}
+                {liveSelected.listing?.listingNumber && <span className="ml-1.5 font-mono text-[10px] font-normal text-slate-400">{liveSelected.listing.listingNumber}</span>}
+              </PanelFact>
+              {liveSelected.agent && <PanelFact label={T.saleAgent}>{liveSelected.agent.fullName}</PanelFact>}
+              {usesAdvocates && liveSelected.advocate && <PanelFact label={T.saleAdvocate}>{liveSelected.advocate.fullName}</PanelFact>}
+              {!liveDepositOnly && liveSelected.paymentPlan && <PanelFact label="Payment plan">{PAYMENT_PLAN_LABEL[liveSelected.paymentPlan] || fmtLabel(liveSelected.paymentPlan)}</PanelFact>}
+              {liveSelected.expectedClosingDate && <PanelFact label="Expected close">{fmtDate(liveSelected.expectedClosingDate)}</PanelFact>}
+              {liveSelected.actualClosingDate && <PanelFact label="Closed"><span className="text-emerald-700">{fmtDate(liveSelected.actualClosingDate)}</span></PanelFact>}
+              {liveSelected.titleTransferDate && <PanelFact label="Title transfer">{fmtDate(liveSelected.titleTransferDate)}</PanelFact>}
+            </div>
 
-          {/* Legal Status — deliberately separate from the document-upload flag: the system must never
-              infer "lawyer-confirmed" just because a reservation/deposit/upload happened. */}
-          <div className="flex-shrink-0 border-b border-slate-200">
-            <PanelSectionHeader icon={FaBalanceScale} label="Legal Status">
+            {/* Legal Status — deliberately separate from the document-upload flag: the system must never
+                infer "lawyer-confirmed" just because a reservation/deposit/upload happened. */}
+            <PanelSectionHeader icon={FaBalanceScale} label="Legal Status" divider>
               <button
                 onClick={() => setLegalStatusDeal(liveSelected)}
                 className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#F1F6F3]"
@@ -1756,36 +1751,25 @@ const SaleDeals = () => {
                 Update
               </button>
             </PanelSectionHeader>
-            <div className="flex items-center gap-2 px-4 py-2">
-              <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${LEGAL_STATUS_BADGE[liveSelected.legalStatus?.status || "not_prepared"]}`}>
-                {LEGAL_STATUS_LABEL[liveSelected.legalStatus?.status || "not_prepared"]}
-              </span>
-              {liveSelected.legalStatus?.lawFirm && <span className="text-[10px] text-slate-400">{liveSelected.legalStatus.lawFirm}</span>}
+            <div className="px-4 py-2">
+              <div className="flex items-center gap-2">
+                <span className={`border px-1.5 py-0.5 text-[9px] font-bold uppercase ${LEGAL_STATUS_BADGE[liveSelected.legalStatus?.status || "not_prepared"]}`}>
+                  {LEGAL_STATUS_LABEL[liveSelected.legalStatus?.status || "not_prepared"]}
+                </span>
+                {liveSelected.legalStatus?.lawFirm && <span className="text-[10px] text-slate-400">{liveSelected.legalStatus.lawFirm}</span>}
+              </div>
+              {liveSelected.legalStatus?.status === "signed_confirmed" && liveSelected.legalStatus?.confirmedAt && (
+                <div className="mt-0.5 text-[10px] text-emerald-600">Confirmed {fmtDate(liveSelected.legalStatus.confirmedAt)}</div>
+              )}
             </div>
-            {liveSelected.legalStatus?.status === "signed_confirmed" && liveSelected.legalStatus?.confirmedAt && (
-              <div className="mt-0.5 text-[10px] text-emerald-600">Confirmed {fmtDate(liveSelected.legalStatus.confirmedAt)}</div>
-            )}
-          </div>
 
-          {liveDepositOnly ? (
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            <DepositPanel deal={liveSelected} ownerComm={dealOwnerComm} onChanged={refreshDepositDeal} />
             {dealComm && <DealCommissionBlock comm={dealComm} />}
-          </div>
-          ) : (<>
-          {/* Payments */}
-          <PanelSectionHeader icon={FaMoneyBillWave} label="Payments">
-            {liveSelected.status === "active" && (
-              <button
-                onClick={() => setPayingDeal(liveSelected)}
-                className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
-              >
-                <FaMoneyBillWave size={8} /> Record
-              </button>
-            )}
-          </PanelSectionHeader>
+          </>)}
 
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          {activePanelTab === "deposit" && <DepositPanel deal={liveSelected} ownerComm={dealOwnerComm} onChanged={refreshDepositDeal} />}
+
+          {activePanelTab === "payments" && (<>
+          <PanelSectionHeader icon={FaMoneyBillWave} label="Payments" />
             {loadingDealPmts ? (
               <div className="py-6 text-center text-[10px] text-slate-400">Loading…</div>
             ) : dealPmts.length === 0 ? (
@@ -1815,9 +1799,10 @@ const SaleDeals = () => {
                 ))}
               </div>
             )}
+          </>)}
 
-            {/* Invoices — just a recent-few peek; the full list/filter/print lives on its own page now */}
-            <PanelSectionHeader icon={FaFileInvoiceDollar} label={`Invoices${dealInvoices.length > 0 ? ` (${dealInvoices.length})` : ""}`} divider>
+          {activePanelTab === "invoices" && (<>
+            <PanelSectionHeader icon={FaFileInvoiceDollar} label="Invoices">
               <div className="flex items-center gap-2">
                 <Link to={`/sale/invoices?deal=${liveSelected._id}`} className="text-[9px] font-black uppercase text-[#0B3B2E] hover:underline">
                   View all
@@ -1836,10 +1821,10 @@ const SaleDeals = () => {
             {loadingDealInvoices ? (
               <div className="py-3 text-center text-[10px] text-slate-400">Loading…</div>
             ) : dealInvoices.length === 0 ? (
-              <div className="px-4 pb-3 text-[11px] text-slate-400">No invoices issued yet.</div>
+              <div className="py-6 text-center text-[10px] text-slate-400">No invoices issued yet.</div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {dealInvoices.slice(0, 2).map((inv) => (
+                {dealInvoices.map((inv) => (
                   <div key={inv._id} className="flex items-center gap-2 px-4 py-2 hover:bg-[#EBF5EF]">
                     <div className="min-w-0 flex-1">
                       <span className="font-mono text-[10px] font-bold text-[#0B3B2E]">{inv.invoiceNumber}</span>
@@ -1860,12 +1845,10 @@ const SaleDeals = () => {
                 ))}
               </div>
             )}
+          </>)}
 
-            {/* Commission */}
-            {dealComm && <DealCommissionBlock comm={dealComm} />}
-
-            {/* Payment Schedule */}
-            <PanelSectionHeader icon={FaCalendarAlt} label="Payment Schedule" divider>
+          {activePanelTab === "schedule" && (<>
+            <PanelSectionHeader icon={FaCalendarAlt} label="Payment Schedule">
               {liveSelected.status === "active" && (
                 <button type="button" onClick={openScheduleBuilder} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#F1F6F3]">
                   <FaCalendarAlt size={8} /> {dealSchedule.length > 0 ? "Edit" : "Set"} Schedule
@@ -1873,9 +1856,9 @@ const SaleDeals = () => {
               )}
             </PanelSectionHeader>
             {dealSchedule.length === 0 ? (
-              <div className="px-4 pb-3 text-[11px] text-slate-400">No schedule defined.</div>
+              <div className="py-6 text-center text-[10px] text-slate-400">No schedule defined.</div>
             ) : (
-              <div className="px-4 pb-3 space-y-1.5">
+              <div className="px-4 py-3 space-y-1.5">
                 {dealSchedule.map((item) => {
                   const partPaid = item.status !== "paid" && item.status !== "waived" && Number(item.amountPaid) > 0.009;
                   const outstanding = Math.max(0, Number(item.expectedAmount || 0) - Number(item.amountPaid || 0));
@@ -1932,11 +1915,10 @@ const SaleDeals = () => {
                 })}
               </div>
             )}
-          </div>
           </>)}
 
-            {/* Documents */}
-            <PanelSectionHeader icon={FaPaperclip} label={`Documents${dealDocs.length > 0 ? ` (${dealDocs.length})` : ""}`} divider>
+          {activePanelTab === "documents" && (<>
+            <PanelSectionHeader icon={FaPaperclip} label="Documents">
               {!showDocUpload && (
                 <button type="button" onClick={() => setShowDocUpload(true)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[9px] font-black uppercase text-[#0B3B2E] hover:bg-[#F1F6F3]">
                   <FaUpload size={8} /> Add
@@ -1944,7 +1926,7 @@ const SaleDeals = () => {
               )}
             </PanelSectionHeader>
             <div className="px-4 py-3 space-y-1.5">
-              {dealDocs.length === 0 && !showDocUpload && <div className="text-[10px] text-slate-400">No documents uploaded yet.</div>}
+              {dealDocs.length === 0 && !showDocUpload && <div className="py-3 text-center text-[10px] text-slate-400">No documents uploaded yet.</div>}
               {dealDocs.map((doc) => (
                 <div key={doc._id} className="flex items-center gap-2 border border-slate-200 bg-slate-50 px-2 py-1.5">
                   <FaFileAlt size={10} className="text-slate-400 flex-shrink-0" />
@@ -1967,52 +1949,8 @@ const SaleDeals = () => {
               {/* Upload form */}
               <DealDocUpload dealId={liveSelected._id} expanded={showDocUpload} onCollapse={() => setShowDocUpload(false)} />
             </div>
-
-          {/* Panel footer actions — primary workflow actions get labels and color; documents/
-              comms are icon-only so the whole group fits without the row overflowing or wrapping
-              mid-word at the panel's 360px width. */}
-          <div className="flex-shrink-0 border-t border-slate-200 bg-slate-50 px-4 py-2 space-y-1.5">
-            {liveSelected.status === "active" && (
-              <div className="flex items-center gap-1.5">
-                <button onClick={() => openEdit(liveSelected)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 py-1 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                  <FaEdit size={8} /> Edit
-                </button>
-                {!liveDepositOnly && (
-                  <button
-                    onClick={() => setClosingDeal(liveSelected)}
-                    className="inline-flex items-center gap-1 border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"
-                  >
-                    <FaCheck size={8} /> Close {T.saleDeal}
-                  </button>
-                )}
-              </div>
-            )}
-            <div className="flex items-center gap-1">
-              <button onClick={() => printSaleDocument((win) => printDealSummaryById(liveSelected._id, { company: currentCompany, T, win }))} title="Print Agreement Cover" className="border border-[#B7C9C0] bg-white p-1.5 text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaPrint size={10} />
-              </button>
-              <button onClick={() => handlePrintSaleAgreement(liveSelected._id)} title="Print Sale Agreement" className="border border-[#B7C9C0] bg-white p-1.5 text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaFileContract size={10} />
-              </button>
-              <button onClick={() => printSaleDocument((win) => printDealStatementById(liveSelected._id, { company: currentCompany, T, win }))} title="Print Statement" className="border border-[#B7C9C0] bg-white p-1.5 text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaFileAlt size={10} />
-              </button>
-              <button onClick={() => setBuyerStatementDeal(liveSelected)} title="Statement of Account" className="border border-[#B7C9C0] bg-white p-1.5 text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaFileInvoiceDollar size={10} />
-              </button>
-              {liveSelected.buyer?.phone && (
-                <button onClick={() => setSmsTarget(liveSelected)} title={`SMS ${T.saleBuyer}`} className="border border-teal-200 bg-teal-50 p-1.5 text-teal-700 hover:bg-teal-100">
-                  <FaSms size={10} />
-                </button>
-              )}
-              {liveSelected.buyer?.email && (
-                <button onClick={() => setEmailTarget(liveSelected)} title={`Email ${T.saleBuyer}`} className="border border-blue-200 bg-blue-50 p-1.5 text-blue-700 hover:bg-blue-100">
-                  <FaEnvelope size={10} />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+          </>)}
+        </SalePanel>
       )}
 
       </div>{/* end relative wrapper */}
