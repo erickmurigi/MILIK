@@ -50,6 +50,7 @@ const describeRequest = (t) => {
     t.portfolioSize && `Portfolio size: ${t.portfolioSize}`,
     [t.city, t.country].filter(Boolean).length && `Location: ${[t.city, t.country].filter(Boolean).join(", ")}`,
     t.notes && `Message: ${t.notes}`,
+    t.rawPayload?.cameFrom && `Came from: ${t.rawPayload.cameFrom}`,
   ].filter(Boolean);
   return lines.join("\n");
 };

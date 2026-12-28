@@ -3,7 +3,8 @@ import { useLocation } from "react-router-dom";
 import Header from "./Header";
 import Footer from "./Footer";
 import { JsonLd } from "./Blocks";
-import { SITE_URL, PHONE_TEL, EMAIL, COMPANY } from "./config";
+import { SITE_URL, PHONE_TEL, EMAIL, COMPANY, TRACKING, WHATSAPP_URL } from "./config";
+import { startTracking } from "./tracking";
 import "./site.css";
 
 const ORG_LD = {
@@ -33,6 +34,8 @@ let keepScroll = typeof document !== "undefined" && Boolean(document.getElementB
 export default function SiteLayout({ children }) {
   const { pathname, hash } = useLocation();
   useLayoutEffect(() => { document.getElementById("prerender")?.remove(); }, []);
+  // The finished pages run this themselves; here for the same pages opened inside the app (and in dev).
+  useEffect(() => { startTracking(TRACKING); }, []);
   useEffect(() => {
     if (keepScroll) { keepScroll = false; return; }
     if (hash) {
@@ -48,6 +51,11 @@ export default function SiteLayout({ children }) {
       <Header />
       <main id="main">{children}</main>
       <Footer />
+      {/* phones only (site.css): most ad visitors are on a phone, and many would rather WhatsApp than fill a form */}
+      <a className="waFloat" href={WHATSAPP_URL} aria-label="Chat with Milik on WhatsApp">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M4 4h16v12H9l-5 4V4zm4 5v2h2V9H8zm3 0v2h2V9h-2zm3 0v2h2V9h-2z" /></svg>
+        WhatsApp us
+      </a>
       <JsonLd data={ORG_LD} />
     </div>
   );

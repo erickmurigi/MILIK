@@ -5,6 +5,7 @@ import { Navigate, useParams } from "react-router-dom";
 import { AppIcon, Chain } from "../Brand";
 import { CtaBand, Crumbs, Faq, JsonLd, PlayBadge } from "../Blocks";
 import { faqLd } from "../ld";
+import { withCommonFaqs } from "../commonFaqs";
 import { APPS, ON_MOBILE, PAGES, appByKey, appBySlug } from "../config";
 import { SITE_URL, WHATSAPP_URL } from "../config";
 
@@ -15,6 +16,7 @@ export default function ProductPage() {
   useMarketingMeta({ title: app ? `${app.seo}: ${app.name}` : "Milik", description: page?.metaDescription, path: `/products/${slug}` });
   if (!app || !page) return <Navigate to="/" replace />;
   const onMobile = ON_MOBILE.includes(app.key);
+  const faqs = withCommonFaqs(page.faqs);
   const url = `${SITE_URL}/products/${slug}`;
   const related = (page.connectedModules || []).map((k) => appByKey[k]).filter(Boolean);
   const others = APPS.filter((a) => a.slug !== slug && !related.includes(a)).slice(0, 4);
@@ -39,7 +41,7 @@ export default function ProductPage() {
         publisher: { "@id": `${SITE_URL}/#org` },
         areaServed: "KE",
       },
-      faqLd(page.faqs),
+      faqLd(faqs),
     ],
   };
 
@@ -118,7 +120,7 @@ export default function ProductPage() {
       <section className="band paper">
         <div className="wrap">
           <div className="sectionHead"><h2>{app.name}: questions</h2></div>
-          <Faq items={page.faqs} />
+          <Faq items={faqs} />
         </div>
       </section>
 

@@ -26,7 +26,7 @@ const SITE = "https://milikproperty.com";
 const shell = readFileSync(join(dist, "index.html"), "utf8");
 if (!shell.includes('<div id="root"></div>')) throw new Error("dist/index.html has no empty #root: was it already prerendered?");
 
-const { render, wireDemoForm, PAGES } = await import(pathToFileURL(join(ssrDir, "entry-server.js")).href);
+const { render, wireDemoForm, startTracking, TRACKING, PAGES } = await import(pathToFileURL(join(ssrDir, "entry-server.js")).href);
 
 // vite lists which files each page needs
 const manifest = JSON.parse(readFileSync(join(dist, ".vite", "manifest.json"), "utf8"));
@@ -100,6 +100,10 @@ const openApp = await minify(`(() => {
   Promise.all(${JSON.stringify(appCss)}.map((href) => add("link", { rel: "stylesheet", href, crossOrigin: "" })))
     .then(() => ${JSON.stringify(appJs)}.forEach((src) => add("script", { type: "module", src, crossOrigin: "" })));
 })()`, "js");
+// Every page: where the visitor came from, and (after they allow it) the ad tags. See src/site/tracking.js.
+const runTracking = await minify(`(${startTracking.toString()})(${JSON.stringify(TRACKING)})`, "js");
+const tracked = Object.entries(TRACKING).filter(([, v]) => v).map(([k]) => k);
+console.log(tracked.length ? `website tracking on: ${tracked.join(", ")}` : "website tracking: no ad or analytics IDs set (visit source only)");
 const runDemoForm = await minify(`(${wireDemoForm.toString()})(document.querySelector("form[data-demo]"))`, "js");
 
 const escapeForScript = (code) => code.replace(/<\//g, "<\\/");
@@ -130,6 +134,7 @@ for (const page of PAGES) {
   out = setMeta(out, "property", "og:title", head.title);
   out = setMeta(out, "name", "twitter:title", head.title);
   out = setMeta(out, "property", "og:url", url);
+  if (page.noindex) out = setMeta(out, "name", "robots", "noindex,follow");
   const links = [
     `<link rel="canonical" href="${url}" />`,
     ...FONTS.map((f) => `<link rel="preload" as="font" type="font/woff2" href="${f}" crossorigin />`),
@@ -137,7 +142,7 @@ for (const page of PAGES) {
     `<script type="speculationrules">${speculation}</script>`,
   ];
   out = out.replace("</head>", `  ${links.join("\n    ")}\n  </head>`);
-  const scripts = [page.path === "/" && openApp, html.includes("data-demo") && runDemoForm, warmSignIn]
+  const scripts = [page.path === "/" && openApp, html.includes("data-demo") && runDemoForm, runTracking, warmSignIn]
     .filter(Boolean).map((code) => `<script>${escapeForScript(code)}</script>`).join("");
   out = out.replace('<div id="root"></div>', () => `<div id="prerender">${html}</div>\n    <div id="root"></div>\n    ${scripts}`);
   if (/<script[^>]*src=|rel="stylesheet"/.test(out)) throw new Error(`${page.path} still loads something before it can show`);
@@ -152,7 +157,7 @@ const today = new Date().toISOString().slice(0, 10);
 const sitemap = [
   '<?xml version="1.0" encoding="UTF-8"?>',
   '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-  ...PAGES.map((p) => `  <url><loc>${SITE}${p.path}</loc><lastmod>${p.lastmod || today}</lastmod><changefreq>${p.changefreq}</changefreq><priority>${p.priority}</priority></url>`),
+  ...PAGES.filter((p) => !p.noindex).map((p) => `  <url><loc>${SITE}${p.path}</loc><lastmod>${p.lastmod || today}</lastmod><changefreq>${p.changefreq}</changefreq><priority>${p.priority}</priority></url>`),
   `  <url><loc>${SITE}/privacy-policy</loc><lastmod>${today}</lastmod><changefreq>yearly</changefreq><priority>0.3</priority></url>`,
   "</urlset>",
   "",
@@ -160,4 +165,4 @@ const sitemap = [
 writeFileSync(join(dist, "sitemap.xml"), sitemap);
 
 if (existsSync(ssrDir)) rmSync(ssrDir, { recursive: true, force: true });
-console.log(`prerendered ${written} website pages, sitemap has ${PAGES.length + 1} URLs`);
+console.log(`prerendered ${written} website pages, sitemap has ${PAGES.filter((p) => !p.noindex).length + 1} URLs`);

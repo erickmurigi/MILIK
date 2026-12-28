@@ -30,7 +30,8 @@ export function Faq({ items }) {
 }
 
 
-export function CtaBand({ title = "See Milik running your business.", text = "Book a free demo and we'll show you Milik working with your own properties, branches or staff. No commitment." }) {
+export function CtaBand({ title = "See Milik running your business.", text = "Book a free demo and we'll show you Milik working with your own properties, branches or staff. No commitment.", href = "/contact" }) {
+  // href: where "Book a free demo" goes; a landing page with its own form passes "#demo"
   return (
     <section className="cta">
       <div className="wrap ctaIn">
@@ -39,7 +40,9 @@ export function CtaBand({ title = "See Milik running your business.", text = "Bo
           <p>{text}</p>
         </div>
         <div className="btns">
-          <Link href="/contact" className="btn light">Book a free demo</Link>
+          {href.startsWith("#")
+            ? <a href={href} className="btn light">Book a free demo</a>
+            : <Link href={href} className="btn light">Book a free demo</Link>}
           <a href={WHATSAPP_URL} className="btn ghostLight">Chat on WhatsApp</a>
         </div>
       </div>
@@ -56,5 +59,18 @@ export function Crumbs({ items }) {
         </span>
       ))}
     </nav>
+  );
+}
+
+// One client quote with their logo (src/site/proof.js).
+export function Quote({ quote }) {
+  return (
+    <figure className="quote">
+      <blockquote>{quote.text}</blockquote>
+      <figcaption>
+        <img src={`/clients/${quote.logo}.webp`} alt="" width="56" height="56" loading="lazy" decoding="async" />
+        <span><b>{quote.name}</b>{quote.role}</span>
+      </figcaption>
+    </figure>
   );
 }

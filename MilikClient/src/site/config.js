@@ -18,6 +18,15 @@ export const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com
 export const ON_MOBILE = ["property_management", "property_sales", "car_wash", "human_resources", "inventory_pos", "financial_accounting"];
 export const EMAIL = "miliksystem@gmail.com";
 export const COMPANY = "Milik Software Limited";
+// Ad and visitor measurement (src/site/tracking.js), from the build server's .env. Each one left empty is
+// simply not used, so the site works the same until the accounts exist. Nothing loads before the visitor allows it.
+const env = (key) => String(import.meta.env[key] || "").trim();
+export const TRACKING = {
+  ga: env("VITE_GA_ID"), // Google Analytics, G-XXXXXXX
+  ads: env("VITE_GOOGLE_ADS_ID"), // Google Ads, AW-XXXXXXX
+  adsLabel: env("VITE_GOOGLE_ADS_LEAD_LABEL"), // the demo-request conversion's label
+  meta: env("VITE_META_PIXEL_ID"), // Meta (Facebook / Instagram) pixel
+};
 
 export const PAGES = { ...PRODUCT_PAGES, ...MORE_PRODUCT_PAGES };
 export { SOLUTION_PAGES };

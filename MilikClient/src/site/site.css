@@ -347,7 +347,63 @@ legend { font-weight: 600; font-size: 14.5px; margin-bottom: 8px; }
 .quote figcaption span { display: flex; flex-direction: column; font-size: 14px; color: var(--mute); line-height: 1.35; }
 .quote figcaption b { color: var(--ink); font-size: 15.5px; }
 @media (max-width: 760px) { .quotes { grid-template-columns: 1fr; } .logos li { width: 33.334cqw; padding: 0 6px; } .logos span { font-size: 12px; } .logos img { height: 46px; max-width: 130px; } }
+
+/* Ad landing pages (Solution.jsx LandingBody) */
+.landGrid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 56px); align-items: start; }
+.landHero h1 { font-size: clamp(30px, 3.6vw, 46px); }
+.landPoints { list-style: none; margin: 0 0 22px; padding: 0; display: grid; gap: 10px; }
+.landPoints li { padding-left: 26px; position: relative; font-weight: 600; }
+.landPoints li::before { content: ""; position: absolute; left: 0; top: .45em; width: 12px; height: 12px; background: var(--orange); box-shadow: 4px 4px 0 0 var(--green); }
+.landReach { color: var(--mute); font-size: 15px; margin: 0; }
+.landForm { scroll-margin-top: 96px; background: var(--paper); border: 2px solid var(--green); box-shadow: 10px 10px 0 0 var(--orange); padding: clamp(16px, 2.4vw, 24px); }
+.landForm > h2 { font-size: 24px; margin-bottom: 4px; }
+.landForm > p { color: var(--mute); font-size: 14.5px; margin-bottom: 14px; }
+.landForm .form { border: 0; padding: 0; background: transparent; }
+@media (max-width: 900px) { .landGrid { grid-template-columns: 1fr; } .landForm { box-shadow: 6px 6px 0 0 var(--orange); margin-right: 6px; } }
+.fixes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.fix { background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--orange); padding: 20px 22px; }
+.fixPain { font: 700 19px/1.3 var(--f-head); color: var(--ink); margin: 0 0 10px; }
+.fixHow { color: var(--mute); margin: 0; font-size: 15.5px; }
+.fixHow b { color: var(--green); }
+@media (max-width: 760px) { .fixes { grid-template-columns: 1fr; } }
+.landQuote .quote { max-width: 860px; }
+
+/* WhatsApp button, phones only (SiteLayout) */
+.waFloat { display: none; }
+@media (max-width: 760px) {
+  .waFloat { position: fixed; right: 14px; bottom: 14px; z-index: 40; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 10px 16px; background: var(--orange); color: #fff; font: 700 15px var(--f-body); text-decoration: none; box-shadow: 5px 5px 0 0 var(--green), 0 10px 24px -10px rgba(0,0,0,.4); }
+  .waFloat:active { transform: translate(2px, 2px); box-shadow: 3px 3px 0 0 var(--green); }
+  .ftrBase { padding-bottom: 76px; } /* the last line of the footer stays readable above the button */
 }
+
+/* sample product views (Snapshots.jsx) */
+.snaps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+@media (max-width: 960px) { .snaps { grid-template-columns: 1fr; max-width: 520px; } }
+.snap { margin: 0; background: #fff; border: 1px solid var(--line); box-shadow: 0 18px 36px -28px rgba(11,59,46,.5); }
+.snap figcaption { background: var(--green); color: #fff; font: 600 13.5px var(--f-body); padding: 10px 14px; }
+.snapBody { padding: 10px 14px 14px; position: relative; }
+.snapRow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--paper); font-size: 14.5px; }
+.snapRow span { display: flex; flex-direction: column; }
+.snapRow small { color: var(--mute); font-size: 12.5px; }
+.snapRow b { white-space: nowrap; }
+.snapRow.sub { color: var(--mute); font-size: 13px; }
+.snapRow.total { border-top: 2px solid var(--ink); border-bottom: 0; font-weight: 700; margin-top: 2px; }
+.snapRow.total b { color: var(--green); font-size: 16px; }
+.snapRow .ok { color: var(--green); font: 700 13px var(--f-body); }
+.snapArrow { height: 18px; margin: 2px 0; background: linear-gradient(var(--orange), var(--orange)) center / 2px 100% no-repeat; }
+.snapStamp { display: inline-block; margin: 12px 0 2px 4px; font: 800 13px/1 var(--f-head); letter-spacing: .05em; text-transform: uppercase; color: var(--orange); border: 3px double var(--orange); padding: 5px 8px 4px; transform: rotate(-7deg); opacity: .9; }
+}
+
+/* cookie question (tracking.js adds it to <body>, outside .mw) */
+.mkConsent { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 60; max-width: 760px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; background: #0B3B2E; color: #fff; padding: 12px 16px; font: 14px/1.45 "Inter", "Inter Fallback", system-ui, sans-serif; box-shadow: 0 12px 32px -12px rgba(0,0,0,.45); }
+.mkConsent p { margin: 0; flex: 1 1 280px; }
+.mkConsent a { color: #fff; }
+.mkConsent div { display: flex; gap: 8px; }
+.mkConsent button { font: 700 14px "Inter", "Inter Fallback", system-ui, sans-serif; min-height: 40px; padding: 8px 16px; border: 2px solid #fff; cursor: pointer; border-radius: 0; }
+.mkNo { background: transparent; color: #fff; }
+.mkYes { background: #F85A00; border-color: #F85A00 !important; color: #fff; }
+/* while the cookie question is up, the WhatsApp button sits above it instead of under it */
+body:has(.mkConsent) .waFloat { bottom: 150px; }
 
 /* keyframes can't sit inside the .mw block above */
 @keyframes mwLogos { to { transform: translateX(-50%); } }

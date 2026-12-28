@@ -50,6 +50,7 @@ const NotFound          = lazy(() => import("./pages/NotFound/NotFound"));
 const Home              = lazy(() => import("./site/pages/Home"));
 const SitePricing       = lazy(() => import("./site/pages/Pricing"));
 const SiteContact       = lazy(() => import("./site/pages/Contact"));
+const SiteThankYou      = lazy(() => import("./site/pages/ThankYou"));
 const RentalListings    = lazy(() => import("./pages/Listings/RentalListings"));
 const PrivacyPolicy     = lazy(() => import("./pages/Public/PrivacyPolicy"));
 // Module landing pages (public, SEO-indexed)
@@ -840,6 +841,7 @@ function App() {
               <Route path="/guides" element={<BlogIndex />} />
               <Route path="/guides/:slug" element={<BlogPost />} />
               <Route path="/contact" element={<SiteContact />} />
+              <Route path="/thank-you" element={<SiteThankYou />} />
               <Route path="/demo" element={<Navigate to="/contact" replace />} />
               {/* Old module URLs — kept as redirects so nothing already indexed/linked 404s. */}
               <Route path="/property-management" element={<Navigate to="/products/property-management" replace />} />

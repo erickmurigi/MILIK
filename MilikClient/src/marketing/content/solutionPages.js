@@ -20,6 +20,63 @@ export const SOLUTION_PAGES = {
       "Repairs and inspections tracked per unit, so nothing depends on memory.",
     ],
     relevantProducts: ["property-management", "financial-accounting"],
+    // ── Ad landing page (Solution.jsx shows these sections when present) ──
+    landing: {
+      app: "property_management", // ticked on the demo form
+      heroHeadline: "Month-end without the chaos. Rent matched, landlords paid, statements ready.",
+      heroSubhead: "Milik matches every M-Pesa and bank payment to the right tenant, follows up arrears, and gives each landlord a clear statement. Your team stops living in spreadsheets.",
+      heroPoints: ["M-Pesa and bank payments matched for you", "One statement layout for every landlord", "Built for agencies managing many landlords"],
+      problemsTitle: "Sound familiar?",
+      problemsLead: "These are the problems property managers tell us about most. Each one has a fix in Milik.",
+      problems: [
+        {
+          pain: "“We spend days matching M-Pesa payments to tenants.”",
+          fix: "Payments to your paybill or bank account find the right tenant invoice on their own, and the tenant gets a receipt straight away. Equity, KCB and Co-op Bank are already connected.",
+        },
+        {
+          pain: "“Landlords keep calling to ask for their statements.”",
+          fix: "Each landlord's statement is built from your daily records: rent collected, expenses, your commission and their payout, in the same clear layout every month. Landlords can also see theirs on the Milik landlord portal.",
+        },
+        {
+          pain: "“Arrears pile up and nobody follows up in time.”",
+          fix: "See who owes what and for how long, send SMS or email reminders to many tenants at once, and add late penalties by your own rules.",
+        },
+        {
+          pain: "“We hold deposits, but can't say exactly whose and how much.”",
+          fix: "Every deposit is recorded per tenant, with who holds it, you or the landlord, and what is refunded or used when the tenant moves out.",
+        },
+        {
+          pain: "“Rental income tax time is a scramble.”",
+          fix: "Milik's MRI report shows each landlord's rent received for the month, so the figures are ready when you file.",
+        },
+        {
+          pain: "“Everyone has their own spreadsheet, and mistakes show up weeks later.”",
+          fix: "One system for the whole team. Each person has their own login and permissions, every change is kept in the audit log, and proper accounts underneath keep the books balanced.",
+        },
+      ],
+      snapshotsTitle: "See it working",
+      snapshotsLead: "What your team and your landlords see every day. Sample figures.",
+      proofQuote: "great-lansba", // a quote from src/site/proof.js
+      switchTitle: "Switching is easier than you think",
+      switchLead: "Most of the moving work is ours, not yours.",
+      switchSteps: [
+        { title: "We bring your records in", text: "Send us your tenants and balances in any spreadsheet. We load your landlords, properties, units, tenants and what each one owes." },
+        { title: "We connect your payments", text: "Your M-Pesa paybill and bank account are connected, so payments start matching from the first day." },
+        { title: "We train your team", text: "Each person learns the part they use, and we stay close while you settle in." },
+      ],
+      faqs: [
+        { question: "How long does it take to move to Milik?", answer: "Most of the work is done by us: we load your properties, tenants and balances and connect your payments. At your demo we agree a go-live date that suits you." },
+        { question: "We only manage a few units. Is Milik for us?", answer: "Yes. Property Management is priced by the number of units you manage, so a small portfolio pays a small amount, and you can grow without changing systems." },
+        { question: "Can I see it before I decide?", answer: "Yes. Book a free demo and we show you Milik on a setup like yours, with your kind of properties and landlords. There is no commitment." },
+        { question: "Can landlords see their own statements?", answer: "Yes. You can share each statement as a PDF, and landlords can see theirs on the Milik landlord portal." },
+        { question: "Is there a phone app?", answer: "Yes. The Milik app for Android is free on Google Play. Your team can record collections, check tenants, deposits and units, and see reports from their phone." },
+        { question: "Is our data safe?", answer: "Each company's records are kept separate, every user has their own login with only the permissions you give them, and every change is recorded in the audit log." },
+        { question: "Can I manage properties for many landlords in one account?", answer: "Yes, as many landlords and properties as you have. Each landlord gets their own statement, fee deduction and payout record." },
+        { question: "How much of rent collection is automatic?", answer: "Invoices go out on time, M-Pesa and bank payments are matched to the right invoice, and the receipt is sent as soon as the money lands." },
+      ],
+      closingTitle: "See your month-end done in minutes.",
+      closingText: "Book a free demo. We'll show you Milik working on properties and landlords like yours.",
+    },
     faqs: [
       { question: "Can I manage properties for many landlords in one account?", answer: "Yes, as many landlords and properties as you have. Each landlord gets their own statement, fee deduction and payout record." },
       { question: "How much of rent collection is automatic?", answer: "Invoices go out on time, M-Pesa and bank payments are matched to the right invoice, and the receipt is sent as soon as the money lands." },

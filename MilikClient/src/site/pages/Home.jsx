@@ -2,7 +2,9 @@ import SiteLayout from "../SiteLayout";
 import useMarketingMeta from "../../marketing/hooks/useMarketingMeta";
 import Link from "../Link";
 import { AppIcon, Chain } from "../Brand";
-import { CtaBand, Faq, JsonLd, PlayBadge } from "../Blocks";
+import { CtaBand, Faq, JsonLd, PlayBadge, Quote } from "../Blocks";
+import { QUOTES } from "../proof";
+import { withCommonFaqs } from "../commonFaqs";
 import { faqLd } from "../ld";
 import { APPS, SOLUTIONS } from "../config";
 import appHome from "../img/app-home.webp";
@@ -38,25 +40,14 @@ const CLIENTS = [
 // 4 copies: the strip moves by half its length (2 copies), which is wider than any screen
 const LOGO_LOOP = [...CLIENTS, ...CLIENTS, ...CLIENTS, ...CLIENTS];
 
-const QUOTES = [
-  {
-    text: "We look after properties for many landlords, and the monthly statements used to take us days. Now rent payments go to the right tenant on their own, and the statements are ready when we need them. Our landlords trust our numbers more than before.",
-    name: "Orocho Eugene", role: "CEO, Great Lansba Realtors", logo: "great-lansba",
-  },
-  {
-    text: "Before Milik, we wrote every job in a book and counted the money at night. Now every M-Pesa payment shows up on its own and the customer gets a message straight away. I can see the day's sales and what each worker has earned, even when I am not at the shop.",
-    name: "Alex Mwendwa", role: "CEO, Lex Car, Carpet & Sofa Cleaners", logo: "lex",
-  },
-];
-
-const FAQS = [
+// the common doubts (price, moving in, training, data, seeing it first) come from commonFaqs.js
+const FAQS = withCommonFaqs([
   { question: "What is Milik?", answer: "One business system: property management, property and land sales, car wash, HR and payroll, inventory and POS, and client billing, all sharing one set of accounting books." },
   { question: "Do I have to take every app?", answer: "No. Switch on only the apps your business needs. Accounting comes with every app, and Listings comes with Property Management." },
   { question: "Does Milik work with M-Pesa and my bank?", answer: "Yes. Milik works with M-Pesa and with banks. Equity, KCB and Co-op Bank are already connected, and we connect your bank as part of your setup. Every payment is matched to the right invoice and the receipt goes out on its own." },
-  { question: "How is Milik priced?", answer: "A monthly subscription. Property Management is priced by the number of units you manage; the other apps are priced per business. Book a demo and we will quote for your size." },
   { question: "Can my whole team use it?", answer: "Yes. Each person gets their own login and role, with permissions set per app, and every action is recorded in the audit log." },
   { question: "Is there a mobile app?", answer: "Yes. The Milik app for Android is free on Google Play and covers property management, property sales, car wash, accounting, HR and inventory. Your team signs in with the same Milik login they use on the computer." },
-];
+]);
 
 export default function Home() {
   useMarketingMeta({ title: "Property management, sales, car wash, payroll & accounting software", description: "Milik runs property management, plot sales, car wash, HR and payroll, stock and client billing in one system, with M-Pesa and bank payments matched automatically and proper accounts built in.", path: "/" });
@@ -138,15 +129,7 @@ export default function Home() {
         <div className="wrap">
           <div className="sectionHead"><h2 id="quotesTitle">In our clients' words.</h2></div>
           <div className="quotes">
-            {QUOTES.map((q) => (
-              <figure key={q.name} className="quote">
-                <blockquote>{q.text}</blockquote>
-                <figcaption>
-                  <img src={`/clients/${q.logo}.webp`} alt="" width="56" height="56" loading="lazy" decoding="async" />
-                  <span><b>{q.name}</b>{q.role}</span>
-                </figcaption>
-              </figure>
-            ))}
+            {QUOTES.map((q) => <Quote key={q.name} quote={q} />)}
           </div>
         </div>
       </section>

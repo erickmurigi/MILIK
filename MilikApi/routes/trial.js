@@ -1,6 +1,6 @@
 import express from "express";
 import TrialRequest from "../models/TrialRequest.js";
-import { sendTrialRequestNotification } from "../utils/trialRequestMailer.js";
+import { sendTrialRequestNotification, sendTrialConfirmation } from "../utils/trialRequestMailer.js";
 import { syncTrialRequestsToLeads } from "../services/trialLeadService.js";
 
 const router = express.Router();
@@ -32,6 +32,31 @@ function isValidName(value = "") {
   return name.length >= 3 && /\S/.test(name);
 }
 
+// Where the visitor came from, as the website recorded it on their first visit (src/site/tracking.js):
+// ad tags, the referring site and the page they landed on. One short line for the email and the CRM lead.
+const clip = (value, max = 120) => String(value || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
+export function describeVisitSource(visit) {
+  if (!visit || typeof visit !== "object") return "";
+  const source = clip(visit.utm_source, 60);
+  const medium = clip(visit.utm_medium, 60);
+  let host = "";
+  try { host = visit.referrer ? new URL(String(visit.referrer)).hostname.replace(/^www\./, "") : ""; } catch { host = ""; }
+  const channel = visit.gclid ? "Google Ads"
+    : visit.fbclid ? "Facebook / Instagram ad"
+    : source ? [source, medium].filter(Boolean).join(" / ")
+    : /(^|\.)google\./.test(host) ? "Google search"
+    : /(^|\.)bing\.com$/.test(host) ? "Bing search"
+    : /facebook\.com$|instagram\.com$/.test(host) ? "Facebook / Instagram"
+    : /linkedin\.com$/.test(host) ? "LinkedIn"
+    : host || "Direct visit";
+  return [
+    channel,
+    visit.utm_campaign && `campaign: ${clip(visit.utm_campaign, 80)}`,
+    visit.utm_term && `searched: ${clip(visit.utm_term, 80)}`,
+    visit.landing && `first page: ${clip(visit.landing, 120)}`,
+  ].filter(Boolean).join(" · ");
+}
+
 router.post("/", async (req, res) => {
   try {
     const payload = req.body || {};
@@ -50,6 +75,7 @@ router.post("/", async (req, res) => {
     const city = normalizeText(payload.city).slice(0, 80);
     const country = normalizeText(payload.country).slice(0, 80) || "Kenya";
     const notes = normalizeText(payload.notes).slice(0, 2000);
+    const cameFrom = describeVisitSource(payload.visit);
 
     const VALID_MODULES = new Set([
       "property_management", "car_wash", "human_resources", "inventory_pos", "property_sales",
@@ -78,7 +104,7 @@ router.post("/", async (req, res) => {
       // what was submitted, limited to the form's own fields — never the raw body of a public form
       // (any keys, any size, including ones Mongo would read as operators)
       rawPayload: Object.fromEntries(
-        Object.entries({ name, email, phone, company: companyName, role, portfolioSize, city, country, notes, modules: selectedModules.join(","), source: normalizeText(payload.source), page: normalizeText(payload.page) })
+        Object.entries({ name, email, phone, company: companyName, role, portfolioSize, city, country, notes, modules: selectedModules.join(","), source: normalizeText(payload.source), page: normalizeText(payload.page), cameFrom })
           .filter(([, value]) => value)
           .map(([key, value]) => [key, String(value).slice(0, 2000)])
       ),
@@ -104,6 +130,13 @@ router.post("/", async (req, res) => {
     // delivery diagnostics stay in the server log: they describe Milik's mail setup, not the visitor's request
     const emailNotification = await sendTrialRequestNotification(trial).catch((err) => ({ sent: false, error: err?.message || String(err) }));
     if (emailNotification?.error) console.error("[trial] notification email failed:", emailNotification.error);
+    // the visitor's own "we've got it" email: first request only, so the public form can't be used to
+    // send the same address mail over and over (the route is rate-limited as well)
+    if (isNew) {
+      sendTrialConfirmation(trial)
+        .then((r) => { if (r?.error) console.error("[trial] confirmation email failed:", r.error); })
+        .catch((err) => console.error("[trial] confirmation email failed:", err?.message || err));
+    }
 
     return res.status(isNew ? 201 : 200).json({
       success: true,

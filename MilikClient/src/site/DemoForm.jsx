@@ -4,7 +4,8 @@ import { wireDemoForm } from "./wireDemoForm";
 
 // Posts to the existing public lead endpoint (POST /api/trial), which validates,
 // rate-limits, emails the team and syncs the request into the Sales CRM.
-export default function DemoForm() {
+// app: the app ticked by default (a landing page passes its own), unless ?app= names another.
+export default function DemoForm({ app }) {
   const form = useRef(null);
   useEffect(() => wireDemoForm(form.current), []);
 
@@ -15,7 +16,7 @@ export default function DemoForm() {
         <p>We will call you to set up your demo. To talk sooner, WhatsApp us on {PHONE_DISPLAY}.</p>
         <a className="btn" href={WHATSAPP_URL}>Chat on WhatsApp</a>
       </div>
-      <form ref={form} className="form" method="post" data-demo data-api={`${API_URL}/trial`}>
+      <form ref={form} className="form" method="post" data-demo data-api={`${API_URL}/trial`} data-app={app || undefined}>
         <div className="row2">
           <label>Full name<input name="name" required minLength={3} autoComplete="name" /></label>
           <label>Business name<input name="company" autoComplete="organization" /></label>
