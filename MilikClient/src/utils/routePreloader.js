@@ -1,4 +1,3 @@
-import { useNavigate } from "react-router-dom";
 // Route-to-chunk preload map.
 // Each entry: [routePrefix, () => import(chunkPath)]
 // On hover, call preloadRoute(path) to fetch the chunk before the user clicks; preloadRoutesWhenIdle

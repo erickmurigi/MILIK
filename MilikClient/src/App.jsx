@@ -1,4 +1,3 @@
-import { useNavigate } from "react-router-dom";
 import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import ScrollToTop from "./components/common/ScrollToTop";

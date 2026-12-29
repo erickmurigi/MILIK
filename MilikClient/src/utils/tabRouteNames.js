@@ -1,4 +1,3 @@
-import { useNavigate } from "react-router-dom";
 import { getTerm } from '../hooks/useTerm';
 
 const routeNames = {
