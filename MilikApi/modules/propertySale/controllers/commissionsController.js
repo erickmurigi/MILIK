@@ -64,10 +64,11 @@ const resolveCashbook = async (businessId, cashbookId) => {
 
 // Exported for saleReportPdfData.js (Reports Center PDF generator) — reuses the exact same populate
 // shape rather than re-deriving it.
-export const populateCommission = (query) =>
+// `withPayee`: also the agent's KRA PIN and payout details (the single-commission statement prints them).
+export const populateCommission = (query, { withPayee = false } = {}) =>
   query
     .populate("deal", "dealNumber agreedPrice status")
-    .populate("agent", "fullName agentNumber phone")
+    .populate("agent", withPayee ? "fullName agentNumber phone kraPin payeeBank" : "fullName agentNumber phone")
     .populate("listing", "title listingNumber")
     .populate("buyer", "fullName buyerNumber");
 
@@ -233,7 +234,7 @@ export const getCommission = async (req, res, next) => {
     const scopedAgentId = await resolveAgentScope(req, business);
     const filter = { _id: req.params.id, business, ...(scopedAgentId && { agent: scopedAgentId }) };
     if (req.saleAdvocateId) andInto(filter, await advocateDealScopeFilter(req, business));
-    const commission = await populateCommission(SaleCommission.findOne(filter)).lean();
+    const commission = await populateCommission(SaleCommission.findOne(filter), { withPayee: true }).lean();
     if (!commission) return next(createError(404, "Commission not found"));
     res.status(200).json(commission);
   } catch (err) {

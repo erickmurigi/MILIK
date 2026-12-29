@@ -131,6 +131,7 @@ const SaleDealSummary = () => {
                 <div className="mb-1 text-[9px] font-black uppercase tracking-widest text-slate-500">Purchaser / {T.saleBuyer}</div>
                 <div className="text-sm font-black text-slate-900">{buyer.fullName || "—"}</div>
                 {buyer.idNumber && <div className="text-[11px] text-slate-600 mt-0.5">ID/Passport: {buyer.idNumber}</div>}
+                {buyer.kraPin  && <div className="text-[11px] text-slate-600">KRA PIN: {buyer.kraPin}</div>}
                 {buyer.phone   && <div className="text-[11px] text-slate-600">{buyer.phone}</div>}
                 {buyer.email   && <div className="text-[11px] text-slate-600">{buyer.email}</div>}
                 {buyer.address && <div className="text-[11px] text-slate-600">{buyer.address}</div>}

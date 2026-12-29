@@ -41,6 +41,3 @@ export const customFieldRows = (row, fields = []) =>
       return [f.label, String(v)];
     })
     .filter(([, v]) => v);
-
-// Create/Edit modal — owns the form, staged photos and its own save/upload state (and the post-create "Done" mode),
-// so typing here never re-renders the page or its table.

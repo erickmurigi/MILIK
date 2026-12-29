@@ -9,6 +9,7 @@ import {
   dayRangeFilter,
 } from "../services/inventoryScope.js";
 import { postStockEntries, runInvTransaction } from "../services/stockLedger.js";
+import { pickFromAllocations } from "../services/stockBatches.js";
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
 
 const populateTransfer = (q) =>
@@ -214,7 +215,11 @@ export const dispatchTransfer = async (req, res, next) => {
         { session: txn }
       );
       // The receiving side brings the stock in at the cost it left at.
-      transfer.lines.forEach((line, i) => { line.unitCost = out[i].unitCost; });
+      // ...and, for batch-tracked products, into the same batches (taken FEFO here).
+      transfer.lines.forEach((line, i) => {
+        line.unitCost = out[i].unitCost;
+        line.batches = (out[i].batchAllocations || []).map((a) => ({ batchNumber: a.batchNumber, expiryDate: a.expiryDate, qty: a.qty, qtyReceived: 0 }));
+      });
 
       transfer.status = "in_transit";
       transfer.dispatchedAt = new Date();
@@ -257,14 +262,20 @@ export const receiveTransfer = async (req, res, next) => {
       }
       if (!work.length) throw createError(400, "Nothing to receive - enter a quantity above zero for at least one line");
 
+      for (const w of work) {
+        const picks = pickFromAllocations(w.line.batches, w.qty, { used: (a) => a.qtyReceived });
+        for (const p of picks) if (p.index >= 0) w.line.batches[p.index].qtyReceived = Number(w.line.batches[p.index].qtyReceived || 0) + p.qty;
+        w.batches = picks;
+      }
       await postStockEntries(
-        work.map(({ line, qty }) => ({
+        work.map(({ line, qty, batches }) => ({
           business,
           location: String(transfer.toLocation),
           product: String(line.product),
           type: "transfer_in",
           qty,
           unitCost: Number(line.unitCost || 0),
+          batches,
           reference: transfer.transferNumber,
           stockTransfer: transfer._id,
           notes: `Transfer in — ${transfer.transferNumber}`,
@@ -316,6 +327,8 @@ export const cancelTransfer = async (req, res, next) => {
             type: "transfer_in",
             qty: unreceived,
             unitCost: Number(line.unitCost || 0),
+            // batch-tracked: back into the batches it left from
+            batches: pickFromAllocations(line.batches, unreceived, { used: (a) => a.qtyReceived }),
             reference: transfer.transferNumber,
             stockTransfer: transfer._id,
             notes: `Transfer cancelled — returned: ${transfer.transferNumber}`,

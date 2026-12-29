@@ -114,6 +114,21 @@ const loadCreditNoteDocument = async ({ business, documentId }) => {
 
 const LOADERS = { invoice: loadInvoiceDocument, credit_note: loadCreditNoteDocument };
 
+/**
+ * Other modules (the POS till) plug their documents into the same submit / retry engine. A loader
+ * returns { document, number, receiptType, orgInvcNo, remark } like the ones above, plus optionally:
+ *   customer        { name, taxPin, phone } — used instead of looking up a Contract Management client
+ *   paymentTypeCode KRA pmtTyCd (etimsOscuProvider ETIMS_PAYMENT_TYPES)
+ *   recordOutcome   async ({ status, submission }) — stamps the module's own document
+ * A loader that must wait (a refund whose original sale KRA hasn't signed yet) throws
+ * etimsDeferredError(): the row stays pending and the retry job tries again later.
+ */
+export const registerEtimsDocumentLoader = (documentType, loader) => { LOADERS[documentType] = loader; };
+
+const DEFER_MS = 5 * 60 * 1000;
+export const etimsDeferredError = (message, documentNumber = "") =>
+  Object.assign(new Error(message), { etimsDeferred: true, documentNumber });
+
 const recordOutcomeOnDocument = async ({ documentType, documentId, business, set }) => {
   if (documentType !== "invoice") return;
   // Targeted field update; these are not immutable invoice fields.
@@ -130,14 +145,26 @@ export const submitDocument = async ({ business, documentType, documentId, userI
   if (!settings?.enabled) return { skipped: true, reason: "eTIMS is disabled for this company" };
   const loader = LOADERS[documentType];
   if (!loader) throw createError(400, "Unsupported eTIMS document type");
-  const loaded = await loader({ business, documentId });
+  let loaded;
+  try {
+    loaded = await loader({ business, documentId, settings, provider });
+  } catch (err) {
+    if (!err?.etimsDeferred) throw err;
+    const submission = await EtimsSubmission.findOneAndUpdate(
+      { business, documentType, documentId, status: { $in: ["pending", "failed"] } },
+      { $set: { error: String(err.message).slice(0, 500), nextRetryAt: new Date(Date.now() + DEFER_MS) }, $setOnInsert: { business, documentType, documentId, documentNumber: err.documentNumber || "", environment: settings.environment, requestedBy: userId } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    ).lean().catch(() => null); // a duplicate-key race means the row exists in another state — nothing to do
+    return { submitted: false, deferred: true, submission, error: err.message };
+  }
 
   const submission = await EtimsSubmission.findOneAndUpdate(
     { business, documentType, documentId },
-    { $setOnInsert: { business, documentType, documentId, documentNumber: loaded.number, client: loaded.clientId, environment: settings.environment, requestedBy: userId } },
+    { $setOnInsert: { business, documentType, documentId, documentNumber: loaded.number, client: loaded.clientId || null, environment: settings.environment, requestedBy: userId } },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   ).lean();
   if (submission.status === "submitted") return { alreadySubmitted: true, submission };
+  if (submission.status === "cancelled") return { submitted: false, cancelled: true, submission };
   if (!force && submission.attempts >= (settings.maxAttempts || 6) && submission.status === "failed") {
     return { submitted: false, exhausted: true, submission };
   }
@@ -163,7 +190,7 @@ export const submitDocument = async ({ business, documentType, documentId, userI
   }
 
   const [client, company] = await Promise.all([
-    Client.findOne({ _id: loaded.clientId, business }).select("name taxPin phone").lean(),
+    loaded.customer ? loaded.customer : Client.findOne({ _id: loaded.clientId, business }).select("name taxPin phone").lean(),
     Company.findById(business).select("companyName").lean(),
   ]);
   const payload = buildEtimsSalesPayload({
@@ -175,7 +202,13 @@ export const submitDocument = async ({ business, documentType, documentId, userI
     receiptType: loaded.receiptType,
     remark: loaded.remark,
     companyName: company?.companyName || "",
+    ...(loaded.paymentTypeCode ? { paymentTypeCode: loaded.paymentTypeCode } : {}),
+    ...(loaded.refundReasonCode ? { refundReasonCode: loaded.refundReasonCode } : {}),
   });
+  const recordOutcome = (status, row, set) =>
+    loaded.recordOutcome
+      ? loaded.recordOutcome({ status, submission: row })
+      : recordOutcomeOnDocument({ documentType, documentId, business, set });
 
   try {
     const response = await providerFor(settings, provider).saveSales(payload);
@@ -188,7 +221,7 @@ export const submitDocument = async ({ business, documentType, documentId, userI
       { $set: { status: "submitted", requestPayload: payload, responsePayload: response, resultCode: String(response?.resultCd || ""), resultMessage: response?.resultMsg || "", cuInvoiceNumber, receiptSignature: data.rcptSign || "", internalData: data.intrlData || "", qrUrl, submittedAt: new Date(), nextRetryAt: null } },
       { new: true }
     ).lean();
-    await recordOutcomeOnDocument({ documentType, documentId, business, set: { etimsCuInvoiceNumber: cuInvoiceNumber, etimsQrUrl: qrUrl, etimsStatus: "submitted" } });
+    await recordOutcome("submitted", updated, { etimsCuInvoiceNumber: cuInvoiceNumber, etimsQrUrl: qrUrl, etimsStatus: "submitted" });
     return { submitted: true, submission: updated };
   } catch (err) {
     const attempts = claimed.attempts;
@@ -198,17 +231,34 @@ export const submitDocument = async ({ business, documentType, documentId, userI
       { $set: { status: "failed", requestPayload: payload, responsePayload: err?.response || null, resultCode: err?.resultCd || "", resultMessage: err?.response?.resultMsg || "", error: String(err?.message || err).slice(0, 500), nextRetryAt: finalFailure ? null : new Date(Date.now() + backoffMinutes(attempts) * 60000) } },
       { new: true }
     ).lean();
-    await recordOutcomeOnDocument({ documentType, documentId, business, set: { etimsStatus: "failed" } });
+    await recordOutcome("failed", updated, { etimsStatus: "failed" });
     return { submitted: false, submission: updated, error: updated.error };
   }
 };
 
+// Marks a not-yet-sent document as never to be sent (e.g. a till sale voided before KRA received it).
+// Only rows nobody is sending right now can be cancelled; returns the row or null.
+export const cancelPendingSubmission = ({ business, documentType, documentId, reason = "" }) =>
+  EtimsSubmission.findOneAndUpdate(
+    { business, documentType, documentId, status: { $in: ["pending", "failed"] } },
+    { $set: { status: "cancelled", nextRetryAt: null, error: String(reason).slice(0, 500) } },
+    { new: true }
+  ).lean();
+
 export const submitInvoice = ({ business, invoiceId, ...rest }) => submitDocument({ business, documentType: "invoice", documentId: invoiceId, ...rest });
 export const submitCreditNote = ({ business, noteId, ...rest }) => submitDocument({ business, documentType: "credit_note", documentId: noteId, ...rest });
 
-// Cron entry point: retries failed submissions whose backoff has elapsed.
+// Cron entry point: retries failed submissions whose backoff has elapsed, queued ones that were never
+// sent (pending with a retry time — e.g. the server restarted right after a till sale, or a refund
+// waiting for its original), and ones stuck "processing" because a worker died mid-call. Safe with
+// several workers: submitDocument claims each row atomically before calling KRA.
 export const processEtimsRetries = async ({ now = new Date(), limit = 200, provider = null } = {}) => {
-  const due = await EtimsSubmission.find({ status: "failed", nextRetryAt: { $ne: null, $lte: now } }).sort({ nextRetryAt: 1 }).limit(limit).lean();
+  const due = await EtimsSubmission.find({
+    $or: [
+      { status: { $in: ["failed", "pending"] }, nextRetryAt: { $ne: null, $lte: now } },
+      { status: "processing", lastAttemptAt: { $lt: new Date(now.getTime() - STALE_PROCESSING_MS) } },
+    ],
+  }).sort({ nextRetryAt: 1 }).limit(limit).lean();
   const settingsByBusiness = new Map();
   let submitted = 0;
   let failed = 0;

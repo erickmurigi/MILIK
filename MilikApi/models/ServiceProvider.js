@@ -16,6 +16,11 @@ const ServiceProviderSchema = new mongoose.Schema(
     phone: { type: String, trim: true, default: "" },
     category: { type: String, trim: true, default: "general" },
     kraPin: { type: String, trim: true, default: "" },
+    // Printed under "Pay to" on the payment voucher.
+    address: { type: String, trim: true, maxlength: 300, default: "" },
+    // Credit days: a new voucher for this provider is due this many days after today, and AP aging
+    // counts a bill as overdue only once its posting date plus these days has passed. 0 = due at once.
+    paymentTermsDays: { type: Number, min: 0, max: 365, default: 0 },
     accountNumber: { type: String, trim: true, default: "" },
     paybillNumber: { type: String, trim: true, default: "" },
     bankName: { type: String, trim: true, default: "" },

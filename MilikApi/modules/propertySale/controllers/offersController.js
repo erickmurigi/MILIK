@@ -28,7 +28,7 @@ const canApproveOffers = async (req) => {
 const populateOffer = (query) =>
   query
     .populate("listing", "title listingNumber unitNumber propertyType askingPrice approvedPrice location status size grossArea monthlyServiceCharge")
-    .populate("buyer", "fullName buyerNumber phone email")
+    .populate("buyer", "fullName buyerNumber phone email idNumber kraPin")
     .populate("agent", "fullName agentNumber phone");
 
 const sanitizeOfferBody = (body) => {

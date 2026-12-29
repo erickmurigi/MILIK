@@ -658,7 +658,7 @@ const AddProperty = () => {
 
       clearDraftState();
       toast.success(result?.message || `${termProperty} ${isEditMode ? "updated" : "created"} successfully!`);
-      navigate("/properties");
+      navigate("/properties", { replace: true });
     } catch (err) {
       let backendMessage = `Failed to ${isEditMode ? "update" : "create"} ${termProperty.toLowerCase()}`;
 

@@ -14,6 +14,30 @@ export const MANUAL_TYPE_CSV = Object.keys(ENTRY_TYPES).join(",");
 
 const listOf = (d) => (Array.isArray(d) ? d : d?.data ?? []);
 
+/** Active suppliers, full records (terms, lead time…) — shared cache; the suppliers page refreshes it after a change. */
+export const useSupplierList = () => {
+  const { data: suppliers = [] } = useQuery({
+    queryKey: ["inv-suppliers-ref", "picker"],
+    queryFn: async () => listOf(await inventoryApi.listSuppliers({ active: true, limit: 1000 })),
+    staleTime: 5 * 60_000,
+  });
+  return suppliers;
+};
+
+/** Active suppliers as picker options. */
+export const useSuppliers = () => {
+  const suppliers = useSupplierList();
+  return useMemo(() => suppliers.map((s) => ({ value: s._id, label: s.name })), [suppliers]);
+};
+
+/** Low Stock's suggested order: the product's own reorder quantity when set (never less than the
+ *  shortfall), otherwise enough to bring stock up to twice the reorder level. */
+export const suggestQty = (i) => {
+  const own = Number(i.product?.reorderQty || 0);
+  if (own > 0) return Math.max(Math.ceil(own), Math.ceil(i.deficit || 0), 1);
+  return Math.max(Math.ceil(i.reorderLevel * 2 - i.balance), Math.ceil(i.deficit || 0), 1);
+};
+
 /** Locations + stock-tracked products for the pickers (shared cache with the other stock pages). */
 export const useStockPickers = () => {
   const { data: locations = [] } = useQuery({

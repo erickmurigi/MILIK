@@ -183,6 +183,9 @@ export const hasCompanyPermission = (
   if (resource === 'sale-commissions' && (normalizedAction === 'approve' || normalizedAction === 'payout')) {
     return hasCompanyPermission(user, currentCompany, 'sale-commissions', 'process', moduleKey);
   }
+  // pos-sessions.cashout with nothing set follows an explicit "open a session" tick — same as the server.
+  if (resource === 'pos-sessions' && normalizedAction === 'cashout'
+    && (permissions?.['pos-sessions']?.open === true || permissions?.['pos-sessions.open'] === true)) return true;
   if (resource === 'sale-invoices' && normalizedAction === 'delete') {
     return hasCompanyPermission(user, currentCompany, 'sale-invoices', 'create', moduleKey);
   }

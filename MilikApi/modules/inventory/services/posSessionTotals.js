@@ -1,5 +1,6 @@
 import POSSale from "../models/POSSale.js";
 import POSTillMovement from "../models/POSTillMovement.js";
+import POSReturn from "../models/POSReturn.js";
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -27,8 +28,18 @@ export async function computeSessionTotals(session, txn = null) {
     },
   ]);
   const movesQ = POSTillMovement.find({ business: session.business, session: session._id });
-  if (txn) { salesQ.session(txn); movesQ.session(txn); }
-  const [[facet], movements] = await Promise.all([salesQ, movesQ.lean()]);
+  // refunds paid out of this till (customer returns)
+  const refundsQ = POSReturn.aggregate([
+    { $match: { business: session.business, session: session._id } },
+    { $unwind: "$refunds" },
+    { $group: { _id: "$refunds.method", total: { $sum: "$refunds.amount" }, returns: { $addToSet: "$_id" } } },
+  ]);
+  if (txn) { salesQ.session(txn); movesQ.session(txn); refundsQ.session(txn); }
+  const [[facet], movements, refundRows] = await Promise.all([salesQ, movesQ.lean(), refundsQ]);
+  const refundsByMethod = Object.fromEntries(refundRows.map((r) => [r._id, round2(r.total)]));
+  const totalRefunds = round2(refundRows.reduce((s, r) => s + r.total, 0));
+  const refundCount = new Set(refundRows.flatMap((r) => r.returns.map(String))).size;
+  const cashRefunds = round2(refundsByMethod.cash ?? 0);
 
   const byMethod = Object.fromEntries((facet?.payments ?? []).map((r) => [r._id, round2(r.total)]));
   const totalCash = round2(byMethod.cash ?? 0);
@@ -45,7 +56,12 @@ export async function computeSessionTotals(session, txn = null) {
     byMethod,
     totalCashIn,
     totalCashOut,
-    expectedCash: round2(Number(session.openingFloat || 0) + totalCash + totalCashIn - totalCashOut),
+    totalRefunds,
+    refundsByMethod,
+    refundCount,
+    cashRefunds,
+    netSales: round2((facet?.sales?.[0]?.totalSales ?? 0) - totalRefunds),
+    expectedCash: round2(Number(session.openingFloat || 0) + totalCash + totalCashIn - totalCashOut - cashRefunds),
     movements,
   };
 }

@@ -4,17 +4,22 @@ import mongoose from "mongoose";
 // (business, documentType, documentId) so a document is only ever signed
 // once; `etimsInvoiceNo` is allocated on first attempt and reused by every
 // retry, which is what keeps resubmission idempotent on KRA's side too.
+// Shared by Contract Management (invoice / credit_note) and the POS till (pos_sale; pos_return and
+// pos_void are credit notes against a pos_sale — see modules/inventory/services/posEtims.js).
+export const ETIMS_DOCUMENT_TYPES = ["invoice", "credit_note", "pos_sale", "pos_return", "pos_void"];
+
 const etimsSubmissionSchema = new mongoose.Schema(
   {
     business:       { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
-    documentType:   { type: String, enum: ["invoice", "credit_note"], required: true },
+    documentType:   { type: String, enum: ETIMS_DOCUMENT_TYPES, required: true },
     documentId:     { type: mongoose.Schema.Types.ObjectId, required: true },
     documentNumber: { type: String, trim: true, default: "" },
     client:         { type: mongoose.Schema.Types.ObjectId, ref: "Client", default: null },
     etimsInvoiceNo: { type: Number, default: null },
+    // cancelled = will never be sent (a till sale voided before KRA ever received it).
     status: {
       type: String,
-      enum: ["pending", "processing", "submitted", "failed", "skipped"],
+      enum: ["pending", "processing", "submitted", "failed", "skipped", "cancelled"],
       default: "pending",
     },
     environment:    { type: String, default: "sandbox" },

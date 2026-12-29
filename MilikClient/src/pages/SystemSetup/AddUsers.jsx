@@ -624,7 +624,7 @@ export default function AddUserPage() {
           toast.success('User created successfully');
         }
       }
-      navigate(returnTo);
+      navigate(returnTo, { replace: true });
     } catch (error) {
       toast.error(error?.response?.data?.message || error?.message || 'Failed to save user');
     } finally {
@@ -1518,7 +1518,7 @@ export default function AddUserPage() {
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => navigate(returnTo)}
+                  onClick={() => navigate(returnTo, { replace: true })}
                   className="h-8 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
                 >
                   Cancel

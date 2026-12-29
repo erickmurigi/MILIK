@@ -94,9 +94,12 @@ import invProductRoutes       from "./modules/inventory/routes/products.js";
 import invSupplierRoutes      from "./modules/inventory/routes/suppliers.js";
 import invStockMovementRoutes from "./modules/inventory/routes/stockMovements.js";
 import invStockTransferRoutes from "./modules/inventory/routes/stockTransfers.js";
+import invStockTakeRoutes     from "./modules/inventory/routes/stockTakes.js";
 import invPurchaseOrderRoutes from "./modules/inventory/routes/purchaseOrders.js";
 import posSessionRoutes       from "./modules/inventory/routes/posSessions.js";
 import posSaleRoutes          from "./modules/inventory/routes/posSales.js";
+import posReturnRoutes from "./modules/inventory/routes/posReturns.js";
+import posPinRoutes from "./modules/inventory/routes/posPins.js";
 import invTillRoutes          from "./modules/inventory/routes/tills.js";
 import posTillMovementRoutes  from "./modules/inventory/routes/tillMovements.js";
 import invTaxGroupRoutes      from "./modules/inventory/routes/taxGroups.js";
@@ -601,6 +604,19 @@ const landlordPortalAuthLimiter = rateLimit({
   skipSuccessfulRequests: true,
 });
 
+// Till PIN checks: wrong PINs per company + IP (a PIN is only 4-6 digits, so guessing must be slow).
+// Per-person lockouts are in services/posPins.js; this catches guessing across everyone's PINs.
+const posPinLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: { success: false, message: "Too many wrong PINs. Wait 15 minutes and try again." },
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: buildStore("pos_pin"),
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `${req.ip}|${req.headers["x-active-company-id"] || req.headers["x-company-id"] || ""}`,
+});
+
 app.use(generalLimiter);
 app.use(cookieParser());
 // support view-as sessions are read-only on every route
@@ -816,9 +832,13 @@ app.use("/api/inventory/products",        invProductRoutes);
 app.use("/api/inventory/suppliers",       invSupplierRoutes);
 app.use("/api/inventory/stock-movements", invStockMovementRoutes);
 app.use("/api/inventory/transfers",       invStockTransferRoutes);
+app.use("/api/inventory/stock-takes",     invStockTakeRoutes);
 app.use("/api/inventory/purchase-orders", invPurchaseOrderRoutes);
 app.use("/api/pos/sessions",              posSessionRoutes);
 app.use("/api/pos/sales",                 posSaleRoutes);
+app.use("/api/pos/returns",               posReturnRoutes);
+app.use("/api/pos/pins/verify",           posPinLimiter);
+app.use("/api/pos/pins",                  posPinRoutes);
 app.use("/api/inventory/tills",           invTillRoutes);
 app.use("/api/pos/till-movements",        posTillMovementRoutes);
 app.use("/api/inventory/tax-groups",      invTaxGroupRoutes);

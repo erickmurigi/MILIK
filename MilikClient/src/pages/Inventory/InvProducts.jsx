@@ -1,5 +1,6 @@
 ﻿import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FaChartLine, FaChevronDown, FaEdit, FaFileImport, FaPlus, FaPrint, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
@@ -9,36 +10,26 @@ import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
 import AppSelect from "../../components/common/AppSelect";
-import CurrencyInput from "../../components/common/CurrencyInput";
 import Modal from "../../components/common/Modal";
-import ImportModal from "../../components/Modals/ImportModal";
+import ProductImportModal from "./ProductImportModal";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import useDebounce from "../../hooks/useDebounce";
-import { parseProductsExcel, downloadProductsTemplate } from "../../utils/excelTemplates";
 import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryApi";
 import {
-  NS_PAGE_SIZE, Section, Field, Toggle, Pill, ActivePill, inputClass, cell, cellLast,
-  actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+  NS_PAGE_SIZE, Pill, ActivePill, cell, cellLast, actionBtn, actionBtnDanger,
 } from "./invUi";
-import { apiError, activeBusinessId, fmtAmt, fmtQty } from "./invHelpers";
+import { apiError, activeBusinessId, fmtAmt, fmtQty, batchText, lotText } from "./invHelpers";
 import { printInvList, fetchAllForPrint } from "./invPrint";
 
 const NS = "/inventory/products";
-const UOM_OPTIONS = ["pcs", "units", "kg", "g", "ltr", "ml", "m", "cm", "box", "pack", "dozen", "bag", "roll", "sheet", "pair", "set"];
-const VAT_OPTIONS = [{ value: "0", label: "0% (Exempt)" }, { value: "8", label: "8% (Reduced)" }, { value: "16", label: "16% (Standard)" }];
 const STATUS_OPTIONS = [{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }];
 const TRACK_OPTIONS = [{ value: "tracked", label: "Stock tracked" }, { value: "untracked", label: "Not tracked" }];
 const VAT_FILTER_OPTIONS = [{ value: "0", label: "VAT 0%" }, { value: "8", label: "VAT 8%" }, { value: "16", label: "VAT 16%" }];
 
 const defaultFilters = () => ({ search: "", category: "", status: "", track: "", vat: "" });
-const emptyForm = () => ({
-  name: "", sku: "", barcode: "", category: "", unitOfMeasure: "pcs",
-  costPrice: "", sellingPrice: "", vatRate: "16",
-  trackStock: true, serialized: false, reorderLevel: "0", description: "",
-});
 
 // ── Stock card: every movement of one product with the true running balance ────
 const TYPE_LABELS = {
@@ -69,8 +60,15 @@ const StockCardModal = ({ product, onClose }) => {
     queryFn: () => inventoryApi.getProduct(product._id, { withStock: "true" }),
     staleTime: 30_000,
   });
+  const { data: batchRows } = useQuery({
+    queryKey: ["inv-product-batches", product._id],
+    queryFn: ({ signal }) => inventoryApi.listBatches({ product: product._id }, { signal }),
+    enabled: product.trackBatches === true,
+    staleTime: 30_000,
+  });
   const rows = data?.data || [];
   const byLocation = (detail?.stockByLocation || []).filter((l) => l.balance !== 0);
+  const lots = Array.isArray(batchRows) ? batchRows : [];
   const uom = product.unitOfMeasure || "";
 
   const renderRow = useCallback((e) => {
@@ -80,8 +78,10 @@ const StockCardModal = ({ product, onClose }) => {
         <td className={`${cell} truncate text-slate-600`}>{new Date(e.createdAt).toLocaleDateString("en-GB")}</td>
         <td className={`${cell} truncate font-semibold normal-case text-slate-800`}>{TYPE_LABELS[e.type] || e.type}</td>
         <td className={`${cell} truncate normal-case text-slate-700`}>{e.location?.name || "-"}</td>
-        <td className={`${cell} truncate normal-case text-slate-600`} title={[e.reference, e.notes].filter(Boolean).join(" · ")}>
-          {e.reference || "-"}{e.notes && <span className="ml-1.5 text-slate-500">· {e.notes}</span>}
+        <td className={`${cell} truncate normal-case text-slate-600`} title={[e.reference, batchText(e), e.notes].filter(Boolean).join(" · ")}>
+          {e.reference || "-"}
+          {batchText(e) && <span className="ml-1.5 text-slate-700">· {batchText(e)}</span>}
+          {e.notes && <span className="ml-1.5 text-slate-500">· {e.notes}</span>}
         </td>
         <td className={`${cell} text-right tabular-nums text-slate-900`}>{qty > 0 ? fmtQty(qty) : ""}</td>
         <td className={`${cell} text-right tabular-nums text-slate-900`}>{qty < 0 ? fmtQty(-qty) : ""}</td>
@@ -101,6 +101,11 @@ const StockCardModal = ({ product, onClose }) => {
             <ListToolbar.Stat key={l.location} label={l.locationName} value={fmtQty(l.balance)} />
           ))}
         </div>
+        {lots.length > 0 && (
+          <div className="truncate border-b border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700" title={lots.map(lotText).join(" | ")}>
+            <span className="font-bold text-slate-900">Batches:</span> {lots.slice(0, 8).map(lotText).join(" | ")}{lots.length > 8 ? ` | +${lots.length - 8} more` : ""}
+          </div>
+        )}
         <div className="flex h-[55vh] min-h-0 flex-col">
           <MilikTable
             columns={CARD_COLUMNS}
@@ -128,168 +133,6 @@ const StockCardModal = ({ product, onClose }) => {
   );
 };
 
-// ── Product form ──────────────────────────────────────────────────────────────
-const ProductFormModal = ({ editing, categories, defaultMarkupPercent, onClose, onSaved }) => {
-  const [form, setForm] = useState(() => (editing ? {
-    name: editing.name, sku: editing.sku || "", barcode: editing.barcode || "",
-    category: editing.category?._id || editing.category || "",
-    unitOfMeasure: editing.unitOfMeasure || "pcs",
-    costPrice: String(editing.costPrice ?? ""), sellingPrice: String(editing.sellingPrice ?? ""),
-    vatRate: String(editing.vatRate ?? "16"),
-    trackStock: editing.trackStock !== false, serialized: editing.serialized === true,
-    reorderLevel: String(editing.reorderLevel ?? "0"), description: editing.description || "",
-  } : emptyForm()));
-  const [saving, setSaving] = useState(false);
-  // once the price is typed by hand, changing the cost stops overwriting it
-  const [priceTouched, setPriceTouched] = useState(!!editing);
-  const customUom = !UOM_OPTIONS.includes(form.unitOfMeasure);
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const setVal = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-
-  const categoryOptions = useMemo(() => [{ value: "", label: "None" }, ...categories.map((c) => ({ value: c._id, label: c.name }))], [categories]);
-  const uomOptions = useMemo(() => [
-    ...UOM_OPTIONS.map((u) => ({ value: u, label: u })),
-    { value: "__custom", label: customUom && form.unitOfMeasure ? `${form.unitOfMeasure} (custom)` : "Other…" },
-  ], [customUom, form.unitOfMeasure]);
-
-  const cost = Number(form.costPrice || 0);
-  const price = Number(form.sellingPrice || 0);
-  const margin = price > 0 ? ((price - cost) / price) * 100 : null;
-
-  const setCost = (e) => {
-    const value = e.target.value;
-    setForm((f) => {
-      const next = { ...f, costPrice: value };
-      if (!priceTouched && defaultMarkupPercent > 0 && value !== "") {
-        const suggested = Number(value) * (1 + defaultMarkupPercent / 100);
-        if (Number.isFinite(suggested)) next.sellingPrice = suggested.toFixed(2);
-      }
-      return next;
-    });
-  };
-
-  const save = async (e) => {
-    e.preventDefault();
-    if (saving) return;
-    if (!form.name.trim()) { toast.error("Enter the product name"); return; }
-    if (form.sellingPrice === "" || price < 0) { toast.error("Enter the selling price"); return; }
-    if (cost < 0) { toast.error("Cost price cannot be negative"); return; }
-    if (!form.unitOfMeasure.trim()) { toast.error("Enter the unit of measure"); return; }
-    setSaving(true);
-    try {
-      const payload = {
-        ...form,
-        name: form.name.trim(),
-        costPrice: cost,
-        sellingPrice: price,
-        vatRate: Number(form.vatRate || 0),
-        reorderLevel: Number(form.reorderLevel || 0),
-        category: form.category || null,
-        serialized: form.trackStock ? form.serialized : false,
-      };
-      if (editing) await inventoryApi.updateProduct(editing._id, payload);
-      else await inventoryApi.createProduct(payload);
-      toast.success(editing ? "Product updated" : "Product created");
-      onSaved();
-    } catch (err) {
-      toast.error(apiError(err, "Could not save the product"));
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      title={editing ? `Edit product · ${editing.name}` : "New product"}
-      onClose={onClose}
-      wide
-      footer={
-        <>
-          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
-          {!editing && <button type="button" onClick={() => { setForm(emptyForm()); setPriceTouched(false); }} className={footerBtn}>Reset</button>}
-          <button type="submit" form="inv-product-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save product"}</button>
-        </>
-      }
-    >
-      <form id="inv-product-form" onSubmit={save} className="space-y-2">
-        <Section title="Product">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
-            <Field label="Product name" required className="col-span-2">
-              <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Fresh Milk 500ml" />
-            </Field>
-            <Field label="SKU">
-              <input className={`${inputClass} uppercase`} value={form.sku} onChange={set("sku")} placeholder="Optional" />
-            </Field>
-            <Field label="Barcode / IMEI">
-              <input className={inputClass} value={form.barcode} onChange={set("barcode")} placeholder="Scan or type" />
-            </Field>
-            <Field label="Category">
-              <AppSelect value={form.category} onChange={(v) => setVal("category", v ?? "")} options={categoryOptions} placeholder="None" searchable size="sm" />
-            </Field>
-            <Field label="Unit of measure" required>
-              <AppSelect
-                value={customUom ? "__custom" : form.unitOfMeasure}
-                onChange={(v) => setVal("unitOfMeasure", v === "__custom" ? (customUom ? form.unitOfMeasure : "") : (v || "pcs"))}
-                options={uomOptions}
-                size="sm"
-              />
-            </Field>
-            {customUom ? (
-              <Field label="Custom unit" required>
-                <input className={inputClass} value={form.unitOfMeasure} onChange={set("unitOfMeasure")} placeholder="e.g. crate" />
-              </Field>
-            ) : <div className="hidden md:block" />}
-            <Field label="Description" className={customUom ? "" : "md:col-span-1"}>
-              <input className={inputClass} value={form.description} onChange={set("description")} placeholder="Optional" />
-            </Field>
-          </div>
-        </Section>
-
-        <Section title="Pricing and tax">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
-            <Field label="Cost price" hint={editing ? "Changing it with stock on hand revalues that stock." : "Average cost updates as you receive stock."}>
-              <CurrencyInput value={form.costPrice} onChange={setCost} />
-            </Field>
-            <Field label="Selling price" required hint={!priceTouched && defaultMarkupPercent > 0 ? `Suggested from your ${defaultMarkupPercent}% markup.` : ""}>
-              <CurrencyInput value={form.sellingPrice} onChange={(e) => { setPriceTouched(true); setVal("sellingPrice", e.target.value); }} />
-            </Field>
-            <Field label="VAT rate">
-              <AppSelect value={form.vatRate} onChange={(v) => setVal("vatRate", v ?? "16")} options={VAT_OPTIONS} size="sm" />
-            </Field>
-            <Field label="Margin">
-              <div className={`flex h-7 items-center border border-slate-200 bg-slate-50 px-2.5 text-sm font-bold tabular-nums ${margin !== null && margin < 0 ? "text-red-600" : "text-slate-800"}`}>
-                {margin === null ? "-" : `${margin.toFixed(1)}% · KES ${fmtAmt(price - cost)}`}
-              </div>
-            </Field>
-          </div>
-        </Section>
-
-        <Section
-          title={
-            <div className="flex items-center gap-4">
-              <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">Stock</h3>
-              <Toggle checked={form.trackStock} onChange={(v) => setVal("trackStock", v)} label="Track stock" title="Turn off for services and other items you don't count" />
-              {form.trackStock && <Toggle checked={form.serialized} onChange={(v) => setVal("serialized", v)} label="Serial / IMEI per unit" />}
-            </div>
-          }
-        >
-          {form.trackStock ? (
-            <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
-              <Field label="Reorder level" hint="Shows in Low Stock at or below this.">
-                <input type="number" min="0" step="1" className={inputClass} value={form.reorderLevel} onChange={set("reorderLevel")} />
-              </Field>
-              <div className="col-span-1 text-[11px] text-slate-600 md:col-span-3 md:pt-6">
-                Opening stock is entered under <span className="font-semibold">Stock Adjustments → Opening</span>, or received on a purchase order.
-              </div>
-            </div>
-          ) : (
-            <p className="text-[11px] text-slate-600">Not counted: sales of this item never touch stock.</p>
-          )}
-        </Section>
-      </form>
-    </Modal>
-  );
-};
-
 // ── Page ──────────────────────────────────────────────────────────────────────
 const InvProducts = () => {
   const currentCompany = useSelector(selectCurrentCompany);
@@ -301,7 +144,7 @@ const InvProducts = () => {
   const [page, setPage] = useTabState(`${NS}:page`, 1);
   const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
   const [selected, setSelected] = useState(() => new Set());
-  const [modal, setModal] = useState(null); // null | { editing }
+  const navigate = useNavigate();
   const [stockCard, setStockCard] = useState(null);
   const [showImport, setShowImport] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -331,12 +174,6 @@ const InvProducts = () => {
   const { data: categories = [] } = useQuery({
     queryKey: ["inv-categories-ref", business],
     queryFn: async () => { const d = await inventoryApi.listCategories({ active: true }); return Array.isArray(d) ? d : d?.data ?? []; },
-    staleTime: 5 * 60_000,
-    enabled: !!business,
-  });
-  const { data: posSettings } = useQuery({
-    queryKey: ["inv-pos-settings-ref", business],
-    queryFn: () => inventoryApi.getPOSSettings(),
     staleTime: 5 * 60_000,
     enabled: !!business,
   });
@@ -425,16 +262,6 @@ const InvProducts = () => {
     afterWrite();
   };
 
-  const handleImport = async (importRows) => {
-    const result = await inventoryApi.bulkImportProducts(importRows);
-    afterWrite();
-    const errors = Array.isArray(result?.errors) ? result.errors : [];
-    return {
-      successful: Array.from({ length: result?.created ?? 0 }),
-      failed: errors.map((e) => ({ row: e.row, name: e.name, error: e.reason })),
-    };
-  };
-
   // ── table ──
   const columns = useMemo(() => [
     { label: "Product" },
@@ -450,13 +277,15 @@ const InvProducts = () => {
     const tracked = p.trackStock !== false;
     const onHand = Number(p.stockBalance || 0);
     const low = tracked && p.active !== false && Number(p.reorderLevel) > 0 && onHand <= Number(p.reorderLevel);
-    const codes = [p.sku, p.barcode].filter(Boolean).join(" · ");
+    const codes = [p.brand, p.sku, p.barcode].filter(Boolean).join(" · ");
     return (
       <>
         <td className={`${cell} truncate normal-case`} title={[p.name, codes, p.description].filter(Boolean).join(" · ")}>
           <span className="font-semibold text-slate-900">{p.name}</span>
           {codes && <span className="ml-1.5 font-normal text-slate-500">· {codes}</span>}
           {p.serialized && <span className="ml-1.5"><Pill tone="blue">Serial</Pill></span>}
+          {p.trackBatches && <span className="ml-1.5"><Pill tone="blue">Batches</Pill></span>}
+          {p.sellOnPos === false && <span className="ml-1.5"><Pill tone="slate" title="Not offered at the till">Not at till</Pill></span>}
         </td>
         <td className={`${cell} truncate normal-case text-slate-700`}>{p.category?.name || "-"}</td>
         <td className={`${cell} text-right font-bold tabular-nums text-slate-900`}>{fmtAmt(p.sellingPrice)}</td>
@@ -479,13 +308,13 @@ const InvProducts = () => {
   const renderActions = useCallback((p) => (
     <div className="flex items-center justify-end gap-0.5">
       {p.trackStock !== false && <button type="button" title="Stock card" onClick={() => setStockCard(p)} className={actionBtn}><FaChartLine size={12} /></button>}
-      <button type="button" title="Edit" onClick={() => setModal({ editing: p })} className={actionBtn}><FaEdit size={12} /></button>
+      <button type="button" title="Edit" onClick={() => navigate(`${NS}/${p._id}/edit`, { state: { tabTitle: p.name } })} className={actionBtn}><FaEdit size={12} /></button>
       <button type="button" title={p.active === false ? "Activate" : "Deactivate"} onClick={() => setActive(p)} className={actionBtn}>
         {p.active === false ? <FaToggleOff size={12} /> : <FaToggleOn size={12} />}
       </button>
       <button type="button" title="Delete" onClick={() => deleteOne(p)} className={actionBtnDanger}><FaTrashAlt size={11} /></button>
     </div>
-  ), [setActive, deleteOne]);
+  ), [setActive, deleteOne, navigate]);
 
   const hasFilters = Object.entries(filters).some(([, v]) => v);
   const selCount = selected.size;
@@ -514,7 +343,7 @@ const InvProducts = () => {
           <ListToolbar.MenuItem icon={FaTrashAlt} className="text-red-700" onClick={() => runBulk("delete")}>Delete</ListToolbar.MenuItem>
         </ListToolbar.Menu>
         <ListToolbar.Divider />
-        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Product</ListToolbar.Button>
+        <ListToolbar.Button onClick={() => navigate(`${NS}/new`)} icon={FaPlus}>New Product</ListToolbar.Button>
       </ListToolbar>
 
       <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
@@ -552,41 +381,9 @@ const InvProducts = () => {
         />
       </div>
 
-      {modal && (
-        <ProductFormModal
-          editing={modal.editing}
-          categories={categories}
-          defaultMarkupPercent={Number(posSettings?.defaultMarkupPercent || 0)}
-          onClose={() => setModal(null)}
-          onSaved={() => { setModal(null); afterWrite(); }}
-        />
-      )}
       {stockCard && <StockCardModal product={stockCard} onClose={() => setStockCard(null)} />}
 
-      <ImportModal
-        isOpen={showImport}
-        onClose={() => setShowImport(false)}
-        title="Import products from Excel / CSV"
-        entityName="product"
-        parseFile={parseProductsExcel}
-        downloadTemplate={downloadProductsTemplate}
-        onImport={handleImport}
-        accept=".xlsx,.xls,.csv"
-        maxWidthClass="max-w-4xl"
-        zIndexClass="z-[130]"
-        getErrorRowLabel={(e) => e.name}
-        getFailureRowLabel={(f) => f.name}
-        previewCols={[
-          { header: "Name", render: (r) => <span className="font-semibold">{r.name}</span> },
-          { header: "SKU", render: (r) => r.sku || "-" },
-          { header: "Category", render: (r) => r.category || "-" },
-          { header: "Selling price", render: (r) => <span className="tabular-nums">{fmtAmt(r.sellingPrice)}</span> },
-          { header: "Cost", render: (r) => <span className="tabular-nums">{fmtAmt(r.costPrice)}</span> },
-          { header: "VAT", render: (r) => `${r.vatRate}%` },
-          { header: "Track stock", render: (r) => (r.trackStock ? "Yes" : "No") },
-          { header: "Serial", render: (r) => (r.serialized ? "Yes" : "") },
-        ]}
-      />
+      <ProductImportModal isOpen={showImport} onClose={() => setShowImport(false)} onImported={afterWrite} />
     </InventoryShell>
   );
 };

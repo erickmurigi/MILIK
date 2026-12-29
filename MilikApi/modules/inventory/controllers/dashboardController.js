@@ -1,12 +1,14 @@
 import mongoose from "mongoose";
 import POSSale from "../models/POSSale.js";
 import POSSession from "../models/POSSession.js";
+import POSReturn from "../models/POSReturn.js";
 import InvPurchaseOrder from "../models/InvPurchaseOrder.js";
 import InvStockTransfer from "../models/InvStockTransfer.js";
 import InvProduct from "../models/InvProduct.js";
 import InvStockLevel from "../models/InvStockLevel.js";
 import { resolveActiveBusinessId, dayStart, dayEnd } from "../services/inventoryScope.js";
 import { ensureBusinessSeeded } from "../services/stockLedger.js";
+import { expiringSummary } from "./batchesController.js";
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const ymd = (d) => new Date(d.getTime() + 3 * 3600 * 1000).toISOString().slice(0, 10); // EAT calendar day
@@ -22,10 +24,11 @@ export const getDashboard = async (req, res, next) => {
     const end = dayEnd(day);
     const weekStart = new Date(start.getTime() - 6 * 24 * 3600 * 1000);
     await ensureBusinessSeeded(business);
+    const expiringP = expiringSummary(business, 30).catch(() => ({ count: 0, value: 0, expired: 0 })); // batch-tracked stock expired / expiring within 30 days
 
     const completedToday = { business: biz, status: "completed", createdAt: { $gte: start, $lt: end } };
     const [
-      [daySum], payments, top, trend, voids, openSessions, poCounts, inTransit, stock, recent,
+      [daySum], payments, top, trend, voids, openSessions, poCounts, inTransit, stock, recent, [dayReturns], [transit],
     ] = await Promise.all([
       POSSale.aggregate([
         { $match: completedToday },
@@ -86,15 +89,27 @@ export const getDashboard = async (req, res, next) => {
         .select("receiptNumber createdAt customerName customerPhone grandTotal status payments.method location cashier")
         .populate("location", "name").populate("cashier", "name username surname otherNames")
         .sort({ createdAt: -1 }).limit(8).lean(),
+      POSReturn.aggregate([
+        { $match: { business: biz, createdAt: { $gte: start, $lt: end } } },
+        { $group: { _id: null, count: { $sum: 1 }, refunded: { $sum: "$totalRefund" }, net: { $sum: "$totalNet" }, vat: { $sum: "$totalVat" }, cost: { $sum: "$totalCost" } } },
+      ]),
+      // stock on the road between locations, at the cost it left at
+      InvStockTransfer.aggregate([
+        { $match: { business: biz, status: { $in: ["in_transit", "partially_received"] } } },
+        { $unwind: "$lines" },
+        { $group: { _id: null, value: { $sum: { $multiply: [{ $max: [{ $subtract: ["$lines.qtyDispatched", { $ifNull: ["$lines.qtyReceived", 0] }] }, 0] }, { $ifNull: ["$lines.unitCost", 0] }] } } } },
+      ]),
     ]);
 
+    const expiring = await expiringP;
     const trendMap = new Map(trend.map((t) => [t._id, t]));
     const days = Array.from({ length: 7 }, (_, i) => {
       const d = ymd(new Date(weekStart.getTime() + i * 24 * 3600 * 1000 + 12 * 3600 * 1000));
       return { date: d, total: round2(trendMap.get(d)?.total), count: trendMap.get(d)?.count || 0 };
     });
-    const net = round2(daySum?.net);
-    const cost = round2(daySum?.cost);
+    // returns taken back today come off the day's figures (what was refunded, and the cost of what went back on the shelf)
+    const net = round2(Number(daySum?.net || 0) - Number(dayReturns?.net || 0));
+    const cost = round2(Number(daySum?.cost || 0) - Number(dayReturns?.cost || 0));
 
     res.json({
       success: true,
@@ -102,8 +117,11 @@ export const getDashboard = async (req, res, next) => {
         date: day,
         sales: {
           count: daySum?.count || 0,
-          takings: round2(daySum?.grandTotal),
-          vat: round2(daySum?.totalVat),
+          takings: round2(Number(daySum?.grandTotal || 0) - Number(dayReturns?.refunded || 0)),
+          grossTakings: round2(daySum?.grandTotal),
+          refunds: round2(dayReturns?.refunded),
+          refundCount: dayReturns?.count || 0,
+          vat: round2(Number(daySum?.totalVat || 0) - Number(dayReturns?.vat || 0)),
           discount: round2(daySum?.totalDiscount),
           netSales: net,
           cost,
@@ -123,6 +141,8 @@ export const getDashboard = async (req, res, next) => {
           outOfStock: stock[0]?.out || 0,
         },
         stockValue: round2(stock[0]?.value),
+        inTransitValue: round2(transit?.value),
+        expiring,
         recentSales: recent,
       },
     });

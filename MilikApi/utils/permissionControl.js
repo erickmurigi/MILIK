@@ -144,6 +144,9 @@ const hasSetupCapability = (user = {}, action = "view") => {
   return Boolean(user?.companySetupAccess || user?.setupAccess);
 };
 
+const posSessionsOpenTicked = (permissions = {}) =>
+  permissions?.["pos-sessions"]?.open === true || permissions?.["pos-sessions.open"] === true;
+
 export const hasCompanyActionPermission = ({ user = {}, company = {}, moduleKey = null, resource = "", action = "view" }) => {
   const normalizedAction = normalizeAction(action);
   const resourceKey = String(resource || "").trim();
@@ -200,6 +203,10 @@ export const hasCompanyActionPermission = ({ user = {}, company = {}, moduleKey 
   if (resourceKey === "sale-commissions" && (normalizedAction === "approve" || normalizedAction === "payout")) {
     return hasCompanyActionPermission({ user, company, moduleKey, resource: "sale-commissions", action: "process" });
   }
+  // Taking cash out of a till (pos-sessions.cashout) used to follow "open a session". Until an admin sets
+  // the new right, whoever was explicitly given "open" keeps it; unticking it sends cash-outs to a manager
+  // PIN. (Only the explicit tick counts: "open" alone normalises to "view".)
+  if (resourceKey === "pos-sessions" && normalizedAction === "cashout" && posSessionsOpenTicked(permissions)) return true;
   // Voiding a sale invoice (sale-invoices.delete) is new: until set, whoever raises invoices can void them.
   if (resourceKey === "sale-invoices" && normalizedAction === "delete") {
     return hasCompanyActionPermission({ user, company, moduleKey, resource: "sale-invoices", action: "create" });

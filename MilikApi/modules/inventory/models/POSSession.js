@@ -25,6 +25,10 @@ const posSessionSchema = new mongoose.Schema(
     totalCard:       { type: Number, default: 0 },
     totalCredit:     { type: Number, default: 0 },
     totalVoids:      { type: Number, default: 0 },
+    totalRefunds:    { type: Number, default: 0 },   // customer returns paid back from this till (all methods)
+    // the drawer count at close, note by note and coin by coin (closingFloat = the sum)
+    cashCount:     [{ _id: false, denom: { type: Number, required: true }, qty: { type: Number, required: true, min: 0 } }],
+    cashRefunds:     { type: Number, default: 0 },   // the cash part, already taken off expectedCash
     salesCount:      { type: Number, default: 0 },
     // Stamped by every sale inside its transaction, so a sale and a close on the same session
     // conflict and run one after the other — a close can never miss a sale committing alongside it.

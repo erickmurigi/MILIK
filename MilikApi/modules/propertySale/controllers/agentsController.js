@@ -14,10 +14,11 @@ import { logAuditEvent, logAuditEvents } from "../../../utils/auditLogger.js";
 import { grantDefaultAgentRights } from "../services/agentDefaultRights.js";
 import { AGENT_WHT_MODES, resyncOpenCommissionWht } from "../services/commissionWht.js";
 import { WHT_MAX_RATE } from "../../../utils/withholdingTax.js";
+import { cleanPartyFields } from "../services/partyFields.js";
 
 // Only these fields can be written through the API — never business/agentNumber/createdBy or anything
 // else a client might send.
-const AGENT_FIELDS = ["fullName", "phone", "email", "idNumber", "commissionRate", "commissionType", "status", "agentType", "userId", "notes", "whtMode", "whtRate", "whtCertificate"];
+const AGENT_FIELDS = ["fullName", "phone", "email", "idNumber", "kraPin", "payeeBank", "commissionRate", "commissionType", "status", "agentType", "userId", "notes", "whtMode", "whtRate", "whtCertificate"];
 const sanitizeAgentBody = (body = {}) => {
   const out = Object.fromEntries(Object.entries(body).filter(([k]) => AGENT_FIELDS.includes(k)));
   if ("userId" in out)         out.userId         = out.userId || null;
@@ -25,6 +26,8 @@ const sanitizeAgentBody = (body = {}) => {
   if ("whtMode" in out && !AGENT_WHT_MODES.includes(out.whtMode)) out.whtMode = "default";
   if ("whtRate" in out) out.whtRate = out.whtRate === "" || out.whtRate == null ? null : Number(out.whtRate);
   if ("whtCertificate" in out) out.whtCertificate = String(out.whtCertificate ?? "").trim().slice(0, 60);
+  const partyErr = cleanPartyFields(out); // KRA PIN format, payout details shape
+  if (partyErr) throw createError(400, partyErr);
   return out;
 };
 

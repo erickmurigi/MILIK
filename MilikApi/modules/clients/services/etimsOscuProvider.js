@@ -75,7 +75,10 @@ export const classifyLine = (line, invoice) => {
  * ({ issueDate, lineItems, taxCalculation, vatRate }); a credit note is
  * passed through the same shape with receiptType "R" and orgInvcNo set.
  */
-export const buildEtimsSalesPayload = ({ document, client = {}, settings = {}, invcNo, orgInvcNo = 0, receiptType = "S", refundReasonCode = null, remark = "", userName = "MILIK", companyName = "", now = new Date() }) => {
+// KRA payment type codes (pmtTyCd).
+export const ETIMS_PAYMENT_TYPES = { cash: "01", credit: "02", cashCredit: "03", bankCheck: "04", card: "05", mobileMoney: "06", other: "07" };
+
+export const buildEtimsSalesPayload = ({ document, client = {}, settings = {}, invcNo, orgInvcNo = 0, receiptType = "S", refundReasonCode = null, remark = "", userName = "MILIK", companyName = "", paymentTypeCode = ETIMS_PAYMENT_TYPES.credit, now = new Date() }) => {
   const itemList = [];
   const totals = Object.fromEntries(TAX_CATEGORIES.map((c) => [c, { taxable: 0, tax: 0 }]));
 
@@ -123,7 +126,7 @@ export const buildEtimsSalesPayload = ({ document, client = {}, settings = {}, i
     custNm: client.name || null,
     salesTyCd: "N",
     rcptTyCd: receiptType,
-    pmtTyCd: "02", // on credit — the client pays against the invoice later
+    pmtTyCd: paymentTypeCode, // default "02" on credit — a client pays against the invoice later; the till passes how it was paid
     salesSttsCd: "02",
     cfmDt: etimsDateTime(now),
     salesDt: etimsDate(document.issueDate || document.noteDate || now),

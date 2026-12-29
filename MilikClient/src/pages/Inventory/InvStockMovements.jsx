@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { FaPlus, FaPrint, FaRedoAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
@@ -14,9 +15,8 @@ import { useChangeEffect } from "../../hooks/useChangeEffect";
 import useDebounce from "../../hooks/useDebounce";
 import { inventoryPages, toPage } from "../../services/inventoryApi";
 import { NS_PAGE_SIZE, Pill, cell, cellLast } from "./invUi";
-import { activeBusinessId, fmtAmt, fmtQty, fmtDateShort, fmtTime, personName } from "./invHelpers";
+import { activeBusinessId, fmtAmt, fmtQty, fmtDateShort, fmtTime, personName, batchText } from "./invHelpers";
 import { printInvList, fetchAllForPrint } from "./invPrint";
-import InvStockEntryModal from "./InvStockEntryModal";
 import { useStockPickers } from "./invStockPickers";
 
 const NS = "/inventory/stock-movements";
@@ -56,7 +56,7 @@ const InvStockMovements = () => {
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);
   const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
-  const [showNew, setShowNew] = useState(false);
+  const navigate = useNavigate();
 
   const search = useDebounce(filters.search, 350);
   const setF = useCallback((k, v) => setFilters((p) => ({ ...p, [k]: v })), [setFilters]);
@@ -97,8 +97,9 @@ const InvStockMovements = () => {
         </td>
         <td className={`${cell} text-right tabular-nums text-slate-700`}>{fmtAmt(e.unitCost)}</td>
         <td className={`${cell} text-right font-semibold tabular-nums text-slate-900`}>{fmtAmt(e.totalCost)}</td>
-        <td className={`${cellLast} truncate normal-case`} title={[e.reference, e.notes, by].filter(Boolean).join(" · ")}>
+        <td className={`${cellLast} truncate normal-case`} title={[e.reference, batchText(e), e.notes, by].filter(Boolean).join(" · ")}>
           <span className="text-slate-800">{e.reference || "-"}</span>
+          {batchText(e) && <span className="ml-1.5 text-slate-700">· {batchText(e)}</span>}
           {by !== "-" && <span className="ml-1.5 text-slate-500">· {by}</span>}
         </td>
       </>
@@ -151,7 +152,7 @@ const InvStockMovements = () => {
         <ListToolbar.Button onClick={reload} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
         <ListToolbar.Button onClick={print} icon={FaPrint} variant="outline" disabled={printing || !total}>{printing ? "Preparing…" : "Print"}</ListToolbar.Button>
         <ListToolbar.Divider />
-        <ListToolbar.Button onClick={() => setShowNew(true)} icon={FaPlus}>New Entry</ListToolbar.Button>
+        <ListToolbar.Button onClick={() => navigate("/inventory/adjustments/new")} icon={FaPlus}>New Entry</ListToolbar.Button>
       </ListToolbar>
 
       <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
@@ -178,7 +179,6 @@ const InvStockMovements = () => {
         />
       </div>
 
-      {showNew && <InvStockEntryModal onClose={() => setShowNew(false)} onSaved={() => { setShowNew(false); reload(); }} />}
     </InventoryShell>
   );
 };

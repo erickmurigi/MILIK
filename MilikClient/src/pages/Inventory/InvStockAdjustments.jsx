@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { FaPlus, FaRedoAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
@@ -15,7 +16,6 @@ import useDebounce from "../../hooks/useDebounce";
 import { inventoryPages, toPage } from "../../services/inventoryApi";
 import { NS_PAGE_SIZE, Pill, cell, cellLast } from "./invUi";
 import { activeBusinessId, fmtAmt, fmtQty, fmtDateShort, personName } from "./invHelpers";
-import InvStockEntryModal from "./InvStockEntryModal";
 import { ENTRY_TYPES, ENTRY_TYPE_OPTIONS, MANUAL_TYPE_CSV, useStockPickers } from "./invStockPickers";
 
 const NS = "/inventory/adjustments";
@@ -40,7 +40,7 @@ const InvStockAdjustments = () => {
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);
   const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
-  const [showNew, setShowNew] = useState(false);
+  const navigate = useNavigate();
 
   const search = useDebounce(filters.search, 350);
   const setF = useCallback((k, v) => setFilters((p) => ({ ...p, [k]: v })), [setFilters]);
@@ -102,7 +102,7 @@ const InvStockAdjustments = () => {
         <ListToolbar.Divider />
         <ListToolbar.Button onClick={reload} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
         <ListToolbar.Divider />
-        <ListToolbar.Button onClick={() => setShowNew(true)} icon={FaPlus}>New Adjustment</ListToolbar.Button>
+        <ListToolbar.Button onClick={() => navigate("/inventory/adjustments/new")} icon={FaPlus}>New Adjustment</ListToolbar.Button>
       </ListToolbar>
 
       <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
@@ -129,7 +129,6 @@ const InvStockAdjustments = () => {
         />
       </div>
 
-      {showNew && <InvStockEntryModal onClose={() => setShowNew(false)} onSaved={() => { setShowNew(false); reload(); }} />}
     </InventoryShell>
   );
 };

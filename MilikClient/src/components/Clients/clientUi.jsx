@@ -30,13 +30,8 @@ export const Chip = ({ children, title }) => (
   <span title={title} className="shrink-0 whitespace-nowrap border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{children}</span>
 );
 
-/** SMS/Email "sent" badges beside a record number. */
-export const SentTags = ({ smsAt, emailAt }) => (
-  <>
-    {smsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${new Date(smsAt).toLocaleDateString('en-GB')}`}>SMS</span>}
-    {emailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Emailed ${new Date(emailAt).toLocaleDateString('en-GB')}`}>EMAIL</span>}
-  </>
-);
+/** SMS/Email "sent" badges beside a record number — the shared one. */
+export { default as SentTags } from "../common/SentTags";
 
 /** KPI tile — square, neutral, value-first. */
 export const Kpi = ({ label, value, sub, tone = 'text-slate-900', children, onClick }) => (

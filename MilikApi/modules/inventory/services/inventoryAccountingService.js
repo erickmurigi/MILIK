@@ -289,6 +289,65 @@ export const reversePosSaleLedger = async ({ businessId, sale, userId, session =
     reason: `Void of POS sale ${sale.receiptNumber}: ${sale.voidReason || "voided"}`,
   });
 
+// ─── Customer return / refund ────────────────────────────────────────────────
+/**
+ * The mirror of the sale, for what came back:
+ *   Dr 4000 Sales (net) + Dr 2190 Output VAT / Cr the refund accounts (cash, M-Pesa, card, 1280 for credit)
+ *   and for the part put back on the shelf: Dr 1300 Inventory / Cr 5000 Cost of sales (at the cost it left at).
+ * Damaged goods that are not restocked keep their cost in 5000 — that stock is gone.
+ */
+export const postPosReturnLedger = async ({ businessId, ret, userId, session = null }) => {
+  const totalRefund = round2(Number(ret.totalRefund || 0));
+  if (totalRefund <= 0) return [];
+  if ((await alreadyPosted(businessId, "pos_return", ret._id, session)) > 0) return [];
+
+  const totalVat = round2(Number(ret.totalVat || 0));
+  const netRevenue = round2(totalRefund - totalVat);
+  const restockCost = round2(Number(ret.totalCost || 0));
+  const byMethod = new Map();
+  for (const p of ret.refunds || []) {
+    const code = String(p.method || "").toLowerCase();
+    byMethod.set(code, round2((byMethod.get(code) || 0) + Number(p.amount || 0)));
+  }
+  const [payAccounts, revenueAcc, vatAcc, cogsAcc, invAcc] = await Promise.all([
+    resolvePaymentAccounts(businessId, [...byMethod.keys()]),
+    resolveInvAccount(businessId, "4000"),
+    totalVat > 0 ? resolveInvAccount(businessId, "2190") : null,
+    restockCost > 0 ? resolveInvAccount(businessId, "5000") : null,
+    restockCost > 0 ? resolveInvAccount(businessId, "1300") : null,
+  ]);
+  const { start, end } = dayRange(ret.createdAt);
+  const base = {
+    business: businessId,
+    sourceTransactionType: "pos_return",
+    sourceTransactionId: String(ret._id),
+    transactionDate: ret.createdAt || new Date(),
+    statementPeriodStart: start,
+    statementPeriodEnd: end,
+    category: "POS_RETURN",
+    createdBy: userId,
+    allowUnscoped: true,
+  };
+  const label = `Return ${ret.returnNumber} (receipt ${ret.receiptNumber})`;
+  const refundGroup = { ...base, journalGroupId: new mongoose.Types.ObjectId() };
+  const legs = [
+    { ...refundGroup, accountId: revenueAcc._id, direction: "debit", amount: netRevenue, notes: `${label} — sales returned (net)` },
+  ];
+  if (totalVat > 0) legs.push({ ...refundGroup, accountId: vatAcc._id, direction: "debit", amount: totalVat, notes: `${label} — output VAT reversed` });
+  for (const [code, amount] of byMethod) {
+    if (amount > 0) legs.push({ ...refundGroup, accountId: payAccounts[code], direction: "credit", amount, notes: `${label} — refunded by ${code}` });
+  }
+  if (restockCost > 0) {
+    const stockGroup = { ...base, journalGroupId: new mongoose.Types.ObjectId() };
+    legs.push(
+      { ...stockGroup, accountId: invAcc._id,  direction: "debit",  amount: restockCost, notes: `${label} — back on the shelf` },
+      { ...stockGroup, accountId: cogsAcc._id, direction: "credit", amount: restockCost, notes: `${label} — cost of sales reversed` },
+    );
+  }
+  await postEntries(legs, { session });
+  return ids(...Object.values(payAccounts), revenueAcc, vatAcc, cogsAcc, invAcc);
+};
+
 // ─── Till close — cash count difference ──────────────────────────────────────
 /**
  *   Short (counted < expected): Dr 5020 Cash Short/Over / Cr cash account
@@ -330,6 +389,54 @@ export const postSessionVarianceLedger = async ({ businessId, posSession, userId
         { ...base, accountId: shortOverAcc._id, direction: "credit", amount, notes: label },
       ], { session });
   return ids(cashAccId, shortOverAcc);
+};
+
+// ─── Till cash in / out — till cash against the account the money came from / went to ───
+/** Which accounts a till movement may name as its other side. Cash out: banking it (asset) or paying a
+ *  small bill (expense). Cash in: from the bank/safe (asset), the owner (equity) or a loan (liability).
+ *  Control accounts (debtors, stock, payables…) are owned by their modules and never offered. */
+export const TILL_MOVEMENT_ACCOUNT_TYPES = { cash_out: ["asset", "expense"], cash_in: ["asset", "equity", "liability"] };
+
+export const tillMovementAccountFilter = (businessId, type) => ({
+  business: businessId,
+  type: { $in: TILL_MOVEMENT_ACCOUNT_TYPES[type] || [] },
+  isActive: { $ne: false },
+  isHeader: { $ne: true },
+  isPosting: { $ne: false },
+  isControl: { $ne: true },
+});
+
+/** Cash out: Dr other side / Cr till cash. Cash in: Dr till cash / Cr other side. No account = no entry
+ *  (the cash stayed in the same cash account, e.g. moved to the office safe). */
+export const postTillMovementLedger = async ({ businessId, movement, sessionNumber = "", userId, session = null }) => {
+  const amount = round2(Number(movement.amount || 0));
+  if (amount <= 0 || !movement.account) return [];
+  if ((await alreadyPosted(businessId, "pos_till_movement", movement._id, session)) > 0) return [];
+
+  const payAccounts = await resolvePaymentAccounts(businessId, ["cash"]);
+  const cashAccId = payAccounts.cash;
+  if (String(cashAccId) === String(movement.account)) return [];
+  const date = movement.createdAt || new Date();
+  const { start, end } = dayRange(date);
+  const base = {
+    business: businessId,
+    sourceTransactionType: "pos_till_movement",
+    sourceTransactionId: String(movement._id),
+    transactionDate: date,
+    statementPeriodStart: start,
+    statementPeriodEnd: end,
+    journalGroupId: new mongoose.Types.ObjectId(),
+    category: "POS_TILL_MOVEMENT",
+    createdBy: userId,
+    allowUnscoped: true,
+  };
+  const out = movement.type === "cash_out";
+  const label = `Till ${sessionNumber} cash ${out ? "out" : "in"}${movement.reason ? `: ${movement.reason}` : ""}`;
+  await postEntries([
+    { ...base, accountId: out ? movement.account : cashAccId, direction: "debit",  amount, notes: label },
+    { ...base, accountId: out ? cashAccId : movement.account, direction: "credit", amount, notes: label },
+  ], { session });
+  return ids(cashAccId, movement.account);
 };
 
 // ─── Purchase receipt — Dr Inventory / Cr Accounts Payable ───────────────────

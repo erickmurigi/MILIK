@@ -143,6 +143,7 @@ const PaymentVouchers       = lazy(() => import("./pages/Financial/PaymentVouche
 const PettyCash             = lazy(() => import("./pages/Financial/PettyCash"));
 const PettyCashAccounts     = lazy(() => import("./pages/Financial/PettyCashAccounts"));
 const ServiceProviders      = lazy(() => import("./pages/Financial/ServiceProviders"));
+const ServiceProviderForm   = lazy(() => import("./pages/Financial/ServiceProviderForm"));
 const ExpenseRequisition    = lazy(() => import("./pages/Financial/ExpenseRequisition"));
 const ChartOfAccounts       = lazy(() => import("./pages/Financial/ChartOfAccounts"));
 const CostCentres           = lazy(() => import("./pages/Financial/CostCentres"));
@@ -222,11 +223,20 @@ const InvPurchaseOrders     = lazy(() => import("./pages/Inventory/InvPurchaseOr
 const InvStockTransfers     = lazy(() => import("./pages/Inventory/InvStockTransfers"));
 const InvStockMovements     = lazy(() => import("./pages/Inventory/InvStockMovements"));
 const InvStockAdjustments  = lazy(() => import("./pages/Inventory/InvStockAdjustments"));
+const InvStockTakes        = lazy(() => import("./pages/Inventory/InvStockTakes"));
 const InvStockValuation    = lazy(() => import("./pages/Inventory/InvStockValuation"));
 const InvLowStock          = lazy(() => import("./pages/Inventory/InvLowStock"));
+const InvExpiringStock     = lazy(() => import("./pages/Inventory/InvExpiringStock"));
 const InvTills              = lazy(() => import("./pages/Inventory/InvTills"));
+const InvEtimsSettings      = lazy(() => import("./pages/Inventory/InvEtimsSettings"));
+const POSPins               = lazy(() => import("./pages/Inventory/POSPins"));
 const POSTerminal           = lazy(() => import("./pages/Inventory/POSTerminal"));
 const POSSalesHistory       = lazy(() => import("./pages/Inventory/POSSalesHistory"));
+const POSReturns            = lazy(() => import("./pages/Inventory/POSReturns"));
+const InvSupplierForm       = lazy(() => import("./pages/Inventory/InvSupplierForm"));
+const InvProductForm        = lazy(() => import("./pages/Inventory/InvProductForm"));
+const InvPurchaseOrderForm  = lazy(() => import("./pages/Inventory/InvPurchaseOrderForm"));
+const InvStockEntryForm     = lazy(() => import("./pages/Inventory/InvStockEntryForm"));
 const POSSessions           = lazy(() => import("./pages/Inventory/POSSessions"));
 const InvTaxGroups          = lazy(() => import("./pages/Inventory/InvTaxGroups"));
 const InvUnitsOfMeasure     = lazy(() => import("./pages/Inventory/InvUnitsOfMeasure"));
@@ -265,6 +275,11 @@ const SaleListings          = lazy(() => import("./pages/PropertySale/SaleListin
 const SaleProjects          = lazy(() => import("./pages/PropertySale/SaleProjects"));
 const SaleProjectDetail     = lazy(() => import("./pages/PropertySale/SaleProjectDetail"));
 const SaleProjectForm       = lazy(() => import("./pages/PropertySale/SaleProjectForm"));
+const SaleListingForm       = lazy(() => import("./pages/PropertySale/SaleListingForm"));
+const SaleDealForm          = lazy(() => import("./pages/PropertySale/SaleDealForm"));
+const SaleBuyerForm         = lazy(() => import("./pages/PropertySale/SaleBuyerForm"));
+const SaleOwnerForm         = lazy(() => import("./pages/PropertySale/SaleOwnerForm"));
+const SaleAgentForm         = lazy(() => import("./pages/PropertySale/SaleAgentForm"));
 const SaleUnits             = lazy(() => import("./pages/PropertySale/SaleUnits"));
 const SaleAvailabilitySearch = lazy(() => import("./pages/PropertySale/SaleAvailabilitySearch"));
 const SaleBuyers            = lazy(() => import("./pages/PropertySale/SaleBuyers"));
@@ -899,6 +914,8 @@ function App() {
               <Route path="/accounts/petty-cash/accounts"                    element={<Guard moduleKey="accounts" resource="pettyCash"><PettyCashAccounts /></Guard>} />
               <Route path="/accounts/expenses"                               element={<Guard moduleKey="accounts" resource="expenses"><ExpenseRequisition /></Guard>} />
               <Route path="/accounts/service-providers"                      element={<Guard moduleKey="accounts" resource="expenses"><ServiceProviders /></Guard>} />
+              <Route path="/accounts/service-providers/new"                  element={<Guard moduleKey="accounts" resource="expenses" action="create"><ServiceProviderForm /></Guard>} />
+              <Route path="/accounts/service-providers/:id/edit"             element={<Guard moduleKey="accounts" resource="expenses" action="update"><ServiceProviderForm /></Guard>} />
               <Route path="/accounts/trial-balance"                          element={<Guard moduleKey="accounts" resource="financialReports"><TrialBalanceReport /></Guard>} />
               <Route path="/accounts/income-statement"                       element={<Guard moduleKey="accounts" resource="financialReports"><IncomeStatementReport /></Guard>} />
               <Route path="/accounts/profit-by-tag"                          element={<Guard moduleKey="accounts" resource="financialReports"><ProfitByTagReport /></Guard>} />
@@ -960,16 +977,28 @@ function App() {
               <Route path="/inventory/locations"       element={<Guard moduleKey="inventory" resource="inv-locations"><InvLocations /></Guard>} />
               <Route path="/inventory/categories"      element={<Guard moduleKey="inventory" resource="inv-categories"><InvCategories /></Guard>} />
               <Route path="/inventory/products"        element={<Guard moduleKey="inventory" resource="inv-products"><InvProducts /></Guard>} />
+              <Route path="/inventory/products/new"    element={<Guard moduleKey="inventory" resource="inv-products" action="create"><InvProductForm /></Guard>} />
+              <Route path="/inventory/products/:id/edit" element={<Guard moduleKey="inventory" resource="inv-products" action="update"><InvProductForm /></Guard>} />
               <Route path="/inventory/suppliers"       element={<Guard moduleKey="inventory" resource="inv-suppliers"><InvSuppliers /></Guard>} />
+              <Route path="/inventory/suppliers/new"   element={<Guard moduleKey="inventory" resource="inv-suppliers" action="manage"><InvSupplierForm /></Guard>} />
+              <Route path="/inventory/suppliers/:id/edit" element={<Guard moduleKey="inventory" resource="inv-suppliers" action="manage"><InvSupplierForm /></Guard>} />
               <Route path="/inventory/purchase-orders" element={<Guard moduleKey="inventory" resource="inv-purchase-orders"><InvPurchaseOrders /></Guard>} />
+              <Route path="/inventory/purchase-orders/new" element={<Guard moduleKey="inventory" resource="inv-purchase-orders" action="create"><InvPurchaseOrderForm /></Guard>} />
+              <Route path="/inventory/purchase-orders/:id/edit" element={<Guard moduleKey="inventory" resource="inv-purchase-orders" action="create"><InvPurchaseOrderForm /></Guard>} />
               <Route path="/inventory/transfers"       element={<Guard moduleKey="inventory" resource="inv-transfers"><InvStockTransfers /></Guard>} />
               <Route path="/inventory/stock-movements" element={<Guard moduleKey="inventory" resource="inv-stock"><InvStockMovements /></Guard>} />
               <Route path="/inventory/adjustments"     element={<Guard moduleKey="inventory" resource="inv-stock"><InvStockAdjustments /></Guard>} />
+              <Route path="/inventory/adjustments/new" element={<Guard moduleKey="inventory" resource="inv-stock"><InvStockEntryForm /></Guard>} />
+              <Route path="/inventory/stock-takes"     element={<Guard moduleKey="inventory" resource="inv-stock-takes"><InvStockTakes /></Guard>} />
               <Route path="/inventory/valuation"       element={<Guard moduleKey="inventory" resource="inv-reports"><InvStockValuation /></Guard>} />
               <Route path="/inventory/low-stock"       element={<Guard moduleKey="inventory" resource="inv-reports"><InvLowStock /></Guard>} />
+              <Route path="/inventory/expiring"        element={<Guard moduleKey="inventory" resource="inv-stock"><InvExpiringStock /></Guard>} />
               <Route path="/inventory/tills"           element={<Guard moduleKey="inventory" resource="inv-tills"><InvTills /></Guard>} />
+              <Route path="/inventory/etims"           element={<Guard moduleKey="inventory" resource="inv-tills"><InvEtimsSettings /></Guard>} />
+              <Route path="/inventory/pos-pins"        element={<Guard moduleKey="inventory" resource="pos-pins" action="manage"><POSPins /></Guard>} />
               <Route path="/pos/terminal"              element={<Guard moduleKey="inventory" resource="pos-terminal"><POSTerminal /></Guard>} />
               <Route path="/pos/sales"                 element={<Guard moduleKey="inventory" resource="pos-sales"><POSSalesHistory /></Guard>} />
+              <Route path="/pos/returns"               element={<Guard moduleKey="inventory" resource="pos-sales"><POSReturns /></Guard>} />
               <Route path="/pos/sessions"              element={<Guard moduleKey="inventory" resource="pos-sessions"><POSSessions /></Guard>} />
               <Route path="/inventory/setup/tax-groups"      element={<Guard moduleKey="inventory" resource="inv-locations"><InvTaxGroups /></Guard>} />
               <Route path="/inventory/setup/units"           element={<Guard moduleKey="inventory" resource="inv-locations"><InvUnitsOfMeasure /></Guard>} />
@@ -1008,6 +1037,8 @@ function App() {
               {/* ── Property Sale module ──────────────────────────────────── */}
               <Route path="/sale/dashboard"                    element={<Guard moduleKey="propertySale"><PropertySaleDashboard /></Guard>} />
               <Route path="/sale/listings"                     element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleListings /></Guard>} />
+              <Route path="/sale/listings/new"                 element={<Guard moduleKey="propertySale" resource="sale-listings" action="create"><SaleListingForm /></Guard>} />
+              <Route path="/sale/listings/:id/edit"            element={<Guard moduleKey="propertySale" resource="sale-listings" action="update"><SaleListingForm /></Guard>} />
               <Route path="/sale/projects"                     element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleProjects /></Guard>} />
               <Route path="/sale/projects/new"                 element={<Guard moduleKey="propertySale" resource="sale-listings" action="create"><SaleProjectForm /></Guard>} />
               <Route path="/sale/projects/:id/edit"            element={<Guard moduleKey="propertySale" resource="sale-listings" action="update"><SaleProjectForm /></Guard>} />
@@ -1015,8 +1046,14 @@ function App() {
               <Route path="/sale/units"                        element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleUnits /></Guard>} />
               <Route path="/sale/availability"                 element={<Guard moduleKey="propertySale" resource="sale-listings"><SaleAvailabilitySearch /></Guard>} />
               <Route path="/sale/buyers"                       element={<Guard moduleKey="propertySale" resource="sale-buyers"><SaleBuyers /></Guard>} />
+              <Route path="/sale/buyers/new"                   element={<Guard moduleKey="propertySale" resource="sale-buyers" action="create"><SaleBuyerForm /></Guard>} />
+              <Route path="/sale/buyers/:id/edit"              element={<Guard moduleKey="propertySale" resource="sale-buyers" action="update"><SaleBuyerForm /></Guard>} />
               <Route path="/sale/agents"                       element={<Guard moduleKey="propertySale" resource="sale-agents"><SaleAgents /></Guard>} />
+              <Route path="/sale/agents/new"                   element={<Guard moduleKey="propertySale" resource="sale-agents" action="create"><SaleAgentForm /></Guard>} />
+              <Route path="/sale/agents/:id/edit"              element={<Guard moduleKey="propertySale" resource="sale-agents" action="update"><SaleAgentForm /></Guard>} />
               <Route path="/sale/owners"                       element={<Guard moduleKey="propertySale" resource="sale-owners"><SaleOwners /></Guard>} />
+              <Route path="/sale/owners/new"                   element={<Guard moduleKey="propertySale" resource="sale-owners" action="create"><SaleOwnerForm /></Guard>} />
+              <Route path="/sale/owners/:id/edit"              element={<Guard moduleKey="propertySale" resource="sale-owners" action="update"><SaleOwnerForm /></Guard>} />
               <Route path="/sale/owner-statements"             element={<Guard moduleKey="propertySale" resource="sale-owner-statements"><SaleOwnerStatements /></Guard>} />
               <Route path="/sale/owner-statements/approved"    element={<Guard moduleKey="propertySale" resource="sale-owner-statements"><SaleOwnerStatementsApproved /></Guard>} />
               <Route path="/sale/owner-payouts"                element={<Guard moduleKey="propertySale" resource="sale-owners"><SaleOwnerPayouts /></Guard>} />
@@ -1025,6 +1062,8 @@ function App() {
               <Route path="/sale/advocate-remittances/history" element={<Guard moduleKey="propertySale" resource="sale-advocates"><SaleAdvocateRechargeHistory /></Guard>} />
               <Route path="/sale/offers"                       element={<Guard moduleKey="propertySale" resource="sale-offers"><SaleOffers /></Guard>} />
               <Route path="/sale/deals"                        element={<Guard moduleKey="propertySale" resource="sale-deals"><SaleDeals /></Guard>} />
+              <Route path="/sale/deals/new"                    element={<Guard moduleKey="propertySale" resource="sale-deals" action="create"><SaleDealForm /></Guard>} />
+              <Route path="/sale/deals/:id/edit"               element={<Guard moduleKey="propertySale" resource="sale-deals" action="update"><SaleDealForm /></Guard>} />
               <Route path="/sale/payments"                     element={<Guard moduleKey="propertySale" resource="sale-payments"><SalePayments /></Guard>} />
               <Route path="/sale/commissions"                  element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleCommissions /></Guard>} />
               <Route path="/sale/agency-commissions"           element={<Guard moduleKey="propertySale" resource="sale-commissions"><SaleAgencyCommissions /></Guard>} />

@@ -84,6 +84,7 @@ const PRELOAD_ENTRIES = [
   ['/accounts/petty-cash/accounts',       () => import('../pages/Financial/PettyCashAccounts')],
   ['/accounts/expenses',                  () => import('../pages/Financial/ExpenseRequisition')],
   ['/accounts/service-providers',         () => import('../pages/Financial/ServiceProviders')],
+  ['/accounts/service-providers/',        () => import('../pages/Financial/ServiceProviderForm')], // /new and /:id/edit
   ['/accounts/trial-balance',             () => import('../pages/Reports/TrialBalanceReport')],
   ['/accounts/income-statement',          () => import('../pages/Reports/IncomeStatementReport')],
   ['/accounts/profit-by-tag',             () => import('../pages/Reports/ProfitByTagReport')],
@@ -157,16 +158,30 @@ const PRELOAD_ENTRIES = [
   ['/sale/reports',                       () => import('../pages/PropertySale/SaleReportsHub')],
   ['/sale/crm/leads',                     () => import('../pages/PropertySale/SaleLeads')],
   ['/sale/crm/activities',                () => import('../pages/PropertySale/SaleActivities')],
+  ['/sale/listings/new',                  () => import('../pages/PropertySale/SaleListingForm')],
+  ['/sale/deals/new',                     () => import('../pages/PropertySale/SaleDealForm')],
+  ['/sale/buyers/new',                    () => import('../pages/PropertySale/SaleBuyerForm')],
+  ['/sale/owners/new',                    () => import('../pages/PropertySale/SaleOwnerForm')],
+  ['/sale/agents/new',                    () => import('../pages/PropertySale/SaleAgentForm')],
 
   // Inventory & POS
   ['/inventory/dashboard',                () => import('../pages/Inventory/InventoryDashboard')],
   ['/inventory/products',                 () => import('../pages/Inventory/InvProducts')],
   ['/inventory/purchase-orders',          () => import('../pages/Inventory/InvPurchaseOrders')],
   ['/inventory/suppliers',                () => import('../pages/Inventory/InvSuppliers')],
+  ['/inventory/etims',                    () => import('../pages/Inventory/InvEtimsSettings')],
   ['/inventory/transfers',                () => import('../pages/Inventory/InvStockTransfers')],
   ['/inventory/adjustments',              () => import('../pages/Inventory/InvStockAdjustments')],
+  ['/inventory/stock-takes',              () => import('../pages/Inventory/InvStockTakes')],
+  ['/inventory/expiring',                 () => import('../pages/Inventory/InvExpiringStock')],
   ['/pos/terminal',                       () => import('../pages/Inventory/POSTerminal')],
   ['/pos/sales',                          () => import('../pages/Inventory/POSSalesHistory')],
+  ['/pos/returns',                        () => import('../pages/Inventory/POSReturns')],
+  ['/inventory/suppliers/new',            () => import('../pages/Inventory/InvSupplierForm')],
+  ['/inventory/products/new',             () => import('../pages/Inventory/InvProductForm')],
+  ['/inventory/purchase-orders/new',      () => import('../pages/Inventory/InvPurchaseOrderForm')],
+  ['/inventory/adjustments/new',          () => import('../pages/Inventory/InvStockEntryForm')],
+  ['/inventory/pos-pins',                 () => import('../pages/Inventory/POSPins')],
 
   // Milik Legal
   ['/legal/dashboard',                    () => import('../pages/Legal/LegalDashboard')],

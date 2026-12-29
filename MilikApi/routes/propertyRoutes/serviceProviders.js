@@ -4,6 +4,7 @@ import {
   createServiceProvider,
   deleteServiceProvider,
   getServiceProviders,
+  getServiceProvider,
   updateServiceProvider,
   getCreditorsSummary,
   getCreditorStatement,
@@ -21,6 +22,8 @@ const canAccessAccounts = requireCompanyModule("accounts");
 router.get("/creditors/summary", verifyUser, canViewCreditorLedger, getCreditorsSummary);
 router.get("/creditors/:id/statement", verifyUser, canViewCreditorLedger, getCreditorStatement);
 router.get("/", verifyUser, canAccessAccounts, getServiceProviders);
+// one provider with its balance, last payment and open vouchers (the edit page)
+router.get("/:id", verifyUser, requireCompanyPermission("expenses", "view", "accounts"), getServiceProvider);
 router.post("/", verifyUser, requireCompanyPermission("expenses", "create", "accounts"), createServiceProvider);
 router.put("/:id", verifyUser, requireCompanyPermission("expenses", "update", "accounts"), updateServiceProvider);
 router.delete("/:id", verifyUser, requireCompanyPermission("expenses", "delete", "accounts"), deleteServiceProvider);

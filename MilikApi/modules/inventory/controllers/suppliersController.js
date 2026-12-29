@@ -4,6 +4,28 @@ import { createError } from "../../../utils/error.js";
 import { resolveActiveBusinessId, escapeRegex, parseBoolean } from "../services/inventoryScope.js";
 import { resolveSupplierApAccount } from "../services/inventoryAccountingService.js";
 import { phoneSearchRegex } from "../../../utils/listSearch.js";
+import ChartOfAccount from "../../../models/ChartOfAccount.js";
+
+const BANK_KEYS = ["bankName", "branchName", "accountName", "accountNumber", "mobileNumber"];
+const cleanBank = (b) => Object.fromEntries(BANK_KEYS.map((k) => [k, b && b[k] != null ? String(b[k]).trim() : ""]));
+const cleanDays = (v) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(Math.max(n, 0), 365) : 0;
+};
+const str = (v) => (v != null ? String(v).trim() : "");
+
+// Everything a supplier form may set, cleaned. Only keys present in the body are returned (for updates).
+const supplierFields = (body) => {
+  const out = {};
+  for (const k of ["name", "contactName", "phone", "address", "city", "notes"]) if (body[k] !== undefined) out[k] = str(body[k]);
+  if (body.email !== undefined) out.email = str(body.email).toLowerCase();
+  if (body.kraPin !== undefined) out.kraPin = str(body.kraPin).toUpperCase();
+  if (body.paymentTermsDays !== undefined) out.paymentTermsDays = cleanDays(body.paymentTermsDays);
+  if (body.leadTimeDays !== undefined) out.leadTimeDays = cleanDays(body.leadTimeDays);
+  if (body.bankDetails !== undefined) out.bankDetails = cleanBank(body.bankDetails);
+  if (body.active !== undefined) out.active = body.active !== false && body.active !== "false";
+  return out;
+};
 
 export const listSuppliers = async (req, res, next) => {
   try {
@@ -41,7 +63,22 @@ export const getSupplier = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const supplier = await InvSupplier.findOne({ _id: req.params.id, business }).lean();
     if (!supplier) throw createError(404, "Supplier not found");
-    res.json({ success: true, data: supplier });
+    // what we owe them (their payables account) + their open orders, for the supplier page
+    const [account, openOrders, lastOrder] = await Promise.all([
+      supplier.apAccountId ? ChartOfAccount.findOne({ _id: supplier.apAccountId, business }).select("balance code").lean() : null,
+      InvPurchaseOrder.countDocuments({ business, supplier: supplier._id, status: { $in: ["draft", "sent", "partially_received"] } }),
+      InvPurchaseOrder.findOne({ business, supplier: supplier._id }).sort({ orderDate: -1 }).select("poNumber orderDate").lean(),
+    ]);
+    res.json({
+      success: true,
+      data: supplier,
+      summary: {
+        owed: Math.round(Number(account?.balance || 0) * 100) / 100,
+        accountCode: account?.code || "",
+        openOrders,
+        lastOrder: lastOrder ? { poNumber: lastOrder.poNumber, orderDate: lastOrder.orderDate } : null,
+      },
+    });
   } catch (err) {
     next(err);
   }
@@ -50,19 +87,11 @@ export const getSupplier = async (req, res, next) => {
 export const createSupplier = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const { name, contactName, phone, email, kraPin, address, notes } = req.body;
-    if (!name?.trim()) throw createError(400, "Supplier name is required");
+    const fields = supplierFields(req.body || {});
+    if (!fields.name) throw createError(400, "Supplier name is required");
+    delete fields.active;
 
-    const supplier = await InvSupplier.create({
-      business,
-      name: String(name).trim(),
-      contactName: contactName ? String(contactName).trim() : "",
-      phone: phone ? String(phone).trim() : "",
-      email: email ? String(email).trim().toLowerCase() : "",
-      kraPin: kraPin ? String(kraPin).trim().toUpperCase() : "",
-      address: address ? String(address).trim() : "",
-      notes: notes ? String(notes).trim() : "",
-    });
+    const supplier = await InvSupplier.create({ business, ...fields });
 
     // Auto-create AP sub-ledger account under 2000 — await so the response includes apAccountId
     try {
@@ -84,12 +113,9 @@ export const updateSupplier = async (req, res, next) => {
     const supplier = await InvSupplier.findOne({ _id: req.params.id, business });
     if (!supplier) throw createError(404, "Supplier not found");
 
-    const allowed = ["name", "contactName", "phone", "email", "kraPin", "address", "notes", "active"];
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) supplier[key] = req.body[key];
-    }
-    if (req.body.email) supplier.email = String(req.body.email).trim().toLowerCase();
-    if (req.body.kraPin) supplier.kraPin = String(req.body.kraPin).trim().toUpperCase();
+    const fields = supplierFields(req.body || {});
+    if (fields.name !== undefined && !fields.name) throw createError(400, "Supplier name is required");
+    supplier.set(fields);
 
     await supplier.save();
     res.json({ success: true, data: supplier });

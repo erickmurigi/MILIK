@@ -1,4 +1,5 @@
 import React from "react";
+import { FaArrowRight } from "react-icons/fa";
 
 const STAT_TONES = {
   green:  "bg-[#0B3B2E] border-[#0B3B2E]",
@@ -27,6 +28,26 @@ export const DashboardStatCard = ({ label, value, sub, icon: Icon, tone = "green
     </Tag>
   );
 };
+
+/** The headline row of compact stat tiles every module dashboard opens with. A card without a value yet shows "…". */
+export const DashboardStatGrid = ({ cards }) => (
+  <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none">
+    {cards.map((card) => <DashboardStatCard key={card.label} compact {...card} value={card.value ?? "…"} />)}
+  </div>
+);
+
+/** One clickable line of an action list: icon, label (+ optional muted note), a count that turns orange above 0, an arrow. */
+export const DashboardActionRow = ({ icon: Icon, label, note, count, onClick }) => (
+  <button type="button" onClick={onClick} className="flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-[#F1F6F3]">
+    <Icon className="shrink-0 text-xs text-[#0B3B2E]" />
+    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700" title={note ? `${label} · ${note}` : label}>
+      {label}
+      {note && <span className="ml-1 font-normal text-slate-400">· {note}</span>}
+    </span>
+    <span className={`shrink-0 text-xs font-extrabold tabular-nums ${count > 0 ? "text-[#F85A00]" : "text-slate-400"}`}>{count ?? "…"}</span>
+    <FaArrowRight size={9} className="shrink-0 text-slate-300" />
+  </button>
+);
 
 const DashboardCard = ({ title, right, children, className = "" }) => (
   <div className={`border border-slate-200 bg-white shadow-sm ${className}`}>

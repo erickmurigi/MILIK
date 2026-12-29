@@ -676,7 +676,7 @@ const AddUnit = () => {
       }
 
       clearDraftState();
-      navigate("/units");
+      navigate("/units", { replace: true });
     } catch (err) {
       console.error("Unit operation error:", err);
       

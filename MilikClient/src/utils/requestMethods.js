@@ -112,7 +112,7 @@ const askForStepUp = (details) => {
 // Response interceptor - handle common errors
 // Writes that never change business data (token refresh, login, notification read-marks, previews)
 // must not invalidate the cached list views, or a periodic token refresh would defeat the cache.
-const NON_DATA_WRITE = /^\/?(auth|notifications|push)(\/|$)|\/preview$/;
+const NON_DATA_WRITE = /^\/?(auth|notifications|push)(\/|$)|\/preview$|\/pos\/pins\/verify$/;
 const isWrite = (config) => {
   if (!config?.method || config.method.toLowerCase() === "get") return false;
   const path = String(config.url || "").split("?")[0];

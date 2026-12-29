@@ -10,6 +10,7 @@ import {
 } from "../services/inventoryScope.js";
 import { andInto, movementSearchFilter } from "../services/inventorySearch.js";
 import InvStockLevel from "../models/InvStockLevel.js";
+import InvStockTransfer from "../models/InvStockTransfer.js";
 import "../models/InvCategory.js"; // registers the model getLowStock populates
 import {
   postStockEntry, getStockBalance as computeBalance, runInvTransaction, getProductTotals, ensureBusinessSeeded,
@@ -124,74 +125,119 @@ export const getProductBalance = async (req, res, next) => {
 // Manual stock entry: adjustment, write-off, opening stock, customer return. One transaction: the
 // stock move, its cost and its journal. Stock going out always leaves at the average cost (a typed
 // cost would make the books disagree with the valuation); a write-off always takes stock OUT.
+// One manual stock document: a type (count correction, write-off, opening, return), a location, and one
+// or many lines ({ product, qty, unitCost, batch, expiryDate, notes }). Every line posts in ONE
+// transaction — all or nothing, so opening stock for 200 products never half-posts. The old single-line
+// body (product / qty / … at the top level) still works.
 export const createManualEntry = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const { location, product, type, unitCost, reference, batch, expiryDate, notes } = req.body;
+    const { location, type, reference, notes } = req.body;
 
     if (!location || !mongoose.Types.ObjectId.isValid(String(location))) {
       throw createError(400, "Valid location is required");
     }
-    if (!product || !mongoose.Types.ObjectId.isValid(String(product))) {
-      throw createError(400, "Valid product is required");
-    }
     if (!type || !MANUAL_TYPES.has(type)) {
       throw createError(400, `Type must be one of: ${[...MANUAL_TYPES].join(", ")}`);
     }
-    const rawQty = Number(req.body.qty);
-    if (!Number.isFinite(rawQty) || rawQty === 0) throw createError(400, "Qty must be a number other than zero");
-    if (unitCost !== undefined && unitCost !== null && unitCost !== "" && !(Number(unitCost) >= 0)) {
-      throw createError(400, "Unit cost cannot be negative");
-    }
-    const qty = type === "writeoff" ? -Math.abs(rawQty) : rawQty;
-    if ((type === "opening" || type === "return") && qty < 0) {
-      throw createError(400, `${type === "opening" ? "Opening stock" : "A return"} must be a positive quantity`);
-    }
+    const single = !Array.isArray(req.body.lines);
+    const rawLines = single
+      ? [{ product: req.body.product, qty: req.body.qty, unitCost: req.body.unitCost, batch: req.body.batch, expiryDate: req.body.expiryDate }]
+      : req.body.lines;
+    if (!rawLines.length) throw createError(400, "Add at least one line");
+    if (rawLines.length > 500) throw createError(400, "Up to 500 lines per entry");
+
+    const seen = new Set();
+    const lines = rawLines.map((l) => {
+      if (!l.product || !mongoose.Types.ObjectId.isValid(String(l.product))) throw createError(400, "Valid product is required");
+      const rawQty = Number(l.qty);
+      if (!Number.isFinite(rawQty) || rawQty === 0) throw createError(400, "Qty must be a number other than zero");
+      if (l.unitCost !== undefined && l.unitCost !== null && l.unitCost !== "" && !(Number(l.unitCost) >= 0)) {
+        throw createError(400, "Unit cost cannot be negative");
+      }
+      const qty = type === "writeoff" ? -Math.abs(rawQty) : rawQty;
+      if ((type === "opening" || type === "return") && qty < 0) {
+        throw createError(400, `${type === "opening" ? "Opening stock" : "A return"} must be a positive quantity`);
+      }
+      const batch = l.batch ? String(l.batch).trim() : "";
+      const key = `${l.product}|${batch}`;
+      if (seen.has(key)) throw createError(400, "A product (and batch) is listed twice: combine the quantities");
+      seen.add(key);
+      return {
+        product: String(l.product),
+        qty,
+        typedCost: l.unitCost !== undefined && l.unitCost !== null && l.unitCost !== "" ? Number(l.unitCost) : null,
+        batch,
+        expiryDate: l.expiryDate ? new Date(l.expiryDate) : null,
+        notes: l.notes ? String(l.notes).trim() : "",
+      };
+    });
 
     await assertOwnedRefs(business, { locations: [location] });
-    const invProduct = await InvProduct.findOne({ _id: product, business, active: true }).lean();
-    if (!invProduct) throw createError(404, "Product not found");
-    if (!invProduct.trackStock) throw createError(400, `${invProduct.name} is not stock-tracked`);
-    const typedCost = unitCost !== undefined && unitCost !== null && unitCost !== "" ? Number(unitCost) : null;
+    const productIds = [...new Set(lines.map((l) => l.product))];
+    const products = await InvProduct.find({ _id: { $in: productIds }, business, active: true }).lean();
+    const byId = new Map(products.map((p) => [String(p._id), p]));
+    for (const id of productIds) {
+      const p = byId.get(id);
+      if (!p) throw createError(404, "Product not found");
+      if (!p.trackStock) throw createError(400, `${p.name} is not stock-tracked`);
+    }
+    const docNotes = notes ? String(notes).trim() : "";
+    const ref = reference ? String(reference).trim() : `MANUAL-${type.toUpperCase()}`;
 
-    const { entry, touched } = await runInvTransaction(async (txn) => {
-      const entry = await postStockEntry({
-        session: txn,
-        business,
-        location: String(location),
-        product: String(product),
-        type,
-        qty,
-        unitCost: qty > 0 ? (typedCost ?? (Number(invProduct.costPrice) || 0)) : undefined,
-        reference: reference ? String(reference).trim() : `MANUAL-${type.toUpperCase()}`,
-        batch: batch ? String(batch).trim() : "",
-        expiryDate: expiryDate ? new Date(expiryDate) : null,
-        notes: notes ? String(notes).trim() : "",
-        createdBy: userId,
-      });
-      const touched = await postStockAdjustmentLedger({ businessId: business, stockEntry: entry, userId, session: txn });
-      return { entry, touched };
+    const { entries, touched } = await runInvTransaction(async (txn) => {
+      const entries = [];
+      const touched = [];
+      for (const l of lines) {
+        const invProduct = byId.get(l.product);
+        const entry = await postStockEntry({
+          session: txn,
+          business,
+          location: String(location),
+          product: l.product,
+          type,
+          qty: l.qty,
+          unitCost: l.qty > 0 ? (l.typedCost ?? (Number(invProduct.costPrice) || 0)) : undefined,
+          reference: ref,
+          batch: l.batch,
+          expiryDate: l.expiryDate,
+          // batch-tracked products: opening stock needs its batch; a named batch going out is taken from
+          // exactly that batch (writing off an expired batch), otherwise FEFO
+          requireBatch: type === "opening",
+          notes: l.notes || docNotes,
+          createdBy: userId,
+        });
+        entries.push(entry);
+        touched.push(...(await postStockAdjustmentLedger({ businessId: business, stockEntry: entry, userId, session: txn })));
+      }
+      return { entries, touched };
     });
 
     await refreshInvBalances(business, touched);
-    const newBalance = await computeBalance(business, String(location), String(product));
 
     if (type === "writeoff" || type === "adjustment") {
-      logAuditEvent({
-        req, company: business, actor: { id: userId },
-        action: `inventory.stock.${type}`,
-        category: "inventory",
-        severity: type === "writeoff" ? "critical" : "important",
-        targetType: "InvProduct",
-        targetId: product,
-        targetName: invProduct.name || String(product),
-        message: `${type === "writeoff" ? "Wrote off" : "Adjusted"} ${Math.abs(qty)} unit(s) of ${invProduct.name}${notes ? `: ${notes}` : ""}`,
-        metadata: { qty, unitCost: entry.unitCost, location: String(location) },
-      });
+      for (const entry of entries) {
+        const invProduct = byId.get(String(entry.product));
+        logAuditEvent({
+          req, company: business, actor: { id: userId },
+          action: `inventory.stock.${type}`,
+          category: "inventory",
+          severity: type === "writeoff" ? "critical" : "important",
+          targetType: "InvProduct",
+          targetId: String(entry.product),
+          targetName: invProduct?.name || String(entry.product),
+          message: `${type === "writeoff" ? "Wrote off" : "Adjusted"} ${Math.abs(entry.qty)} unit(s) of ${invProduct?.name || "a product"}${entry.notes ? `: ${entry.notes}` : ""}`,
+          metadata: { qty: entry.qty, unitCost: entry.unitCost, location: String(location), reference: ref },
+        });
+      }
     }
 
-    res.status(201).json({ success: true, data: entry, newBalance });
+    if (single) {
+      const newBalance = await computeBalance(business, String(location), lines[0].product);
+      return res.status(201).json({ success: true, data: entries[0], newBalance });
+    }
+    res.status(201).json({ success: true, data: entries, count: entries.length });
   } catch (err) {
     next(err);
   }
@@ -204,6 +250,7 @@ export const getLowStock = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const products = await InvProduct.find({ business, active: true, trackStock: true, reorderLevel: { $gt: 0 } })
       .populate("category", "name")
+      .populate("preferredSupplier", "name")
       .lean();
     if (!products.length) return res.json({ success: true, data: [], total: 0 });
 
@@ -252,8 +299,41 @@ export const stockValuation = async (req, res, next) => {
       { $sort: { "location.name": 1, "product.name": 1 } },
     ]);
 
-    const grandTotal = Math.round(rows.reduce((acc, r) => acc + r.totalValue, 0) * 100) / 100;
-    res.json({ success: true, data: rows, grandTotal });
+    // Goods dispatched but not yet received belong to no shelf, but they are still the company's stock
+    // (the Inventory account still holds them). Shown as their own group, at the cost they left at,
+    // when the whole business is being valued.
+    let transitRows = [];
+    if (!match.location && req.query.inTransit !== "0") {
+      transitRows = await InvStockTransfer.aggregate([
+        { $match: { business: match.business, status: { $in: ["in_transit", "partially_received"] } } },
+        { $unwind: "$lines" },
+        { $addFields: { onRoad: { $subtract: ["$lines.qtyDispatched", { $ifNull: ["$lines.qtyReceived", 0] }] } } },
+        { $match: { onRoad: { $gt: 0 } } },
+        { $lookup: { from: "invproducts", localField: "lines.product", foreignField: "_id", as: "productDoc" } },
+        { $unwind: "$productDoc" },
+        { $group: {
+          _id: "$lines.product",
+          product: { $first: { _id: "$lines.product", name: "$productDoc.name", sku: "$productDoc.sku", unitOfMeasure: "$productDoc.unitOfMeasure" } },
+          balance: { $sum: "$onRoad" },
+          totalValue: { $sum: { $multiply: ["$onRoad", { $ifNull: ["$lines.unitCost", 0] }] } },
+          transfers: { $addToSet: "$transferNumber" },
+        } },
+        { $sort: { "product.name": 1 } },
+      ]);
+      transitRows = transitRows.map((r) => ({
+        location: { _id: null, name: "In transit" },
+        product: r.product,
+        balance: r.balance,
+        unitCost: r.balance > 0 ? Math.round((r.totalValue / r.balance) * 100) / 100 : 0,
+        totalValue: Math.round(r.totalValue * 100) / 100,
+        inTransit: true,
+        transfers: r.transfers,
+      }));
+    }
+    const all = [...rows, ...transitRows];
+    const grandTotal = Math.round(all.reduce((acc, r) => acc + r.totalValue, 0) * 100) / 100;
+    const inTransitValue = Math.round(transitRows.reduce((acc, r) => acc + r.totalValue, 0) * 100) / 100;
+    res.json({ success: true, data: all, grandTotal, inTransitValue });
   } catch (err) {
     next(err);
   }

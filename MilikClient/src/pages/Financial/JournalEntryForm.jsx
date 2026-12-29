@@ -381,7 +381,7 @@ const JournalEntryForm = () => {
       if (!ok) return;
       clearDraft();
     }
-    navigate(base);
+    navigate(base, { replace: true });
   };
 
   // legacy (two-line) journals are shown as a read-only pair of lines

@@ -1028,7 +1028,7 @@ const CarWashAddJob = () => {
 
   const handleCancel = () => {
     clearDraft();
-    navigate("/carwash/jobs");
+    navigate("/carwash/jobs", { replace: true });
   };
 
   const handleSubmit = async (e) => {
@@ -1110,7 +1110,7 @@ const CarWashAddJob = () => {
       if (isEditMode) {
         await carWashApi.updateJob(editId, payload);
         toast.success("Job updated");
-        navigate("/carwash/jobs");
+        navigate("/carwash/jobs", { replace: true });
       } else {
         const result = await carWashApi.createJob(payload);
         const newId = result?._id || result?.job?._id;
@@ -1129,9 +1129,9 @@ const CarWashAddJob = () => {
                 : "Car Wash job created"
         );
         if (jobType === "carpet" && newId) {
-          navigate(`/carwash/jobs/${newId}/edit`, { state: { openPhotos: true } });
+          navigate(`/carwash/jobs/${newId}/edit`, { replace: true, state: { openPhotos: true } });
         } else {
-          navigate("/carwash/jobs");
+          navigate("/carwash/jobs", { replace: true });
         }
       }
     } catch (error) {

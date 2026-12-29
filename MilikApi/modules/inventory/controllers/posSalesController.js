@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import POSSale from "../models/POSSale.js";
 import POSSession from "../models/POSSession.js";
+import POSReturn from "../models/POSReturn.js";
 import InvProduct from "../models/InvProduct.js";
 import InvStockEntry from "../models/InvStockEntry.js";
 import InvPOSSettings from "../models/InvPOSSettings.js";
@@ -24,6 +25,9 @@ import { andInto, saleSearchFilter } from "../services/inventorySearch.js";
 import { phoneSearchRegex } from "../../../utils/listSearch.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { assertBranch } from "../services/posBranches.js";
+import { readCashier, consumeApproval } from "../services/posPins.js";
+import { attachPosEtims, cleanCustomerPin, posEtimsListFilter } from "../services/posEtims.js";
 
 const BUILT_IN_PAYMENT_CODES = new Set(["cash", "mpesa", "card", "credit"]);
 
@@ -33,7 +37,9 @@ const populateSale = (q) =>
     .populate("location", "name type")
     .populate("session", "sessionNumber openedAt")
     .populate("cashier", "name username surname otherNames")
-    .populate("voidedBy", "name username surname otherNames");
+    .populate("voidedBy", "name username surname otherNames")
+    .populate("approvedBy", "surname otherNames")
+    .populate("voidApprovedBy", "surname otherNames");
 
 export const listSales = async (req, res, next) => {
   try {
@@ -64,6 +70,7 @@ export const listSales = async (req, res, next) => {
     }
     // free-text search: receipt number, customer name / phone, notes
     andInto(filter, saleSearchFilter(req.query.search));
+    andInto(filter, posEtimsListFilter(req.query.etims)); // KRA eTIMS status filter
     const dayRange = dayRangeFilter(req.query);
     if (dayRange) filter.createdAt = dayRange;
 
@@ -97,11 +104,12 @@ export const getSale = async (req, res, next) => {
   }
 };
 
-// Can this user change prices / discount above the limit? Asked only when a line needs it.
-const canOverridePrices = async (req) => {
-  if (isSystemAdminUser(req.user)) return true;
+// Can the person at the till (the PIN cashier when one is signed in) change prices / discount above the
+// limit? Asked only when a line needs it.
+const canOverridePrices = async (req, subject) => {
+  if (isSystemAdminUser(subject)) return true;
   const company = await attachResolvedCompany(req);
-  return hasCompanyActionPermission({ user: req.user, company, moduleKey: "inventory", resource: "pos-terminal", action: "override" });
+  return hasCompanyActionPermission({ user: subject, company, moduleKey: "inventory", resource: "pos-terminal", action: "override" });
 };
 
 export const createSale = async (req, res, next) => {
@@ -110,7 +118,11 @@ export const createSale = async (req, res, next) => {
   let business = null;
   try {
     business = resolveActiveBusinessId(req);
-    const userId = currentUserId(req);
+    // Till PINs: with a cashierToken the sale is the PIN person's (their rights, their name on it) and the
+    // signed-in account is kept as deviceUser. Without one, nothing changes.
+    const pinCashier = await readCashier(req);
+    const deviceUserId = currentUserId(req);
+    const userId = pinCashier?.userId || deviceUserId;
     const {
       location, session, lines = [], payments = [],
       customerName, customerPhone, notes,
@@ -136,7 +148,7 @@ export const createSale = async (req, res, next) => {
     const lineProductIds = [...new Set(lines.map((l) => String(l.product)))];
     const [openSession, settings, methodDocs, productDocs] = await Promise.all([
       POSSession.findOne({ _id: session, business, status: "open" }).select("location").lean(),
-      InvPOSSettings.findOne({ business }).select("pricesIncludeVat maxDiscountPercent").lean(),
+      InvPOSSettings.findOne({ business }).select("pricesIncludeVat maxDiscountPercent allowExpiredSale").lean(),
       InvPaymentMethod.find({ business, active: true }).select("code name requireRef refLabel").lean(),
       InvProduct.find({ _id: { $in: lineProductIds }, business, active: true }).lean(),
     ]);
@@ -144,9 +156,12 @@ export const createSale = async (req, res, next) => {
     if (String(openSession.location) !== String(location)) {
       throw createError(400, "This till session belongs to another location");
     }
+    await assertBranch(req, business, location);
     const productMap = new Map(productDocs.map((p) => [String(p._id), p]));
     for (const id of lineProductIds) {
       if (!productMap.has(id)) throw createError(404, "A product on this sale was not found or is inactive");
+      const p = productMap.get(id);
+      if (p.sellOnPos === false) throw createError(400, `${p.name} is not sold at the till`);
     }
 
     // ── Price every line by the rules, never by what the screen claims ─────────────
@@ -163,7 +178,10 @@ export const createSale = async (req, res, next) => {
       if (discount > unitPrice) throw createError(400, `The discount on ${product.name} is more than its price`);
       const priceChanged = Math.abs(unitPrice - listPrice) > 0.005;
       const overLimit = unitPrice > 0 && discount > round2((unitPrice * maxDiscountPercent) / 100) + 0.005;
-      if (priceChanged || overLimit) needsOverride = true;
+      // the product's own rules: no discounts at all, or a lowest price it may go for
+      const noDiscount = product.allowDiscount === false && discount > 0.005;
+      const belowFloor = Number(product.minPrice) > 0 && unitPrice - discount < Number(product.minPrice) - 0.005;
+      if (priceChanged || overLimit || noDiscount || belowFloor) needsOverride = true;
       return {
         product: String(line.product),
         productName: product.name,
@@ -172,12 +190,15 @@ export const createSale = async (req, res, next) => {
         unitPrice,
         discount,
         vatRate: Number(product.vatRate) || 0,
-        priceOverridden: priceChanged || overLimit,
+        priceOverridden: priceChanged || overLimit || noDiscount || belowFloor,
         trackStock: Boolean(product.trackStock),
       };
     });
-    if (needsOverride && !(await canOverridePrices(req))) {
-      throw createError(403, `Changing a price, or a discount above ${maxDiscountPercent}%, needs a manager`);
+    const overrideAllowed = !needsOverride || (await canOverridePrices(req, pinCashier?.subject || req.user));
+    if (!overrideAllowed && !req.body?.approvalToken && !req.headers?.["x-pos-approval"]) {
+      throw Object.assign(createError(403, `Changing a price, a discount above ${maxDiscountPercent}%, or selling below a product's lowest price needs a manager`), {
+        data: { code: "APPROVAL_REQUIRED", approvalAction: "override" },
+      });
     }
     const priced = priceSale(rawLines, { pricesIncludeVat });
     const { grandTotal } = priced;
@@ -201,6 +222,7 @@ export const createSale = async (req, res, next) => {
     if (payLines.some((p) => p.method === "credit") && !String(customerName || "").trim()) {
       throw createError(400, "A credit sale needs the customer's name");
     }
+    const customerPin = cleanCustomerPin(req.body.customerPin); // optional KRA PIN for eTIMS
     const paymentTotal = round2(payLines.reduce((s, p) => s + p.amount, 0));
     const nonCashTotal = round2(payLines.filter((p) => p.method !== "cash").reduce((s, p) => s + p.amount, 0));
     if (paymentTotal < grandTotal) {
@@ -219,6 +241,11 @@ export const createSale = async (req, res, next) => {
       toNet = round2(toNet - cut);
     }
     const keptPayments = payLines.filter((p) => p.amount > 0);
+
+    // Without the right, a manager's PIN approval (approvalToken, action "override") lets it through once.
+    // Spent only once the sale has passed every other check, so a typo in the payments doesn't waste it.
+    const approval = overrideAllowed ? null : await consumeApproval(req, "override");
+    if (!overrideAllowed && !approval) throw createError(403, "Changing a price needs a manager");
 
     // A reference (M-Pesa code, card auth) can only ever pay for one thing in the whole system.
     for (const p of keptPayments) {
@@ -246,6 +273,7 @@ export const createSale = async (req, res, next) => {
           product: l.product,
           type: "sale",
           qty: -l.qty,
+          blockExpired: !settings?.allowExpiredSale, // batch-tracked: never sell an expired batch
           reference: receiptNumber,
           posSale: saleId,
           notes: `POS sale ${receiptNumber}`,
@@ -254,6 +282,9 @@ export const createSale = async (req, res, next) => {
         { session: txn }
       );
       const costByProduct = new Map(stockRows.map((e) => [String(e.product), e.unitCost]));
+      // batch-tracked lines: the batches each line was taken from (FEFO), for returns
+      const batchesByLine = new Map(tracked.map((l, i) => [l, (stockRows[i]?.batchAllocations || [])
+        .map((a) => ({ batchNumber: a.batchNumber, expiryDate: a.expiryDate, qty: a.qty, qtyReturned: 0 }))]));
 
       const [doc] = await POSSale.create([{
         _id: saleId,
@@ -274,6 +305,8 @@ export const createSale = async (req, res, next) => {
           lineTotal: l.lineTotal,
           costPrice: costByProduct.get(l.product) ?? (Number(productMap.get(l.product)?.costPrice) || 0),
           priceOverridden: l.priceOverridden,
+          batches: batchesByLine.get(l) || [],
+          ...(approval && l.priceOverridden ? { approvedBy: approval.userId } : {}),
         })),
         payments: keptPayments,
         subtotal: priced.subtotal,
@@ -285,7 +318,10 @@ export const createSale = async (req, res, next) => {
         change,
         customerName: customerName ? String(customerName).trim() : "",
         customerPhone: customerPhone ? String(customerPhone).trim() : "",
+        customerPin,
         ...(userId ? { cashier: userId } : {}),
+        ...(pinCashier ? { deviceUser: deviceUserId } : {}),
+        ...(approval ? { approvedBy: approval.userId } : {}),
         notes: notes ? String(notes).trim() : "",
         status: "completed",
       }], { session: txn });
@@ -295,6 +331,20 @@ export const createSale = async (req, res, next) => {
     });
 
     await refreshInvBalances(business, touched);
+    if (approval) {
+      logAuditEvent({
+        req, company: business, actor: { id: userId, name: pinCashier?.name },
+        action: "inventory.pos.price_override",
+        category: "inventory",
+        severity: "important",
+        targetType: "POSSale",
+        targetId: sale._id,
+        targetName: sale.receiptNumber,
+        message: `Sale ${sale.receiptNumber}: price change / discount approved by ${approval.name}`,
+        metadata: { approvedBy: approval.userId, cashier: userId, deviceUser: deviceUserId, amount: grandTotal },
+      });
+    }
+    await attachPosEtims(sale, { business, kind: "sale" }); // KRA eTIMS after commit; never fails the sale
     res.status(201).json({ success: true, data: sale });
   } catch (err) {
     await Promise.all(claimedRefs.map((ref) =>
@@ -307,21 +357,26 @@ export const createSale = async (req, res, next) => {
 export const voidSale = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const userId = currentUserId(req);
+    // PIN cashier when one is signed in; a manager approval spent by the route (requirePosRight) is on req.
+    const pinCashier = await readCashier(req);
+    const userId = pinCashier?.userId || currentUserId(req);
+    const approval = req.posApprovals?.void || null;
     const voidReason = String(req.body?.voidReason || "").trim();
     if (!voidReason) throw createError(400, "Void reason is required");
 
-    const existing = await POSSale.findOne({ _id: req.params.id, business }).select("status createdAt").lean();
+    const existing = await POSSale.findOne({ _id: req.params.id, business }).select("status createdAt returnedTotal").lean();
     if (!existing) throw createError(404, "Sale not found");
     if (existing.status !== "completed") throw createError(400, "Only completed sales can be voided");
+    // Items already taken back have been refunded — voiding as well would pay the customer twice.
+    if (Number(existing.returnedTotal || 0) > 0) throw createError(400, "Part of this sale was returned — use Return for the rest instead of voiding");
     // QuickBooks/Xero rule: reverse in the sale's own period while it is open, otherwise today.
     const reversalDate = await resolveVoidDate({ businessId: business, originalDate: existing.createdAt });
 
     const { sale, touched } = await runInvTransaction(async (txn) => {
       // Claim the sale first — a second click finds it already voided and stops here.
       const doc = await POSSale.findOneAndUpdate(
-        { _id: req.params.id, business, status: "completed" },
-        { $set: { status: "voided", voidedBy: userId || null, voidedAt: new Date(), voidReason } },
+        { _id: req.params.id, business, status: "completed", returnedTotal: { $in: [0, null] } },
+        { $set: { status: "voided", voidedBy: userId || null, voidedAt: new Date(), voidReason, voidApprovedBy: approval?.userId || null } },
         { new: true, session: txn }
       );
       if (!doc) throw createError(400, "This sale has already been voided");
@@ -337,6 +392,7 @@ export const voidSale = async (req, res, next) => {
           qty: Math.abs(e.qty),
           unitCost: e.unitCost,
           costMode: "in",
+          batches: e.batchAllocations || [], // back into the batches it was sold from
           reference: doc.receiptNumber,
           posSale: doc._id,
           notes: `Void of sale ${doc.receiptNumber}: ${voidReason}`,
@@ -357,17 +413,18 @@ export const voidSale = async (req, res, next) => {
     await refreshInvBalances(business, touched);
 
     logAuditEvent({
-      req, company: business, actor: { id: userId },
+      req, company: business, actor: { id: userId, name: pinCashier?.name },
       action: "inventory.pos.void_sale",
       category: "inventory",
       severity: "critical",
       targetType: "POSSale",
       targetId: sale._id,
       targetName: sale.receiptNumber,
-      message: `Voided POS sale ${sale.receiptNumber}: ${sale.voidReason}`,
-      metadata: { amount: sale.grandTotal, reason: sale.voidReason },
+      message: `Voided POS sale ${sale.receiptNumber}: ${sale.voidReason}${approval ? ` (approved by ${approval.name})` : ""}`,
+      metadata: { amount: sale.grandTotal, reason: sale.voidReason, approvedBy: approval?.userId || null, deviceUser: pinCashier ? currentUserId(req) : null },
     });
 
+    await attachPosEtims(sale, { business, kind: "void" }); // KRA credit note for the void; never fails it
     res.json({ success: true, data: sale });
   } catch (err) {
     next(err);
@@ -391,7 +448,9 @@ export const salesSummary = async (req, res, next) => {
     const dayRange = dayRangeFilter(req.query);
     if (dayRange) filter.createdAt = dayRange;
 
-    const [[summary], paymentBreakdown] = await Promise.all([
+    // refunds given in the same place and dates (by when the goods came back, not when they were sold)
+    const { status: _st, ...returnFilter } = filter;
+    const [[summary], paymentBreakdown, [refunds]] = await Promise.all([
       POSSale.aggregate([
         { $match: filter },
         {
@@ -410,6 +469,10 @@ export const salesSummary = async (req, res, next) => {
         { $unwind: "$payments" },
         { $group: { _id: "$payments.method", total: { $sum: "$payments.amount" } } },
       ]),
+      POSReturn.aggregate([
+        { $match: returnFilter },
+        { $group: { _id: null, count: { $sum: 1 }, total: { $sum: "$totalRefund" }, vat: { $sum: "$totalVat" } } },
+      ]),
     ]);
 
     res.json({
@@ -421,6 +484,10 @@ export const salesSummary = async (req, res, next) => {
         totalVat: round2(summary?.totalVat ?? 0),
         grandTotal: round2(summary?.grandTotal ?? 0),
         byPaymentMethod: Object.fromEntries(paymentBreakdown.map((r) => [r._id, round2(r.total)])),
+        refundCount: refunds?.count ?? 0,
+        refunds: round2(refunds?.total ?? 0),
+        refundVat: round2(refunds?.vat ?? 0),
+        netTakings: round2((summary?.grandTotal ?? 0) - (refunds?.total ?? 0)),
       },
     });
   } catch (err) {

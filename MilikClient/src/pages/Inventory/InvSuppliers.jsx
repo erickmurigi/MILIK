@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { useQueryClient } from "@tanstack/react-query";
 import { FaEdit, FaPlus, FaRedoAlt, FaSyncAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
@@ -9,7 +10,6 @@ import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
 import AppSelect from "../../components/common/AppSelect";
-import Modal from "../../components/common/Modal";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
@@ -19,15 +19,13 @@ import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryAp
 import { useInvSelection, runBulk } from "./useInvSelection";
 import { BulkActions } from "./invBulk";
 import {
-  NS_PAGE_SIZE, Field, Pill, ActivePill, inputClass, textareaClass, cell, cellLast,
-  actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+  NS_PAGE_SIZE, Pill, ActivePill, cell, cellLast, actionBtn, actionBtnDanger,
 } from "./invUi";
 import { apiError, activeBusinessId } from "./invHelpers";
 
 const NS = "/inventory/suppliers";
 const STATUS_OPTIONS = [{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }];
 const defaultFilters = () => ({ search: "", status: "" });
-const emptyForm = () => ({ name: "", contactName: "", phone: "", email: "", kraPin: "", address: "", notes: "" });
 
 const COLUMNS = [
   { label: "Supplier" },
@@ -36,74 +34,6 @@ const COLUMNS = [
   { label: "KRA PIN", width: "12%" },
   { label: "Status", width: "9%" },
 ];
-
-// ── Supplier form ─────────────────────────────────────────────────────────────
-const SupplierModal = ({ editing, onClose, onSaved }) => {
-  const [form, setForm] = useState(() => (editing ? {
-    name: editing.name, contactName: editing.contactName || "", phone: editing.phone || "", email: editing.email || "",
-    kraPin: editing.kraPin || "", address: editing.address || "", notes: editing.notes || "",
-  } : emptyForm()));
-  const [saving, setSaving] = useState(false);
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-
-  const save = async (e) => {
-    e.preventDefault();
-    if (saving) return;
-    if (!form.name.trim()) { toast.error("Enter the supplier name"); return; }
-    setSaving(true);
-    const payload = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim()]));
-    try {
-      if (editing) await inventoryApi.updateSupplier(editing._id, payload);
-      else await inventoryApi.createSupplier(payload);
-      toast.success(editing ? "Supplier updated" : "Supplier created");
-      onSaved();
-    } catch (err) {
-      toast.error(apiError(err, "Could not save the supplier"));
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      title={editing ? `Edit supplier · ${editing.name}` : "New supplier"}
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
-          {!editing && <button type="button" onClick={() => setForm(emptyForm())} className={footerBtn}>Reset</button>}
-          <button type="submit" form="inv-supplier-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save supplier"}</button>
-        </>
-      }
-    >
-      <form id="inv-supplier-form" onSubmit={save} className="grid grid-cols-2 gap-x-3 gap-y-2">
-        <Field label="Supplier name" required>
-          <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Bidco Distributors" />
-        </Field>
-        <Field label="Contact person">
-          <input className={inputClass} value={form.contactName} onChange={set("contactName")} placeholder="Optional" />
-        </Field>
-        <Field label="Phone">
-          <input type="tel" className={inputClass} value={form.phone} onChange={set("phone")} placeholder="Optional" />
-        </Field>
-        <Field label="Email">
-          <input type="email" className={inputClass} value={form.email} onChange={set("email")} placeholder="Optional" />
-        </Field>
-        <Field label="KRA PIN">
-          <input className={`${inputClass} uppercase placeholder:normal-case`} value={form.kraPin} onChange={set("kraPin")} placeholder="e.g. P051234567B" />
-        </Field>
-        <Field label="Address">
-          <input className={inputClass} value={form.address} onChange={set("address")} placeholder="Optional" />
-        </Field>
-        <Field label="Notes" className="col-span-2">
-          <textarea rows={2} className={textareaClass} value={form.notes} onChange={set("notes")} placeholder="Optional" />
-        </Field>
-        {!editing && (
-          <p className="col-span-2 text-[11px] text-slate-600">A supplier account (under Accounts Payable) is created for this supplier automatically.</p>
-        )}
-      </form>
-    </Modal>
-  );
-};
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 const InvSuppliers = () => {
@@ -115,7 +45,7 @@ const InvSuppliers = () => {
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);
   const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
-  const [modal, setModal] = useState(null); // null | { editing }
+  const navigate = useNavigate();
   const [working, setWorking] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
@@ -202,13 +132,13 @@ const InvSuppliers = () => {
 
   const renderActions = useCallback((s) => (
     <div className="flex items-center justify-end gap-0.5">
-      <button type="button" title="Edit" onClick={() => setModal({ editing: s })} className={actionBtn}><FaEdit size={12} /></button>
+      <button type="button" title="Edit" onClick={() => navigate(`${NS}/${s._id}/edit`, { state: { tabTitle: s.name } })} className={actionBtn}><FaEdit size={12} /></button>
       <button type="button" title={s.active === false ? "Activate" : "Deactivate"} onClick={() => setActive(s)} className={actionBtn}>
         {s.active === false ? <FaToggleOff size={12} /> : <FaToggleOn size={12} />}
       </button>
       <button type="button" title="Delete" onClick={() => deleteOne(s)} className={actionBtnDanger}><FaTrashAlt size={11} /></button>
     </div>
-  ), [setActive, deleteOne]);
+  ), [setActive, deleteOne, navigate]);
 
   const hasFilters = !!(filters.search || filters.status);
 
@@ -234,7 +164,7 @@ const InvSuppliers = () => {
           ]}
         />
         <ListToolbar.Divider />
-        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Supplier</ListToolbar.Button>
+        <ListToolbar.Button onClick={() => navigate(`${NS}/new`)} icon={FaPlus}>New Supplier</ListToolbar.Button>
       </ListToolbar>
 
       <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
@@ -265,13 +195,6 @@ const InvSuppliers = () => {
         />
       </div>
 
-      {modal && (
-        <SupplierModal
-          editing={modal.editing}
-          onClose={() => setModal(null)}
-          onSaved={() => { setModal(null); afterWrite(); }}
-        />
-      )}
     </InventoryShell>
   );
 };

@@ -783,8 +783,10 @@ const GENERAL_ACCOUNTING_DEFAULT_FIELDS = [
 const INV_POS_DEFAULTS = {
   receiptHeader: "", receiptFooter: "Thank you for your business!",
   showVATBreakdown: true, showCashierName: true, showReceiptNumber: true,
-  autoReceiptPrint: false, currency: "KES", currencySymbol: "Ksh",
+  autoReceiptPrint: true, receiptPaper: "80", currency: "KES", currencySymbol: "Ksh",
   vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0, pricesIncludeVat: false, maxDiscountPercent: 100,
+  blindClose: true, cashierPins: false, requirePinPerSale: false, pinIdleLockMinutes: 5,
+  allowExpiredSale: false,
 };
 
 const COLLECTION_COLUMNS = {
@@ -1503,6 +1505,7 @@ const CompanySettings = () => {
   const queryClient = useQueryClient();
 
   const [invPOSForm, setInvPOSForm] = useState(INV_POS_DEFAULTS);
+  const [invEtimsCompany, setInvEtimsCompany] = useState(null); // company KRA eTIMS status (read-only here)
   const [loadingInvPOS, setLoadingInvPOS] = useState(false);
   const [savingInvPOS, setSavingInvPOS] = useState(false);
   const [dirtyInvPOS, setDirtyInvPOS] = useState(false);
@@ -1815,7 +1818,8 @@ const CompanySettings = () => {
           showVATBreakdown:  d.showVATBreakdown  ?? true,
           showCashierName:   d.showCashierName   ?? true,
           showReceiptNumber: d.showReceiptNumber ?? true,
-          autoReceiptPrint:  d.autoReceiptPrint  ?? false,
+          autoReceiptPrint:  d.autoReceiptPrint  ?? true,
+          receiptPaper:      d.receiptPaper      ?? "80",
           currency:          d.currency          ?? "KES",
           currencySymbol:    d.currencySymbol    ?? "Ksh",
           vatPIN:            d.vatPIN            ?? "",
@@ -1824,7 +1828,13 @@ const CompanySettings = () => {
           defaultMarkupPercent: d.defaultMarkupPercent ?? 0,
           pricesIncludeVat:  d.pricesIncludeVat  ?? false,
           maxDiscountPercent: d.maxDiscountPercent ?? 100,
+          blindClose:        d.blindClose        ?? true,
+          cashierPins:       d.cashierPins       ?? false,
+          requirePinPerSale: d.requirePinPerSale ?? false,
+          pinIdleLockMinutes: d.pinIdleLockMinutes ?? 5,
+          allowExpiredSale:  d.allowExpiredSale  ?? false,
         });
+        setInvEtimsCompany(d.etimsCompany || null);
         setDirtyInvPOS(false);
       }
     } catch { /* noop */ }
@@ -1899,6 +1909,7 @@ const CompanySettings = () => {
         decimalPlaces: Number(invPOSForm.decimalPlaces),
         defaultMarkupPercent: Number(invPOSForm.defaultMarkupPercent) || 0,
         maxDiscountPercent: Math.min(100, Math.max(0, Number(invPOSForm.maxDiscountPercent) || 0)),
+        pinIdleLockMinutes: Math.min(240, Math.max(0, Math.round(Number(invPOSForm.pinIdleLockMinutes) || 0))),
       });
       toast.success("POS settings saved.");
       setDirtyInvPOS(false);
@@ -4529,7 +4540,7 @@ const CompanySettings = () => {
         <div className="flex h-32 items-center justify-center text-sm text-slate-400"><MilikLoader size="md" /></div>
       ) : (
         <>
-          <Card title="Currency & Formatting"
+          <Card title="Pricing" subtitle="How the till prices a sale, and the selling price suggested for new products."
             action={
               <ActionButton variant="primary" onClick={saveInvPOSSettings} disabled={savingInvPOS}>
                 {savingInvPOS ? <Spinner size="sm" /> : <FaSave />} Save
@@ -4538,32 +4549,10 @@ const CompanySettings = () => {
           >
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Currency Code</label>
-                <Input value={invPOSForm.currency} onChange={setInvPOSVal("currency")} placeholder="KES" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Currency Symbol</label>
-                <Input value={invPOSForm.currencySymbol} onChange={setInvPOSVal("currencySymbol")} placeholder="Ksh" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Decimal Places</label>
-                <select className="h-7 w-full border border-slate-300 bg-white px-2.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
-                  value={invPOSForm.decimalPlaces} onChange={setInvPOSVal("decimalPlaces")}>
-                  <option value={0}>0</option>
-                  <option value={2}>2</option>
-                  <option value={4}>4</option>
-                </select>
-              </div>
-            </div>
-          </Card>
-
-          <Card title="Pricing" subtitle="How the till prices a sale, and the selling price suggested for new products.">
-            <div className="grid grid-cols-3 gap-3">
-              <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Most a cashier can discount (%)</label>
                 <Input type="number" min="0" max="100" step="1"
                   value={invPOSForm.maxDiscountPercent} onChange={setInvPOSVal("maxDiscountPercent")} placeholder="e.g. 10" />
-                <p className="mt-0.5 text-[10px] text-slate-400">More than this, or changing a price, needs the "Change prices / discount above the limit" permission.</p>
+                <p className="mt-0.5 text-[10px] text-slate-400">More than this, or changing a price, needs the "Change prices / discount above the limit" permission, or a manager's PIN.</p>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Default markup (%)</label>
@@ -4580,14 +4569,54 @@ const CompanySettings = () => {
             </div>
           </Card>
 
-          <Card title="Receipt Printing">
+          <Card title="Till security" subtitle="Cash counts, cashier PINs and manager approvals at the till.">
             <div className="space-y-3">
+              <ToggleRow checked={invPOSForm.blindClose}
+                onChange={(e) => { setInvPOSForm((f) => ({ ...f, blindClose: e.target.checked })); setDirtyInvPOS(true); }}
+                title="Blind close — cashiers count the drawer without seeing the expected cash"
+                description='Only staff with "See expected cash before counting" see it before they close.' />
+              <ToggleRow checked={invPOSForm.cashierPins}
+                onChange={(e) => { setInvPOSForm((f) => ({ ...f, cashierPins: e.target.checked })); setDirtyInvPOS(true); }}
+                title="Cashiers sign in at the till with their PIN"
+                description="The till opens locked and each sale is under the person who typed their PIN. Set PINs under Inventory → Tills & Sessions → Till PINs." />
+              <ToggleRow checked={invPOSForm.requirePinPerSale}
+                onChange={(e) => { setInvPOSForm((f) => ({ ...f, requirePinPerSale: e.target.checked })); setDirtyInvPOS(true); }}
+                title="Ask for the cashier's PIN after every sale"
+                description="The till locks after each sale, for counters where several people share one till." />
+              <ToggleRow checked={invPOSForm.allowExpiredSale}
+                onChange={(e) => { setInvPOSForm((f) => ({ ...f, allowExpiredSale: e.target.checked })); setDirtyInvPOS(true); }}
+                title="Allow selling expired batches"
+                description="Off: the till refuses a batch past its expiry date. Only for products with Batches & expiry on." />
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Lock the till after (minutes idle)</label>
+                  <Input type="number" min="0" max="240" step="1" disabled={!invPOSForm.cashierPins}
+                    value={invPOSForm.pinIdleLockMinutes} onChange={setInvPOSVal("pinIdleLockMinutes")} placeholder="e.g. 5" />
+                  <p className="mt-0.5 text-[10px] text-slate-400">0 = never lock by time. The cashier types their PIN to carry on.</p>
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          <Card title="Receipt Printing" subtitle="For thermal receipt printers. Company name, address, phone and PIN print from Company Details.">
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Receipt paper</label>
+                  <select className="h-7 w-full border border-slate-300 bg-white px-2.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                    value={invPOSForm.receiptPaper} onChange={setInvPOSVal("receiptPaper")}>
+                    <option value="80">80mm roll (most counter printers)</option>
+                    <option value="58">58mm roll (small / portable printers)</option>
+                  </select>
+                  <p className="mt-0.5 text-[10px] text-slate-400">Match the paper in the printer, and pick the same size in the printer's settings.</p>
+                </div>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Receipt Header</label>
                 <textarea rows={3} className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                   value={invPOSForm.receiptHeader} onChange={setInvPOSVal("receiptHeader")}
-                  placeholder="Business name, address, phone — appears at top of receipt" />
-                <p className="mt-0.5 text-[10px] text-slate-400">Leave blank to use company name from settings.</p>
+                  placeholder="e.g. Open Mon–Sat 8am–8pm · Till no. 123456" />
+                <p className="mt-0.5 text-[10px] text-slate-400">Extra lines printed under your company details. One line per row.</p>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Receipt Footer</label>
@@ -4597,10 +4626,9 @@ const CompanySettings = () => {
               </div>
               <div className="space-y-3 pt-1">
                 {[
-                  ["showVATBreakdown", "Show VAT breakdown on receipt", "Displays tax subtotals per rate line"],
+                  ["showVATBreakdown", "Show VAT per rate on receipt", "Off: one VAT total line"],
                   ["showCashierName", "Show cashier name on receipt", null],
-                  ["showReceiptNumber", "Show receipt number on receipt", null],
-                  ["autoReceiptPrint", "Auto-print receipt after sale", "Sends to default printer automatically"],
+                  ["autoReceiptPrint", "Print the receipt after every sale", "Off: the cashier taps Print on the last sale when the customer wants one"],
                 ].map(([key, label, hint]) => (
                   <ToggleRow key={key} checked={invPOSForm[key]}
                     onChange={(e) => { setInvPOSForm((f) => ({ ...f, [key]: e.target.checked })); setDirtyInvPOS(true); }}
@@ -4619,13 +4647,20 @@ const CompanySettings = () => {
               </div>
               <ToggleRow checked={invPOSForm.kraETIMSEnabled}
                 onChange={(e) => { setInvPOSForm((f) => ({ ...f, kraETIMSEnabled: e.target.checked })); setDirtyInvPOS(true); }}
-                title="Enable KRA eTIMS integration"
-                description="Electronic Tax Invoice Management System — required for VAT-registered businesses in Kenya" />
-              {invPOSForm.kraETIMSEnabled && (
-                <div className="border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-                  eTIMS integration requires additional configuration. Contact your system administrator.
-                </div>
-              )}
+                title="Send till sales to KRA eTIMS"
+                description="Off by default. When on, KRA signs each sale and the receipt shows the KRA invoice number and QR code. Refunds and voids go as credit notes." />
+              {(() => {
+                const e = invEtimsCompany;
+                const live = e?.enabled && e?.configured;
+                return (
+                  <div className={`border px-3 py-2 text-[11px] ${live ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+                    {live
+                      ? <>Company eTIMS is on · PIN {e.kraPin} · branch {e.branchId || "00"} · {e.environment === "production" ? "live" : "sandbox (testing)"}.</>
+                      : <>This needs the company's KRA eTIMS device details first (KRA PIN, branch ID and device serial from KRA). {e?.configured ? "They are saved but company eTIMS is switched off" : "They are not set up yet"}, so nothing is sent to KRA and the till works as normal.</>}
+                    <button type="button" onClick={() => navigate("/inventory/etims")} className="ml-1 font-bold underline">{e?.configured ? "KRA eTIMS settings" : "Set up KRA eTIMS"}</button>
+                  </div>
+                );
+              })()}
             </div>
           </Card>
         </>

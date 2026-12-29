@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { FaTimes, FaHome, FaChevronLeft, FaChevronRight, FaWindowClose, FaThumbtack } from 'react-icons/fa';
 import { toast } from 'react-toastify';
@@ -38,10 +38,17 @@ const getDirtyPaths = () => {
 // same visit twice, or record the previous company's page under the new company.
 let syncedLocationKey = null;
 let currentLocationKey = null;
+let syncedPath = null;
+
+// A "new" or "edit" form. When it saves it replaces itself with its list (navigate(…, { replace: true })),
+// and its tab closes then: the saved form is done, and an open stale form invites a double entry.
+// A menu or tab click is a push, so moving away mid-form never closes it.
+const isFormRoute = (path = '') => /\/(new|edit|add)$/.test(path);
 
 const TabManager = ({ darkMode }) => {
   const location = useLocation();
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
   const currentCompany = useSelector(selectCurrentCompany);
   const terminology = useSelector((s) => s.companySettings?.companySettings?.terminology ?? NO_TERMS);
   const resolveTitle = useCallback((route) => resolveRouteTitle(route, terminology), [terminology]);
@@ -74,17 +81,26 @@ const TabManager = ({ darkMode }) => {
     // Recorded on the next frame, and only if we're still there: an address that only forwards
     // (e.g. /system-setup → /system-setup/overview) has moved on by then and never becomes a tab.
     const { key, pathname, search } = location;
+    const fromPath = syncedPath;
+    const closeForm = navigationType === 'REPLACE' && isFormRoute(fromPath) && fromPath !== pathname;
     const id = requestAnimationFrame(() => {
       if (currentLocationKey !== key || syncedLocationKey === key) return;
       syncedLocationKey = key;
+      syncedPath = pathname;
       const evicted = [];
-      updateCompanyTabs(companyId, (state) => withRoute(state, workspaceId, {
-        path: pathname,
-        search: search || '',
-        title: requestedTitle,
-        newTitle: getPageTitle(pathname),
-        evicted,
-      }));
+      updateCompanyTabs(companyId, (state) => {
+        const next = withRoute(state, workspaceId, {
+          path: pathname,
+          search: search || '',
+          title: requestedTitle,
+          newTitle: getPageTitle(pathname),
+          evicted,
+        });
+        const form = closeForm && tabsOf(next, workspaceId).find((t) => t.route === fromPath);
+        if (!form) return next;
+        evicted.push(fromPath);
+        return withoutTab(next, workspaceId, form.id).state;
+      });
       evicted.forEach(clearTabCache);
     });
     return () => cancelAnimationFrame(id);

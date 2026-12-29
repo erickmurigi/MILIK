@@ -29,6 +29,13 @@ const invStockEntrySchema = new mongoose.Schema(
     posSale:        { type: mongoose.Schema.Types.ObjectId, ref: "POSSale", default: null },
     batch:          { type: String, trim: true, default: "" },
     expiryDate:     { type: Date, default: null },
+    // batch-tracked products: exactly which batches this entry moved (services/stockBatches.js)
+    batchAllocations: [{
+      _id: false,
+      batchNumber: { type: String, trim: true, default: "" },
+      expiryDate:  { type: Date, default: null },
+      qty:         { type: Number, default: 0 },
+    }],
     notes:          { type: String, trim: true, default: "" },
     createdBy:      { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },

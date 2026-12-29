@@ -9,6 +9,14 @@ const transferLineSchema = new mongoose.Schema(
     qtyReceived:   { type: Number, default: 0, min: 0 },
     unitCost:      { type: Number, default: 0, min: 0 },
     notes:         { type: String, trim: true, default: "" },
+    // batch-tracked products: the batches dispatched (FEFO); receiving puts them into the same batches
+    batches: [{
+      _id: false,
+      batchNumber: { type: String, trim: true, default: "" },
+      expiryDate:  { type: Date, default: null },
+      qty:         { type: Number, default: 0 },
+      qtyReceived: { type: Number, default: 0 },
+    }],
   },
   { _id: true }
 );

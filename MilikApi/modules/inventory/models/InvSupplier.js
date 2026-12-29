@@ -9,6 +9,19 @@ const invSupplierSchema = new mongoose.Schema(
     email:       { type: String, trim: true, lowercase: true, default: "" },
     kraPin:      { type: String, trim: true, uppercase: true, default: "" },
     address:     { type: String, trim: true, default: "" },
+    city:        { type: String, trim: true, default: "" },
+    // credit days the supplier gives (0 = pay on delivery) — printed on purchase orders
+    paymentTermsDays: { type: Number, default: 0, min: 0, max: 365 },
+    // usual days from order to delivery — fills a new order's expected date
+    leadTimeDays:     { type: Number, default: 0, min: 0, max: 365 },
+    // where to pay them — shown when paying the supplier
+    bankDetails: {
+      bankName:      { type: String, trim: true, default: "" },
+      branchName:    { type: String, trim: true, default: "" },
+      accountName:   { type: String, trim: true, default: "" },
+      accountNumber: { type: String, trim: true, default: "" },
+      mobileNumber:  { type: String, trim: true, default: "" },
+    },
     notes:       { type: String, trim: true, default: "" },
     active:       { type: Boolean, default: true },
     apAccountId:  { type: mongoose.Schema.Types.ObjectId, ref: "ChartOfAccount", default: null },

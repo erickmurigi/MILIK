@@ -9,7 +9,7 @@ import { generateOwnerStatementData } from "../services/ownerStatementService.js
 import { ownAdvocateProjectIds } from "../middleware/advocateScope.js";
 import { enforceDifferentApprover } from "../../../utils/approvalControls.js";
 
-const OWNER_FIELDS = "fullName ownerNumber phone email";
+const OWNER_FIELDS = "fullName ownerNumber phone email kraPin";
 
 const populateStatement = (query) => query.populate("owner", OWNER_FIELDS).populate("project", "name projectNumber");
 

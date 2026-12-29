@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   FaBan, FaCamera, FaChevronLeft, FaChevronRight,
   FaEdit, FaEllipsisV, FaEye, FaFileImport, FaLock, FaPlus, FaPrint, FaRedoAlt,
@@ -22,7 +22,6 @@ import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import MilikTable from "../../components/common/MilikTable";
-import SaleListingFormModal from "./SaleListingFormModal";
 import SaleListingPanel from "./SaleListingPanel";
 import { printSaleListing } from "../../utils/printSaleListing";
 import { LISTING_STATUS_MAP } from "../../utils/saleListingConstants";
@@ -31,7 +30,7 @@ import SaleListingAgent from "./SaleListingAgent";
 import { listingAgentText } from "../../utils/saleAgent";
 import SaleListingAdvocate from "./SaleListingAdvocate";
 import { listingAdvocateText } from "../../utils/saleAdvocate";
-import { blankListingForm, customFieldRows, listingFormFromRow, typeDefOf } from "../../utils/saleListingForm";
+import { customFieldRows, typeDefOf } from "../../utils/saleListingForm";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch } from "./salePrint";
@@ -142,7 +141,7 @@ const SaleListings = () => {
   const queryClient    = useQueryClient();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
 
-  const [listingModal,   setListingModal]   = useState(null);   // { editingId, initial } while the create/edit modal is open
+  const navigate       = useNavigate();
   const [showImportModal, setShowImportModal] = useState(false);
   // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
   useArrivalFilters("/sale/listings", useLocation().state?.listFilters, (f) => ({ search: "", statusFilt: f.status || "", typeFilt: "", scopeFilt: f.scope || "", agentFilt: "", blockFilt: "", floorFilt: "", page: 1 }));
@@ -167,7 +166,7 @@ const SaleListings = () => {
   const debouncedFloor  = useDebounce(floorFilt, 400);
   const biz = currentCompany?._id;
 
-  const { saleSettings, propertyTypeOptions: PROPERTY_TYPE_OPTIONS, propertyTypeDefs, agentFormOptions, agentFilterOptions, advocateFormOptions } = useSaleFormOptions(biz);
+  const { saleSettings, propertyTypeOptions: PROPERTY_TYPE_OPTIONS, propertyTypeDefs, agentFilterOptions } = useSaleFormOptions(biz);
 
   // Companies that sell in projects see units in this list too (with a Project / Unit column) and can narrow it
   const usesProjects = !!saleSettings?.useProjects;
@@ -223,13 +222,11 @@ const SaleListings = () => {
     queryClient.invalidateQueries({ queryKey: ["sale-dashboard"] }),
   ]), [queryClient, biz]);
 
-  const openCreate = () => {
-    const firstType = PROPERTY_TYPE_OPTIONS[0]?.value ?? "plot";
-    setListingModal({ editingId: "", initial: blankListingForm(firstType) });
-  };
+  // New / edit open as full pages (SaleListingForm.jsx); Save and Cancel come back here
+  const openCreate = () => navigate("/sale/listings/new", { state: { returnTo: "/sale/listings" } });
   const openEdit = useCallback((row) => {
-    setListingModal({ editingId: row._id, initial: listingFormFromRow(row), project: row.project || null });
-  }, []);
+    navigate(`/sale/listings/${row._id}/edit`, { state: { returnTo: "/sale/listings" } });
+  }, [navigate]);
 
   const handleDelete = useCallback(async (row) => {
     if (!await confirm({ title: `Delete ${T.saleListing}`, message: `Delete "${row.title}"?`, confirmText: "Delete", isDangerous: true })) return;
@@ -508,22 +505,6 @@ const SaleListings = () => {
           />
         )}
       </div>
-
-      {/* Create/Edit Modal */}
-      {listingModal && (
-        <SaleListingFormModal
-          project={listingModal.project || null}
-          initialEditingId={listingModal.editingId}
-          initialForm={listingModal.initial}
-          listings={listings}
-          biz={biz}
-          propertyTypeOptions={PROPERTY_TYPE_OPTIONS}
-          agentFormOptions={agentFormOptions}
-          advocateFormOptions={advocateFormOptions}
-          invalidate={invalidate}
-          onClose={() => setListingModal(null)}
-        />
-      )}
 
       <ImportModal
         isOpen={showImportModal}

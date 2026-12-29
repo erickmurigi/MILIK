@@ -475,7 +475,7 @@ const MatterForm = () => {
       <div className="flex-shrink-0 border-t border-slate-200 bg-white px-3 py-2">
         <div className="flex items-center justify-end gap-2">
           {checkHint && <span className="mr-auto text-[11px] font-semibold text-slate-600">{checkHint}</span>}
-          <button type="button" className={footerBtn} onClick={() => navigate(isEdit ? `/legal/matters/${id}` : '/legal/matters')} disabled={saving}>Cancel</button>
+          <button type="button" className={footerBtn} onClick={() => navigate(isEdit ? `/legal/matters/${id}` : '/legal/matters', { replace: true })} disabled={saving}>Cancel</button>
           {!isEdit && (
             <button type="button" className={footerBtn} disabled={saving} onClick={() => { setNewDraft(emptyForm(user?._id)); setNewCheck(null); }}>Clear</button>
           )}

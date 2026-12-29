@@ -164,7 +164,7 @@ export default function AddEmployee() {
         await adminRequests.post('/hr/employees', payload);
         toast.success('Employee created successfully');
       }
-      navigate('/hr/employees');
+      navigate('/hr/employees', { replace: true });
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Failed to save employee');
     } finally {
@@ -183,7 +183,7 @@ export default function AddEmployee() {
         <div className="flex-shrink-0 border-b border-slate-200 bg-white px-3 py-1.5 shadow-sm">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <button onClick={() => navigate('/hr/employees')} className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B3B2E] hover:underline">
+              <button onClick={() => navigate('/hr/employees', { replace: true })} className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B3B2E] hover:underline">
                 <FaArrowLeft size={10} /> Back
               </button>
               <div className="h-4 w-px bg-slate-300" />
@@ -498,7 +498,7 @@ export default function AddEmployee() {
                   ))}
                 </div>
                 <div className="flex gap-1.5">
-                  <button type="button" onClick={() => navigate('/hr/employees')} className="inline-flex h-7 items-center rounded border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                  <button type="button" onClick={() => navigate('/hr/employees', { replace: true })} className="inline-flex h-7 items-center rounded border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">
                     Cancel
                   </button>
                   <button type="submit" disabled={saving} className="inline-flex h-7 items-center gap-1.5 rounded bg-[#0B3B2E] px-3 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">

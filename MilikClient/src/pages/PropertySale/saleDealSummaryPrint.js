@@ -24,7 +24,7 @@ export const printDealSummary = (company, { deal, payments, totalPaid, balance }
     meta: [[`${T.saleDeal} date`, fmtDate(deal.dealDate)], ["Expected closing", fmtDate(deal.expectedClosingDate)]],
     parties: [
       { heading: "Vendor / Seller", name: coName, lines: [co.address || co.postalAddress, co.phone || co.phoneNumber] },
-      { heading: `Purchaser / ${T.saleBuyer}`, name: buyer.fullName || "—", lines: [buyer.idNumber ? `ID/Passport: ${buyer.idNumber}` : "", buyer.phone, buyer.email, buyer.address] },
+      { heading: `Purchaser / ${T.saleBuyer}`, name: buyer.fullName || "—", lines: [buyer.idNumber ? `ID/Passport: ${buyer.idNumber}` : "", buyer.kraPin ? `KRA PIN: ${buyer.kraPin}` : "", buyer.phone, buyer.email, buyer.address] },
     ],
     details: {
       heading: "Property details",

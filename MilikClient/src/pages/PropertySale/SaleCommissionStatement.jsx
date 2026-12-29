@@ -5,7 +5,7 @@ import { saleApi } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
 import { fmtDate } from "../../utils/dates";
 import { POPUP_BLOCKED } from "./salePrint";
-import { fmtKES, fmtLabel, PRINT_STYLES, printCommissionStatement } from "./saleCommissionStatementPrint";
+import { agentPayTo, fmtKES, fmtLabel, PRINT_STYLES, printCommissionStatement } from "./saleCommissionStatementPrint";
 
 const statusStyle = (s) => ({
   pending:   "border-amber-200 bg-amber-50 text-amber-700",
@@ -99,6 +99,8 @@ const SaleCommissionStatement = () => {
               <div className="text-sm font-black text-slate-900">{agent.fullName || "—"}</div>
               {agent.agentNumber && <div className="text-[11px] text-slate-500">ID: {agent.agentNumber}</div>}
               {agent.phone && <div className="text-[11px] text-slate-500">{agent.phone}</div>}
+              {agent.kraPin && <div className="text-[11px] text-slate-500">KRA PIN: {agent.kraPin}</div>}
+              {agentPayTo(agent) && <div className="text-[11px] text-slate-500">Pay to: {agentPayTo(agent)}</div>}
             </div>
             <div className="border border-slate-200 p-4">
               <div className="mb-2 text-[9px] font-black uppercase tracking-widest text-slate-400">Property / {T.saleDeal}</div>

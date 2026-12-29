@@ -1131,6 +1131,13 @@ const PaymentVouchers = () => {
                             fillPayeeBank({ serviceProvider: spId });
                           }
                           const sp = serviceProvidersList.find((s) => String(s._id) === spId);
+                          // a new voucher falls due after the provider's credit days (0 = today)
+                          if (sp && !editingVoucherId) {
+                            const due = new Date();
+                            due.setDate(due.getDate() + (Number(sp.paymentTermsDays) || 0));
+                            const dueDate = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}`;
+                            setForm((prev) => ({ ...prev, dueDate }));
+                          }
                           const defaultAccountId = sp?.defaultExpenseAccount?._id || sp?.defaultExpenseAccount || "";
                           // Pre-fill only lines whose expense account is still blank — never overwrite one the user already picked.
                           const withDefaultAccount = (line) =>

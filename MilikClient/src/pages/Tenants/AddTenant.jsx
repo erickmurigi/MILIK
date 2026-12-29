@@ -1330,13 +1330,13 @@ useEffect(() => {
       dispatch(getTenants({ business: currentCompany?._id }));
 
       if (isEditMode) {
-        navigate("/tenants");
+        navigate("/tenants", { replace: true });
         return;
       }
 
       const nextInvoiceContext = buildTenantInvoiceContext(result);
       if (!nextInvoiceContext.items.length) {
-        navigate("/tenants");
+        navigate("/tenants", { replace: true });
         return;
       }
 
@@ -1359,7 +1359,7 @@ useEffect(() => {
     if (!pendingInvoiceContext?.tenant?._id) {
       toast.error(`Saved ${termTenant.toLowerCase()} ${termInvoice.toLowerCase()} context is missing.`);
       setShowInvoicePrompt(false);
-      navigate("/tenants");
+      navigate("/tenants", { replace: true });
       return;
     }
 
@@ -1393,7 +1393,7 @@ useEffect(() => {
       toast.success(`${termTenant} saved and opening ${termInvoices.toLowerCase()} created successfully.`);
       setShowInvoicePrompt(false);
       setPendingInvoiceContext(null);
-      navigate("/tenants");
+      navigate("/tenants", { replace: true });
     } catch (error) {
       const message =
         error?.response?.data?.error ||
@@ -1410,12 +1410,12 @@ useEffect(() => {
     setShowInvoicePrompt(false);
     setPendingInvoiceContext(null);
     toast.info(`${termTenant} was saved without creating ${termInvoices.toLowerCase()}.`);
-    navigate("/tenants");
+    navigate("/tenants", { replace: true });
   };
 
   const handleCancel = () => {
     clearDraftState();
-    navigate("/tenants");
+    navigate("/tenants", { replace: true });
   };
 
   const handleReset = () => {

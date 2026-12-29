@@ -322,7 +322,7 @@ const AddClientReceipt = () => {
 
         <div className="flex-shrink-0 border-t border-slate-200 bg-white px-3 py-2">
           <div className="flex items-center justify-end gap-2">
-            <button type="button" className={footerBtn} onClick={() => navigate('/clients/receipts')} disabled={saving}>Cancel</button>
+            <button type="button" className={footerBtn} onClick={() => navigate('/clients/receipts', { replace: true })} disabled={saving}>Cancel</button>
             <button type="button" className={footerBtn} onClick={handleReset} disabled={saving}>Reset</button>
             <button type="submit" form="client-receipt-form" className={footerPrimary} disabled={saving}>{saving ? 'Posting…' : 'Post receipt'}</button>
           </div>
@@ -343,11 +343,11 @@ const AddClientReceipt = () => {
           title="Receipt posted"
           icon={<FaCheckCircle />}
           size="sm"
-          onClose={() => navigate('/clients/receipts')}
+          onClose={() => navigate('/clients/receipts', { replace: true })}
           footer={(
             <>
               <button type="button" className={footerBtn} onClick={() => { setSaved(null); handleReset(); }}>New receipt</button>
-              <button type="button" className={footerPrimary} onClick={() => navigate('/clients/receipts')}>Done</button>
+              <button type="button" className={footerPrimary} onClick={() => navigate('/clients/receipts', { replace: true })}>Done</button>
             </>
           )}
         >

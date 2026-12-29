@@ -139,12 +139,15 @@ const DEFINITIONS = [
   { resource: 'inv-purchase-orders', moduleKey: 'inventory',        actions: ['view', 'create', 'receive', 'cancel'] },
   { resource: 'inv-transfers',       moduleKey: 'inventory',        actions: ['view', 'create', 'dispatch', 'receive'] },
   { resource: 'inv-stock',           moduleKey: 'inventory',        actions: ['view', 'adjust', 'writeoff'] },
+  { resource: 'inv-stock-takes',     moduleKey: 'inventory',        actions: ['view', 'create', 'post'] },
   { resource: 'inv-tills',           moduleKey: 'inventory',        actions: ['view', 'manage'] },
   { resource: 'inv-reports',         moduleKey: 'inventory',        actions: ['view', 'export'] },
 
   // ─── Point of Sale ────────────────────────────────────────────────────────
-  { resource: 'pos-terminal',        moduleKey: 'inventory',        actions: ['view', 'sell', 'void', 'override'] },
-  { resource: 'pos-sessions',        moduleKey: 'inventory',        actions: ['view', 'open', 'close'] },
+  { resource: 'pos-terminal',        moduleKey: 'inventory',        actions: ['view', 'sell', 'void', 'override', 'refund'] },
+  { resource: 'pos-sessions',        moduleKey: 'inventory',        actions: ['view', 'open', 'close', 'expected', 'cashout'] },
+  // Staff till PINs (set / reset / remove another person's PIN). Everyone may set their own.
+  { resource: 'pos-pins',            moduleKey: 'inventory',        actions: ['manage'] },
   { resource: 'pos-sales',           moduleKey: 'inventory',        actions: ['view', 'export'] },
   { resource: 'pos-reports',         moduleKey: 'inventory',        actions: ['view'] },
 

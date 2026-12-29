@@ -22,7 +22,7 @@ const combine = (clauses) => (clauses.length === 1 ? clauses[0] : { $and: clause
 export const productSearchFilter = (term) => {
   const regexes = wordRegexes(term);
   if (!regexes.length) return null;
-  return combine(regexes.map((rx) => ({ $or: [{ name: rx }, { sku: rx }, { barcode: rx }, { description: rx }] })));
+  return combine(regexes.map((rx) => ({ $or: [{ name: rx }, { sku: rx }, { barcode: rx }, { brand: rx }, { description: rx }] })));
 };
 
 /** Stock movements by reference / notes, or by the name / SKU / barcode of the product moved; null when the term is empty. */

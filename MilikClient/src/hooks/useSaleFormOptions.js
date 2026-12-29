@@ -2,6 +2,23 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { saleApi } from "../services/propertySaleApi";
 import { FALLBACK_PROPERTY_TYPES } from "../utils/saleListingConstants";
+export const agentLabel = (a) => (a.agentNumber ? `${a.fullName} (${a.agentNumber})` : a.fullName || "");
+export const ownerLabel = (o) => (o.ownerNumber ? `${o.fullName} (${o.ownerNumber})` : o.fullName || "");
+export const advocateLabel = (a) => (a.firm ? `${a.fullName} (${a.firm})` : a.fullName || "");
+
+/**
+ * Edit forms: the agent / owner / advocate already saved on a record stays in its dropdown (marked "inactive")
+ * after that person is deactivated, so opening and saving an old record never drops or blanks them. Inactive
+ * people are still never offered as a new choice. `saved` = the populated record (or its id), `label` = one of
+ * the label helpers above.
+ */
+export const keepSavedOption = (options, saved, label) => {
+  const id = saved && typeof saved === "object" ? saved._id : saved;
+  if (!id || options.some((o) => String(o.value) === String(id))) return options;
+  const name = saved && typeof saved === "object" ? label(saved) : "";
+  return [{ value: String(id), label: `${name || "Saved record"} · inactive` }, ...options];
+};
+
 
 /**
  * Sale settings plus the choices the listing / unit / project forms and filters need: property types (from Sale
@@ -72,14 +89,14 @@ export default function useSaleFormOptions(biz, { withOwners = false } = {}) {
   );
 
   const agents = useMemo(() => agentsData?.data ?? [], [agentsData]);
-  const agentFormOptions = useMemo(() => agents.map((a) => ({ value: a._id, label: `${a.fullName} (${a.agentNumber})` })), [agents]);
+  const agentFormOptions = useMemo(() => agents.map((a) => ({ value: a._id, label: agentLabel(a) })), [agents]);
   const agentFilterOptions = useMemo(() => agents.map((a) => ({ value: a._id, label: a.fullName })), [agents]);
 
   const owners = useMemo(() => ownersData?.data ?? [], [ownersData]);
-  const ownerFormOptions = useMemo(() => owners.map((o) => ({ value: o._id, label: `${o.fullName} (${o.ownerNumber})` })), [owners]);
+  const ownerFormOptions = useMemo(() => owners.map((o) => ({ value: o._id, label: ownerLabel(o) })), [owners]);
 
   const advocates = useMemo(() => advocatesData?.data ?? [], [advocatesData]);
-  const advocateFormOptions = useMemo(() => advocates.map((a) => ({ value: a._id, label: a.firm ? `${a.fullName} (${a.firm})` : a.fullName })), [advocates]);
+  const advocateFormOptions = useMemo(() => advocates.map((a) => ({ value: a._id, label: advocateLabel(a) })), [advocates]);
 
   const pmsProperties = useMemo(() => pmsPropertiesData ?? [], [pmsPropertiesData]);
   const pmsPropertyFormOptions = useMemo(() => pmsProperties.map((p) => ({ value: p._id, label: p.propertyName })), [pmsProperties]);
@@ -87,5 +104,7 @@ export default function useSaleFormOptions(biz, { withOwners = false } = {}) {
   const ownRecordsOnly = Boolean(myAgentScope?.ownRecordsOnly);
   const myAgent = myAgentScope?.agent || null;
 
-  return { saleSettings, settingsPending, propertyTypeOptions, propertyTypeDefs, chargeTypeOptions, agentFormOptions, agentFilterOptions, ownerFormOptions, advocateFormOptions, pmsPropertyFormOptions, ownRecordsOnly, myAgent };
+  // `agents`: the active agents themselves (commission rate/type), for forms that show an agent's default terms
+  return { saleSettings, settingsPending, propertyTypeOptions, propertyTypeDefs, chargeTypeOptions, agents, agentFormOptions, agentFilterOptions, ownerFormOptions, advocateFormOptions, pmsPropertyFormOptions, ownRecordsOnly, myAgent };
 }
+

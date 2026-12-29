@@ -3,6 +3,7 @@ import InvStockEntry from "../models/InvStockEntry.js";
 import InvStockLevel from "../models/InvStockLevel.js";
 import InvProduct from "../models/InvProduct.js";
 import { createError } from "../../../utils/error.js";
+import { syncBatchBuckets, moveBatches } from "./stockBatches.js";
 
 // ─── The stock engine ────────────────────────────────────────────────────────────────────────
 // Every stock movement in the module goes through postStockEntries. In ONE transaction it:
@@ -38,7 +39,7 @@ const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const pairKey = (location, product) => `${location}:${product}`;
 
 const isStockLevelDupKey = (err) =>
-  (err?.code === 11000 || /E11000/.test(String(err?.message || ""))) && /invstocklevel/i.test(String(err?.message || ""));
+  (err?.code === 11000 || /E11000/.test(String(err?.message || ""))) && /invstocklevel|invbatch/i.test(String(err?.message || ""));
 
 /**
  * Runs fn(session) in one MongoDB transaction. withTransaction already retries write conflicts;
@@ -75,6 +76,9 @@ const seedLevel = async (business, location, product, session) => {
  * qty > 0 = stock in, qty < 0 = stock out. Each entry may set `costMode` (see COST_MODES).
  * Pass `session` to join the caller's transaction; without one the call runs its own.
  * `allowNegative` lets a movement take stock below zero (never used for sales).
+ * Batch-tracked products (trackBatches) also take per entry: `batch` + `expiryDate`, or
+ * `batches: [{ batchNumber, expiryDate, qty }]`, `requireBatch` and `blockExpired` (stockBatches.js);
+ * the saved entry carries `batchAllocations`.
  */
 export const postStockEntries = async (entries = [], { session = null, allowNegative = false } = {}) => {
   if (!entries.length) return [];
@@ -95,7 +99,7 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
 
   // Products, with the current average cost, read inside the transaction.
   const productIds = [...new Set(rows.map((r) => r.product))];
-  const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name costPrice").session(session);
+  const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name costPrice trackStock trackBatches").session(session);
   const productMap = new Map(products.map((p) => [String(p._id), p]));
   for (const id of productIds) if (!productMap.has(id)) throw createError(404, `Product ${id} not found`);
 
@@ -109,6 +113,9 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
   for (const p of pairs) {
     if (!have.has(pairKey(p.location, p.product))) await seedLevel(business, p.location, p.product, session);
   }
+
+  // Batch-tracked products: batches made to add up to the level before it moves (legacy stock).
+  await syncBatchBuckets({ business, rows, productMap, session });
 
   // Company-wide on-hand, needed only to blend an arriving cost into the average.
   const costProducts = [...new Set(rows.filter((r) => r.costMode === "in" || r.costMode === "reverse_in").map((r) => r.product))];
@@ -164,6 +171,9 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
     }
   }
 
+  // Batch quantities move with the level (FEFO out, named batch in) — see stockBatches.js.
+  await moveBatches({ business, rows, productMap, session, allowNegative });
+
   const saved = await InvStockEntry.insertMany(
     rows.map((r) => ({
       business,
@@ -179,6 +189,7 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
       posSale: r.posSale || null,
       batch: String(r.batch || "").trim(),
       expiryDate: r.expiryDate || null,
+      batchAllocations: r.batchAllocations || [],
       notes: String(r.notes || "").trim(),
       createdBy: r.createdBy || null,
     })),

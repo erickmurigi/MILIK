@@ -21,6 +21,8 @@ import {
 } from "./invUi";
 import { apiError, activeBusinessId, fmtAmt, personName, payLabel, fmtDateShort, fmtTime } from "./invHelpers";
 import { printSessionReport } from "./invPrint";
+import CashCount from "./CashCount";
+import { cashCountRows, cashCountTotal } from "./cashCountMath";
 
 const NS = "/pos/sessions";
 const STATUS_OPTIONS = [{ value: "open", label: "Open" }, { value: "closed", label: "Closed" }];
@@ -49,19 +51,27 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
     queryFn: () => inventoryApi.getXRead(session._id),
     staleTime: 0,
   });
-  const [counted, setCounted] = useState("");
+  const [counted, setCounted] = useState("");   // one typed total
+  const [count, setCount] = useState({});         // note-and-coin count (default)
+  const [byTotal, setByTotal] = useState(false);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const s = data?.summary;
+  const blind = !!s?.blind; // blind close: this user counts without seeing what the till expects
   const expected = Number(s?.expectedCash || 0);
-  const diff = counted === "" ? null : Math.round((Number(counted) - expected) * 100) / 100;
+  const countedValue = byTotal ? (counted === "" ? null : Number(counted)) : (cashCountRows(count).length ? cashCountTotal(count) : null);
+  const diff = countedValue === null || blind ? null : Math.round((countedValue - expected) * 100) / 100;
 
   const close = async () => {
-    if (counted === "") { toast.error("Enter the cash you counted in the drawer"); return; }
-    if (Number(counted) < 0) { toast.error("Counted cash cannot be negative"); return; }
+    if (byTotal && counted === "") { toast.error("Enter the cash you counted in the drawer"); return; }
+    if (byTotal && Number(counted) < 0) { toast.error("Counted cash cannot be negative"); return; }
+    if (!byTotal && countedValue === null && !window.confirm("No notes or coins entered — close with an empty drawer (KES 0)?")) return;
     setBusy(true);
     try {
-      await inventoryApi.closeSession(session._id, { closingFloat: Number(counted), notes: notes.trim() || undefined });
+      await inventoryApi.closeSession(session._id, {
+        ...(byTotal ? { closingFloat: Number(counted) } : { cashCount: cashCountRows(count) }),
+        notes: notes.trim() || undefined,
+      });
       toast.success(`Session ${session.sessionNumber} closed`);
       onClosed();
     } catch (err) {
@@ -101,6 +111,12 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
           <p className="text-slate-600">
             {session.till?.name || "Till"} · {session.location?.name || "-"} · {personName(session.openedBy)} · opened {fmtDateShort(session.openedAt)} {fmtTime(session.openedAt)}
           </p>
+          {blind ? (
+            <p className="border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+              Blind close is on: takings and the expected cash are shown once the drawer has been counted.
+              {" "}{s.salesCount} sale(s){s.refundCount ? `, ${s.refundCount} return(s)` : ""}{s.voidCount ? `, ${s.voidCount} void(s)` : ""} so far.
+            </p>
+          ) : (
           <div className="grid gap-2 sm:grid-cols-2">
             <Section title="Takings">
               {row("Sales", s.salesCount)}
@@ -110,12 +126,14 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
               {row("Credit", fmtAmt(s.creditSales))}
               {Object.entries(s.otherSales || {}).map(([m, v]) => <React.Fragment key={m}>{row(payLabel(m), fmtAmt(v))}</React.Fragment>)}
               {row("Total", fmtAmt(s.totalSales), true)}
+              {s.totalRefunds > 0 && row(`Refunds (${s.refundCount || 0})`, `-${fmtAmt(s.totalRefunds)}`)}
               {s.voidCount > 0 && row("Voided sales", s.voidCount)}
             </Section>
             <Section title="Cash drawer">
               {row("Opening float", fmtAmt(s.openingFloat))}
               {row("Cash sales", fmtAmt(s.cashSales))}
               {row("Cash in", fmtAmt(s.totalCashIn))}
+              {s.cashRefunds > 0 && row("Cash refunds", `-${fmtAmt(s.cashRefunds)}`)}
               {row("Cash out", `-${fmtAmt(s.totalCashOut)}`)}
               {row("Expected in drawer", fmtAmt(expected), true)}
               {s.countedCash !== undefined && (
@@ -126,17 +144,26 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
               )}
             </Section>
           </div>
+          )}
           {closing && (
             <Section title="Count the drawer">
+              {!byTotal && <div className="mb-2"><CashCount value={count} onChange={setCount} /></div>}
               <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-                <Field label="Cash counted" required>
-                  <CurrencyInput autoFocus value={counted} onChange={(e) => setCounted(e.target.value)} />
-                </Field>
-                <Field label="Difference">
-                  <div className={`flex h-7 items-center border border-slate-200 bg-slate-50 px-2.5 text-sm font-black tabular-nums ${diff === null ? "text-slate-400" : diffTone(diff)}`}>
-                    {diff === null ? "-" : `${signed(diff)} ${diff < 0 ? "short" : diff > 0 ? "over" : ""}`}
-                  </div>
-                </Field>
+                {byTotal && (
+                  <Field label="Cash counted" required>
+                    <CurrencyInput autoFocus value={counted} onChange={(e) => setCounted(e.target.value)} />
+                  </Field>
+                )}
+                {!blind && (
+                  <Field label="Difference" className={byTotal ? "" : "col-span-2"}>
+                    <div className={`flex h-7 items-center border border-slate-200 bg-slate-50 px-2.5 text-sm font-black tabular-nums ${diff === null ? "text-slate-400" : diffTone(diff)}`}>
+                      {diff === null ? "-" : `${signed(diff)} ${diff < 0 ? "short" : diff > 0 ? "over" : ""}`}
+                    </div>
+                  </Field>
+                )}
+                <button type="button" onClick={() => setByTotal((v) => !v)} className="col-span-2 text-left text-[11px] font-bold text-[#0B3B2E] hover:underline">
+                  {byTotal ? "Count note by note instead" : "Type one total instead"}
+                </button>
                 <Field label="Notes" className="col-span-2">
                   <input className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional, e.g. why the cash is short" />
                 </Field>

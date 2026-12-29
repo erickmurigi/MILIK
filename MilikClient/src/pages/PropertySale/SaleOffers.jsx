@@ -7,15 +7,15 @@ import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
-import { fmtKES, saleApi, todayISO } from "../../services/propertySaleApi";
+import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { useConfirm } from "../../context/ConfirmContext";
 import useDebounce from "../../hooks/useDebounce";
 import { useTerms, prefixedTerm } from "../../hooks/useTerm";
 import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import SaleRecordPicker from "./SaleRecordPicker";
-import { fetchSaleRecordLabel, fetchSaleRecordOption } from "./saleRecordOptions";
+import { fetchSaleRecordLabel } from "./saleRecordOptions";
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import { printLegalDocument } from "../../utils/legalDocKit";
@@ -23,8 +23,6 @@ import { OFFER_LETTER_DEFAULTS, fillOfferLetterPlaceholders, splitOnChargesTable
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch, shortDate } from "./salePrint";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
-import DealFormModal from "./SaleDealFormModal";
-import { blankScheduleGeneratorFields } from "./saleScheduleRules";
 import ChargesEditor from "./ChargesEditor";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
@@ -192,7 +190,7 @@ const offerExpandedRenderer = (T) => (o) => {
 };
 
 // Modals below own their form state so keystrokes never re-render the page or its table.
-// Submit handlers stay in the page (they own the shared `saving`/`converting` in-flight guards).
+// Submit handlers stay in the page (they own the shared `saving` in-flight guard).
 
 function CreateOfferModal({ saving, activeAgentOptions, chargeTypeOptions, onClose, onSubmit }) {
   const T = useTerms("saleOffer", "saleListing", "saleBuyer", "saleAgent");
@@ -579,6 +577,7 @@ const SaleOffers = () => {
   const currentCompany = useSelector((s) => s.company?.currentCompany);
   const biz = currentCompany?._id;
   const confirm = useConfirm();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
@@ -598,9 +597,7 @@ const SaleOffers = () => {
   const [showCreate, setShowCreate] = useState(false);
   const [showStatus, setShowStatus] = useState(null);
   const [showReservation, setShowReservation] = useState(null);
-  const [showConvertDeal, setShowConvertDeal] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [converting, setConverting] = useState(false);
 
   // ── Queries ────────────────────────────────────────────────────────────────
   const { data: offersPage, isFetching, isPlaceholderData } = useQuery({
@@ -627,14 +624,6 @@ const SaleOffers = () => {
   });
   const agents = useMemo(() => agentsPage?.data ?? [], [agentsPage]);
 
-  const { data: advocatesPage } = useQuery({
-    queryKey: ["sale-advocates-ref", biz, "active"],
-    queryFn: () => saleApi.listAdvocates({ business: biz, status: "active", limit: 200 }),
-    enabled: !!biz,
-    staleTime: 5 * 60_000,
-  });
-  const advocates = useMemo(() => advocatesPage?.data ?? [], [advocatesPage]);
-  const advocateFormOptions = useMemo(() => advocates.map((a) => ({ value: a._id, label: a.firm ? `${a.fullName} (${a.firm})` : a.fullName })), [advocates]);
 
   // Same key as every other page's Sale Settings query (DashboardLayout.jsx, SaleAgents.jsx, etc.) —
   // shares the cache, no extra fetch.
@@ -813,46 +802,6 @@ const SaleOffers = () => {
     }
   }, [confirm, invalidateWithListings]);
 
-  const handleConvertDeal = async (dealForm) => {
-    if (!dealForm.agreedPrice) { toast.warn("Agreed price is required"); return; }
-    setConverting(true);
-    try {
-      // Same shape as SaleDeals.jsx's own handleSave — depositMode/depositValue/installmentCount/
-      // frequency/firstInstallmentDate/scheduleRows only drive the generator in the shared
-      // DealFormModal, never sent to the API directly; scheduleRows is saved separately via
-      // setSchedule once the new deal's id exists. listing/buyer are harmless to include —
-      // createDealFromOffer always uses the offer's own listing/buyer regardless.
-      const {
-        commOverrideEnabled, commissionRateOverride, commissionTypeOverride, commissionAmountOverride,
-        depositMode: _dm, depositValue: _dv, installmentCount: _ic, frequency: _fq, firstInstallmentDate: _fd, scheduleRows,
-        ...baseForm
-      } = dealForm;
-      const payload = { ...baseForm, agreedPrice: Number(dealForm.agreedPrice), agent: dealForm.agent || undefined, advocate: dealForm.advocate || undefined, expectedClosingDate: dealForm.expectedClosingDate || undefined };
-      if (dealForm.agent && commOverrideEnabled) {
-        if (commissionRateOverride !== "") payload.commissionRateOverride = Number(commissionRateOverride);
-        if (commissionTypeOverride !== "") payload.commissionTypeOverride = commissionTypeOverride;
-        if (commissionAmountOverride !== "") payload.commissionAmountOverride = Number(commissionAmountOverride);
-      }
-
-      const newDeal = await saleApi.createDealFromOffer(showConvertDeal._id, payload);
-      if (scheduleRows?.length) {
-        try {
-          await saleApi.setSchedule({ dealId: newDeal._id, items: scheduleRows });
-        } catch (scheduleErr) {
-          toast.warn(scheduleErr?.response?.data?.message || `${T.saleDeal} created, but the payment schedule couldn't be saved — set it up from the ${T.saleDeal.toLowerCase()}'s Schedule tab.`);
-        }
-      }
-      toast.success(`${T.saleDeal} created! View it in the ${T.saleDeals} section.`);
-      setShowConvertDeal(null);
-      invalidateWithListings();
-      queryClient.invalidateQueries({ queryKey: ["sale-deals", biz] });
-    } catch (err) {
-      toast.error(err?.response?.data?.message || `Failed to create ${T.saleDeal.toLowerCase()}`);
-    } finally {
-      setConverting(false);
-    }
-  };
-
   const handleDelete = useCallback(async (offer) => {
     if (!await confirm({
       title: `Delete ${T.saleOffer}`,
@@ -922,6 +871,7 @@ const SaleOffers = () => {
           buyer.buyerNumber ? `${T.saleBuyer} Ref: ${buyer.buyerNumber}` : "",
           buyer.phone, buyer.email,
           buyer.idNumber ? `ID / Passport: ${buyer.idNumber}` : "",
+          buyer.kraPin ? `KRA PIN: ${buyer.kraPin}` : "",
         ],
       },
       subject: `RE: OFFER OF SALE — ${listing.title || listing.listingNumber || ""}${listing.unitNumber ? ` (${listing.unitNumber})` : ""}`,
@@ -972,11 +922,8 @@ const SaleOffers = () => {
   const menuCanRelease = ["accepted", "expired"].includes(menuOffer?.status) && menuOffer?.reservationReleaseStatus === "held" && menuOffer?.reservationAmount > 0;
   const menuCancelPending = menuOffer?.cancellationRequest?.decision === "pending";
   const closeMenuAnd   = (fn) => () => { setActionMenuOpen(false); fn(menuOffer); };
-  // The unit's effective advocate (its own, else its project's) seeds the new sale's advocate
-  const openConvertDeal = async (offer) => {
-    const opt = await fetchSaleRecordOption("listing", offer?.listing?._id || offer?.listing);
-    setShowConvertDeal({ ...offer, suggestedAdvocate: opt?.advocate ?? null });
-  };
+  // Convert opens the sale form as a full page (SaleDealForm.jsx), with this offer's unit, buyer, price and charges
+  const openConvertDeal = (offer) => navigate("/sale/deals/new", { state: { offerId: offer._id, returnTo: "/sale/offers" } });
   usePruneSelection(offers, setSelectedIds);
   const { bulkBusy, runBulkAction } = useBulkAction();
   const bulkOffers = useMemo(
@@ -1196,39 +1143,6 @@ const SaleOffers = () => {
         <ReservationDetailsModal offer={showReservation} saving={saving} onClose={() => setShowReservation(null)} onSubmit={handleUpdateReservation} />
       )}
 
-      {/* Convert to Deal — the same DealFormModal the Deals page itself uses, just pre-filled from the
-          offer (listing/buyer locked read-only, agreed price seeded from the accepted/countered amount,
-          the offer's own comparison tiles shown at top) via the `offer` prop. */}
-      {showConvertDeal && (
-        <DealFormModal
-          editingId=""
-          offer={showConvertDeal}
-          initial={{
-            listing: showConvertDeal.listing?._id || showConvertDeal.listing || "",
-            buyer: showConvertDeal.buyer?._id || showConvertDeal.buyer || "",
-            agent: showConvertDeal.agent?._id || showConvertDeal.agent || "",
-            advocate: (() => {
-              const suggested = showConvertDeal.suggestedAdvocate;
-              return suggested && advocateFormOptions.some((o) => o.value === suggested) ? suggested : "";
-            })(),
-            agreedPrice: String(showConvertDeal.counterOfferAmount || showConvertDeal.offerAmount || ""),
-            additionalCharges: showConvertDeal.additionalCharges || [],
-            paymentPlan: "installment",
-            dealDate: todayISO(),
-            expectedClosingDate: "",
-            notes: `Converted from ${T.saleOffer.toLowerCase()} ${showConvertDeal.offerNumber}`,
-            commOverrideEnabled: false, commissionRateOverride: "", commissionTypeOverride: "", commissionAmountOverride: "",
-            ...blankScheduleGeneratorFields,
-          }}
-          saving={converting}
-          agentFormOptions={activeAgentOptions}
-          agents={agents}
-          advocateFormOptions={advocateFormOptions}
-          saleSettings={saleSettings}
-          onClose={() => setShowConvertDeal(null)}
-          onSubmit={handleConvertDeal}
-        />
-      )}
     </PropertySaleShell>
   );
 };

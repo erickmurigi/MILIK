@@ -11,6 +11,7 @@ import {
   submitCreditNote,
   listEtimsSubmissions,
 } from "../services/etimsService.js";
+import { ETIMS_DOCUMENT_TYPES } from "../models/EtimsSubmission.js";
 
 const audit = (req, business, action, targetType, targetId, targetName, message, metadata = {}) =>
   logAuditEvent({ req, company: business, action, category: "finance", targetType, targetId, targetName, message, metadata });
@@ -72,8 +73,8 @@ export const submitCreditNoteToEtims = submitHandler("credit_note");
 export const listSubmissions = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const status = ["pending", "processing", "submitted", "failed", "skipped"].includes(req.query.status) ? req.query.status : null;
-    const documentType = ["invoice", "credit_note"].includes(req.query.documentType) ? req.query.documentType : null;
+    const status = ["pending", "processing", "submitted", "failed", "skipped", "cancelled"].includes(req.query.status) ? req.query.status : null;
+    const documentType = ETIMS_DOCUMENT_TYPES.includes(req.query.documentType) ? req.query.documentType : null;
     const data = await listEtimsSubmissions({ business, status, documentType, page: req.query.page, limit: req.query.limit });
     res.status(200).json({ success: true, data });
   } catch (error) {

@@ -23,7 +23,8 @@ const expectReceivableReconciles = async (business) => {
   expect(rec).toBeTruthy();
   expect(rec.difference).toBe(0);
 };
-import { cancelDeal, closeDeal, createDeal, updateDeal } from "./dealsController.js";
+import { cancelDeal, closeDeal, createDeal, createDealFromOffer, updateDeal } from "./dealsController.js";
+import SaleOffer from "../models/SaleOffer.js";
 import { createPayment } from "./paymentsController.js";
 import { createProject, updateProject } from "./projectsController.js";
 import {
@@ -90,6 +91,15 @@ describe("deposit-only deals", () => {
     expect(c).toMatchObject({ collectionMode: "deposit_only", collectionStatus: "not_earned", commissionAmount: 40_000, receivableAmount: 40_000, status: "pending" });
     expect(await FinancialLedgerEntry.countDocuments({ business })).toBe(0);
     expect((await balances()).balanced).toBe(true);
+  });
+
+  it("a sale converted from an offer keeps the deposit % and programme number from the convert form", async () => {
+    const { business, project, call } = await setup();
+    const listing = await SaleListing.create({ business, listingNumber: "L-OFR", title: "Unit OFR", askingPrice: 2_000_000, project: project._id, unitNumber: "OFR1" });
+    const buyer = await SaleBuyer.create({ business, buyerNumber: "B-OFR", fullName: "Offer Buyer" });
+    const offer = await SaleOffer.create({ business, offerNumber: "OFR-DO", listing: listing._id, buyer: buyer._id, offerAmount: 2_000_000, status: "accepted" });
+    const res = await call(createDealFromOffer, { params: { offerId: String(offer._id) }, body: { agreedPrice: 2_000_000, depositPct: 10, programmeReference: "BY-777" } });
+    expect(res.payload).toMatchObject({ collectionMode: "deposit_only", depositPct: 10, depositAmount: 200_000, programmeReference: "BY-777" });
   });
 
   it("uses the deposit % given on the deal, and a commission based on the deposit when the project says so", async () => {

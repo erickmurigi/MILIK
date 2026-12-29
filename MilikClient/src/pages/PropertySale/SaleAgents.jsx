@@ -19,10 +19,10 @@ import Modal from "../../components/common/Modal";
 import MilikTable from "../../components/common/MilikTable";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { useTerms, TERM_DEFAULTS } from "../../hooks/useTerm";
-import { adminRequests } from "../../utils/requestMethods";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
+import { agentPayTo } from "./saleCommissionStatementPrint";
 
 // Import preview: the first rows of the file, before anything is saved
 const AGENT_IMPORT_PREVIEW = [
@@ -34,20 +34,10 @@ const AGENT_IMPORT_PREVIEW = [
 
 const PAGE_SIZE = 50;
 
-const blankForm = {
-  fullName: "", phone: "", email: "", idNumber: "", userId: "",
-  commissionRate: 3, commissionType: "percentage", agentType: "broker", status: "active", notes: "",
-  whtMode: "default", whtRate: "", whtCertificate: "",
-};
-const AGENT_TYPE_OPTIONS = [
-  { value: "broker", label: "Broker (outside agent)" },
-  { value: "employee", label: "Employee (staff on commission)" },
-];
 
 
 const STATUS_OPTIONS         = [{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }];
 const COMM_TYPE_FILTER_OPTIONS = [{ value: "percentage", label: "Percentage" }, { value: "flat", label: "Flat" }];
-const COMM_TYPE_FORM_OPTIONS = [{ value: "percentage", label: "Percentage (%)" }, { value: "flat", label: "Flat Amount (KES)" }];
 const agentColumns = (T) => [{ label: `${T.saleAgent} No.` }, { label: "Name" }, { label: "Phone" }, { label: "Email" }, { label: "Commission" }, { label: T.saleDeals, align: "right" }, { label: "Status" }];
 // The stock word keeps its "Sales" prefix ("Sales Agent"); a renamed word stands on its own.
 const salesAgentLabel = (agent) => (agent === TERM_DEFAULTS.saleAgent ? `Sales ${agent}` : agent);
@@ -110,150 +100,12 @@ function TransferBookModal({ agent, agentOptions, saving, onTransfer, onClose })
   );
 }
 
-// Modal owns its form state so keystrokes never re-render the page or its rows.
-function AgentFormModal({ editingId, initial, saving, onClose, onSubmit, companyId, companyWhtRate = 5 }) {
-  const T = useTerms("saleAgent");
-  const [form, setForm] = useState(initial);
-  const f = (key) => (e) => setForm((p) => ({ ...p, [key]: e.target.value }));
-
-  // names only (/users/lookup): picking a login doesn't need user-management rights
-  const { data: users = [] } = useQuery({
-    queryKey: ["user-lookup", companyId],
-    queryFn: () => adminRequests.get("/users/lookup", { params: { companyId } }).then((r) => r.data?.users || []),
-    enabled: !!companyId,
-    staleTime: 60_000,
-  });
-  // Every agent's login link (active and inactive), so a login already used by another agent is labelled
-  // here — the server refuses a second link either way (one login ↔ one agent per company).
-  const { data: linkData } = useQuery({
-    queryKey: ["sale-agents-links", companyId],
-    queryFn: () => saleApi.listAgents({ business: companyId, limit: 500 }),
-    enabled: !!companyId,
-    staleTime: 60_000,
-  });
-  const linkedTo = useMemo(() => {
-    const map = new Map();
-    for (const a of linkData?.data ?? []) {
-      if (a.userId && String(a._id) !== String(editingId)) map.set(String(a.userId), a.fullName);
-    }
-    return map;
-  }, [linkData, editingId]);
-  const userOptions = useMemo(
-    () => (Array.isArray(users) ? users : []).map((u) => {
-      const name = `${u.otherNames || ""} ${u.surname || ""}`.trim() || u.email || u._id;
-      const other = linkedTo.get(String(u._id));
-      return { value: u._id, label: other ? `${name} — already linked to ${other}` : name };
-    }),
-    [users, linkedTo]
-  );
-  const linkClash = form.userId ? linkedTo.get(String(form.userId)) : null;
-  return (
-    <Modal
-      title={editingId ? `Edit ${T.saleAgent}` : `New ${salesAgentLabel(T.saleAgent)}`}
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button type="button" onClick={() => onSubmit(form)} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-            {saving ? "Saving…" : editingId ? `Update ${T.saleAgent}` : `Save ${T.saleAgent}`}
-          </button>
-        </>
-      }
-    >
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="md:col-span-2">
-          <label className={labelClass}>Full Name</label>
-          <input value={form.fullName} onChange={f("fullName")} className={inputClass} />
-        </div>
-        <div>
-          <label className={labelClass}>Phone</label>
-          <input value={form.phone} onChange={f("phone")} className={inputClass} />
-        </div>
-        <div>
-          <label className={labelClass}>Email</label>
-          <input type="email" value={form.email} onChange={f("email")} className={inputClass} />
-        </div>
-        <div>
-          <label className={labelClass}>National ID</label>
-          <input value={form.idNumber} onChange={f("idNumber")} className={inputClass} />
-        </div>
-        <div>
-          <AppSelect label="Status" value={form.status} onChange={(v) => setForm((p) => ({ ...p, status: v ?? "" }))} options={STATUS_OPTIONS} size="md" />
-        </div>
-        <div className="md:col-span-2">
-          <AppSelect label="Type" value={form.agentType || "broker"} onChange={(v) => setForm((p) => ({ ...p, agentType: v || "broker" }))} options={AGENT_TYPE_OPTIONS} size="md" />
-          <p className="mt-1 text-[10px] text-slate-400">
-            {form.agentType === "employee"
-              ? "Commission is part of salary: no withholding tax is deducted here — it is taxed through PAYE when paid via payroll."
-              : "Withholding tax is deducted from each commission as set below (a deal can still set its own rate)."}
-          </p>
-        </div>
-        {form.agentType !== "employee" && (
-          <>
-            <div>
-              <AppSelect
-                label="Withholding tax"
-                value={form.whtMode || "default"}
-                onChange={(v) => setForm((p) => ({ ...p, whtMode: v || "default" }))}
-                options={[
-                  { value: "default", label: `Company default (${companyWhtRate}%)` },
-                  { value: "exempt", label: "Exempt (certificate)" },
-                  { value: "custom", label: "Own rate" },
-                ]}
-                size="md"
-              />
-            </div>
-            <div>
-              {form.whtMode === "custom" ? (
-                <>
-                  <label className={labelClass}>WHT rate (%)</label>
-                  <input type="number" min="0" max="30" step="0.01" value={form.whtRate} onChange={f("whtRate")} className={inputClass} />
-                </>
-              ) : form.whtMode === "exempt" ? (
-                <>
-                  <label className={labelClass}>Exemption certificate no.</label>
-                  <input value={form.whtCertificate} onChange={f("whtCertificate")} className={inputClass} placeholder="Optional" />
-                </>
-              ) : null}
-            </div>
-            <p className="md:col-span-2 -mt-2 text-[10px] text-slate-400">Changing this updates the agent's open commissions that have nothing paid out yet.</p>
-          </>
-        )}
-        <div>
-          <AppSelect label="Commission Type" value={form.commissionType} onChange={(v) => setForm((p) => ({ ...p, commissionType: v ?? "" }))} options={COMM_TYPE_FORM_OPTIONS} size="md" />
-        </div>
-        <div>
-          <label className={labelClass}>Rate {form.commissionType === "percentage" ? "(%)" : "(KES)"}</label>
-          <input type="number" value={form.commissionRate} onChange={f("commissionRate")} className={inputClass} />
-          {form.commissionType === "percentage" && (
-            <p className="mt-1 text-[10px] text-slate-400">Of the sale price — of the deposit on deposit-only projects.</p>
-          )}
-        </div>
-        <div className="md:col-span-2">
-          <AppSelect label="Link to user account" value={form.userId} onChange={(v) => setForm((p) => ({ ...p, userId: v ?? "" }))} options={userOptions} size="md" clearable placeholder="Not linked" />
-          {linkClash ? (
-            <p className="mt-1 text-[10px] font-bold text-rose-600">This login is already linked to {linkClash}. Unlink it there first — one login can belong to only one agent.</p>
-          ) : (
-            <p className="mt-1 text-[10px] text-slate-400">Optional — link this record to a user's login. Unless their role can see all sales records (Sales Manager), they then see only their own leads, buyers, offers, deals and payments.</p>
-          )}
-        </div>
-        <div className="md:col-span-2">
-          <label className={labelClass}>Notes</label>
-          <textarea rows={2} value={form.notes} onChange={f("notes")} className="w-full border border-slate-200 bg-white px-3 py-2 text-xs focus:border-[#0B3B2E] focus:outline-none" />
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 const SaleAgents = () => {
   const T              = useTerms("saleAgent", "saleAgents", "saleDeals");
   const confirm        = useConfirm();
   const queryClient    = useQueryClient();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
   const navigate       = useNavigate();
-  const [saving,    setSaving]    = useState(false);
-  const [agentModal, setAgentModal] = useState(null);   // { editingId, initial } while the form is open
   const [search,       setSearch]       = useTabState("/sale/agents:search", "");
   const debouncedSearch = useDebounce(search, 400);
   const [statusFilter, setStatusFilter] = useTabState("/sale/agents:statusFilter", "");
@@ -279,13 +131,6 @@ const SaleAgents = () => {
 
   useEffect(() => { if (error) toast.error(`Failed to load ${T.saleAgents.toLowerCase()}`); }, [error, T.saleAgents]);
 
-  const { data: saleSettings } = useQuery({
-    queryKey: ["sale-settings", biz],
-    queryFn:  () => saleApi.getSettings(),
-    enabled:  !!biz,
-    staleTime: 10 * 60_000,
-  });
-
   const agents     = useMemo(() => agentsData?.data ?? [], [agentsData]);
   const total      = agentsData?.total  ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -303,44 +148,9 @@ const SaleAgents = () => {
     queryClient.invalidateQueries({ queryKey: ["sale-dashboard"] }),
   ]), [queryClient, biz]);
 
-  const editingId = agentModal?.editingId || "";
-  const openCreate = () => {
-    const def = saleSettings?.commissionDefaults;
-    setAgentModal({ editingId: "", initial: { ...blankForm, commissionRate: def?.rate ?? 3, commissionType: def?.commissionType ?? "percentage" } });
-  };
-  const openEdit   = useCallback((row) => {
-    setAgentModal({
-      editingId: row._id,
-      initial: {
-        fullName: row.fullName || "", phone: row.phone || "", email: row.email || "",
-        idNumber: row.idNumber || "", commissionRate: row.commissionRate ?? 3,
-        commissionType: row.commissionType || "percentage", agentType: row.agentType || "broker", status: row.status || "active", notes: row.notes || "",
-        whtMode: row.whtMode || "default", whtRate: row.whtRate ?? "", whtCertificate: row.whtCertificate || "",
-        userId: row.userId || row.user?._id || "",
-      },
-    });
-  }, []);
-
-  const handleSave = async (form) => {
-    if (!form.fullName.trim()) return toast.warning("Full name is required");
-    if (Number(form.commissionRate) < 0) return toast.warning("Commission rate cannot be negative");
-    if (form.agentType !== "employee" && form.whtMode === "custom" && (form.whtRate === "" || Number(form.whtRate) < 0 || Number(form.whtRate) > 30)) {
-      return toast.warning("Enter the agent's WHT rate (0 to 30%)");
-    }
-    setSaving(true);
-    try {
-      const payload = { ...form, business: biz, commissionRate: Number(form.commissionRate) };
-      if (editingId) await saleApi.updateAgent(editingId, payload);
-      else await saleApi.createAgent(payload);
-      invalidate();
-      setAgentModal(null);
-      toast.success(`${T.saleAgent} ${editingId ? "updated" : "registered"}`);
-    } catch (err) {
-      toast.error(err?.response?.data?.message || `Failed to save ${T.saleAgent.toLowerCase()}`);
-    } finally {
-      setSaving(false);
-    }
-  };
+  // New / edit open as full pages (SaleAgentForm.jsx); Save and Cancel come back here
+  const openCreate = () => navigate("/sale/agents/new", { state: { returnTo: "/sale/agents" } });
+  const openEdit   = useCallback((row) => navigate(`/sale/agents/${row._id}/edit`, { state: { returnTo: "/sale/agents" } }), [navigate]);
 
   const handleDelete = useCallback(async (row) => {
     if (!await confirm({ title: `Remove ${T.saleAgent}`, message: `Remove ${T.saleAgent.toLowerCase()} "${row.fullName}"?`, confirmText: "Remove", isDangerous: true })) return;
@@ -354,14 +164,15 @@ const SaleAgents = () => {
   }, [confirm, invalidate, T.saleAgent]);
 
   const printAgent = useCallback((row) => {
+    const payTo = agentPayTo(row);
     const commDisplay = row.commissionType === "percentage" ? `${row.commissionRate}%` : `${fmtKES(row.commissionRate)} flat`;
     const printed = printDocument({
       company: currentCompany,
       docType: `${salesAgentLabel(T.saleAgent)} Profile`,
       docNumber: row.agentNumber || "",
       status: { label: row.status || "", tone: row.status === "active" ? "success" : "neutral" },
-      parties: [{ heading: `${T.saleAgent} details`, name: row.fullName, lines: [row.phone, row.email, row.idNumber ? `ID: ${row.idNumber}` : ""] }],
-      details: { heading: "Commission", rows: [["Rate", commDisplay], ["Type", row.commissionType || "—"], [`${T.saleAgent} code`, row.agentNumber || "—"], ["Status", row.status || "—"]] },
+      parties: [{ heading: `${T.saleAgent} details`, name: row.fullName, lines: [row.phone, row.email, row.idNumber ? `ID: ${row.idNumber}` : "", row.kraPin ? `KRA PIN: ${row.kraPin}` : ""] }],
+      details: { heading: "Commission", rows: [["Rate", commDisplay], ["Type", row.commissionType || "—"], [`${T.saleAgent} code`, row.agentNumber || "—"], ["Status", row.status || "—"], ...(payTo ? [["Pay commission to", payTo]] : [])] },
       notes: row.notes ? [{ heading: "Notes", text: row.notes }] : [],
     });
     if (!printed) toast.warn(`Allow pop-ups to print the ${T.saleAgent.toLowerCase()} profile`);
@@ -495,10 +306,6 @@ const SaleAgents = () => {
         <TransferBookModal agent={transferFor} agentOptions={agentFormOptions} saving={transferring} onTransfer={handleTransfer} onClose={() => setTransferFor(null)} />
       )}
 
-      {/* New / Edit Agent Modal */}
-      {agentModal && (
-        <AgentFormModal editingId={agentModal.editingId} initial={agentModal.initial} saving={saving} onClose={() => setAgentModal(null)} onSubmit={handleSave} companyId={biz} companyWhtRate={saleSettings?.commissionDefaults?.whtRate ?? 5} />
-      )}
     </PropertySaleShell>
   );
 };

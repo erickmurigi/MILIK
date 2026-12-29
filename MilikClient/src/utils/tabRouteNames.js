@@ -89,6 +89,7 @@ const routeNames = {
   '/accounts/petty-cash/accounts': 'Petty Cash Accounts',
   '/accounts/expenses': 'Expense Requisitions',
   '/accounts/service-providers': 'Service Providers',
+  '/accounts/service-providers/new': 'New Service Provider',
   '/accounts/trial-balance': 'Trial Balance',
   '/accounts/income-statement': 'Income Statement',
   '/accounts/profit-by-tag': 'Profit by Tag',
@@ -173,10 +174,18 @@ const routeNames = {
   '/inventory/transfers': 'Transfers',
   '/inventory/stock-movements': 'Stock Movements',
   '/inventory/adjustments': 'Stock Adjustments',
+  '/inventory/stock-takes': 'Stock Takes',
   '/inventory/valuation': 'Stock Valuation',
   '/inventory/tills': 'Tills & Registers',
+  '/inventory/etims': 'KRA eTIMS',
+  '/inventory/pos-pins': 'Till Staff',
   '/pos/terminal': 'POS Terminal',
   '/pos/sales': 'Sales History',
+  '/pos/returns': 'Returns',
+  '/inventory/suppliers/new': 'New Supplier',
+  '/inventory/products/new': 'New Product',
+  '/inventory/purchase-orders/new': 'New Purchase Order',
+  '/inventory/adjustments/new': 'New Stock Entry',
   '/pos/sessions': 'Sessions',
   '/hr/dashboard': 'Dashboard',
   '/hr/employees': 'Employees',
@@ -228,6 +237,7 @@ const routeNames = {
   '/carwash/commissions/damages': 'Staff Damages',
   '/carwash/mpesa-notifications': 'M-Pesa Notifications',
   '/inventory/low-stock': 'Low Stock',
+  '/inventory/expiring': 'Expiring Stock',
   '/inventory/setup/tax-groups': 'Tax Groups',
   '/inventory/setup/units': 'Units of Measure',
   '/inventory/setup/payment-methods': 'Payment Methods',
@@ -284,11 +294,25 @@ export const getPageTitle = (pathname) => {
   if (routeNames[pathname]) return routeNames[pathname];
 
   if (/^\/hr\/employees\/[^/]+\/edit$/.test(pathname)) return 'Edit Employee';
+  if (/^\/inventory\/suppliers\/[^/]+\/edit$/.test(pathname)) return 'Edit Supplier';
+  if (/^\/accounts\/service-providers\/[^/]+\/edit$/.test(pathname)) return 'Edit Service Provider';
+  if (/^\/inventory\/products\/[^/]+\/edit$/.test(pathname)) return 'Edit Product';
+  if (/^\/inventory\/purchase-orders\/[^/]+\/edit$/.test(pathname)) return 'Edit Purchase Order';
   if (/^\/hr\/employees\/[^/]+$/.test(pathname)) return 'Employee Profile';
   if (/^\/hr\/payroll\/[^/]+\/payslip\/[^/]+$/.test(pathname)) return 'Payslip';
   if (/^\/hr\/payroll\/[^/]+$/.test(pathname)) return 'Payroll Period';
   if (pathname === '/sale/projects/new') return 'New Project';
   if (/^\/sale\/projects\/[^/]+\/edit$/.test(pathname)) return 'Edit Project';
+  if (pathname === '/sale/listings/new') return 'New Listing';
+  if (/^\/sale\/listings\/[^/]+\/edit$/.test(pathname)) return 'Edit Listing';
+  if (pathname === '/sale/deals/new') return 'New Deal';
+  if (/^\/sale\/deals\/[^/]+\/edit$/.test(pathname)) return 'Edit Deal';
+  if (pathname === '/sale/buyers/new') return 'New Buyer';
+  if (/^\/sale\/buyers\/[^/]+\/edit$/.test(pathname)) return 'Edit Buyer';
+  if (pathname === '/sale/owners/new') return 'New Owner';
+  if (/^\/sale\/owners\/[^/]+\/edit$/.test(pathname)) return 'Edit Owner';
+  if (pathname === '/sale/agents/new') return 'New Agent';
+  if (/^\/sale\/agents\/[^/]+\/edit$/.test(pathname)) return 'Edit Agent';
   if (/^\/legal\/matters\/[^/]+\/edit$/.test(pathname)) return 'Edit Matter';
   if (/^\/legal\/matters\/[^/]+$/.test(pathname)) return 'Matter';
   if (/^\/legal\/conflicts\/[^/]+$/.test(pathname)) return 'Conflict Check';
@@ -377,6 +401,14 @@ export const resolveRouteTitle = (route, terminology) => {
   if (route === '/sale/projects/new') return `New ${t('saleProject')}`;
   if (route.startsWith('/sale/projects/') && route.endsWith('/edit')) return `Edit ${t('saleProject')}`;
   if (route.startsWith('/sale/projects/')) return `${t('saleProject')} Details`;
+  // New / edit pages for sale records: "New Buyer", "Edit Deal" in the company's own words
+  {
+    const m = /^\/sale\/(listings|deals|buyers|owners|agents)\/(?:new|[^/]+\/edit)$/.exec(route);
+    if (m) {
+      const term = { listings: 'saleListing', deals: 'saleDeal', buyers: 'saleBuyer', owners: 'saleOwner', agents: 'saleAgent' }[m[1]];
+      return `${route.endsWith('/new') ? 'New' : 'Edit'} ${t(term)}`;
+    }
+  }
   if (
     route === '/tenant/new' ||
     (route.startsWith('/tenant/') && route.endsWith('/edit'))

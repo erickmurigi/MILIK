@@ -1,7 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaArrowRight, FaClipboardList, FaFileAlt, FaFileInvoiceDollar, FaHome, FaMoneyCheckAlt, FaReceipt, FaTools } from 'react-icons/fa';
-import DashboardCard from './DashboardCard';
+import { FaClipboardList, FaFileAlt, FaFileInvoiceDollar, FaHome, FaMoneyCheckAlt, FaReceipt, FaTools } from 'react-icons/fa';
+import DashboardCard, { DashboardActionRow } from './DashboardCard';
 import { useTerms } from '../../hooks/useTerm';
 
 // Each row opens its list already filtered to exactly the records it counted (listFilters is read by useArrivalFilters).
@@ -29,22 +29,9 @@ const QuickActions = ({ summary, isLandlord }) => {
       right={<span className="text-[10px] font-bold text-[#0B3B2E]">{live} need{live === 1 ? 's' : ''} attention</span>}
     >
       <div className="divide-y divide-slate-100">
-        {items.map(({ field, label, icon: Icon, route, tabTitle, listFilters }) => {
-          const count = summary?.[field];
-          return (
-            <button
-              key={field}
-              type="button"
-              onClick={() => navigate(route, { state: { tabTitle, listFilters } })}
-              className="flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-[#F1F6F3]"
-            >
-              <Icon className="shrink-0 text-xs text-[#0B3B2E]" />
-              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700" title={label}>{label}</span>
-              <span className={`shrink-0 text-xs font-extrabold tabular-nums ${count > 0 ? 'text-[#F85A00]' : 'text-slate-400'}`}>{count ?? '…'}</span>
-              <FaArrowRight size={9} className="shrink-0 text-slate-300" />
-            </button>
-          );
-        })}
+        {items.map(({ field, label, icon, route, tabTitle, listFilters }) => (
+          <DashboardActionRow key={field} icon={icon} label={label} count={summary?.[field]} onClick={() => navigate(route, { state: { tabTitle, listFilters } })} />
+        ))}
       </div>
     </DashboardCard>
   );

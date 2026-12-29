@@ -119,7 +119,7 @@ const QuoteForm = () => {
       }
       toast.success(`${form.kind === 'proforma' ? 'Proforma' : 'Quote'} ${q.quoteNumber} ${email ? 'saved and emailed' : 'saved'}`);
       invalidateList(`client-quotes:${businessId}`);
-      navigate('/clients/quotes', { state: { tabTitle: 'Quotes' } });
+      navigate('/clients/quotes', { replace: true, state: { tabTitle: 'Quotes' } });
     } catch (e) {
       toast.error(apiError(e, 'Could not save the quote'));
     } finally {
@@ -209,7 +209,7 @@ const QuoteForm = () => {
 
         <div className="flex-shrink-0 border-t border-slate-200 bg-white px-3 py-2">
           <div className="flex items-center justify-end gap-2">
-            <button type="button" onClick={() => navigate('/clients/quotes')} className={footerBtn} disabled={busy}>Cancel</button>
+            <button type="button" onClick={() => navigate('/clients/quotes', { replace: true })} className={footerBtn} disabled={busy}>Cancel</button>
             {!id && <button type="button" onClick={() => { setForm(emptyForm(params.get('clientId') || '')); setLines([blankLine(defaultTaxCodeKey, 'quote')]); }} className={footerBtn} disabled={busy}>Reset</button>}
             {id && <button type="button" onClick={print} className={footerBtn} disabled={busy}>Print</button>}
             {convertible && canCreate && !original.convertedInvoice && <button type="button" onClick={() => setModal('invoice')} className={footerDark} disabled={busy}>To invoice</button>}

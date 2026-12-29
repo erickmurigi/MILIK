@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import InvProduct from "../models/InvProduct.js";
 import InvStockEntry from "../models/InvStockEntry.js";
 import InvLocation from "../models/InvLocation.js";
+import InvSupplier from "../models/InvSupplier.js";
 import { createError } from "../../../utils/error.js";
 import {
   resolveActiveBusinessId,
@@ -11,6 +12,29 @@ import {
 import { getMultiLocationBalances, getProductTotals, runInvTransaction, ensureBusinessSeeded } from "../services/stockLedger.js";
 import { postCostRevaluationLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 import { andInto, productSearchFilter } from "../services/inventorySearch.js";
+
+
+// The selling/buying extras shared by create and update. Only keys present in the body are returned.
+const productExtras = async (business, b) => {
+  const out = {};
+  if (b.brand !== undefined) out.brand = String(b.brand || "").trim();
+  if (b.supplierCode !== undefined) out.supplierCode = String(b.supplierCode || "").trim();
+  for (const k of ["reorderQty", "minPrice"]) {
+    if (b[k] === undefined) continue;
+    const n = Number(b[k] || 0);
+    if (!Number.isFinite(n) || n < 0) throw createError(400, k === "minPrice" ? "Lowest price cannot be negative" : "Reorder quantity cannot be negative");
+    out[k] = n;
+  }
+  if (b.allowDiscount !== undefined) out.allowDiscount = parseBoolean(b.allowDiscount, true);
+  if (b.sellOnPos !== undefined) out.sellOnPos = parseBoolean(b.sellOnPos, true);
+  if (b.preferredSupplier !== undefined) {
+    const id = b.preferredSupplier ? String(b.preferredSupplier) : "";
+    if (id && !mongoose.Types.ObjectId.isValid(id)) throw createError(400, "Invalid supplier");
+    if (id && !(await InvSupplier.exists({ _id: id, business }))) throw createError(404, "Supplier not found");
+    out.preferredSupplier = id || null;
+  }
+  return out;
+};
 
 export const listProducts = async (req, res, next) => {
   try {
@@ -23,6 +47,8 @@ export const listProducts = async (req, res, next) => {
       filter.category = String(req.query.category);
     }
     if (req.query.trackStock !== undefined) filter.trackStock = parseBoolean(req.query.trackStock);
+    if (req.query.pos === "1") filter.sellOnPos = { $ne: false }; // the till only offers what it sells
+    if (req.query.supplier && mongoose.Types.ObjectId.isValid(String(req.query.supplier))) filter.preferredSupplier = String(req.query.supplier);
     if (req.query.vatRate !== undefined && req.query.vatRate !== "" && [0, 8, 16].includes(Number(req.query.vatRate))) {
       filter.vatRate = Number(req.query.vatRate);
     }
@@ -101,6 +127,7 @@ export const getProduct = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const product = await InvProduct.findOne({ _id: req.params.id, business })
       .populate("category", "name")
+      .populate("preferredSupplier", "name")
       .lean();
     if (!product) throw createError(404, "Product not found");
 
@@ -129,7 +156,7 @@ export const createProduct = async (req, res, next) => {
     const {
       name, sku, barcode, category, unitOfMeasure,
       costPrice, sellingPrice, vatRate, trackStock, serialized, reorderLevel,
-      description, imageUrl,
+      description, imageUrl, trackBatches,
     } = req.body;
 
     if (!name?.trim()) throw createError(400, "Product name is required");
@@ -141,6 +168,7 @@ export const createProduct = async (req, res, next) => {
     const parsedVat = Number(vatRate || 0);
     if (![0, 8, 16].includes(parsedVat)) throw createError(400, "VAT rate must be 0, 8, or 16");
     if (Number(reorderLevel || 0) < 0) throw createError(400, "Reorder level cannot be negative");
+    const extras = await productExtras(business, req.body);
 
     const product = await InvProduct.create({
       business,
@@ -151,12 +179,15 @@ export const createProduct = async (req, res, next) => {
       unitOfMeasure: unitOfMeasure ? String(unitOfMeasure).trim() : "pcs",
       costPrice: Number(costPrice || 0),
       sellingPrice: Number(sellingPrice),
-      vatRate: parsedVat,
+      vatRate: parsedVat, vatType: parsedVat > 0 ? "standard" : req.body.vatType === "zero_rated" ? "zero_rated" : "exempt", // 0%: zero-rated or exempt (KRA eTIMS tax C / A)
       trackStock: parseBoolean(trackStock, true),
       serialized: parseBoolean(serialized, false),
+      // batch numbers + expiry dates only mean something for stock-tracked products
+      trackBatches: parseBoolean(trackStock, true) && parseBoolean(trackBatches, false),
       reorderLevel: Number(reorderLevel || 0),
       description: description ? String(description).trim() : "",
       imageUrl: imageUrl ? String(imageUrl).trim() : "",
+      ...extras,
     });
 
     res.status(201).json({ success: true, data: product });
@@ -196,7 +227,7 @@ export const updateProduct = async (req, res, next) => {
     if (b.vatRate !== undefined) {
       const vat = Number(b.vatRate);
       if (![0, 8, 16].includes(vat)) throw createError(400, "VAT rate must be 0, 8, or 16");
-      product.vatRate = vat;
+      product.vatRate = vat; product.vatType = vat > 0 ? "standard" : b.vatType === "zero_rated" ? "zero_rated" : "exempt";
     }
     if (b.reorderLevel !== undefined) {
       if (isNaN(Number(b.reorderLevel)) || Number(b.reorderLevel) < 0) throw createError(400, "Reorder level cannot be negative");
@@ -210,7 +241,11 @@ export const updateProduct = async (req, res, next) => {
       product.trackStock = Boolean(b.trackStock);
     }
     if (b.serialized !== undefined) product.serialized = Boolean(b.serialized);
+    // Turning batches on keeps existing stock: it becomes "Unbatched" at its first move (stockBatches.js).
+    if (b.trackBatches !== undefined) product.trackBatches = Boolean(b.trackBatches);
+    if (!product.trackStock) product.trackBatches = false;
     if (b.active !== undefined) product.active = Boolean(b.active);
+    product.set(await productExtras(business, b));
     if (b.category !== undefined) {
       product.category = b.category && mongoose.Types.ObjectId.isValid(String(b.category))
         ? String(b.category)
@@ -359,6 +394,7 @@ export const lookupProduct = async (req, res, next) => {
     const product = await InvProduct.findOne({
       business,
       active: true,
+      ...(req.query.pos === "1" ? { sellOnPos: { $ne: false } } : {}),
       $or: [{ barcode: q }, { sku: q.toUpperCase() }],
     })
       .populate("category", "name")

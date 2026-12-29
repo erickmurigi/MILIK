@@ -13,6 +13,7 @@ import { inventoryApi, normalizeList } from "../../services/inventoryApi";
 import { Pill, cell, cellLast, actionBtn } from "./invUi";
 import { activeBusinessId, fmtAmt, fmtQty } from "./invHelpers";
 import { printInvList } from "./invPrint";
+import { suggestQty } from "./invStockPickers";
 
 const NS = "/inventory/low-stock";
 const COLUMNS = [
@@ -25,8 +26,6 @@ const COLUMNS = [
   { label: "Status", width: "8%" },
 ];
 
-// Suggested order: enough to bring stock up to twice the reorder level (a simple, explainable rule).
-const suggestQty = (i) => Math.max(Math.ceil(i.reorderLevel * 2 - i.balance), Math.ceil(i.deficit || 0), 1);
 
 const InvLowStock = () => {
   const navigate = useNavigate();
@@ -57,8 +56,15 @@ const InvLowStock = () => {
   const toggleAll = () => setSelected(() => (allChecked ? new Set() : new Set(rows.map((r) => r._id))));
 
   const orderItems = useCallback((items) => {
-    navigate("/inventory/purchase-orders", {
-      state: { newPoLines: items.map((i) => ({ product: i.product._id, name: i.product.name, qty: suggestQty(i), unitCost: Number(i.product.costPrice || 0) })) },
+    navigate("/inventory/purchase-orders/new", {
+      state: {
+        newPoLines: items.map((i) => ({ product: i.product._id, name: i.product.name, qty: suggestQty(i), unitCost: Number(i.product.costPrice || 0) })),
+        // every item from the same preferred supplier: the order is already addressed to them
+        newPoSupplier: (() => {
+          const ids = [...new Set(items.map((i) => String(i.product?.preferredSupplier?._id || "")))];
+          return ids.length === 1 && ids[0] ? ids[0] : "";
+        })(),
+      },
     });
   }, [navigate]);
 
@@ -69,6 +75,7 @@ const InvLowStock = () => {
         <td className={`${cell} truncate normal-case`}>
           <span className="font-semibold text-slate-900">{i.product?.name}</span>
           {i.product?.sku && <span className="ml-1.5 text-slate-500">· {i.product.sku}</span>}
+          {i.product?.preferredSupplier?.name && <span className="ml-1.5 text-slate-500">· from {i.product.preferredSupplier.name}</span>}
         </td>
         <td className={`${cell} truncate normal-case text-slate-700`}>{i.product?.category?.name || "-"}</td>
         <td className={`${cell} text-right font-semibold tabular-nums ${out ? "text-red-600" : "text-slate-900"}`}>{fmtQty(i.balance)}<span className="ml-1 font-normal normal-case text-slate-500">{i.product?.unitOfMeasure}</span></td>

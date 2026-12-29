@@ -12,6 +12,15 @@ const saleBuyerSchema = new mongoose.Schema(
     phone: { type: String, trim: true, set: normalizePhoneForStorage, default: "" },
     email: { type: String, trim: true, lowercase: true, default: "" },
     address: { type: String, trim: true, default: "" },
+    // KRA PIN (blank when the person has none, e.g. a foreign buyer). Printed on agreements / statements.
+    kraPin: { type: String, trim: true, uppercase: true, default: "", validate: { validator: (v) => !v || /^[A-Z]\d{9}[A-Z]$/.test(v), message: "KRA PIN must be a letter, 9 digits and a letter (e.g. A012345678X)" } },
+    // Who to contact if the buyer can't be reached (standard on property purchase forms). Shown on the buyer
+    // profile and printed on the buyer profile sheet.
+    nextOfKin: {
+      name: { type: String, trim: true, default: "" },
+      relationship: { type: String, trim: true, default: "" },
+      phone: { type: String, trim: true, set: normalizePhoneForStorage, default: "" },
+    },
     nationality: { type: String, trim: true, default: "Kenyan" },
     // Free-form: lead sources are admin-configurable in Sale Settings and carry over on conversion
     source: { type: String, trim: true, default: "walk_in" },

@@ -84,4 +84,25 @@ describe("createDealFromOffer", () => {
     expect(res.payload.paymentPlan).toBe("cash");
     expect(res.payload.expectedClosingDate).toBeNull();
   });
+
+  it("a custom commission release schedule on the convert form is kept, same as on a direct deal", async () => {
+    const { business, call, offer } = await setup();
+    const res = await call(createDealFromOffer, {
+      params: { offerId: String(offer._id) },
+      body: { agreedPrice: 1_000_000, brokerCommissionTiersOverride: [{ thresholdPct: 30, releasePct: 50 }, { thresholdPct: 100, releasePct: 100 }] },
+    });
+    expect(res.statusCode).toBe(201);
+    const commission = await SaleCommission.findOne({ business, deal: res.payload._id }).lean();
+    expect(commission.releaseSchedule).toEqual([{ thresholdPct: 30, releasePct: 50 }, { thresholdPct: 100, releasePct: 100 }]);
+    expect(commission.releaseScheduleOverridden).toBe(true);
+  });
+
+  it("rejects a malformed release schedule before anything is written", async () => {
+    const { business, call, offer } = await setup();
+    await expect(call(createDealFromOffer, {
+      params: { offerId: String(offer._id) },
+      body: { agreedPrice: 1_000_000, brokerCommissionTiersOverride: [{ thresholdPct: 50, releasePct: 50 }, { thresholdPct: 20, releasePct: 100 }] },
+    })).rejects.toThrow(/tiers/i);
+    expect(await SaleCommission.countDocuments({ business })).toBe(0);
+  });
 });

@@ -7,7 +7,6 @@ import { toast } from "react-toastify";
 import PropertySaleShell from "./PropertySaleShell";
 import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
-import SaleListingFormModal from "./SaleListingFormModal";
 import SaleListingAgent from "./SaleListingAgent";
 import SaleListingAdvocate from "./SaleListingAdvocate";
 import { listingAdvocateText } from "../../utils/saleAdvocate";
@@ -22,7 +21,7 @@ import AppSelect from "../../components/common/AppSelect";
 import StatusBadge from "../../components/common/StatusBadge";
 import MilikTable from "../../components/common/MilikTable";
 import { saleApi, fmtKES } from "../../services/propertySaleApi";
-import { customFieldRows, listingFormFromRow, typeDefOf } from "../../utils/saleListingForm";
+import { customFieldRows, typeDefOf } from "../../utils/saleListingForm";
 import useDebounce from "../../hooks/useDebounce";
 import { useTerms } from "../../hooks/useTerm";
 import { useTabState } from "../../hooks/useTabState";
@@ -117,7 +116,6 @@ const SaleUnits = () => {
   const [page,        setPage]        = useTabState("/sale/units:page", 1);
   const [pageSize,    setPageSize]    = useTabState("/sale/units:pageSize", PAGE_SIZE);
   const [selected,    setSelected]    = useTabState("/sale/units:selected", null);
-  const [unitModal,   setUnitModal]   = useState(null); // { editingId, initial, project } while the edit modal is open
   const [statusBusy,  setStatusBusy]  = useState({});   // { [unitId]: true } while a Reserve/Release call is in flight
   const statusInFlight = useRef(new Set());
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -156,7 +154,7 @@ const SaleUnits = () => {
     staleTime: 5 * 60_000,
   });
 
-  const { propertyTypeOptions, propertyTypeDefs, agentFormOptions, agentFilterOptions, advocateFormOptions, saleSettings } = useSaleFormOptions(biz);
+  const { propertyTypeDefs, agentFilterOptions, saleSettings } = useSaleFormOptions(biz);
   const usesAdvocates = !!saleSettings?.useAdvocates;
   const UNIT_TABLE_COLS = useMemo(() => unitTableCols(T, usesAdvocates), [T, usesAdvocates]);
   const renderRow = useCallback((row) => renderUnitRow(row, usesAdvocates), [usesAdvocates]);
@@ -187,9 +185,10 @@ const SaleUnits = () => {
     queryClient.invalidateQueries({ queryKey: ["sale-dashboard"] }),
   ]), [queryClient, biz]);
 
+  // Edit opens the full page (SaleListingForm.jsx), which comes back here on Save or Cancel
   const openEdit = useCallback((row) => {
-    setUnitModal({ editingId: row._id, initial: listingFormFromRow(row), project: row.project || null });
-  }, []);
+    navigate(`/sale/listings/${row._id}/edit`, { state: { returnTo: "/sale/units" } });
+  }, [navigate]);
 
   const handleStatusChange = useCallback(async (row, status) => {
     if (statusInFlight.current.has(row._id)) return;
@@ -514,20 +513,6 @@ const SaleUnits = () => {
         )}
       </div>
 
-      {unitModal && (
-        <SaleListingFormModal
-          project={unitModal.project}
-          initialEditingId={unitModal.editingId}
-          initialForm={unitModal.initial}
-          listings={units}
-          biz={biz}
-          propertyTypeOptions={propertyTypeOptions}
-          agentFormOptions={agentFormOptions}
-          advocateFormOptions={advocateFormOptions}
-          invalidate={invalidate}
-          onClose={() => setUnitModal(null)}
-        />
-      )}
     </PropertySaleShell>
   );
 };

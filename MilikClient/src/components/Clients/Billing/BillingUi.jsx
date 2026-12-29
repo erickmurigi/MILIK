@@ -54,13 +54,8 @@ export const Chip = ({ children, title, onClick, active }) => (
   </span>
 );
 
-/** SMS / Email "sent" badges beside a record number. */
-export const SentTags = ({ smsAt, emailAt }) => (
-  <>
-    {emailAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`Sent ${new Date(emailAt).toLocaleDateString('en-GB')}`}>EMAIL</span>}
-    {smsAt && <span className="ml-1.5 border border-slate-300 px-1 text-[9px] font-bold uppercase text-slate-500" title={`SMS sent ${new Date(smsAt).toLocaleDateString('en-GB')}`}>SMS</span>}
-  </>
-);
+/** SMS/Email "sent" badges beside a record number — the shared one. */
+export { default as SentTags } from "../../common/SentTags";
 
 export const TabStrip = ({ tabs, active, onChange, right }) => (
   <div className="flex flex-none items-center gap-0.5 overflow-x-auto border-b border-slate-200 bg-white px-2 py-1">

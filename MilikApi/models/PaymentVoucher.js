@@ -173,6 +173,8 @@ PaymentVoucherSchema.index({ business: 1, property: 1, createdAt: -1 });
 PaymentVoucherSchema.index({ landlord: 1 });
 PaymentVoucherSchema.index({ business: 1, tenant: 1, category: 1, status: 1 }, { partialFilterExpression: { tenant: { $type: "objectId" } } });
 PaymentVoucherSchema.index({ business: 1, saleOwner: 1, status: 1 });
+// a provider's open vouchers / last payment (service provider page) and the delete guard
+PaymentVoucherSchema.index({ business: 1, serviceProvider: 1, status: 1 }, { partialFilterExpression: { serviceProvider: { $type: "objectId" } } });
 PaymentVoucherSchema.index({ liabilityAccount: 1 });
 PaymentVoucherSchema.index({ business: 1, sourceRequisition: 1 });
 PaymentVoucherSchema.index({ business: 1, status: 1, whtAmount: 1, paidDate: -1 });

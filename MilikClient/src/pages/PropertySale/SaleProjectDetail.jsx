@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -18,8 +18,6 @@ import { saleApi, fmtKES } from "../../services/propertySaleApi";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTerms } from "../../hooks/useTerm";
 import { useTabState } from "../../hooks/useTabState";
-import { blankListingForm, listingFormFromRow } from "../../utils/saleListingForm";
-import SaleListingFormModal from "./SaleListingFormModal";
 import SaleGenerateUnitsModal from "./SaleGenerateUnitsModal";
 import SaleBulkPriceModal from "./SaleBulkPriceModal";
 import TargetBar from "./TargetBar";
@@ -80,7 +78,6 @@ const SaleProjectDetail = () => {
   const navigate = useNavigate();
   const T = useTerms(...TERM_KEYS);
   const confirm = useConfirm();
-  const queryClient = useQueryClient();
   const biz = useSelector((s) => s.company?.currentCompany?._id);
   const invalidate = useProjectInvalidate(biz, id);
   const { propertyTypeOptions, agentFormOptions, saleSettings } = useSaleFormOptions(biz);
@@ -98,7 +95,6 @@ const SaleProjectDetail = () => {
   const [search, setSearch] = useTabState(`${tabKey}:search`, "");
   const [selectedId, setSelectedId] = useTabState(`${tabKey}:selectedId`, null);
   const [modal, setModal] = useState(null); // "project" | "generate" | "bulk" | "assign"
-  const [unitModal, setUnitModal] = useState(null); // { editingId, initial } while the create/edit unit modal is open
   const [busy, setBusy] = useState(false);
 
   const { data: project, isLoading, isError, error, isFetching } = useQuery({
@@ -117,16 +113,6 @@ const SaleProjectDetail = () => {
     retry: (count, err) => err?.response?.status !== 404 && count < 1,
   });
   const units = useMemo(() => unitsData?.data ?? [], [unitsData?.data]);
-
-  // Full record of the unit being edited: the list omits fields (notes, title deed no., photos) the form needs
-  const editingId = unitModal?.editingId;
-  const { data: editRow } = useQuery({
-    queryKey: ["sale-listings", biz, "one", editingId],
-    queryFn: () => saleApi.getListing(editingId),
-    enabled: !!biz && !!editingId,
-    staleTime: 30_000,
-  });
-  const formListings = useMemo(() => (editRow ? [editRow] : units), [editRow, units]);
 
   const blockOptions = useMemo(() => [...new Set(units.map((u) => u.block).filter(Boolean))].map((b) => ({ value: b, label: b })), [units]);
 
@@ -147,7 +133,6 @@ const SaleProjectDetail = () => {
 
   const archived = project?.status === "archived";
   // assignedAgent lets the unit form show "Inherited: <agent>" as its placeholder
-  const projectRef = useMemo(() => (project ? { _id: project._id, name: project.name, assignedAgent: project.assignedAgent || null } : null), [project]);
 
   const handleUploadPhotos = async (files) => {
     setPhotoBusy(true);
@@ -213,24 +198,12 @@ const SaleProjectDetail = () => {
     }
   };
 
-  const openNewUnit = () => {
-    setUnitModal({
-      editingId: "",
-      initial: {
-        ...blankListingForm(propertyTypeOptions[0]?.value ?? "plot"),
-        location: project.location || "", town: project.town || "", county: project.county || "", country: project.country || "Kenya",
-      },
-    });
-  };
-
-  const openEditUnit = useCallback(async (unit) => {
-    try {
-      const full = await queryClient.fetchQuery({ queryKey: ["sale-listings", biz, "one", unit._id], queryFn: () => saleApi.getListing(unit._id), staleTime: 0 });
-      setUnitModal({ editingId: unit._id, initial: listingFormFromRow(full) });
-    } catch (err) {
-      toast.error(errorMessage(err, `Could not load this ${T.saleUnit.toLowerCase()}`));
-    }
-  }, [queryClient, biz, T.saleUnit]);
+  // Add / edit a unit on its own full page (SaleListingForm.jsx), which comes back here on Save or Cancel.
+  // The new unit's location is prefilled from this project there.
+  const openNewUnit = () => navigate("/sale/listings/new", { state: { projectId: id, returnTo: `/sale/projects/${id}` } });
+  const openEditUnit = useCallback((unit) => {
+    navigate(`/sale/listings/${unit._id}/edit`, { state: { returnTo: `/sale/projects/${id}` } });
+  }, [navigate, id]);
 
   const handleDetach = useCallback(async (unit) => {
     if (!await confirm({
@@ -473,19 +446,6 @@ const SaleProjectDetail = () => {
       )}
       {modal === "bulk" && <SaleBulkPriceModal project={project} units={units} onDone={invalidate} onClose={closeModal} />}
       {modal === "assign" && <SaleAssignListingsModal project={project} biz={biz} onDone={invalidate} onClose={closeModal} />}
-      {unitModal && (
-        <SaleListingFormModal
-          project={projectRef}
-          initialEditingId={unitModal.editingId}
-          initialForm={unitModal.initial}
-          listings={formListings}
-          biz={biz}
-          propertyTypeOptions={propertyTypeOptions}
-          agentFormOptions={agentFormOptions}
-          invalidate={invalidate}
-          onClose={() => setUnitModal(null)}
-        />
-      )}
     </PropertySaleShell>
   );
 };

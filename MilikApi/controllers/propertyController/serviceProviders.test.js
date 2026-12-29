@@ -14,6 +14,8 @@ import {
   updateServiceProvider,
   getServiceProviders,
   deleteServiceProvider,
+  getServiceProvider,
+  computeVendorApAgingRows,
 } from "./serviceProviders.js";
 import { callController } from "../../test/callController.js";
 import { createTestCompany, createTestUser, createTestProperty, createTestChartOfAccounts } from "../../test/factories.js";
@@ -21,6 +23,7 @@ import ServiceProvider from "../../models/ServiceProvider.js";
 import ExpenseRequisition from "../../models/ExpenseRequisition.js";
 import FinancialLedgerEntry from "../../models/FinancialLedgerEntry.js";
 import ChartOfAccount from "../../models/ChartOfAccount.js";
+import PaymentVoucher from "../../models/PaymentVoucher.js";
 
 const setup = async () => {
   const company = await createTestCompany();
@@ -210,5 +213,114 @@ describe("service providers — duplicate vendor detection", () => {
       body: { notes: "updated notes" },
     });
     expect(updated.payload.duplicateWarnings).toEqual([]);
+  });
+});
+
+describe("service providers — address, credit days and KRA PIN", () => {
+  it("saves the address and credit days, clamping credit days to 0-365", async () => {
+    const ctx = await setup();
+    const created = await callController(createServiceProvider, {
+      user: ctx.user,
+      body: { name: "Termed Vendor", address: "  Mombasa Rd, Nairobi  ", paymentTermsDays: "30" },
+    });
+    expect(created.payload.address).toBe("Mombasa Rd, Nairobi");
+    expect(created.payload.paymentTermsDays).toBe(30);
+
+    const updated = await callController(updateServiceProvider, {
+      user: ctx.user,
+      params: { id: String(created.payload._id) },
+      body: { paymentTermsDays: 900 },
+    });
+    expect(updated.payload.paymentTermsDays).toBe(365);
+
+    const cleared = await callController(updateServiceProvider, {
+      user: ctx.user,
+      params: { id: String(created.payload._id) },
+      body: { paymentTermsDays: "abc" },
+    });
+    expect(cleared.payload.paymentTermsDays).toBe(0);
+  });
+
+  it("upper-cases a KRA PIN and refuses a badly formed one", async () => {
+    const ctx = await setup();
+    const created = await callController(createServiceProvider, { user: ctx.user, body: { name: "Pin Vendor", kraPin: "p051234567b" } });
+    expect(created.payload.kraPin).toBe("P051234567B");
+
+    await expect(
+      callController(createServiceProvider, { user: ctx.user, body: { name: "Bad Pin", kraPin: "12345" } })
+    ).rejects.toThrow(/KRA PIN/);
+    await expect(
+      callController(updateServiceProvider, { user: ctx.user, params: { id: String(created.payload._id) }, body: { kraPin: "XYZ" } })
+    ).rejects.toThrow(/KRA PIN/);
+  });
+
+  it("still saves an older record whose odd PIN is sent back unchanged", async () => {
+    const ctx = await setup();
+    const provider = await ServiceProvider.create({ business: ctx.company._id, providerCode: "SP0030", name: "Legacy Vendor", kraPin: "N/A" });
+    const updated = await callController(updateServiceProvider, {
+      user: ctx.user,
+      params: { id: String(provider._id) },
+      body: { kraPin: "N/A", notes: "kept" },
+    });
+    expect(updated.payload.notes).toBe("kept");
+    expect(updated.payload.kraPin).toBe("N/A");
+  });
+});
+
+describe("service providers — edit page summary", () => {
+  const voucher = (ctx, provider, extra) => PaymentVoucher.create({
+    business: ctx.company._id,
+    category: "company_operational",
+    serviceProvider: provider._id,
+    dueDate: new Date(),
+    ...extra,
+  });
+
+  it("returns the provider with what we owe, open vouchers and the last payment net of WHT", async () => {
+    const ctx = await setup();
+    const provider = await ServiceProvider.create({ business: ctx.company._id, providerCode: "SP0040", name: "Summary Vendor" });
+    const other = await ServiceProvider.create({ business: ctx.company._id, providerCode: "SP0041", name: "Other Vendor" });
+    await ledgerEntry(ctx, provider, { credit: 9000, postingRole: "ap_invoice_liability" });
+    await ledgerEntry(ctx, provider, { debit: 4000, postingRole: "liability_settlement" });
+    await voucher(ctx, provider, { voucherNo: "PV0001", amount: 1000, status: "draft" });
+    await voucher(ctx, provider, { voucherNo: "PV0002", amount: 2500, status: "approved" });
+    await voucher(ctx, provider, { voucherNo: "PV0003", amount: 3000, status: "paid", paidDate: new Date("2026-01-10") });
+    await voucher(ctx, provider, { voucherNo: "PV0004", amount: 4000, whtAmount: 200, whtNetAmount: 3800, status: "paid", paidDate: new Date("2026-02-10") });
+    await voucher(ctx, provider, { voucherNo: "PV0005", amount: 7000, status: "reversed" });
+    await voucher(ctx, other, { voucherNo: "PV0006", amount: 9999, status: "draft" });
+
+    const res = await callController(getServiceProvider, { user: ctx.user, params: { id: String(provider._id) } });
+    expect(res.payload.data.name).toBe("Summary Vendor");
+    expect(res.payload.summary.owed).toBe(5000);
+    expect(res.payload.summary.openVouchers).toEqual({ count: 2, amount: 3500 });
+    expect(res.payload.summary.lastPayment).toMatchObject({ voucherNo: "PV0004", amount: 3800 });
+  });
+
+  it("does not return another company's provider", async () => {
+    const ctx = await setup();
+    const otherCompany = await createTestCompany();
+    const foreign = await ServiceProvider.create({ business: otherCompany._id, providerCode: "SP0042", name: "Foreign Vendor" });
+    await expect(
+      callController(getServiceProvider, { user: ctx.user, params: { id: String(foreign._id) } })
+    ).rejects.toThrow(/not found/i);
+  });
+});
+
+describe("service providers — credit days in AP aging", () => {
+  it("ages a bill from its posting date plus the provider's credit days", async () => {
+    const ctx = await setup();
+    const termed = await ServiceProvider.create({ business: ctx.company._id, providerCode: "SP0050", name: "Thirty Days Ltd", paymentTermsDays: 30 });
+    const cash = await ServiceProvider.create({ business: ctx.company._id, providerCode: "SP0051", name: "Cash Vendor" });
+    const posted = new Date(Date.now() - 45 * 86_400_000);
+    await ledgerEntry(ctx, termed, { credit: 1000, postingRole: "ap_invoice_liability", extra: { transactionDate: posted } });
+    await ledgerEntry(ctx, cash, { credit: 1000, postingRole: "ap_invoice_liability", extra: { transactionDate: posted } });
+
+    const { rows } = await computeVendorApAgingRows(ctx.company._id);
+    const termedRow = rows.find((r) => String(r.serviceProviderId) === String(termed._id));
+    const cashRow = rows.find((r) => String(r.serviceProviderId) === String(cash._id));
+    expect(termedRow.bucket).toBe("d1_30");
+    expect(termedRow.daysOverdue).toBeGreaterThanOrEqual(14);
+    expect(termedRow.daysOverdue).toBeLessThanOrEqual(16);
+    expect(cashRow.bucket).toBe("d31_60");
   });
 });

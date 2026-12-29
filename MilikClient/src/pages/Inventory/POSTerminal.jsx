@@ -5,19 +5,31 @@ import { useSelector } from "react-redux";
 import { selectCurrentCompany } from "../../redux/selectors";
 import { toast } from "react-toastify";
 import { printReceipt } from "../../utils/posReceipt";
-import { printTabularList } from "../../utils/printKit";
+import { printSessionReport } from "./invPrint";
 import { priceLine, priceSale } from "./posPricing";
 import {
   FaBarcode, FaCheck, FaMinus, FaPlus, FaSearch,
   FaTimes, FaTrash, FaCashRegister, FaPrint, FaChevronDown, FaChevronUp,
   FaPause, FaPlay, FaArrowDown, FaArrowUp, FaListAlt, FaPowerOff, FaChartBar,
+  FaExpand, FaCompress, FaUndoAlt, FaSms, FaLock,
 } from "react-icons/fa";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
-import { inventoryApi, formatMoney } from "../../services/inventoryApi";
+import { inventoryApi, approvalNeeded, cashierPinExpired } from "../../services/inventoryApi";
+import CashierLock from "../../components/pos/CashierLock";
+import useCashierPin from "../../components/pos/useCashierPin";
+import useManagerApproval from "../../components/pos/useManagerApproval";
 import { fmtDateTime } from "../../utils/dates";
 import AppSelect from "../../components/common/AppSelect";
 import MilikLoader from "../../components/common/MilikLoader";
 import CurrencyInput from "../../components/common/CurrencyInput";
+import ReturnModal, { FindSaleModal } from "./ReturnModal";
+import CashCount from "./CashCount";
+import ProductImportModal from "./ProductImportModal";
+import { cashCountRows, cashCountTotal } from "./cashCountMath";
+import { fmtAmt } from "./invHelpers";
+
+/* Money on the till always reads "KES 1,250.00". */
+const kes = (v) => `KES ${fmtAmt(v)}`;
 
 const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
 
@@ -42,19 +54,39 @@ const readLiveCart = (companyId) => {
 };
 const emptyPayment = () => [{ method: "cash", amount: "" }];
 
+/* This device's till: a shop PC or tablet opens straight on the till it was set up for, in the
+   screen mode it was left in (kept per company in localStorage, unlike the cart which is per tab). */
+const deviceKey   = (companyId) => `milik:pos:device:${companyId || "-"}`;
+const readDevice  = (companyId) => { try { return JSON.parse(localStorage.getItem(deviceKey(companyId)) || "null") || {}; } catch { return {}; } };
+const writeDevice = (companyId, patch) => { try { localStorage.setItem(deviceKey(companyId), JSON.stringify({ ...readDevice(companyId), ...patch })); } catch { /* storage blocked */ } };
+
+/* Full-screen till: no sidebar or top bar — just selling. */
+const PosShell = ({ full, children }) => (full
+  ? <div className="fixed inset-0 z-[120] flex flex-col overflow-hidden bg-[#F4F7F5]">{children}</div>
+  : <DashboardLayout lockContentScroll>{children}</DashboardLayout>);
+
+/* Quick tender buttons: the exact amount, then the next round figures a customer is likely to hand over. */
+const quickCash = (total) => {
+  const t = Number(total || 0);
+  if (!(t > 0)) return [];
+  const up = (step) => Math.ceil(t / step) * step;
+  const out = [up(50), up(100), up(500), up(1000), ...[500, 1000, 2000, 5000].filter((n) => n > t)];
+  return [...new Set(out.filter((n) => n > t))].sort((a, b) => a - b).slice(0, 4);
+};
+
 /* ─── Sub-components ─────────────────────────────────────────────── */
 
 const ProductSearchRow = React.memo(({ product, onAdd }) => (
   <button
     onClick={() => onAdd(product)}
-    className="flex w-full items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 text-left hover:bg-emerald-50 transition-colors"
+    className="flex w-full items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 text-left transition-colors hover:bg-emerald-50"
   >
     <div>
       <div className="text-xs font-bold text-slate-800">{product.name}</div>
       <div className="text-[10px] text-slate-500">{product.sku || ""} · {product.unitOfMeasure || "Unit"}</div>
     </div>
     <div className="text-right shrink-0">
-      <div className="text-xs font-extrabold text-[#0B3B2E]">{formatMoney(product.sellingPrice)}</div>
+      <div className="text-xs font-extrabold text-[#0B3B2E]">{kes(product.sellingPrice)}</div>
     </div>
   </button>
 ));
@@ -70,18 +102,18 @@ const ProductCard = React.memo(({ product, onAdd }) => {
       type="button"
       onClick={() => onAdd(product)}
       disabled={isOut}
-      className={`flex flex-col gap-1 border p-2 text-left transition-colors active:scale-95 ${
+      className={`flex min-h-[86px] flex-col gap-1 border p-2.5 text-left transition-colors active:scale-95 ${
         isOut
           ? "border-red-200 bg-red-50 opacity-60 cursor-not-allowed"
           : "border-slate-200 bg-white hover:border-[#0B3B2E] hover:bg-[#EDF5F1]"
       }`}
     >
-      <div className="text-[11px] font-bold text-slate-800 leading-tight line-clamp-2">{product.name}</div>
-      {product.sku && <div className="text-[9px] text-slate-400 font-mono">{product.sku}</div>}
+      <div className="text-xs font-bold leading-tight text-slate-800 line-clamp-2">{product.name}</div>
+      {product.sku && <div className="font-mono text-[10px] text-slate-400">{product.sku}</div>}
       <div className="mt-auto flex items-end justify-between gap-1">
-        <span className="text-xs font-extrabold text-[#0B3B2E]">{formatMoney(product.sellingPrice)}</span>
+        <span className="text-sm font-extrabold tabular-nums text-[#0B3B2E]">{kes(product.sellingPrice)}</span>
         {product.trackStock && qty !== null && (
-          <span className={`text-[9px] font-bold ${stockColor}`}>
+          <span className={`text-[10px] font-bold ${stockColor}`}>
             {isOut ? "Out of stock" : `${qty} ${product.unitOfMeasure || ""}`}
           </span>
         )}
@@ -93,37 +125,37 @@ const ProductCard = React.memo(({ product, onAdd }) => {
 const CartLine = React.memo(({ line, pricesIncludeVat, onQtyChange, onRemove, onDiscountChange }) => {
   const { lineTotal } = priceLine(line, { pricesIncludeVat });
   return (
-    <div className="flex items-center gap-2 border-b border-slate-100 px-2 py-1.5">
+    <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
       <div className="flex-1 min-w-0">
         <div className="text-xs font-bold text-slate-800 truncate">{line.productName}</div>
         <div className="flex items-center gap-2 mt-0.5">
-          <span className="text-[10px] text-slate-500">@ {formatMoney(line.unitPrice)}</span>
+          <span className="text-[10px] text-slate-500">@ {kes(line.unitPrice)}</span>
           <input
             type="number" min="0" step="0.01"
             value={line.discount === 0 ? "" : line.discount}
             onChange={(e) => onDiscountChange(line._key, Number(e.target.value || 0))}
-            className="w-16 border border-slate-200 px-1 py-0.5 text-[10px] outline-none focus:border-[#0B3B2E]"
-            placeholder="- Disc"
+            className="w-20 border border-slate-200 px-1 py-0.5 text-[10px] outline-none focus:border-[#0B3B2E]"
+            placeholder="Discount" title="Discount per unit (KES)"
           />
         </div>
       </div>
       <div className="flex items-center gap-1 shrink-0">
-        <button onClick={() => onQtyChange(line._key, line.qty - 1)} className="flex h-5 w-5 items-center justify-center border border-slate-200 hover:bg-slate-100">
+        <button onClick={() => onQtyChange(line._key, line.qty - 1)} className="flex h-7 w-7 items-center justify-center border border-slate-200 hover:bg-slate-100">
           <FaMinus className="text-[9px]" />
         </button>
         <input
           type="number" min="0.001" step="0.001" value={line.qty}
           onChange={(e) => onQtyChange(line._key, Number(e.target.value))}
-          className="w-12 border border-slate-200 text-center text-xs py-0.5 outline-none focus:border-[#0B3B2E]"
+          className="h-7 w-12 border border-slate-200 text-center text-xs outline-none focus:border-[#0B3B2E]"
         />
-        <button onClick={() => onQtyChange(line._key, line.qty + 1)} className="flex h-5 w-5 items-center justify-center border border-slate-200 hover:bg-slate-100">
+        <button onClick={() => onQtyChange(line._key, line.qty + 1)} className="flex h-7 w-7 items-center justify-center border border-slate-200 hover:bg-slate-100">
           <FaPlus className="text-[9px]" />
         </button>
       </div>
       <div className="w-20 text-right shrink-0">
-        <div className="text-xs font-extrabold text-slate-900">{formatMoney(lineTotal)}</div>
+        <div className="text-xs font-extrabold tabular-nums text-slate-900">{kes(lineTotal)}</div>
       </div>
-      <button onClick={() => onRemove(line._key)} className="text-red-400 hover:text-red-600 shrink-0">
+      <button onClick={() => onRemove(line._key)} title="Remove" className="flex h-7 w-6 shrink-0 items-center justify-center text-red-400 hover:text-red-600">
         <FaTrash className="text-[10px]" />
       </button>
     </div>
@@ -133,7 +165,7 @@ const CartLine = React.memo(({ line, pricesIncludeVat, onQtyChange, onRemove, on
 const XReadRow = ({ label, value, neg, bold }) => (
   <div className={`flex justify-between py-0.5 text-[11px] ${bold ? "font-extrabold text-slate-900" : "text-slate-600"}`}>
     <span>{label}</span>
-    <span className={neg ? "text-red-600" : bold ? "text-[#0B3B2E]" : ""}>{neg ? "−" : ""}{formatMoney(value)}</span>
+    <span className={neg ? "text-red-600" : bold ? "text-[#0B3B2E]" : ""}>{neg ? "−" : ""}{kes(value)}</span>
   </div>
 );
 
@@ -153,9 +185,11 @@ const POSTerminal = () => {
 
   /* Location / session state */
   const [locations,        setLocations]        = useState([]);
-  const [selectedLocation, setSelectedLocation] = useTabState("/pos/terminal:selectedLocation", "");
-  const [tills,            setTills]            = useState([]);
-  const [selectedTill,     setSelectedTill]     = useTabState("/pos/terminal:selectedTill", "");
+  const [locationsLoaded,  setLocationsLoaded]  = useState(false);
+  const [selectedLocation, setSelectedLocation] = useTabState("/pos/terminal:selectedLocation", () => readDevice(companyId).location || "");
+  const [tills,            setTills]            = useState([]);   // every till this person may use, all branches
+  const [tillsLoaded,      setTillsLoaded]      = useState(false);
+  const [selectedTill,     setSelectedTill]     = useTabState("/pos/terminal:selectedTill", () => readDevice(companyId).till || "");
   const [session,          setSession]          = useState(null);
   const [loadingSession,   setLoadingSession]   = useState(false);
   const [openingFloat,     setOpeningFloat]     = useState("");
@@ -165,6 +199,7 @@ const POSTerminal = () => {
   const [categories,    setCategories]    = useState([]);
   const [catFilter,     setCatFilter]     = useTabState("/pos/terminal:catFilter", "all");
   const [loadingGrid,   setLoadingGrid]   = useState(false);
+  const [showImport,    setShowImport]    = useState(false);
 
   /* Search state */
   const [searchQuery,   setSearchQuery]   = useState("");
@@ -192,6 +227,7 @@ const POSTerminal = () => {
   /* Checkout state */
   const [customerName,    setCustomerName]    = useTabState("/pos/terminal:customerName", () => liveDraftRef.current?.customerName || "");
   const [customerPhone,   setCustomerPhone]   = useTabState("/pos/terminal:customerPhone", () => liveDraftRef.current?.customerPhone || "");
+  const [customerPin,     setCustomerPin]     = useState(""); // customer's KRA PIN for eTIMS (optional)
   const [payments,        setPayments]        = useState(emptyPayment());
   const [amountTendered,  setAmountTendered]  = useState("");
   const [notes,           setNotes]           = useTabState("/pos/terminal:notes", () => liveDraftRef.current?.notes || "");
@@ -209,19 +245,50 @@ const POSTerminal = () => {
   const [cashAmount,     setCashAmount]     = useState("");
   const [cashReason,     setCashReason]     = useState("");
   const [cashSubmitting, setCashSubmitting] = useState(false);
+  const [cashAccount,    setCashAccount]    = useState("");   // other side in the books ("" = stays in cash)
+  const [cashAccounts,   setCashAccounts]   = useState({});   // { cash_in: [...], cash_out: [...] }
 
   /* X-Read modal state */
   const [showXRead,    setShowXRead]    = useState(false);
   const [xReadData,    setXReadData]    = useState(null);
   const [loadingXRead, setLoadingXRead] = useState(false);
 
-  /* Close-session modal state */
+  /* Close-session modal state — blind note-and-coin count by default, or one typed total */
   const [showCloseModal, setShowCloseModal] = useState(false);
   const [closeFloat,     setCloseFloat]     = useState("");
+  const [closeCount,     setCloseCount]     = useState({});
+  const [closeByTotal,   setCloseByTotal]   = useState(false);
   const [closingSession, setClosingSession] = useState(false);
+  const [closeResult,    setCloseResult]    = useState(null); // Z-read of the shift just closed
+
+  /* Screen mode + returns + SMS receipts */
+  const [fullScreen,   setFullScreen]   = useState(() => readDevice(companyId).fullScreen === true);
+  const [findSaleOpen, setFindSaleOpen] = useState(false);
+  const [returnSaleId, setReturnSaleId] = useState(null);
+  const [smsReceiptOn, setSmsReceiptOn] = useState(() => readDevice(companyId).smsReceipt !== false);
+  const [smsBusy,      setSmsBusy]      = useState(false);
 
   /* POS settings — whether shelf prices include VAT */
   const [posSettings, setPosSettings] = useState(null);
+
+  /* Till PINs: who is selling (cashier PIN, when the company turned it on) and manager approvals */
+  const pin = useCashierPin(companyId, session?.till?._id || session?.till || selectedTill, {
+    idleMinutes: posSettings?.pinIdleLockMinutes ?? 5,
+    enabled: Boolean(posSettings?.cashierPins && session),
+  });
+  const { requestApproval, approvalModal } = useManagerApproval();
+  // Send a gated write; if the server says a manager must approve, ask for the PIN and send once more.
+  const withApproval = useCallback(async (send, reason) => {
+    try { return await send({ cashierToken: pin.cashierToken || undefined }); }
+    catch (err) {
+      if (cashierPinExpired(err)) { pin.lock(); throw err; }
+      const action = approvalNeeded(err);
+      if (!action) throw err;
+      const approvalToken = await requestApproval(action, reason);
+      if (!approvalToken) throw Object.assign(new Error("cancelled"), { cancelled: true });
+      return send({ cashierToken: pin.cashierToken || undefined, approvalToken });
+    }
+  }, [pin, requestApproval]);
   useEffect(() => {
     if (!session) return;
     inventoryApi.getPOSSettings().then((res) => setPosSettings(res?.data ?? res ?? null)).catch(() => {});
@@ -306,27 +373,31 @@ const POSTerminal = () => {
     setParkedCarts([]);
   }, [companyId]);
 
-  /* Load locations */
+  /* This device's till. The branch follows the till — nobody picks a location. Only tills at the branches
+     this person works at are offered (?mine=1); one till = picked automatically. */
   useEffect(() => {
-    inventoryApi.listLocations({ active: true }).then((res) => {
-      const list = Array.isArray(res) ? res : (res?.data ?? []);
-      setLocations(list);
-      const def = list.find((l) => l.isDefault);
-      // keep a remembered location that still exists; otherwise fall back to the default
-      setSelectedLocation((prev) => (prev && list.some((l) => l._id === prev) ? prev : def ? def._id : prev));
-    }).catch(() => {});
-  }, [companyId]);
-
-  /* Load tills when location changes */
-  useEffect(() => {
-    if (!selectedLocation) { setTills([]); setSelectedTill(""); return; }
-    inventoryApi.listTills({ location: selectedLocation, active: true }).then((res) => {
-      const list = Array.isArray(res) ? res : (res?.data ?? []);
+    let live = true;
+    setTillsLoaded(false);
+    Promise.all([
+      inventoryApi.listLocations({ active: true }).catch(() => []),
+      inventoryApi.listTills({ active: true, mine: "1" }).catch(() => []),
+    ]).then(([locRes, tillRes]) => {
+      if (!live) return;
+      const locs = Array.isArray(locRes) ? locRes : (locRes?.data ?? []);
+      const list = Array.isArray(tillRes) ? tillRes : (tillRes?.data ?? []);
+      setLocations(locs);
+      setLocationsLoaded(true);
       setTills(list);
-      // a single till is auto-picked; otherwise keep the remembered till if it belongs to this location
-      setSelectedTill((prev) => (list.length === 1 ? list[0]._id : list.some((t) => t._id === prev) ? prev : ""));
-    }).catch(() => setTills([]));
-  }, [selectedLocation]);
+      setTillsLoaded(true);
+      setSelectedTill((prev) => (list.some((t) => t._id === prev) ? prev : list.length === 1 ? list[0]._id : ""));
+    });
+    return () => { live = false; };
+  }, [companyId]);
+  useEffect(() => {
+    const t = tills.find((x) => x._id === selectedTill);
+    const loc = t ? String(t.location?._id || t.location || "") : "";
+    if (loc !== selectedLocation) setSelectedLocation(loc);
+  }, [tills, selectedTill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Load active session when till changes */
   useEffect(() => {
@@ -337,6 +408,37 @@ const POSTerminal = () => {
       .catch(() => setSession(null))
       .finally(() => setLoadingSession(false));
   }, [selectedTill]);
+
+  /* Remember this device's till (only real choices — an empty value while lists load is not a choice) */
+  useEffect(() => {
+    if (companyId && selectedLocation && selectedTill) writeDevice(companyId, { location: selectedLocation, till: selectedTill });
+  }, [companyId, selectedLocation, selectedTill]);
+
+  const toggleFullScreen = () => {
+    const next = !fullScreen;
+    setFullScreen(next);
+    writeDevice(companyId, { fullScreen: next });
+    try {
+      if (next && !document.fullscreenElement) document.documentElement.requestFullscreen?.()?.catch?.(() => {});
+      if (!next && document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {});
+    } catch { /* browser refused — the in-page full screen still applies */ }
+  };
+  const changeTill = () => { writeDevice(companyId, { till: "" }); setSelectedTill(""); };
+
+  /* Text the receipt to the customer */
+  const sendSmsReceipt = async (sale, phone) => {
+    if (!sale?._id) return;
+    setSmsBusy(true);
+    try {
+      const r = await inventoryApi.smsReceipt(sale._id, phone ? { phone } : {});
+      toast.success(`Receipt texted to ${r?.phone || phone || sale.customerPhone}`, { autoClose: 1500 });
+      setLastReceipt((p) => (p && p._id === sale._id ? { ...p, smsSentAt: r?.sentAt, customerPhone: p.customerPhone || r?.phone } : p));
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Could not text the receipt");
+    } finally {
+      setSmsBusy(false);
+    }
+  };
 
   /* Load categories once when session opens */
   useEffect(() => {
@@ -350,7 +452,7 @@ const POSTerminal = () => {
   const loadProducts = useCallback(async (categoryId = "all") => {
     setLoadingGrid(true);
     try {
-      const params = { active: true, limit: 150, location: selectedLocation };
+      const params = { active: true, pos: "1", limit: 150, location: selectedLocation };
       if (categoryId !== "all") params.category = categoryId;
       const res  = await inventoryApi.listProducts(params);
       setGridProducts(Array.isArray(res) ? res : (res?.data ?? []));
@@ -369,7 +471,7 @@ const POSTerminal = () => {
     const t = setTimeout(async () => {
       setSearching(true);
       try {
-        const res  = await inventoryApi.listProducts({ search: searchQuery, active: true, limit: 10 });
+        const res  = await inventoryApi.listProducts({ search: searchQuery, active: true, pos: "1", limit: 10 });
         const list = Array.isArray(res) ? res : (res?.data ?? []);
         setSearchResults(list);
       } catch {
@@ -418,7 +520,7 @@ const POSTerminal = () => {
     setSearchResults([]);
     isScanRef.current = false;
     try {
-      const product = await inventoryApi.lookupProduct(q);
+      const product = await inventoryApi.lookupProduct(q, { pos: "1" });
       if (product) {
         addToCart(product);
         toast.success(`✓ ${product.name}`, { autoClose: 1200, position: "bottom-right" });
@@ -472,7 +574,7 @@ const POSTerminal = () => {
   , []);
   const clearCart = useCallback(() => {
     setCart(emptyCart()); setPayments(emptyPayment()); setAmountTendered("");
-    setCustomerName(""); setCustomerPhone(""); setNotes("");
+    setCustomerName(""); setCustomerPhone(""); setCustomerPin(""); setNotes("");
     setCartDiscount({ type: "amount", value: "" }); setOrderRef("");
   }, []);
 
@@ -556,6 +658,10 @@ const POSTerminal = () => {
             setShowCheckout(true);
           }
           break;
+        case "F7":
+          e.preventDefault();
+          if (!showCheckout) setFindSaleOpen(true);
+          break;
         case "F9":
           e.preventDefault();
           parkCart();
@@ -570,6 +676,7 @@ const POSTerminal = () => {
           setShowCashModal(false);
           setShowXRead(false);
           setShowCloseModal(false);
+          setFindSaleOpen(false);
           scanRef.current?.focus();
           break;
         default:
@@ -597,14 +704,21 @@ const POSTerminal = () => {
 
   const handleCloseSession = () => {
     setCloseFloat("");
+    setCloseCount({});
+    setCloseByTotal(false);
     setShowCloseModal(true);
   };
 
   const confirmCloseSession = async () => {
     setClosingSession(true);
     try {
-      await inventoryApi.closeSession(session._id, { closingFloat: Number(closeFloat || 0) });
+      const closedId = session._id;
+      await inventoryApi.closeSession(closedId, closeByTotal
+        ? { closingFloat: Number(closeFloat || 0) }
+        : { cashCount: cashCountRows(closeCount) });
       setShowCloseModal(false);
+      // now the count is in, show the shift's Z-read: counted vs expected
+      inventoryApi.getXRead(closedId).then((r) => setCloseResult(r?.data ?? r)).catch(() => {});
       setSession(null);
       setGridProducts([]);
       setCategories([]);
@@ -618,8 +732,16 @@ const POSTerminal = () => {
   };
 
   /* Cash In / Out */
-  const openCashIn  = () => { setCashModalType("cash_in");  setCashAmount(""); setCashReason(""); setShowCashModal(true); };
-  const openCashOut = () => { setCashModalType("cash_out"); setCashAmount(""); setCashReason(""); setShowCashModal(true); };
+  const openCashModal = (type) => {
+    setCashModalType(type); setCashAmount(""); setCashReason(""); setCashAccount(""); setShowCashModal(true);
+    if (!cashAccounts[type]) {
+      inventoryApi.listTillAccounts(type)
+        .then((res) => setCashAccounts((p) => ({ ...p, [type]: Array.isArray(res) ? res : (res?.data ?? []) })))
+        .catch(() => setCashAccounts((p) => ({ ...p, [type]: [] })));
+    }
+  };
+  const openCashIn  = () => openCashModal("cash_in");
+  const openCashOut = () => openCashModal("cash_out");
 
   const handleCashMovement = async () => {
     const amt = Number(cashAmount);
@@ -627,14 +749,14 @@ const POSTerminal = () => {
     setCashSubmitting(true);
     try {
       if (cashModalType === "cash_in") {
-        await inventoryApi.cashIn(session._id, { amount: amt, reason: cashReason });
+        await withApproval((x) => inventoryApi.cashIn(session._id, { amount: amt, reason: cashReason, account: cashAccount || undefined, ...x }));
       } else {
-        await inventoryApi.cashOut(session._id, { amount: amt, reason: cashReason });
+        await withApproval((x) => inventoryApi.cashOut(session._id, { amount: amt, reason: cashReason, account: cashAccount || undefined, ...x }), `Cash out ${kes(amt)}`);
       }
       toast.success(cashModalType === "cash_in" ? "Cash in recorded" : "Cash out recorded");
       setShowCashModal(false);
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Failed to record movement");
+      if (!err?.cancelled) toast.error(err?.response?.data?.message || "Failed to record movement");
     } finally {
       setCashSubmitting(false);
     }
@@ -655,55 +777,10 @@ const POSTerminal = () => {
     }
   };
 
+  // same shift report as Sessions → the session window (shared print kit)
   const printXRead = () => {
     if (!xReadData) return;
-    const { session: s, summary: sm, movements = [] } = xReadData;
-    const amt = (v) => formatMoney(v);
-    const printed = printTabularList({
-      title: `X-Read — ${s.sessionNumber || session.sessionNumber}`,
-      subtitle: [s.location?.name, s.till?.name, s.openedBy?.name, s.openedAt ? `Opened ${fmtDateTime(s.openedAt)}` : ""].filter(Boolean).join(" · "),
-      kicker: "Point of Sale",
-      company,
-      orientation: "portrait",
-      summaryItems: [["Total Sales", amt(sm.totalSales)], ["Expected Cash", amt(sm.expectedCash)], ["Sales Count", sm.salesCount], ["Voids", sm.voidCount || 0]],
-      sections: [
-        {
-          heading: "Cash Summary",
-          half: true,
-          columns: [{ label: "Item", key: "label" }, { label: "Amount", align: "right", key: "value", bold: true }],
-          rows: [
-            { label: "Opening Float", value: amt(sm.openingFloat) },
-            { label: "Cash Sales", value: amt(sm.cashSales) },
-            ...(sm.totalCashIn > 0 ? [{ label: "(+) Cash In", value: amt(sm.totalCashIn) }] : []),
-            ...(sm.totalCashOut > 0 ? [{ label: "(−) Cash Out", value: `−${amt(sm.totalCashOut)}` }] : []),
-            { __subtotal: ["Expected Cash", amt(sm.expectedCash)] },
-          ],
-        },
-        {
-          heading: "Sales Summary",
-          half: true,
-          columns: [{ label: "Method", key: "label" }, { label: "Amount", align: "right", key: "value", bold: true }],
-          rows: [
-            ...(sm.cashSales > 0 ? [{ label: "Cash", value: amt(sm.cashSales) }] : []),
-            ...(sm.mpesaSales > 0 ? [{ label: "M-Pesa", value: amt(sm.mpesaSales) }] : []),
-            ...(sm.cardSales > 0 ? [{ label: "Card", value: amt(sm.cardSales) }] : []),
-            ...(sm.creditSales > 0 ? [{ label: "Credit", value: amt(sm.creditSales) }] : []),
-            { __subtotal: ["Total Sales", amt(sm.totalSales)] },
-          ],
-        },
-        ...(movements.length ? [{
-          heading: "Movements Log",
-          columns: [
-            { label: "Type", value: (m) => m.type.replace(/_/g, " ") },
-            { label: "Amount", align: "right", value: (m) => `${m.type === "cash_out" ? "−" : ""}${amt(m.amount)}`, tone: (m) => (m.type === "cash_out" ? "neg" : "pos") },
-            { label: "Reason", value: (m) => m.reason || "—" },
-            { label: "Time", value: (m) => fmtDateTime(m.createdAt) },
-          ],
-          rows: movements,
-        }] : []),
-      ],
-      signatures: [{ label: "Cashier" }, { label: "Supervisor" }],
-    });
+    const printed = printSessionReport({ ...session, ...xReadData.session }, xReadData, company);
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   };
 
@@ -714,7 +791,7 @@ const POSTerminal = () => {
   const handleCheckout = async () => {
     if (!cart.length) return;
     if (payTotal < grandTotal) {
-      toast.error(`Short by ${formatMoney(grandTotal - payTotal)} — adjust payment amount`);
+      toast.error(`Short by ${kes(grandTotal - payTotal)} — adjust payment amount`);
       return;
     }
     const methodOf = (code) => availableMethods.find((m) => m.code === code);
@@ -736,23 +813,28 @@ const POSTerminal = () => {
       const cashIdx = outPayments.map((p) => p.method).lastIndexOf("cash");
       if (extraCash > 0 && cashIdx >= 0) outPayments[cashIdx].amount = round2(outPayments[cashIdx].amount + extraCash);
 
-      const sale = await inventoryApi.createSale({
+      const sale = await withApproval((x) => inventoryApi.createSale({
         location:       selectedLocation,
         session:        session._id,
         lines:          saleLines,
         payments:       outPayments,
         customerName,
         customerPhone,
+        customerPin,
         notes:          [notes, orderRef ? `Ref: ${orderRef}` : ""].filter(Boolean).join(" | "),
-      });
+        ...x,
+      }), "Price or discount change on this sale");
       const receipt = sale?.data ?? sale;
       setLastReceipt(receipt);
       setShowReceipt(true);
       clearCart();
       setShowCheckout(false);
       toast.success("Sale posted successfully");
-      printReceipt(receipt, company, { locationName, tillName });
+      if (posSettings?.cashierPins && posSettings?.requirePinPerSale) pin.lock();
+      if (posSettings?.autoReceiptPrint !== false) printReceipt(receipt, company, { locationName, tillName, settings: posSettings });
+      if (smsReceiptOn && receipt?.customerPhone) sendSmsReceipt(receipt);
     } catch (err) {
+      if (err?.cancelled) return;
       const msg = err?.response?.data?.message || "Sale failed";
       toast.error(msg);
       if (msg.toLowerCase().includes("session")) {
@@ -764,40 +846,64 @@ const POSTerminal = () => {
     }
   };
 
-  /* ── Pre-session screens ── */
-  if (!selectedLocation || !selectedTill) {
+  /* ── Set up this device: which till is it? (asked once; the branch comes with the till) ── */
+  if (!selectedTill || !selectedLocation) {
+    const byBranch = tills.reduce((m, t) => {
+      const k = t.location?.name || "Other";
+      (m[k] = m[k] || []).push(t);
+      return m;
+    }, {});
+    const bigBtn = "w-full bg-[#F85A00] py-2 text-sm font-extrabold text-white hover:bg-[#E04F00]";
     return (
-      <DashboardLayout lockContentScroll>
-        <div className="flex h-full flex-col items-center justify-center gap-4 bg-[#0B3B2E] p-6">
+      <PosShell full={fullScreen}>
+        <div className="flex h-full flex-col items-center justify-center gap-4 overflow-y-auto bg-[#0B3B2E] p-6">
           <FaCashRegister className="text-6xl text-emerald-400" />
-          <h1 className="text-xl font-extrabold text-white">POS Terminal</h1>
-          <div className="w-full max-w-xs space-y-3">
-            <div>
-              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-emerald-300">1. Select Location</label>
-              <AppSelect value={selectedLocation} onChange={(v) => setSelectedLocation(v ?? "")} options={locations.map((l) => ({ value: l._id, label: l.name }))} placeholder="— Choose location —" size="md" />
-              {selectedLocation && !tills.length && (
-                <p className="mt-1 text-center text-[11px] text-amber-300">
-                  No tills at this location. Add one in Setup → Tills.
-                </p>
-              )}
+          <h1 className="text-xl font-extrabold text-white">{tills.length ? "Which till is this device?" : "Set up a till"}</h1>
+          {!tillsLoaded ? (
+            <MilikLoader size="md" />
+          ) : locationsLoaded && !locations.length ? (
+            <div className="w-full max-w-sm space-y-3 text-center">
+              <p className="text-sm text-emerald-100">There's no shop location yet. Add the shop (or store) you sell from, then a till for it.</p>
+              <button type="button" onClick={() => navigate("/inventory/locations")} className={bigBtn}>Add a location</button>
             </div>
-            {selectedLocation && tills.length > 0 && (
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-emerald-300">2. Select Till / Register</label>
-                <AppSelect value={selectedTill} onChange={(v) => setSelectedTill(v ?? "")} options={tills.map((t) => ({ value: t._id, label: t.name }))} placeholder="— Choose till —" size="md" />
-              </div>
-            )}
-          </div>
+          ) : !tills.length ? (
+            <div className="w-full max-w-sm space-y-3 text-center">
+              <p className="text-sm text-emerald-100">
+                No till you can use yet. Add a till for your shop — or, if tills exist, ask a manager to add your branch to your till settings.
+              </p>
+              <button type="button" onClick={() => navigate("/inventory/tills")} className={bigBtn}>Add a till</button>
+            </div>
+          ) : (
+            <div className="w-full max-w-md space-y-3">
+              {Object.entries(byBranch).map(([branch, list]) => (
+                <div key={branch}>
+                  <p className="mb-1 text-[10px] font-black uppercase tracking-wide text-emerald-300">{branch}</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {list.map((t) => (
+                      <button key={t._id} type="button" onClick={() => setSelectedTill(t._id)}
+                        className="border border-white/20 bg-white/10 px-3 py-2.5 text-left text-white hover:border-[#F85A00] hover:bg-white/20">
+                        <span className="block text-sm font-extrabold">{t.name}</span>
+                        <span className="block truncate text-[10px] text-emerald-200/80">
+                          {t.openSession ? `Open · ${[t.openSession.openedBy?.otherNames, t.openSession.openedBy?.surname].filter(Boolean).join(" ") || t.openSession.openedBy?.name || t.openSession.sessionNumber}` : "Closed"}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <p className="text-center text-[10px] text-emerald-400/70">Asked once — this device opens on the same till from now on.</p>
+            </div>
+          )}
         </div>
-      </DashboardLayout>
+      </PosShell>
     );
   }
 
   if (loadingSession) {
     return (
-      <DashboardLayout lockContentScroll>
+      <PosShell full={fullScreen}>
         <div className="flex h-full items-center justify-center bg-[#0B3B2E] text-white">Loading session…</div>
-      </DashboardLayout>
+      </PosShell>
     );
   }
 
@@ -805,7 +911,7 @@ const POSTerminal = () => {
     const tillName = tills.find((t) => t._id === selectedTill)?.name || "";
     const locName  = locations.find((l) => l._id === selectedLocation)?.name || "";
     return (
-      <DashboardLayout lockContentScroll>
+      <PosShell full={fullScreen}>
         <div className="flex h-full flex-col items-center justify-center gap-4 bg-[#0B3B2E] p-6">
           <FaCashRegister className="text-6xl text-emerald-400" />
           <h1 className="text-lg font-extrabold text-white">Open Session</h1>
@@ -820,337 +926,344 @@ const POSTerminal = () => {
             <button onClick={handleOpenSession} className="bg-[#F85A00] py-2 text-sm font-extrabold text-white hover:bg-[#E04F00]">
               Open Session
             </button>
-            <button onClick={() => setSelectedTill("")} className="text-xs text-emerald-300 hover:text-white">← Change Till</button>
+            <button onClick={changeTill} className="text-xs text-emerald-300 hover:text-white">← Change Till</button>
+            <button onClick={toggleFullScreen} className="text-[11px] text-emerald-400/80 hover:text-white">
+              {fullScreen ? "Exit full screen" : "Use full screen on this device"}
+            </button>
           </div>
         </div>
-      </DashboardLayout>
+      </PosShell>
     );
   }
 
   /* ── Active cashier UI ── */
+  const barBtn = "flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap border border-white/15 bg-white/10 px-3 text-[11px] font-bold text-white hover:bg-white/20";
+  const cartCount = cart.length;
+  const noProductsAtAll = !loadingGrid && !gridProducts.length && catFilter === "all";
   return (
-    <DashboardLayout lockContentScroll>
-      <div className="flex h-full overflow-hidden bg-[#F4F7F5]">
+    <PosShell full={fullScreen}>
+      <div className="flex h-full flex-col overflow-hidden bg-[#F4F7F5]">
 
-        {/* ── Left: Cart ─────────────────────────────────────────── */}
-        <div className="flex w-[420px] shrink-0 flex-col overflow-hidden border-r border-slate-200 bg-white">
-          {/* Header */}
-          <div className="flex flex-col border-b border-slate-200 bg-[#0B3B2E]">
-            {/* Top row: location + session info */}
-            <div className="flex items-center gap-2 px-3 pt-2 pb-1">
-              <FaCashRegister className="text-emerald-400 text-sm shrink-0" />
-              <span className="text-xs font-extrabold text-white">{locationName}</span>
-              <span className="text-[10px] text-emerald-300 opacity-80">· {tillName}</span>
-              <span className="bg-white/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-200">
-                #{session.sessionNumber}
-              </span>
-              {orderRef && (
-                <span className="ml-auto truncate bg-[#F85A00] px-1.5 py-0.5 text-[9px] font-bold text-white">
-                  {orderRef}
-                </span>
-              )}
-            </div>
-            {/* Bottom row: action buttons */}
-            <div className="flex items-center gap-1 px-2 pb-2">
-              <button
-                onClick={openCashIn}
-                className="flex items-center gap-1 border border-white/20 bg-white/10 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/20"
-              >
-                <FaArrowDown className="text-[9px]" /> Cash In
-              </button>
-              <button
-                onClick={openCashOut}
-                className="flex items-center gap-1 border border-white/20 bg-white/10 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/20"
-              >
-                <FaArrowUp className="text-[9px]" /> Cash Out
-              </button>
-              <button
-                onClick={handleXRead}
-                className="flex items-center gap-1 border border-white/20 bg-white/10 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/20"
-              >
-                <FaChartBar className="text-[9px]" /> X-Read
-              </button>
-              <button
-                onClick={() => navigate("/pos/sales")}
-                className="flex items-center gap-1 border border-white/20 bg-white/10 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/20"
-              >
-                <FaListAlt className="text-[9px]" /> Sales
-              </button>
-              <button
-                onClick={handleCloseSession}
-                className="ml-auto flex items-center gap-1 border border-red-400/40 bg-red-700 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-red-600"
-              >
-                <FaPowerOff className="text-[9px]" /> Close
-              </button>
-            </div>
-          </div>
-
-          {/* Search */}
-          <div className="relative border-b border-slate-200 bg-white px-2 py-2">
-            <div className="flex items-center gap-2 border border-slate-300 bg-white px-2.5 py-1.5 focus-within:border-[#0B3B2E]">
-              <FaBarcode className="text-slate-400 text-xs shrink-0" />
-              <input
-                ref={scanRef}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={handleSearchKeyDown}
-                placeholder="Search name / SKU or scan barcode → Enter"
-                className="flex-1 text-sm outline-none"
-                autoFocus
-              />
-              {searching && <span className="text-[10px] text-slate-400">Searching…</span>}
-              {searchResults.length > 0 && !searching && (
-                <span className="shrink-0 text-[9px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5">
-                  Enter ↵ to add first
-                </span>
-              )}
-              {searchQuery && (
-                <button onClick={() => { setSearchQuery(""); setSearchResults([]); isScanRef.current = false; }}><FaTimes className="text-slate-400 text-xs" /></button>
-              )}
-            </div>
-            {searchResults.length > 0 && (
-              <div className="absolute left-2 right-2 top-full z-20 border border-slate-200 bg-white shadow-lg max-h-64 overflow-y-auto">
-                {searchResults.map((p) => <ProductSearchRow key={p._id} product={p} onAdd={addToCart} />)}
+        {/* ── Top bar: who and where, then the till actions ─────────── */}
+        <div className="flex shrink-0 items-center gap-3 bg-[#0B3B2E] px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <FaCashRegister className="shrink-0 text-lg text-emerald-400" />
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-sm font-extrabold text-white">{locationName} · {tillName}</div>
+              <div className="truncate text-[10px] font-semibold text-emerald-300">
+                Shift #{session.sessionNumber}{session.openedAt ? ` · opened ${fmtDateTime(session.openedAt)}` : ""}
               </div>
-            )}
-          </div>
-
-          {/* Order / Table / Ref — slim bar, always visible so cashier can tag before scanning */}
-          <div className="shrink-0 flex items-center gap-1.5 border-b border-slate-100 bg-slate-50 px-2 py-1">
-            <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400 shrink-0">Ref</span>
-            <input
-              value={orderRef}
-              onChange={(e) => setOrderRef(e.target.value)}
-              placeholder="Table 4 · Room 12 · Order #…"
-              className="flex-1 bg-transparent text-[11px] text-slate-700 placeholder-slate-300 outline-none"
-            />
-            {orderRef && (
-              <button onClick={() => setOrderRef("")} className="shrink-0 text-slate-300 hover:text-slate-500">
-                <FaTimes className="text-[9px]" />
+            </div>
+            {pin.cashier && (
+              <button type="button" onClick={pin.lock} title="Lock the till — the next cashier signs in with their PIN"
+                className="ml-1 flex h-8 shrink-0 items-center gap-1.5 border border-white/15 bg-white/10 px-2.5 text-[11px] font-bold text-emerald-100 hover:bg-white/20">
+                <FaLock className="text-[10px]" /> {pin.cashier.name}
               </button>
             )}
           </div>
-
-          {/* Cart items — min-h-0 prevents flex overflow pushing footer off-screen */}
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            {!cart.length ? (
-              <div className="flex flex-col items-center justify-center gap-2 py-16 text-slate-300">
-                <FaBarcode className="text-4xl" />
-                <span className="text-sm font-semibold text-slate-400">Cart is empty</span>
-                <span className="text-xs text-slate-400">Search or click a product →</span>
-              </div>
-            ) : cart.map((line) => (
-              <CartLine key={line._key} line={line} pricesIncludeVat={pricesIncludeVat} onQtyChange={updateQty} onRemove={removeFromCart} onDiscountChange={updateDiscount} />
-            ))}
-          </div>
-
-          {/* Totals + Charge — shrink-0 keeps it always visible */}
-          <div className="shrink-0 border-t-2 border-slate-200 bg-white px-3 pt-2 pb-2">
-            {/* Breakdown rows — compact, only shown when relevant */}
-            {cart.length > 0 && (
-              <div className="mb-1.5 space-y-0.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Subtotal</span><span className="font-semibold">{formatMoney(subtotal)}</span>
-                </div>
-                {totalLineDisc > 0 && (
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>Line discounts</span>
-                    <span className="font-semibold text-red-500">-{formatMoney(totalLineDisc)}</span>
-                  </div>
-                )}
-                {/* Cart-level discount row */}
-                <div className="flex items-center gap-1 text-[11px]">
-                  <span className="text-slate-500 shrink-0">Bill disc.</span>
-                  <div className="flex flex-1 items-center gap-1 justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setCartDiscount((d) => ({ ...d, type: d.type === "percent" ? "amount" : "percent", value: "" }))}
-                      className="shrink-0 border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-bold text-slate-600 hover:bg-slate-100"
-                    >
-                      {cartDiscount.type === "percent" ? "%" : "KES"}
-                    </button>
-                    <input
-                      type="number" min="0" step="0.01"
-                      value={cartDiscount.value}
-                      onChange={(e) => setCartDiscount((d) => ({ ...d, value: e.target.value }))}
-                      placeholder="0"
-                      className="w-20 border border-slate-200 px-1.5 py-0.5 text-right text-[11px] outline-none focus:border-[#0B3B2E]"
-                    />
-                    {cartDiscAmt > 0 && (
-                      <span className="shrink-0 font-semibold text-red-500">-{formatMoney(cartDiscAmt)}</span>
-                    )}
-                  </div>
-                </div>
-                {totalVat > 0 && (
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>{pricesIncludeVat ? "VAT (included)" : "VAT"}</span><span className="font-semibold">{formatMoney(totalVat)}</span>
-                  </div>
-                )}
-              </div>
-            )}
-            {/* Total row + clear + hold */}
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <button onClick={clearCart} disabled={!cart.length} className="flex items-center gap-1 text-[11px] font-bold text-red-400 hover:text-red-600 disabled:opacity-30">
-                  <FaTrash className="text-[9px]" /> Clear
-                </button>
-                <button
-                  onClick={parkCart}
-                  disabled={!cart.length}
-                  title="Park this cart and start a new one (Hold)"
-                  className="flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-[#0B3B2E] disabled:opacity-30"
-                >
-                  <FaPause className="text-[9px]" /> Hold
-                </button>
-                {parkedCarts.length > 0 && (
-                  <button
-                    onClick={() => setShowParked((v) => !v)}
-                    className="flex items-center gap-1 text-[11px] font-bold text-[#F85A00] hover:text-[#E04F00]"
-                  >
-                    <FaPlay className="text-[9px]" />
-                    Resume
-                    <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center bg-[#F85A00] px-1 text-[9px] font-black text-white">
-                      {parkedCarts.length}
-                    </span>
-                  </button>
-                )}
-              </div>
-              <span className="text-xl font-extrabold text-[#0B3B2E]">{formatMoney(grandTotal)}</span>
-            </div>
-            {/* Charge button — always prominent */}
-            <button
-              onClick={() => { if (cart.length) { setPayments([{ method: "cash", amount: String(grandTotal) }]); setAmountTendered(String(grandTotal)); setShowCheckout(true); } }}
-              disabled={!cart.length}
-              className="w-full bg-[#0B3B2E] py-3 text-sm font-extrabold text-white hover:bg-[#0A3127] disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
-            >
-              {cart.length ? `Charge — ${formatMoney(grandTotal)}` : "Add items to charge"}
+          <div className="ml-auto flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+            <button type="button" onClick={openCashIn} className={barBtn}><FaArrowDown className="text-[10px]" /> Cash in</button>
+            <button type="button" onClick={openCashOut} className={barBtn}><FaArrowUp className="text-[10px]" /> Cash out</button>
+            <button type="button" onClick={handleXRead} title="Shift totals so far, without closing" className={barBtn}><FaChartBar className="text-[10px]" /> X-Read</button>
+            <button type="button" onClick={() => navigate("/pos/sales")} className={barBtn}><FaListAlt className="text-[10px]" /> Sales</button>
+            <button type="button" onClick={() => setFindSaleOpen(true)} title="Take goods back and refund the customer (F7)" className={barBtn}>
+              <FaUndoAlt className="text-[10px]" /> Return
+            </button>
+            <button type="button" onClick={toggleFullScreen} title={fullScreen ? "Exit full screen" : "Full screen — hide the menu"} className={`${barBtn} px-2.5`}>
+              {fullScreen ? <FaCompress className="text-[11px]" /> : <FaExpand className="text-[11px]" />}
+            </button>
+            <button type="button" onClick={handleCloseSession} className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap bg-red-700 px-3 text-[11px] font-bold text-white hover:bg-red-600">
+              <FaPowerOff className="text-[10px]" /> Close shift
             </button>
           </div>
         </div>
 
-        {/* ── Right: Product Catalog ──────────────────────────────── */}
-        <div className="flex flex-1 flex-col overflow-hidden">
-          {/* Last receipt strip */}
-          {lastReceipt && (
-            <div className="border-b border-emerald-200 bg-emerald-50">
-              <button
-                type="button"
-                onClick={() => setShowReceipt((v) => !v)}
-                className="flex w-full items-center justify-between px-3 py-1.5 text-left"
-              >
-                <span className="text-xs font-bold text-emerald-700">
-                  ✓ Sale posted — {lastReceipt.receiptNumber} · {formatMoney(lastReceipt.grandTotal)}
-                </span>
-                <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600">
-                  {showReceipt ? <><FaChevronUp className="text-[8px]" /> Hide</> : <><FaChevronDown className="text-[8px]" /> Details</>}
-                </span>
-              </button>
-              {showReceipt && (
-                <div className="border-t border-emerald-200 bg-white px-3 py-2 text-[10px] text-slate-600">
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="font-mono font-bold text-[#0B3B2E]">{lastReceipt.receiptNumber}</span>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => printReceipt(lastReceipt, company, { locationName, tillName })}
-                        className="flex items-center gap-1 border border-slate-200 px-2 py-0.5 text-[9px] font-bold text-slate-600 hover:bg-slate-50"
-                      >
-                        <FaPrint className="text-[8px]" /> Print
-                      </button>
-                      <button onClick={() => { setLastReceipt(null); setShowReceipt(false); }} className="text-slate-400 hover:text-slate-600">
-                        <FaTimes className="text-[9px]" />
-                      </button>
-                    </div>
-                  </div>
-                  {lastReceipt.lines?.map((l, i) => (
-                    <div key={i} className="flex justify-between py-0.5">
-                      <span className="truncate pr-2">{l.productName} ×{l.qty}</span>
-                      <span className="font-bold">{formatMoney(l.lineTotal)}</span>
-                    </div>
-                  ))}
-                  <div className="mt-1 flex justify-between border-t border-slate-100 pt-1 font-bold text-slate-800">
-                    <span>Change</span><span>{formatMoney(lastReceipt.change)}</span>
-                  </div>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+
+          {/* ── Left: Product Catalog ──────────────────────────────── */}
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {/* Search / scan */}
+            <div className="relative shrink-0 border-b border-slate-200 bg-white px-3 py-2">
+              <div className="flex h-10 items-center gap-2 border border-slate-300 bg-white px-3 focus-within:border-[#0B3B2E]">
+                <FaBarcode className="shrink-0 text-base text-slate-400" />
+                <input
+                  ref={scanRef}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={handleSearchKeyDown}
+                  placeholder="Scan a barcode, or type a name / SKU and press Enter"
+                  className="flex-1 text-sm outline-none"
+                  autoFocus
+                />
+                {searching && <span className="text-[11px] text-slate-400">Searching…</span>}
+                {searchResults.length > 0 && !searching && (
+                  <span className="shrink-0 border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                    Enter ↵ adds the first
+                  </span>
+                )}
+                {searchQuery && (
+                  <button type="button" onClick={() => { setSearchQuery(""); setSearchResults([]); isScanRef.current = false; }} title="Clear">
+                    <FaTimes className="text-xs text-slate-400" />
+                  </button>
+                )}
+              </div>
+              {searchResults.length > 0 && (
+                <div className="absolute left-3 right-3 top-full z-20 max-h-72 overflow-y-auto border border-slate-200 bg-white shadow-lg">
+                  {searchResults.map((p) => <ProductSearchRow key={p._id} product={p} onAdd={addToCart} />)}
                 </div>
               )}
             </div>
-          )}
 
-          {/* Category filter */}
-          <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200 bg-white px-2 py-1.5 scrollbar-none">
-            <button
-              type="button"
-              onClick={() => setCatFilter("all")}
-              className={`shrink-0 border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide transition-colors ${catFilter === "all" ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 text-slate-600 hover:border-[#0B3B2E] hover:text-[#0B3B2E]"}`}
-            >
-              All
-            </button>
-            {categories.map((cat) => (
-              <button
-                key={cat._id}
-                type="button"
-                onClick={() => setCatFilter(cat._id)}
-                className={`shrink-0 border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide transition-colors ${catFilter === cat._id ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 text-slate-600 hover:border-[#0B3B2E] hover:text-[#0B3B2E]"}`}
-              >
-                {cat.name}
-              </button>
-            ))}
-          </div>
-
-          {/* Product grid */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-2">
-            {loadingGrid ? (
-              <div className="flex items-center justify-center py-16 text-sm text-slate-400">Loading products…</div>
-            ) : !filteredProducts.length ? (
-              <div className="flex flex-col items-center justify-center gap-2 py-16 text-slate-400">
-                <FaBarcode className="text-3xl" />
-                <p className="text-sm font-semibold">No products found</p>
-                {catFilter !== "all" && (
-                  <button type="button" onClick={() => setCatFilter("all")} className="text-xs text-[#0B3B2E] hover:underline">Clear category filter</button>
+            {/* Last receipt strip */}
+            {lastReceipt && (
+              <div className="shrink-0 border-b border-emerald-200 bg-emerald-50">
+                <div className="flex items-center gap-2 px-3 py-1.5">
+                  <FaCheck className="shrink-0 text-[10px] text-emerald-600" />
+                  <button type="button" onClick={() => setShowReceipt((v) => !v)} className="min-w-0 flex-1 truncate text-left text-xs font-bold text-emerald-800">
+                    Sale done — {lastReceipt.receiptNumber} · {kes(lastReceipt.grandTotal)}
+                    {Number(lastReceipt.change) > 0 && <span className="font-extrabold text-[#F85A00]"> · change {kes(lastReceipt.change)}</span>}
+                  </button>
+                  <button type="button" onClick={() => printReceipt(lastReceipt, company, { locationName, tillName, settings: posSettings })}
+                    className="flex h-6 items-center gap-1 border border-emerald-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50">
+                    <FaPrint className="text-[9px]" /> Print
+                  </button>
+                  <button type="button"
+                    onClick={() => {
+                      const phone = lastReceipt.customerPhone || window.prompt("Customer's phone number");
+                      if (phone) sendSmsReceipt(lastReceipt, lastReceipt.customerPhone ? undefined : phone);
+                    }}
+                    disabled={smsBusy}
+                    className="flex h-6 items-center gap-1 border border-emerald-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                    <FaSms className="text-[9px]" /> {lastReceipt.smsSentAt ? "SMS sent" : "SMS"}
+                  </button>
+                  <button type="button" onClick={() => setReturnSaleId(lastReceipt._id)}
+                    className="flex h-6 items-center gap-1 border border-emerald-200 bg-white px-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50">
+                    <FaUndoAlt className="text-[9px]" /> Return
+                  </button>
+                  <button type="button" onClick={() => setShowReceipt((v) => !v)} title={showReceipt ? "Hide items" : "Show items"} className="px-1 text-emerald-700">
+                    {showReceipt ? <FaChevronUp className="text-[10px]" /> : <FaChevronDown className="text-[10px]" />}
+                  </button>
+                  <button type="button" onClick={() => { setLastReceipt(null); setShowReceipt(false); }} title="Dismiss" className="px-1 text-slate-400 hover:text-slate-600">
+                    <FaTimes className="text-[10px]" />
+                  </button>
+                </div>
+                {showReceipt && (
+                  <div className="border-t border-emerald-200 bg-white px-3 py-1.5 text-[11px] text-slate-600">
+                    {lastReceipt.lines?.map((l, i) => (
+                      <div key={i} className="flex justify-between py-0.5">
+                        <span className="truncate pr-2">{l.productName} × {l.qty}</span>
+                        <span className="font-bold tabular-nums">{kes(l.lineTotal)}</span>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                {filteredProducts.map((p) => (
-                  <ProductCard key={p._id} product={p} onAdd={addToCart} />
+            )}
+
+            {/* Category filter */}
+            {categories.length > 0 && (
+              <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-slate-200 bg-white px-3 py-1.5 scrollbar-none">
+                {[{ _id: "all", name: "All" }, ...categories].map((cat) => (
+                  <button
+                    key={cat._id}
+                    type="button"
+                    onClick={() => setCatFilter(cat._id)}
+                    className={`h-7 shrink-0 border px-3 text-[11px] font-bold transition-colors ${catFilter === cat._id ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-200 bg-white text-slate-600 hover:border-[#0B3B2E] hover:text-[#0B3B2E]"}`}
+                  >
+                    {cat.name}
+                  </button>
                 ))}
               </div>
             )}
+
+            {/* Product grid */}
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {loadingGrid ? (
+                <div className="flex items-center justify-center py-16"><MilikLoader size="md" /></div>
+              ) : noProductsAtAll ? (
+                <div className="mx-auto mt-10 flex max-w-sm flex-col items-center gap-2 border border-dashed border-slate-300 bg-white px-6 py-8 text-center">
+                  <FaBarcode className="text-3xl text-slate-300" />
+                  <p className="text-sm font-extrabold text-slate-700">No products on the till yet</p>
+                  <p className="text-xs text-slate-500">Add the items you sell, with their prices. They show here as buttons, and scanning a barcode adds them to the sale.</p>
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" onClick={() => navigate("/inventory/products/new")} className="h-8 bg-[#F85A00] px-4 text-xs font-bold text-white hover:bg-[#E04F00]">
+                      Add a product
+                    </button>
+                    <button type="button" onClick={() => setShowImport(true)} className="h-8 border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                      Import a list
+                    </button>
+                  </div>
+                </div>
+              ) : !filteredProducts.length ? (
+                <div className="flex flex-col items-center justify-center gap-2 py-16 text-slate-400">
+                  <p className="text-sm font-semibold">Nothing in this category</p>
+                  <button type="button" onClick={() => setCatFilter("all")} className="text-xs font-bold text-[#0B3B2E] hover:underline">Show all products</button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2">
+                  {filteredProducts.map((p) => (
+                    <ProductCard key={p._id} product={p} onAdd={addToCart} />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Shortcut bar */}
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-3 py-1.5">
+              <span className="whitespace-nowrap text-[11px] text-slate-500">
+                {filteredProducts.length} product{filteredProducts.length !== 1 ? "s" : ""}{catFilter !== "all" && " in this category"}
+              </span>
+              <span className="hidden items-center gap-3 text-[11px] text-slate-500 lg:flex">
+                {[["F1", "Search"], ["F2", "Cash"], ["F3", "M-Pesa"], ["F4", "Card"], ["F7", "Return"], ["F9", "Hold"], ["Esc", "Cancel"]].map(([k, label]) => (
+                  <span key={k} className="flex items-center gap-1 whitespace-nowrap">
+                    <kbd className="border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">{k}</kbd> {label}
+                  </span>
+                ))}
+              </span>
+            </div>
           </div>
 
-          {/* Shortcut bar */}
-          <div className="border-t border-slate-200 bg-slate-50 px-3 py-1 flex items-center justify-between">
-            <span className="text-[10px] text-slate-500">
-              {filteredProducts.length} product{filteredProducts.length !== 1 ? "s" : ""}
-              {catFilter !== "all" && " in category"} · {cart.length} in cart
-            </span>
-            <span className="hidden lg:flex items-center gap-2 text-[9px] font-mono text-slate-400">
-              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F1</kbd> Search</span>
-              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F2</kbd> Cash</span>
-              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F3</kbd> M-Pesa</span>
-              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F4</kbd> Card</span>
-              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F9</kbd> Hold</span>
-              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">Esc</kbd> Cancel</span>
-            </span>
+          {/* ── Right: the sale ────────────────────────────────────── */}
+          <div className="flex w-[400px] shrink-0 flex-col overflow-hidden border-l border-slate-200 bg-white xl:w-[440px]">
+            {/* Sale header: count, held carts, customer ref */}
+            <div className="shrink-0 border-b border-slate-200">
+              <div className="flex h-10 items-center justify-between gap-2 px-3">
+                <span className="text-sm font-extrabold text-slate-800">
+                  Current sale{cartCount > 0 && <span className="ml-1.5 text-xs font-bold text-slate-400">· {cartCount} item{cartCount !== 1 ? "s" : ""}</span>}
+                </span>
+                {parkedCarts.length > 0 && (
+                  <button type="button" onClick={() => setShowParked((v) => !v)}
+                    className="flex h-7 items-center gap-1.5 border border-[#F85A00]/40 bg-[#FFF3EB] px-2.5 text-[11px] font-bold text-[#F85A00] hover:bg-[#FFE6D5]">
+                    <FaPlay className="text-[9px]" /> Held sales
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center bg-[#F85A00] px-1 text-[10px] font-black text-white">{parkedCarts.length}</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex h-8 items-center gap-2 border-t border-slate-100 bg-slate-50 px-3">
+                <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">For</span>
+                <input
+                  value={orderRef}
+                  onChange={(e) => setOrderRef(e.target.value)}
+                  placeholder="Table, room or order no. (optional)"
+                  className="flex-1 bg-transparent text-xs text-slate-700 placeholder-slate-400 outline-none"
+                />
+                {orderRef && (
+                  <button type="button" onClick={() => setOrderRef("")} className="shrink-0 text-slate-400 hover:text-slate-600"><FaTimes className="text-[10px]" /></button>
+                )}
+              </div>
+            </div>
+
+            {/* Cart items — min-h-0 prevents flex overflow pushing footer off-screen */}
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {!cart.length ? (
+                <div className="flex h-full flex-col items-center justify-center gap-1.5 px-8 text-center">
+                  <FaBarcode className="mb-1 text-4xl text-slate-200" />
+                  <span className="text-sm font-bold text-slate-500">No items yet</span>
+                  <span className="text-xs text-slate-400">Scan a barcode, search, or tap a product to add it.</span>
+                </div>
+              ) : cart.map((line) => (
+                <CartLine key={line._key} line={line} pricesIncludeVat={pricesIncludeVat} onQtyChange={updateQty} onRemove={removeFromCart} onDiscountChange={updateDiscount} />
+              ))}
+            </div>
+
+            {/* Totals + Charge — shrink-0 keeps it always visible */}
+            <div className="shrink-0 border-t border-slate-200 bg-white px-3 pb-3 pt-2">
+              {cart.length > 0 && (
+                <div className="mb-2 space-y-1">
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span>Subtotal</span><span className="font-semibold tabular-nums">{kes(subtotal)}</span>
+                  </div>
+                  {totalLineDisc > 0 && (
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span>Item discounts</span>
+                      <span className="font-semibold tabular-nums text-red-500">−{kes(totalLineDisc)}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1 text-xs">
+                    <span className="shrink-0 text-slate-500">Discount on the bill</span>
+                    <div className="flex flex-1 items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setCartDiscount((d) => ({ ...d, type: d.type === "percent" ? "amount" : "percent", value: "" }))}
+                        title="Switch between % and KES"
+                        className="h-6 shrink-0 border border-slate-200 bg-slate-50 px-1.5 text-[10px] font-bold text-slate-600 hover:bg-slate-100"
+                      >
+                        {cartDiscount.type === "percent" ? "%" : "KES"}
+                      </button>
+                      <input
+                        type="number" min="0" step="0.01"
+                        value={cartDiscount.value}
+                        onChange={(e) => setCartDiscount((d) => ({ ...d, value: e.target.value }))}
+                        placeholder="0"
+                        className="h-6 w-20 border border-slate-200 px-1.5 text-right text-xs outline-none focus:border-[#0B3B2E]"
+                      />
+                      {cartDiscAmt > 0 && <span className="shrink-0 font-semibold tabular-nums text-red-500">−{kes(cartDiscAmt)}</span>}
+                    </div>
+                  </div>
+                  {totalVat > 0 && (
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span>{pricesIncludeVat ? "VAT (included)" : "VAT"}</span><span className="font-semibold tabular-nums">{kes(totalVat)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="mb-2 flex items-end justify-between border-t border-slate-100 pt-2">
+                <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Total</span>
+                <span className="text-2xl font-extrabold tabular-nums text-[#0B3B2E]">{kes(grandTotal)}</span>
+              </div>
+              <div className="flex gap-2">
+                <button type="button" onClick={parkCart} disabled={!cart.length} title="Put this sale aside and serve the next customer (F9)"
+                  className="flex h-12 items-center gap-1.5 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+                  <FaPause className="text-[10px]" /> Hold
+                </button>
+                <button type="button" onClick={clearCart} disabled={!cart.length} title="Remove every item"
+                  className="flex h-12 items-center gap-1.5 border border-slate-300 bg-white px-3 text-xs font-bold text-red-500 hover:bg-red-50 disabled:opacity-40">
+                  <FaTrash className="text-[10px]" /> Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { if (cart.length) { setPayments([{ method: "cash", amount: String(grandTotal) }]); setAmountTendered(String(grandTotal)); setShowCheckout(true); } }}
+                  disabled={!cart.length}
+                  className="h-12 flex-1 bg-[#F85A00] text-sm font-extrabold text-white transition-colors hover:bg-[#E04F00] disabled:bg-slate-200 disabled:text-slate-400"
+                >
+                  {cart.length ? `Charge ${kes(grandTotal)}` : "Add items to charge"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
+      <ProductImportModal isOpen={showImport} onClose={() => setShowImport(false)} onImported={() => loadProducts(catFilter)} />
+      {approvalModal}
+      {session && (
+        <CashierLock open={pin.locked} tillName={tillName} onUnlocked={pin.unlock} onExit={() => navigate("/inventory")} />
+      )}
+
       {/* ── Close Session modal ────────────────────────────────────── */}
       {showCloseModal && session && (
         <div className="fixed inset-0 z-[130] flex items-start justify-center overflow-y-auto bg-slate-950/45 px-4 py-6 backdrop-blur-[2px] sm:items-center">
-          <div className="w-full max-w-sm border border-slate-200 bg-white shadow-2xl">
+          <div className="w-full max-w-md border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-red-700 px-4 py-3 text-white">
               <h2 className="text-sm font-extrabold uppercase tracking-wide">Close Session — #{session.sessionNumber}</h2>
               <button type="button" onClick={() => setShowCloseModal(false)} className="p-1 text-white/80 hover:bg-white/10"><FaTimes /></button>
             </div>
             <div className="p-4 space-y-3">
               <p className="text-xs text-slate-600">
-                <strong>{tillName}</strong> · {locationName} — count the cash in the drawer and enter the total below.
+                <strong>{tillName}</strong> · {locationName} — count every note and coin in the drawer, float included.
+                {" "}The till's figure is shown after you close.
               </p>
-              <div>
-                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Cash counted in drawer</label>
-                <CurrencyInput value={closeFloat} onChange={(e) => setCloseFloat(e.target.value)} autoFocus />
-              </div>
+              {closeByTotal ? (
+                <div>
+                  <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Cash counted in drawer</label>
+                  <CurrencyInput value={closeFloat} onChange={(e) => setCloseFloat(e.target.value)} autoFocus />
+                </div>
+              ) : (
+                <CashCount value={closeCount} onChange={setCloseCount} />
+              )}
+              <button type="button" onClick={() => setCloseByTotal((v) => !v)} className="text-[11px] font-bold text-[#0B3B2E] hover:underline">
+                {closeByTotal ? "Count note by note instead" : "Type one total instead"}
+              </button>
               <div className="border border-red-100 bg-red-50 px-3 py-2 text-[11px] text-red-700">
                 Once closed, no further sales can be posted until a new session is opened on this till.
               </div>
@@ -1158,11 +1271,61 @@ const POSTerminal = () => {
             <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
               <button type="button" onClick={() => setShowCloseModal(false)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
               <button type="button" onClick={confirmCloseSession} disabled={closingSession} className="bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-50">
-                {closingSession ? "Closing…" : "Close Session"}
+                {closingSession ? "Closing…" : `Close with ${kes(closeByTotal ? Number(closeFloat || 0) : cashCountTotal(closeCount))}`}
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {/* ── Shift closed: counted vs expected ─────────────────────────── */}
+      {closeResult && (() => {
+        const sm = closeResult.summary || {};
+        const v = Number(sm.cashVariance || 0);
+        return (
+          <div className="fixed inset-0 z-[130] flex items-start justify-center overflow-y-auto bg-slate-950/45 px-4 py-6 backdrop-blur-[2px] sm:items-center">
+            <div className="w-full max-w-sm border border-slate-200 bg-white shadow-2xl">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-[#0B3B2E] px-4 py-3 text-white">
+                <h2 className="text-sm font-extrabold uppercase tracking-wide">Shift closed — #{closeResult.session?.sessionNumber}</h2>
+                <button type="button" onClick={() => setCloseResult(null)} className="p-1 text-white/80 hover:bg-white/10"><FaTimes /></button>
+              </div>
+              <div className="space-y-1 p-4">
+                <XReadRow label="Cash counted" value={sm.countedCash} bold />
+                <XReadRow label="Till expected" value={sm.expectedCash} />
+                <div className={`mt-1 flex justify-between border px-2 py-1.5 text-sm font-black ${Math.abs(v) < 0.01 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : v < 0 ? "border-red-200 bg-red-50 text-red-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
+                  <span>{Math.abs(v) < 0.01 ? "Balanced" : v < 0 ? "Short" : "Over"}</span>
+                  <span className="tabular-nums">{kes(Math.abs(v))}</span>
+                </div>
+                <div className="pt-2">
+                  <XReadRow label="Takings" value={sm.totalSales} />
+                  {sm.totalRefunds > 0 && <XReadRow label="(−) Refunds" value={sm.totalRefunds} neg />}
+                  <div className="flex justify-between py-0.5 text-[11px] text-slate-600"><span>Sales</span><span className="font-bold text-slate-800">{sm.salesCount}</span></div>
+                </div>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 bg-slate-50 px-4 py-3">
+                <button type="button" onClick={() => { if (!printSessionReport(closeResult.session, closeResult, company)) toast.error("Pop-up blocked — allow pop-ups for this site to print"); }}
+                  className="flex items-center gap-1.5 border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">
+                  <FaPrint className="text-[10px]" /> Print Z-Read
+                </button>
+                <button type="button" onClick={() => setCloseResult(null)} className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127]">Done</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ── Returns: find the receipt, then take the goods back ───────── */}
+      {findSaleOpen && session && (
+        <FindSaleModal sessionId={session._id} onClose={() => setFindSaleOpen(false)} onPick={(id) => { setFindSaleOpen(false); setReturnSaleId(id); }} />
+      )}
+      {returnSaleId && session && (
+        <ReturnModal
+          saleId={returnSaleId}
+          sessionId={session._id}
+          cashierToken={pin.cashierToken}
+          onClose={() => { setReturnSaleId(null); scanRef.current?.focus(); }}
+          onDone={() => { setReturnSaleId(null); scanRef.current?.focus(); }}
+        />
       )}
 
       {/* ── Cash In / Out modal ────────────────────────────────────── */}
@@ -1188,6 +1351,23 @@ const POSTerminal = () => {
                   placeholder={cashModalType === "cash_in" ? "e.g. Petty cash top-up" : "e.g. Supplier payment, banking"}
                   className="h-7 w-full border border-slate-300 px-2.5 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
                 />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
+                  {cashModalType === "cash_in" ? "Where the money came from" : "Where the money went"}
+                </label>
+                <AppSelect
+                  value={cashAccount}
+                  onChange={(v) => setCashAccount(v ?? "")}
+                  size="sm"
+                  options={[
+                    { value: "", label: "Office safe / other cash — no book entry" },
+                    ...(cashAccounts[cashModalType] || []).map((a) => ({ value: a._id, label: `${a.code} · ${a.name}` })),
+                  ]}
+                />
+                <p className="mt-1 text-[10px] text-slate-500">
+                  {cashModalType === "cash_in" ? "e.g. the bank account it was drawn from, or the owner's capital." : "e.g. the bank account it was banked in, or the expense it paid."}
+                </p>
               </div>
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
@@ -1222,12 +1402,23 @@ const POSTerminal = () => {
                   <span className="ml-2 text-slate-400">Opened {fmtDateTime(xReadData.session.openedAt)}</span>
                 </div>
                 <div className="divide-y divide-slate-100 px-4 py-3 space-y-3">
+                  {xReadData.summary.blind ? (
+                  <div>
+                    <p className="mb-2 border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+                      Blind close is on: takings and the expected cash stay hidden until the drawer is counted at close. A manager can see them.
+                    </p>
+                    <div className="flex justify-between py-0.5 text-[11px] text-slate-600"><span>Sales</span><span className="font-bold text-slate-800">{xReadData.summary.salesCount}</span></div>
+                    {xReadData.summary.refundCount > 0 && <div className="flex justify-between py-0.5 text-[11px] text-slate-600"><span>Returns</span><span className="font-bold text-slate-800">{xReadData.summary.refundCount}</span></div>}
+                    {xReadData.summary.voidCount > 0 && <div className="flex justify-between py-0.5 text-[11px] text-slate-600"><span>Voids</span><span className="font-bold text-red-600">{xReadData.summary.voidCount}</span></div>}
+                  </div>
+                  ) : (<>
                   {/* Cash summary */}
                   <div>
                     <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">Cash Summary</p>
                     <XReadRow label="Opening Float" value={xReadData.summary.openingFloat} />
                     <XReadRow label="Cash Sales"    value={xReadData.summary.cashSales} />
                     {xReadData.summary.totalCashIn  > 0 && <XReadRow label="(+) Cash In"  value={xReadData.summary.totalCashIn} />}
+                    {xReadData.summary.cashRefunds > 0 && <XReadRow label="(−) Cash Refunds" value={xReadData.summary.cashRefunds} neg />}
                     {xReadData.summary.totalCashOut > 0 && <XReadRow label="(−) Cash Out" value={xReadData.summary.totalCashOut} neg />}
                     <div className="mt-1 border-t border-slate-200 pt-1">
                       <XReadRow label="Expected Cash" value={xReadData.summary.expectedCash} bold />
@@ -1247,6 +1438,12 @@ const POSTerminal = () => {
                       <span>Sales Count</span>
                       <span className="font-bold text-slate-800">{xReadData.summary.salesCount}</span>
                     </div>
+                    {xReadData.summary.totalRefunds > 0 && (
+                      <>
+                        <XReadRow label={`(−) Refunds (${xReadData.summary.refundCount || 0})`} value={xReadData.summary.totalRefunds} neg />
+                        <XReadRow label="Net Sales" value={xReadData.summary.netSales} bold />
+                      </>
+                    )}
                     {xReadData.summary.voidCount > 0 && (
                       <div className="flex justify-between py-0.5 text-[11px] text-slate-600">
                         <span>Voids</span>
@@ -1254,6 +1451,7 @@ const POSTerminal = () => {
                       </div>
                     )}
                   </div>
+                  </>)}
                   {/* Movements log */}
                   {xReadData.movements?.length > 0 && (
                     <div className="pt-2">
@@ -1272,7 +1470,7 @@ const POSTerminal = () => {
                             <tr key={m._id} className="border-t border-slate-100">
                               <td className="py-0.5 capitalize text-slate-700 font-semibold">{m.type.replace(/_/g, " ")}</td>
                               <td className={`py-0.5 text-right font-bold ${m.type === "cash_out" ? "text-red-600" : "text-emerald-700"}`}>
-                                {m.type === "cash_out" ? "−" : ""}{formatMoney(m.amount)}
+                                {m.type === "cash_out" ? "−" : ""}{kes(m.amount)}
                               </td>
                               <td className="py-0.5 text-slate-500">{m.reason || "—"}</td>
                               <td className="py-0.5 text-slate-400 whitespace-nowrap">{fmtDateTime(m.createdAt)}</td>
@@ -1323,7 +1521,7 @@ const POSTerminal = () => {
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-bold text-slate-800">{p.label}</div>
                       <div className="text-[10px] text-slate-400">
-                        {p.cart.length} item{p.cart.length !== 1 ? "s" : ""} · {formatMoney(total)} · {elapsed < 1 ? "just now" : `${elapsed}m ago`}
+                        {p.cart.length} item{p.cart.length !== 1 ? "s" : ""} · {kes(total)} · {elapsed < 1 ? "just now" : `${elapsed}m ago`}
                       </div>
                       <div className="mt-0.5 text-[10px] text-slate-500 truncate">
                         {p.cart.slice(0, 3).map((l) => l.productName).join(", ")}
@@ -1367,7 +1565,7 @@ const POSTerminal = () => {
         <div className="fixed inset-0 z-[130] flex items-start justify-center overflow-y-auto bg-slate-950/45 px-4 py-6 backdrop-blur-[2px] sm:items-center">
           <div className="w-full max-w-sm border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 bg-[#0B3B2E] px-4 py-3">
-              <span className="text-sm font-extrabold uppercase tracking-wide text-white">Checkout — {formatMoney(grandTotal)}</span>
+              <span className="text-sm font-extrabold uppercase tracking-wide text-white">Checkout — {kes(grandTotal)}</span>
               <button type="button" onClick={() => setShowCheckout(false)} className="p-1 text-white/80 hover:bg-white/10"><FaTimes /></button>
             </div>
             <div className="p-4 space-y-3">
@@ -1381,6 +1579,10 @@ const POSTerminal = () => {
                   <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Phone</label>
                   <input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className="h-7 w-full border border-slate-300 px-2.5 text-xs outline-none focus:border-[#0B3B2E]" />
                 </div>
+                {posSettings?.kraETIMSEnabled && posSettings?.etimsCompany?.enabled && <div className="col-span-2">
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Customer KRA PIN <span className="font-normal normal-case text-slate-400">(optional, for a tax invoice)</span></label>
+                  <input value={customerPin} onChange={(e) => setCustomerPin(e.target.value.toUpperCase())} maxLength={11} placeholder="A123456789B" className="h-7 w-full border border-slate-300 px-2.5 text-xs uppercase outline-none focus:border-[#0B3B2E]" />
+                </div>}
               </div>
               <div>
                 <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">
@@ -1418,8 +1620,8 @@ const POSTerminal = () => {
                 {payments.length > 1 && (() => {
                   const allocated = round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0));
                   const remaining = round2(grandTotal - allocated);
-                  if (remaining > 0)  return <p className="text-[10px] font-bold text-amber-600">Unallocated: {formatMoney(remaining)}</p>;
-                  if (remaining < 0)  return <p className="text-[10px] font-bold text-red-500">Over-allocated by {formatMoney(Math.abs(remaining))}</p>;
+                  if (remaining > 0)  return <p className="text-[10px] font-bold text-amber-600">Unallocated: {kes(remaining)}</p>;
+                  if (remaining < 0)  return <p className="text-[10px] font-bold text-red-500">Over-allocated by {kes(Math.abs(remaining))}</p>;
                   return <p className="text-[10px] font-bold text-emerald-600">Fully allocated</p>;
                 })()}
               </div>
@@ -1433,13 +1635,26 @@ const POSTerminal = () => {
                 <div>
                   <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Change</label>
                   <div className={`flex h-7 items-center justify-end border px-2.5 text-sm font-extrabold tabular-nums ${change < 0 ? "border-red-300 text-red-600 bg-red-50" : "border-emerald-300 text-emerald-700 bg-emerald-50"}`}>
-                    {formatMoney(Math.max(0, change))}
+                    {kes(Math.max(0, change))}
                   </div>
                 </div>
               </div>
 
+              {/* one tap for the note the customer hands over (cash only) */}
+              {payments.length === 1 && payments[0].method === "cash" && (
+                <div className="flex flex-wrap gap-1">
+                  {[grandTotal, ...quickCash(grandTotal)].map((n, i) => (
+                    <button key={n} type="button"
+                      onClick={() => { setAmountTendered(String(n)); setPayLine(0, "amount", String(grandTotal)); }}
+                      className={`border px-2.5 py-1.5 text-xs font-black tabular-nums ${Number(amountTendered) === n ? "border-[#0B3B2E] bg-[#0B3B2E] text-white" : "border-slate-300 bg-white text-slate-700 hover:border-[#0B3B2E]"}`}>
+                      {i === 0 ? "Exact" : n.toLocaleString("en-KE")}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {payTotal < grandTotal && (
-                <div className="text-xs font-bold text-red-600">Short by {formatMoney(grandTotal - payTotal)}</div>
+                <div className="text-xs font-bold text-red-600">Short by {kes(grandTotal - payTotal)}</div>
               )}
 
               <div>
@@ -1453,16 +1668,17 @@ const POSTerminal = () => {
                 className="flex w-full items-center justify-center gap-2 bg-[#0B3B2E] py-3 text-sm font-extrabold text-white hover:bg-[#0A3127] disabled:opacity-50"
               >
                 <FaCheck />
-                {submitting ? "Processing…" : `Complete Sale — ${formatMoney(grandTotal)}`}
+                {submitting ? "Processing…" : `Complete Sale — ${kes(grandTotal)}`}
               </button>
-              <p className="text-center text-[10px] text-slate-400">
-                A receipt will print automatically after completing the sale.
-              </p>
+              <label className="flex items-center justify-center gap-1.5 text-[11px] text-slate-600">
+                <input type="checkbox" checked={smsReceiptOn} onChange={(e) => { setSmsReceiptOn(e.target.checked); writeDevice(companyId, { smsReceipt: e.target.checked }); }} />
+                <FaSms className="text-[#0B3B2E]" /> Text the receipt to the customer's phone{customerPhone ? "" : " (enter a phone above)"}
+              </label>
             </div>
           </div>
         </div>
       )}
-    </DashboardLayout>
+    </PosShell>
   );
 };
 

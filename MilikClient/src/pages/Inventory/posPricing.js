@@ -45,3 +45,20 @@ export const priceSale = (lines = [], options = {}) => {
     grandTotal: r2(grandTotal),
   };
 };
+
+// What `qty` units of a sale line refund, from what the customer actually paid on that line (discount
+// and VAT included). The last units back take whatever is left, so a line returned in pieces always
+// adds up to the cent. line: { qty, lineTotal, vatAmount, qtyReturned, amountReturned, vatReturned }.
+export const refundForLine = (line, qty) => {
+  const sold = Number(line.qty) || 0;
+  const remaining = sold - (Number(line.qtyReturned) || 0);
+  if (sold <= 0 || qty <= 0) return { lineTotal: 0, vatAmount: 0, netAmount: 0 };
+  if (qty >= remaining - 1e-9) {
+    const lineTotal = r2((Number(line.lineTotal) || 0) - (Number(line.amountReturned) || 0));
+    const vatAmount = r2((Number(line.vatAmount) || 0) - (Number(line.vatReturned) || 0));
+    return { lineTotal, vatAmount, netAmount: r2(lineTotal - vatAmount) };
+  }
+  const lineTotal = r2(((Number(line.lineTotal) || 0) * qty) / sold);
+  const vatAmount = r2(((Number(line.vatAmount) || 0) * qty) / sold);
+  return { lineTotal, vatAmount, netAmount: r2(lineTotal - vatAmount) };
+};

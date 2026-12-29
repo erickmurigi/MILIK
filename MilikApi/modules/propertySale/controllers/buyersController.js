@@ -15,6 +15,8 @@ import { ownBuyerFilter } from "../middleware/agentScope.js";
 import { andInto, wordsSearchFilter } from "../services/saleSearch.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { findPhoneDuplicate, duplicatePhoneResponse } from "../services/duplicatePhone.js";
+import { cleanPartyFields } from "../services/partyFields.js";
+import SaleProject from "../models/SaleProject.js";
 
 const fillPlaceholders = (text, vars) =>
   String(text || "").replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => vars[k] ?? `{${k}}`);
@@ -31,8 +33,31 @@ export const scopedBuyerFilter = async (req, business, base = {}) => {
 
 // Fields a client may write. KYC files have their own upload/remove endpoints; numbering and audit fields are
 // server-owned; assignedAgent is handled separately below.
-const BUYER_FIELDS = ["fullName", "idNumber", "phone", "email", "address", "nationality", "source", "kycStatus", "kycDocuments", "notes"];
+const BUYER_FIELDS = [
+  "fullName", "idNumber", "kraPin", "phone", "email", "address", "nationality", "source", "kycStatus", "kycDocuments", "notes",
+  "nextOfKin", "customerType", "interestedProject", "preferredUnitType", "purchaseRequirements",
+];
 const pickBuyerFields = (body = {}) => Object.fromEntries(Object.entries(body).filter(([k]) => BUYER_FIELDS.includes(k)));
+
+// Picks the writable fields and checks them: KRA PIN format, next of kin shape, and that the project the
+// buyer is interested in belongs to this company. Returns { fields } or { error }.
+const cleanBuyerBody = async (business, body = {}) => {
+  const fields = pickBuyerFields(body);
+  const err = cleanPartyFields(fields);
+  if (err) return { error: err };
+  for (const k of ["customerType", "preferredUnitType"]) if (k in fields) fields[k] = String(fields[k] ?? "").trim().slice(0, 80);
+  if ("purchaseRequirements" in fields) fields.purchaseRequirements = String(fields.purchaseRequirements ?? "").trim().slice(0, 2000);
+  if ("interestedProject" in fields) {
+    const raw = fields.interestedProject;
+    const pid = (raw && typeof raw === "object" ? raw._id : raw) || null; // a populated project sent back is fine
+    if (pid) {
+      if (!mongoose.Types.ObjectId.isValid(String(pid))) return { error: "Choose a valid project" };
+      if (!(await SaleProject.exists({ _id: pid, business }))) return { error: "That project doesn't belong to this company" };
+    }
+    fields.interestedProject = pid;
+  }
+  return { fields };
+};
 
 const assertAgentInBusiness = async (business, agentId) => {
   if (!agentId) return null;
@@ -71,7 +96,8 @@ export const getBuyer = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const buyer = await SaleBuyer.findOne(await scopedBuyerFilter(req, business, { _id: req.params.id }))
-      .populate("assignedAgent", "fullName agentNumber").lean();
+      .populate("assignedAgent", "fullName agentNumber")
+      .populate("interestedProject", "name projectNumber").lean();
     if (!buyer) return next(createError(404, "Buyer not found"));
     res.status(200).json(buyer);
   } catch (err) {
@@ -87,11 +113,13 @@ export const createBuyer = async (req, res, next) => {
     const assignedAgent = req.saleAgentId || req.body?.assignedAgent || null;
     const agentErr = await assertAgentInBusiness(business, assignedAgent);
     if (agentErr) return next(createError(400, agentErr));
+    const cleaned = await cleanBuyerBody(business, req.body);
+    if (cleaned.error) return next(createError(400, cleaned.error));
     const duplicate = await findPhoneDuplicate({ business, phone: req.body?.phone });
     if (duplicate && req.body?.allowDuplicate !== true) return res.status(409).json(duplicatePhoneResponse(req, duplicate));
     const buyerNumber = await generateSequentialNumber(SaleBuyer, business, "BYR");
     const buyer = await SaleBuyer.create({
-      ...pickBuyerFields(req.body),
+      ...cleaned.fields,
       assignedAgent,
       business,
       buyerNumber,
@@ -117,7 +145,9 @@ export const updateBuyer = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const updates = pickBuyerFields(req.body);
+    const cleaned = await cleanBuyerBody(business, req.body);
+    if (cleaned.error) return next(createError(400, cleaned.error));
+    const updates = cleaned.fields;
     const current = await SaleBuyer.findOne(await scopedBuyerFilter(req, business, { _id: req.params.id }))
       .select("_id buyerNumber fullName assignedAgent").lean();
     if (!current) return next(createError(404, "Buyer not found"));

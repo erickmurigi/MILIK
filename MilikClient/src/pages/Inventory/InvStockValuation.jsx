@@ -48,12 +48,16 @@ const InvStockValuation = () => {
     return q ? allRows.filter((r) => `${r.product?.name} ${r.product?.sku || ""}`.toLowerCase().includes(q)) : allRows;
   }, [allRows, search]);
   const totalValue = useMemo(() => rows.reduce((s, r) => s + Number(r.totalValue || 0), 0), [rows]);
+  const transitValue = useMemo(() => rows.reduce((s, r) => s + (r.inTransit ? Number(r.totalValue || 0) : 0), 0), [rows]);
   const productCount = useMemo(() => new Set(rows.map((r) => String(r.product?._id))).size, [rows]);
   const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
 
   const renderRow = useCallback((r) => (
     <>
-      <td className={`${cell} truncate normal-case font-semibold text-slate-900`}>{r.product?.name || "-"}</td>
+      <td className={`${cell} truncate normal-case font-semibold text-slate-900`} title={r.inTransit ? `On the way: ${(r.transfers || []).join(", ")}` : undefined}>
+        {r.product?.name || "-"}
+        {r.inTransit && r.transfers?.length > 0 && <span className="ml-1.5 font-normal text-slate-500">· {r.transfers.join(", ")}</span>}
+      </td>
       <td className={`${cell} truncate normal-case text-slate-600`}>{r.product?.sku || "-"}</td>
       <td className={`${cell} text-right tabular-nums text-slate-900`}>{fmtQty(r.balance)}<span className="ml-1 normal-case text-slate-500">{r.product?.unitOfMeasure}</span></td>
       <td className={`${cell} text-right tabular-nums text-slate-700`}>{fmtAmt(r.unitCost)}</td>
@@ -78,9 +82,9 @@ const InvStockValuation = () => {
     subtitle: "Stock on hand × average cost",
     company,
     filters: [["Location", locationOptions.find((o) => o.value === location)?.label || "All locations"], ["Search", search]],
-    summaryItems: [["Stock value", `KES ${fmtAmt(totalValue)}`], ["Products", String(productCount)]],
+    summaryItems: [["Stock value", `KES ${fmtAmt(totalValue)}`], ...(transitValue ? [["Of which in transit", `KES ${fmtAmt(transitValue)}`]] : []), ["Products", String(productCount)]],
     columns: [
-      { label: "Product", value: (r) => r.product?.name || "-" },
+      { label: "Product", value: (r) => (r.inTransit && r.transfers?.length ? `${r.product?.name || "-"} · ${r.transfers.join(", ")}` : r.product?.name || "-") },
       { label: "SKU", value: (r) => r.product?.sku || "" },
       { label: "On hand", align: "right", value: (r) => `${fmtQty(r.balance)} ${r.product?.unitOfMeasure || ""}`.trim() },
       { label: "Avg cost", align: "right", value: (r) => fmtAmt(r.unitCost) },
@@ -96,6 +100,7 @@ const InvStockValuation = () => {
     <InventoryShell>
       <ListToolbar className="mb-1">
         <ListToolbar.Stat label="Stock value" value={`KES ${fmtAmt(totalValue)}`} />
+        {transitValue > 0 && <ListToolbar.Stat label="In transit" value={`KES ${fmtAmt(transitValue)}`} title="Sent between locations but not yet received — still part of stock value" />}
         <ListToolbar.Stat label="Products" value={productCount} />
         <ListToolbar.Divider />
         <ListToolbar.Input width="w-[180px]" placeholder="Product or SKU…" value={search} onChange={(e) => setSearch(e.target.value)} />

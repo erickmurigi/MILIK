@@ -1,9 +1,8 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
-import { FaLock } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
 import { saleApi } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
@@ -11,48 +10,13 @@ import CurrencyInput from "../../components/common/CurrencyInput";
 import AppSelect from "../../components/common/AppSelect";
 import SalePhotosField from "./SalePhotosField";
 import useSalePhotoDraft from "../../hooks/useSalePhotoDraft";
-import useSaleFormOptions from "../../hooks/useSaleFormOptions";
+import useSaleFormOptions, { keepSavedOption, agentLabel as agentOptionLabel, ownerLabel as ownerOptionLabel, advocateLabel as advocateOptionLabel } from "../../hooks/useSaleFormOptions";
 import { errorMessage, useProjectInvalidate } from "./SaleProjectShared";
+import { Section, Toggle, LockNote, Required, labelClass, inputClass, hintClass } from "./saleFormUi";
 
 // New / edit project — a full page (it outgrew the modal). The one decision that drives every posting on
 // the project — how it sells and who takes the buyers' money — sits in its own section, and is fixed once
 // the project has deals / payments (the server enforces the same rule: services/projectMode.js).
-const labelClass = "mb-1 block text-xs font-bold text-slate-900";
-const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20 disabled:bg-slate-50 disabled:text-slate-500";
-const hintClass = "mt-1 text-[10px] text-slate-500";
-const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
-
-const Section = ({ title, children, className = "" }) => (
-  <div className={`border border-slate-200 bg-white ${className}`}>
-    <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
-      {typeof title === "string" ? <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">{title}</h3> : title}
-    </div>
-    <div className="p-2.5">{children}</div>
-  </div>
-);
-
-// Two/three-way choice shown in a Section header in place of its title
-const Toggle = ({ options, value, onChange, disabled }) => (
-  <div className="inline-flex border border-slate-300">
-    {options.map((o) => (
-      <button
-        key={o.value}
-        type="button"
-        disabled={disabled}
-        title={o.hint}
-        onClick={() => onChange(o.value)}
-        className={`px-3 py-1 text-[11px] font-bold disabled:cursor-not-allowed ${value === o.value ? "bg-[#0B3B2E] text-white" : "bg-white text-slate-700 hover:bg-slate-50 disabled:hover:bg-white"}`}
-      >
-        {o.label}
-      </button>
-    ))}
-  </div>
-);
-
-const LockNote = ({ children }) => (
-  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500"><FaLock size={8} /> {children}</span>
-);
-
 const SALES_MODES = [
   { value: "own", label: "Our own development", hint: "The company sells property it owns — buyer money is the company's" },
   { value: "agency", label: "Selling for an owner", hint: "Buyer money is the owner's; commissions and recharged expenses come out of it" },
@@ -98,7 +62,10 @@ function ProjectForm({ project, biz }) {
   const mode = form.salesMode;
   const depositOnly = mode === "deposit_only";
   const forOwner = mode !== "own";
-  const { agentFormOptions, advocateFormOptions, ownerFormOptions, pmsPropertyFormOptions, saleSettings } = useSaleFormOptions(biz, { withOwners: forOwner });
+  const { agentFormOptions: activeAgentOptions, advocateFormOptions: activeAdvocateOptions, ownerFormOptions: activeOwnerOptions, pmsPropertyFormOptions, saleSettings } = useSaleFormOptions(biz, { withOwners: forOwner });
+  const agentFormOptions = useMemo(() => keepSavedOption(activeAgentOptions, project?.assignedAgent, agentOptionLabel), [activeAgentOptions, project]);
+  const advocateFormOptions = useMemo(() => keepSavedOption(activeAdvocateOptions, project?.assignedAdvocate, advocateOptionLabel), [activeAdvocateOptions, project]);
+  const ownerFormOptions = useMemo(() => keepSavedOption(activeOwnerOptions, project?.owner, ownerOptionLabel), [activeOwnerOptions, project]);
   const useAdvocates = Boolean(saleSettings?.useAdvocates);
   const advocateCollects = !depositOnly && form.moneyCollectedBy === "advocate";
   const modeLocked = Boolean(project?.locks?.salesMode);

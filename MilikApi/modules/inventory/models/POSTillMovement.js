@@ -13,6 +13,8 @@ const posTillMovementSchema = new mongoose.Schema(
     reason:    { type: String, trim: true, default: "" },
     reference: { type: String, trim: true, default: "" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    account:   { type: mongoose.Schema.Types.ObjectId, ref: "ChartOfAccount", default: null }, // other side in the books (cash in/out)
+    approvedBy:{ type: mongoose.Schema.Types.ObjectId, ref: "User", default: null }, // manager whose PIN allowed a cash out
   },
   { timestamps: true }
 );

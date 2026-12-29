@@ -166,7 +166,7 @@ const InvoiceForm = () => {
   };
 
   const onSubmit = (e) => { e.preventDefault(); save(''); };
-  const handleCancel = () => (id ? navigate(`/clients/invoices/${id}`, { state: { tabTitle: original?.invoiceNumber } }) : navigate('/clients/invoices'));
+  const handleCancel = () => (id ? navigate(`/clients/invoices/${id}`, { replace: true, state: { tabTitle: original?.invoiceNumber } }) : navigate('/clients/invoices', { replace: true }));
   const handleReset = () => {
     setForm(emptyForm(params.get('clientId') || '', params.get('contractId') || '', Number(settings?.defaultPaymentTermsDays ?? 30), settings?.invoicePrefix || 'CINV', settings?.invoiceTerms || ''));
     setLines([blankLine(defaultTaxCodeKey, 'invoice')]);

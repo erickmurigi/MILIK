@@ -5,7 +5,7 @@ const cellInputClass = "h-6 w-full border border-slate-300 bg-white px-2 text-ri
 const th = "px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white";
 
 // Editable list of { thresholdPct, releasePct } tiers — shared by the company-wide Commission Release
-// Schedule (Settings) and any deal-level override of it (SaleDealFormModal / SaleCommissions), since both
+// Schedule (Settings) and any deal-level override of it (SaleDealForm / SaleCommissions), since both
 // edit the exact same shape and need the exact same add/remove/validate behavior. Laid out as a compact table
 // (one ~28px row per tier) like the other settings lists.
 export default function TierListEditor({ tiers, setTiers, label }) {

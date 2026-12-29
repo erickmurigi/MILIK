@@ -13,6 +13,17 @@ import { round2 } from "../../utils/math.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
+// KRA PIN: letter, 9 digits, letter (e.g. P051234567B). Blank is allowed (e.g. a foreign vendor).
+const KRA_PIN_RE = /^[A-Z]\d{9}[A-Z]$/;
+const cleanKraPin = (value) => String(value || "").trim().toUpperCase();
+const MAX_TERMS_DAYS = 365;
+/** Credit days as a whole number 0-365. Anything that isn't a number becomes 0. */
+const clampTermsDays = (value) => {
+  const days = Math.floor(Number(value));
+  return Number.isFinite(days) ? Math.min(MAX_TERMS_DAYS, Math.max(0, days)) : 0;
+};
+const DAY_MS = 86_400_000;
+
 const resolveExpenseAccountId = async (businessId, rawValue) => {
   if (!isValidObjectId(rawValue)) return null;
   const account = await ChartOfAccount.findOne({
@@ -151,7 +162,7 @@ export const computeVendorApAgingRows = async (businessId, asOfDate) => {
     })
       .select("serviceProvider debit")
       .lean(),
-    ServiceProvider.find({ business: businessId }).select("name providerCode").lean(),
+    ServiceProvider.find({ business: businessId }).select("name providerCode paymentTermsDays").lean(),
   ]);
 
   const providerById = new Map(providers.map((p) => [String(p._id), p]));
@@ -183,7 +194,9 @@ export const computeVendorApAgingRows = async (businessId, asOfDate) => {
       const outstanding = round2(invoiceAmount - applied);
       if (outstanding <= 0) continue;
 
-      const daysOverdue = Math.floor((asOf - new Date(inv.transactionDate)) / 86_400_000);
+      // a bill falls due once the provider's credit days have run from its posting date
+      const dueDate = new Date(new Date(inv.transactionDate).getTime() + clampTermsDays(provider?.paymentTermsDays) * DAY_MS);
+      const daysOverdue = Math.floor((asOf - dueDate) / DAY_MS);
       const bucket = assignAgingBucket(daysOverdue);
       totals[bucket] = round2(totals[bucket] + outstanding);
       totals.total = round2(totals.total + outstanding);
@@ -197,7 +210,7 @@ export const computeVendorApAgingRows = async (businessId, asOfDate) => {
         landlordName: "—",
         category: null,
         status: "approved",
-        dueDate: inv.transactionDate,
+        dueDate,
         amount: outstanding,
         daysOverdue,
         bucket,
@@ -227,6 +240,9 @@ export const createServiceProvider = async (req, res, next) => {
     const name = String(req.body?.name || "").trim();
     if (!name) return next(createError(400, "Service provider name is required"));
 
+    const kraPin = cleanKraPin(req.body?.kraPin);
+    if (kraPin && !KRA_PIN_RE.test(kraPin)) return next(createError(400, "The KRA PIN should look like P051234567B"));
+
     const whtRate = clampWhtRate(req.body?.whtRate);
     const defaultExpenseAccount = await resolveExpenseAccountId(businessId, req.body?.defaultExpenseAccount);
     const doc = await ServiceProvider.create({
@@ -237,7 +253,9 @@ export const createServiceProvider = async (req, res, next) => {
       email: req.body?.email || "",
       phone: req.body?.phone || "",
       category: req.body?.category || "general",
-      kraPin: req.body?.kraPin || "",
+      kraPin,
+      address: String(req.body?.address || "").trim(),
+      paymentTermsDays: clampTermsDays(req.body?.paymentTermsDays),
       accountNumber: req.body?.accountNumber || "",
       paybillNumber: req.body?.paybillNumber || "",
       bankName: req.body?.bankName || "",
@@ -304,6 +322,50 @@ export const getServiceProviders = async (req, res, next) => {
   }
 };
 
+// One provider for its edit page, with what we owe them, their last payment and their open
+// (draft / approved, not yet paid) vouchers. Four indexed queries, all scoped to this one provider.
+export const getServiceProvider = async (req, res, next) => {
+  try {
+    const businessId = resolveBusinessId(req);
+    if (!businessId) return next(createError(400, "Company context is required"));
+    if (!isValidObjectId(req.params.id)) return next(createError(400, "Invalid provider ID"));
+
+    const provider = await ServiceProvider.findOne({ _id: req.params.id, business: businessId })
+      .populate("defaultExpenseAccount", "code name")
+      .lean();
+    if (!provider) return next(createError(404, "Service provider not found"));
+
+    const businessIdObj = new mongoose.Types.ObjectId(String(businessId));
+    const [outstandingMap, lastPaid, openAgg] = await Promise.all([
+      computeOutstandingMap(businessId, [provider._id]),
+      PaymentVoucher.findOne({ business: businessId, serviceProvider: provider._id, status: "paid" })
+        .sort({ paidDate: -1, updatedAt: -1 })
+        .select("voucherNo amount whtAmount whtNetAmount paidDate")
+        .lean(),
+      PaymentVoucher.aggregate([
+        { $match: { business: businessIdObj, serviceProvider: provider._id, status: { $in: ["draft", "approved"] } } },
+        { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: "$amount" } } },
+      ]),
+    ]);
+
+    const summary = {
+      owed: outstandingMap.get(String(provider._id)) || 0,
+      lastPayment: lastPaid
+        ? {
+            voucherNo: lastPaid.voucherNo,
+            date: lastPaid.paidDate || null,
+            // what actually left the bank: the gross less any tax held back
+            amount: Number(lastPaid.whtAmount || 0) > 0 ? round2(lastPaid.whtNetAmount) : round2(lastPaid.amount),
+          }
+        : null,
+      openVouchers: { count: openAgg[0]?.count || 0, amount: round2(openAgg[0]?.amount || 0) },
+    };
+    res.status(200).json({ success: true, data: provider, summary });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const updateServiceProvider = async (req, res, next) => {
   try {
     const businessId = resolveBusinessId(req);
@@ -312,12 +374,18 @@ export const updateServiceProvider = async (req, res, next) => {
     const row = await ServiceProvider.findOne({ _id: req.params.id, business: businessId });
     if (!row) return next(createError(404, "Service provider not found"));
 
-    const allowed = ["name", "contactPerson", "email", "phone", "category", "kraPin", "accountNumber", "paybillNumber", "bankName", "branchName", "accountName", "mobileNumber", "subjectToWht", "whtRate", "whtCategory", "isActive", "notes"];
+    const allowed = ["name", "contactPerson", "email", "phone", "category", "kraPin", "address", "paymentTermsDays", "accountNumber", "paybillNumber", "bankName", "branchName", "accountName", "mobileNumber", "subjectToWht", "whtRate", "whtCategory", "isActive", "notes"];
     allowed.forEach((field) => {
       if (!Object.prototype.hasOwnProperty.call(req.body || {}, field)) return;
-      if (field === "name") { row[field] = String(req.body[field] || "").trim(); return; }
+      if (field === "name" || field === "address") { row[field] = String(req.body[field] || "").trim(); return; }
+      if (field === "kraPin") { row[field] = cleanKraPin(req.body[field]); return; }
+      if (field === "paymentTermsDays") { row[field] = clampTermsDays(req.body[field]); return; }
       row[field] = req.body[field];
     });
+    // only a PIN being changed is checked, so an older record with an odd PIN can still be edited
+    if (row.isModified("kraPin") && row.kraPin && !KRA_PIN_RE.test(row.kraPin)) {
+      return next(createError(400, "The KRA PIN should look like P051234567B"));
+    }
     if (Object.prototype.hasOwnProperty.call(req.body || {}, "defaultExpenseAccount")) {
       row.defaultExpenseAccount = await resolveExpenseAccountId(businessId, req.body.defaultExpenseAccount);
     }

@@ -118,9 +118,9 @@ export const repairReceiptGL = async (req, res, next) => {
 
 const populatePO = (q) =>
   q
-    .populate("supplier", "name contactName phone email address kraPin")
+    .populate("supplier", "name contactName phone email address kraPin paymentTermsDays bankDetails")
     .populate("location", "name type")
-    .populate("lines.product", "name sku unitOfMeasure costPrice")
+    .populate("lines.product", "name sku unitOfMeasure costPrice trackBatches")
     .populate("receipts.lines.product", "name sku")
     .populate("createdBy", "name username surname otherNames")
     .populate("updatedBy", "name username surname otherNames");
@@ -225,11 +225,38 @@ export const getPurchaseOrder = async (req, res, next) => {
   }
 };
 
+// Order lines, checked the same way on create and edit: a real product, listed once, qty above zero,
+// cost not negative. Returns the lines to save and the order total.
+const orderLines = (lines) => {
+  if (!Array.isArray(lines) || !lines.length) throw createError(400, "At least one line is required");
+  const seenProducts = new Set();
+  let totalAmount = 0;
+  const processed = lines.map((l) => {
+    if (!l.product || !mongoose.Types.ObjectId.isValid(String(l.product))) throw createError(400, "Each line must have a valid product");
+    if (seenProducts.has(String(l.product))) throw createError(400, "Duplicate products in lines — combine quantities instead");
+    seenProducts.add(String(l.product));
+    const qtyOrdered = Number(l.qtyOrdered);
+    if (!Number.isFinite(qtyOrdered) || qtyOrdered <= 0) throw createError(400, "Each line qtyOrdered must be positive");
+    const unitCost = Number(l.unitCost || 0);
+    if (!Number.isFinite(unitCost) || unitCost < 0) throw createError(400, "Unit cost cannot be negative");
+    const totalCost = Math.round(qtyOrdered * unitCost * 100) / 100;
+    totalAmount += totalCost;
+    return { product: String(l.product), qtyOrdered, qtyReceived: 0, unitCost, totalCost };
+  });
+  return { lines: processed, totalAmount: Math.round(totalAmount * 100) / 100 };
+};
+const orderDateOf = (v) => {
+  if (!v) return null;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) throw createError(400, "Invalid order date");
+  return d;
+};
+
 export const createPurchaseOrder = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const { supplier, location, lines = [], expectedDate, notes } = req.body;
+    const { supplier, location, lines = [], expectedDate, notes, orderDate } = req.body;
 
     if (!supplier || !mongoose.Types.ObjectId.isValid(String(supplier))) {
       throw createError(400, "Valid supplier is required");
@@ -237,31 +264,7 @@ export const createPurchaseOrder = async (req, res, next) => {
     if (!location || !mongoose.Types.ObjectId.isValid(String(location))) {
       throw createError(400, "Valid receiving location is required");
     }
-    if (!Array.isArray(lines) || !lines.length) throw createError(400, "At least one line is required");
-
-    const seenProducts = new Set();
-    let totalAmount = 0;
-    const processedLines = lines.map((l) => {
-      if (!l.product || !mongoose.Types.ObjectId.isValid(String(l.product))) {
-        throw createError(400, "Each line must have a valid product");
-      }
-      if (seenProducts.has(String(l.product))) throw createError(400, "Duplicate products in lines — combine quantities instead");
-      seenProducts.add(String(l.product));
-      if (!l.qtyOrdered || Number(l.qtyOrdered) <= 0) {
-        throw createError(400, "Each line qtyOrdered must be positive");
-      }
-      const unitCost = Number(l.unitCost || 0);
-      if (unitCost < 0) throw createError(400, "Unit cost cannot be negative");
-      const totalCost = Math.round(Number(l.qtyOrdered) * unitCost * 100) / 100;
-      totalAmount += totalCost;
-      return {
-        product: String(l.product),
-        qtyOrdered: Number(l.qtyOrdered),
-        qtyReceived: 0,
-        unitCost,
-        totalCost,
-      };
-    });
+    const { lines: processedLines, totalAmount } = orderLines(lines);
 
     const poNumber = await nextSequenceNumber(business, "po", "PO");
 
@@ -271,9 +274,9 @@ export const createPurchaseOrder = async (req, res, next) => {
       supplier: String(supplier),
       location: String(location),
       lines: processedLines,
-      orderDate: new Date(),
+      orderDate: orderDateOf(orderDate) || new Date(),
       expectedDate: expectedDate ? new Date(expectedDate) : null,
-      totalAmount: Math.round(totalAmount * 100) / 100,
+      totalAmount,
       notes: notes ? String(notes).trim() : "",
       status: "draft",
       createdBy: userId,
@@ -306,25 +309,15 @@ export const updatePurchaseOrder = async (req, res, next) => {
       order.expectedDate = req.body.expectedDate ? new Date(req.body.expectedDate) : null;
     }
     if (req.body.notes !== undefined) order.notes = String(req.body.notes).trim();
+    if (req.body.orderDate) order.orderDate = orderDateOf(req.body.orderDate);
     if (req.body.status && ["draft", "sent"].includes(req.body.status)) {
       order.status = req.body.status;
     }
 
     if (Array.isArray(req.body.lines)) {
-      let totalAmount = 0;
-      order.lines = req.body.lines.map((l) => {
-        const unitCost = Number(l.unitCost || 0);
-        const totalCost = Math.round(Number(l.qtyOrdered) * unitCost * 100) / 100;
-        totalAmount += totalCost;
-        return {
-          product: String(l.product),
-          qtyOrdered: Number(l.qtyOrdered),
-          qtyReceived: 0,
-          unitCost,
-          totalCost,
-        };
-      });
-      order.totalAmount = Math.round(totalAmount * 100) / 100;
+      const { lines, totalAmount } = orderLines(req.body.lines);
+      order.lines = lines;
+      order.totalAmount = totalAmount;
     }
 
     order.updatedBy = userId;
@@ -343,7 +336,7 @@ export const receiveGoods = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const receivedLines = req.body.lines; // [{ lineId, qtyReceived, unitCost? }]
+    const receivedLines = req.body.lines; // [{ lineId, qtyReceived, unitCost?, batchNumber?, expiryDate? }]
     if (!Array.isArray(receivedLines) || !receivedLines.length) {
       throw createError(400, "Provide lines with quantities received");
     }
@@ -366,13 +359,16 @@ export const receiveGoods = async (req, res, next) => {
         if (qty <= 0) continue;
         const unitCost = Number(recv.unitCost ?? line.unitCost ?? 0);
         if (!Number.isFinite(unitCost) || unitCost < 0) throw createError(400, "Unit cost cannot be negative");
-        workItems.push({ line, qty, unitCost, hasNewCost: recv.unitCost !== undefined });
+        workItems.push({
+          line, qty, unitCost, hasNewCost: recv.unitCost !== undefined,
+          batchNumber: String(recv.batchNumber || "").trim(), expiryDate: recv.expiryDate || null,
+        });
       }
       if (!workItems.length) throw createError(400, "Nothing to receive - enter a quantity above zero for at least one line");
 
       const effectiveUserId = userId || String(order.updatedBy || order.createdBy || "") || null;
       const entries = await postStockEntries(
-        workItems.map(({ line, qty, unitCost }) => ({
+        workItems.map(({ line, qty, unitCost, batchNumber, expiryDate }) => ({
           business,
           location: String(order.location),
           product: String(line.product),
@@ -380,6 +376,10 @@ export const receiveGoods = async (req, res, next) => {
           qty,
           unitCost,
           costMode: "in",
+          // batch-tracked products: the batch number is required on a delivery (ignored otherwise)
+          batch: batchNumber,
+          expiryDate,
+          requireBatch: true,
           reference: order.poNumber,
           purchaseOrder: order._id,
           notes: `Goods received from PO ${order.poNumber}`,
@@ -405,6 +405,8 @@ export const receiveGoods = async (req, res, next) => {
           qty,
           unitCost,
           stockEntryId: entries[i]._id,
+          batchNumber: entries[i].batchAllocations?.[0]?.batchNumber || "",
+          expiryDate: entries[i].batchAllocations?.[0]?.expiryDate || null,
         })),
         status: "active",
         glStatus: "posted",
@@ -457,7 +459,7 @@ const receivedStockRows = (order) => {
       for (const rl of r.lines) {
         if (String(rl.lineRef) !== String(line._id)) continue;
         covered += Number(rl.qty);
-        rows.push({ product: String(line.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0 });
+        rows.push({ product: String(line.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0, batch: rl.batchNumber || "" });
       }
     }
     const legacy = Math.round((Number(line.qtyReceived) - covered) * 1000) / 1000;
@@ -478,6 +480,7 @@ const reverseReceivedStock = async ({ business, order, rows, stockEntryIds, user
       qty: -r.qty,
       unitCost: r.unitCost,
       costMode: "reverse_in",
+      batch: r.batch || "", // batch-tracked: out of the batch it arrived in (FEFO when not recorded)
       reference: order.poNumber,
       purchaseOrder: order._id,
       notes: note,
@@ -600,7 +603,7 @@ export const cancelReceipt = async (req, res, next) => {
 
       const touched = await reverseReceivedStock({
         business, order,
-        rows: receipt.lines.map((rl) => ({ product: String(rl.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0 })),
+        rows: receipt.lines.map((rl) => ({ product: String(rl.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0, batch: rl.batchNumber || "" })),
         stockEntryIds: receipt.lines.map((rl) => String(rl.stockEntryId)).filter(Boolean),
         userId, note: `Receipt cancelled — PO ${order.poNumber}`, txn,
       });

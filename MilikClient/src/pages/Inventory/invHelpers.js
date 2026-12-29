@@ -28,3 +28,10 @@ export const payLabel = (m) => PAY_METHOD_LABELS[m] || (m ? m.charAt(0).toUpperC
 
 export const fmtDateShort = (d) => (d ? new Date(d).toLocaleDateString("en-GB") : "-");
 export const fmtTime = (d) => (d ? new Date(d).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "");
+
+// Batch numbers + expiry dates (products with "Batches & expiry" on).
+/** "Batch A12 · exp 31/01/2027" for a stock movement, or "" when it has no batch. */
+export const batchText = (e) => (e?.batch ? `Batch ${e.batch}${e.expiryDate ? ` exp ${fmtDateShort(e.expiryDate)}` : ""}` : "");
+/** One batch on hand: "A12 6 exp 31/01/2027 (Shop)". */
+export const lotText = (b) =>
+  `${b.batchNumber || "Unbatched"} ${fmtQty(b.qtyOnHand)}${b.expiryDate ? ` exp ${fmtDateShort(b.expiryDate)}` : ""}${b.location?.name ? ` (${b.location.name})` : ""}`;

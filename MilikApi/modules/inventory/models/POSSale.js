@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { posEtimsStatusSchema } from "./posEtimsStatus.js";
 
 const PAYMENT_METHODS = ["cash", "mpesa", "card", "credit", "mixed"];
 const SALE_STATUSES   = ["completed", "voided"];
@@ -17,6 +18,18 @@ const saleLineSchema = new mongoose.Schema(
     lineTotal:    { type: Number, default: 0 },               // what the customer pays for the line, VAT included (services/posPricing.js)
     costPrice:    { type: Number, default: 0 },               // weighted average cost at the moment of sale (COGS)
     priceOverridden: { type: Boolean, default: false },       // price changed or discount above the limit (needed pos-terminal.override)
+    approvedBy:      { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null }, // manager whose PIN allowed the override
+    qtyReturned:  { type: Number, default: 0, min: 0 },       // taken back so far (POSReturn)
+    amountReturned: { type: Number, default: 0, min: 0 },     // refunded so far for this line, VAT included
+    vatReturned:  { type: Number, default: 0, min: 0 },       // VAT part of amountReturned
+    // batch-tracked products: the batches this line was sold from (FEFO), so a return goes back to them
+    batches: [{
+      _id: false,
+      batchNumber: { type: String, trim: true, default: "" },
+      expiryDate:  { type: Date, default: null },
+      qty:         { type: Number, default: 0 },
+      qtyReturned: { type: Number, default: 0 },
+    }],
   },
   { _id: true }
 );
@@ -48,11 +61,22 @@ const posSaleSchema = new mongoose.Schema(
     change:        { type: Number, default: 0 },
     customerName:  { type: String, trim: true, default: "" },
     customerPhone: { type: String, trim: true, default: "" },
+    customerPin:   { type: String, trim: true, uppercase: true, default: "" }, // customer's KRA PIN, sent to eTIMS
     cashier:       { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     voidedBy:      { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     voidedAt:      { type: Date, default: null },
     voidReason:    { type: String, trim: true, default: "" },
+    // Till PINs: the signed-in device account when a PIN cashier made the sale (cashier = the PIN person),
+    // and the manager whose PIN allowed a price change / the void when the cashier lacked the right.
+    deviceUser:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    approvedBy:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    voidApprovedBy:{ type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     notes:         { type: String, trim: true, default: "" },
+    smsSentAt:     { type: Date, default: null },             // last receipt texted to the customer
+    smsSentTo:     { type: String, trim: true, default: "" },
+    returnedTotal: { type: Number, default: 0 },              // refunded so far across all returns
+    etims:         { type: posEtimsStatusSchema, default: undefined }, // KRA eTIMS for the sale (services/posEtims.js)
+    etimsVoid:     { type: posEtimsStatusSchema, default: undefined }, // KRA credit note when the sale was voided
   },
   { timestamps: true }
 );
@@ -61,6 +85,7 @@ posSaleSchema.index({ business: 1, receiptNumber: 1 }, { unique: true });
 posSaleSchema.index({ business: 1, location: 1, createdAt: -1 });
 posSaleSchema.index({ business: 1, session: 1, createdAt: -1 });
 posSaleSchema.index({ business: 1, status: 1, createdAt: -1 });
+posSaleSchema.index({ business: 1, "etims.status": 1, createdAt: -1 }, { partialFilterExpression: { "etims.status": { $exists: true } } });
 posSaleSchema.index({ business: 1, cashier: 1, createdAt: -1 });
 posSaleSchema.index({ business: 1, cashier: 1, status: 1, createdAt: -1 });
 

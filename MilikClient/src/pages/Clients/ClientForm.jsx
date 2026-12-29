@@ -211,7 +211,7 @@ const ClientForm = () => {
     }
   };
 
-  const handleCancel = () => navigate(returnTo || (isEdit ? `${base}/${id}` : base));
+  const handleCancel = () => navigate(returnTo || (isEdit ? `${base}/${id}` : base), { replace: true });
   const handleReset = () => { setForm(EMPTY); setDuplicates([]); dupKeyRef.current = ''; };
 
   if (loading) {

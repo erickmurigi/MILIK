@@ -46,15 +46,19 @@ export const purchaseOrderHtml = (po, company) => {
     docNumber: po.poNumber,
     status: statusOf(PO_STATUS, po.status),
     watermark: po.status === "cancelled" ? "CANCELLED" : "",
-    meta: [["Order date", formatDate(po.orderDate)], ...(po.expectedDate ? [["Deliver by", formatDate(po.expectedDate)]] : [])],
+    meta: [
+      ["Order date", formatDate(po.orderDate)],
+      ...(po.expectedDate ? [["Deliver by", formatDate(po.expectedDate)]] : []),
+      ["Terms", Number(sup.paymentTermsDays) > 0 ? `${Number(sup.paymentTermsDays)} days` : "On delivery"],
+    ],
     parties: [
-      { heading: "Supplier", name: sup.name || "-", lines: [sup.contactName, sup.phone, sup.email, sup.address, sup.kraPin ? `KRA PIN ${sup.kraPin}` : ""].filter(Boolean) },
+      { heading: "Supplier", name: sup.name || "-", lines: [sup.contactName, sup.phone, sup.email, [sup.address, sup.city].filter(Boolean).join(", "), sup.kraPin ? `KRA PIN ${sup.kraPin}` : ""].filter(Boolean) },
       { heading: "Deliver to", name: po.location?.name || "-", lines: [] },
     ],
     table: {
       columns: [
         { label: "#", narrow: true, value: (_, i) => i + 1 },
-        { label: "Item", value: (l) => itemName(l.product) },
+        { label: "Item", value: (l) => itemName(l.product) + (l.product?.supplierCode ? ` · your code ${l.product.supplierCode}` : "") },
         { label: "Qty", align: "right", value: (l) => `${qty(l.qtyOrdered)} ${l.product?.unitOfMeasure || ""}`.trim() },
         { label: "Unit cost", align: "right", value: (l) => amt(l.unitCost) },
         { label: `Amount (${currency})`, align: "right", value: (l) => amt(l.totalCost || Number(l.qtyOrdered || 0) * Number(l.unitCost || 0)) },
@@ -114,9 +118,9 @@ export const downloadPurchaseOrderPdf = async (req, res, next) => {
     if (!mongoose.isValidObjectId(req.params.id)) throw createError(404, "Purchase order not found");
     const [po, company] = await Promise.all([
       InvPurchaseOrder.findOne({ _id: req.params.id, business })
-        .populate("supplier", "name contactName phone email address kraPin")
+        .populate("supplier", "name contactName phone email address city kraPin paymentTermsDays")
         .populate("location", "name")
-        .populate("lines.product", "name sku unitOfMeasure")
+        .populate("lines.product", "name sku unitOfMeasure supplierCode")
         .populate("createdBy", USER_FIELDS)
         .lean(),
       Company.findById(business).select(COMPANY_PRINT_FIELDS).lean(),

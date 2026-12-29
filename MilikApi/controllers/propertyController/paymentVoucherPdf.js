@@ -32,7 +32,7 @@ export const downloadPaymentVoucherPdf = async (req, res, next) => {
         .populate("liabilityAccount", "code name")
         .populate("debitAccount", "code name")
         .populate("settlementAccount", "code name")
-        .populate("serviceProvider", "name providerCode kraPin")
+        .populate("serviceProvider", "name providerCode kraPin address")
         .populate("landlord", "landlordName taxPin")
         .populate("property", "propertyName name")
         .populate("lines.property", "propertyName name")
@@ -82,7 +82,7 @@ export const downloadPaymentVoucherPdf = async (req, res, next) => {
           name: provider?.name || landlordPayee?.landlordName || "—",
           lines: [
             ...(provider
-              ? [provider.providerCode ? `Code: ${provider.providerCode}` : "", provider.kraPin ? `KRA PIN: ${provider.kraPin}` : ""]
+              ? [provider.providerCode ? `Code: ${provider.providerCode}` : "", provider.kraPin ? `KRA PIN: ${provider.kraPin}` : "", provider.address || ""]
               : [landlordPayee?.taxPin ? `KRA PIN: ${landlordPayee.taxPin}` : ""]),
             // Where the money goes. Blank fields are left off the printout.
             voucher.payeeBank?.bankName ? `Bank: ${voucher.payeeBank.bankName}${voucher.payeeBank.branchName ? ` (${voucher.payeeBank.branchName})` : ""}` : "",

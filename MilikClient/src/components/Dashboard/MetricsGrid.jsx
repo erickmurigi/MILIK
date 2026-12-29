@@ -1,7 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FaBuilding, FaChartLine, FaChartPie, FaHandHoldingUsd, FaHome, FaMoneyBillWave, FaReceipt } from 'react-icons/fa';
-import { DashboardStatCard } from './DashboardCard';
+import { DashboardStatGrid } from './DashboardCard';
 import { MONTHS, fmtKES, fullKES } from './dashboardUtils';
 import { useTerms } from '../../hooks/useTerm';
 
@@ -47,11 +47,7 @@ const MetricsGrid = ({ summary, month, isLandlord }) => {
     });
   }
 
-  return (
-    <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none">
-      {cards.map((card) => <DashboardStatCard key={card.label} compact {...card} value={card.value ?? '…'} />)}
-    </div>
-  );
+  return <DashboardStatGrid cards={cards} />;
 };
 
 export default React.memo(MetricsGrid);

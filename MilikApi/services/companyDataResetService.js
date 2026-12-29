@@ -64,7 +64,7 @@ const TRANSACTIONS = [
   ["Maintenance", "Property Management", "Maintenance requests"],
   ["RentalListingLead", "Property Management", "Listing leads"],
 
-  ["EtimsSubmission", "Contract Management", "eTIMS submissions"],
+  ["EtimsSubmission", "Contract Management", "eTIMS submissions (client invoices and till sales)"],
   ["ClientDunningLog", "Contract Management", "Reminder log"],
   ["ClientInvoiceFlag", "Contract Management", "Disputes"],
   ["ClientPromiseToPay", "Contract Management", "Promises to pay"],
@@ -95,12 +95,16 @@ const TRANSACTIONS = [
   ["CarWashJob", "Car Wash", "Jobs"],
 
   ["POSTillMovement", "Inventory", "Till movements"],
+  ["POSApprovalUse", "Inventory", "Used manager PIN approvals"],
+  ["POSReturn", "Inventory", "POS customer returns"],
   ["POSSale", "Inventory", "POS sales"],
   ["POSSession", "Inventory", "POS sessions"],
   ["InvSupplierPayment", "Inventory", "Supplier payments"],
   ["InvStockTransfer", "Inventory", "Stock transfers"],
+  ["InvStockTake", "Inventory", "Stock takes"],
   ["InvStockEntry", "Inventory", "Stock entries"],
   ["InvStockLevel", "Inventory", "Stock on hand"],
+  ["InvBatch", "Inventory", "Batch stock"],
   ["InvPurchaseOrder", "Inventory", "Purchase orders"],
 
   ["HRPayslip", "HR", "Payslips"],
@@ -177,7 +181,7 @@ const SETUP = [
   "ClientCollectionSettings", "ClientEtimsSettings",
   "LegalSettings",
   "CarWashBranch", "CarWashService", "CarWashCommissionRule", "CarWashLoyaltyProgram", "CarWashExpenseCategoryConfig",
-  "InvCategory", "InvLocation", "InvPaymentMethod", "InvPOSSettings", "InvTaxGroup", "InvUnitOfMeasure",
+  "InvCategory", "InvLocation", "InvPaymentMethod", "InvPOSSettings", "InvTaxGroup", "InvUnitOfMeasure", "InvStaffBranch",
   "HRDepartment", "HRDesignation", "HRKpi", "HRLeaveType", "HRLetterTemplate", "HRPayComponent", "HRSignatory",
   "HRStatutoryConfig", "HRHoliday", "SaleSettings", "Role",
 ];
@@ -185,7 +189,8 @@ const SETUP = [
 // Never deleted and never exported: the company itself, its people and logins, its settings (which hold
 // credentials) and its audit trail.
 // UsageDaily is Milik's own record of how the company used the system (System Admin → Analytics).
-const KEEP = ["Company", "CompanySettings", "User", "AuditLog", "PushToken", "TokenBlacklist", "TrialRequest", "CompanyDataReset", "UsageDaily"];
+// InvPosPin holds staff till PIN hashes: a login credential, like User.
+const KEEP = ["Company", "CompanySettings", "User", "AuditLog", "PushToken", "TokenBlacklist", "TrialRequest", "CompanyDataReset", "UsageDaily", "InvPosPin"];
 
 // Handled separately: numbering restarts, except the counters behind master-record codes kept by the scope.
 const COUNTERS = "SequenceCounter";

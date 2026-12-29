@@ -303,7 +303,7 @@ const AddLandlord = () => {
       }
 
       clearDraftState();
-      navigate("/landlords");
+      navigate("/landlords", { replace: true });
     } catch (err) {
       console.error("Error:", err);
       toast.error(err?.message || (isEditMode ? `Failed to update ${termLandlord.toLowerCase()}` : `Failed to add ${termLandlord.toLowerCase()}`));
@@ -311,7 +311,7 @@ const AddLandlord = () => {
   };
 
   const handleCancel = () => {
-    navigate("/landlords");
+    navigate("/landlords", { replace: true });
   };
 
   const handleReset = () => {

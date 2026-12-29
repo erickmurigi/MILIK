@@ -13,6 +13,9 @@ const saleOwnerSchema = new mongoose.Schema(
     phone: { type: String, trim: true, set: normalizePhoneForStorage, default: "" },
     email: { type: String, trim: true, lowercase: true, default: "" },
     idNumber: { type: String, trim: true, default: "" },
+    // KRA PIN (blank when the person has none, e.g. a foreign buyer). Printed on agreements / statements.
+    kraPin: { type: String, trim: true, uppercase: true, default: "", validate: { validator: (v) => !v || /^[A-Z]\d{9}[A-Z]$/.test(v), message: "KRA PIN must be a letter, 9 digits and a letter (e.g. A012345678X)" } },
+    address: { type: String, trim: true, default: "" },
     payeeBank: {
       bankName: { type: String, trim: true, default: "" },
       branchName: { type: String, trim: true, default: "" },

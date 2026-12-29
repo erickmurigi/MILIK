@@ -229,7 +229,7 @@ const sanitizeDealBody = (body) => {
 const populateDeal = (query) =>
   query
     .populate("listing", "title listingNumber propertyType askingPrice location town county size sizeUnit status grossArea monthlyServiceCharge project")
-    .populate("buyer", "fullName buyerNumber phone email")
+    .populate("buyer", "fullName buyerNumber phone email idNumber kraPin address")
     .populate("agent", "fullName agentNumber phone commissionRate commissionType")
     .populate("advocate", "fullName advocateNumber firm phone")
     .populate("offer", "offerNumber offerAmount");
@@ -432,6 +432,24 @@ export const getDeal = async (req, res, next) => {
   }
 };
 
+// Deal-level release-schedule override (buyer/broker agreed different terms for this one deal) —
+// null means "no override, use the company default"; an explicit [] is a deliberate immediate-release
+// override, so it's distinguished from "not provided" rather than treated as falsy.
+// Returns { brokerTiersOverride, ownerTiersOverride } or { error }. Shared by createDeal and createDealFromOffer.
+const parseTierOverrides = ({ brokerCommissionTiersOverride, ownerCommissionTiersOverride }) => {
+  const parse = (tiers, label) => {
+    if (tiers == null) return { tiers: null };
+    const problem = tiersProblem(tiers, label);
+    if (problem) return { error: problem };
+    return { tiers: tiers.map((t) => ({ thresholdPct: Number(t.thresholdPct), releasePct: Number(t.releasePct) })) };
+  };
+  const broker = parse(brokerCommissionTiersOverride, "Broker commission tiers override");
+  if (broker.error) return { error: broker.error };
+  const owner = parse(ownerCommissionTiersOverride, "Owner commission tiers override");
+  if (owner.error) return { error: owner.error };
+  return { brokerTiersOverride: broker.tiers, ownerTiersOverride: owner.tiers };
+};
+
 export const createDeal = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
@@ -481,21 +499,9 @@ export const createDeal = async (req, res, next) => {
     const chargesError = await applyAdditionalCharges(dealBody, rawDealBody.additionalCharges, business);
     if (chargesError) return next(createError(400, chargesError));
 
-    // Deal-level release-schedule override (buyer/broker agreed different terms for this one deal) —
-    // null means "no override, use the company default"; an explicit [] is a deliberate immediate-release
-    // override, so it's distinguished from "not provided" rather than treated as falsy.
-    let brokerTiersOverride = null;
-    if (brokerCommissionTiersOverride != null) {
-      const problem = tiersProblem(brokerCommissionTiersOverride, "Broker commission tiers override");
-      if (problem) return next(createError(400, problem));
-      brokerTiersOverride = brokerCommissionTiersOverride.map((t) => ({ thresholdPct: Number(t.thresholdPct), releasePct: Number(t.releasePct) }));
-    }
-    let ownerTiersOverride = null;
-    if (ownerCommissionTiersOverride != null) {
-      const problem = tiersProblem(ownerCommissionTiersOverride, "Owner commission tiers override");
-      if (problem) return next(createError(400, problem));
-      ownerTiersOverride = ownerCommissionTiersOverride.map((t) => ({ thresholdPct: Number(t.thresholdPct), releasePct: Number(t.releasePct) }));
-    }
+    const tiers = parseTierOverrides({ brokerCommissionTiersOverride, ownerCommissionTiersOverride });
+    if (tiers.error) return next(createError(400, tiers.error));
+    const { brokerTiersOverride, ownerTiersOverride } = tiers;
 
     const dealNumber = await generateSequentialNumber(SaleDeal, business, "DL");
     // Only the business-verified ids are persisted — never the raw body values
@@ -1147,8 +1153,14 @@ export const createDealFromOffer = async (req, res, next) => {
     if (existingDeal) return next(createError(400, "A deal already exists for this offer"));
 
     const agreedPrice = Number(req.body.agreedPrice ?? offer.counterOfferAmount ?? offer.offerAmount);
-    const { commissionRateOverride, commissionTypeOverride, commissionAmountOverride, whtRate, ...rest } = req.body;
+    const {
+      commissionRateOverride, commissionTypeOverride, commissionAmountOverride, whtRate,
+      brokerCommissionTiersOverride, ownerCommissionTiersOverride, ...rest
+    } = req.body;
     const sanitized = sanitizeDealBody(rest);
+    // A converted offer can carry its own release schedule, same as a deal entered directly
+    const tiers = parseTierOverrides({ brokerCommissionTiersOverride, ownerCommissionTiersOverride });
+    if (tiers.error) return next(createError(400, tiers.error));
 
     // Same override-else-inherit shape as agreedPrice above: an explicit additionalCharges in the
     // request wins (already validated against the business's configured charge types); otherwise the
@@ -1193,6 +1205,10 @@ export const createDealFromOffer = async (req, res, next) => {
       dealDate:            sanitized.dealDate            || new Date(),
       expectedClosingDate: sanitized.expectedClosingDate || null,
       notes:               sanitized.notes               || offer.notes || "",
+      // Deposit-only projects: the deal's own deposit % and programme number (persistNewDeal falls back to
+      // the project default and clears both for full-price projects)
+      depositPct:          sanitized.depositPct ?? null,
+      programmeReference:  sanitized.programmeReference || "",
       createdBy: userId,
       updatedBy: userId,
     });
@@ -1205,6 +1221,7 @@ export const createDealFromOffer = async (req, res, next) => {
         listingId: offer.listing._id, buyerId: offer.buyer._id,
         agreedPrice,
         overrides: { commissionRateOverride, commissionTypeOverride, commissionAmountOverride, whtRate },
+        brokerTiersOverride: tiers.brokerTiersOverride, ownerTiersOverride: tiers.ownerTiersOverride,
       },
     });
 

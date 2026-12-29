@@ -18,7 +18,7 @@ export const inventoryApi = {
   // Products
   listProducts:     (p = {}, o = {}) => adminRequests.get("/inventory/products", { params: p, signal: o.signal }).then(unwrap),
   getProduct:       (id, p = {}) => adminRequests.get(`/inventory/products/${id}`, { params: p }).then(unwrap),
-  lookupProduct:    (q)      => adminRequests.get("/inventory/products/lookup", { params: { q } }).then(unwrap),
+  lookupProduct:    (q, p = {}) => adminRequests.get("/inventory/products/lookup", { params: { q, ...p } }).then(unwrap),
   createProduct:    (b)      => adminRequests.post("/inventory/products", b).then(unwrap),
   updateProduct:    (id, b)  => adminRequests.put(`/inventory/products/${id}`, b).then(unwrap),
   deleteProduct:    (id)     => adminRequests.delete(`/inventory/products/${id}`).then(unwrap),
@@ -27,6 +27,8 @@ export const inventoryApi = {
   // Suppliers
   listSuppliers:    (p = {}, o = {}) => adminRequests.get("/inventory/suppliers", { params: p, signal: o.signal }).then(unwrap),
   getSupplier:      (id)     => adminRequests.get(`/inventory/suppliers/${id}`).then(unwrap),
+  // { data, summary: { owed, accountCode, openOrders, lastOrder } } for the supplier page
+  getSupplierWithSummary: (id) => adminRequests.get(`/inventory/suppliers/${id}`).then((r) => r?.data),
   createSupplier:   (b)      => adminRequests.post("/inventory/suppliers", b).then(unwrap),
   updateSupplier:   (id, b)  => adminRequests.put(`/inventory/suppliers/${id}`, b).then(unwrap),
   deleteSupplier:   (id)     => adminRequests.delete(`/inventory/suppliers/${id}`).then(unwrap),
@@ -37,6 +39,7 @@ export const inventoryApi = {
   getValuation:     (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/valuation", { params: p, signal: o.signal }).then(unwrap),
   getLowStock:      (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/low-stock", { params: p, signal: o.signal }).then(unwrap),
   createManualEntry:(b)      => adminRequests.post("/inventory/stock-movements", b).then(unwrap),
+  listBatches:      (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/batches", { params: p, signal: o.signal }).then(unwrap),
 
   // Stock transfers
   listTransfers:    (p = {}, o = {}) => adminRequests.get("/inventory/transfers", { params: p, signal: o.signal }).then(unwrap),
@@ -89,9 +92,15 @@ export const inventoryApi = {
   // POS Sales
   listSales:        (p = {}, o = {}) => adminRequests.get("/pos/sales", { params: p, signal: o.signal }).then(unwrap),
   getSale:          (id)     => adminRequests.get(`/pos/sales/${id}`).then(unwrap),
+  smsReceipt:       (id, b = {}) => adminRequests.post(`/pos/sales/${id}/sms`, b).then(unwrap),
+  listTillAccounts: (type) => adminRequests.get("/pos/sessions/movement-accounts", { params: { type } }).then(unwrap),
   createSale:       (b)      => adminRequests.post("/pos/sales", b).then(unwrap),
   voidSale:         (id, b)  => adminRequests.post(`/pos/sales/${id}/void`, b).then(unwrap),
+  getSaleEtims:     (id)     => adminRequests.get(`/pos/sales/${id}/etims`).then(unwrap),          // KRA eTIMS details + QR (SVG) for the receipt
+  resendSaleEtims:  (id)     => adminRequests.post(`/pos/sales/${id}/etims/resend`).then((r) => r.data),
   getSalesSummary:  (p = {}) => adminRequests.get("/pos/sales/summary", { params: p }).then(unwrap),
+  createReturn:     (b)      => adminRequests.post("/pos/returns", b).then(unwrap),
+  listReturns:      (p = {}, o = {}) => adminRequests.get("/pos/returns", { params: p, signal: o.signal }).then(unwrap),
 
   // Tax Groups
   listTaxGroups:    (p = {}, o = {}) => adminRequests.get("/inventory/tax-groups", { params: p, signal: o.signal }).then(unwrap),
@@ -118,6 +127,19 @@ export const inventoryApi = {
   // POS / Receipt Settings
   getPOSSettings:    ()  => adminRequests.get("/inventory/pos-settings").then(unwrap),
   updatePOSSettings: (b) => adminRequests.put("/inventory/pos-settings", b).then(unwrap),
+  // The company's KRA eTIMS device (same record as Contract Management's). Raw responses, for EtimsSettingsForm.
+  etimsSettings: {
+    get: () => adminRequests.get("/inventory/pos-settings/etims"),
+    update: (b) => adminRequests.put("/inventory/pos-settings/etims", b),
+    test: () => adminRequests.post("/inventory/pos-settings/etims/test-connection"),
+  },
+
+  // Stock takes (full physical count)
+  getStockTake:        (id)     => adminRequests.get(`/inventory/stock-takes/${id}`).then(unwrap),
+  createStockTake:     (b)      => adminRequests.post("/inventory/stock-takes", b).then(unwrap),
+  saveStockTakeCounts: (id, b)  => adminRequests.patch(`/inventory/stock-takes/${id}/counts`, b).then(unwrap),
+  postStockTake:       (id, b)  => adminRequests.post(`/inventory/stock-takes/${id}/post`, b).then(unwrap),
+  cancelStockTake:     (id)     => adminRequests.post(`/inventory/stock-takes/${id}/cancel`).then(unwrap),
 };
 
 // Paged list replies for the list pages: the whole body { data, total, pages, summary } — the
@@ -128,11 +150,14 @@ export const inventoryPages = {
   products:        pageOf("/inventory/products"),
   suppliers:       pageOf("/inventory/suppliers"),
   movements:       pageOf("/inventory/stock-movements"),
+  expiring:        pageOf("/inventory/stock-movements/expiring"),
   transfers:       pageOf("/inventory/transfers"),
   purchaseOrders:  pageOf("/inventory/purchase-orders"),
   supplierPayments: pageOf("/inventory/supplier-payments"),
   sales:           pageOf("/pos/sales"),
+  returns:         pageOf("/pos/returns"),
   sessions:        pageOf("/pos/sessions"),
+  stockTakes:      pageOf("/inventory/stock-takes"),
 };
 /** usePagedList fetchPage result from a paged body. */
 export const toPage = (body) => ({
@@ -151,3 +176,22 @@ export const normalizeList = (raw, key) => {
   if (raw && Array.isArray(raw.data)) return raw.data;
   return [];
 };
+
+// Till PINs + manager PIN approvals (/api/pos/pins). verifyPin({ pin, purpose: "cashier" | "approve", action?, userId? })
+// returns { token, userId, name, purpose, action, expiresIn }. Wrong PIN = 400, locked = 429 (never 401).
+export const posPinsApi = {
+  listPins:   ()             => adminRequests.get("/pos/pins").then(unwrap),
+  getMyPin:   ()             => adminRequests.get("/pos/pins/me").then(unwrap),
+  setMyPin:   (pin, password) => adminRequests.put("/pos/pins/me", { pin, password }).then((r) => r?.data),
+  removeMyPin: ()            => adminRequests.delete("/pos/pins/me").then((r) => r?.data),
+  setUserPin: (userId, pin)  => adminRequests.put(`/pos/pins/${userId}`, { pin }).then((r) => r?.data),
+  removeUserPin: (userId)    => adminRequests.delete(`/pos/pins/${userId}`).then((r) => r?.data),
+  setUserBranches: (userId, locations) => adminRequests.put(`/pos/pins/${userId}/branches`, { locations }).then((r) => r?.data),
+  verifyPin:  (b)            => adminRequests.post("/pos/pins/verify", b).then(unwrap),
+};
+
+/** Server said this action needs a manager PIN: returns the approval action ("override" | "void" | "refund" | "cashout") or null. */
+export const approvalNeeded = (err) =>
+  (err?.response?.status === 403 && err?.response?.data?.code === "APPROVAL_REQUIRED" && err.response.data.approvalAction) || null;
+/** Server said the cashier PIN session is over: lock the till. */
+export const cashierPinExpired = (err) => err?.response?.data?.code === "CASHIER_PIN_EXPIRED";

@@ -311,7 +311,7 @@ const ContractForm = () => {
     e.preventDefault();
     if (isAmend) applyAmendment(); else saveDraft(false);
   };
-  const handleCancel = () => (id ? navigate(`/clients/contracts/${id}`, { state: { tabTitle: original?.contractNumber } }) : navigate('/clients/contracts'));
+  const handleCancel = () => (id ? navigate(`/clients/contracts/${id}`, { replace: true, state: { tabTitle: original?.contractNumber } }) : navigate('/clients/contracts', { replace: true }));
   const handleReset = () => {
     setForm(emptyForm(params.get('clientId') || ''));
     setLines([blankLine(defaultTaxCodeKey, 'contract')]);

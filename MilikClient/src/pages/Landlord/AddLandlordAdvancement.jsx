@@ -298,7 +298,7 @@ const AddLandlordAdvancement = () => {
       .catch((error) => {
         if (cancelled) return;
         toast.error(error?.response?.data?.message || "Failed to load landlord advance");
-        navigate("/landlords/advancement");
+        navigate("/landlords/advancement", { replace: true });
       })
       .finally(() => { if (!cancelled) setLoadingRow(false); });
     return () => { cancelled = true; };
@@ -349,7 +349,7 @@ const AddLandlordAdvancement = () => {
   // useTabState's cache only clears when a tab is actually closed, not on navigate-away.
   const clearDraft = () => clearTabCache(location.pathname);
 
-  const handleCancel = () => { clearDraft(); navigate("/landlords/advancement"); };
+  const handleCancel = () => { clearDraft(); navigate("/landlords/advancement", { replace: true }); };
 
   const handleSave = async () => {
     if (!canWrite) { toast.warning("You don't have permission to save landlord advancements"); return; }
@@ -392,7 +392,7 @@ const AddLandlordAdvancement = () => {
       else await createLandlordAdvancement(payload);
       toast.success(`Landlord advance ${isEditMode ? "updated" : "saved"}`);
       clearDraft();
-      navigate("/landlords/advancement");
+      navigate("/landlords/advancement", { replace: true });
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to save landlord advance");
     } finally {

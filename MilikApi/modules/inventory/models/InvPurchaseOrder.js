@@ -8,6 +8,8 @@ const receiptLineSchema = new mongoose.Schema({
   qty:          { type: Number, default: 0 },
   unitCost:     { type: Number, default: 0 },
   stockEntryId: { type: mongoose.Schema.Types.ObjectId },
+  batchNumber:  { type: String, trim: true, default: "" },   // batch-tracked products
+  expiryDate:   { type: Date, default: null },
 }, { _id: true });
 
 const receiptSchema = new mongoose.Schema({

@@ -948,7 +948,7 @@ const AddReceipt = () => {
       const created = await createRentPayment(dispatch, payload);
       toast.success("Receipt created successfully");
       clearReceiptDraft();
-      navigate(backToPath);
+      navigate(backToPath, { replace: true });
       if (print && created?._id) {
         downloadReceiptPdf(created._id, { preview: true }).catch(() => toast.error("Failed to print receipt"));
       }
@@ -1631,7 +1631,7 @@ const AddReceipt = () => {
         <div className="flex-shrink-0 border-t border-slate-200 bg-white px-3 py-2">
           <div className="flex items-center justify-end gap-2">
             <button
-              onClick={() => navigate(backToPath)}
+              onClick={() => navigate(backToPath, { replace: true })}
               className="h-7 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
               Cancel

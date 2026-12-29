@@ -4,10 +4,16 @@ import SaleOwner from "../models/SaleOwner.js";
 import SaleProject from "../models/SaleProject.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { ownAdvocateProjectIds } from "../middleware/advocateScope.js";
+import { cleanPartyFields } from "../services/partyFields.js";
 
-const sanitizeOwnerBody = (body) => {
-  const out = { ...body };
+// Only these fields can be written through the API — never business/ownerNumber/createdBy or anything
+// else a client might send.
+const OWNER_FIELDS = ["fullName", "phone", "email", "idNumber", "kraPin", "address", "payeeBank", "status", "commissionTerms", "userId", "notes"];
+const sanitizeOwnerBody = (body = {}) => {
+  const out = Object.fromEntries(Object.entries(body || {}).filter(([k]) => OWNER_FIELDS.includes(k)));
   if ("userId" in out) out.userId = out.userId || null;
+  const err = cleanPartyFields(out);
+  if (err) throw createError(400, err);
   return out;
 };
 
@@ -72,9 +78,10 @@ export const createOwner = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
+    const fields = sanitizeOwnerBody(req.body);
     const ownerNumber = await generateSequentialNumber(SaleOwner, business, "OWN");
     const owner = await SaleOwner.create({
-      ...sanitizeOwnerBody(req.body),
+      ...fields,
       business,
       ownerNumber,
       createdBy: userId,
@@ -90,8 +97,7 @@ export const updateOwner = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const { business: _b, ownerNumber: _n, createdBy: _c, ...rawUpdates } = req.body;
-    const updates = sanitizeOwnerBody(rawUpdates);
+    const updates = sanitizeOwnerBody(req.body);
     const owner = await SaleOwner.findOneAndUpdate(
       { _id: req.params.id, business },
       { ...updates, updatedBy: userId },

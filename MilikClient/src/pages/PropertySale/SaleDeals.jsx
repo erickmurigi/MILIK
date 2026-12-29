@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   FaBalanceScale, FaBan, FaCalendarAlt, FaCheck, FaCheckDouble, FaChevronDown, FaCoins, FaEdit, FaEllipsisV, FaEnvelope, FaEye, FaFileAlt, FaFileContract, FaFileInvoiceDollar, FaLink, FaMoneyBillWave,
   FaFileImport, FaPaperclip, FaPlus, FaPrint, FaRedoAlt, FaSearch, FaSms, FaTimes, FaTrash, FaUpload,
@@ -38,9 +38,8 @@ import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import StatusBadge from "../../components/common/StatusBadge";
 import MilikTable from "../../components/common/MilikTable";
-import DealFormModal from "./SaleDealFormModal";
 import { ScheduleRowsEditor } from "./SaleScheduleGenerator";
-import { PAYMENT_PLAN_LABEL, blankScheduleGeneratorFields } from "./saleScheduleRules";
+import { PAYMENT_PLAN_LABEL } from "./saleScheduleRules";
 import { DEPOSIT_ONLY_BADGE_CLASS } from "./SaleProjectShared";
 import { ConfirmDepositModal, DepositPanel } from "./SaleDepositOnly";
 import { PanelButton, PanelFact, PanelFooter, PanelProgress, PanelSectionHeader, PanelStats, SalePanel } from "./SaleDealPanelShared";
@@ -94,21 +93,6 @@ const LEGAL_STATUS_BADGE = {
   pending_signature: "border-amber-200 bg-amber-50 text-amber-700",
   signed_confirmed:  "border-emerald-200 bg-emerald-50 text-emerald-700",
   cancelled:         "border-rose-200 bg-rose-50 text-rose-700",
-};
-
-const blankDealForm = {
-  listing: "", buyer: "", agent: "", advocate: "", agreedPrice: "", additionalCharges: [], paymentPlan: "installment",
-  dealDate: todayISO(), expectedClosingDate: "", notes: "",
-  commOverrideEnabled: false, commissionRateOverride: "", commissionTypeOverride: "", commissionAmountOverride: "",
-  // Deal-negotiated commission release schedule (buyer/broker agreed different terms for this one deal) —
-  // only ever sent on create; releaseScheduleOverrideEnabled off means "use the company default", same as
-  // today. The two tier arrays are seeded from the company schedule once the toggle is switched on.
-  releaseScheduleOverrideEnabled: false, brokerCommissionTiersOverride: [], ownerCommissionTiersOverride: [],
-  // depositMode/depositValue/installmentCount/frequency/firstInstallmentDate/scheduleRows — the schedule
-  // preview's own inputs, never sent to the API (handleSave strips them before building the
-  // create/update payload; only the resulting scheduleRows get saved, via a separate setSchedule call
-  // chained after the deal itself is created).
-  ...blankScheduleGeneratorFields,
 };
 
 const PAYMENT_TYPES   = ["deposit", "installment", "final_payment", "other"];
@@ -855,9 +839,8 @@ const SaleDeals = () => {
   const queryClient    = useQueryClient();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
 
-  const [saving,         setSaving]         = useState(false);
+  const navigate       = useNavigate();
   const [actionKey,      setActionKey]      = useState("");
-  const [dealModal,      setDealModal]      = useState(null);   // { editingId, initial } while the deal form is open
   const [closingDeal,    setClosingDeal]    = useState(null);
   const [cancellingDeal, setCancellingDeal] = useState(null);
   // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
@@ -971,7 +954,6 @@ const SaleDeals = () => {
 
   const cashbookOptions     = useMemo(() => cashbookAccounts.map((a) => ({ value: a._id, label: `${a.code ? `${a.code} — ` : ""}${a.name}` })), [cashbookAccounts]);
   const agentFilterOptions  = useMemo(() => agents.map((a)  => ({ value: a._id, label: `${a.fullName}${a.agentNumber ? ` (${a.agentNumber})` : ""}` })), [agents]);
-  const agentFormOptions    = useMemo(() => agents.map((a)  => ({ value: a._id, label: `${a.fullName} (${a.agentNumber})` })), [agents]);
 
   const dealPmts    = useMemo(() => (dealPmtsData?.data ?? []).filter((p) => p.status === "paid"), [dealPmtsData]);
   const dealInvoices = dealInvoicesData?.data ?? [];
@@ -1110,81 +1092,9 @@ const SaleDeals = () => {
     }
   };
 
-  const editingId = dealModal?.editingId || "";
-  const openCreate = () => setDealModal({ editingId: "", initial: blankDealForm });
-  const openEdit   = useCallback((row) => {
-    setDealModal({
-      editingId: row._id,
-      initial: {
-        listing: row.listing?._id || row.listing || "",
-        buyer:   row.buyer?._id   || row.buyer   || "",
-        agent:   row.agent?._id   || row.agent   || "",
-        advocate: row.advocate?._id || row.advocate || "",
-        agreedPrice:         row.agreedPrice || "",
-        additionalCharges:   row.additionalCharges || [],
-        paymentPlan:         row.paymentPlan || "installment",
-        dealDate:            row.dealDate ? new Date(row.dealDate).toISOString().split("T")[0] : todayISO(),
-        expectedClosingDate: row.expectedClosingDate ? new Date(row.expectedClosingDate).toISOString().split("T")[0] : "",
-        notes:               row.notes || "",
-        ...(isDepositOnly(row) && {
-          collectionMode:     "deposit_only",
-          depositPct:         row.depositPct ?? "",
-          programmeReference: row.programmeReference || "",
-          depositCompletedAt: row.depositCompletedAt || null,
-        }),
-      },
-    });
-  }, []);
-
-  const handleSave = async (form) => {
-    if (!form.listing) return toast.warning(`Select the ${T.saleListing.toLowerCase()}`);
-    if (!form.buyer)   return toast.warning(`Select the ${T.saleBuyer.toLowerCase()}`);
-    if (!form.agreedPrice || Number(form.agreedPrice) <= 0) return toast.warning("Valid agreed price required");
-    setSaving(true);
-    try {
-      // depositMode/depositValue/installmentCount/frequency/firstInstallmentDate/scheduleRows only drive
-      // the generator above — the deal itself never stores them; scheduleRows gets saved separately via
-      // setSchedule, once the new deal's id exists to attach it to.
-      const {
-        commOverrideEnabled, commissionRateOverride, commissionTypeOverride, commissionAmountOverride,
-        releaseScheduleOverrideEnabled, brokerCommissionTiersOverride, ownerCommissionTiersOverride,
-        depositMode: _dm, depositValue: _dv, installmentCount: _ic, frequency: _fq, firstInstallmentDate: _fd, scheduleRows,
-        ...baseForm
-      } = form;
-      const payload = { ...baseForm, business: biz, agreedPrice: Number(form.agreedPrice), agent: form.agent || undefined, advocate: form.advocate || undefined, expectedClosingDate: form.expectedClosingDate || undefined };
-      if (!editingId && form.agent && commOverrideEnabled) {
-        if (commissionRateOverride !== "") payload.commissionRateOverride = Number(commissionRateOverride);
-        if (commissionTypeOverride !== "") payload.commissionTypeOverride = commissionTypeOverride;
-        if (commissionAmountOverride !== "") payload.commissionAmountOverride = Number(commissionAmountOverride);
-      }
-      if (!editingId && releaseScheduleOverrideEnabled) {
-        payload.brokerCommissionTiersOverride = brokerCommissionTiersOverride;
-        payload.ownerCommissionTiersOverride = ownerCommissionTiersOverride;
-      }
-      if (editingId) {
-        await saleApi.updateDeal(editingId, payload);
-      } else {
-        const newDeal = await saleApi.createDeal(payload);
-        if (scheduleRows?.length) {
-          try {
-            await saleApi.setSchedule({ dealId: newDeal._id, items: scheduleRows });
-          } catch (scheduleErr) {
-            // The deal itself is already created successfully — a schedule mismatch shouldn't look like
-            // the whole save failed. Open the existing schedule builder flow as the fallback.
-            toast.warn(scheduleErr?.response?.data?.message || "Deal created, but the payment schedule couldn't be saved — set it up from the deal's Schedule tab.");
-          }
-        }
-      }
-      invalidate();
-      if (editingId) invalidateDeal(editingId);
-      setDealModal(null);
-      toast.success(`${T.saleDeal} ${editingId ? "updated" : "created"}`);
-    } catch (err) {
-      toast.error(err?.response?.data?.message || `Failed to save ${T.saleDeal.toLowerCase()}`);
-    } finally {
-      setSaving(false);
-    }
-  };
+  // New / edit open as full pages (SaleDealForm.jsx); Save and Cancel come back here
+  const openCreate = () => navigate("/sale/deals/new", { state: { returnTo: "/sale/deals" } });
+  const openEdit   = useCallback((row) => navigate(`/sale/deals/${row._id}/edit`, { state: { returnTo: "/sale/deals" } }), [navigate]);
 
   const handleClose = async (closeForm) => {
     if (!closingDeal) return;
@@ -1434,6 +1344,7 @@ const SaleDeals = () => {
             buyer.buyerNumber ? `${T.saleBuyer} Ref: ${buyer.buyerNumber}` : "",
             buyer.phone, buyer.email,
             buyer.idNumber ? `ID / Passport: ${buyer.idNumber}` : "",
+            buyer.kraPin ? `KRA PIN: ${buyer.kraPin}` : "",
           ],
         },
         subject: `RE: SALE OF ${listing.title || listing.listingNumber || ""}${listing.unitNumber ? ` (${listing.unitNumber})` : ""}`,
@@ -1955,21 +1866,6 @@ const SaleDeals = () => {
       )}
 
       </div>{/* end relative wrapper */}
-
-      {/* New / Edit Deal Modal */}
-      {dealModal && (
-        <DealFormModal
-          editingId={dealModal.editingId}
-          initial={dealModal.initial}
-          saving={saving}
-          agentFormOptions={agentFormOptions}
-          agents={agents}
-          advocateFormOptions={advocateFormOptions}
-          saleSettings={saleSettings}
-          onClose={() => setDealModal(null)}
-          onSubmit={handleSave}
-        />
-      )}
 
       {/* Cancel Deal Modal */}
       {cancellingDeal && (

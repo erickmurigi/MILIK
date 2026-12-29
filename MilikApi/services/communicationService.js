@@ -1470,7 +1470,8 @@ export const sendCommunication = async ({ businessId, contextType, channel, temp
  * Send a one-off SMS to a specific phone number using the company's default SMS profile.
  * Used by modules that compose their own message bodies (e.g. loyalty, alerts).
  */
-export const sendAdHocSms = async ({ businessId, phone, body, templateKey = 'adhoc', recipientName = '' } = {}) => {
+// contextType + recordId (optional) tie the log to a record, for the "SMS sent" tag on lists.
+export const sendAdHocSms = async ({ businessId, phone, body, templateKey = 'adhoc', recipientName = '', contextType = '', recordId = '' } = {}) => {
   if (!phone || !body) return null;
   try {
     const company = await ensureCompany(businessId);
@@ -1486,6 +1487,8 @@ export const sendAdHocSms = async ({ businessId, phone, body, templateKey = 'adh
       templateKey,
       to: phone,
       recipientName,
+      contextType,
+      recordId: recordId ? String(recordId) : '',
       body,
       status: 'sent', // the provider accepted it (it didn't throw); some providers return no id
       providerMessageId: result?.messageId || '',
@@ -1504,6 +1507,8 @@ export const sendAdHocSms = async ({ businessId, phone, body, templateKey = 'adh
       templateKey,
       to: phone,
       recipientName,
+      contextType,
+      recordId: recordId ? String(recordId) : '',
       body,
       status: 'failed',
       error: String(err?.message || 'Unknown error').slice(0, 500),

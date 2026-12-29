@@ -76,6 +76,12 @@ export const getServiceProviders = async (filters = {}, { signal } = {}) => {
   };
 };
 
+// One provider plus { owed, lastPayment, openVouchers } for its edit page.
+export const getServiceProvider = async (id, { signal } = {}) => {
+  const res = await adminRequests.get(`/service-providers/${id}`, { signal });
+  return res.data;
+};
+
 export const createServiceProvider = async (payload) => {
   const res = await adminRequests.post("/service-providers", payload);
   return res.data;

@@ -12,6 +12,16 @@ const saleAgentSchema = new mongoose.Schema(
     phone: { type: String, trim: true, set: normalizePhoneForStorage, default: "" },
     email: { type: String, trim: true, lowercase: true, default: "" },
     idNumber: { type: String, trim: true, default: "" },
+    // KRA PIN (blank when the person has none, e.g. a foreign buyer). Printed on agreements / statements.
+    kraPin: { type: String, trim: true, uppercase: true, default: "", validate: { validator: (v) => !v || /^[A-Z]\d{9}[A-Z]$/.test(v), message: "KRA PIN must be a letter, 9 digits and a letter (e.g. A012345678X)" } },
+    // Where commission is paid (printed on the commission statement)
+    payeeBank: {
+      bankName: { type: String, trim: true, default: "" },
+      branchName: { type: String, trim: true, default: "" },
+      accountName: { type: String, trim: true, default: "" },
+      accountNumber: { type: String, trim: true, default: "" },
+      mobileNumber: { type: String, trim: true, set: normalizePhoneForStorage, default: "" },
+    },
     commissionRate: { type: Number, min: 0, default: 3 },
     commissionType: { type: String, enum: COMMISSION_TYPES, default: "percentage" },
     status: { type: String, enum: AGENT_STATUSES, default: "active", index: true },

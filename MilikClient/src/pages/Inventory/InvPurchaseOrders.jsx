@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   FaBan, FaCheck, FaChevronDown, FaEdit, FaHistory, FaMoneyBillWave, FaPaperPlane, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaUndo,
@@ -41,7 +41,6 @@ const EDITABLE = ["draft", "sent"];
 const RECEIVABLE = ["draft", "sent", "partially_received"];
 const CANCELLABLE = ["draft", "sent", "partially_received"];
 const defaultFilters = () => ({ search: "", status: "", location: "", from: "", to: "" });
-const emptyLine = () => ({ product: "", qty: "", unitCost: "" });
 
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 const receiptValue = (r) => (r.lines || []).reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitCost || 0), 0);
@@ -50,162 +49,19 @@ const listOf = (d) => (Array.isArray(d) ? d : d?.data ?? []);
 const smallTable = "w-full table-fixed text-xs";
 const smallHead = "bg-slate-50 text-[10px] font-black uppercase tracking-wide text-slate-600";
 
-const useSuppliers = () => {
-  const { data: suppliers = [] } = useQuery({
-    queryKey: ["inv-suppliers-ref", "picker"],
-    queryFn: async () => listOf(await inventoryApi.listSuppliers({ active: true, limit: 1000 })),
-    staleTime: 5 * 60_000,
-  });
-  return useMemo(() => suppliers.map((s) => ({ value: s._id, label: s.name })), [suppliers]);
-};
-
-// ── Create / edit (draft or sent) ────────────────────────────────────────────
-const PoFormModal = ({ editing, initialLines, onClose, onSaved }) => {
-  const supplierOptions = useSuppliers();
-  const { products, locationOptions } = useStockPickers();
-  const productOptions = useMemo(() => products.map((p) => ({ value: p._id, label: p.sku ? `${p.name} · ${p.sku}` : p.name })), [products]);
-  const blank = () => ({
-    supplier: "", location: locationOptions.length === 1 ? locationOptions[0].value : "", expectedDate: "", notes: "",
-    lines: initialLines?.length
-      ? initialLines.map((l) => ({ product: l.product, qty: l.qty ? String(l.qty) : "", unitCost: l.unitCost != null ? String(l.unitCost) : "" }))
-      : [emptyLine()],
-  });
-  const [form, setForm] = useState(() => (editing ? {
-    supplier: editing.supplier?._id || editing.supplier || "",
-    location: editing.location?._id || editing.location || "",
-    expectedDate: editing.expectedDate ? String(editing.expectedDate).slice(0, 10) : "",
-    notes: editing.notes || "",
-    lines: (editing.lines || []).map((l) => ({ product: l.product?._id || l.product, qty: String(l.qtyOrdered), unitCost: String(l.unitCost ?? "") })),
-  } : blank()));
-  const [saving, setSaving] = useState(false);
-  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const setLine = (i, k, v) => setForm((f) => ({
-    ...f,
-    lines: f.lines.map((l, j) => {
-      if (j !== i) return l;
-      if (k === "product") {
-        const p = products.find((x) => x._id === v);
-        return { ...l, product: v ?? "", unitCost: l.unitCost === "" && p ? String(p.costPrice ?? "") : l.unitCost };
-      }
-      return { ...l, [k]: v };
-    }),
-  }));
-  const total = form.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitCost || 0), 0);
-
-  const save = async (e) => {
-    e.preventDefault();
-    if (saving) return;
-    if (!form.supplier) { toast.error("Pick the supplier"); return; }
-    if (!form.location) { toast.error("Pick the receiving location"); return; }
-    const lines = form.lines.filter((l) => l.product || l.qty);
-    if (!lines.length) { toast.error("Add at least one item"); return; }
-    if (!lines.every((l) => l.product && Number(l.qty) > 0)) { toast.error("Each line needs a product and a quantity above zero"); return; }
-    if (lines.some((l) => Number(l.unitCost || 0) < 0)) { toast.error("Unit cost cannot be negative"); return; }
-    if (new Set(lines.map((l) => l.product)).size !== lines.length) { toast.error("A product is listed twice: combine the quantities"); return; }
-    setSaving(true);
-    const payload = {
-      supplier: form.supplier,
-      location: form.location,
-      expectedDate: form.expectedDate || (editing ? null : undefined),
-      notes: form.notes.trim(),
-      lines: lines.map((l) => ({ product: l.product, qtyOrdered: Number(l.qty), unitCost: Number(l.unitCost || 0) })),
-    };
-    try {
-      if (editing) await inventoryApi.updatePurchaseOrder(editing._id, payload);
-      else await inventoryApi.createPurchaseOrder(payload);
-      toast.success(editing ? "Purchase order updated" : "Purchase order saved as draft");
-      onSaved();
-    } catch (err) {
-      toast.error(apiError(err, "Could not save the purchase order"));
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      title={editing ? `Edit purchase order · ${editing.poNumber}` : "New purchase order"}
-      onClose={onClose}
-      wide
-      footer={
-        <>
-          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
-          {!editing && <button type="button" onClick={() => setForm(blank())} className={footerBtn}>Reset</button>}
-          <button type="submit" form="inv-po-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save order"}</button>
-        </>
-      }
-    >
-      <form id="inv-po-form" onSubmit={save} className="space-y-2">
-        <Section title="Order">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
-            <Field label="Supplier" required>
-              <AppSelect value={form.supplier} onChange={(v) => set("supplier", v ?? "")} options={supplierOptions} placeholder="Select…" searchable size="sm" />
-            </Field>
-            <Field label="Receive into" required>
-              <AppSelect value={form.location} onChange={(v) => set("location", v ?? "")} options={locationOptions} placeholder="Select…" searchable size="sm" />
-            </Field>
-            <Field label="Expected delivery">
-              <input type="date" className={inputClass} value={form.expectedDate} onChange={(e) => set("expectedDate", e.target.value)} />
-            </Field>
-            <Field label="Notes">
-              <input className={inputClass} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional" />
-            </Field>
-          </div>
-        </Section>
-
-        <Section title="Items" bodyClass="p-0">
-          <table className={smallTable}>
-            <thead className={smallHead}>
-              <tr>
-                <th className="px-2 py-1.5 text-left">Product</th>
-                <th className="w-24 px-2 py-1.5 text-right">Qty</th>
-                <th className="w-32 px-2 py-1.5 text-right">Unit cost</th>
-                <th className="w-28 px-2 py-1.5 text-right">Line total</th>
-                <th className="w-9" />
-              </tr>
-            </thead>
-            <tbody>
-              {form.lines.map((l, i) => (
-                <tr key={i} className="border-t border-slate-100">
-                  <td className="px-2 py-1">
-                    <AppSelect value={l.product} onChange={(v) => setLine(i, "product", v)} options={productOptions} placeholder="Search products…" searchable size="sm" />
-                  </td>
-                  <td className="px-2 py-1">
-                    <input type="number" min="0" step="any" className={`${tableInputClass} text-right tabular-nums`} value={l.qty} onChange={(e) => setLine(i, "qty", e.target.value)} placeholder="0" />
-                  </td>
-                  <td className="px-2 py-1">
-                    <CurrencyInput prefix={null} value={l.unitCost} onChange={(e) => setLine(i, "unitCost", e.target.value)} inputClassName={`${tableInputClass} text-right tabular-nums`} />
-                  </td>
-                  <td className="px-2 py-1 text-right font-semibold tabular-nums text-slate-900">{fmtAmt(Number(l.qty || 0) * Number(l.unitCost || 0))}</td>
-                  <td className="px-1 py-1 text-center">
-                    {form.lines.length > 1 && (
-                      <button type="button" title="Remove line" onClick={() => set("lines", form.lines.filter((_, j) => j !== i))} className={actionBtnDanger}><FaTimes size={11} /></button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="flex items-center justify-between border-t border-slate-100 px-2 py-1.5">
-            <button type="button" onClick={() => set("lines", [...form.lines, emptyLine()])} className="text-xs font-bold text-[#0B3B2E] hover:underline">+ Add line</button>
-            <span className="text-xs text-slate-700">Order total <span className="ml-2 text-sm font-black tabular-nums text-slate-900">KES {fmtAmt(total)}</span></span>
-          </div>
-        </Section>
-      </form>
-    </Modal>
-  );
-};
 
 // ── Receive goods ────────────────────────────────────────────────────────────
 const ReceiveGoodsModal = ({ po, onClose, onSaved }) => {
   const start = () => (po.lines || []).map((l) => {
     const pending = Math.max(0, Number(l.qtyOrdered || 0) - Number(l.qtyReceived || 0));
-    return { lineId: l._id, name: l.product?.name || "-", sku: l.product?.sku || "", ordered: Number(l.qtyOrdered || 0), got: Number(l.qtyReceived || 0), pending, now: String(pending), unitCost: String(l.unitCost ?? "") };
+    return { lineId: l._id, name: l.product?.name || "-", sku: l.product?.sku || "", ordered: Number(l.qtyOrdered || 0), got: Number(l.qtyReceived || 0), pending, now: String(pending), unitCost: String(l.unitCost ?? ""), batched: l.product?.trackBatches === true, batchNumber: "", expiryDate: "" };
   });
   const [lines, setLines] = useState(start);
   const [grnRef, setGrnRef] = useState("");
   const [saving, setSaving] = useState(false);
   const setLine = (i, k, v) => setLines((p) => p.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const value = lines.reduce((s, l) => s + Number(l.now || 0) * Number(l.unitCost || 0), 0);
+  const batchedAny = lines.some((l) => l.batched);
 
   const save = async () => {
     if (saving) return;
@@ -213,11 +69,16 @@ const ReceiveGoodsModal = ({ po, onClose, onSaved }) => {
     if (bad) { toast.error(`${bad.name}: receive between 0 and ${fmtQty(bad.pending)}`); return; }
     if (lines.some((l) => Number(l.unitCost || 0) < 0)) { toast.error("Unit cost cannot be negative"); return; }
     if (!lines.some((l) => Number(l.now || 0) > 0)) { toast.error("Enter a quantity for at least one line"); return; }
+    const noBatch = lines.find((l) => l.batched && Number(l.now || 0) > 0 && !l.batchNumber.trim());
+    if (noBatch) { toast.error(`${noBatch.name}: enter the batch number`); return; }
     setSaving(true);
     try {
       await inventoryApi.receiveGoods(po._id, {
         grnRef: grnRef.trim(),
-        lines: lines.map((l) => ({ lineId: l.lineId, qtyReceived: Number(l.now || 0), unitCost: Number(l.unitCost || 0) })),
+        lines: lines.map((l) => ({
+          lineId: l.lineId, qtyReceived: Number(l.now || 0), unitCost: Number(l.unitCost || 0),
+          ...(l.batched ? { batchNumber: l.batchNumber.trim(), expiryDate: l.expiryDate || undefined } : {}),
+        })),
       });
       toast.success("Goods received and stock updated");
       onSaved();
@@ -261,6 +122,8 @@ const ReceiveGoodsModal = ({ po, onClose, onSaved }) => {
                 <th className="w-28 px-2 py-1.5 text-right">Receive now</th>
                 <th className="w-32 px-2 py-1.5 text-right">Unit cost</th>
                 <th className="w-28 px-2 py-1.5 text-right">Value</th>
+                {batchedAny && <th className="w-32 px-2 py-1.5 text-left">Batch no.</th>}
+                {batchedAny && <th className="w-32 px-2 py-1.5 text-left">Expiry</th>}
               </tr>
             </thead>
             <tbody>
@@ -277,6 +140,16 @@ const ReceiveGoodsModal = ({ po, onClose, onSaved }) => {
                     <CurrencyInput prefix={null} value={l.unitCost} disabled={!l.pending} onChange={(e) => setLine(i, "unitCost", e.target.value)} inputClassName={`${tableInputClass} text-right tabular-nums`} />
                   </td>
                   <td className="px-2 py-1 text-right font-semibold tabular-nums text-slate-900">{fmtAmt(Number(l.now || 0) * Number(l.unitCost || 0))}</td>
+                  {batchedAny && (
+                    <td className="px-2 py-1">
+                      {l.batched && <input className={tableInputClass} value={l.batchNumber} disabled={!l.pending} placeholder="Required" onChange={(e) => setLine(i, "batchNumber", e.target.value)} />}
+                    </td>
+                  )}
+                  {batchedAny && (
+                    <td className="px-2 py-1">
+                      {l.batched && <input type="date" className={tableInputClass} value={l.expiryDate} disabled={!l.pending} onChange={(e) => setLine(i, "expiryDate", e.target.value)} />}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -506,6 +379,17 @@ const PaySupplierModal = ({ po, onClose, onChanged }) => {
           <ListToolbar.Stat label="Paid" value={`KES ${fmtAmt(paid)}`} />
           <ListToolbar.Stat label="Owed" value={`KES ${fmtAmt(owed)}`} tone={owed > 0 ? "warn" : "neutral"} />
         </div>
+        {(() => {
+          // where to send the money, from the supplier's record
+          const b = po.supplier?.bankDetails || {};
+          const bank = [b.bankName, b.branchName, b.accountName, b.accountNumber && `A/C ${b.accountNumber}`].filter(Boolean).join(" · ");
+          if (!bank && !b.mobileNumber) return null;
+          return (
+            <p className="truncate border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
+              <span className="font-bold text-slate-900">Pay to:</span> {bank}{bank && b.mobileNumber ? " | " : ""}{b.mobileNumber ? `M-Pesa ${b.mobileNumber}` : ""}
+            </p>
+          );
+        })()}
 
         <Section title="Record payment">
           <form id="inv-pay-form" onSubmit={save} className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
@@ -584,7 +468,6 @@ const InvPurchaseOrders = () => {
   const currentCompany = useSelector(selectCurrentCompany);
   const business = activeBusinessId(currentCompany);
   const confirm = useConfirm();
-  const location = useLocation();
   const navigate = useNavigate();
   const { locationOptions } = useStockPickers();
 
@@ -599,15 +482,6 @@ const InvPurchaseOrders = () => {
   const bulkRef = useRef(null);
 
   // Low Stock → "Order these": open a new PO with those lines, then drop the state so a refresh doesn't reopen it
-  const newPoLines = Array.isArray(location.state?.newPoLines) && location.state.newPoLines.length ? location.state.newPoLines : null;
-  const [seenPoLines, setSeenPoLines] = useState(null);
-  if (newPoLines && newPoLines !== seenPoLines) {
-    setSeenPoLines(newPoLines);
-    setModal({ kind: "form", po: null, initialLines: newPoLines });
-  }
-  useEffect(() => {
-    if (newPoLines) navigate(location.pathname, { replace: true, state: null });
-  }, [newPoLines, navigate, location.pathname]);
 
   const search = useDebounce(filters.search, 350);
   const setF = useCallback((k, v) => setFilters((p) => ({ ...p, [k]: v })), [setFilters]);
@@ -723,13 +597,13 @@ const InvPurchaseOrders = () => {
         <button type="button" title="Print / send PO" onClick={() => setPdfPo(po)} className={actionBtn}><FaPrint size={11} /></button>
         {RECEIVABLE.includes(po.status) && <button type="button" title="Receive goods" onClick={() => openDetail("receive", po)} className={actionBtnOk}><FaCheck size={12} /></button>}
         {po.status === "draft" && <button type="button" title="Mark as sent" onClick={() => markSent(po)} className={actionBtn}><FaPaperPlane size={11} /></button>}
-        {EDITABLE.includes(po.status) && <button type="button" title="Edit" onClick={() => setModal({ kind: "form", po })} className={actionBtn}><FaEdit size={12} /></button>}
+        {EDITABLE.includes(po.status) && <button type="button" title="Edit" onClick={() => navigate(`${NS}/${po._id}/edit`, { state: { tabTitle: po.poNumber } })} className={actionBtn}><FaEdit size={12} /></button>}
         {hasReceipts && <button type="button" title="Receipts" onClick={() => openDetail("receipts", po)} className={actionBtn}><FaHistory size={12} /></button>}
         {hasReceipts && <button type="button" title="Pay supplier" onClick={() => setModal({ kind: "pay", po })} className={actionBtn}><FaMoneyBillWave size={12} /></button>}
         {CANCELLABLE.includes(po.status) && <button type="button" title="Cancel order" onClick={() => cancelOne(po)} className={actionBtnDanger}><FaBan size={11} /></button>}
       </div>
     );
-  }, [openDetail, markSent, cancelOne]);
+  }, [openDetail, markSent, cancelOne, navigate]);
 
   const renderExpanded = useCallback((po) => (
     <div className="max-w-4xl space-y-1 normal-case">
@@ -789,7 +663,7 @@ const InvPurchaseOrders = () => {
           <ListToolbar.MenuItem icon={FaBan} className="text-red-700" onClick={bulkCancel}>Cancel</ListToolbar.MenuItem>
         </ListToolbar.Menu>
         <ListToolbar.Divider />
-        <ListToolbar.Button onClick={() => setModal({ kind: "form", po: null })} icon={FaPlus}>New PO</ListToolbar.Button>
+        <ListToolbar.Button onClick={() => navigate(`${NS}/new`)} icon={FaPlus}>New PO</ListToolbar.Button>
       </ListToolbar>
 
       <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
@@ -828,7 +702,6 @@ const InvPurchaseOrders = () => {
         />
       </div>
 
-      {modal?.kind === "form" && <PoFormModal editing={modal.po} initialLines={modal.initialLines} onClose={close} onSaved={closeAndReload} />}
       {modal?.kind === "receive" && <ReceiveGoodsModal po={modal.po} onClose={close} onSaved={closeAndReload} />}
       {modal?.kind === "receipts" && <ReceiptsModal po={modal.po} onClose={close} onChanged={reload} />}
       {modal?.kind === "pay" && <PaySupplierModal po={modal.po} onClose={close} onChanged={reload} />}

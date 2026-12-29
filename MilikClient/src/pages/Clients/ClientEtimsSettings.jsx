@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTabState } from '../../hooks/useTabState';
 import { useSearchParams } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { selectCurrentCompany } from '../../redux/selectors';
 import { toast } from 'react-toastify';
 import { FaPlug, FaRedoAlt, FaSyncAlt } from 'react-icons/fa';
 import ClientsShell from './ClientsShell';
@@ -17,15 +19,33 @@ import {
 
 const FIELDS = ['enabled', 'environment', 'baseUrl', 'kraPin', 'branchId', 'deviceSerial', 'defaultItemClassCode', 'defaultItemCode', 'defaultQtyUnitCode', 'defaultPkgUnitCode', 'maxAttempts'];
 const ENVIRONMENTS = [{ value: 'sandbox', label: 'Sandbox (testing)' }, { value: 'production', label: 'Production (live)' }];
-const SUB_STATUS = ['pending', 'processing', 'submitted', 'failed', 'skipped'].map((s) => ({ value: s, label: humanize(s) }));
-const DOC_TYPES = [{ value: 'invoice', label: 'Invoices' }, { value: 'credit_note', label: 'Credit notes' }];
+const SUB_STATUS = ['pending', 'processing', 'submitted', 'failed', 'skipped', 'cancelled'].map((s) => ({ value: s, label: humanize(s) }));
+// Till rows are resent from POS Sales History.
+const DOC_TAGS = { invoice: 'INV', credit_note: 'CN', pos_sale: 'TILL', pos_return: 'TILL REFUND', pos_void: 'TILL VOID' };
+// The same company eTIMS log also holds till (POS) sales, refunds and voids.
+const DOC_TYPES = [
+  { value: 'invoice', label: 'Invoices' }, { value: 'credit_note', label: 'Credit notes' },
+  { value: 'pos_sale', label: 'Till sales' }, { value: 'pos_return', label: 'Till refunds' }, { value: 'pos_void', label: 'Till voids' },
+];
 
 const Field = ({ label, children, className = '' }) => (
   <div className={className}><label className={labelClass}>{label}</label>{children}</div>
 );
 
-const SettingsTab = () => {
-  const canEdit = useClientsAccess('clientEtims').can('manage');
+const CLIENTS_ETIMS_API = {
+  get: () => clientsCollectionsApi.getEtimsSettings(),
+  update: (body) => clientsCollectionsApi.updateEtimsSettings(body),
+  test: () => clientsCollectionsApi.testEtims(),
+};
+
+/**
+ * The company's one KRA eTIMS device. Shared by Contract Management and Inventory (a shop without
+ * Contract Management still has to connect its till); `api` and `canEdit` come from the module showing it.
+ */
+export const EtimsSettingsForm = ({ api = CLIENTS_ETIMS_API, canEdit: canEditProp }) => {
+  const clientsCanEdit = useClientsAccess('clientEtims').can('manage');
+  const canEdit = canEditProp ?? clientsCanEdit;
+  const companyPin = String(useSelector(selectCurrentCompany)?.kraPin || '').trim().toUpperCase();
   const [settings, setSettings] = useState(null);
   const [cmcKey, setCmcKey] = useState('');
   const [saving, setSaving] = useState(false);
@@ -34,12 +54,14 @@ const SettingsTab = () => {
 
   const load = useCallback(async () => {
     try {
-      setSettings(unwrap(await clientsCollectionsApi.getEtimsSettings()));
+      const s = unwrap(await api.get());
+      // A first set-up starts from the PIN already on the company's details.
+      setSettings(s && !s.kraPin && companyPin ? { ...s, kraPin: companyPin } : s);
       setCmcKey('');
     } catch (err) {
       toast.error(apiError(err, 'Failed to load eTIMS settings'));
     }
-  }, []);
+  }, [api, companyPin]);
   useEffect(() => { load(); }, [load]);
 
   const set = (k, v) => setSettings((s) => ({ ...s, [k]: v }));
@@ -51,7 +73,7 @@ const SettingsTab = () => {
       const payload = Object.fromEntries(FIELDS.filter((f) => settings[f] !== undefined).map((f) => [f, settings[f]]));
       payload.maxAttempts = Number(payload.maxAttempts || 6);
       if (cmcKey.trim()) payload.cmcKey = cmcKey.trim();
-      const res = await clientsCollectionsApi.updateEtimsSettings(payload);
+      const res = await api.update(payload);
       setSettings(unwrap(res));
       setCmcKey('');
       toast.success(res.data?.message || 'eTIMS settings saved');
@@ -65,7 +87,7 @@ const SettingsTab = () => {
     setTesting(true);
     setTestResult(null);
     try {
-      const r = unwrap(await clientsCollectionsApi.testEtims());
+      const r = unwrap(await api.test());
       setTestResult(r);
       if (r?.ok) toast.success('Connected to KRA eTIMS');
       else toast.error(r?.reason || r?.error || 'Connection failed');
@@ -203,7 +225,7 @@ const SubmissionsTab = () => {
         empty="Nothing submitted to eTIMS yet"
         renderRow={(s) => (
           <>
-            <td className={`${cell} font-bold text-slate-900`}>{s.documentNumber}<span className="ml-1.5 font-normal text-slate-500">· {s.documentType === 'credit_note' ? 'CN' : 'INV'}</span></td>
+            <td className={`${cell} font-bold text-slate-900`}>{s.documentNumber}<span className="ml-1.5 font-normal text-slate-500">· {DOC_TAGS[s.documentType] || 'INV'}</span></td>
             <td className={`${cell} truncate font-semibold text-slate-900`}>{s.client?.name || '—'}</td>
             <td className={`${cell} truncate font-mono text-[10px]`}>{s.cuInvoiceNumber || '—'}</td>
             <td className={`${cell} text-right tabular-nums`}>{s.attempts}</td>
@@ -212,7 +234,7 @@ const SubmissionsTab = () => {
             <td className={cellLast}><StatusPill status={s.status} /></td>
           </>
         )}
-        renderActions={(s) => (canEdit && ['failed', 'pending', 'skipped'].includes(s.status) ? (
+        renderActions={(s) => (canEdit && !s.documentType?.startsWith('pos_') && ['failed', 'pending', 'skipped'].includes(s.status) ? (
           <button type="button" title="Resubmit to KRA" className={iconBtn} disabled={busyId === s._id} onClick={() => resubmit(s)}><FaRedoAlt size={12} /></button>
         ) : null)}
       />
@@ -243,7 +265,7 @@ const ClientEtimsSettings = () => {
   return (
     <ClientsShell>
       <TabStrip tabs={TABS} active={tab} onChange={(k) => { setSavedTab(k); setSearchParams({ tab: k }, { replace: true }); }} />
-      {tab === 'settings' ? <SettingsTab /> : <SubmissionsTab />}
+      {tab === 'settings' ? <EtimsSettingsForm /> : <SubmissionsTab />}
     </ClientsShell>
   );
 };

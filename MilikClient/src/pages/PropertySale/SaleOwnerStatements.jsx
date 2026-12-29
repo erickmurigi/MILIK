@@ -218,7 +218,7 @@ const SaleOwnerStatements = () => {
     if (!statement) return;
     const printed = printTabularList({
       title: `${T.saleOwnerStatement} — ${statement.statementNumber}`,
-      subtitle: `${statement.owner?.fullName || ""} · ${shortDate(statement.periodStart)} to ${shortDate(statement.periodEnd)}`,
+      subtitle: `${statement.owner?.fullName || ""}${statement.owner?.kraPin ? ` · KRA PIN ${statement.owner.kraPin}` : ""} · ${shortDate(statement.periodStart)} to ${shortDate(statement.periodEnd)}`,
       company: currentCompany,
       summaryItems: [
         ["Gross proceeds", money(statement.grossProceeds)],

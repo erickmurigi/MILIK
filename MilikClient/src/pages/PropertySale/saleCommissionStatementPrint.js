@@ -20,6 +20,11 @@ export const PRINT_STYLES = `
 `;
 
 export const kes = (n) => `KES ${money(n)}`;
+// Where an agent's commission is paid: "Bank Branch · Account name · 0123 · M-Pesa 07.." ("" when none saved)
+export const agentPayTo = (agent) => {
+  const pb = agent?.payeeBank || {};
+  return [[pb.bankName, pb.branchName].filter(Boolean).join(" "), pb.accountName, pb.accountNumber, pb.mobileNumber && `M-Pesa ${pb.mobileNumber}`].filter(Boolean).join(" · ");
+};
 export const COMM_TONE = { paid: "success", pending: "warning", approved: "info", cancelled: "neutral", reversed: "danger" };
 
 export const printCommissionStatement = (company, comm, T, win = null) => {
@@ -40,7 +45,7 @@ export const printCommissionStatement = (company, comm, T, win = null) => {
     status: { label: comm.status || "", tone: COMM_TONE[comm.status] || "neutral" },
     meta: comm.status === "paid" && comm.payoutDate ? [["Paid on", fmtDate(comm.payoutDate)]] : [],
     parties: [
-      { heading: T.saleAgent, name: agent.fullName || "—", lines: [agent.agentNumber ? `ID: ${agent.agentNumber}` : "", agent.phone] },
+      { heading: T.saleAgent, name: agent.fullName || "—", lines: [agent.agentNumber ? `ID: ${agent.agentNumber}` : "", agent.phone, agent.kraPin ? `KRA PIN: ${agent.kraPin}` : "", agentPayTo(agent) ? `Pay to: ${agentPayTo(agent)}` : ""] },
       { heading: `Property / ${T.saleDeal}`, name: (typeof listing === "object" ? listing.title || listing.listingNumber : listing) || "—", lines: [deal.dealNumber ? `${T.saleDeal}: ${deal.dealNumber}` : "", buyer.fullName ? `${T.saleBuyer}: ${buyer.fullName}` : ""] },
     ],
     details: {

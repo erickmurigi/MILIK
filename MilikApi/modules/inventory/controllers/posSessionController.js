@@ -13,6 +13,8 @@ import {
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { round2 } from "../../../utils/math.js";
+import { tallyCashCount } from "../services/posBlindClose.js";
+import { assertBranch } from "../services/posBranches.js";
 import { runInvTransaction } from "../services/stockLedger.js";
 import { postSessionVarianceLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 
@@ -138,6 +140,7 @@ export const openSession = async (req, res, next) => {
 
     const till = await InvTill.findOne({ _id: String(tillId), business, isActive: true }).lean();
     if (!till) throw createError(404, "Till not found or inactive");
+    await assertBranch(req, business, till.location);
 
     const existing = await POSSession.findOne({ business, till: till._id, status: "open" }).lean();
     if (existing) throw createError(409, "There is already an open session for this till");
@@ -197,7 +200,9 @@ export const closeSession = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId   = currentUserId(req);
-    const closingFloat = round2(Number(req.body.closingFloat ?? 0));
+    // A note-and-coin count, when given, is the closing figure; otherwise the single amount typed in.
+    const counted = Array.isArray(req.body.cashCount) ? tallyCashCount(req.body.cashCount) : null;
+    const closingFloat = counted ? counted.total : round2(Number(req.body.closingFloat ?? 0));
     if (!Number.isFinite(closingFloat) || closingFloat < 0) throw createError(400, "Counted cash cannot be negative");
 
     // One transaction: claim the session (a second click finds it closed), total it, record the
@@ -225,7 +230,10 @@ export const closeSession = async (req, res, next) => {
       session.totalCredit  = t.totalCredit;
       session.totalCashIn  = t.totalCashIn;
       session.totalCashOut = t.totalCashOut;
+      session.totalRefunds = t.totalRefunds;
+      session.cashRefunds  = t.cashRefunds;
       session.closingFloat = closingFloat;
+      if (counted) session.cashCount = counted.rows;
       session.expectedCash = expectedCash;
       session.cashVariance = round2(closingFloat - expectedCash);
       if (req.body.notes) session.notes = String(req.body.notes).trim();

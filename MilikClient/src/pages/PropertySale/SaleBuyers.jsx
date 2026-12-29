@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
 import { FaBan, FaCheck, FaEdit, FaEnvelope, FaEye, FaFileAlt, FaFileImport, FaPlus, FaPrint, FaRedoAlt, FaSms, FaTimes, FaTrash } from "react-icons/fa";
 import ImportModal from "../../components/Modals/ImportModal";
 import CwSmsModal from "../CarWash/CwSmsModal";
@@ -15,7 +16,6 @@ import { PanelButton, PanelFooter, PanelProgress, PanelStats, SalePanel } from "
 import { pickPanelTab } from "./salePanelTabs";
 import { fmtDate } from "../../utils/dates";
 import { useConfirm } from "../../context/ConfirmContext";
-import { saveWithDuplicateCheck } from "./saveWithDuplicateCheck";
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
@@ -29,14 +29,7 @@ import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, fetchAllRows, printAfterFetch } from "./salePrint";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
-
-// Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
-// bold-value-matches-label-weight convention now standard across PropertySale forms (see
-// SaleActivityFormModal.jsx / AppSelect.jsx's label and selected-value weight).
-const labelClass = "mb-1 block text-xs font-bold text-slate-900";
-const inputClass = "w-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
-const textareaClass = "w-full border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0B3B2E] focus:outline-none";
-const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
+import { Required, labelClass, inputClass } from "./saleFormUi";
 
 const SOURCES      = ["walk_in", "referral", "online", "social_media", "agent", "cold_call", "other"];
 const KYC_STATUSES = ["pending", "verified", "rejected"];
@@ -52,13 +45,6 @@ const kycBadge = (s) => ({
   rejected: "border-rose-200 bg-rose-50 text-rose-700",
 }[s] || "border-slate-200 bg-slate-50 text-slate-600");
 
-const blankForm = {
-  fullName: "", idNumber: "", phone: "", email: "",
-  address: "", nationality: "Kenyan", source: "walk_in",
-  kycStatus: "pending", kycDocuments: [], notes: "",
-  assignedAgent: "", assignmentReason: "",
-};
-
 const agentName = (row) => row?.assignedAgent?.fullName || "";
 
 
@@ -68,8 +54,6 @@ const humanize = (v) => String(v ?? "").replace(/_/g, " ").replace(/\b\w/g, (c) 
 
 const KYC_FILTER_OPTIONS    = KYC_STATUSES.map((s) => ({ value: s, label: s.charAt(0).toUpperCase() + s.slice(1) }));
 const SOURCE_FILTER_OPTIONS = SOURCES.map((s) => ({ value: s, label: s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) }));
-const SOURCE_FORM_OPTIONS   = SOURCES.map((s) => ({ value: s, label: s.replace(/_/g, " ") }));
-const KYC_FORM_OPTIONS      = KYC_STATUSES.map((s) => ({ value: s, label: s }));
 const buyerColumns = (T) => [
   { label: `${T.saleBuyer} No.`, width: "9%" },
   { label: "Name", width: "19%" },
@@ -100,141 +84,6 @@ const renderBuyerRow = (row) => (
 );
 
 // Modals / inputs below own their own text state so keystrokes never re-render the page, rows or detail panel.
-
-function BuyerFormModal({ editingId, initial, saving, invalidate, onClose, onSubmit, agentFormOptions, canAssign, myAgent }) {
-  const T = useTerms("saleBuyer", "saleAgent");
-  const [form, setForm] = useState(initial);
-  // Moving a customer from one agent to another needs a reason (it goes on the audit log)
-  const needsReason = Boolean(editingId && initial.assignedAgent && form.assignedAgent !== initial.assignedAgent);
-  const f = (key) => (e) => setForm((p) => ({ ...p, [key]: e.target.value }));
-
-  // Real uploaded KYC files — only once the buyer exists (editingId), since there's nowhere to stage
-  // an upload-on-create for this modal (it hands off to the parent's own createBuyer/updateBuyer, not a
-  // self-contained save like the Listing/Project forms). The legacy free-text kycDocuments labels below
-  // still display read-only, for buyers that already have them, but new entries always go through here.
-  const docs = useSalePhotoDraft({
-    entityId: editingId,
-    initialImages: initial.kycFiles || [],
-    upload: saleApi.uploadBuyerDocuments,
-    remove: saleApi.deleteBuyerDocument,
-    onChanged: invalidate,
-    itemLabel: "document",
-    responseKey: "documents",
-    fieldName: "documents",
-  });
-
-  return (
-    <Modal
-      title={editingId ? `Edit ${T.saleBuyer}` : `Register ${T.saleBuyer}`}
-      wide
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" onClick={onClose} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button type="button" onClick={() => onSubmit(form, { needsReason })} disabled={saving} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-            {saving ? "Saving…" : editingId ? `Update ${T.saleBuyer}` : `Register ${T.saleBuyer}`}
-          </button>
-        </>
-      }
-    >
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="md:col-span-2">
-          <label className={labelClass}>Full Name<Required /></label>
-          <input value={form.fullName} onChange={f("fullName")} className={inputClass} />
-        </div>
-        <div>
-          <label className={labelClass}>National ID / Passport</label>
-          <input value={form.idNumber} onChange={f("idNumber")} className={inputClass} />
-        </div>
-        <div>
-          <label className={labelClass}>Phone</label>
-          <input value={form.phone} onChange={f("phone")} className={inputClass} />
-        </div>
-        <div>
-          <label className={labelClass}>Email</label>
-          <input type="email" value={form.email} onChange={f("email")} className={inputClass} />
-        </div>
-        <div>
-          <label className={labelClass}>Nationality</label>
-          <input value={form.nationality} onChange={f("nationality")} className={inputClass} />
-        </div>
-        <div>
-          <AppSelect label="Source" value={form.source} onChange={(v) => setForm((p) => ({ ...p, source: v ?? "" }))} options={SOURCE_FORM_OPTIONS} size="md" />
-        </div>
-        <div>
-          <AppSelect label="KYC Status" value={form.kycStatus} onChange={(v) => setForm((p) => ({ ...p, kycStatus: v ?? "" }))} options={KYC_FORM_OPTIONS} size="md" />
-        </div>
-        <div className="md:col-span-2">
-          <label className={labelClass}>Address</label>
-          <input value={form.address} onChange={f("address")} className={inputClass} />
-        </div>
-        {canAssign ? (
-          <>
-            <div>
-              <AppSelect
-                label={`Responsible ${T.saleAgent}`}
-                value={form.assignedAgent}
-                onChange={(v) => setForm((p) => ({ ...p, assignedAgent: v ?? "" }))}
-                options={agentFormOptions}
-                placeholder="Unassigned"
-                clearable
-                size="md"
-              />
-            </div>
-            {needsReason && (
-              <div>
-                <label className={labelClass}>Reason for the change<Required /></label>
-                <input value={form.assignmentReason} onChange={f("assignmentReason")} placeholder="e.g. Agent left, customer asked for someone else" className={inputClass} />
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="md:col-span-2 text-[11px] text-slate-500">
-            Responsible {T.saleAgent.toLowerCase()}: <span className="font-bold text-slate-800">{editingId ? (initial.assignedAgentName || "Unassigned") : (myAgent?.fullName || "You")}</span>
-            <span className="ml-1 text-slate-400">· only a sales manager can change this</span>
-          </div>
-        )}
-        <div className="md:col-span-2">
-          {form.kycDocuments.length > 0 && (
-            <div className="mb-2">
-              <label className={labelClass}>Legacy KYC References</label>
-              <p className="mb-1 text-[10px] text-slate-400">Text labels recorded before file upload was added — no file is attached to these.</p>
-              <div className="space-y-1">
-                {form.kycDocuments.map((doc, idx) => (
-                  <div key={idx} className="flex items-center gap-2 border border-slate-200 bg-slate-50 px-2.5 py-1.5">
-                    <FaFileAlt size={9} className="flex-shrink-0 text-slate-400" />
-                    <span className="flex-1 min-w-0 truncate text-xs text-slate-600">{doc}</span>
-                    <button
-                      type="button"
-                      onClick={() => setForm((p) => ({ ...p, kycDocuments: p.kycDocuments.filter((_, i) => i !== idx) }))}
-                      className="text-rose-400 hover:text-rose-600"
-                    >
-                      <FaTimes size={9} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {editingId ? (
-            <SaleDocumentsField docs={docs} hasRecord />
-          ) : (
-            <>
-              <label className={labelClass}>KYC Documents</label>
-              <p className="border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-[10px] text-slate-400">
-                Save this {T.saleBuyer.toLowerCase()} first, then reopen Edit to upload KYC documents.
-              </p>
-            </>
-          )}
-        </div>
-        <div className="md:col-span-2">
-          <label className={labelClass}>Notes</label>
-          <textarea rows={2} value={form.notes} onChange={f("notes")} className={textareaClass} />
-        </div>
-      </div>
-    </Modal>
-  );
-}
 
 // Managers: give the ticked customers to one sales agent. A reason is required when any of them already
 // belongs to someone else (it goes on each customer's ownership history).
@@ -378,8 +227,7 @@ const SaleBuyers = () => {
   const queryClient    = useQueryClient();
   const currentCompany = useSelector((s) => s.company?.currentCompany);
 
-  const [saving,        setSaving]        = useState(false);
-  const [buyerModal,    setBuyerModal]    = useState(null);   // { editingId, initial } while the form is open
+  const navigate       = useNavigate();
   const [showImportModal, setShowImportModal] = useState(false);
   const [selected,      setSelected]      = useTabState("/sale/buyers:selected", null);
   const [kycSaving,     setKycSaving]     = useState(false);
@@ -400,7 +248,7 @@ const SaleBuyers = () => {
   const biz = currentCompany?._id;
   const BUYER_COLUMNS = useMemo(() => buyerColumns(T), [T]);
   // Managers assign customers; an own-records-only sales agent sees only their own and can't reassign
-  const { agentFormOptions, agentFilterOptions, ownRecordsOnly, myAgent } = useSaleFormOptions(biz);
+  const { agentFormOptions, agentFilterOptions, ownRecordsOnly } = useSaleFormOptions(biz);
   const canAssign = !ownRecordsOnly;
   const AGENT_FILTER_OPTIONS = useMemo(() => [{ value: "none", label: "Unassigned" }, ...agentFilterOptions], [agentFilterOptions]);
   // Bulk assign: ticked rows on the current page (cleared whenever the page or filters change)
@@ -455,49 +303,9 @@ const SaleBuyers = () => {
     queryClient.invalidateQueries({ queryKey: ["sale-record-picker", "buyer"] }),
   ]), [queryClient, biz]);
 
-  const editingId = buyerModal?.editingId || "";
-  const openCreate = () => setBuyerModal({ editingId: "", initial: blankForm });
-  const openEdit   = useCallback((row) => {
-    setBuyerModal({
-      editingId: row._id,
-      initial: {
-        fullName:     row.fullName     || "",
-        idNumber:     row.idNumber     || "",
-        phone:        row.phone        || "",
-        email:        row.email        || "",
-        address:      row.address      || "",
-        nationality:  row.nationality  || "Kenyan",
-        source:       row.source       || "walk_in",
-        kycStatus:    row.kycStatus    || "pending",
-        kycDocuments: Array.isArray(row.kycDocuments) ? [...row.kycDocuments] : [],
-        kycFiles:     Array.isArray(row.kycFiles) ? [...row.kycFiles] : [],
-        notes:        row.notes        || "",
-        assignedAgent:     row.assignedAgent?._id || row.assignedAgent || "",
-        assignedAgentName: agentName(row),
-        assignmentReason:  "",
-      },
-    });
-  }, []);
-
-  const handleSave = async (form, { needsReason = false } = {}) => {
-    if (!form.fullName.trim()) return toast.warning("Full name is required");
-    if (needsReason && !form.assignmentReason.trim()) return toast.warning(`Give a reason for moving this ${T.saleBuyer.toLowerCase()} to another ${T.saleAgent.toLowerCase()}`);
-    setSaving(true);
-    try {
-      const { assignedAgent, assignmentReason, assignedAgentName: _n, ...rest } = form;
-      // Only managers send ownership; the server sets a sales agent's own buyers to themselves
-      const payload = { ...rest, business: biz, ...(canAssign && { assignedAgent: assignedAgent || null, assignmentReason }) };
-      if (editingId) await saleApi.updateBuyer(editingId, payload);
-      else if (!(await saveWithDuplicateCheck(saleApi.createBuyer, payload, confirm))) return;
-      invalidate();
-      setBuyerModal(null);
-      toast.success(`${T.saleBuyer} ${editingId ? "updated" : "registered"}`);
-    } catch (err) {
-      toast.error(err?.response?.data?.message || `Failed to save ${T.saleBuyer.toLowerCase()}`);
-    } finally {
-      setSaving(false);
-    }
-  };
+  // New / edit open as full pages (SaleBuyerForm.jsx); Save and Cancel come back here
+  const openCreate = () => navigate("/sale/buyers/new", { state: { returnTo: "/sale/buyers" } });
+  const openEdit   = useCallback((row) => navigate(`/sale/buyers/${row._id}/edit`, { state: { returnTo: "/sale/buyers" } }), [navigate]);
 
   const handleDelete = useCallback(async (row) => {
     if (!await confirm({ title: `Remove ${T.saleBuyer}`, message: `Remove "${row.fullName}"?`, confirmText: "Remove", isDangerous: true })) return;
@@ -604,10 +412,13 @@ const SaleBuyers = () => {
       docType: `${T.saleBuyer} Profile`,
       docNumber: row.buyerNumber || "",
       status: { label: `KYC: ${row.kycStatus || "—"}`, tone: { verified: "success", pending: "warning", rejected: "danger" }[row.kycStatus] || "neutral" },
-      parties: [{ heading: `${T.saleBuyer} details`, name: row.fullName, lines: [row.phone, row.email, row.address] }],
+      parties: [
+        { heading: `${T.saleBuyer} details`, name: row.fullName, lines: [row.phone, row.email, row.address] },
+        ...(row.nextOfKin?.name ? [{ heading: "Next of kin", name: row.nextOfKin.name, lines: [row.nextOfKin.relationship, row.nextOfKin.phone] }] : []),
+      ],
       details: {
         heading: "Identification",
-        rows: [[`${T.saleBuyer} No.`, row.buyerNumber || "—"], ["ID / Passport", row.idNumber || "—"], ["Nationality", row.nationality || "—"], ["Source", String(row.source || "").replace(/_/g, " ") || "—"], ["KYC status", row.kycStatus || "—"]],
+        rows: [[`${T.saleBuyer} No.`, row.buyerNumber || "—"], ["ID / Passport", row.idNumber || "—"], ["KRA PIN", row.kraPin || "—"], ["Nationality", row.nationality || "—"], ["Source", String(row.source || "").replace(/_/g, " ") || "—"], ["KYC status", row.kycStatus || "—"]],
       },
       notes: [
         ...(docs.length ? [{ heading: `KYC documents (${docs.length})`, items: docs }] : []),
@@ -795,12 +606,16 @@ const SaleBuyers = () => {
                     <div className="space-y-1.5">
                       {[
                         ["ID / Passport", selected.idNumber],
+                        ["KRA PIN",       selected.kraPin],
                         ["Phone",         selected.phone],
                         ["Email",         selected.email],
                         ["Nationality",   selected.nationality],
                         ["Source",        String(selected.source || "").replace(/_/g, " ")],
                         [T.saleAgent,     agentName(selected) || "Unassigned"],
                         ["Address",       selected.address],
+                        ["Next of kin",   selected.nextOfKin?.name ? [selected.nextOfKin.name, selected.nextOfKin.relationship, selected.nextOfKin.phone].filter(Boolean).join(" · ") : ""],
+                        ["Customer type", selected.customerType],
+                        ["Wants",         [selected.preferredUnitType, selected.purchaseRequirements].filter(Boolean).join(" · ")],
                       ].filter(([, v]) => v).map(([label, val]) => (
                         <div key={label} className="flex items-baseline gap-2">
                           <span className="w-[100px] flex-shrink-0 text-[9px] font-black uppercase tracking-wider text-slate-400">{label}</span>
@@ -1018,12 +833,6 @@ const SaleBuyers = () => {
 
       {assignOpen && (
         <AssignBuyersModal selectedRows={[...checked.values()]} agentFormOptions={agentFormOptions} saving={assigning} onAssign={handleAssign} onClose={() => setAssignOpen(false)} />
-      )}
-
-      {/* New / Edit Buyer Modal */}
-      {buyerModal && (
-        <BuyerFormModal editingId={buyerModal.editingId} initial={buyerModal.initial} saving={saving} invalidate={invalidate} onClose={() => setBuyerModal(null)} onSubmit={handleSave}
-          agentFormOptions={agentFormOptions} canAssign={canAssign} myAgent={myAgent} />
       )}
 
       <ImportModal

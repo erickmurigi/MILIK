@@ -4,6 +4,7 @@ import InvLocation from "../models/InvLocation.js";
 import POSSession from "../models/POSSession.js";
 import { createError } from "../../../utils/error.js";
 import { resolveActiveBusinessId, currentUserId } from "../services/inventoryScope.js";
+import { allowedBranches } from "../services/posBranches.js";
 
 export const listTills = async (req, res, next) => {
   try {
@@ -13,6 +14,11 @@ export const listTills = async (req, res, next) => {
       filter.location = String(req.query.location);
     }
     if (req.query.active !== undefined) filter.isActive = req.query.active !== "false";
+    // ?mine=1 — only tills at the branches the signed-in person works at (setting up a till device)
+    if (req.query.mine === "1") {
+      const allowed = await allowedBranches(business, currentUserId(req), req.user);
+      if (allowed) filter.location = filter.location && !allowed.has(String(filter.location)) ? null : (filter.location || { $in: [...allowed] });
+    }
 
     const tills = await InvTill.find(filter)
       .populate("location", "name type")

@@ -1,15 +1,12 @@
-﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import BankDetailsFields from "../../components/common/BankDetailsFields";
+﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FaEdit, FaFileInvoiceDollar, FaFilePdf, FaHistory, FaPlus, FaRedoAlt, FaSave, FaSearch, FaTrash, FaUndo } from "react-icons/fa";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import {
-  createServiceProvider,
   deleteServiceProvider,
   getServiceProviders,
-  updateServiceProvider,
   getCreditorStatement,
   createVendorTakeOnBalance,
 } from "../../redux/apiCalls";
@@ -17,7 +14,7 @@ import { hasCompanyPermission } from "../../utils/permissions";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import useDebounce from "../../hooks/useDebounce";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
@@ -40,38 +37,7 @@ const ACTIVE_OPTIONS = [
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
-const checkboxClass = "h-3.5 w-3.5 border-slate-300 text-[#0B3B2E] focus:ring-[#0B3B2E]";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
-
-const Section = ({ title, children, className = "" }) => (
-  <div className={`border border-slate-200 bg-white ${className}`}>
-    <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5">
-      <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">{title}</h3>
-    </div>
-    <div className="p-2.5">{children}</div>
-  </div>
-);
-
-const blankForm = {
-  name: "",
-  contactPerson: "",
-  phone: "",
-  email: "",
-  category: "general",
-  kraPin: "",
-  accountNumber: "",
-  paybillNumber: "",
-  bankName: "",
-  branchName: "",
-  accountName: "",
-  mobileNumber: "",
-  defaultExpenseAccount: "",
-  subjectToWht: false,
-  whtRate: "",
-  whtCategory: "",
-  isActive: true,
-  notes: "",
-};
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -98,16 +64,13 @@ const ServiceProviders = () => {
   const debouncedSearch = useDebounce(search, 400);
   const [categoryFilter, setCategoryFilter] = useTabState(`${tabRoute}:categoryFilter`, "");
   const [activeFilter, setActiveFilter] = useTabState(`${tabRoute}:activeFilter`, "");
-  const [showModal, setShowModal] = useState(false);
+  const navigate = useNavigate();
   const [statementRow, setStatementRow] = useState(null);
   const [statement, setStatement] = useState(null);
   const [statementLoading, setStatementLoading] = useState(false);
   const [takeOnRow, setTakeOnRow] = useState(null);
   const [takeOnForm, setTakeOnForm] = useState({ amount: "", expenseAccount: "", effectiveDate: "", notes: "" });
   const [savingTakeOn, setSavingTakeOn] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [editingId, setEditingId] = useState("");
-  const [form, setForm] = useState(blankForm);
   const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
 
@@ -115,31 +78,6 @@ const ServiceProviders = () => {
   const canUpdate = hasCompanyPermission(currentUser, currentCompany, "expenses", "update", "accounts");
   const canDelete = hasCompanyPermission(currentUser, currentCompany, "expenses", "delete", "accounts");
   const canRecordTakeOn = hasCompanyPermission(currentUser, currentCompany, "vendorTakeOnBalances", "create", "accounts");
-
-  const _uid = currentUser?._id || currentUser?.id;
-  const _spDraftKey = (currentCompany?._id && _uid) ? `milik:draft:service-provider:${currentCompany._id}:${_uid}` : null;
-  const _spDraftRestored = useRef(false);
-
-  useEffect(() => {
-    if (!_spDraftKey || _spDraftRestored.current) return;
-    _spDraftRestored.current = true;
-    try {
-      const raw = window.sessionStorage.getItem(_spDraftKey);
-      if (raw) { const { form: s } = JSON.parse(raw); if (s) { setForm(s); setShowModal(true); } }
-    } catch {}
-  }, [_spDraftKey]);
-
-  useEffect(() => {
-    if (!_spDraftKey || !_spDraftRestored.current || !showModal || editingId) return;
-    try { window.sessionStorage.setItem(_spDraftKey, JSON.stringify({ form })); } catch {}
-  }, [_spDraftKey, form, showModal, editingId]);
-
-  const closeModal = () => {
-    if (_spDraftKey) { try { window.sessionStorage.removeItem(_spDraftKey); } catch {} }
-    setShowModal(false);
-    setEditingId("");
-    setForm(blankForm);
-  };
 
   // The page's own rows for exactly these filters + page, cached per tab: revisits and paging back
   // paint at once, hovering the pager loads the next page ahead of the click, and a slower older
@@ -179,70 +117,13 @@ const ServiceProviders = () => {
 
   const openCreate = () => {
     if (!canCreate) { toast.warning("You don't have permission to create service providers"); return; }
-    setEditingId("");
-    setForm(blankForm);
-    setShowModal(true);
+    navigate("/accounts/service-providers/new");
   };
 
   const openEdit = useCallback((row) => {
     if (!canUpdate) { toast.warning("You don't have permission to edit service providers"); return; }
-    setEditingId(row._id);
-    setForm({
-      name: row.name || "",
-      contactPerson: row.contactPerson || "",
-      phone: row.phone || "",
-      email: row.email || "",
-      category: row.category || "general",
-      kraPin: row.kraPin || "",
-      accountNumber: row.accountNumber || "",
-      paybillNumber: row.paybillNumber || "",
-      bankName: row.bankName || "",
-      branchName: row.branchName || "",
-      accountName: row.accountName || "",
-      mobileNumber: row.mobileNumber || "",
-      defaultExpenseAccount: row.defaultExpenseAccount?._id || row.defaultExpenseAccount || "",
-      subjectToWht: Boolean(row.subjectToWht),
-      whtRate:      row.whtRate ? String(row.whtRate) : "",
-      whtCategory:  row.whtCategory || "",
-      isActive: row.isActive !== false,
-      notes: row.notes || "",
-    });
-    setShowModal(true);
-  }, [canUpdate]);
-
-  const handleSave = async () => {
-    if (!form.name.trim()) {
-      toast.warning("Service provider name is required");
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const payload = {
-        ...form,
-        business: currentCompany?._id,
-        company: currentCompany?._id,
-      };
-
-      const saved = editingId
-        ? await updateServiceProvider(editingId, payload)
-        : await createServiceProvider(payload);
-
-      loadRows();
-      closeModal();
-      invalidateServiceProvidersCache(currentCompany?._id);
-      toast.success(`Service provider ${editingId ? "updated" : "saved"}`);
-      if (saved?.duplicateWarnings?.length) {
-        saved.duplicateWarnings.forEach((w) => {
-          toast.warning(`This provider's ${w.label} matches ${w.matchedProviderName} (${w.matchedProviderCode}) — please confirm this isn't a duplicate vendor.`, { autoClose: 10000 });
-        });
-      }
-    } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to save service provider");
-    } finally {
-      setSaving(false);
-    }
-  };
+    navigate(`/accounts/service-providers/${row._id}/edit`);
+  }, [canUpdate, navigate]);
 
   const handleDelete = useCallback(async (row) => {
     if (!canDelete) { toast.warning("You don't have permission to delete service providers"); return; }
@@ -456,147 +337,6 @@ const ServiceProviders = () => {
           />
         </div>
       </div>
-
-      {showModal && (
-        <Modal
-          title={editingId ? "Edit Provider" : "New Provider"}
-          icon={<FaFileInvoiceDollar size={12} />}
-          onClose={closeModal}
-          size="extraWide"
-          footer={
-            <>
-              <button type="button" onClick={closeModal} disabled={saving} className="h-8 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                Cancel
-              </button>
-              <button type="button" onClick={handleSave} disabled={saving} className="inline-flex h-8 items-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-black text-white transition hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60">
-                <FaSave size={10} /> {saving ? "Saving…" : editingId ? "Update Provider" : "Save Provider"}
-              </button>
-            </>
-          }
-        >
-          <div className="space-y-2.5">
-            <Section title="Provider Details">
-              <div className="space-y-2.5">
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="col-span-2">
-                    <label className={labelClass}>Provider Name<Required /></label>
-                    <input value={form.name} onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))} className={inputClass} />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Phone</label>
-                    <input value={form.phone} onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))} className={inputClass} />
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label className={labelClass}>Contact Person</label>
-                    <input value={form.contactPerson} onChange={(e) => setForm((prev) => ({ ...prev, contactPerson: e.target.value }))} className={inputClass} />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Email</label>
-                    <input type="email" value={form.email} onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))} className={inputClass} />
-                  </div>
-                  <AppSelect
-                    label="Category"
-                    value={form.category}
-                    onChange={(v) => setForm((prev) => ({ ...prev, category: v ?? "general" }))}
-                    options={CATEGORY_OPTIONS}
-                    size="sm"
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label className={labelClass}>KRA PIN</label>
-                    <input value={form.kraPin} onChange={(e) => setForm((prev) => ({ ...prev, kraPin: e.target.value }))} className={inputClass} />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Paybill / Till</label>
-                    <input value={form.paybillNumber} onChange={(e) => setForm((prev) => ({ ...prev, paybillNumber: e.target.value }))} className={inputClass} />
-                  </div>
-                  <div className="flex items-end pb-1">
-                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-900">
-                      <input type="checkbox" checked={form.isActive} onChange={(e) => setForm((prev) => ({ ...prev, isActive: e.target.checked }))} className={checkboxClass} />
-                      Active provider
-                    </label>
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="col-span-2">
-                    <AppSelect
-                      label="Default Expense Account"
-                      value={form.defaultExpenseAccount}
-                      onChange={(v) => setForm((prev) => ({ ...prev, defaultExpenseAccount: v ?? "" }))}
-                      options={expenseAccounts.map((a) => ({ value: a._id, label: `${a.code ? `[${a.code}] ` : ""}${a.name}` }))}
-                      placeholder="None — pick the account each time"
-                      size="sm"
-                      searchable
-                      clearable
-                    />
-                    <p className="mt-1 text-[10px] text-slate-500">Pre-fills this GL account on new requisitions/vouchers for this vendor. Doesn't override an account already chosen.</p>
-                  </div>
-                </div>
-                <div>
-                  <label className={labelClass}>Notes</label>
-                  <textarea rows={2} value={form.notes} onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))} className={`${inputClass.replace("h-7", "h-auto")} py-1.5`} />
-                </div>
-              </div>
-            </Section>
-
-            <BankDetailsFields
-              values={form}
-              onChange={(field, value) => setForm((prev) => ({ ...prev, [field]: value }))}
-              title="Bank & Payment Details"
-            />
-
-            <Section title="Withholding Tax (WHT)">
-              <div className="space-y-2.5">
-                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-900">
-                  <input
-                    type="checkbox"
-                    checked={form.subjectToWht}
-                    onChange={(e) => setForm((prev) => ({ ...prev, subjectToWht: e.target.checked, whtRate: e.target.checked ? (prev.whtRate || "5") : "" }))}
-                    className={checkboxClass}
-                  />
-                  Subject to WHT deduction on payments
-                </label>
-                {form.subjectToWht && (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className={labelClass}>WHT Rate (%)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        max="30"
-                        step="0.01"
-                        value={form.whtRate}
-                        onChange={(e) => setForm((prev) => ({ ...prev, whtRate: e.target.value }))}
-                        placeholder="e.g. 5"
-                        className={inputClass}
-                      />
-                    </div>
-                    <AppSelect
-                      label="WHT Category"
-                      value={form.whtCategory}
-                      onChange={(v) => setForm((prev) => ({ ...prev, whtCategory: v ?? "" }))}
-                      options={[
-                        { value: "professional_services", label: "Professional Services (5%)" },
-                        { value: "management_fees", label: "Management Fees (5%)" },
-                        { value: "rent", label: "Rent (5%)" },
-                        { value: "contractors", label: "Contractors (3%)" },
-                        { value: "dividends", label: "Dividends (5%)" },
-                        { value: "other", label: "Other" },
-                      ]}
-                      placeholder="Select category"
-                      size="sm"
-                      clearable
-                    />
-                  </div>
-                )}
-              </div>
-            </Section>
-          </div>
-        </Modal>
-      )}
 
       {statementRow && (
         <Modal
